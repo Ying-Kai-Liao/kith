@@ -412,13 +412,84 @@ async fn the_lead_cannot_change_while_a_goal_is_live_and_a_replaced_lead_loses_i
     let (goal, lead) = open(&hub, &asks).await;
     assert!(super::api::set_lead(&hub, ROOM, Some("coder")).is_err(), "a goal is in progress");
     assert!(super::api::set_lead(&hub, ROOM, None).is_err());
-    // A token minted before the lead changed no longer works.
-    let _ = &goal;
+    // Nor by a write that skipped those checks: the store refuses it under the lock the goal insert takes (S6).
     let mut room = hub.store.bot(ROOM).unwrap().unwrap().config;
-    room.lead = Some("coder".into());
-    hub.store.save_bot(&room).unwrap();
+    for other in [Some("coder".to_owned()), None] {
+        room.lead = other;
+        assert!(hub.store.save_bot(&room).is_err(), "the store refuses a lead change while a goal is live");
+    }
+    assert_eq!(hub.store.bot(ROOM).unwrap().unwrap().config.lead.as_deref(), Some("pm"));
+    let r = call(&hub, &asks, &lead, Verb::Show).await;
+    assert_eq!(r["ok"], true, "{r}");
+    // Once the goal is over the lead can change, and a token minted before it no longer works.
+    stop_goal(&hub, asks.as_ref(), &goal.id).unwrap();
+    assert_eq!(super::api::set_lead(&hub, ROOM, Some("coder")).unwrap().as_deref(), Some("coder"));
     let r = call(&hub, &asks, &lead, Verb::Show).await;
     assert_eq!(r["ok"], false, "{r}");
+}
+
+/// S6, the other half: a goal whose lead lost the room between `is_lead` and the insert is not written.
+#[test]
+fn a_goal_is_not_written_for_an_agent_that_no_longer_leads_the_room() {
+    let hub = hub();
+    let message = kai_says(&hub, "make the login flow");
+    super::api::set_lead(&hub, ROOM, None).unwrap();
+    let goal = TeamGoal {
+        id: "g1".into(),
+        room: ROOM.into(),
+        thread: message,
+        topic: None,
+        lead: "pm".into(),
+        title: "t".into(),
+        project: None,
+        state: "open".into(),
+        progress_seq: 0,
+        quiet_n: 0,
+        waiting_on_kai: false,
+        asked_seq: 0,
+        outcome: None,
+        created_at: 1,
+        updated_at: 1,
+        lead_seen_seq: 0,
+        stuck_reason: None,
+        churn_from: 0,
+    };
+    assert!(hub.store.team_goal_add(&goal).is_err(), "pm no longer leads");
+    assert_eq!(hub.store.team_goals_live().unwrap(), []);
+}
+
+/// S6: the owner takes the lead out of the room while the lead opens a goal, both at once, many times over. Never a live
+/// goal in a room whose lead is not the goal's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn taking_the_lead_out_while_it_opens_a_goal_never_leaves_a_live_goal_without_its_lead() {
+    for _ in 0..40 {
+        let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+        let message = kai_says(&hub, "make the login flow");
+        let main = scope_for(&hub.store, "pm", &Lane::main(ROOM), Some(message)).unwrap();
+        let who = lead_run("pm", Some(main));
+        let opening = {
+            let (hub, asks) = (hub.clone(), asks.clone());
+            tokio::spawn(
+                async move { call(&hub, &asks, &who, Verb::Goal { title: "Login".into(), project: None }).await },
+            )
+        };
+        let edit = {
+            let hub = hub.clone();
+            tokio::task::spawn_blocking(move || {
+                hub.update_bot(&json!({"id": ROOM, "members": ["b-coder", "b-designer"]}))
+            })
+        };
+        let (opened, edited) = (opening.await.unwrap(), edit.await.unwrap());
+        let lead = hub.store.bot(ROOM).unwrap().unwrap().config.lead;
+        let live = hub.store.team_goals_live().unwrap();
+        assert!(
+            live.iter().all(|g| lead.as_deref() == Some(g.lead.as_str())),
+            "live goal without its lead: lead {lead:?}, goals {live:?}, opened {opened}, edit ok {}",
+            edited.is_ok()
+        );
+        // Exactly one of the two went through.
+        assert_ne!(opened["ok"] == true, edited.is_ok(), "opened {opened}, edit {edited:?}");
+    }
 }
 
 #[test]
