@@ -83,8 +83,9 @@ struct AgentRoutinesSection: View {
                 } else {
                     PageGrid {
                         ForEach(KithFollowUps.plain(info.schedules)) { schedule in
-                            PageRow(title: schedule.title, subtitle: subtitle(schedule), shorter: shorter(schedule),
-                                    trailing: .text(Self.statusWord(schedule)), open: open) { TileIcon(systemName: "clock") }
+                            let line = schedule.rowLine()
+                            PageRow(title: schedule.title, subtitle: line.text, shorter: line.shorter, trailing: .chevron,
+                                    warning: line.warning, dimmed: line.dimmed, open: open) { RoutineTile(job: schedule) }
                         }
                     }
                 }
@@ -94,22 +95,6 @@ struct AgentRoutinesSection: View {
                 PageEmptyLine("Routines show here once Kith answers.")
             }
         }
-    }
-
-    static func statusWord(_ schedule: KithSchedule) -> String {
-        if schedule.isRunning { return "Running" }
-        if schedule.paused { return "Paused" }
-        return schedule.lastRun == nil ? "Never run" : "Done"
-    }
-
-    /// The schedule with when it last ran; the row falls back to the schedule alone when that does not fit, never "…".
-    private func subtitle(_ schedule: KithSchedule) -> String {
-        guard let last = schedule.lastRun else { return schedule.plainCron }
-        return schedule.plainCron + " · " + kithAgo(last.date)
-    }
-
-    private func shorter(_ schedule: KithSchedule) -> [String] {
-        schedule.lastRun == nil ? [] : [schedule.plainCron]
     }
 }
 

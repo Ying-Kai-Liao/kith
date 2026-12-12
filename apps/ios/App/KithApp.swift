@@ -414,7 +414,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-routines", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 case "contact-sheet", "contact-sheet-long":
                     contactSheet = Self.demoContact(long: screen == "contact-sheet-long")

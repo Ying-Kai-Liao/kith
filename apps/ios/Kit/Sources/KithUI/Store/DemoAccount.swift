@@ -88,7 +88,8 @@ public enum DemoScreens {
         return try? JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
     }
 
-    /// Routines of the demo agents: one running, one paused, one never run, one done, one agent whose routines can't be read.
+    /// Routines of the demo agents: one running, one paused, one never run, one done, one failed, one an app's link starts,
+    /// one agent whose routines can't be read.
     public static var routines: KithScheduleListing? {
         guard active else { return nil }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -112,11 +113,31 @@ public enum DemoScreens {
                     trigger: ["type": "interval", "every": 7_200]),
                 job("send-invoice", "pip", "", "Send the March invoice.", next: now + 3 * 86_400_000,
                     trigger: ["type": "once", "at": now + 3 * 86_400_000]),
+                job("backup-check", "pip", "30 3 * * *", "Check last night's Time Machine backup finished and the drive has room for a week more.",
+                    last: now - 7 * hour, status: "failed", next: now + 20 * hour),
+                job("deploy-check", "remy", "", "Look at the deploy and tell me if it broke.", last: now - 26 * hour, status: "done",
+                    trigger: ["type": "webhook"]),
             ],
             "errors": ["zed": "kith didn't answer"],
             "fetchedAt": now,
         ]
         return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(KithScheduleListing.self, from: $0) }
+    }
+
+    /// The routine screens' demo (`-kithDemoScreens routines -kithRoutine <job id | new | when>`): which part to open over the list.
+    static var routineDemo: String? { UserDefaults.standard.string(forKey: "kithRoutine") }
+
+    /// The run log of a demo routine: a run a day for two weeks with two quiet days, the latest failed when the routine's last run did.
+    static func routineRuns(for job: KithSchedule, now: Date = .now) -> [KithScheduleRun] {
+        let iso = ISO8601DateFormatter()
+        return (0..<14).compactMap { day in
+            if day == 5 || day == 9 { return nil }
+            let at = iso.string(from: now.addingTimeInterval(-Double(day) * 86_400 - 3_600))
+            if day == 0, job.lastRunFailed {
+                return KithScheduleRun(at: at, state: "failed", why: "The backup drive wasn't mounted, so nothing was checked.")
+            }
+            return KithScheduleRun(at: at, state: "done")
+        }
     }
     #else
     public static var meterAccounts: [HarnessAccount]? { nil }

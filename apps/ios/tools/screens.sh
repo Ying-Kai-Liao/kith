@@ -89,6 +89,12 @@ modes=(
   "demo-done-marks|-kithDemoScreens done-marks"
   "demo-follow-up-chip|-kithDemoScreens follow-up-chip"
   "demo-routines|-kithDemoScreens routines"
+  "demo-routine-one|-kithDemoScreens routines -kithRoutine morning-brief"
+  "demo-routine-paused|-kithDemoScreens routines -kithRoutine weekly-review"
+  "demo-routine-failed|-kithDemoScreens routines -kithRoutine backup-check"
+  "demo-routine-event|-kithDemoScreens routines -kithRoutine deploy-check"
+  "demo-routine-new|-kithDemoScreens routines -kithRoutine new"
+  "demo-routine-when|-kithDemoScreens routines -kithRoutine when"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
   "demo-feed|-kithDemoScreens feed"
@@ -151,6 +157,7 @@ modes=(
   "demo-agent-keys-give|-kithDemoScreens agent-keys-give"
   "demo-agent-keys-new|-kithDemoScreens agent-keys-new"
   "demo-agent-topics|-kithDemoScreens agent-topics"
+  "demo-agent-routines|-kithDemoScreens agent-routines"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
   "demo-keys-replace|-kithDemoScreens keys-replace"
@@ -359,7 +366,7 @@ shoot() { # name args appearance
     # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
     # (The share extension's composer is such a sheet too.)
     case "$name" in
-      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      demo-routine-*|demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
       *) sleep 5 ;;
     esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep

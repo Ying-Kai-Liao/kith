@@ -357,7 +357,7 @@ struct YouView: View {
         case .usage: YouUsagePage()
         case .extensions: YouExtensionsPage()
         case .keys: YouKeysPage(holder: keysHolder)
-        case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
+        case .routines: YouRoutinesPage()
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
         case .notifications: NotificationsSettingsView()
@@ -694,6 +694,29 @@ private struct YouUsagePage: View {
             .environment(store).id(store.computer.id)
         } else {
             YouComputerPage("Usage") { _ in EmptyView() }
+        }
+    }
+}
+
+/// Routines draws its own InnerPage header, so this picks the computer like YouUsagePage without a second header.
+private struct YouRoutinesPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            RoutinesByAgentView(
+                store: store,
+                computers: accounts.ownedComputers.count > 1 ? accounts.ownedComputers : [],
+                pick: { id in
+                    picked = id
+                    accounts.storage.lastComputerId = id
+                }
+            )
+            .environment(store).id(store.computer.id)
+        } else {
+            YouComputerPage("Routines") { _ in EmptyView() }
         }
     }
 }

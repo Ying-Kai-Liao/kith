@@ -25,6 +25,7 @@ public enum DemoAgent {
         case "agent-permissions": .permissions
         case "agent-keys", "agent-keys-give", "agent-keys-new": .keys
         case "agent-topics": .topics
+        case "agent-routines": .routines
         case "agent-accounts": .accounts
         case "agent-backups": .backups
         default: nil

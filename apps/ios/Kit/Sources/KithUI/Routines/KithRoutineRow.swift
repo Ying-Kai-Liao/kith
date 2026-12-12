@@ -1,68 +1,85 @@
 import KithKit
 import SwiftUI
 
-/// One routine (a Kith schedule) in a list: its name, when it runs and how the last run went, an on/off switch, and
-/// Run now once the row is open. The caller does the work and reloads; `busy` keeps both controls off meanwhile.
+/// A routine's picture: its When as a `TimeTile` ("7:00", "2 h" over "every", "12:30" over "M–F"), or a glyph for one
+/// an event or a link starts. A paused routine's tile dims.
+struct RoutineTile: View {
+    let job: KithSchedule
+    var size: CGFloat = 46
+
+    var body: some View {
+        if let tile = job.tile() {
+            TimeTile(big: tile.big, top: tile.top, size: size, dimmed: job.paused)
+        } else {
+            TileIcon(systemName: symbol, size: size)
+        }
+    }
+
+    private var symbol: String {
+        switch job.trigger?.type {
+        case "webhook": "link"
+        case "event": "bolt"
+        default: "clock"
+        }
+    }
+}
+
+/// One routine in a list (Routines page board v4): the When as the picture, the title, one line saying when it runs and how
+/// the last run went, and ONE thing at the end: a busy orb while it runs, "Run again" after a failure, else a chevron.
+/// There is no switch here; Pause and Run now live on the routine's page. The row opens that page.
 struct KithRoutineRow: View {
     let job: KithSchedule
     let busy: Bool
     let offline: Bool
-    /// The row's title opens the editor.
-    var edit: () -> Void = {}
-    let setPaused: (Bool) -> Void
-    let runNow: () -> Void
-    @State private var open = false
+    let open: () -> Void
+    let runAgain: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                Button(action: edit) {
-                    SheetRow(icon: "clock", title: job.title, detail: detail)
+        let line = job.rowLine()
+        PageRow(title: job.title, subtitle: line.text, shorter: line.shorter, trailing: trailing(line.end), warning: line.warning,
+                dimmed: line.dimmed, open: open) {
+            RoutineTile(job: job)
+        }
+        // The row's own button opens the page, so the pill is a second button laid over its end.
+        .overlay(alignment: .trailing) {
+            if line.end == .runAgain {
+                Button(action: runAgain) {
+                    Text("Run again")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.text)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Palette.bubbleAgent, in: Capsule())
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(offline)
-                Button { withAnimation(Motion.layout) { open.toggle() } } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Palette.muted.opacity(0.7))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(open ? "Hide details" : "Show details")
-                Toggle(isOn: Binding(get: { !job.paused }, set: { setPaused(!$0) })) { EmptyView() }
-                    .toggleStyle(.kith)
-                    .fixedSize()
-                    .accessibilityLabel(job.title)
-                    .disabled(busy || offline)
-            }
-            if open {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !job.task.isEmpty { Text(job.task).font(.system(size: 12.5)).foregroundStyle(Palette.secondary) }
-                    Button(action: runNow) {
-                        SheetRow(icon: "play.fill", title: job.isRunning ? "Running…" : "Run now", accent: true)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy || offline || job.isRunning)
-                }
-                .padding(.leading, 29)
+                .buttonStyle(PressScale())
+                .disabled(busy || offline)
+                .padding(.trailing, 12)
             }
         }
     }
 
-    /// Cadence and next run, then how the last run went.
-    private var detail: String {
-        var first = job.plainCron
-        if !job.paused, let next = job.nextRun, next.date > .now { first += " · next in \(RelativeTime.until(next.date))" }
-        return first.isEmpty ? lastRun : first + "\n" + lastRun
+    private func trailing(_ end: ScheduleRowLine.End) -> PageRowTrailing {
+        switch end {
+        case .chevron: .chevron
+        case .busy: .busy
+        // The pill is drawn over the row, not by it.
+        case .runAgain: .none
+        }
     }
+}
 
-    private var lastRun: String {
-        if job.isRunning { return "Running" }
-        if job.paused { return job.lastRun.map { "Paused · last run \(kithAgo($0.date))" } ?? "Paused" }
-        guard let last = job.lastRun else { return "Never run" }
-        let result = job.lastStatus == "done" || job.lastStatus == nil ? "Done" : job.lastStatus!.capitalized
-        return "\(result) \(kithAgo(last.date))"
+/// Puts words in an agent's composer and opens its chat: where a failed routine's "Ask <agent>" and the agent page's
+/// "Ask <agent> for a routine" go. Nothing is sent: the person reads it and sends.
+@MainActor
+enum RoutineChat {
+    /// `leave` is what closes the agent's own sheet when the person came from its page; without it the sheet this runs in closes.
+    static func open(botId: String, text: String, model: BotStore, accounts: AccountStore?, dismiss: DismissModalAction, leave: (() -> Void)? = nil) {
+        let current = model.composerDraft(for: botId)
+        model.setComposerDraft(current.isEmpty ? text : current + "\n" + text, for: botId)
+        if let leave { leave() } else { dismiss() }
+        if let accounts {
+            accounts.selection = BotReference(accountId: accounts.selection?.accountId, computerId: model.computer.id, botId: botId)
+        }
     }
 }
