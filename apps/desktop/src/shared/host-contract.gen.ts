@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '7c8acac4cb33d0aa30da0c5b319a4517d9b592342a9005abf531c83db25a3e64'
+export const CONTRACT_SHA256 = 'd753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -206,7 +206,7 @@ export interface GrantedAgent {
   role: AgentRole
 }
 
-/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. */
+/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. */
 export interface Hello {
   hostId: string
   computerId: string
@@ -230,6 +230,7 @@ export interface Hello {
   cli?: unknown | null
   nativeBots?: number | null
   wakeRunner?: boolean | null
+  memberLeave?: boolean | null
 }
 
 /** An agent's card as a member sees it: only what it says about itself. */
@@ -1221,7 +1222,13 @@ export interface PersonChatDevice {
   addedAt: number
 }
 
-/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. */
+/** A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay. */
+export interface PersonChatLeft {
+  at: number
+  agents: string[]
+}
+
+/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave. */
 export interface PersonChatContact {
   contactId: string
   userId: string
@@ -1233,6 +1240,7 @@ export interface PersonChatContact {
   lastMessage?: PersonChatMessage | null
   unread: number
   devicesAdded: PersonChatDevice[]
+  left?: PersonChatLeft | null
 }
 
 export interface PersonChats {
@@ -2051,6 +2059,7 @@ export interface Types {
   PersonChatAgent: PersonChatAgent
   PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
+  PersonChatLeft: PersonChatLeft
   PersonChatContact: PersonChatContact
   PersonChats: PersonChats
   PersonChatPage: PersonChatPage
@@ -2555,7 +2564,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
-    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
+    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?', memberLeave: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner', 'memberLeave'] },
     KithCard: { fields: { name: 'string?', description: 'string?', avatar: 'json?' }, mayOmit: ['name', 'description', 'avatar'] },
     KithInfo: { fields: { info: 'KithCard?', fetchedAt: 'int', error: 'string?' }, mayOmit: ['error'] },
     WorkingLane: { fields: { chat: 'string', thread: 'string?' } },
@@ -2671,7 +2680,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
     PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
-    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
+    PersonChatLeft: { fields: { at: 'int', agents: '[string]' } },
+    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]', left: 'PersonChatLeft?' }, mayOmit: ['left'] },
     PersonChats: { fields: { contacts: '[PersonChatContact]' } },
     PersonChatPage: { fields: { messages: '[PersonChatMessage]', more: 'bool' } },
     PersonChatSent: { fields: { msgId: 'string', status: 'string', sentAt: 'int' } },

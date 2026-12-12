@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 35;
+pub(super) const SCHEMA: i64 = 36;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -109,12 +109,29 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_32(c, version)?;
     migrate_33(c)?;
     migrate_34(c)?;
-    migrate_35(c)
+    migrate_35(c)?;
+    migrate_36(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 36: members who left (designs/2026-12-07-leave): one row per membership the cloud listed as left that this Mac has
+/// forgotten the person of (`people_left`, the membership id is the key so a second pull inserts nothing), with the name and
+/// the agents as they were before the forget removed them, when the cloud says they left, and whether the Feed line was written.
+fn migrate_36(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS people_left(
+            membership_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, agents_json TEXT NOT NULL,
+            left_at INTEGER NOT NULL, noticed INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS people_left_user ON people_left(user_id, left_at);
+         INSERT INTO kv(k, v) VALUES('schema', '36') ON CONFLICT(k) DO UPDATE SET v = '36';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 35: Feed topics (a tool post's fold slug is its topic). `content_rev` counts the writes that changed what the card shows
 /// (the `basis` a write is checked against), `life` how many times the topic was started (a write to an ended topic starts
@@ -1101,5 +1118,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(row, (0, 1, None, None));
+    }
+
+    #[test]
+    fn schema_thirty_six_makes_an_empty_people_left_and_a_second_insert_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let s = Store::open(&db).unwrap();
+        // A store as it was at 35: no people_left.
+        s.exec_for_test("DROP TABLE people_left; UPDATE kv SET v = '35' WHERE k = 'schema';");
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        assert!(s.people_left_unnoticed().unwrap().is_empty());
+        let row = crate::store::PeopleLeft {
+            membership_id: "mem_a".into(),
+            user_id: "user_a".into(),
+            name: "Ben".into(),
+            agents: vec![crate::store::LeftAgent { agent: "house".into(), name: "House".into() }],
+            left_at: 7,
+            noticed: false,
+        };
+        assert!(s.put_people_left(&row).unwrap());
+        assert!(!s.put_people_left(&crate::store::PeopleLeft { name: "Other".into(), ..row.clone() }).unwrap());
+        assert_eq!(s.left_of_user("user_a").unwrap(), row);
     }
 }
