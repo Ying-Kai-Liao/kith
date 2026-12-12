@@ -165,6 +165,8 @@ modes=(
   "demo-keys-keychain|-kithDemoScreens keys-keychain"
   "demo-keys-onepassword|-kithDemoScreens keys-onepassword"
   "demo-keys-managers|-kithDemoScreens keys-managers"
+  "demo-keys-claude|-kithDemoScreens keys-claude"
+  "demo-keys-service|-kithDemoScreens keys-service"
   "demo-extensions|-kithDemoScreens extensions"
   "demo-extensions-installed|-kithDemoScreens installed"
   "demo-extensions-skills|-kithDemoScreens extensions-skills"

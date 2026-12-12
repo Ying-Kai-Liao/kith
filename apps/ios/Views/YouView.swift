@@ -1,5 +1,6 @@
 import KithKit
 import KithUI
+import Observation
 import SwiftUI
 import WidgetKit
 
@@ -13,7 +14,6 @@ struct YouView: View {
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var route: YouRoute?
-    @State private var showKeys = false
     @State private var showBots = false
     /// The computer's people, for the names on a device waiting to connect.
     @State private var names: PeopleStore?
@@ -24,17 +24,24 @@ struct YouView: View {
     @State private var confirmSignOut = false
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
-    @State private var keys: KeysStore?
-    /// The computer `keys` was built for: another owned computer gets its own store.
-    @State private var keysComputer: ComputerID?
+    /// The Keys store and the computer it was built for (another owned computer gets its own store). A reference the
+    /// pushed Keys page watches itself, so it fills in when `load()` makes the store after the page was pushed.
+    @State private var keysHolder = YouKeysHolder()
+    private var keys: KeysStore? {
+        get { keysHolder.keys }
+        nonmutating set { keysHolder.keys = newValue }
+    }
+    private var keysComputer: ComputerID? {
+        get { keysHolder.computer }
+        nonmutating set { keysHolder.computer = newValue }
+    }
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     /// The call engine the Voice settings keep on this phone (`VoiceSettings.engineKey`, which is not visible here).
     @AppStorage("callEngine") private var voiceEngine = "device"
 
     init(opening: YouOpening? = nil) {
         self.opening = opening
-        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : nil)
-        _showKeys = State(initialValue: opening == .keys)
+        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : opening == .keys ? .keys : nil)
         _showBots = State(initialValue: opening == .bots)
     }
 
@@ -96,7 +103,7 @@ struct YouView: View {
                             PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { route = .extensions }) {
                                 TileIcon(systemName: "puzzlepiece.extension")
                             }
-                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { showKeys = true }) {
+                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { route = .keys }) {
                                 TileIcon(systemName: "key")
                             }
                             .accessibilityHint("Service keys on \(store.hostName)")
@@ -189,14 +196,6 @@ struct YouView: View {
                 YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
             } else {
                 BotsView(stores: botStores)
-            }
-        }
-        .kithSheet(isPresented: $showKeys) {
-            if let store = ownedStore {
-                // The one store `load()` made; a store built here would restart its load on every render.
-                if let keys, keysComputer == store.computer.id {
-                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
-                }
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -357,6 +356,7 @@ struct YouView: View {
         case .account: AccountSwitcherView(pushed: true)
         case .usage: YouUsagePage()
         case .extensions: YouExtensionsPage()
+        case .keys: YouKeysPage(holder: keysHolder)
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
@@ -401,6 +401,7 @@ struct YouView: View {
         let made = KeysStore(store: store)
         keys = made
         keysComputer = store.computer.id
+        keysHolder.hostName = store.hostName
         return made
     }
 
@@ -430,11 +431,52 @@ struct YouView: View {
 }
 
 /// What You opens on when a hook or screenshot asks for it.
+/// What You keeps for the Keys page: the store `load()` made and the computer it is for.
+@MainActor @Observable final class YouKeysHolder {
+    var keys: KeysStore?
+    var computer: ComputerID?
+    var hostName = ""
+}
+
+/// Keys and accounts pushed from You. Before the store exists it shows the page's own shapes, never an empty page.
+private struct YouKeysPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    let holder: YouKeysHolder
+
+    var body: some View {
+        // Like Extensions, the page finds the owned computer itself: You's own `load()` may not have made the store (or
+        // may have made it for another computer) by the time this page is on screen.
+        let store = youOwnedStore(app: app, accounts: accounts)
+        Group {
+            if let keys = holder.keys, store == nil || holder.computer == store?.computer.id {
+                KeysAndAccountsView(keys: keys, hostName: holder.hostName, root: false, back: "You")
+            } else {
+                InnerPage("Keys and accounts", back: "You") {
+                    TileIcon(systemName: "key", size: 36)
+                } context: {
+                    EmptyView()
+                } content: {
+                    PageSection("Services") { PageSkeleton(rows: 4) }
+                }
+            }
+        }
+        .task(id: store?.computer.id) {
+            guard let store, holder.keys == nil || holder.computer != store.computer.id else { return }
+            let made = KeysStore(store: store)
+            holder.keys = made
+            holder.computer = store.computer.id
+            holder.hostName = store.hostName
+            await made.load()
+        }
+    }
+}
+
 enum YouOpening { case widgets, keys, bots, extensions }
 
 /// Where a pushed page of You goes.
 enum YouRoute: Hashable, Identifiable {
-    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions
+    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions, keys
     case sharer(YouSharer)
 
     var id: Self { self }

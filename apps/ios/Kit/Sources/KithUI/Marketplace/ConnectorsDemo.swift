@@ -6,7 +6,7 @@ import SwiftUI
 /// `who-can-use`, `installed`, `agent-connectors` and the `composio-*` ones (apps, connect, connected, manage,
 /// manage-signedout). Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-end", "chat-apps", "you-extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors",
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "you-extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors",
                                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
@@ -72,7 +72,9 @@ enum ConnectorsDemo {
     }
 
     static var modelAccounts: [HarnessAccount] {
-        [HarnessAccount(id: "claude", harness: "claude", windows: [.init(name: "seven_day", percent: 38)]),
+        [HarnessAccount(id: "claude", harness: "claude",
+                        windows: [.init(name: "seven_day", percent: 38, resetsAt: Date().addingTimeInterval(3 * 86_400)),
+                                  .init(name: "five_hour", percent: 24, resetsAt: Date().addingTimeInterval(2 * 3_600))]),
          HarnessAccount(id: "codex", harness: "codex")]
     }
 
@@ -164,6 +166,8 @@ public struct DemoKeysScreen: View {
         case "keys-connector-signedout": .connector("linear")
         case "keys-keychain": .keychain
         case "keys-onepassword": .onePassword
+        case "keys-claude": .model("claude")
+        case "keys-service": .service("github")
         default: nil
         }
     }
