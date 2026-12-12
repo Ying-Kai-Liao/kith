@@ -20,26 +20,56 @@ struct DisplayPage: View {
     }
 
     var body: some View {
-        PageScroll {
+        InnerPage("Display", back: "You") {
+            TileIcon(systemName: "sun.max").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine("This iPhone")
+        } content: {
+            ChatPreview()
             PageSection("Look") {
-                SettingMenuRow("Appearance", icon: "circle.lefthalf.filled", selection: $appearance,
-                               options: AppearancePreference.allCases.map { ($0.rawValue, $0.label) })
-                SettingMenuRow("Text size", icon: "textformat.size", selection: $textSize,
-                               options: TextSizePreference.allCases.map { ($0.rawValue, $0.label) })
-                PageFooter("Appearance and text size follow iOS Settings by default. Light, Dark, Small, Large and Extra large replace them inside Kith.") // pronoun-ok: about bots, agents or things
+                PageGrid {
+                    SettingMenuRow("Appearance", icon: "circle.lefthalf.filled", selection: $appearance,
+                                   options: AppearancePreference.allCases.map { ($0.rawValue, $0.label) })
+                    SettingMenuRow("Text size", icon: "textformat.size", selection: $textSize,
+                                   options: TextSizePreference.allCases.map { ($0.rawValue, $0.label) })
+                }
             }
             PageSection("Chats") {
-                SettingMenuRow("Chat order", icon: "person.2", selection: $crewOrder,
-                               options: CrewOrderMode.allCases.map { ($0.rawValue, $0.label) })
-                PageFooter(crewOrder == CrewOrderMode.manual.rawValue
-                           ? "Your drag order for every room, synced to your computers. Pinned rooms stay on top."
-                           : "Pinned rooms first, then rooms that need you, then working, then recent. Pinned rooms can still be dragged.")
+                PageGrid {
+                    SettingMenuRow("Chat order", icon: "person.2", selection: $crewOrder,
+                                   options: CrewOrderMode.allCases.map { ($0.rawValue, $0.label) })
+                }
             }
             if let owner {
                 ReplyCardsPageSection(store: owner)
             }
         }
-        .page("Display", pushed: true)
+    }
+}
+
+/// Two bubbles on the sky, so a change of appearance or text size shows at once.
+private struct ChatPreview: View {
+    var body: some View {
+        PreviewSky {
+            VStack(alignment: .trailing, spacing: 8) {
+                Text("Can you check the backup?")
+                    .font(.body).foregroundStyle(Palette.text)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Palette.bubbleUser, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                HStack(alignment: .top, spacing: 8) {
+                    BotAvatar(portrait: nil, id: "devops", size: 22).padding(.top, 2)
+                    Text("Last night's backup finished at 3:12. The drive has room for 9 more days.")
+                        .font(.body).foregroundStyle(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preview of a chat")
     }
 }
 
@@ -52,13 +82,11 @@ private struct ReplyCardsPageSection: View {
     var body: some View {
         if let on {
             PageSection("Replies") {
-                SettingToggleRow("Result cards for replies", icon: "rectangle.on.rectangle",
-                                 isOn: Binding(get: { on }, set: { next in Task { await set(next) } }))
-                if let error {
-                    PageErrorLine(error)
-                } else {
-                    PageFooter("Lets a reply that reads like a result become a card. The card uses the reply's own words and the reply stays one tap away.")
+                PageGrid {
+                    SettingToggleRow("Result cards", subtitle: "Long replies open as a card", icon: "rectangle.on.rectangle",
+                                     isOn: Binding(get: { on }, set: { next in Task { await set(next) } }))
                 }
+                if let error { PageErrorLine(error) }
             }
         } else {
             Color.clear.frame(height: 0)

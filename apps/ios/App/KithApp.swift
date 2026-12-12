@@ -176,6 +176,10 @@ private struct DebugHooks: ViewModifier {
             NavigationStack {
                 switch youScreen {
                 case "you-display": DisplayPage()
+                case "you-voice", "you-voice-live":
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        VoiceChatSettingsView(pushed: true).environment(store)
+                    }
                 case "you-privacy": PrivacyPage()
                 case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
@@ -307,7 +311,7 @@ private struct DebugHooks: ViewModifier {
                 case "computers", "computers-bottom", "account", "account-devices", "machine",
                      "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
-                case "widgets": youScreen = "you-widgets"
+                case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
@@ -382,6 +386,10 @@ private struct DebugHooks: ViewModifier {
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
+                case "you-voice", "you-voice-live":
+                    // The live shot shows the provider's cards; the other keeps the on-device engine.
+                    UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
+                    youScreen = screen
                 case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
