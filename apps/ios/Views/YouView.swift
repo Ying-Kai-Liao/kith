@@ -440,21 +440,34 @@ struct YouView: View {
 
 /// Keys and accounts pushed from You. Before the store exists it shows the page's own shapes, never an empty page.
 private struct YouKeysPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
     let holder: YouKeysHolder
 
     var body: some View {
-        // The store comes from the holder, not from You's own state: a destination built before the computer was known
-        // keeps what it was given.
-        if let keys = holder.keys {
-            KeysAndAccountsView(keys: keys, hostName: holder.hostName, root: false, back: "You")
-        } else {
-            InnerPage("Keys and accounts", back: "You") {
-                TileIcon(systemName: "key", size: 36)
-            } context: {
-                EmptyView()
-            } content: {
-                PageSection("Services") { PageSkeleton(rows: 4) }
+        // Like Extensions, the page finds the owned computer itself: You's own `load()` may not have made the store (or
+        // may have made it for another computer) by the time this page is on screen.
+        let store = youOwnedStore(app: app, accounts: accounts)
+        Group {
+            if let keys = holder.keys, store == nil || holder.computer == store?.computer.id {
+                KeysAndAccountsView(keys: keys, hostName: holder.hostName, root: false, back: "You")
+            } else {
+                InnerPage("Keys and accounts", back: "You") {
+                    TileIcon(systemName: "key", size: 36)
+                } context: {
+                    EmptyView()
+                } content: {
+                    PageSection("Services") { PageSkeleton(rows: 4) }
+                }
             }
+        }
+        .task(id: store?.computer.id) {
+            guard let store, holder.keys == nil || holder.computer != store.computer.id else { return }
+            let made = KeysStore(store: store)
+            holder.keys = made
+            holder.computer = store.computer.id
+            holder.hostName = store.hostName
+            await made.load()
         }
     }
 }
