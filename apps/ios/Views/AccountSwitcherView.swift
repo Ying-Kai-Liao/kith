@@ -191,7 +191,7 @@ struct GoogleSignInButton: View {
                 if account.isBusy { Spinner(size: 18) }
             }
             .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .frame(maxWidth: .infinity, minHeight: 26)
         }
         .buttonStyle(.secondary)
         .disabled(account.isBusy)
@@ -214,7 +214,7 @@ struct GitHubSignInButton: View {
                 if account.isBusy { Spinner(size: 18) }
             }
             .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .frame(maxWidth: .infinity, minHeight: 26)
         }
         .buttonStyle(.secondary)
         .disabled(account.isBusy)
