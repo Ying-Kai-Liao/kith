@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (the commit that adds the host half of Leave).
-SYNC=2851bf0a74bde5a8014b972d7040ab17c423918d
+SYNC=fd03b6dae165e3725826bc4047438f0dac061808
 
 FILES=(
   serve/host/src/remote/left.rs         # the pull's first step: the left rows, one AUTH_WRITES hold, person found by invite then membership, forget_whole, people_left, the ack
