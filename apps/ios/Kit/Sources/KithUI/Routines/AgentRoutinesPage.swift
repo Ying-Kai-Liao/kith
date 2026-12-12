@@ -11,8 +11,6 @@ struct AgentRoutinesPage: View {
     var kith: KithInfoStore?
     /// Closes the agent's sheet, for the ways out to its chat.
     let leave: () -> Void
-    /// Back to the agent's page: this page is swapped in by state, not pushed.
-    let goBack: () -> Void
     @Environment(BotStore.self) private var model
     @State private var opened: RoutineRef?
     @State private var creating = false
@@ -37,7 +35,6 @@ struct AgentRoutinesPage: View {
                 PageEmptyLine("Routines show here once Kith answers.")
             }
         }
-        .onBack(goBack)
         .navigationDestination(item: $opened) { ref in
             if let job = schedules.first(where: { $0.id == ref.routineId }) {
                 RoutinePage(botId: botId, job: job, agentName: name, back: "Routines", kith: kith, leave: leave)
