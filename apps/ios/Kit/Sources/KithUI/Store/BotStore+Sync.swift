@@ -97,6 +97,7 @@ extension BotStore {
         guard !Task.isCancelled, !retired else { return }
         // hello first: whatever the version change shows (notices, reminders) reads it.
         hello = h
+        storage.memberLeave[computer.id] = h.memberLeave == true
         // Pending bots come back from the host on every connect, so a card survives a restart.
         Task { [weak self] in await self?.botGuests.refresh() }
         Task { [weak self] in await self?.refreshMyRooms() }

@@ -1262,7 +1262,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.team_full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45   # 22 rows: 12 minutes on run 48064415210, still running at 20 on run 48448305598
+    timeout-minutes: 40   # 22 rows, about 10 min on a CI runner (615 s in run 48896659926); 4 rows at a time
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

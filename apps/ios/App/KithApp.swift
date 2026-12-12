@@ -395,7 +395,7 @@ private struct DebugHooks: ViewModifier {
                     // The live shot shows the provider's cards; the other keeps the on-device engine.
                     UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
                     youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
@@ -414,7 +414,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "call", "incoming-call": agentScreen = screen
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 case "contact-sheet", "contact-sheet-long":
                     contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
@@ -882,6 +882,25 @@ final class AppStore {
             accounts.lastError = error.localizedDescription
         }
     }
+}
+
+extension AppStore {
+    /// Ends this account's own membership on each of a sharer's computers (see `MemberLeave`). Unlike `revokeAccess`,
+    /// which only takes back this iPhone's grant, this ends the person's membership for all their devices.
+    func leave(_ targets: [MemberLeave.Target], owner: String) async -> MemberLeave.Outcome {
+        guard let cloud else { return .failed(MemberLeaveWords.refused(owner: owner)) }
+        return await MemberLeave.leave(targets, owner: owner, deps: AppLeaveDeps(cloud: cloud, accounts: accounts))
+    }
+}
+
+@MainActor
+private struct AppLeaveDeps: MemberLeaveDeps {
+    let cloud: CloudClient
+    let accounts: AccountStore
+
+    func leave(_ computer: ComputerID, membershipId: String) async throws { try await cloud.leaveComputer(computer, membershipId: membershipId) }
+    func forget(_ computer: ComputerID) { accounts.forget(computer) }
+    func refresh() async { await accounts.refreshCloud() }
 }
 
 /// A call answered in the system call UI, for the in-app voice call that follows.

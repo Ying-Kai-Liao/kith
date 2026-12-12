@@ -162,9 +162,11 @@ public struct PageEndButton: View {
     let role: ButtonRole?
     let confirm: (title: String, message: String, action: String)?
     let action: () -> Void
-    @State private var asking = false
+    @State private var asking: Bool
 
-    public init(_ title: String, role: ButtonRole? = nil, confirm: (title: String, message: String, action: String)? = nil, action: @escaping () -> Void) {
+    /// `asking` opens the confirmation at once (screenshots of it).
+    public init(_ title: String, role: ButtonRole? = nil, confirm: (title: String, message: String, action: String)? = nil, asking: Bool = false, action: @escaping () -> Void) {
+        _asking = State(initialValue: asking)
         self.title = title
         self.role = role
         self.confirm = confirm
