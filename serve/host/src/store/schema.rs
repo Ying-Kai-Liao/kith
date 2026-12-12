@@ -1131,7 +1131,7 @@ mod tests {
         drop(s);
         let s = Store::open(&db).unwrap();
         assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
-        assert!(s.people_left_unnoticed().unwrap().is_empty());
+        assert_eq!(s.people_left_unnoticed().unwrap().len(), 0);
         let row = crate::store::PeopleLeft {
             membership_id: "mem_a".into(),
             user_id: "user_a".into(),
