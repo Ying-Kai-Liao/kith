@@ -80,7 +80,7 @@ struct AccountSwitcherView: View {
 /// under it, the current one ringed in ink, then Add, which shows the sign-in buttons right there.
 struct SwitchAccountSection: View {
     @Environment(AccountSession.self) private var account
-    @State private var switching = false
+    @State private var switching = DemoScreens.name == "you-switch"
     @State private var addingAccount = false
 
     /// Only a signed-in build that takes more than one account, or already holds them.
