@@ -405,6 +405,12 @@ private struct DebugHooks: ViewModifier {
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 case "contact-sheet", "contact-sheet-long":
                     contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
+                case "room-info-bot":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                    roomScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
