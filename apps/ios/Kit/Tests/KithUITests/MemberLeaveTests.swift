@@ -90,7 +90,14 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         let targets = MemberLeave.targets(ids: ["a", "b"], cloud: list, reported: ["a": true, "b": false])
         let outcome = await MemberLeave.leave(targets, owner: "Kai", deps: deps)
         #expect(deps.calls.map(\.computer) == ["a"])
-        #expect(outcome == .failed("Left on Studio Mac. Kai's MacBook didn't answer. Try again."))
+        #expect(outcome == .failed("Left on Studio Mac. Kai's MacBook needs an update before you can leave it."))
+    }
+
+    @Test func everyTargetSkippedKeepsTheRefusedLine() async {
+        let deps = FakeLeave()
+        let targets = MemberLeave.targets(ids: ["b"], cloud: [cloud("b", "Kai's MacBook", role: .member, membership: "mem_b")], reported: [:])
+        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused))
+        #expect(deps.calls.isEmpty)
     }
 
     @Test func theGateNeedsAReportedMemberLeave() {

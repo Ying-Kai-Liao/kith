@@ -53,13 +53,14 @@ public enum MemberLeave {
     @MainActor public static func leave(_ targets: [Target], owner: String, deps: any MemberLeaveDeps) async -> Outcome {
         var left: [String] = []
         var failed: [String] = []
+        // Never called: an old Mac or cloud, which is not the same as a call that did not answer.
+        var skipped: [String] = []
         var offline = true
         for target in targets {
             // An old computer (no reported leave) or an old cloud (no membership id) is not left: a wrong call would
             // end nothing, or the wrong membership.
             guard target.reported, let membership = target.membershipId else {
-                failed.append(target.name)
-                offline = false
+                skipped.append(target.name)
                 continue
             }
             do {
@@ -72,9 +73,9 @@ public enum MemberLeave {
             }
         }
         if !left.isEmpty { await deps.refresh() }
-        if failed.isEmpty { return .left }
-        if left.isEmpty { return .failed(offline ? MemberLeaveWords.noConnection : MemberLeaveWords.refused) }
-        return .failed(MemberLeaveWords.partial(left: left, failed: failed))
+        if failed.isEmpty && skipped.isEmpty { return .left }
+        if left.isEmpty { return .failed(offline && !failed.isEmpty && skipped.isEmpty ? MemberLeaveWords.noConnection : MemberLeaveWords.refused) }
+        return .failed(MemberLeaveWords.partial(left: left, failed: failed, skipped: skipped))
     }
 
     private static func isOffline(_ error: Error) -> Bool { error is URLError }
@@ -97,8 +98,11 @@ public enum MemberLeaveWords {
 
     public static let noConnection = "Couldn't leave: no connection. Nothing changed. Try again."
     public static let refused = "Kith couldn't finish leaving. Nothing changed. Try again."
-    public static func partial(left: [String], failed: [String]) -> String {
-        "Left on \(OwnAccountWords.list(left)). \(OwnAccountWords.list(failed)) didn't answer. Try again."
+    public static func partial(left: [String], failed: [String], skipped: [String] = []) -> String {
+        var line = "Left on \(OwnAccountWords.list(left))."
+        if !failed.isEmpty { line += " \(OwnAccountWords.list(failed)) didn't answer." }
+        if !skipped.isEmpty { line += " \(OwnAccountWords.list(skipped)) \(skipped.count == 1 ? "needs" : "need") an update before you can leave it." }
+        return failed.isEmpty ? line : line + " Try again."
     }
     public static func toast(owner: String) -> String { "You left \(InviteeCrew.possessive(owner)) agents. Your chat with \(owner) stays." }
 }
