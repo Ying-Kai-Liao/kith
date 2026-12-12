@@ -104,6 +104,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             // This host drives the wake queue's clock and runs its turns by id (`cards/resume/wake_clock.rs`) with the ask bridge
             // after each tick: the `wake` module's step reads it (design 2026-11-21-wake-s4 section 4).
             hello["wakeRunner"] = true.into();
+            // This host's pull forgets a member who left (`remote::left`): the app shows Leave only to a computer that does.
+            hello["memberLeave"] = true.into();
             hello
         }
         "refreshBackends" => {

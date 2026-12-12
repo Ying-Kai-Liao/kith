@@ -213,15 +213,18 @@ public struct PagePillPair: View {
 
     let primary: Item
     let secondary: Item
+    /// False when something else on the page holds the one filled button (an alert's action): both pills are plain then.
+    let primaryFilled: Bool
 
-    public init(primary: Item, secondary: Item) {
+    public init(primary: Item, secondary: Item, primaryFilled: Bool = true) {
         self.primary = primary
         self.secondary = secondary
+        self.primaryFilled = primaryFilled
     }
 
     public var body: some View {
         HStack(spacing: 10) {
-            pill(primary, fill: Palette.text, ink: Palette.background)
+            primaryFilled ? pill(primary, fill: Palette.text, ink: Palette.background) : pill(primary, fill: Palette.bubbleAgent, ink: Palette.text)
             pill(secondary, fill: Palette.bubbleAgent, ink: Palette.text)
         }
     }
@@ -275,7 +278,7 @@ public struct PageAlert: View {
             Image(systemName: systemImage).font(.system(size: 17)).foregroundStyle(Palette.attention).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                Text(detail).font(.subheadline).foregroundStyle(Palette.secondary)
+                if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Palette.secondary) }
                 if let action {
                     Button(action: action.run) {
                         Text(action.title)

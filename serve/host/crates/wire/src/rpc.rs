@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "7c8acac4cb33d0aa30da0c5b319a4517d9b592342a9005abf531c83db25a3e64";
+pub const CONTRACT_SHA256: &str = "d753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -783,7 +783,7 @@ pub struct GrantedAgent {
     pub role: AgentRole,
 }
 
-/// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods.
+/// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
@@ -820,6 +820,8 @@ pub struct Hello {
     pub native_bots: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_runner: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_leave: Option<bool>,
 }
 
 /// An agent's card as a member sees it: only what it says about itself.
@@ -2222,7 +2224,15 @@ pub struct PersonChatDevice {
     pub added_at: i64,
 }
 
-/// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began.
+/// A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatLeft {
+    pub at: i64,
+    pub agents: Vec<String>,
+}
+
+/// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonChatContact {
@@ -2239,6 +2249,8 @@ pub struct PersonChatContact {
     pub last_message: Option<PersonChatMessage>,
     pub unread: i64,
     pub devices_added: Vec<PersonChatDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<PersonChatLeft>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -3485,7 +3497,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "SendFrom", fields: &[("botId", "string"), ("rootId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "StoreHealth", fields: &[("writable", "bool"), ("unsaved", "int"), ("dropped", "int"), ("error", "string?")], may_omit: &["error"] },
         crate::check::TypeSchema { name: "GrantedAgent", fields: &[("agent", "string"), ("name", "string?"), ("role", "AgentRole")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Hello", fields: &[("hostId", "string"), ("computerId", "string"), ("signKey", "string"), ("boxKey", "string"), ("name", "string"), ("version", "string"), ("protocol", "int"), ("minProtocol", "int"), ("os", "string"), ("rev", "int"), ("store", "StoreHealth"), ("grantedAgents", "[GrantedAgent]?"), ("cloud", "string?"), ("device", "Device?"), ("home", "string?"), ("backends", "json?"), ("screen", "json?"), ("analytics", "json?"), ("urls", "json?"), ("cli", "json?"), ("nativeBots", "int?"), ("wakeRunner", "bool?")], may_omit: &["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner"] },
+        crate::check::TypeSchema { name: "Hello", fields: &[("hostId", "string"), ("computerId", "string"), ("signKey", "string"), ("boxKey", "string"), ("name", "string"), ("version", "string"), ("protocol", "int"), ("minProtocol", "int"), ("os", "string"), ("rev", "int"), ("store", "StoreHealth"), ("grantedAgents", "[GrantedAgent]?"), ("cloud", "string?"), ("device", "Device?"), ("home", "string?"), ("backends", "json?"), ("screen", "json?"), ("analytics", "json?"), ("urls", "json?"), ("cli", "json?"), ("nativeBots", "int?"), ("wakeRunner", "bool?"), ("memberLeave", "bool?")], may_omit: &["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner", "memberLeave"] },
         crate::check::TypeSchema { name: "KithCard", fields: &[("name", "string?"), ("description", "string?"), ("avatar", "json?")], may_omit: &["name", "description", "avatar"] },
         crate::check::TypeSchema { name: "KithInfo", fields: &[("info", "KithCard?"), ("fetchedAt", "int"), ("error", "string?")], may_omit: &["error"] },
         crate::check::TypeSchema { name: "WorkingLane", fields: &[("chat", "string"), ("thread", "string?")], may_omit: &[] },
@@ -3601,7 +3613,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatAgent", fields: &[("agent", "string"), ("name", "string"), ("level", "string"), ("joinedAt", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatAgents", fields: &[("agents", "[PersonChatAgent]")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("addedAt", "int")], may_omit: &[] },
-        crate::check::TypeSchema { name: "PersonChatContact", fields: &[("contactId", "string"), ("userId", "string"), ("personId", "string?"), ("live", "bool"), ("mine", "bool"), ("epoch", "int"), ("endedBy", "string?"), ("lastMessage", "PersonChatMessage?"), ("unread", "int"), ("devicesAdded", "[PersonChatDevice]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatLeft", fields: &[("at", "int"), ("agents", "[string]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatContact", fields: &[("contactId", "string"), ("userId", "string"), ("personId", "string?"), ("live", "bool"), ("mine", "bool"), ("epoch", "int"), ("endedBy", "string?"), ("lastMessage", "PersonChatMessage?"), ("unread", "int"), ("devicesAdded", "[PersonChatDevice]"), ("left", "PersonChatLeft?")], may_omit: &["left"] },
         crate::check::TypeSchema { name: "PersonChats", fields: &[("contacts", "[PersonChatContact]")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatPage", fields: &[("messages", "[PersonChatMessage]"), ("more", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatSent", fields: &[("msgId", "string"), ("status", "string"), ("sentAt", "int")], may_omit: &[] },
@@ -3942,6 +3955,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PersonChatAgent" => serde_json::from_value::<PersonChatAgent>(value).map(drop),
         "PersonChatAgents" => serde_json::from_value::<PersonChatAgents>(value).map(drop),
         "PersonChatDevice" => serde_json::from_value::<PersonChatDevice>(value).map(drop),
+        "PersonChatLeft" => serde_json::from_value::<PersonChatLeft>(value).map(drop),
         "PersonChatContact" => serde_json::from_value::<PersonChatContact>(value).map(drop),
         "PersonChats" => serde_json::from_value::<PersonChats>(value).map(drop),
         "PersonChatPage" => serde_json::from_value::<PersonChatPage>(value).map(drop),
