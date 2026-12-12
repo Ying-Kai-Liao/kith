@@ -29,13 +29,20 @@ pub struct HostFact {
 /// Posts the fact to the owner's Feed, or says why not in the log. Never fails the caller.
 pub fn host_post(hub: &Hub, fact: HostFact) {
     let chat = fact.chat.clone();
-    let Some(w) = write_of(hub, fact) else {
-        tracing::debug!(chat, "feed: a host fact is not the owner's, or has no agent: no post");
-        return;
-    };
-    if let Err(error) = put_post(hub, &w) {
+    if let Err(error) = try_host_post(hub, fact) {
         tracing::warn!(%error, chat, "feed: couldn't post a host fact");
     }
+}
+
+/// [`host_post`] for a writer that retries: `Ok` when the fact was posted or must not be shown (no chat, no agent, an
+/// invitee's), `Err` only when the write itself failed, so the caller keeps its mark and tries again.
+pub fn try_host_post(hub: &Hub, fact: HostFact) -> anyhow::Result<()> {
+    let chat = fact.chat.clone();
+    let Some(w) = write_of(hub, fact) else {
+        tracing::debug!(chat, "feed: a host fact is not the owner's, or has no agent: no post");
+        return Ok(());
+    };
+    put_post(hub, &w).map(drop)
 }
 
 /// The write for a fact, or `None` when it must not be shown: an invitee's chat or item, a chat that is gone, no agent.

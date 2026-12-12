@@ -10,7 +10,7 @@ public enum DemoAgent {
     /// The sheet's tab for a demo screen name.
     static func tab(_ screen: String) -> DetailsTab {
         switch screen {
-        case "agent-memory": .memory
+        case "agent-memory", "agent-memory-history": .memory
         case "agent-settings": .settings
         case "agent-access": .access
         default: .details

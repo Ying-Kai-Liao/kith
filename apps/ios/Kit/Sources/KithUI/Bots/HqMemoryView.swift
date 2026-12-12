@@ -9,60 +9,40 @@ struct HqMemoryTarget: Identifiable, Hashable {
     var id: String { "\(shared ? "shared" : "agent"):\(name):\(line ?? 0)" }
 }
 
-/// An hq agent's Memory page: one memory, the agent's plain files. "About you" (shared with the user's other agents),
-/// "This agent", and the "Tidy-ups" the host makes in the background.
-struct HqMemoryCard: View {
+/// An hq agent's Memory page on the v5 inner-page shell: Notes (About you first, then the agent's own files),
+/// Forget a fact, and one History row that opens the change list as its own page. `back` is the previous page's name;
+/// nil makes it a sheet's first page with Close. `leave` is Back for a page swapped in by state (the agent sheet).
+struct HqMemoryPage: View {
     let botId: String
     let kith: KithInfoStore?
+    var back: String?
+    var leave: (() -> Void)?
     @Environment(BotStore.self) private var host
     @State private var store: HqMemoryStore?
     @State private var target: HqMemoryTarget?
     @State private var undoing: HqTidyUp?
     @State private var fact = ""
     @State private var forgotten: String?
+    #if DEBUG
+    @State private var showHistory = DemoScreens.name == "agent-memory-history"
+    #else
+    @State private var showHistory = false
+    #endif
 
     var body: some View {
-        // One page, as the mock draws it: search, Files, About you, then History.
-        ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 24) {
-                if let store {
-                    if let error = store.writeError {
-                        SheetNote(text: error, danger: true)
-                    }
-                    if let kith {
-                        KithMemorySection(store: kith) { path, line in
-                            // Only Markdown memory files open in the editor.
-                            guard path.lowercased().hasSuffix(".md") else { return }
-                            withAnimation(Motion.layout) { target = HqMemoryTarget(shared: false, name: path, line: line) }
-                        }
-                    }
-                    CardSection("Files", footer: "What this agent keeps in its own memory folder, starting with MEMORY.md.") {
-                        fileRows(store, shared: false)
-                    } accessory: {
-                        Button("History") { withAnimation(Motion.layout) { proxy.scrollTo("memory-history", anchor: .top) } }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Palette.accent)
-                    }
-                    CardSection("Forget a fact", footer: forgotten.map { "No agent will write “\($0)” to memory again. Lines already written stay until you edit them." } // pronoun-ok: about bots, agents or things
-                                    ?? "Keeps a fact out of every agent's memory from now on.") {
-                        forgetRow(store)
-                    }
-                    CardSection("About you", footer: "What you've told your agents about you: your profile, people and projects. Every agent reads it.") {
-                        fileRows(store, shared: true)
-                    }
-                    CardSection("History", footer: "Once you've chatted and the agent has been idle for a few minutes, it tidies its notes. Each tidy can be undone.") {
-                        tidyRows(store)
-                    }
-                    .id("memory-history")
-                } else {
-                    CardSection { SheetNote(text: "Loading memory…") }
-                }
+        Group {
+            if showHistory, let store {
+                historyPage(store)
+            } else {
+                notesPage
             }
         }
         // Memory changes anywhere (the agent, a tidy-up, another device) move the bot's `memoryRev`: read again.
         .task(id: "\(botId)-\(host.bots[botId]?.memoryRev ?? 0)") {
-            let current = store ?? HqMemoryStore(botId: botId) { try await host.ready() }
+            var current = store ?? HqMemoryStore(botId: botId) { try await host.ready() }
+            #if DEBUG
+            if store == nil, DemoScreens.name?.hasPrefix("agent-memory") == true { current = HqMemoryStore.demo(botId: botId) }
+            #endif
             store = current
             await current.load()
         }
@@ -75,6 +55,76 @@ struct HqMemoryCard: View {
                 if let run = undoing { Task { await store?.undoTidy(run) } }
             }]
         }
+    }
+
+    private func open(_ file: HqMemoryFileEntry) {
+        withAnimation(Motion.layout) { target = HqMemoryTarget(shared: file.shared, name: file.name) }
+    }
+
+    // MARK: notes
+
+    private var notesPage: some View {
+        InnerPage("Memory", root: back == nil, back: back) {
+            TileIcon(systemName: "brain").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(host.isOffline ? "\(host.hostName) is offline" : host.hostName)
+        } content: {
+            if let store {
+                if let error = store.writeError { PageErrorLine(error) }
+                if let kith {
+                    KithMemorySection(store: kith) { path, line in
+                        // Only Markdown memory files open in the editor.
+                        guard path.lowercased().hasSuffix(".md") else { return }
+                        withAnimation(Motion.layout) { target = HqMemoryTarget(shared: false, name: path, line: line) }
+                    }
+                }
+                PageSection("Notes") { notes(store) }
+                PageSection("Forget a fact") {
+                    forgetRow(store)
+                    PageFooter(forgotten.map { "No agent will write “\($0)” to memory again. Lines already written stay until you edit them." } // pronoun-ok: about bots, agents or things
+                               ?? "Keeps a fact out of every agent's memory from now on.")
+                }
+                // No section title: the row's own title says it.
+                PageGrid {
+                    PageRow(title: "History", subtitle: "Every change, with Undo", trailing: .chevron, open: { withAnimation(Motion.layout) { showHistory = true } }) {
+                        TileIcon(systemName: "clock.arrow.circlepath")
+                    }
+                }
+            } else {
+                PageSkeleton(rows: 3)
+            }
+        }
+        .onBack(leave)
+    }
+
+    @ViewBuilder private func notes(_ store: HqMemoryStore) -> some View {
+        if let list = store.list {
+            // What you've told your agents about you comes first: every agent reads it.
+            let entries = list.shared + list.agent
+            if entries.isEmpty {
+                PageEmptyLine("No notes yet.", hint: "Notes appear as this agent learns.")
+            } else {
+                PageGrid {
+                    ForEach(entries) { file in
+                        PageRow(title: file.shared ? "About you" : PersonMemorySheet.noteTitle(file.name), subtitle: caption(file), trailing: .chevron, open: { open(file) }) {
+                            TileIcon(systemName: file.shared ? "person.text.rectangle" : "doc.text")
+                        }
+                    }
+                }
+                PageFooter("About you is read by every agent. The rest is what this agent keeps in its own memory folder.")
+            }
+            if let error = store.listError { PageErrorLine(error, retry: { Task { await store.load() } }) }
+        } else if let error = store.listError {
+            PageErrorLine(error, retry: { Task { await store.load() } })
+        } else {
+            PageSkeleton(rows: 3)
+        }
+    }
+
+    private func caption(_ file: HqMemoryFileEntry) -> String {
+        // `user.md` and `MEMORY.md` are listed before they exist.
+        if file.modified == 0 { return "Not created yet" }
+        return "Changed \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
     }
 
     // MARK: forget
@@ -94,87 +144,79 @@ struct HqMemoryCard: View {
             .foregroundStyle(Palette.accent)
             .disabled(store.busy || fact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: files
+    // MARK: history
 
-    @ViewBuilder private func fileRows(_ store: HqMemoryStore, shared: Bool) -> some View {
-        if let error = store.listError {
-            SheetNote(text: error, danger: true)
-        }
-        if let list = store.list {
-            let entries = shared ? list.shared : list.agent
-            if entries.isEmpty {
-                SheetNote(text: shared ? "Nothing shared yet." : "No memory files yet. They appear as this agent learns.") // pronoun-ok: about bots, agents or things
-            }
-            ForEach(entries) { file in
-                Button { withAnimation(Motion.layout) { target = HqMemoryTarget(shared: file.shared, name: file.name) } } label: {
-                    SheetRow(icon: "doc.text", title: file.name, detail: caption(file), chevron: true)
+    private func historyPage(_ store: HqMemoryStore) -> some View {
+        InnerPage("History", back: "Memory") {
+            TileIcon(systemName: "clock.arrow.circlepath").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine("Every change, with Undo")
+        } content: {
+            if let error = store.writeError { PageErrorLine(error) }
+            if let error = store.tidyError {
+                PageErrorLine(error, retry: { Task { await store.load() } })
+            } else if let runs = store.tidyUps {
+                if runs.isEmpty {
+                    PageEmptyLine("Nothing tidied yet.", hint: "Tidy-ups appear after you chat with this agent and it has been idle for a few minutes.")
                 }
-                .buttonStyle(.plain)
+                ForEach(runs) { run in tidyRun(run, store) }
+                PageFooter("Once you've chatted and the agent has been idle for a few minutes, it tidies its notes. Each tidy can be undone.")
+            } else {
+                PageSkeleton(rows: 3)
             }
-        } else if store.listError == nil {
-            SheetNote(text: "Loading memory…")
         }
+        .onBack { withAnimation(Motion.layout) { showHistory = false } }
     }
 
-    private func caption(_ file: HqMemoryFileEntry) -> String {
-        // `user.md` and `MEMORY.md` are listed before they exist.
-        if file.modified == 0 { return "Not created yet" }
-        return "\(kithBytes(file.size)) · \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
-    }
-
-    // MARK: tidy-ups
-
-    @ViewBuilder private func tidyRows(_ store: HqMemoryStore) -> some View {
-        if let error = store.tidyError {
-            SheetNote(text: error, danger: true)
-        }
-        if let runs = store.tidyUps {
-            if runs.isEmpty {
-                SheetNote(text: "Tidy-ups appear after you chat with this agent and it has been idle for a few minutes.")
-            }
-            ForEach(runs) { run in
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "wand.and.stars").font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Tidy · \(Date(milliseconds: run.at).formatted(.relative(presentation: .named)))\(run.undone ? " · undone" : "")")
-                            .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Palette.ink)
-                        ForEach(Array(run.changes.enumerated()), id: \.offset) { _, change in changeRow(change) }
-                        ForEach(store.refusals[run.id] ?? [], id: \.file) { refusal in
-                            Text("Left alone: \(refusal.file). \(refusal.reason)")
-                                .font(.footnote).foregroundStyle(Palette.attention)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !run.undone {
-                        Button("Undo") { undoing = run }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Palette.accent)
-                            .disabled(store.busy)
-                    }
+    private func tidyRun(_ run: HqTidyUp, _ store: HqMemoryStore) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Tidy · \(Date(milliseconds: run.at).formatted(.relative(presentation: .named)))\(run.undone ? " · undone" : "")")
+                    .font(.body.weight(.medium)).foregroundStyle(Palette.text)
+                Spacer(minLength: 8)
+                if !run.undone {
+                    Button("Undo") { undoing = run }
+                        .buttonStyle(.plain)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                        .disabled(store.busy)
                 }
             }
-        } else if store.tidyError == nil {
-            SheetNote(text: "Loading memory…")
+            ForEach(Array(run.changes.enumerated()), id: \.offset) { _, change in changeRow(change) }
+            ForEach(store.refusals[run.id] ?? [], id: \.file) { refusal in
+                // Plain text, not PageFooter: its inset would indent it inside the card.
+                Text("Left alone: \(noteName(refusal.file, shared: false)). \(refusal.reason)").font(.footnote).foregroundStyle(Palette.tertiary)
+            }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func changeRow(_ change: HqTidyUp.Change) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("\(verb(change.kind)) · \(change.file)").font(.caption).foregroundStyle(Palette.secondary)
+            Text("\(verb(change.kind)) · \(noteName(change.file, shared: change.shared))").font(.caption).foregroundStyle(Palette.secondary)
             if let was = change.was, !was.isEmpty { Text(was).font(.footnote).foregroundStyle(Palette.tertiary).strikethrough() }
             Text(change.text).font(.footnote)
                 .foregroundStyle(change.kind == "archived" ? Palette.tertiary : Palette.text)
         }
     }
 
+    /// The same name the notes list gives the file.
+    private func noteName(_ file: String, shared: Bool) -> String {
+        shared ? "About you" : PersonMemorySheet.noteTitle(file)
+    }
+
     private func verb(_ kind: String) -> String {
         switch kind {
         case "added": "Added"
         case "archived": "Archived"
-        case "reviewed": "Reviewed"
+        case "reviewed": "Reworded"
         case "noted": "Noted"
         case "indexed": "Indexed"
         default: "Changed"
@@ -216,7 +258,7 @@ struct HqMemoryFileView: View {
                     CardSection { Text(error).foregroundStyle(Palette.danger).textSelection(.enabled) }
                 }
                 if !warnings.isEmpty {
-                    CardSection("Saved, with a note") {
+                    CardSection("Notes") {
                         ForEach(warnings, id: \.self) { Text($0).foregroundStyle(Palette.attention) }
                     }
                 }
@@ -224,7 +266,7 @@ struct HqMemoryFileView: View {
                     content(file)
                     history
                 } else if loadError == nil {
-                    CardSection { Text("Loading…").foregroundStyle(Palette.secondary) }
+                    PageSkeleton(rows: 2)
                 }
             }
             // Lazy rows need a moment before they can be scrolled to.
@@ -344,7 +386,7 @@ struct HqMemoryFileView: View {
                             .disabled(diffing != nil)
                         }
                         if index > 0 && !editing {
-                            IconButton("Restore this version (the file as it was after this change)", systemImage: "clock.arrow.circlepath") {
+                            IconButton("Restore this version", systemImage: "clock.arrow.circlepath") {
                                 restoring = (version, nil, 0)
                             }
                             .disabled(store.busy)

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "7c8acac4cb33d0aa30da0c5b319a4517d9b592342a9005abf531c83db25a3e64"
+    public static let sha256 = "d753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b"
 }
 
 extension HostContract {
@@ -476,7 +476,7 @@ extension HostContract {
         }
     }
 
-    /// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods.
+    /// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay.
     public struct Hello: Codable, Hashable, Sendable {
         public var hostId: String
         public var computerId: String
@@ -500,8 +500,9 @@ extension HostContract {
         public var cli: JSONValue?
         public var nativeBots: Int64?
         public var wakeRunner: Bool?
+        public var memberLeave: Bool?
 
-        public init(hostId: String, computerId: String, signKey: String, boxKey: String, name: String, version: String, `protocol`: Int64, minProtocol: Int64, os: String, rev: Int64, store: StoreHealth, grantedAgents: [GrantedAgent]? = nil, cloud: String? = nil, device: Device? = nil, home: String? = nil, backends: JSONValue? = nil, screen: JSONValue? = nil, analytics: JSONValue? = nil, urls: JSONValue? = nil, cli: JSONValue? = nil, nativeBots: Int64? = nil, wakeRunner: Bool? = nil) {
+        public init(hostId: String, computerId: String, signKey: String, boxKey: String, name: String, version: String, `protocol`: Int64, minProtocol: Int64, os: String, rev: Int64, store: StoreHealth, grantedAgents: [GrantedAgent]? = nil, cloud: String? = nil, device: Device? = nil, home: String? = nil, backends: JSONValue? = nil, screen: JSONValue? = nil, analytics: JSONValue? = nil, urls: JSONValue? = nil, cli: JSONValue? = nil, nativeBots: Int64? = nil, wakeRunner: Bool? = nil, memberLeave: Bool? = nil) {
             self.hostId = hostId
             self.computerId = computerId
             self.signKey = signKey
@@ -524,6 +525,7 @@ extension HostContract {
             self.cli = cli
             self.nativeBots = nativeBots
             self.wakeRunner = wakeRunner
+            self.memberLeave = memberLeave
         }
     }
 
@@ -2396,7 +2398,18 @@ extension HostContract {
         }
     }
 
-    /// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began.
+    /// A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay.
+    public struct PersonChatLeft: Codable, Hashable, Sendable {
+        public var at: Int64
+        public var agents: [String]
+
+        public init(at: Int64, agents: [String]) {
+            self.at = at
+            self.agents = agents
+        }
+    }
+
+    /// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave.
     public struct PersonChatContact: Codable, Hashable, Sendable {
         public var contactId: String
         public var userId: String
@@ -2408,8 +2421,9 @@ extension HostContract {
         public var lastMessage: PersonChatMessage?
         public var unread: Int64
         public var devicesAdded: [PersonChatDevice]
+        public var left: PersonChatLeft?
 
-        public init(contactId: String, userId: String, personId: String? = nil, live: Bool, mine: Bool, epoch: Int64, endedBy: String? = nil, lastMessage: PersonChatMessage? = nil, unread: Int64, devicesAdded: [PersonChatDevice]) {
+        public init(contactId: String, userId: String, personId: String? = nil, live: Bool, mine: Bool, epoch: Int64, endedBy: String? = nil, lastMessage: PersonChatMessage? = nil, unread: Int64, devicesAdded: [PersonChatDevice], left: PersonChatLeft? = nil) {
             self.contactId = contactId
             self.userId = userId
             self.personId = personId
@@ -2420,6 +2434,7 @@ extension HostContract {
             self.lastMessage = lastMessage
             self.unread = unread
             self.devicesAdded = devicesAdded
+            self.left = left
         }
     }
 
@@ -3959,6 +3974,7 @@ extension HostContract {
         case "PersonChatAgent": _ = try d.decode(PersonChatAgent.self, from: data)
         case "PersonChatAgents": _ = try d.decode(PersonChatAgents.self, from: data)
         case "PersonChatDevice": _ = try d.decode(PersonChatDevice.self, from: data)
+        case "PersonChatLeft": _ = try d.decode(PersonChatLeft.self, from: data)
         case "PersonChatContact": _ = try d.decode(PersonChatContact.self, from: data)
         case "PersonChats": _ = try d.decode(PersonChats.self, from: data)
         case "PersonChatPage": _ = try d.decode(PersonChatPage.self, from: data)
