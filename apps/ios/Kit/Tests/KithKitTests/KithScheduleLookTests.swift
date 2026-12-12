@@ -97,3 +97,20 @@ private func job(_ extra: String = "") throws -> KithSchedule {
     #expect(days[10] == .quiet)
     #expect(days.filter { $0 == .done }.count == 1)
 }
+
+@Test func runResultWordsFollowTheBoard() {
+    func run(_ state: String, _ seconds: Int64? = nil) -> KithScheduleRun {
+        KithScheduleRun(at: "2026-12-01T09:00:00Z", state: state, startedAt: 1_000_000, finishedAt: seconds.map { 1_000_000 + $0 * 1000 })
+    }
+    #expect(run("done", 40).resultText() == "Done in 40 s")
+    #expect(run("done", 120).resultText() == "Done in 2 min")
+    #expect(run("done", 61).resultText() == "Done in 1 min")
+    #expect(run("done", 4800).resultText() == "Done in 1 h 20 min")
+    #expect(run("done", 7200).resultText() == "Done in 2 h")
+    // An old row without a finish: plain "Done".
+    #expect(run("done").resultText() == "Done")
+    #expect(run("failed", 30).resultText() == "Failed")
+    #expect(run("running").resultText() == "Running")
+    #expect(run("skipped").resultText() == "Skipped · Mac asleep")
+    #expect(run("timeout", 1200).resultText(limit: 1200) == "Stopped at 20 min")
+}

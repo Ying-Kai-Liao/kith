@@ -36,6 +36,8 @@ public enum Palette {
     public static let text = Color(light: 0x14161B, dark: 0xFFFFFF)
     public static let secondary = Color(light: 0x6B7280, dark: 0xB4BAC4)
     public static let tertiary = Color(light: 0x6B7280, dark: 0xB4BAC4)
+    /// A paused item's time and day text on its tile (routines board `.tt.dim`): lighter than secondary in light, darker in dark.
+    public static let dimmedText = Color(light: 0xA0A5B0, dark: 0x6B717D)
     /// Ink used for fills (primary buttons, the send button, unread badges).
     public static let accentFill = Color(light: 0x6A45F2, dark: 0xB49CFF)
     /// Ink readable as text and tint on the background.
