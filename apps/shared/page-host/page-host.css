@@ -47,7 +47,7 @@ pre.mermaid[data-kith="failed"] { color: inherit; }
 .kith-diagram .kd-scroll > svg { display: inline-block; max-width: none !important; vertical-align: top; }
 .kith-diagram.kd-wide .kd-scroll { text-align: left; }   /* fit / scroll / overview: see place() in page-host.js */
 /* overview: a very wide diagram shown whole as a thumbnail; the frame is one tap target */
-.kith-diagram.kd-overview .kd-scroll { min-height: 132px; display: grid; place-items: center; }
+.kith-diagram.kd-overview .kd-scroll { padding: 4px 0; display: grid; place-items: center; }
 .kith-diagram .kd-hint { display: none; }
 .kith-diagram.kd-overview .kd-hint {
   display: inline-flex; align-items: center; gap: 6px; margin-top: 10px;
