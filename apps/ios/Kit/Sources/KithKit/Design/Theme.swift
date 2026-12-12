@@ -43,6 +43,8 @@ public enum Palette {
     public static let onAccent = Color(light: 0xFFFFFF, dark: 0x14161B)
     public static let accentDim = Color(light: 0xE7E8EE, dark: 0x2C303A)
     public static let danger = Color(light: 0xC93450, dark: 0xFF7A8E)
+    /// Text on a `danger` fill (the shared dialog's destructive pill): white on the light red, ink on the dark pink.
+    public static let onDanger = Color(light: 0xFFFFFF, dark: 0x14161B)
     public static let warning = Color(hex: 0xF0A030)
     /// A bot that needs you, in widgets and Live Activities: readable amber in both modes.
     public static let attention = Color(light: 0x936000, dark: 0xECAF52)

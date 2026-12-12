@@ -206,6 +206,7 @@ struct AgentPageView: View {
             .actions { actions }
             .scrollDismissesKeyboard(.interactively)
             .modifier(KithRefresh(store: kith))
+            .modifier(DemoAgentScroll(settled: kith?.info != nil))
         } else {
             InnerPage("Agent", root: true, thing: true) {
                 Circle().fill(Palette.panel).frame(width: 64, height: 64)
@@ -285,8 +286,8 @@ struct AgentPageView: View {
         }
         if let saveError { PageErrorLine(saveError) }
         PageEndButton("Delete \(bot.name)", role: .destructive,
-                      confirm: (title: "Delete \(bot.name)?", message: "Files it changed on your computer stay as they are.", // pronoun-ok: about bots, agents or things
-                                action: "Delete agent and its conversation")) {
+                      confirm: (title: "Delete \(bot.name)?", message: "Its chats, memory and files go, and its routines stop. Files it changed on your computer stay.", // pronoun-ok: about bots, agents or things
+                                action: "Delete \(bot.name)"), asking: DemoScreens.name == "agent-delete-confirm") {
             model.delete(bot)
             dismiss()
         }
