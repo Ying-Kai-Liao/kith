@@ -45,6 +45,7 @@
 //! neighbouring run. The peer pid of the connection must descend from the pid the run's process was started as.
 
 use crate::LockExt as _;
+use crate::channels::ThreadRoom;
 use anyhow::{Context, Result};
 use kith_kernel::permit;
 use serde_json::{Value, json};
@@ -677,7 +678,7 @@ pub fn owner_ask_grant(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
-    owner_ask_grant_for(agent, session, reply, false)
+    owner_ask_grant_for(agent, session, reply, false, None)
 }
 
 /// [`owner_ask_grant`] for a lead's turn in a room (team agents T8): the token carries `team` from the start. The host sets
@@ -694,18 +695,44 @@ pub fn owner_ask_grant_team(
     Some((grant, vars))
 }
 
-/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread.
+/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread, and
+/// the group room the run is in (`room`, see [`owner_group_room`]).
 fn owner_ask_grant_for(
     agent: &str,
     session: &str,
     reply: Option<AskReply>,
     owner_channel: bool,
+    room: Option<String>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
     let socket = SOCKET.get()?;
-    let identity = RunIdentity { owner_channel, ..ask_identity(agent, session, reply) };
+    let identity = owner_env_identity(agent, session, reply, owner_channel, room);
     let grant = RunGrant::issue(table(), identity).ok()?;
     let vars = grant.env(socket);
     Some((grant, vars))
+}
+
+/// The identity of an owner run started from an environment list: [`ask_identity`] with the channels' `owner_channel` and
+/// the group room it is in. A group's text is other people's, so the room goes into the token and what refuses a room run
+/// (a follow-up, `followups::parse`) refuses this one too.
+fn owner_env_identity(
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+    room: Option<String>,
+) -> RunIdentity {
+    RunIdentity { room, owner_channel, ..ask_identity(agent, session, reply) }
+}
+
+/// The group room an owner run is in. A channel thread's (`thread`, from `channels::owner_thread_room`) wins, so a card's
+/// resume and the wake clock, which set no `KITH_ROOM`, carry the same room as the thread's own run. Otherwise any room
+/// `KITH_ROOM` names but a one-to-one (`1:1:<agent>:<person>`, `agent::hq::room_of`); an empty or missing one is none.
+fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
+    match thread {
+        Some(ThreadRoom::Private) => None,
+        Some(ThreadRoom::Group(room)) => Some(room),
+        None => kith_room.filter(|r| !r.is_empty() && !r.starts_with("1:1:")),
+    }
 }
 
 /// For a run started from an environment list (channel runs): when it names a person, issues a grant and adds the
@@ -748,7 +775,8 @@ fn grant_for_env_with(
             get("KITH_PROJECT").as_deref(),
         )?
     } else {
-        owner_ask_grant_for(agent, session, reply, owner_channel)?
+        let room = owner_group_room(crate::channels::owner_thread_room(session), get("KITH_ROOM"));
+        owner_ask_grant_for(agent, session, reply, owner_channel, room)?
     };
     env.extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
     Some(grant)
@@ -1923,6 +1951,46 @@ mod tests {
             let line = json!({"token": g.token, "method": "feedPost", "kind": "k", "title": "t"});
             assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(7)), Err(Response::refused("not authorized")));
         }
+    }
+
+    // An owner run of a group channel thread carries the room in its token, so a follow-up set from it is refused: its own
+    // channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's resume or a wake (no KITH_ROOM; the room comes
+    // from the thread record), and a thread with no private mark and no chat (`channel:<key>`). The owner's private thread
+    // (KITH_ROOM its 1:1, or a resume of it) still sets one.
+    #[test]
+    fn an_owner_run_in_a_group_carries_the_room_and_cannot_set_a_follow_up() {
+        let t = open_table();
+        let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
+        let private = crate::agent::hq::room_of("echo", None, None);
+        assert_eq!(owner_group_room(None, Some(private.clone())), None, "a 1:1 is no group");
+        assert_eq!(owner_group_room(None, Some(String::new())), None);
+        assert_eq!(owner_group_room(None, None), None);
+        assert_eq!(owner_group_room(Some(ThreadRoom::Private), Some(group.clone())), None, "the thread record wins");
+        let pid = std::cell::Cell::new(10);
+        let ask = |room: Option<String>, owner_channel: bool| {
+            pid.set(pid.get() + 1);
+            let who = owner_env_identity("echo", "wk#1", None, owner_channel, room);
+            let token = t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap();
+            let l =
+                json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
+            authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
+        };
+        let refused = |room: Option<String>, what: &str| {
+            let Err(Response::Line(got)) = ask(room, false) else { panic!("{what}: the follow-up was not refused") };
+            assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some("room")), "{what}");
+        };
+        refused(owner_group_room(None, Some(group.clone())), "the group's channel run");
+        refused(owner_group_room(Some(ThreadRoom::Group(group.clone())), None), "a resumed group thread");
+        refused(
+            owner_group_room(Some(ThreadRoom::Group("channel:t:1".to_owned())), None),
+            "a thread with no mark and no chat",
+        );
+        let job =
+            ask(owner_group_room(None, Some(private)), true).expect("the owner's private thread sets a follow-up");
+        assert_eq!((job.identity.room, job.identity.owner_channel), (None, true));
+        let job = ask(owner_group_room(Some(ThreadRoom::Private), None), false)
+            .expect("a resumed private thread sets a follow-up");
+        assert_eq!(job.identity.room, None);
     }
 
     // `feedTopics` and `feedEnd` are the owner run's alone: the room person's run that may `feedPost` is refused them, as
