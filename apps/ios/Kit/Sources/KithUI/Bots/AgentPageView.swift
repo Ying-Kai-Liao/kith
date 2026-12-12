@@ -8,8 +8,40 @@ enum AgentSubpage: Hashable {
     /// Pages drawn on the v5 inner-page shell, which brings its own bar and scroll.
     var usesInnerPage: Bool {
         switch self {
-        case .advanced, .permissions, .accounts, .backups, .routines: true
+        case .advanced, .permissions, .accounts, .backups, .routines, .memory: true
         default: false
+        }
+    }
+
+    /// What its Back button says: the page it was opened from.
+    func back(agent: String) -> String {
+        switch self {
+        case .permissions, .accounts, .keys: "Advanced"
+        case .backups: "Accounts"
+        default: agent
+        }
+    }
+
+    /// The stack that holds this page when it is the first thing shown (demo shots, a routine's link): its parents under it.
+    var trail: [AgentSubpage] {
+        switch self {
+        case .permissions, .accounts, .keys: [.advanced, self]
+        case .backups: [.advanced, .accounts, self]
+        default: [self]
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .advanced: "slider.horizontal.3"
+        case .keys: "key"
+        case .permissions: "hand.raised"
+        case .people: "person.2"
+        case .memory: "brain"
+        case .routines: "clock"
+        case .topics: "text.bubble"
+        case .accounts: "person.crop.circle"
+        case .backups: "externaldrive"
         }
     }
 
@@ -29,7 +61,8 @@ enum AgentSubpage: Hashable {
 }
 
 /// A kith agent's page, owner only: the face, then one scroll of rows, and Advanced for the rest. Replaces the old
-/// four-tab sheet (Details, Memory, Access, Settings) for an agent; a guest and any other bot keep that sheet.
+/// four-tab sheet (Details, Memory, Access, Settings) for an agent; a guest and any other bot keep that sheet. The root
+/// is an `InnerPage(root: true)` of the sheet; every sub-page pushes on the sheet's own stack, so swipe-back works.
 struct AgentPageView: View {
     let botId: String
     let call: CallAction?
@@ -38,7 +71,7 @@ struct AgentPageView: View {
     @Environment(AccountStore.self) private var accounts: AccountStore?
     @Environment(\.dismissModal) private var dismiss
     @Environment(\.agentShareSheet) private var shareSheet
-    @State private var subpage: AgentSubpage?
+    @State private var path: [AgentSubpage]
     @State private var draft: BotDraft?
     @State private var saveError: String?
     @State private var saving: Task<Void, Never>?
@@ -54,7 +87,6 @@ struct AgentPageView: View {
     @State private var showingUsage = false
     @State private var editingLimit = false
     @State private var sharing = false
-    @State private var deleting: Bot?
     @State private var browsingExtensions = false
     @State private var addingConnector = false
     @State private var removingConnector: KithAgentConnector?
@@ -64,7 +96,8 @@ struct AgentPageView: View {
         self.call = call
         _tools = State(initialValue: AgentToolsStore(botId: botId))
         routineId = request.routineId
-        _subpage = State(initialValue: request.routineId != nil ? .routines : request.subpage ?? Self.subpage(for: request.tab))
+        let first: AgentSubpage? = request.routineId != nil ? .routines : request.subpage ?? Self.subpage(for: request.tab)
+        _path = State(initialValue: first?.trail ?? [])
     }
 
     /// The old sheet's tab, as the page that holds its things now.
@@ -84,10 +117,9 @@ struct AgentPageView: View {
     private var offline: Bool { model.isOffline }
 
     var body: some View {
-        Group {
-            if subpage == .memory {
-                HqMemoryPage(botId: botId, kith: kith, back: name) { withAnimation(Motion.layout) { subpage = nil } }
-            } else if let subpage { page(subpage) } else { root }
+        NavigationStack(path: $path) {
+            root
+                .navigationDestination(for: AgentSubpage.self) { page($0) }
         }
         .background(Palette.background)
         .task(id: botId) { draft = bot.map(BotDraft.init) }
@@ -142,77 +174,66 @@ struct AgentPageView: View {
         .task(id: model.installedConnectors.map(\.id)) { await tools.refresh(model) }
         .onChange(of: browsingExtensions) { _, open in if !open { Task { await tools.refresh(model) } } }
         .kithSheet(isPresented: $sharing) { shareSheet?.make(model, agent, name) }
-        .deleteBotConfirmation($deleting) { dismiss() }
     }
 
     // MARK: the page
 
-    private var root: some View {
-        PageScroll {
-            if let bot {
-                header(bot)
+    @ViewBuilder private var root: some View {
+        if let bot {
+            // The face is the page's one picture; Message, Call and Share are its actions.
+            InnerPage(bot.name, root: true, thing: true) {
+                face(bot)
+            } context: {
+                if let line = oneLine(bot) { PageContextLine(line) }
+            } content: {
                 if offline {
                     PageEmptyLine("\(model.hostName) is offline. Rows that need it are off until it's back.")
+                }
+                if let failure = kith?.failure {
+                    PageErrorLine("Kith couldn't answer: \(failure)", retry: { Task { await kith?.load(refresh: true) } })
                 }
                 AgentGlance(usage: usage, usageFailed: usageFailed, usageEnabled: !offline && usage != nil,
                             people: peopleList, peopleEnabled: access?.available != false,
                             topics: topics, topicsFailed: topicsFailed, topicsEnabled: !offline && topics != nil,
-                            openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openTopics: { subpage = .topics })
+                            openUsage: { showingUsage = true }, openPeople: { path.append(.people) }, openTopics: { path.append(.topics) })
                 FollowUpsSection(followUps: KithFollowUps.group(jobs: kith?.info?.schedules ?? [], ended: kith?.info?.followUpsEnded ?? [], botId: botId), store: model, botId: botId) { kith?.adopt($0) }
-                AgentRoutinesSection(kith: kith) { subpage = .routines }
+                AgentRoutinesSection(kith: kith) { path.append(.routines) }
                 AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
                                        add: { addingConnector = true }, remove: { removingConnector = $0 })
                     .id("connectors-and-skills")
                 settingsRows(bot)
             }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .modifier(KithRefresh(store: kith))
-        .overlay(alignment: .topTrailing) { closeButton }
-    }
-
-    private var closeButton: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 28, height: 28)
-                    .background(Palette.panel, in: Circle())
+            .actions { actions }
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(KithRefresh(store: kith))
+        } else {
+            InnerPage("Agent", root: true, thing: true) {
+                Circle().fill(Palette.panel).frame(width: 64, height: 64)
+            } context: {
+                EmptyView()
+            } content: {
+                PageSkeleton(rows: 3)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close details")
         }
-        .padding(.top, 14)
-        .padding(.horizontal, 16)
     }
 
-    /// The face with the pencil, the name, one line about it, then Message, Call and Share.
-    private func header(_ bot: Bot) -> some View {
-        IdentityHeader(name: bot.name) {
-            CharacterAvatar(bot: bot, size: 56)
-                .overlay(alignment: .bottomTrailing) {
-                    Button { pickingLook = true } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Palette.ink)
-                            .frame(width: 22, height: 22)
-                            .background(Palette.panel, in: Circle())
-                            .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: 4, y: 2)
-                    .disabled(draft == nil)
-                    .accessibilityLabel("Edit name and look")
+    /// The face with the pencil that edits its name and look.
+    private func face(_ bot: Bot) -> some View {
+        CharacterAvatar(bot: bot, size: 64)
+            .overlay(alignment: .bottomTrailing) {
+                Button { pickingLook = true } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 22, height: 22)
+                        .background(Palette.panel, in: Circle())
+                        .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
                 }
-        } context: {
-            if let line = oneLine(bot) { PageContextLine(line) }
-        } actions: {
-            actions
-        }
-        // Clear of the close button.
-        .padding(.trailing, 36)
+                .buttonStyle(.plain)
+                .offset(x: 4, y: 2)
+                .disabled(draft == nil)
+                .accessibilityLabel("Edit name and look")
+            }
     }
 
     /// What the agent is, in a line: kith's description, else the one on the bot.
@@ -246,39 +267,42 @@ struct AgentPageView: View {
 
     // MARK: settings rows
 
-    /// Advanced, then Hide and Delete: the settings look (`CardSection`) at the end of the page. There is no
-    /// pause for an agent today, so there is no Pause row.
+    /// Advanced and Hide as rows, then Delete as the page's end button. There is no pause for an agent today, so there
+    /// is no Pause row.
     @ViewBuilder private func settingsRows(_ bot: Bot) -> some View {
-        VStack(spacing: 22) {
-            CardSection {
-                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model and more") { subpage = .advanced }
+        PageGrid {
+            PageRow(title: "Memory", subtitle: memoryLine, trailing: .chevron, open: { path.append(.memory) }) {
+                TileIcon(systemName: "brain")
             }
-            CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
-                Button { model.setHidden(bot, !bot.hidden) } label: {
-                    SheetRow(icon: bot.hidden ? "eye" : "eye.slash", title: bot.hidden ? "Show in Chat" : "Hide from Chat")
-                }
-                .buttonStyle(.plain)
-                .disabled(offline)
-                Button { deleting = bot } label: {
-                    SheetRow(icon: "trash", title: "Delete \(bot.name)")
-                }
-                .buttonStyle(.plain)
-                .disabled(offline)
+            PageRow(title: "Advanced", subtitle: "Asks before, model and more", trailing: .chevron, open: { path.append(.advanced) }) {
+                TileIcon(systemName: "slider.horizontal.3")
+            }
+            PageRow(title: bot.hidden ? "Show in Chat" : "Hide from Chat",
+                    subtitle: bot.hidden ? "Hidden from the Chat list" : "Its chat and files stay",
+                    dimmed: offline, open: offline ? nil : { model.setHidden(bot, !bot.hidden) }) {
+                TileIcon(systemName: bot.hidden ? "eye" : "eye.slash")
             }
         }
-        .environment(\.cardStyle, .outlined)
-        .environment(\.noteLines, 2)
         if let saveError { PageErrorLine(saveError) }
+        PageEndButton("Delete \(bot.name)", role: .destructive,
+                      confirm: (title: "Delete \(bot.name)?", message: "Files it changed on your computer stay as they are.", // pronoun-ok: about bots, agents or things
+                                action: "Delete agent and its conversation")) {
+            model.delete(bot)
+            dismiss()
+        }
+        .disabled(offline)
+        .id("agent-end")
     }
 
-    private func navRow(_ title: String, icon: String, value: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            SheetRow(icon: icon, title: title, value: value, chevron: true)
+    /// "<N> notes · changed <when>", with only the parts kith has.
+    private var memoryLine: String {
+        guard let memory = kith?.info?.memory else { return "" }
+        var parts: [String] = []
+        if !memory.files.isEmpty { parts.append(memory.files.count == 1 ? "1 note" : "\(memory.files.count) notes") }
+        if let latest = memory.files.compactMap({ $0.modified?.date }).max() {
+            parts.append("changed " + latest.formatted(.relative(presentation: .named)))
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        // Still loading is not off: only a computer that is away dims the row.
-        .opacity(enabled || !offline ? 1 : 0.5)
+        return parts.joined(separator: " · ")
     }
 
     private var limitValue: String {
@@ -295,47 +319,42 @@ struct AgentPageView: View {
     // MARK: subpages
 
     @ViewBuilder private func page(_ subpage: AgentSubpage) -> some View {
-        if subpage.usesInnerPage {
-            // These pages are InnerPages: they draw their own bar, header and scroll, and Back goes up one level.
+        if subpage == .memory {
+            HqMemoryPage(botId: botId, kith: kith, back: name)
+        } else if subpage.usesInnerPage {
+            // These pages are InnerPages: they draw their own bar, header and scroll, and Back pops one level.
             content(subpage)
                 .modifier(KithRefresh(store: kith))
         } else {
-            legacyPage(subpage)
+            plainPage(subpage)
         }
     }
 
-    private func legacyPage(_ subpage: AgentSubpage) -> some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton { withAnimation(Motion.layout) { self.subpage = nil } }
-            } title: {
-                Text(subpage.title).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
-            } trailing: {
-                IconButton("Close", systemImage: "xmark") { dismiss() }
-            }
-            ScrollView {
-                content(subpage)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .environment(\.cardStyle, .outlined)
-                    .environment(\.noteLines, 3)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .modifier(KithRefresh(store: kith))
+    /// Keys, People and Topics keep their content and take the shell around it.
+    private func plainPage(_ subpage: AgentSubpage) -> some View {
+        InnerPage(subpage.title, back: subpage.back(agent: name)) {
+            TileIcon(systemName: subpage.symbol).frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(name)
+        } content: {
+            content(subpage)
+                .environment(\.cardStyle, .outlined)
+                .environment(\.noteLines, 3)
         }
+        .modifier(KithRefresh(store: kith))
     }
+
+    private func pop() { if !path.isEmpty { path.removeLast() } }
 
     /// What an inner-page subpage shows while the draft or the access store it needs is not there yet.
     private func loadingPage(_ subpage: AgentSubpage) -> some View {
-        InnerPage(subpage.title, back: subpage == .advanced ? name : "Advanced") {
-            TileIcon(systemName: "slider.horizontal.3").frame(width: 36, height: 36)
+        InnerPage(subpage.title, back: subpage.back(agent: name)) {
+            TileIcon(systemName: subpage.symbol).frame(width: 36, height: 36)
         } context: {
             PageContextLine(name)
         } content: {
             PageSkeleton(rows: 3)
         }
-        .onBack { self.subpage = subpage == .advanced ? nil : .advanced }
     }
 
     @ViewBuilder private func content(_ subpage: AgentSubpage) -> some View {
@@ -343,7 +362,7 @@ struct AgentPageView: View {
         case .advanced:
             if let draft = Binding($draft) {
                 AgentAdvancedPage(name: name, draft: draft, kith: kith, access: access, shown: shown,
-                                  open: { self.subpage = $0 }, goBack: { self.subpage = nil }, askBuilder: builderAsk, askAgent: { ask(botId, $0) },
+                                  open: { path.append($0) }, goBack: pop, askBuilder: builderAsk, askAgent: { ask(botId, $0) },
                                   rules: AgentAdvancedRules(
                                       asksBefore: AgentPermissions.askLabel(kith?.info) ?? "…", limit: limitValue,
                                       limitEnabled: !offline && usage != nil, rolePrompt: shown.instructions ? nil : kith?.info?.role?.prompt,
@@ -356,14 +375,14 @@ struct AgentPageView: View {
             if let access { AgentKeysPage(store: access) }
         case .permissions:
             if let access {
-                AgentPermissionsPage(name: name, store: access, kith: kith, ask: { ask(botId, $0) }, goBack: { self.subpage = .advanced })
+                AgentPermissionsPage(name: name, store: access, kith: kith, ask: { ask(botId, $0) }, goBack: pop)
             } else {
                 loadingPage(subpage)
             }
         case .accounts:
-            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced }, openBackups: { self.subpage = .backups })
+            HarnessAccountsSection(store: model, back: "Advanced", goBack: pop, openBackups: { path.append(.backups) })
         case .backups:
-            BackupsComputerSection(store: model, back: "Accounts", goBack: { self.subpage = .accounts })
+            BackupsComputerSection(store: model, back: "Accounts", goBack: pop)
         case .people:
             if let access { AccessTabView(store: access, kith: kith).people }
         case .memory:
@@ -371,11 +390,8 @@ struct AgentPageView: View {
         case .topics:
             AgentTopicsPage(name: name, topics: topics)
         case .routines:
-            // Its own stack: a routine's page pushes here, inside the sheet, and Back from the list returns to the agent's page.
-            NavigationStack {
-                AgentRoutinesPage(botId: botId, name: name, initialId: routineId, kith: kith, leave: { dismiss() },
-                                  goBack: { withAnimation(Motion.layout) { self.subpage = nil } })
-            }
+            // A routine's page pushes on the sheet's stack too.
+            AgentRoutinesPage(botId: botId, name: name, initialId: routineId, kith: kith, leave: { dismiss() })
         }
     }
 
