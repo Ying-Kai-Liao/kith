@@ -11,7 +11,7 @@ extension DemoScreens {
     public static let roomId = "launch"
     public static var isRoom: Bool { name?.hasPrefix("room-") == true }
     /// The demos that need Grok to be a member.
-    static var roomHasGrok: Bool { name == "room-grok" || name == "room-info" }
+    static var roomHasGrok: Bool { name == "room-grok" || name == "room-info" || name == "room-info-bot" }
 }
 
 extension AccountStore {
