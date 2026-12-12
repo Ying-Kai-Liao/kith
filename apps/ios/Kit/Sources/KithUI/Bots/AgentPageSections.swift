@@ -177,7 +177,7 @@ struct AddConnectorSheet: View {
                     } else {
                         PageGrid {
                             ForEach(tools.addable) { c in
-                                PageRow(title: c.title, subtitle: c.auth,
+                                PageRow(title: c.title, subtitle: c.auth ?? "",
                                         trailing: tools.busy.contains(c.name) ? .busy : .pill("Add", action: { Task { await tools.connect(c.name, model) } }),
                                         dimmed: model.isOffline) {
                                     ServiceLogo(website: nil, name: c.name)
