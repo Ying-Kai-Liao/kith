@@ -104,7 +104,7 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         #expect(MemberLeaveWords.noConnection(owner: "Kai") == .init(title: "Couldn't leave Kai's agents", detail: "No connection. Nothing changed."))
         #expect(MemberLeaveWords.refused(owner: "Kai") == .init(title: "Couldn't leave Kai's agents", detail: "Nothing changed."))
         #expect(MemberLeaveWords.partial(left: ["A"], failed: [], skipped: ["B", "C"])
-            == .init(title: "Left on A", detail: "B and C need a Kith update before you can leave them.", canRetry: false))
+            == .init(title: "Left on A", detail: "B and C need a Kith update first.", canRetry: false))
         // Both kinds left: the didn't-answer form, with the button.
         #expect(MemberLeaveWords.partial(left: ["A"], failed: ["B"], skipped: ["C"]) == .init(title: "Left on A", detail: "B didn't answer."))
     }

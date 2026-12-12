@@ -122,9 +122,8 @@ public enum MemberLeaveWords {
     public static func partial(left: [String], failed: [String], skipped: [String] = []) -> MemberLeave.Failure {
         let title = "Left on \(OwnAccountWords.list(left))"
         if !failed.isEmpty { return MemberLeave.Failure(title: title, detail: "\(OwnAccountWords.list(failed)) didn't answer.") }
-        let verb = skipped.count == 1 ? "needs" : "need"
-        let them = skipped.count == 1 ? "it" : "them"
-        return MemberLeave.Failure(title: title, detail: "\(OwnAccountWords.list(skipped)) \(verb) a Kith update before you can leave \(them).", canRetry: false)
+        let tail = skipped.count == 1 ? "needs a Kith update before you can leave it." : "need a Kith update first."
+        return MemberLeave.Failure(title: title, detail: "\(OwnAccountWords.list(skipped)) \(tail)", canRetry: false)
     }
     public static func toast(owner: String) -> String { "You left \(InviteeCrew.possessive(owner)) agents. Your chat with \(owner) stays." }
 }
