@@ -173,7 +173,7 @@ struct RoutineWhenFields: View {
         SettingRow("Time zone", icon: "globe") {
             TextField("Time zone", text: $model.draft.zone, prompt: Text("Asia/Taipei").foregroundStyle(Palette.tertiary))
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
-                .multilineTextAlignment(.trailing).frame(width: 170)
+                .multilineTextAlignment(.trailing).frame(width: 130)
         }
     }
 

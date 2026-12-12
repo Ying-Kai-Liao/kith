@@ -188,17 +188,25 @@ public struct RoutinesByAgentView: View {
     /// `when` the Start when sheet over the first routine.
     private func openDemo() async {
         guard loaded, let what = DemoScreens.routineDemo else { return }
-        try? await Task.sleep(for: .milliseconds(300))
-        // No push animation: the shot is taken on a timer and must not catch the page half way in.
-        var instant = Transaction(animation: nil)
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            switch what {
-            case "new": creating = true
-            case "when": opened = RoutineRef(botId: "ada", routineId: "morning-brief")
-            default:
-                if let job = listing.schedules.first(where: { $0.id == what }), let bot = job.botId { opened = RoutineRef(botId: bot, routineId: job.id) }
+        // A cold first launch has shown the list again after the page opened (the stack rebuilt as bots came in), so
+        // look again a few times and reopen what is closed.
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
+            // No push animation: the shot is taken on a timer and must not catch the page half way in.
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                switch what {
+                case "new": if !creating { creating = true }
+                case "when": if opened == nil { opened = RoutineRef(botId: "ada", routineId: "morning-brief") }
+                default:
+                    if opened == nil, let job = listing.schedules.first(where: { $0.id == what }), let bot = job.botId {
+                        opened = RoutineRef(botId: bot, routineId: job.id)
+                    }
+                }
             }
+            try? await Task.sleep(for: .milliseconds(1100))
         }
     }
     #endif
