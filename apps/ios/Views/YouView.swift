@@ -157,7 +157,7 @@ struct YouView: View {
 
             if account.isSignedIn {
                 PageEndButton("Sign out", role: .destructive,
-                              confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) {
+                              confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
                     Task { await app.signOut() }
                 }
                 .disabled(account.isBusy)
