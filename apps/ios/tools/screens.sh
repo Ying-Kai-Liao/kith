@@ -366,7 +366,7 @@ shoot() { # name args appearance
     # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
     # (The share extension's composer is such a sheet too.)
     case "$name" in
-      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      demo-routine-*|demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
       *) sleep 5 ;;
     esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
