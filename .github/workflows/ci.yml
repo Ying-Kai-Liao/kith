@@ -83,6 +83,7 @@ jobs:
       heavy: ${{ steps.proved.outputs.skip != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'flow/batch-') || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'ci:full'))) }}
       kernel: ${{ steps.f.outputs.kernel }}
       kernel_host: ${{ steps.f.outputs.kernel_host }}
+      plugin: ${{ steps.f.outputs.plugin }}
       host: ${{ steps.h.outputs.host }}
       host_core: ${{ steps.h.outputs.host_core }}
       cloud: ${{ steps.h.outputs.cloud }}
@@ -200,6 +201,10 @@ jobs:
               - 'kernel/lib/**'
               - 'scripts/ci/**'
               - '.github/workflows/ci.yml'
+            # The Claude Code plugin: a change here needs a version bump (kith-plugin-version-check, job plugin-version).
+            plugin:
+              - 'kernel/adapters/claude-code/**'
+              - 'kernel/tests/kith-plugin-version-check'
             licenses:
               - '**/Cargo.lock'
               - '**/package-lock.json'
@@ -664,6 +669,25 @@ jobs:
           [ "$TEAM" != true ] || models+=(team)
           [ "$STEPS" != true ] || models+=(steps)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
+  # A pull request that changes the Claude Code plugin (kernel/adapters/claude-code/) must raise the version in its
+  # plugin.json, or Claude Code keeps serving the copy it cached for the old version. The rule is in the check's header.
+  # Needs the whole history: the check compares with the merge base of the PR's base branch and HEAD.
+  plugin-version:
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.plugin == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Plugin version check
+        env:
+          KITH_PLUGIN_BASE: origin/${{ github.base_ref }}
+        run: kernel/tests/kith-plugin-version-check
+      - name: Plugin version self-test (a plugin change with the version kept, lowered or dropped fails)
+        run: kernel/tests/kith-plugin-version-check --selftest
+
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
   # runs exactly once; a shard runs all its checks even after one fails, then fails naming each failed check.
   kernel:
@@ -2173,7 +2197,7 @@ jobs:
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, leave, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, plugin-version, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, leave, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
