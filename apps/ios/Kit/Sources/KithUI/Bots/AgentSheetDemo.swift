@@ -146,6 +146,9 @@ struct DemoAgentScroll: ViewModifier {
     }
 }
 #else
+// Release has no DEBUG imports above, so the stub needs its own.
+import SwiftUI
+
 struct DemoAgentScroll: ViewModifier {
     let settled: Bool
     func body(content: Content) -> some View { content }
