@@ -13,10 +13,24 @@
 //! - no agent and no person: the owner's own `kith serve mcp` in a terminal. The local API token that got the call here
 //!   is the owner's (a guest's sandbox can't read it), and there is no grant to check for a caller that is no agent;
 //! - a person with no agent, or the core not answering: refused.
+//!
+//! A guest's call is also held to the cloud (revoke-person R7, the model's `ConnGate`, as doors and bot asks are): the
+//! tables are read only while this host is in sync with the Kith cloud, so a revoke the cloud has recorded and this
+//! host has not pulled yet stops the call instead of riding the 120 s lease. Out of sync, the call waits for the pull
+//! (`SYNC_WAIT`) and is refused if it doesn't land. The owner's calls never wait.
 
 use crate::api::authority;
+use crate::hub::Hub;
+use crate::remote::sync_lease;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
+use std::time::Duration;
+
+/// How long a guest's call waits for this host to catch up with the cloud before it is refused (as a bot ask does).
+#[cfg(not(test))]
+const SYNC_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const SYNC_WAIT: Duration = Duration::from_millis(300);
 
 /// Who a call is made for, as the proxy sent it. Empty strings are "not sent".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,37 +91,11 @@ fn grants_of(row: &Value, id: &str) -> Vec<String> {
     }
 }
 
-/// Whether `person` or the person a bot of theirs answers to is revoked or suspended (`kith-auth cut_off`).
-pub(crate) fn cut_off(view: &Value, person: &str) -> bool {
-    let mut seen = vec![person.to_owned()];
-    let mut at = person.to_owned();
-    loop {
-        let row = &view["people"][at.as_str()];
-        if row["revoked"].as_bool() == Some(true) {
-            return true;
-        }
-        match row["bot_of"].as_str().filter(|p| !p.is_empty()) {
-            Some(parent) if !seen.iter().any(|s| s == parent) => {
-                seen.push(parent.to_owned());
-                parent.clone_into(&mut at);
-            }
-            _ => return false,
-        }
-    }
-}
-
-/// The person's id now, for an id that may be an old one (`kith-auth canonical`).
-pub(crate) fn canonical(view: &Value, pid: &str) -> String {
-    if !view["people"][pid].is_null() {
-        return pid.to_owned();
-    }
-    view["people"]
-        .as_object()
-        .and_then(|o| {
-            o.iter().find(|(_, v)| v["was"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str() == Some(pid))))
-        })
-        .map_or_else(|| pid.to_owned(), |(p, _)| p.clone())
-}
+/// Whether `person`, or the person a bot of theirs answers to (through a rename of that person), is revoked or suspended,
+/// and the person's id now for an id that may be an old one: the kernel's rules (`kith-auth cut_off`, `canonical`), one
+/// copy for the core, kith-auth and this check. A revoke is stored as `{"at": ..}` (or `true`), so "revoked" is any truthy
+/// value, not only `true`.
+pub(crate) use kith_kernel::access::{canonical, cut_off};
 
 /// The decision over the tables. Pure: `Err` is the sentence the caller reads.
 pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
@@ -186,14 +174,35 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
 
 /// Checks one call. `Err` carries a sentence for the agent to read and has been logged (connector, agent, person; never a
 /// value). Asking the core is skipped for the owner's own terminal, which holds no grant to read.
-pub async fn check(id: &str, who: &Who) -> Result<Held> {
+pub async fn check(hub: &Hub, id: &str, who: &Who) -> Result<Held> {
     if who.agent.is_empty() && who.person.is_empty() && who.profile.is_empty() {
         return Ok(Held::default());
     }
-    let refuse = |why: &str| {
-        tracing::warn!(connector = id, agent = %who.agent, person = %who.person, why, "a connector call was refused");
-        anyhow!("{why}")
-    };
+    // In sync before the tables are read, so a guest call let through read tables that hold every revoke the cloud had.
+    let synced = sync_lease::wait(hub, Duration::ZERO).await;
+    let held = decide_now(id, who).await?;
+    if !held.guest || synced {
+        return Ok(held);
+    }
+    if !sync_lease::wait(hub, SYNC_WAIT).await {
+        return Err(refuse(
+            id,
+            who,
+            &format!(
+                "this computer is catching up with the Kith cloud, so {id} can't be used for a guest yet; try again in a moment"
+            ),
+        ));
+    }
+    decide_now(id, who).await
+}
+
+fn refuse(id: &str, who: &Who, why: &str) -> anyhow::Error {
+    tracing::warn!(connector = id, agent = %who.agent, person = %who.person, why, "a connector call was refused");
+    anyhow!("{why}")
+}
+
+/// The decision over the tables as the core holds them now.
+async fn decide_now(id: &str, who: &Who) -> Result<Held> {
     let view = match authority::secrets_view().await {
         Ok(v) => v,
         Err(e) => {
@@ -203,7 +212,7 @@ pub async fn check(id: &str, who: &Who) -> Result<Held> {
             ));
         }
     };
-    decide(&view, id, who).map_err(|why| refuse(&why))
+    decide(&view, id, who).map_err(|why| refuse(id, who, &why))
 }
 
 /// What an account sign-in needs of the tables: the account exists, is not being deleted, and its incarnation. `host` and
@@ -363,6 +372,29 @@ mod tests {
         assert!(e.contains("access was removed"), "{e}");
         assert!(decide(&view(), "linear", &who("scout", "samsbot", "")).unwrap_err().contains("access was removed"));
         assert!(decide(&view(), "linear", &who("scout", "stranger", "")).unwrap_err().contains("isn't a person"));
+    }
+
+    #[test]
+    fn a_person_revoked_or_suspended_as_the_core_stores_it_and_a_bot_of_a_renamed_one_are_refused() {
+        // The core's view writes a revoke or a suspend with its time as `{"at": <when>}` (`true` only when it has none).
+        let mut v = view();
+        v["people"]["sam"]["revoked"] = json!({"at": 1_765_000_000});
+        let e = decide(&v, "linear", &who("scout", "sam", "linear/sam")).unwrap_err();
+        assert!(e.contains("access was removed"), "{e}");
+        // A bot whose bot_of still names its person's first id: the person was renamed, then revoked.
+        let mut v = view();
+        v["people"]["gina"] = json!({"was": ["gin"], "revoked": {"at": 1_765_000_000}});
+        v["people"]["ginbot"] = json!({"bot_of": "gin"});
+        v["profiles"]["linear/ginbot"] = json!({"person": "ginbot"});
+        v["grants"]["scout@ginbot"] = json!({"linear": "linear/ginbot"});
+        let e = decide(&v, "linear", &who("scout", "ginbot", "")).unwrap_err();
+        assert!(e.contains("access was removed"), "{e}");
+        // And the same bot while its renamed person is live holds its own account.
+        v["people"]["gina"].as_object_mut().unwrap().remove("revoked");
+        assert_eq!(
+            decide(&v, "linear", &who("scout", "ginbot", "")).unwrap().profile.as_deref(),
+            Some("linear/ginbot")
+        );
     }
 
     #[test]

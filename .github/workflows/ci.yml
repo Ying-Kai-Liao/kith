@@ -314,6 +314,7 @@ jobs:
               - 'serve/host/src/cards/mod.rs'
               - 'serve/host/src/api/authority.rs'
               - 'serve/host/src/run_outbox.rs'
+              - 'serve/host/src/market/access.rs'
               - 'core/runtime/src/revoke_order.rs'
               - 'core/runtime/src/import/authority.rs'
               - 'core/kernel/src/secrets/authority.rs'
@@ -333,6 +334,9 @@ jobs:
               - 'core/kernel/src/access/**'
               - 'core/kernel/src/launch/terminal.rs'
               - 'core/kernel/src/launch/held.rs'
+              - 'core/runtime/src/conversations/claims.rs'
+              - 'serve/host/src/cards/access.rs'
+              - 'serve/host/src/store/cards.rs'
             # The TLA+ model of one secret card's steps and the code it covers (the list in verification/secrets/drift.sh).
             secrets:
               - 'verification/secrets/**'

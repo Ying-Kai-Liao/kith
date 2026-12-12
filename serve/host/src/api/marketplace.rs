@@ -59,7 +59,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
             // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
-            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, id, &market::access::Who::from_body(&b)).await?;
             // A guest's account is theirs and lives in the core's envelope, which exec puts in the server's own
             // environment. The connector row's environment is the owner's vault: never handed to a guest's proxy.
             if held.guest {
@@ -92,7 +92,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
             let connector = str_arg(&b, "connector")?;
-            let held = market::access::check(connector, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
                 connector,
@@ -221,7 +221,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         "connectorTarget" => {
             let id = str_arg(&b, "id")?;
-            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, id, &market::access::Who::from_body(&b)).await?;
             // A proxy whose environment lacks a header variable asks again with `vault` (O5, MUST 4): the vault's headers
             // go only to the account the migration copied them to.
             let vault = b["vault"].as_bool() == Some(true);
