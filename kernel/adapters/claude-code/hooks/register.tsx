@@ -8,16 +8,26 @@ import type { EngineInterface, Register } from 'claude-code'
 //   turn.step          the agent's `effort:` (agent.md frontmatter) on its model requests; `model:` is set at register
 //   classic.SubagentStop  if the agent didn't write its session file, write a short stub from its last message (never
 //                      blocks: a second turn would replace the helper's report with the answer to the nudge)
-//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it)
+//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it, however long the helper runs)
 // The kernel comes from kith_path (default the installed CLI's, ~/.kith/cli/current/share/kith/kernel); agents and state from the resolver, as every
 // kernel tool finds them (lib/kith_paths.py).
 
 type Spawned = { agent: string; project: string; isNamed: boolean; cwd: string; task: string; startedMs: number; sessionsDir?: string }
 
 const spawned = new Map<string, Spawned>()
-// A subagent's final report by agent id (turn.complete), for mcp__kith__invoke to hand to its caller; bounded.
+// A subagent's final report by agent id (turn.complete, else SubagentStop), for mcp__kith__invoke to hand to its caller.
+// Bounded to REPORTS_KEPT; a report an invoke is still waiting for is never the one dropped.
+const REPORTS_KEPT = 32
 const reports = new Map<string, string>()
-const waiting = new Map<string, (report: string) => void>()
+const waiting = new Set<string>()
+function keepReport(id: string, text: string) {
+  reports.set(id, text)
+  while (reports.size > REPORTS_KEPT) {
+    const old = [...reports.keys()].find((k) => !waiting.has(k))
+    if (old === undefined) break
+    reports.delete(old)
+  }
+}
 // Reasoning effort per kith agent (from agent.md) and per running kith subagent. A spawn has no effort field, so
 // agent.spawn notes the agent and turn.step applies it to that agent's requests.
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
@@ -390,11 +400,7 @@ export const register: Register = (on, options) => {
   // SendMessage is checked against its resume, not its first start.
   on('classic.SubagentStop', async ($, e, next) => {
     // A helper that stops without a turn.complete still answers a waiting invoke.
-    const waiter = waiting.get(e.agent_id)
-    if (waiter) {
-      waiting.delete(e.agent_id)
-      waiter(e.last_assistant_message ?? '')
-    }
+    if (!reports.has(e.agent_id)) keepReport(e.agent_id, e.last_assistant_message ?? '')
     const run = spawned.get(e.agent_id)
     if (!run) return next(e)
     const kith = await kithRoot($, (options.kith_path || options.hq_path))
@@ -429,16 +435,7 @@ export const register: Register = (on, options) => {
 
   // A subagent's report, for mcp__kith__invoke below.
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId !== undefined) {
-      const wait = waiting.get(e.agentId)
-      if (wait) {
-        waiting.delete(e.agentId)
-        wait(e.answer)
-      } else {
-        reports.set(e.agentId, e.answer)
-        if (reports.size > 32) reports.delete(reports.keys().next().value as string)
-      }
-    }
+    if (e.agentId !== undefined) keepReport(e.agentId, e.answer)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -478,7 +475,12 @@ export const register: Register = (on, options) => {
     }
   })
 
-  on('tool.call', { tool: 'mcp__kith__invoke' }, async ($, e) => {
+  // The hook's 10 s budget (HookBudget) counts its own code's time and stops only while a `$` call is in flight; a plain
+  // wait on a promise counts, and a helper runs far longer. So the wait is a loop of one-second `/bin/sleep` calls
+  // through $.process.run, checking the report each time it comes back (`$.clock.sleep` would count against the budget).
+  // The helper's own turn.complete (or SubagentStop) fills `reports`; the wait ends on that, or when the caller's turn is
+  // interrupted (next.signal), which leaves the helper running.
+  on('tool.call', { tool: 'mcp__kith__invoke' }, async ($, e, next) => {
     const input = e as unknown as { agent: string; task: string; project?: string }
     const prompt = (input.project ? `<kith project="${input.project}"/>\n` : '') + input.task
     const started = await $.agent.spawn({
@@ -487,11 +489,20 @@ export const register: Register = (on, options) => {
       prompt,
     })
     if (started.deny) return { result: `kith: could not start ${input.agent}: ${started.deny}` }
-    // The answer is the subagent's turn.complete: the call waits for it and returns the report.
-    const id = started.agentId
-    const early = reports.get(id)
-    reports.delete(id)
-    const report = early ?? (await new Promise<string>((resolve) => waiting.set(id, resolve)))
-    return { result: report || `kith:${input.agent} finished without a report.` }
-  }).catch(() => ({ result: 'kith: invoke failed inside the kith plugin.' }))
+    const id = started.agentId as string
+    waiting.add(id)
+    try {
+      while (!reports.has(id)) {
+        if (next.signal.aborted) return { result: `kith: stopped waiting for ${input.agent} (the call was interrupted); it keeps running.` }
+        await $.process.run(['/bin/sleep', '1'], { timeoutMs: 10_000 })
+      }
+      const report = reports.get(id)
+      reports.delete(id)
+      return { result: report || `kith:${input.agent} finished without a report.` }
+    } finally {
+      waiting.delete(id)
+    }
+  }).catch(($, e, next) => ({
+    result: `kith: invoke failed inside the kith plugin (${next.error.kind}${next.error.message ? `: ${next.error.message}` : ''}).`,
+  }))
 }
