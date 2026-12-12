@@ -21,7 +21,7 @@ struct YouSharerPage: View {
     @State private var showConnect = false
     @State private var toast: String?
     @State private var leaving = false
-    @State private var leaveFailure: String?
+    @State private var leaveFailure: MemberLeave.Failure?
     @State private var confirmLeave = false
 
     private var store: BotStore? { accounts.store(for: sharer.computerId) }
@@ -64,7 +64,10 @@ struct YouSharerPage: View {
             if canLeave { leaveButton }
         }
         if let leaveFailure {
-            page = page.alert { PageAlert(title: leaveFailure, detail: "") }
+            page = page.alert {
+                PageAlert(title: leaveFailure.title, detail: leaveFailure.detail,
+                          action: leaveFailure.canRetry ? .init("Try again") { leave() } : nil)
+            }
         }
         if let contact {
             page = page.actions {
@@ -174,8 +177,8 @@ struct YouSharerPage: View {
                 // The computer is forgotten, so this page's row is gone: say it on You.
                 left(MemberLeaveWords.toast(owner: owner))
                 pop()
-            case .failed(let line):
-                leaveFailure = line
+            case .failed(let failure):
+                leaveFailure = failure
             }
         }
     }
@@ -186,7 +189,7 @@ struct YouSharerPage: View {
         switch DemoScreens.name {
         case "invitee-leave-confirm": confirmLeave = true
         case "invitee-leave-leaving": leaving = true
-        case "invitee-leave-failed": leaveFailure = MemberLeaveWords.noConnection
+        case "invitee-leave-failed": leaveFailure = MemberLeaveWords.noConnection(owner: owner)
         case "invitee-leave-partial": leaveFailure = MemberLeaveWords.partial(left: ["Studio Mac"], failed: ["\(InviteeCrew.possessive(owner)) MacBook"])
         default: break
         }

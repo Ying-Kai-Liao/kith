@@ -215,7 +215,11 @@ struct YouView: View {
             case "routines": route = .routines
             case "invitee-you-sharer", "invitee-accounts-you", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
                 route = sharers.first.map(YouRoute.sharer)
-            case "invitee-leave-toast": toast = MemberLeaveWords.toast(owner: sharers.first?.owner ?? "Kai")
+            case "invitee-leave-toast":
+                // The state after a leave: the computer is forgotten, so Kai's share is gone from You.
+                let owner = sharers.first?.owner ?? "Kai"
+                for sharer in sharers { accounts.forget(sharer.computerId) }
+                toast = MemberLeaveWords.toast(owner: owner)
             default: break
             }
         }

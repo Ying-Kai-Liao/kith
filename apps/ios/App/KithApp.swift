@@ -888,7 +888,7 @@ extension AppStore {
     /// Ends this account's own membership on each of a sharer's computers (see `MemberLeave`). Unlike `revokeAccess`,
     /// which only takes back this iPhone's grant, this ends the person's membership for all their devices.
     func leave(_ targets: [MemberLeave.Target], owner: String) async -> MemberLeave.Outcome {
-        guard let cloud else { return .failed(MemberLeaveWords.refused) }
+        guard let cloud else { return .failed(MemberLeaveWords.refused(owner: owner)) }
         return await MemberLeave.leave(targets, owner: owner, deps: AppLeaveDeps(cloud: cloud, accounts: accounts))
     }
 }

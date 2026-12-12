@@ -16,8 +16,21 @@ public protocol MemberLeaveDeps {
 public enum MemberLeave {
     public enum Outcome: Equatable, Sendable {
         case left
-        /// The line for the page's alert spot.
-        case failed(String)
+        case failed(Failure)
+    }
+
+    /// What the page's alert says: a title, a detail, and whether its button tries again.
+    public struct Failure: Equatable, Sendable {
+        public var title: String
+        public var detail: String
+        /// False when only Macs that need an update are left: trying again changes nothing.
+        public var canRetry: Bool
+
+        public init(title: String, detail: String, canRetry: Bool = true) {
+            self.title = title
+            self.detail = detail
+            self.canRetry = canRetry
+        }
     }
 
     /// The sharer's computers where this account is a member, with what the page knows of each.
@@ -74,7 +87,9 @@ public enum MemberLeave {
         }
         if !left.isEmpty { await deps.refresh() }
         if failed.isEmpty && skipped.isEmpty { return .left }
-        if left.isEmpty { return .failed(offline && !failed.isEmpty && skipped.isEmpty ? MemberLeaveWords.noConnection : MemberLeaveWords.refused) }
+        if left.isEmpty {
+            return .failed(offline && !failed.isEmpty && skipped.isEmpty ? MemberLeaveWords.noConnection(owner: owner) : MemberLeaveWords.refused(owner: owner))
+        }
         return .failed(MemberLeaveWords.partial(left: left, failed: failed, skipped: skipped))
     }
 
@@ -96,13 +111,20 @@ public enum MemberLeaveWords {
         return "\(first) \(owner) sees that you left, and has to share again for you to come back."
     }
 
-    public static let noConnection = "Couldn't leave: no connection. Nothing changed. Try again."
-    public static let refused = "Kith couldn't finish leaving. Nothing changed. Try again."
-    public static func partial(left: [String], failed: [String], skipped: [String] = []) -> String {
-        var line = "Left on \(OwnAccountWords.list(left))."
-        if !failed.isEmpty { line += " \(OwnAccountWords.list(failed)) didn't answer." }
-        if !skipped.isEmpty { line += " \(OwnAccountWords.list(skipped)) \(skipped.count == 1 ? "needs" : "need") an update before you can leave it." }
-        return failed.isEmpty ? line : line + " Try again."
+    private static func couldntLeave(_ owner: String, _ detail: String) -> MemberLeave.Failure {
+        MemberLeave.Failure(title: "Couldn't leave \(InviteeCrew.possessive(owner)) agents", detail: detail)
+    }
+    public static func noConnection(owner: String) -> MemberLeave.Failure { couldntLeave(owner, "No connection. Nothing changed.") }
+    public static func refused(owner: String) -> MemberLeave.Failure { couldntLeave(owner, "Nothing changed.") }
+
+    /// Some computers were left. A call that failed says it didn't answer, with Try again; Macs never called (they need
+    /// an update) say so and offer no button. Both kinds left: the didn't-answer form.
+    public static func partial(left: [String], failed: [String], skipped: [String] = []) -> MemberLeave.Failure {
+        let title = "Left on \(OwnAccountWords.list(left))"
+        if !failed.isEmpty { return MemberLeave.Failure(title: title, detail: "\(OwnAccountWords.list(failed)) didn't answer.") }
+        let verb = skipped.count == 1 ? "needs" : "need"
+        let them = skipped.count == 1 ? "it" : "them"
+        return MemberLeave.Failure(title: title, detail: "\(OwnAccountWords.list(skipped)) \(verb) a Kith update before you can leave \(them).", canRetry: false)
     }
     public static func toast(owner: String) -> String { "You left \(InviteeCrew.possessive(owner)) agents. Your chat with \(owner) stays." }
 }

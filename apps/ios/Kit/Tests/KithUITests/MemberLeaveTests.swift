@@ -42,7 +42,7 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         let deps = FakeLeave()
         deps.results["a"] = URLError(.notConnectedToInternet)
         let targets = MemberLeave.targets(ids: ["a"], cloud: [cloud("a", "Studio Mac", role: .member, membership: "mem_a")], reported: ["a": true])
-        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.noConnection))
+        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.noConnection(owner: "Kai")))
         #expect(deps.forgotten.isEmpty)
         deps.results["a"] = nil
         #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .left)
@@ -62,14 +62,14 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         let deps = FakeLeave()
         deps.results["a"] = CloudError(status: 404, code: "notFound")
         let targets = MemberLeave.targets(ids: ["a"], cloud: [cloud("a", "Studio Mac", role: .member, membership: "mem_a")], reported: ["a": true])
-        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused))
+        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused(owner: "Kai")))
         #expect(deps.refreshed == 0)
     }
 
     @Test func noMembershipIdIsRefusedWithoutACall() async {
         let deps = FakeLeave()
         let targets = MemberLeave.targets(ids: ["a"], cloud: [cloud("a", "Studio Mac", role: .member, membership: nil)], reported: ["a": true])
-        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused))
+        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused(owner: "Kai")))
         #expect(deps.calls.isEmpty)
     }
 
@@ -79,7 +79,7 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         let list = [cloud("a", "Studio Mac", role: .member, membership: "mem_a"), cloud("b", "Kai's MacBook", role: .member, membership: "mem_b")]
         let targets = MemberLeave.targets(ids: ["a", "b"], cloud: list, reported: ["a": true, "b": true])
         let outcome = await MemberLeave.leave(targets, owner: "Kai", deps: deps)
-        #expect(outcome == .failed("Left on Studio Mac. Kai's MacBook didn't answer. Try again."))
+        #expect(outcome == .failed(.init(title: "Left on Studio Mac", detail: "Kai's MacBook didn't answer.")))
         #expect(deps.forgotten == ["a"])
         #expect(deps.refreshed == 1)
     }
@@ -90,14 +90,23 @@ private func cloud(_ id: String, _ name: String, role: ComputerRole, membership:
         let targets = MemberLeave.targets(ids: ["a", "b"], cloud: list, reported: ["a": true, "b": false])
         let outcome = await MemberLeave.leave(targets, owner: "Kai", deps: deps)
         #expect(deps.calls.map(\.computer) == ["a"])
-        #expect(outcome == .failed("Left on Studio Mac. Kai's MacBook needs an update before you can leave it."))
+        #expect(outcome == .failed(.init(title: "Left on Studio Mac", detail: "Kai's MacBook needs a Kith update before you can leave it.", canRetry: false)))
     }
 
     @Test func everyTargetSkippedKeepsTheRefusedLine() async {
         let deps = FakeLeave()
         let targets = MemberLeave.targets(ids: ["b"], cloud: [cloud("b", "Kai's MacBook", role: .member, membership: "mem_b")], reported: [:])
-        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused))
+        #expect(await MemberLeave.leave(targets, owner: "Kai", deps: deps) == .failed(MemberLeaveWords.refused(owner: "Kai")))
         #expect(deps.calls.isEmpty)
+    }
+
+    @Test func theFailureWordsFollowTheDesign() {
+        #expect(MemberLeaveWords.noConnection(owner: "Kai") == .init(title: "Couldn't leave Kai's agents", detail: "No connection. Nothing changed."))
+        #expect(MemberLeaveWords.refused(owner: "Kai") == .init(title: "Couldn't leave Kai's agents", detail: "Nothing changed."))
+        #expect(MemberLeaveWords.partial(left: ["A"], failed: [], skipped: ["B", "C"])
+            == .init(title: "Left on A", detail: "B and C need a Kith update before you can leave them.", canRetry: false))
+        // Both kinds left: the didn't-answer form, with the button.
+        #expect(MemberLeaveWords.partial(left: ["A"], failed: ["B"], skipped: ["C"]) == .init(title: "Left on A", detail: "B didn't answer."))
     }
 
     @Test func theGateNeedsAReportedMemberLeave() {
