@@ -97,13 +97,22 @@ fn chats(hub: &Hub) -> Result<Value> {
             _ => Vec::new(),
         };
         let person = hub.store.membership_of_user(&c.user_id).map(|m| m.person_id);
-        out.push(json!({
+        let mut row = json!({
             "contactId": c.contact_id, "userId": c.user_id, "personId": person, "live": c.live, "mine": c.mine,
             "epoch": c.epoch, "endedBy": c.ended_by,
             "lastMessage": last.as_ref().map(|m| message_json(m, &c.user_id)),
             "unread": hub.store.pc_unread(&c.contact_id, &c.user_id)?,
             "devicesAdded": added,
-        }));
+        });
+        // The person left (their own act, `remote::left`): the contact and chat stay, the person is gone. Read while the
+        // account has no live binding, so a share that seated them again hides it (the row is kept).
+        if person.is_none()
+            && let Some(l) = hub.store.left_of_user(&c.user_id)
+        {
+            row["left"] =
+                json!({"at": l.left_at, "agents": l.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>()});
+        }
+        out.push(row);
     }
     Ok(json!({"contacts": out}))
 }
