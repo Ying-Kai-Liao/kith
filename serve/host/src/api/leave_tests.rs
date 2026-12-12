@@ -51,7 +51,7 @@ async fn a_member_who_left_is_forgotten_whole_acked_and_shown_once_in_the_feed()
             .unwrap();
     let room = r.hub.create_bot(room).unwrap()["id"].as_str().unwrap().to_owned();
     r.hub.store.join_room_person(&room, &person, &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
-    assert_eq!(r.hub.store.room_open_people(&room), [person.clone()]);
+    assert_eq!(r.hub.store.room_open_people(&room), std::slice::from_ref(&person));
 
     r.set_cloud_state(left_state(&r, &phone, &[], &invite));
     pull(&r).await;
@@ -131,7 +131,7 @@ async fn a_paused_person_is_forgotten_before_any_un_revoke() {
     // An owner's undo afterwards finds no one.
     pull(&r).await;
     assert!(gone(&r, &person).await);
-    assert!(r.hub.store.people().unwrap().is_empty());
+    assert_eq!(r.hub.store.people().unwrap().len(), 0);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -196,7 +196,7 @@ async fn a_cloud_without_a_left_list_keeps_todays_behaviour() {
     let (person, _) = sam_is_in(&r).await;
     pull(&r).await;
     assert!(r.allowed(&person, "house"));
-    assert!(acks(&r).is_empty());
+    assert_eq!(acks(&r).len(), 0);
     assert!(r.hub.store.left_of_user(SAM).is_none());
     let chats = call(&r, "personChats", json!({})).await.unwrap();
     assert!(chats["contacts"][0].get("left").is_none(), "no `left` on a contact that did not leave");

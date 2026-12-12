@@ -25,6 +25,7 @@ use crate::remote::cloud;
 use crate::store::{LeftAgent, PeopleLeft};
 use anyhow::{Result, bail};
 use kith_wire::cloud::{HostLeft, LeftAck, path};
+use std::fmt::Write;
 use std::path::Path;
 
 /// What a leaver is called when this Mac no longer knows them (forgotten before the leave arrived).
@@ -180,7 +181,10 @@ fn notice(hub: &Hub, l: &PeopleLeft) -> Result<()> {
         format!("{} left your agents · {names}", l.name)
     };
     let sum = crate::remote::crypto::sha256(&[b"left\0", l.membership_id.as_bytes()]);
-    let slug: String = sum.iter().take(11).map(|b| format!("{b:02x}")).collect();
+    let slug = sum.iter().take(11).fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    });
     try_host_post(
         hub,
         HostFact {
