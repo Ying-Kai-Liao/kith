@@ -180,7 +180,7 @@ struct ComputerPage: View {
                 if owned { await store.refreshMachineHealth() }
                 polled = true
             }
-            .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
+            .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true, back: store.hostName).environment(store) }
             .kithSheet(isPresented: $pairing) { AddMacSheet() }
             .kithDialog("Remove \(store.hostName)?", isPresented: $confirmRemove,
                         message: "Its bots and conversations stay on that computer. You can pair again any time.") {
