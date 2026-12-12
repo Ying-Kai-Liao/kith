@@ -87,6 +87,8 @@ mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
 #[cfg(test)]
 mod invite_proof_tests;
+#[cfg(test)]
+mod leave_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
@@ -521,6 +523,8 @@ async fn member_call(
     let mut shaped = roles::shape(hub, person, method, outcome?);
     if method == "hello" && shaped.is_object() {
         shaped["grantedAgents"] = roles::granted_agents(hub, person).await.into();
+        // The member's app asks this computer whether Leave works here: a flag, no access (`shape` keeps names and keys only).
+        shaped["memberLeave"] = true.into();
     }
     #[cfg(test)]
     answers_as_the_contract_says(if proven { "member" } else { "unproven" }, method, &shaped);

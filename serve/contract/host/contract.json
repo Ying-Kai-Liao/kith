@@ -170,7 +170,7 @@
       "fields": { "agent": "string", "name": "string?", "role": "AgentRole" }
     },
     "Hello": {
-      "doc": "The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods.",
+      "doc": "The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay.",
       "fields": {
         "hostId": "string",
         "computerId": "string",
@@ -193,9 +193,10 @@
         "urls": "json?",
         "cli": "json?",
         "nativeBots": "int?",
-        "wakeRunner": "bool?"
+        "wakeRunner": "bool?",
+        "memberLeave": "bool?"
       },
-      "mayOmit": ["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner"]
+      "mayOmit": ["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner", "memberLeave"]
     },
 
     "KithCard": {
@@ -918,12 +919,18 @@
       "doc": "A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'.",
       "fields": { "key": "string", "name": "string", "platform": "string", "addedAt": "int" }
     },
+    "PersonChatLeft": {
+      "doc": "A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay.",
+      "fields": { "at": "int", "agents": "[string]" }
+    },
     "PersonChatContact": {
-      "doc": "One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began.",
+      "doc": "One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave.",
       "fields": {
         "contactId": "string", "userId": "string", "personId": "string?", "live": "bool", "mine": "bool", "epoch": "int",
-        "endedBy": "string?", "lastMessage": "PersonChatMessage?", "unread": "int", "devicesAdded": "[PersonChatDevice]"
-      }
+        "endedBy": "string?", "lastMessage": "PersonChatMessage?", "unread": "int", "devicesAdded": "[PersonChatDevice]",
+        "left": "PersonChatLeft?"
+      },
+      "mayOmit": ["left"]
     },
     "PersonChats": { "fields": { "contacts": "[PersonChatContact]" } },
     "PersonChatPage": {
