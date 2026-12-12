@@ -356,7 +356,7 @@ struct YouView: View {
         case .account: AccountSwitcherView(pushed: true)
         case .usage: YouUsagePage()
         case .extensions: YouExtensionsPage()
-        case .keys: YouKeysPage(holder: keysHolder, store: ownedStore)
+        case .keys: YouKeysPage(holder: keysHolder)
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
@@ -401,6 +401,7 @@ struct YouView: View {
         let made = KeysStore(store: store)
         keys = made
         keysComputer = store.computer.id
+        keysHolder.hostName = store.hostName
         return made
     }
 
@@ -434,16 +435,18 @@ struct YouView: View {
 @MainActor @Observable final class YouKeysHolder {
     var keys: KeysStore?
     var computer: ComputerID?
+    var hostName = ""
 }
 
 /// Keys and accounts pushed from You. Before the store exists it shows the page's own shapes, never an empty page.
 private struct YouKeysPage: View {
     let holder: YouKeysHolder
-    let store: BotStore?
 
     var body: some View {
-        if let store, let keys = holder.keys, holder.computer == store.computer.id {
-            KeysAndAccountsView(keys: keys, hostName: store.hostName, root: false, back: "You")
+        // The store comes from the holder, not from You's own state: a destination built before the computer was known
+        // keeps what it was given.
+        if let keys = holder.keys {
+            KeysAndAccountsView(keys: keys, hostName: holder.hostName, root: false, back: "You")
         } else {
             InnerPage("Keys and accounts", back: "You") {
                 TileIcon(systemName: "key", size: 36)
