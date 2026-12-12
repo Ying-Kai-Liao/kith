@@ -188,6 +188,7 @@ modes=(
   "demo-incoming-call|-kithDemoScreens incoming-call"
   "demo-people-menu|-kithDemoScreens people-menu"
   "demo-people-scan|-kithDemoScreens people-scan"
+  "demo-room-info-bot|-kithDemoScreens room-info-bot"
   "demo-people-code|-kithDemoScreens people-code"
   "demo-people-code-photo|-kithDemoScreens people-code-photo"
   "demo-people-confirm|-kithDemoScreens people-confirm"
