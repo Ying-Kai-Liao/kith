@@ -1,6 +1,7 @@
 // kith-hooks.test — the Claude Code plugin (adapters/claude-code/hooks/register.tsx), driven with a fake engine:
 //   a helper's report is never replaced (SubagentStop never blocks; a stale session file gets a stub written from the
-//   helper's last message), mcp__kith__invoke returns the report, a helper in the owner's session registers with its own
+//   helper's last message), mcp__kith__invoke returns the report (also from a helper that runs past the hook's time
+//   budget, and says what failed when the hook does), a helper in the owner's session registers with its own
 //   permissions and one in a guest's does not, every helper checks MCP tools against its own grants.
 //
 //   bun test kernel/tests/kith-hooks.test.ts
@@ -14,6 +15,8 @@ type Handler = (...args: any[]) => any
 
 import { statSync } from 'node:fs'
 const await_stat = (p: string) => statSync(p).mtimeMs
+// What a tool.call hook is handed as `next`: invoke reads only its signal.
+const nextOf = (signal: AbortSignal = new AbortController().signal) => ({ signal }) as any
 
 function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined, options?: (kernel: string) => Record<string, unknown>, before?: (root: string) => void) {
   const root = mkdtempSync(join(tmpdir(), 'kith-hooks-'))
@@ -48,6 +51,8 @@ function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { e
     },
     process: {
       run: async (argv: string[]) => {
+        // invoke's wait: a real, short pause so timers (a helper finishing) run between its polls
+        if (argv[0] === '/bin/sleep') { await new Promise((r) => setTimeout(r, 5)); return { exitCode: 0, stdout: '', stderr: '' } }
         const j = argv.join(' ')
         calls.push(argv)
         const x = extra?.(argv)
@@ -124,14 +129,14 @@ test('mcp__kith__invoke waits for the helper and returns its report', async () =
   const t = setup()
   await t.fire('session.start', { cwd: t.root })
   const invoke = t.handlers['tool.call'][0]
-  const pending = invoke(t.$, { agent: 'builder', task: 'go' })
+  const pending = invoke(t.$, { agent: 'builder', task: 'go' }, nextOf())
   await new Promise((r) => setTimeout(r, 20))
   await t.fire('turn.complete', { agentId: 'agent-1', answer: 'the report' })
   expect((await pending).result).toBe('the report')
   // a report that came before the call looked for it
   t.$.agent.spawn = async () => ({ agentId: 'early' }) as any
   await t.fire('turn.complete', { agentId: 'early', answer: 'first' })
-  expect((await invoke(t.$, { agent: 'builder', task: 'again' })).result).toBe('first')
+  expect((await invoke(t.$, { agent: 'builder', task: 'again' }, nextOf())).result).toBe('first')
 })
 
 test('a helper in the owner session has its own permissions; in a guest session it does not', async () => {
@@ -177,10 +182,54 @@ test('KITH_OWNER decides: an owner run whose KITH_PERSON names the owner still g
   expect(guest.registered[0].hooks.PreToolUse).toHaveLength(1)
 })
 
+// Claude Code gives a hook 10 s of its own time (HookBudget): the clock stops only while a `$` call is in flight, so a
+// wait that is no `$` call counts. This meters the same way (wall time minus time inside process.run and agent.spawn)
+// and runs a helper that outlasts the budget three times over.
+test('mcp__kith__invoke waits for a helper that takes longer than the hook budget, in $ calls only', async () => {
+  const BUDGET_MS = 150
+  const t = setup()
+  await t.fire('session.start', { cwd: t.root })
+  let inFlight = 0
+  const metered = <A extends any[], R>(f: (...a: A) => Promise<R>) => async (...a: A) => {
+    const from = Date.now()
+    try { return await f(...a) } finally { inFlight += Date.now() - from }
+  }
+  const $ = { ...t.$, process: { run: metered(t.$.process.run) }, agent: { ...t.$.agent, spawn: metered(t.$.agent.spawn) } }
+  const from = Date.now()
+  setTimeout(() => void t.fire('turn.complete', { agentId: 'agent-1', answer: 'late report' }), BUDGET_MS * 3)
+  const out = await t.handlers['tool.call'][0]($, { agent: 'builder', task: 'go' }, nextOf())
+  const total = Date.now() - from
+  expect(out.result).toBe('late report')
+  expect(total).toBeGreaterThan(BUDGET_MS * 2)
+  expect(total - inFlight).toBeLessThan(BUDGET_MS)
+})
+
+test('mcp__kith__invoke stops waiting when the call is interrupted, and the helper is left running', async () => {
+  const t = setup()
+  await t.fire('session.start', { cwd: t.root })
+  const stop = new AbortController()
+  const pending = t.handlers['tool.call'][0](t.$, { agent: 'builder', task: 'go' }, nextOf(stop.signal))
+  await new Promise((r) => setTimeout(r, 20))
+  stop.abort()
+  expect((await pending).result).toContain('interrupted')
+})
+
+test('mcp__kith__invoke says why when the hook fails, not just that it did', async () => {
+  const t = setup()
+  await t.fire('session.start', { cwd: t.root })
+  const failed = (t.handlers['tool.call'][0] as any).onError
+  const timeout = failed(t.$, {}, { error: { kind: 'timeout', message: 'spawn refused', budget: 1000 }, called: false })
+  expect(timeout.result).toContain('timeout')
+  expect(timeout.result).toContain('spawn refused')
+  const threw = failed(t.$, {}, { error: { kind: 'throw', budget: 1000 }, called: false })
+  expect(threw.result).toContain('throw')
+  expect(threw.result).not.toContain('undefined')
+})
+
 test('mcp__kith__invoke returns at SubagentStop when no turn.complete came', async () => {
   const t = setup()
   await t.fire('session.start', { cwd: t.root })
-  const pending = t.handlers['tool.call'][0](t.$, { agent: 'builder', task: 'go' })
+  const pending = t.handlers['tool.call'][0](t.$, { agent: 'builder', task: 'go' }, nextOf())
   await new Promise((r) => setTimeout(r, 20))
   await t.fire('classic.SubagentStop', { agent_id: 'agent-1', last_assistant_message: 'stopped report' })
   expect((await pending).result).toBe('stopped report')
