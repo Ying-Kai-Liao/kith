@@ -1,0 +1,2 @@
+\* Windows, a warm engine under kith-stub: the process runs untracked while the holder waits for the stub pipe
+StubWait = TRUE

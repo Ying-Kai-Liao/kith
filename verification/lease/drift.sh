@@ -9,8 +9,8 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below. Since M3-0c the code is the `fixed` variant
-# (the model header maps its actions to the code).
-SYNC=0cac896b9a556eaab4c3080ccea1e2141ecf1fb4
+# on Unix; a Windows pipes spawn is `windows-stub` (the model header maps its actions to the code).
+SYNC=47d0599c3a56916966472d4862820e7325a7770a
 
 FILES=(
   core/holder/src/holder.rs           # Lease, expire_lease, watch_lease, the PING and RENEW arms, the LEASE_LOST answer in spawn
