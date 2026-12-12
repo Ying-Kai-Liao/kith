@@ -15,7 +15,8 @@ use std::sync::Arc;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Followed {
     pub applied: Vec<i64>,
-    /// A record that is still `moving`, or a fresh bot busy with a turn: the next pass tries again.
+    /// A record that is still `moving`, a fresh bot busy with a turn, or a leftover secret card under a write: the next
+    /// pass tries again.
     pub waiting: bool,
 }
 
@@ -78,6 +79,11 @@ impl Hub {
                 Outcome::Already => {}
                 Outcome::Busy(bots) => {
                     tracing::info!(old = %rec.old, new = %rec.new, ?bots, "agent rename waits for a turn to end");
+                    out.waiting = true;
+                    break;
+                }
+                Outcome::Claimed(cards) => {
+                    tracing::info!(old = %rec.old, new = %rec.new, ?cards, "agent rename waits for a key being written");
                     out.waiting = true;
                     break;
                 }
