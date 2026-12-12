@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod forget;
 pub mod handle_revokes;
 pub mod identity;
+pub mod left;
 pub mod members;
 pub mod owner;
 pub mod peer_asks;

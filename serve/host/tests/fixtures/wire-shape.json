@@ -224,6 +224,7 @@
     "hello.device": "string",
     "hello.home": "string",
     "hello.hostId": "string",
+    "hello.memberLeave": "bool",
     "hello.minProtocol": "number",
     "hello.name": "string",
     "hello.nativeBots": "number",

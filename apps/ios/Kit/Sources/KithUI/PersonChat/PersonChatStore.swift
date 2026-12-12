@@ -89,8 +89,8 @@ public final class PersonChatStore {
     /// Shares being sent now, by request id, so a double tap or a reconnect doesn't send one twice at once.
     var shareSending: Set<String> = []
     /// Finds the computer that can share into a contact's chat, for sends that don't come from its own screen (the outbox
-    /// retry). Nil result: no computer reachable now.
-    public var shareHost: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
+    /// retry), or why none can: the outcome's reason becomes the row's reason code.
+    public var shareHost: (@MainActor (_ contactId: String) async -> ShareHostOutcome)?
     /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.
     public var shareable: [PersonChatAgentChoice] = []
 

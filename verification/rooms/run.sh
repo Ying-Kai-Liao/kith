@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-checks rooms with people (Rooms2.tla: what a room turn reads, stamps and is reused for; RoomJobs.tla: what a revoke
 # ends; RoomsRename.tla: one stay per person across a rename; RoomGrants.tla: a seated person who was not given the agent,
-# PR #1439) with TLC. The models are the architect's
+# PR #1439; RoomSeat.tla: the host's seat by a room allow, decisions L2071) with TLC. The models are the architect's
 # (designs/2026-11-12-rooms-with-people/model, designs/2026-11-16-rooms-rename), copied here with the variants the code is
 # held to. Same tools and cache as verification/threads/run.sh (which this asks where they are).
 #

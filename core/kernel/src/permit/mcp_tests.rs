@@ -111,6 +111,8 @@ fn the_tool_list_follows_the_environment() {
             "report_bug",
             "request_secret",
             "feed_post",
+            "feed_topics",
+            "feed_end",
             "follow_up",
             "follow_ups",
             "follow_up_cancel"

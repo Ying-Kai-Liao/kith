@@ -1,7 +1,9 @@
 //! What a person has of an agent in one group room (multi-agent people, host half): the agent given to them (`Given`), the
 //! agent the owner let them use in this room only (`Allowed`, the core's `people.roomGrant`), or nothing but the room's
 //! reader answer (`Reader`: seated, may not start a turn of it). The core is the truth for all three; the host keeps a
-//! plain list of the allows it made (`kv` key [`KEY`]) only so the owner can list them and take one back.
+//! plain list of the allows it made (`kv` key [`KEY`]) only so the owner can list them and take one back: it never seats
+//! anyone. A seat by an allow is the core's `Allowed` for an agent in the room now (`room_people::live_seat`), and the
+//! synchronous check ([`allowed_now`]) reads what the last live check found, kept in memory only.
 //!
 //! A revoke or a removal needs nothing from here: the core refuses a revoked person before it looks at a grant, and the
 //! host drops her holds and allows first (`room_hold::drop_person`).
@@ -11,6 +13,7 @@ use crate::hub::Hub;
 use crate::store::Store;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 /// The kv key of the list of room allows the host made.
@@ -71,9 +74,80 @@ fn edit(store: &Store, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
     store.kv_set(KEY, &serde_json::to_string(&all)?)
 }
 
-/// Whether the owner let a person (under any of `ids`) use an agent in `room`, from the host's own list of allows.
-pub fn has_allow(store: &Store, ids: &[String], room: &str) -> bool {
-    list(store).iter().any(|g| g["room"] == room && ids.iter().any(|id| g["person"] == id.as_str()))
+/// What the last live check (or allow) found per (room, person id): the agents the core said `Allowed` for. In memory
+/// only, so a host start knows none and the synchronous check fails closed until a live check has run.
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+#[derive(Default)]
+struct Seen {
+    /// (room, person id) -> the agents found `Allowed`.
+    allowed: HashMap<(String, String), BTreeSet<String>>,
+    /// Moved by every take-back in the room ([`disallow`]).
+    rooms: HashMap<String, u64>,
+    /// Moved by every [`forget_person`] (it knows the person's ids, not their rooms).
+    people: u64,
+}
+
+fn seen<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
+    let mut g = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(g.get_or_insert_with(Seen::default))
+}
+
+/// The record's epoch for `room`, taken by a live check before its first core call. Both counters only grow, so the sum
+/// is unchanged exactly when neither moved.
+pub fn epoch(room: &str) -> u64 {
+    seen(|m| m.rooms.get(room).copied().unwrap_or(0) + m.people)
+}
+
+/// Records what a live check of every agent of `room` found: `allowed` replaces what was known for each of `ids`. Only
+/// when the room's [`epoch`] is still `taken`: a take-back or a removal since the check read the core makes what it read
+/// stale, and writing it would seat her on an allow the owner took back (verification/rooms RoomSeat.tla, seat-noepoch).
+/// A dropped write leaves the record as the take-back left it: fails closed until her next live check.
+pub fn note_allowed(room: &str, ids: &[String], allowed: &BTreeSet<String>, taken: u64) {
+    seen(|m| {
+        if m.rooms.get(room).copied().unwrap_or(0) + m.people != taken {
+            return;
+        }
+        for id in ids {
+            m.allowed.insert((room.to_owned(), id.clone()), allowed.clone());
+        }
+    });
+}
+
+/// Adds `agent` to what is known `Allowed` for `person` in `room` after an [`allow`], under the same rule as
+/// [`note_allowed`]: only when the room's [`epoch`] is still `taken` (read before the core call), so an allow whose answer
+/// comes back after a take-back of the same agent can't seat her again (RoomSeat.tla, seat-allownoepoch).
+fn note_allow(room: &str, person: &str, agent: &str, taken: u64) {
+    seen(|m| {
+        if m.rooms.get(room).copied().unwrap_or(0) + m.people != taken {
+            return;
+        }
+        m.allowed.entry((room.to_owned(), person.to_owned())).or_default().insert(agent.to_owned());
+    });
+}
+
+/// A take-back of `agent` in `room`: under every id of anyone in the room, fail closed until the next live check reads
+/// the core again. The epoch moves in the same step, so a check or an allow that read the core before the --rm can't
+/// write the allow back.
+fn note_taken_back(room: &str, agent: &str) {
+    seen(|m| {
+        *m.rooms.entry(room.to_owned()).or_default() += 1;
+        for ((r, _), allowed) in &mut m.allowed {
+            if r == room {
+                allowed.remove(agent);
+            }
+        }
+    });
+}
+
+/// Whether the last live check found the core `Allowed` a person (under any of `ids`) for one of `agents` (the room's
+/// agents now) in `room`. An agent that left the room no longer counts, whatever the core keeps.
+pub fn allowed_now(ids: &[String], room: &str, agents: &[String]) -> bool {
+    seen(|m| {
+        ids.iter()
+            .filter_map(|id| m.allowed.get(&(room.to_owned(), id.clone())))
+            .any(|allowed| agents.iter().any(|a| allowed.contains(a)))
+    })
 }
 
 /// What the owner set `person` as a monthly limit on `agent`, in dollars: theirs on the agent, else the fixed fallback.
@@ -101,7 +175,9 @@ pub async fn allow(hub: &Hub, room: &str, person: &str, agent: &str, budget: f64
     }
     let params =
         json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
+    let taken = epoch(room);
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    note_allow(room, person, agent, taken);
     edit(&hub.store, |all| {
         all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
         all.push(
@@ -117,6 +193,7 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
     }
     let params = json!({"agent": agent, "person": person, "room": room, "remove": true, "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    note_taken_back(room, agent);
     let mut had = false;
     edit(&hub.store, |all| {
         let before = all.len();
@@ -129,6 +206,10 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
 /// The allows of `person` (under any of `ids`) are forgotten here; the core forgets them on a removal itself and keeps them
 /// across a revoke.
 pub fn forget_person(store: &Store, ids: &[String]) {
+    seen(|m| {
+        m.people += 1;
+        m.allowed.retain(|(_, id), _| !ids.contains(id));
+    });
     let _ = edit(store, |all| all.retain(|g| !ids.iter().any(|id| g["person"] == id.as_str())));
 }
 
@@ -155,6 +236,18 @@ mod tests {
     #[test]
     fn only_a_reader_may_not_run() {
         assert!(Standing::Given.may_run() && Standing::Allowed.may_run() && !Standing::Reader.may_run());
+    }
+
+    #[test]
+    fn an_allow_answered_after_a_take_back_does_not_seat_her() {
+        let (room, agents) = ("allow-race-room", ["coder".to_owned()]);
+        let ids = ["allow-race-jas".to_owned()];
+        let taken = epoch(room);
+        note_taken_back(room, "coder");
+        note_allow(room, &ids[0], "coder", taken);
+        assert!(!allowed_now(&ids, room, &agents));
+        note_allow(room, &ids[0], "coder", epoch(room));
+        assert!(allowed_now(&ids, room, &agents));
     }
 
     #[test]

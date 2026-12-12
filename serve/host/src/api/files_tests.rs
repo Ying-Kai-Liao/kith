@@ -51,6 +51,8 @@ fn post(hub: &Hub, chat: &str, entry: &str, fold: &str, attachment: Value) {
         by: By::Agent,
         fact_at: 1,
         fact_id: fold.into(),
+        basis: None,
+        until: None,
     };
     hub.store.put_post(&w).unwrap().unwrap();
 }

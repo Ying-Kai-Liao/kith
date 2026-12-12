@@ -72,6 +72,8 @@ struct ComputerPage: View {
     /// Set when this iPhone's access to the computer can be revoked.
     let revokeTarget: CloudComputer?
     let openScreen: () -> Void
+    /// The page it was pushed from: the Computers page, or You when You's own Computers section pushed it.
+    var back = "Computers"
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismiss) private var pop
@@ -121,7 +123,7 @@ struct ComputerPage: View {
     /// Built apart from `body` because the alert and the pills are only there when the Mac needs or can do them.
     private func built() -> some View {
         let selection = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers)
-        var page = InnerPage(store.hostName, back: "Computers", thing: true) {
+        var page = InnerPage(store.hostName, back: back, thing: true) {
             ComputerTile(store.computer, size: 64)
         } context: {
             PageStatus(status.text, dot: status.dot)
@@ -180,7 +182,7 @@ struct ComputerPage: View {
                 if owned { await store.refreshMachineHealth() }
                 polled = true
             }
-            .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
+            .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true, back: store.hostName).environment(store) }
             .kithSheet(isPresented: $pairing) { AddMacSheet() }
             .kithDialog("Remove \(store.hostName)?", isPresented: $confirmRemove,
                         message: "Its bots and conversations stay on that computer. You can pair again any time.") {
@@ -364,24 +366,11 @@ private struct PlansSection: View {
     @State private var failed = false
 
     var body: some View {
-        let rows = (accounts ?? []).flatMap { account in
-            account.windows.sorted { $0.name == "seven_day" && $1.name != "seven_day" }.compactMap { window in window.percent.map { (account, window, $0) } }
-        }
+        // Accounts only: the provider fallback of Usage's Plans would add "No limit" rows this page never showed.
+        let meters = PlanMeters(Usage(), accounts: accounts)
         Group {
-            if !rows.isEmpty {
-                PageSection("Plans") {
-                    PageGrid {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                            let (account, window, percent) = row
-                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.windowLabel(window.name))",
-                                         value: "\(Int(percent.rounded()))%",
-                                         fraction: percent / 100,
-                                         detail: window.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" }) {
-                                TileIcon(systemName: "gauge")
-                            }
-                        }
-                    }
-                }
+            if !meters.accounts.isEmpty {
+                PageSection("Plans") { PlanMeterRows(meters: meters) }
             } else if accounts == nil && !failed {
                 PageSection("Plans") { PageSkeleton(rows: 2) }
             }

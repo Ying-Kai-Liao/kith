@@ -51,6 +51,7 @@ src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
 src/api/share_tests.rs	api::share_tests::
+src/api/leave_tests.rs	api::leave_tests::
 src/api/contract_tests.rs	api::contract_tests::
 src/remote/peers.rs	remote::peers::tests::
 src/api/room_secrets_props.rs	api::room_secrets_props::

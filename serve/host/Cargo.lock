@@ -2343,6 +2343,7 @@ dependencies = [
  "kith-acp",
  "kith-api",
  "kith-attach",
+ "kith-blocks",
  "kith-core",
  "kith-guest",
  "kith-kernel",

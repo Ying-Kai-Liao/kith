@@ -1,0 +1,18 @@
+# cfg	expected	(what it shows; the properties are in the cfg; results.md has the bound sets and the traces)
+# the design: every property holds (P3-P8 and P1, P2 of people-share, and L1-L5), in four bound sets
+design_a	pass
+design_b	pass
+design_c	pass
+design_e	pass
+# broken variants, each must fail the property it names (L-B1 .. L-B6b of results.md)
+b1_leaveascut	fail
+b2_keepinvites	fail
+b3_acceptreuse	fail
+b4_noleftlist	fail
+b5_unnamed	fail
+b6_split1	fail
+b6_split2	fail
+# sanity witnesses: each invariant is meant to be violated, so the step it names is reachable
+sanity_NoLeftForgot	fail
+sanity_NoUseAfterLeave	fail
+sanity_NoLeftCut	fail

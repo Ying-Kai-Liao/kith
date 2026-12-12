@@ -98,6 +98,22 @@ public enum FeedDemo {
             pages = [post("p11", "mira", "update", "Trip plan is ready",
                           "Read the [packing notes](https://www.example.com/trip/packing) or the long version at https://www.example.com/trip/2026/summer/itinerary-and-bookings.",
                           minutes: 3, attachment: .object(["type": .string("link"), "url": .string("https://claude.ai/public/artifacts/7d1f3c52-trip-plan")]))]
+        // A daily-news stack: one rows block, the way the host holds it to the Feed place.
+        case "feed-blocks":
+            func row(_ title: String, _ sub: String, _ source: String, _ url: String?) -> HostContract.JSONValue {
+                var o: [String: HostContract.JSONValue] = ["title": .string(title), "sub": .string(sub), "trail": .string(source)]
+                if let url { o["open"] = .object(["to": .string("url"), "href": .string(url)]) }
+                return .object(o)
+            }
+            let news: [HostContract.JSONValue] = [
+                row("Harbour board approves the new ferry timetable", "Evening sailings return from March.", "Harbour Times · harbourtimes.example", "https://harbourtimes.example/ferry"),
+                row("Tide tables move to a shared calendar that every crew skipper can subscribe to, with alerts for the early starts", "Skippers can subscribe by crew.", "Sailing Weekly · sailingweekly.example", "https://sailingweekly.example/tides"),
+                row("Small boats: a safer way to reef", "Three steps, one photo each.", "Boat Notes · boatnotes.example", "https://boatnotes.example/reef"),
+                row("Marina fees stay flat for a second year", "The council voted on Tuesday.", "Local News · localnews.example", "https://localnews.example/marina"),
+            ]
+            let block: HostContract.JSONValue = .object(["id": .string("news"), "type": .string("rows"), "fallback": .string("Four stories"), "items": .array(news)])
+            pages = [post("p12", "mira", "update", "Morning news", "Four stories for your sailing crew.", minutes: 3,
+                          attachment: .object(["type": .string("blocks"), "blocks": .array([block]), "twin": .string("Four stories")]))]
         default: pages = []
         }
         let rest = [

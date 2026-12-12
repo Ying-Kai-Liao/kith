@@ -797,6 +797,7 @@ fn codex_feed(
     let mut e = serde_json::Map::new();
     if feed_ok {
         tools.push("feed_post");
+        tools.extend(crate::permit::FEED_TOPIC_TOOLS);
         // the same token sets the run's follow-ups (permit/followup.rs); the host judges it again
         tools.extend(crate::permit::FOLLOW_UP_TOOLS);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
@@ -918,7 +919,7 @@ mod tests {
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
         assert_eq!(
             entry["env"]["KITH_PERMIT_TOOLS"],
-            "feed_post,follow_up,follow_ups,follow_up_cancel"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel"
         );
         #[cfg(unix)]
         {
@@ -1009,7 +1010,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,follow_up,follow_ups,follow_up_cancel,call_person"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1126,7 +1127,14 @@ mod tests {
             .collect();
         assert_eq!(
             tools,
-            ["feed_post", "follow_up", "follow_ups", "follow_up_cancel"]
+            [
+                "feed_post",
+                "feed_topics",
+                "feed_end",
+                "follow_up",
+                "follow_ups",
+                "follow_up_cancel"
+            ]
         );
         assert_eq!(
             lines[1]["result"]["content"][0]["text"],

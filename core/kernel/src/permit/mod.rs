@@ -1,5 +1,5 @@
 //! `kith kernel permit ...`: the command-line verbs of `kernel/bin/kith-permit`, the permission prompt tool of every `claude -p`
-//! run, in Rust: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR`, `apply SETTINGS_FILE` and `feed-post ...` (new, no Python twin). The same command
+//! run, in Rust: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR`, `apply SETTINGS_FILE`, `feed-post ...`, `feed-topics ...` and `feed-end ...` (new, no Python twin). The same command
 //! line prints the same thing and exits with the same code (the difftest golden `permit.json` holds the Python's answers);
 //! `kith-permit` itself stays Python until `permit` is in `lib/core-switched.txt`.
 //!
@@ -35,11 +35,15 @@ mod hooks;
 pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
 mod call;
 mod feed;
+mod feed_topics;
 mod followup;
 mod team;
+pub use feed_topics::TOOLS as FEED_TOPIC_TOOLS;
 pub use followup::TOOLS as FOLLOW_UP_TOOLS;
 #[cfg(all(test, unix))]
 mod feed_tests;
+#[cfg(all(test, unix))]
+mod feed_topics_tests;
 #[cfg(all(test, unix))]
 mod followup_tests;
 mod host;
@@ -182,7 +186,10 @@ pub fn run(env: &Env, kernel: &Path, args: &[String], stdin: &mut dyn Read) -> O
                 ..Out::default()
             }
         }
-        ["feed-post", rest @ ..] => feed::cli(rest, env),
+        ["feed-post", rest @ ..] => feed::cli(rest, env, kernel),
+        [verb @ ("feed-topics" | "feed-end"), rest @ ..] => {
+            feed_topics::cli(verb, rest, env, kernel)
+        }
         ["team", rest @ ..] => team::cli(rest, env, stdin),
         #[cfg(unix)]
         ["apply", file] => apply::apply(env, kernel, file),
@@ -217,7 +224,7 @@ pub fn is_verb(args: &[String]) -> bool {
             | ["issue", _, _, _, "--interactive"]
             | ["denied" | "once", "--dir", _]
             | ["apply", _]
-            | ["feed-post" | "team", ..]
+            | ["feed-post" | "feed-topics" | "feed-end" | "team", ..]
     )
 }
 

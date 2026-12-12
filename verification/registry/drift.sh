@@ -10,9 +10,9 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was last read against the code below: transcripts P3, the cutover module. P1 (#1040) is the
-# core side, P2 (#1041) the Python side.
-SYNC=ead5f725668c0f367ec3b15b6c3f81ffb3f7807f
+# The commit at which the model was last read against the code below: main after #1922 (re-read 2026-12-11: the Rust hook
+# threads/spool.rs, the rename mover, the re-read's tombstone note). P1 (#1040) is the core side, P2 (#1041) the Python side.
+SYNC=dd3de6c5ca802255de403fdd7880130c93988079
 
 FILES=(
   kernel/bin/kith-sessions                        # record(): the hook, Files mode and Writer mode (spool, call, delete own)
@@ -22,7 +22,10 @@ FILES=(
   core/runtime/src/import/transcripts.rs          # import from files into rows
   core/runtime/src/cutover/modules/transcripts*.rs # the step: preflight, answer (same_answer, re-read), back (cancel, export_back), the module
   core/runtime/src/daemon.rs                      # the session.record dispatch, the 60 s reconcile + drain
-  core/kernel/src/threads/registry.rs             # the Rust port of record (refuses under the marker)
+  core/kernel/src/threads/registry.rs             # the Rust port of record: build, the Files-mode write under the sid lock
+  core/kernel/src/threads/spool.rs                # the Rust hook (bin/kith runs it once threads is switched): both modes, drain
+  core/kernel/src/threads/core.rs                 # registry_switched: marker or switch file, the hook's mode
+  core/runtime/src/authority/agent_move_registry.rs # kith rename: rewrites a row and file of the old agent under the sid lock
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
