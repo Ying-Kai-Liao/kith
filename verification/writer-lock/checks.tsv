@@ -1,3 +1,8 @@
+# Known gaps (what the model leaves out; re-read at dd3de6c5, results4.md "Added by the re-sync of 2026-12-11"): the claims
+#   cutover step and the Rust takers' tombstone re-check (checked by reading and by tests); the holder relay's
+#   bookkeeping; detached external runs (claim_run + claim.attach, a report holds them ending, the kill re-send R3a/R3b:
+#   schedule-fire HostRuns.tla and holder-idle); terminal-kind claims (thread-writers); revoke checked for one person, not
+#   per basis person; Windows process control (job objects, winproc start-checked kill); the lock-alone clear's orphan kill.
 # module	cfg	expected	fails	speed   (fails: the invariant that is violated, or temporal for a PROPERTY; speed: fast = every run, slow = only with --all)
 # --- WriterLock4: the refined design (results4.md, "Fix"). The two safety rows with 2 direct runs take 15-30 min on 1 worker ---
 WriterLock4	r4-fix-survive-live-revoke	pass	-	fast
