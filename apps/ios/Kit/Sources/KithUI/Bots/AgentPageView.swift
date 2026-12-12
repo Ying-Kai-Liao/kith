@@ -275,7 +275,7 @@ struct AgentPageView: View {
                 TileIcon(systemName: "slider.horizontal.3")
             }
             PageRow(title: bot.hidden ? "Show in Chat" : "Hide from Chat",
-                    subtitle: bot.hidden ? "Hidden from the Chat list. Its chat and files stay." : "Off the Chat list. Its chat and files stay.",
+                    subtitle: bot.hidden ? "Hidden. Its chat and files stay." : "Off the Chat list",
                     dimmed: offline, open: offline ? nil : { model.setHidden(bot, !bot.hidden) }) {
                 TileIcon(systemName: bot.hidden ? "eye" : "eye.slash")
             }
