@@ -214,7 +214,7 @@ private struct DebugHooks: ViewModifier {
                 } else if screen.hasPrefix("person-memory") {
                     DemoPersonMemory(empty: screen == "person-memory-empty")
                 } else {
-                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed").environment(app.accounts)
+                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed", pushed: screen == "person-pushed").environment(app.accounts)
                 }
             }
         }
@@ -356,7 +356,7 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "person-removed", "people-share-person", "person-accounts": personScreen = screen
+                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
