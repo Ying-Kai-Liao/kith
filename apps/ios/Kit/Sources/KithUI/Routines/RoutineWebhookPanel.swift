@@ -34,9 +34,6 @@ struct RoutineWebhookPanel: View {
                                     .disabled(rotating || model.isOffline)
                             }
                         }
-                        Text(note(webhook))
-                            .font(.footnote).foregroundStyle(Palette.tertiary).padding(.leading, 4)
-                            .fixedSize(horizontal: false, vertical: true)
                         // Only a link through the Kith cloud waits for the Mac; a local one is called on it.
                         if webhook.url != nil {
                             PageFooter("Waits up to 72 hours while the Mac is off.")
@@ -54,14 +51,6 @@ struct RoutineWebhookPanel: View {
                 [DialogAction("Replace key", destructive: true) { Task { await load(rotate: true) } }]
             }
         }
-    }
-
-    private func note(_ webhook: RoutineWebhook) -> String {
-        guard webhook.url != nil else {
-            return "The Kith cloud is off, so only this computer can send to it."
-        }
-        return "POST with Authorization: Bearer <key>. For GitHub, use content type application/json and the key as the secret. "
-            + "Deliveries pass through the Kith cloud, which can read them." // pronoun-ok: about bots, agents or things
     }
 
     /// A selectable monospaced value with a copy button, plus any extra buttons.

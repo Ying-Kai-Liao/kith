@@ -81,7 +81,9 @@ struct RoutinePage: View {
         .actions {
             PagePillPair(
                 primary: .init(runLabel, systemImage: "play.fill") { act(.run) },
-                secondary: .init(job.paused ? "Resume" : "Pause", systemImage: job.paused ? "play" : "pause") { act(job.paused ? .resume : .pause) }
+                secondary: .init(job.paused ? "Resume" : "Pause", systemImage: job.paused ? "play" : "pause") { act(job.paused ? .resume : .pause) },
+                // The alert's "Ask" is the one filled button; running again doesn't fix what failed.
+                primaryFilled: !(job.lastRunFailed && !job.isRunning)
             )
             .opacity(controlsOff ? 0.5 : 1)
             .allowsHitTesting(!controlsOff)
@@ -294,8 +296,7 @@ private struct RunLine: View {
     }
 
     private var result: String {
-        guard run.failed, let why = run.why, !why.isEmpty else { return run.word }
-        return "Failed · " + why
+        run.word
     }
 
     private var when: String {

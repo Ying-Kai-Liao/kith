@@ -25,6 +25,17 @@ public struct RoutinesByAgentView: View {
         self.store = store
         self.computers = computers
         self.pick = pick
+        #if DEBUG
+        // The routine demo shots start with their page already open on the demo listing, so they don't wait on timers.
+        if let demo = DemoScreens.routines, let what = DemoScreens.routineDemo {
+            _listing = State(initialValue: demo)
+            _loaded = State(initialValue: true)
+            let id = what == "when" ? "morning-brief" : what
+            if let job = demo.schedules.first(where: { $0.id == id }), let bot = job.botId {
+                _opened = State(initialValue: RoutineRef(botId: bot, routineId: job.id))
+            }
+        }
+        #endif
     }
 
     /// Agents (not rooms) by bot id.
