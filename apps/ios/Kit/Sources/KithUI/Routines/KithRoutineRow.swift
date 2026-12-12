@@ -36,8 +36,9 @@ struct KithRoutineRow: View {
 
     var body: some View {
         let line = job.rowLine()
-        PageRow(title: job.title, subtitle: line.text, shorter: line.shorter, trailing: trailing(line.end), warning: line.warning,
-                dimmed: line.dimmed, open: open) {
+        PageRow(title: job.title, subtitle: line.text, shorter: line.shorter, trailing: trailing(line.end), warning: line.warning, warningColor: Palette.attention,
+                // "Paused" is plain grey (secondary), not the dimmer tile text.
+                dimmed: false, open: open) {
             RoutineTile(job: job)
         }
         // The row's own button opens the page, so the pill is a second button laid over its end.

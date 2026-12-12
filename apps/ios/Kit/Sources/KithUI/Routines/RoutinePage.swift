@@ -192,7 +192,7 @@ struct RoutinePage: View {
             PageSection("Last 14 days", accessory: { PageSectionCount(text: tally(days)) }) {
                 VStack(alignment: .leading, spacing: 0) {
                     RunDots(days: days)
-                    ForEach(runs.prefix(5)) { RunLine(run: $0) }
+                    ForEach(runs.prefix(5)) { RunLine(run: $0, limit: job.timeout) }
                 }
             }
         }
@@ -284,19 +284,22 @@ private struct RunDots: View {
 /// One run: when it was and how it went, in one line.
 private struct RunLine: View {
     let run: KithScheduleRun
+    let limit: Int?
 
     var body: some View {
         HStack(spacing: 10) {
             Text(when).font(.body).foregroundStyle(Palette.text).lineLimit(1)
             Spacer(minLength: 8)
-            Text(result).font(.subheadline).foregroundStyle(run.failed ? Palette.attention : Palette.secondary).lineLimit(1)
+            // Running has no counter: the orb and the word.
+            if run.word == "Running" { ThinkingOrb(size: 14, color: Palette.secondary) }
+            Text(result).font(.subheadline).foregroundStyle(run.failed || run.timedOut ? Palette.attention : Palette.secondary).lineLimit(1)
         }
         .padding(.horizontal, 4)
         .frame(minHeight: 48)
     }
 
     private var result: String {
-        run.word
+        run.resultText(limit: limit)
     }
 
     private var when: String {

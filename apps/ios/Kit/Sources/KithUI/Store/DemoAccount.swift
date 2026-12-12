@@ -127,16 +127,24 @@ public enum DemoScreens {
     /// The routine screens' demo (`-kithDemoScreens routines -kithRoutine <job id | new | when>`): which part to open over the list.
     static var routineDemo: String? { UserDefaults.standard.string(forKey: "kithRoutine") }
 
-    /// The run log of a demo routine: a run a day for two weeks with two quiet days, the latest failed when the routine's last run did.
+    /// The run log of a demo routine: a run a day for two weeks with two quiet days, the latest failed when the routine's last
+    /// run did, with durations on the finished ones (and a skipped and a still-running run where the board shows them).
     static func routineRuns(for job: KithSchedule, now: Date = .now) -> [KithScheduleRun] {
         let iso = ISO8601DateFormatter()
+        let minutes: [Int64] = [2, 3, 1, 2, 80, 7, 0, 2, 0, 1, 0, 120, 2, 3]
         return (0..<14).compactMap { day in
             if day == 5 || day == 9 { return nil }
-            let at = iso.string(from: now.addingTimeInterval(-Double(day) * 86_400 - 3_600))
+            let start = now.addingTimeInterval(-Double(day) * 86_400 - 3_600)
+            let at = iso.string(from: start)
+            let begin = Int64(start.timeIntervalSince1970 * 1000)
             if day == 0, job.lastRunFailed {
                 return KithScheduleRun(at: at, state: "failed", why: "The backup drive wasn't mounted, so nothing was checked.")
             }
-            return KithScheduleRun(at: at, state: "done")
+            if day == 1, job.lastRunFailed { return KithScheduleRun(at: at, state: "skipped") }
+            if day == 0, job.isRunning { return KithScheduleRun(at: at, state: "running", startedAt: begin) }
+            // Day 10 is 40 s, the run line's seconds shape.
+            let seconds: Int64 = day == 10 ? 40 : minutes[day] * 60
+            return KithScheduleRun(at: at, state: "done", startedAt: begin, finishedAt: begin + seconds * 1000)
         }
     }
     #else
