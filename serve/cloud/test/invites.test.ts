@@ -553,3 +553,201 @@ describe("invite address hash", () => {
     expect((await post(host, "inv_bad2", { addrHash: 5 })).status).toBe(400);
   });
 });
+
+describe("a member leaving one computer", () => {
+  const leave = (user: User, cid: string, membershipId: string) =>
+    call("POST", `/v1/computers/${cid}/leave`, { token: user.token, body: { membershipId } });
+  const pause = (host: TestHost, userId: string) => call("POST", "/v1/host/people/revoke", { key: host.sign, body: { userId } });
+  const resume = (host: TestHost, userId: string) => call("POST", "/v1/host/people/unrevoke", { key: host.sign, body: { userId } });
+  const row = (id: string) =>
+    env.DB.prepare("SELECT revoked_at, left_at, left_acked_at FROM memberships WHERE membership_id = ?").bind(id).first<Json>();
+  const grantRow = (id: string) => env.DB.prepare("SELECT status, revoked_reason, revoked_at FROM grants WHERE id = ?").bind(id).first<Json>();
+  const auditCount = async (action: string, target: string) =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = ? AND target = ?").bind(action, target).first<{ n: number }>())!.n;
+
+  async function member() {
+    const s = await setup();
+    const friend = await newUser("friend");
+    const m = await accept(friend, s.inviteId, s.token);
+    expect(m.status).toBe(200);
+    return { ...s, friend, membershipId: m.body.membershipId as string };
+  }
+
+  it("only ever acts on the caller's own membership of that computer (never another person's or an owner's)", async () => {
+    const { owner, host, friend, membershipId } = await member();
+    const second = await invite(host);
+    const other = await newUser("other");
+    const om = await accept(other, second.inviteId, second.token);
+    const otherId = om.body.membershipId as string;
+    // Another member's id, an unknown id, and a membership of another computer: not found, nothing written.
+    expect((await leave(friend, host.cid, otherId)).status).toBe(404);
+    expect((await leave(friend, host.cid, "mem_nope")).status).toBe(404);
+    const elsewhere = await newHost();
+    await claim(owner, elsewhere);
+    expect((await leave(friend, elsewhere.cid, membershipId)).status).toBe(404);
+    // The owner has no membership of their own computer and cannot name a member's.
+    expect((await leave(owner, host.cid, membershipId)).status).toBe(404);
+    expect((await leave(owner, host.cid, otherId)).status).toBe(404);
+    for (const id of [membershipId, otherId]) expect(await row(id)).toEqual({ revoked_at: null, left_at: null, left_acked_at: null });
+    expect((await state(host)).memberships).toHaveLength(2);
+    expect(await auditCount("membership.leave", otherId)).toBe(0);
+  });
+
+  it("gives a guest or a bot no way in: it needs an account session", async () => {
+    const { host, membershipId } = await member();
+    expect((await call("POST", `/v1/computers/${host.cid}/leave`, { body: { membershipId } })).status).toBe(401);
+    const bot = ref.signKey();
+    expect((await call("POST", `/v1/computers/${host.cid}/leave`, { key: bot, body: { membershipId } })).status).toBe(401);
+    expect((await row(membershipId))!.left_at).toBeNull();
+  });
+
+  it("ends the person's grants (relabelled left), pending requests and open bound invites, and nothing of anyone else's", async () => {
+    const { owner, host, friend, membershipId } = await member();
+    const { grantId } = await grantAccess(friend, host);
+    // A second device with a request still pending.
+    const phone2 = ref.signKey();
+    expect((await call("POST", "/v1/devices", { token: friend.token, key: phone2, body: { name: "iPad", platform: "ios" } })).status).toBe(200);
+    const req = await call("POST", `/v1/computers/${host.cid}/access-requests`, {
+      token: friend.token, key: phone2, body: { commit: ref.b64url(ref.random(32)) },
+    });
+    expect(req.status).toBe(200);
+    // An open invite bound to the friend on this computer, one on another computer of the owner, and one for someone else.
+    const mk = (id: string, cid: string, forUser: string) =>
+      env.DB.prepare("INSERT INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, for_user, made_base) VALUES (?, ?, 'h', ?, 0, ?, 1)")
+        .bind(id, cid, Date.now() + 1e6, forUser).run();
+    const b = await newHost();
+    await claim(owner, b);
+    await mk("inv_bound_here", host.cid, friend.userId);
+    await mk("inv_bound_b", b.cid, friend.userId);
+    await mk("inv_bound_other", host.cid, "user_someone_else");
+    // The friend is also a member on b: untouched.
+    const onB = await invite(b);
+    const mb = await accept(friend, onB.inviteId, onB.token);
+    const gB = await grantAccess(friend, b);
+
+    expect(await leave(friend, host.cid, membershipId)).toEqual({ status: 200, body: { ok: true } });
+
+    const m = await row(membershipId);
+    expect(m!.left_at).toBeTypeOf("number");
+    expect(m!.revoked_at).toBe(m!.left_at);
+    expect(await grantRow(grantId)).toMatchObject({ status: "revoked", revoked_reason: "left" });
+    expect((await env.DB.prepare("SELECT status FROM access_requests WHERE id = ?").bind(req.body.requestId).first<Json>())!.status).toBe("cancelled");
+    const inv = async (id: string) => (await env.DB.prepare("SELECT revoked_at FROM invites WHERE invite_id = ?").bind(id).first<Json>())!.revoked_at;
+    expect(await inv("inv_bound_here")).toBe(m!.left_at);
+    expect(await inv("inv_bound_b")).toBeNull();
+    expect(await inv("inv_bound_other")).toBeNull();
+    expect(await auditCount("membership.leave", membershipId)).toBe(1);
+    // The other computer's membership and grant are the friend's still.
+    expect((await row(mb.body.membershipId))!.left_at).toBeNull();
+    expect(await grantRow(gB.grantId)).toMatchObject({ status: "active" });
+    expect((await state(host)).grants).toEqual([]);
+    expect((await state(host)).memberships).toEqual([]);
+    expect((await call("GET", "/v1/computers", { token: friend.token })).body.computers.map((x: Json) => x.computerId)).toEqual([b.cid]);
+    // The owner's own things are untouched.
+    expect((await call("GET", "/v1/computers", { token: owner.token })).body.computers).toHaveLength(2);
+  });
+
+  it("is a no-op the second time, and the Mac's list holds it until acked (and only its own computer's ack counts)", async () => {
+    const { host, friend, membershipId, inviteId } = await member();
+    expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    const first = await row(membershipId);
+    expect((await leave(friend, host.cid, membershipId)).body).toEqual({ ok: true });
+    expect(await row(membershipId)).toEqual(first);
+    expect(await auditCount("membership.leave", membershipId)).toBe(1);
+
+    const listed = (await state(host)).left;
+    expect(listed).toEqual([{ membershipId, userId: friend.userId, inviteId, leftAt: first!.left_at }]);
+    const stranger = await newHost();
+    expect((await call("POST", "/v1/host/left/ack", { key: stranger.sign, body: { membershipIds: [membershipId] } })).status).toBe(200);
+    expect((await state(host)).left).toHaveLength(1);
+    expect((await call("POST", "/v1/host/left/ack", { key: host.sign, body: { membershipIds: [membershipId, "mem_unknown"] } })).body).toEqual({ ok: true });
+    expect((await row(membershipId))!.left_acked_at).toBeTypeOf("number");
+    expect("left" in (await state(host))).toBe(false);
+    // Acking again changes nothing.
+    const acked = (await row(membershipId))!.left_acked_at;
+    expect((await call("POST", "/v1/host/left/ack", { key: host.sign, body: { membershipIds: [membershipId] } })).status).toBe(200);
+    expect((await row(membershipId))!.left_acked_at).toBe(acked);
+    expect((await call("POST", "/v1/host/left/ack", { key: host.sign, body: { membershipIds: "x" } })).status).toBe(400);
+  });
+
+  it("names the membership a member holds in the computer list", async () => {
+    const { host, owner, friend, membershipId } = await member();
+    const mine = (await call("GET", "/v1/computers", { token: friend.token })).body.computers as Json[];
+    expect(mine).toEqual([expect.objectContaining({ computerId: host.cid, role: "member", membershipId })]);
+    expect((await call("GET", "/v1/computers", { token: owner.token })).body.computers[0]).not.toHaveProperty("membershipId");
+  });
+
+  it("leaves the new membership live when a late copy names an older one after a re-share (L5)", async () => {
+    const { host, friend, membershipId } = await member();
+    // The owner removes the membership; the person is shared again (a new invite, a new membership).
+    expect((await call("POST", `/v1/host/memberships/${membershipId}/revoke`, { key: host.sign, body: {} })).status).toBe(200);
+    const fresh = await invite(host);
+    const again = await accept(friend, fresh.inviteId, fresh.token);
+    expect(again.status).toBe(200);
+    const newId = again.body.membershipId as string;
+    expect(newId).not.toBe(membershipId);
+    const { grantId } = await grantAccess(friend, host);
+    // The older copy: the old membership counts as left, the new one and its grant stand.
+    expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    expect((await row(newId))!.revoked_at).toBeNull();
+    expect((await row(newId))!.left_at).toBeNull();
+    expect(await grantRow(grantId)).toMatchObject({ status: "active" });
+    expect((await state(host)).memberships.map((x: Json) => x.membershipId)).toEqual([newId]);
+    // Leaving the new one is the person's own, and ends it.
+    expect((await leave(friend, host.cid, newId)).status).toBe(200);
+    expect((await state(host)).grants).toEqual([]);
+  });
+
+  describe("after an owner's cut, no restore brings the person back (L3)", () => {
+    it("owner pause then leave, then resume restores nothing", async () => {
+      const { host, friend, membershipId } = await member();
+      const { grantId } = await grantAccess(friend, host);
+      expect((await pause(host, friend.userId)).body.ok).toBe(true);
+      expect(await grantRow(grantId)).toMatchObject({ revoked_reason: "membershipRevoked" });
+      expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+      // The cut grant is relabelled; the membership keeps its owner-cut stamp as its end.
+      expect(await grantRow(grantId)).toMatchObject({ status: "revoked", revoked_reason: "left" });
+      expect((await resume(host, friend.userId)).body.ok).toBe(true);
+      expect((await row(membershipId))!.revoked_at).not.toBeNull();
+      expect((await state(host)).memberships).toEqual([]);
+      expect((await state(host)).grants).toEqual([]);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM grants WHERE computer_id = ? AND status = 'active'").bind(host.cid).first()).toEqual({ n: 0 });
+    });
+
+    it("owner end then leave, then undo restores nothing", async () => {
+      const { host, friend, membershipId } = await member();
+      const { grantId } = await grantAccess(friend, host);
+      const ended = await call("POST", "/v1/host/people/revoke", { key: host.sign, body: { userId: friend.userId, mode: "remove", epoch: 1 } });
+      expect(ended.body).toMatchObject({ status: "ok", live: false });
+      expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+      const undone = await call("POST", "/v1/host/people/unrevoke", { key: host.sign, body: { userId: friend.userId, mode: "remove", epoch: 1 } });
+      expect(undone.body).toMatchObject({ status: "ok", live: true });
+      expect((await row(membershipId))!.revoked_at).not.toBeNull();
+      expect(await grantRow(grantId)).toMatchObject({ status: "revoked", revoked_reason: "left" });
+      expect((await state(host)).memberships).toEqual([]);
+      expect((await state(host)).grants).toEqual([]);
+    });
+
+    it("the raw person path (no contact row) restores nothing either", async () => {
+      const { host, friend, membershipId } = await member();
+      const { grantId } = await grantAccess(friend, host);
+      await env.DB.prepare("DELETE FROM contacts").run();
+      expect((await pause(host, friend.userId)).body.ok).toBe(true);
+      expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+      expect((await resume(host, friend.userId)).body.ok).toBe(true);
+      expect((await row(membershipId))!.revoked_at).not.toBeNull();
+      expect(await grantRow(grantId)).toMatchObject({ revoked_reason: "left" });
+      expect((await state(host)).memberships).toEqual([]);
+      expect((await state(host)).grants).toEqual([]);
+    });
+  });
+
+  it("does not touch the contact", async () => {
+    const { host, friend, membershipId } = await member();
+    const before = await env.DB.prepare("SELECT epoch, base, live, pgen FROM contacts").all();
+    const revs = await env.DB.prepare("SELECT COUNT(*) AS n FROM revocations").first();
+    expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT epoch, base, live, pgen FROM contacts").all()).results).toEqual(before.results);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM revocations").first()).toEqual(revs);
+  });
+});

@@ -147,6 +147,12 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
   )
     .bind(comp.id)
     .all<{ membership_id: string; user_id: string; invite_id: string; email: string | null; name: string | null }>();
+  const left = await c.env.DB.prepare(
+    `SELECT membership_id, user_id, invite_id, left_at FROM memberships
+     WHERE computer_id = ? AND left_at IS NOT NULL AND left_acked_at IS NULL ORDER BY left_at, membership_id`,
+  )
+    .bind(comp.id)
+    .all<{ membership_id: string; user_id: string; invite_id: string; left_at: number }>();
   return {
     owner: owner ? { userId: owner.user_id, email: owner.email } : null,
     grants: grants.results.map((g) => ({
@@ -180,7 +186,29 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
     ...(await peerState(c, comp)),
     // The owner's contacts with other accounts (person chats); an older host ignores it.
     contacts: await hostContacts(c, comp.owner_user_id),
+    // Members who left this computer and whose Mac has not acked it yet (no time window); absent when none, as older cloud.
+    ...(left.results.length
+      ? { left: left.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, leftAt: m.left_at })) }
+      : {}),
   };
+}
+
+/** The Mac has forgotten these people (it names membership ids; only this computer's own rows count). Idempotent. */
+export async function hostLeftAck(c: Ctx): Promise<Responses["hostLeftAck"]> {
+  const comp = await host(c);
+  const ids = body(c).membershipIds;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every((i) => typeof i === "string" && i.length > 0 && i.length <= 64)) {
+    throw new ApiError("badRequest", "Give the membership ids");
+  }
+  if (ids.length) {
+    await c.env.DB.prepare(
+      `UPDATE memberships SET left_acked_at = ? WHERE computer_id = ? AND left_at IS NOT NULL AND left_acked_at IS NULL
+       AND membership_id IN (${ids.map(() => "?").join(",")})`,
+    )
+      .bind(c.now, comp.id, ...ids)
+      .run();
+  }
+  return { ok: true };
 }
 
 async function hostContacts(c: Ctx, ownerUserId: string | null): Promise<Responses["hostState"]["contacts"]> {
