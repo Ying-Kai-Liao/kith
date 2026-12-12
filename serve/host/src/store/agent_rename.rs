@@ -7,6 +7,11 @@
 //! another principal is never touched, and a row that `new` already held is a leftover of an earlier agent of that name
 //! and is dropped on the normal path (the record's `handMoved` false), exactly as the core drops its own. Only a
 //! hand-moved folder (`handMoved` true) lets `new`'s rows win, as they are the owner's later decisions.
+//!
+//! The host may apply a record late (a busy bot, a host that was down), so a row on `new` made at or after the record's
+//! `at` is the renamed agent's own and stays: only rows made before it are leftovers. Rows with their own time (open
+//! cards, session grants, room secrets, `pc_agents`) are judged by it; an `agents` entry has none, so its row's time
+//! stands in (an invite, person or bot guest made after the rename keeps its entry; an older row still loses one).
 
 use super::bots::bots_in;
 use super::model::{AgentName, BotRow};
@@ -27,6 +32,8 @@ pub struct RenameRec {
     pub seq: i64,
     pub old: String,
     pub new: String,
+    /// When the core recorded the rename (ms). A record without one (or a dry run) is `i64::MAX`: every row is older.
+    pub at: i64,
     /// The owner moved the folder by hand: `new`'s rows win a collision. Otherwise they are leftovers and are dropped.
     pub hand_moved: bool,
 }
@@ -40,6 +47,7 @@ impl RenameRec {
             seq: v["seq"].as_i64()?,
             old: name("old")?,
             new: name("new")?,
+            at: v["at"].as_i64().unwrap_or(i64::MAX),
             hand_moved: v["handMoved"].as_bool().unwrap_or(false),
         })
     }
@@ -393,20 +401,21 @@ fn note(done: &mut Applied, table: &str, n: usize) {
     }
 }
 
-/// `people`, `invites`, `suspended_invites`: `agents` is `{agent: role}`.
+/// `people`, `invites`, `suspended_invites`: `agents` is `{agent: role}`. A row made after the rename holds no leftover.
 fn rekey_map(tx: &Connection, table: &str, id_col: &str, rec: &RenameRec, done: &mut Applied) -> Result<()> {
-    let rows: Vec<(String, String)> = tx
-        .prepare(&format!("SELECT {id_col}, agents FROM {table}"))?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(String, String, i64)> = tx
+        .prepare(&format!("SELECT {id_col}, agents, created_at FROM {table}"))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut changed = 0;
-    for (id, agents) in rows {
+    for (id, agents, created_at) in rows {
         let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&agents) else { continue };
         let before = map.clone();
         let old = map.remove(&rec.old);
         let leftover = map.contains_key(&rec.new);
-        if rec.hand_moved {
-            // The owner's later decisions on `new` win; the old entry is dropped.
+        if rec.hand_moved || created_at >= rec.at {
+            // The owner's later decisions on `new` win (a hand-moved folder, or a row made after the rename); the old
+            // entry is dropped.
             if let Some(old) = old {
                 if leftover {
                     done.dropped.push(format!("{table} {id}: {} (the entry on {} stays)", rec.old, rec.new));
@@ -436,22 +445,23 @@ fn rekey_map(tx: &Connection, table: &str, id_col: &str, rec: &RenameRec, done: 
     Ok(())
 }
 
-/// `bot_guests.agents` is a list of names.
+/// `bot_guests.agents` is a list of names. A bot guest made after the rename holds no leftover.
 fn rekey_list(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
-    let rows: Vec<(String, String)> = tx
-        .prepare("SELECT bot_id, agents FROM bot_guests")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(String, String, i64)> = tx
+        .prepare("SELECT bot_id, agents, created_at FROM bot_guests")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut changed = 0;
-    for (id, agents) in rows {
+    for (id, agents, created_at) in rows {
         let Ok(list) = serde_json::from_str::<Vec<String>>(&agents) else { continue };
         let (has_old, has_new) = (list.contains(&rec.old), list.contains(&rec.new));
+        let keeps_new = rec.hand_moved || created_at >= rec.at;
         // A leftover entry of `new` (normal path) goes; the old one, if any, takes its place.
         let mut out: Vec<String> = list.iter().filter(|a| **a != rec.old && **a != rec.new).cloned().collect();
-        if has_old || (has_new && rec.hand_moved) {
+        if has_old || (has_new && keeps_new) {
             out.push(rec.new.clone());
         }
-        if has_new && !has_old && !rec.hand_moved {
+        if has_new && !has_old && !keeps_new {
             done.dropped.push(format!("bot_guests {id}: leftover entry on {}", rec.new));
         }
         if out != list {
@@ -469,14 +479,14 @@ fn rekey_list(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()
 fn rekey_pc_agents(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
     let (old, new) = (&rec.old, &rec.new);
     if !rec.hand_moved {
-        let n = tx.execute("DELETE FROM pc_agents WHERE agent = ?1", [new])?;
+        let n = tx.execute("DELETE FROM pc_agents WHERE agent = ?1 AND joined_at < ?2", params![new, rec.at])?;
         if n > 0 {
             done.dropped.push(format!("{n} pc_agents row(s) left on {new}"));
         }
     }
     let n = tx.execute("UPDATE OR IGNORE pc_agents SET agent = ?2 WHERE agent = ?1", [old, new])?;
     note(done, "pc_agents", n);
-    // A collision (hand-moved path): `new`'s row stayed, so the old one is dropped.
+    // A collision (hand-moved path, or `new` joined after the rename): `new`'s row stayed, so the old one is dropped.
     let n = tx.execute("DELETE FROM pc_agents WHERE agent = ?1", [old])?;
     if n > 0 {
         done.dropped.push(format!("{n} pc_agents row(s) of {old} (the contact already had {new})"));
@@ -489,12 +499,15 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
     let (old, new) = (&rec.old, &rec.new);
     let now = now_ms();
     if !rec.hand_moved {
-        // Leftovers of an earlier agent of the name: nothing of theirs may act for the renamed one.
+        // Leftovers of an earlier agent of the name (made before the rename): nothing of theirs may act for the renamed
+        // one. What was made on `new` since is the renamed agent's own and stays.
         // The state changes here, in the transaction; the permission entries and any waiting call are closed by the hub
         // after the commit (`cards::withdrawn`), from these ids.
         let open = tx
-            .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked','approved')")?
-            .query_map([new], |r| r.get::<_, String>(0))?
+            .prepare(
+                "SELECT id FROM cards WHERE agent = ?1 AND created_at < ?2 AND state IN ('pending','live','parked','approved')",
+            )?
+            .query_map(params![new, rec.at], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for id in &open {
             tx.execute("UPDATE cards SET state = 'withdrawn' WHERE id = ?1", [id])?;
@@ -504,16 +517,17 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
         }
         done.withdrawn_cards = open;
         let n = tx.execute(
-            "UPDATE session_grants SET state = 'ended', end_reason = 'renamed', ended_at = ?2 WHERE agent = ?1 AND state = 'live'",
-            params![new, now],
+            "UPDATE session_grants SET state = 'ended', end_reason = 'renamed', ended_at = ?2
+               WHERE agent = ?1 AND state = 'live' AND created_at < ?3",
+            params![new, now, rec.at],
         )?;
         if n > 0 {
             done.dropped.push(format!("{n} live session grant(s) of an earlier {new}"));
         }
         let n = tx.execute(
-            "UPDATE room_secrets SET state = 'dropped', done_at = ?2 WHERE state IN ('pending','taking') AND
-               (agent = ?1 OR (sender_kind = 'agent' AND sender = ?1) OR (recipient_kind = 'agent' AND recipient = ?1))",
-            params![new, now],
+            "UPDATE room_secrets SET state = 'dropped', done_at = ?2 WHERE state IN ('pending','taking') AND created_at < ?3
+               AND (agent = ?1 OR (sender_kind = 'agent' AND sender = ?1) OR (recipient_kind = 'agent' AND recipient = ?1))",
+            params![new, now, rec.at],
         )?;
         if n > 0 {
             done.dropped.push(format!("{n} open room secret(s) of an earlier {new}"));
