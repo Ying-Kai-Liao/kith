@@ -41,7 +41,7 @@ struct RoomPeopleSection: View {
             PageSection("People") {
                 PageGrid {
                     PageRow(title: "You", subtitle: "Owner") {
-                        Circle().fill(LinearGradient(colors: [Color(hex: 0xF9C3D3), Color(hex: 0xF4A6C4)], startPoint: .top, endPoint: .bottom))
+                        SkyPatch(id: "you", size: 46, isYou: true)
                     }
                     if enabled {
                         ForEach(members) { person in
