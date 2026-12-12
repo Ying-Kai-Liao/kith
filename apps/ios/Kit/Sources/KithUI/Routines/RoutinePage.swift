@@ -41,6 +41,14 @@ struct RoutinePage: View {
         shell
             .refreshable { await loadRuns() }
             .task(id: "\(job.id)/\(job.lastRun?.date.timeIntervalSince1970 ?? 0)") { await loadRuns() }
+            #if DEBUG
+            // The Start when shot (`-kithRoutine when`) opens the sheet over the routine's page.
+            .task {
+                guard DemoScreens.routineDemo == "when" else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                editing = RoutineEditTarget(kind: .when)
+            }
+            #endif
             .kithSheet(item: $editing) { target in
                 switch target.kind {
                 case .when: StartWhenSheet(botId: botId, job: job, kith: kith, changed: changed)

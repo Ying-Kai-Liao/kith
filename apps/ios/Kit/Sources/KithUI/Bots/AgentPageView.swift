@@ -8,7 +8,7 @@ enum AgentSubpage: Hashable {
     /// Pages drawn on the v5 inner-page shell, which brings its own bar and scroll.
     var usesInnerPage: Bool {
         switch self {
-        case .advanced, .permissions, .accounts, .backups: true
+        case .advanced, .permissions, .accounts, .backups, .routines: true
         default: false
         }
     }
@@ -371,8 +371,11 @@ struct AgentPageView: View {
         case .topics:
             AgentTopicsPage(name: name, topics: topics)
         case .routines:
-            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: KithFollowUps.plain(kith?.info?.schedules ?? []), kith: kith,
-                         schedulesUnreadable: kith?.info?.errors["schedules"] != nil, botName: name)
+            // Its own stack: a routine's page pushes here, inside the sheet, and Back from the list returns to the agent's page.
+            NavigationStack {
+                AgentRoutinesPage(botId: botId, name: name, initialId: routineId, kith: kith, leave: { dismiss() },
+                                  goBack: { withAnimation(Motion.layout) { self.subpage = nil } })
+            }
         }
     }
 
