@@ -73,7 +73,7 @@ pub(super) const ROWS: &[Method] = &[
     // to it in the same call, so a pause or a removal cancels the job's waiting turns at once.
     read(
         "schedule.runs",
-        "The newest run of every job that has one (of one agent, or one job): what `kith schedule log` lists. Answers `{runs}`.",
+        "The newest run of every job that has one (of one agent, or one job): what `kith schedule log` lists, each with `startedAt` and `finishedAt` (ms; finish null while it runs). Answers `{runs}`.",
         &[
             pos("agent", "string", false, "Only this agent's."),
             pos("id", "string", false, "Only this job's."),

@@ -13535,7 +13535,7 @@
     },
     {
       "name": "schedule.runs",
-      "summary": "The newest run of every job that has one (of one agent, or one job): what `kith schedule log` lists. Answers `{runs}`.",
+      "summary": "The newest run of every job that has one (of one agent, or one job): what `kith schedule log` lists, each with `startedAt` and `finishedAt` (ms; finish null while it runs). Answers `{runs}`.",
       "params": [
         {
           "name": "agent",
