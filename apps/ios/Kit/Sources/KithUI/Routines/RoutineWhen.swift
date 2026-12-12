@@ -47,7 +47,8 @@ final class RoutineWhenModel {
         previewError = nil
         checked = nil
         do {
-            guard let client else { throw URLError(.notConnectedToInternet) }
+            // No connection: nothing to check against; the sheet already holds Save off while the computer is away.
+            guard let client else { return }
             let result = try await client.routineSchedule(draft: requested)
             try Task.checkCancellation()
             guard draft == requested else { return }
@@ -158,7 +159,7 @@ struct RoutineWhenFields: View {
             SettingRow("Cron", icon: "chevron.left.forwardslash.chevron.right") {
                 TextField("Cron", text: $model.draft.expression, prompt: Text("0 9 * * 1-5").foregroundStyle(Palette.tertiary))
                     .font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing).frame(width: 170)
+                    .multilineTextAlignment(.trailing).frame(width: 130)
             }
         } else {
             if model.draft.calendarStyle == "weekly" {

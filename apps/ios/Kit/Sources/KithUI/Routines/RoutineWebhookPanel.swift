@@ -87,6 +87,13 @@ struct RoutineWebhookPanel: View {
     }
 
     private func load(rotate: Bool) async {
+        #if DEBUG
+        if DemoScreens.routines != nil, !rotate {
+            webhook = RoutineWebhook(url: "https://hooks.kith.example/r/deploy-check", localUrl: "http://studio-mac.local:8787/r/deploy-check",
+                                     key: "demo-key-0000", connected: true)
+            return
+        }
+        #endif
         guard let client = model.client else { error = "Connect to this computer to see the link."; return }
         rotating = rotate
         defer { rotating = false }

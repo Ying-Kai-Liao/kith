@@ -45,7 +45,7 @@ struct RoutinePage: View {
             // The Start when shot (`-kithRoutine when`) opens the sheet over the routine's page.
             .task {
                 guard DemoScreens.routineDemo == "when" else { return }
-                try? await Task.sleep(for: .milliseconds(600))
+                try? await Task.sleep(for: .milliseconds(400))
                 editing = RoutineEditTarget(kind: .when)
             }
             #endif
