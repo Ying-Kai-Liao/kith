@@ -55,12 +55,15 @@ private struct BotRoute: Hashable {
 public struct BotsView: View {
     let stores: [BotStore]
     let root: Bool
+    /// `.owner` on the computer's owner (their Your bots page); `.invitee` for a person invited to the computer.
+    let viewer: BotViewer
     @State private var target: BotSheetTarget?
     @State private var opened: BotRoute?
 
-    public init(stores: [BotStore], root: Bool = true) {
+    public init(stores: [BotStore], root: Bool = true, viewer: BotViewer = .invitee) {
         self.stores = stores
         self.root = root
+        self.viewer = viewer
     }
 
     /// The computer a new invite goes to: the first that has agents to offer.
@@ -87,7 +90,7 @@ public struct BotsView: View {
                 PageEmptyLine("No bots yet.", hint: !root && inviteStore != nil ? "Tap + to invite one." : nil)
             }
             ForEach(stores, id: \.computer.id) { store in
-                BotsComputerSection(store: store, titled: stores.count > 1) { bot in
+                BotsComputerSection(store: store, titled: stores.count > 1, viewer: viewer) { bot in
                     opened = BotRoute(computerId: store.computer.id, bot: bot)
                 }
             }
@@ -95,10 +98,10 @@ public struct BotsView: View {
         .refreshable { for store in stores { await store.botGuests.refresh() } }
         .navigationDestination(item: $opened) { route in
             if let store = stores.first(where: { $0.computer.id == route.computerId }) {
-                BotDetailView(bot: route.bot, viewer: .invitee, store: store, root: false)
+                BotDetailView(bot: route.bot, viewer: viewer, store: store, root: false)
             }
         }
-        .botSheets($target, viewer: .invitee)
+        .botSheets($target, viewer: viewer)
     }
 }
 
@@ -106,6 +109,7 @@ private struct BotsComputerSection: View {
     let store: BotStore
     /// With several computers each group is named; with one the page title is enough.
     let titled: Bool
+    let viewer: BotViewer
     let open: (BotGuest) -> Void
 
     private var guests: BotGuestStore { store.botGuests }
@@ -121,11 +125,13 @@ private struct BotsComputerSection: View {
         if !ended.isEmpty {
             PageSection("Ended") {
                 PageGrid {
-                    ForEach(ended) { bot in BotGuestPageRow(bot: bot, viewer: .invitee, store: store, open: open) }
+                    ForEach(ended) { bot in BotGuestPageRow(bot: bot, viewer: viewer, store: store, open: open) }
                 }
             }
         }
-        if !live.isEmpty || !ended.isEmpty {
+        // The owner's page has no footer (board v6); the cap on what the bots may ask is the one control under the rows.
+        if viewer == .owner, !live.isEmpty { BotsCapRow(store: store) }
+        if viewer == .invitee, !live.isEmpty || !ended.isEmpty {
             PageFooter("\(BotGuestRowModel.sentenceCase(store.ownerCalled)) can see what your bots ask, and may need to allow them first.") // pronoun-ok: about bots, agents or things
         }
         if let error = guests.error { PageErrorLine(error) }
@@ -133,7 +139,7 @@ private struct BotsComputerSection: View {
 
     private func liveRows(_ live: [BotGuest]) -> some View {
         PageGrid {
-            ForEach(live) { bot in BotGuestPageRow(bot: bot, viewer: .invitee, store: store, open: open) }
+            ForEach(live) { bot in BotGuestPageRow(bot: bot, viewer: viewer, store: store, open: open) }
         }
     }
 }

@@ -55,7 +55,7 @@ public enum DemoScreens {
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
     /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
-    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true }
+    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true || name == "you-computer" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
