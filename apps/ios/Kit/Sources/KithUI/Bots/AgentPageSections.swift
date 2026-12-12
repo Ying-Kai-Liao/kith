@@ -165,24 +165,30 @@ struct AddConnectorSheet: View {
             ModalHeader("Add to \(agentName)") {
                 IconButton("Done", systemImage: "checkmark") { dismiss() }
             }
-            CardForm {
-                CardSection("Installed", footer: "Only your own chats use it.") {
+            PageScroll {
+                PageSection("Installed") {
                     if tools.addable.isEmpty {
-                        SheetNote(text: tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
-                        Button("Browse Extensions") { dismiss(); browse() }.buttonStyle(.secondary)
-                    }
-                    ForEach(tools.addable) { c in
-                        Button { Task { await tools.connect(c.name, model) } } label: {
-                            SheetRow(icon: "plus.circle", title: c.title, detail: c.auth, accent: true) {
-                                if tools.busy.contains(c.name) { Spinner() }
+                        PageEmptyLine(tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
+                        PageGrid {
+                            PageRow(title: "Browse Extensions", subtitle: "Install more", trailing: .chevron, open: { dismiss(); browse() }) {
+                                TileIcon(systemName: "puzzlepiece.extension")
                             }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(model.isOffline || tools.busy.contains(c.name))
+                    } else {
+                        PageGrid {
+                            ForEach(tools.addable) { c in
+                                PageRow(title: c.title, subtitle: c.auth,
+                                        trailing: tools.busy.contains(c.name) ? .busy : .pill("Add", action: { Task { await tools.connect(c.name, model) } }),
+                                        dimmed: model.isOffline) {
+                                    ServiceLogo(website: nil, name: c.name)
+                                }
+                            }
+                        }
                     }
+                    PageFooter("Only your own chats use it.")
                 }
                 if let error = tools.changeError {
-                    CardSection { Text(error).foregroundStyle(Palette.danger) }
+                    PageErrorLine(error)
                 }
             }
         }

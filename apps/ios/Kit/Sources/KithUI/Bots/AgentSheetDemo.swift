@@ -120,10 +120,11 @@ public struct DemoAgentSheet: View {
                 .environment(store)
                 .tint(Palette.accent)
                 .task {
-                    // `agent-connectors` shows the page scrolled to its Connectors & skills section.
-                    guard DemoScreens.name == "agent-connectors" else { return }
+                    // `agent-connectors` shows the page scrolled to its Connectors & skills section, `agent-end` to Delete.
+                    let target = ["agent-connectors": ("connectors-and-skills", UnitPoint.top), "agent-end": ("agent-end", UnitPoint.bottom)][DemoScreens.name ?? ""]
+                    guard let target else { return }
                     try? await Task.sleep(for: .seconds(1.5))
-                    proxy.scrollTo("connectors-and-skills", anchor: .top)
+                    proxy.scrollTo(target.0, anchor: target.1)
                 }
         }
     }
