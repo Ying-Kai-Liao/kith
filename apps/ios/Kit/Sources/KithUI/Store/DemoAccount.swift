@@ -103,10 +103,22 @@ public enum DemoScreens {
             return r
         }
         let hour: Int64 = 3_600_000
+        // The last and next time a "M H * * *" or "M H * * D" cron fires, so the tile, "Next" and the runs agree.
+        func fires(_ cron: String) -> (last: Int64, next: Int64) {
+            let f = cron.split(separator: " ").map(String.init)
+            let cal = Calendar.current, date = Date(timeIntervalSince1970: Double(now) / 1000)
+            var parts = DateComponents(hour: Int(f[1]), minute: Int(f[0]))
+            if f[4] != "*" { parts.weekday = (Int(f[4]) ?? 0) + 1 }
+            let next = cal.nextDate(after: date, matching: parts, matchingPolicy: .nextTime) ?? date
+            let step = f[4] == "*" ? 1 : 7
+            let last = cal.date(byAdding: .day, value: -step, to: next) ?? date
+            return (Int64(last.timeIntervalSince1970 * 1000), Int64(next.timeIntervalSince1970 * 1000))
+        }
+        let brief = fires("0 7 * * *"), review = fires("0 16 * * 5")
         let json: [String: Any] = [
             "schedules": [
-                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: now - 3 * hour, status: "done", next: now + 21 * hour),
-                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: now - 4 * 86_400_000, status: "done"),
+                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: brief.last, status: "done", next: brief.next),
+                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: review.last, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
                 job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
@@ -132,9 +144,22 @@ public enum DemoScreens {
     static func routineRuns(for job: KithSchedule, now: Date = .now) -> [KithScheduleRun] {
         let iso = ISO8601DateFormatter()
         let minutes: [Int64] = [2, 3, 1, 2, 80, 7, 0, 2, 0, 1, 0, 120, 2, 3]
+        // A cron routine's runs sit on its clock time (an every-day 7:00 at 7:00, a weekly one a week apart); the rest keep
+        // an hour before now.
+        let cron = (job.cron ?? "").split(separator: " ").map(String.init)
+        let clock = cron.count == 5 && cron[2] == "*" && cron[3] == "*" && cron[0].allSatisfy(\.isNumber) && cron[1].allSatisfy(\.isNumber)
+        let step = clock && cron[4] != "*" ? 7 : 1
+        let cal = Calendar.current
+        let latest: Date = {
+            guard clock, let h = Int(cron[1]), let m = Int(cron[0]) else { return now.addingTimeInterval(-3_600) }
+            var parts = DateComponents(hour: h, minute: m)
+            if cron[4] != "*" { parts.weekday = (Int(cron[4]) ?? 0) + 1 }
+            return cal.nextDate(after: now, matching: parts, matchingPolicy: .nextTime, direction: .backward) ?? now
+        }()
         return (0..<14).compactMap { day in
             if day == 5 || day == 9 { return nil }
-            let start = now.addingTimeInterval(-Double(day) * 86_400 - 3_600)
+            if step > 1, day >= 14 / step { return nil }
+            let start = cal.date(byAdding: .day, value: -day * step, to: latest) ?? latest
             let at = iso.string(from: start)
             let begin = Int64(start.timeIntervalSince1970 * 1000)
             if day == 0, job.lastRunFailed {

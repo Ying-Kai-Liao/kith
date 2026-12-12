@@ -40,6 +40,10 @@ struct RoutinePage: View {
     var body: some View {
         shell
             .refreshable { await loadRuns() }
+            #if DEBUG
+            // The scrolled shots (`-kithRoutineScroll end`) start at the foot: the run rows, footer and Delete routine.
+            .defaultScrollAnchor(UserDefaults.standard.string(forKey: "kithRoutineScroll") == "end" ? UnitPoint.bottom : UnitPoint.top)
+            #endif
             .task(id: "\(job.id)/\(job.lastRun?.date.timeIntervalSince1970 ?? 0)") { await loadRuns() }
             #if DEBUG
             // The Start when shot (`-kithRoutine when`) opens the sheet over the routine's page.
@@ -305,9 +309,15 @@ private struct RunLine: View {
     private var when: String {
         guard let date = run.date else { return run.at }
         let cal = Calendar.current
-        let time = date.formatted(date: .omitted, time: .shortened)
+        // Fixed 24-hour like the tiles, whatever the device's clock setting.
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = cal.timeZone
+        f.dateFormat = "H:mm"
+        let time = f.string(from: date)
         if cal.isDateInToday(date) { return "Today, " + time }
         if cal.isDateInYesterday(date) { return "Yesterday, " + time }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + ", " + time
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: date) + ", " + time
     }
 }
