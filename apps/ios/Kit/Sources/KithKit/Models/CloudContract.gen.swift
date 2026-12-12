@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "d4d82a1042c8a459158b18a25cb987dfd4a01ae447675e93dd83668e74e1accb"
+    public static let sha256 = "023e38f44402aee1453b86f9eba9e8ac512edc575c2fb1bcf860b2a230414edf"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -388,8 +388,9 @@ public struct CloudComputer: Codable, Hashable, Sendable {
     public var claimedAt: Int64?
     public var access: ComputerAccess?
     public var role: ComputerRole?
+    public var membershipId: String?
 
-    public init(computerId: String, name: String, platform: String? = nil, device: String? = nil, signKey: String, boxKey: String? = nil, version: String? = nil, online: Bool? = nil, lastSeenAt: Int64? = nil, claimedAt: Int64? = nil, access: ComputerAccess? = nil, role: ComputerRole? = nil) {
+    public init(computerId: String, name: String, platform: String? = nil, device: String? = nil, signKey: String, boxKey: String? = nil, version: String? = nil, online: Bool? = nil, lastSeenAt: Int64? = nil, claimedAt: Int64? = nil, access: ComputerAccess? = nil, role: ComputerRole? = nil, membershipId: String? = nil) {
         self.computerId = computerId
         self.name = name
         self.platform = platform
@@ -402,6 +403,7 @@ public struct CloudComputer: Codable, Hashable, Sendable {
         self.claimedAt = claimedAt
         self.access = access
         self.role = role
+        self.membershipId = membershipId
     }
 }
 
@@ -613,6 +615,38 @@ public struct Membership: Codable, Hashable, Sendable {
     }
 }
 
+/// A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it.
+public struct HostLeft: Codable, Hashable, Sendable {
+    public var membershipId: String
+    public var userId: String
+    public var inviteId: String
+    public var leftAt: Int64
+
+    public init(membershipId: String, userId: String, inviteId: String, leftAt: Int64) {
+        self.membershipId = membershipId
+        self.userId = userId
+        self.inviteId = inviteId
+        self.leftAt = leftAt
+    }
+}
+
+/// Body of a leave: the membership the caller holds on that computer (a late copy naming an older one changes nothing).
+public struct LeaveComputer: Codable, Hashable, Sendable {
+    public var membershipId: String
+
+    public init(membershipId: String) {
+        self.membershipId = membershipId
+    }
+}
+
+public struct LeftAck: Codable, Hashable, Sendable {
+    public var membershipIds: [String]
+
+    public init(membershipIds: [String]) {
+        self.membershipIds = membershipIds
+    }
+}
+
 /// An active bot device of this computer.
 public struct BotDevice: Codable, Hashable, Sendable {
     public var botDeviceId: String
@@ -643,8 +677,9 @@ public struct HostState: Codable, Hashable, Sendable {
     public var peerRequests: [HostPeerRequest]?
     public var peers: [HostPeer]?
     public var contacts: [HostContact]?
+    public var left: [HostLeft]?
 
-    public init(owner: Owner? = nil, grants: [HostGrant], requests: [HostAccessRequest], memberships: [Membership]? = nil, botDevices: [BotDevice]? = nil, revoked: [String]? = nil, peerRequests: [HostPeerRequest]? = nil, peers: [HostPeer]? = nil, contacts: [HostContact]? = nil) {
+    public init(owner: Owner? = nil, grants: [HostGrant], requests: [HostAccessRequest], memberships: [Membership]? = nil, botDevices: [BotDevice]? = nil, revoked: [String]? = nil, peerRequests: [HostPeerRequest]? = nil, peers: [HostPeer]? = nil, contacts: [HostContact]? = nil, left: [HostLeft]? = nil) {
         self.owner = owner
         self.grants = grants
         self.requests = requests
@@ -654,6 +689,7 @@ public struct HostState: Codable, Hashable, Sendable {
         self.peerRequests = peerRequests
         self.peers = peers
         self.contacts = contacts
+        self.left = left
     }
 }
 
@@ -1270,6 +1306,8 @@ public enum CloudPath {
     public static let hostUnclaim = "v1/host/unclaim"
     public static let hostCreateInvite = "v1/host/invites"
     public static func hostRevokeInvite(_ inviteId: String) -> String { "v1/host/invites/\(inviteId)/revoke" }
+    public static func leaveComputer(_ computerId: String) -> String { "v1/computers/\(computerId)/leave" }
+    public static let hostLeftAck = "v1/host/left/ack"
     public static func hostRevokeMembership(_ membershipId: String) -> String { "v1/host/memberships/\(membershipId)/revoke" }
     public static let hostRevokePerson = "v1/host/people/revoke"
     public static let hostUnrevokePerson = "v1/host/people/unrevoke"
@@ -1419,6 +1457,9 @@ extension CloudContract {
         case "HostGrant": _ = try d.decode(HostGrant.self, from: data)
         case "HostAccessRequest": _ = try d.decode(HostAccessRequest.self, from: data)
         case "Membership": _ = try d.decode(Membership.self, from: data)
+        case "HostLeft": _ = try d.decode(HostLeft.self, from: data)
+        case "LeaveComputer": _ = try d.decode(LeaveComputer.self, from: data)
+        case "LeftAck": _ = try d.decode(LeftAck.self, from: data)
         case "BotDevice": _ = try d.decode(BotDevice.self, from: data)
         case "HostState": _ = try d.decode(HostState.self, from: data)
         case "HostContact": _ = try d.decode(HostContact.self, from: data)
