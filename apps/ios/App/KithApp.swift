@@ -133,6 +133,8 @@ private struct DebugHooks: ViewModifier {
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
+    /// The invited person's contact sheet (`contact-sheet`, `contact-sheet-long`).
+    @State private var contactSheet: Contact?
     /// The connector demo shots (`keys-accounts`, `keys-connector`, `extensions`, `installed`, `who-can-use`).
     @State private var connectorScreen: String?
     /// The topic room demo shots (`topic-routine`, `topic-agents`, `topic-ask`).
@@ -174,12 +176,18 @@ private struct DebugHooks: ViewModifier {
             NavigationStack {
                 switch youScreen {
                 case "you-display": DisplayPage()
+                case "you-voice", "you-voice-live":
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        VoiceChatSettingsView(pushed: true).environment(store)
+                    }
                 case "you-privacy": PrivacyPage()
                 case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
+                case "you-notifications", "you-notifications-off": NotificationsSettingsView()
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
                 case "you-bots": YouView(opening: .bots)
+                case "you-extensions": YouView(opening: .extensions)
                 default: YouView()
                 }
             }
@@ -194,6 +202,9 @@ private struct DebugHooks: ViewModifier {
                     .environment(app.account)
             }
         }
+        .kithSheet(isPresented: Binding(get: { contactSheet != nil }, set: { if !$0 { contactSheet = nil } })) {
+            if let contactSheet { ContactSheet(contact: contactSheet) }
+        }
         .kithSheet(isPresented: $peopleShareSheet) {
             if let chats = app.personChats {
                 ShareWithPersonSheet(store: chats, contactId: DemoScreens.peopleShareContactId, agents: chats.shareable)
@@ -204,8 +215,10 @@ private struct DebugHooks: ViewModifier {
                 if screen == "people-share-person" || screen == "person-accounts" {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
+                } else if screen.hasPrefix("person-memory") {
+                    DemoPersonMemory(empty: screen == "person-memory-empty")
                 } else {
-                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed").environment(app.accounts)
+                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed", pushed: screen == "person-pushed").environment(app.accounts)
                 }
             }
         }
@@ -248,6 +261,7 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-thing" { InnerPageGallery(.thing) }
             if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
+            if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
             if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 FollowUpChipDemo(store: store)
@@ -297,7 +311,7 @@ private struct DebugHooks: ViewModifier {
                 case "computers", "computers-bottom", "account", "account-devices", "machine",
                      "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
-                case "widgets": youScreen = "you-widgets"
+                case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
@@ -322,7 +336,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list", "keys-empty", "keys-error": youScreen = "you-keys"
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
                     if let computer = app.accounts.computers.first {
@@ -346,7 +360,7 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "person-removed", "people-share-person", "person-accounts": personScreen = screen
+                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
@@ -372,7 +386,11 @@ private struct DebugHooks: ViewModifier {
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about": youScreen = screen
+                case "you-voice", "you-voice-live":
+                    // The live shot shows the provider's cards; the other keeps the on-device engine.
+                    UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
+                    youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
@@ -388,9 +406,19 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
+                case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
+                case "contact-sheet", "contact-sheet-long":
+                    contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
+                case "room-info-bot":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                    roomScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
@@ -402,6 +430,22 @@ private struct DebugHooks: ViewModifier {
         }
     }
 }
+
+extension DebugHooks {
+    /// Jasmine, who invited the person, with an iPhone, a Mac and a computer sealed to (the invitee's view).
+    static func demoContact(long: Bool) -> Contact {
+        let day: Int64 = 86_400_000
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func device(_ platform: String, _ name: String, ago: Int64) -> DirectoryDevice {
+            DirectoryDevice(userId: "jasmine", key: "k", boxKey: "b", boxSig: "s", platform: platform, name: name, addedAt: now - ago * day)
+        }
+        let name = long ? "Alexandria Montgomery-Featherstonehaugh" : "Jasmine"
+        return Contact(contactId: "jasmine", other: ContactPerson(userId: "jasmine", name: name), role: .inviter, epoch: 1, base: 0, live: true,
+                       directory: ContactDirectory(devices: [device("ios", "Phone", ago: 40), device("macos", "Mac", ago: 12)],
+                                                   computers: [DirectoryComputer(userId: "jasmine", computerId: "c", signKey: "k", boxKey: "b")]))
+    }
+}
+
 #endif
 
 /// One `AccountStore` per account context: switching accounts retires the old one so

@@ -1,6 +1,9 @@
 import KithKit
 import KithUI
 import SwiftUI
+import os
+
+private let bindLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Kith", category: "PersonChat")
 
 extension View {
     /// Hands the account's person chats to everything below, when it has any.
@@ -78,7 +81,15 @@ struct PersonChatScreen: View {
         if DemoScreens.active { return }
         #endif
         for store in ownedStores where store.client != nil {
-            guard let ids = try? await store.client?.personChatContactIds(), ids.contains(contactId) else { continue }
+            // One owned computer keeps every chat: bind it without asking its list.
+            if ownedStores.count > 1 {
+                do {
+                    guard let ids = try await store.client?.personChatContactIds(), ids.contains(contactId) else { continue }
+                } catch {
+                    bindLog.error("personChats failed while binding a computer: \(String(describing: error), privacy: .public)")
+                    continue
+                }
+            }
             chats.hostFor = { [weak store] id in id == contactId ? store?.client : nil }
             chats.mentionable = store.bots.values.compactMap { bot in
                 guard !bot.isGroup, let agent = bot.hqAgent, !agent.isEmpty else { return nil }
@@ -125,38 +136,47 @@ struct PersonChatScreen: View {
 }
 
 /// The invited person's view of the one who invited them: who, and which devices their messages are sealed to.
-private struct ContactSheet: View {
+struct ContactSheet: View {
     let contact: Contact
 
-    private var devices: [(label: String, added: String)] {
+    private var devices: [(label: String, icon: String, added: String)] {
         let theirs = contact.directory?.devices.filter { $0.userId == contact.other.userId } ?? []
         let computers = contact.directory?.computers.filter { $0.userId == contact.other.userId } ?? []
-        return theirs.sorted { $0.addedAt < $1.addedAt }.map { (PersonChatNames.platform($0.platform), "Added \(PersonChatTime.dayLabel(for: $0.addedAt))") }
-            + computers.map { _ in ("Computer", "") }
+        return theirs.sorted { $0.addedAt < $1.addedAt }.map {
+            (PersonChatNames.platform($0.platform), Self.icon($0.platform), "Added \(PersonChatTime.dayLabel(for: $0.addedAt))")
+        } + computers.map { _ in ("Computer", "desktopcomputer", "") }
+    }
+
+    private static func icon(_ platform: String) -> String {
+        switch platform.lowercased() {
+        case "ios": "iphone"
+        case "ipados": "ipad"
+        case "macos", "mac": "laptopcomputer"
+        case "web": "globe"
+        default: "desktopcomputer"
+        }
     }
 
     var body: some View {
         let name = PersonChatNames.display(contact)
-        CardForm {
-            HStack(spacing: 12) {
-                PersonFace(name: name, id: contact.contactId, size: 44)
-                Text(name).font(.title3.weight(.semibold))
-                Spacer()
-            }
+        InnerPage(name, root: true, thing: true) {
+            PersonFace(name: name, id: contact.contactId, size: 64)
+        } context: {
+            EmptyView()
+        } content: {
+            // No devices known: the section stays out, as before; an empty "Devices" would say something false.
             if !devices.isEmpty {
-                CardSection("\(name)'s devices", footer: "Messages are encrypted to each of these. If you don't recognise one, ask \(name).") {
-                    ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
-                        HStack {
-                            Text(device.label).foregroundStyle(Palette.text)
-                            Spacer()
-                            Text(device.added).foregroundStyle(Palette.secondary)
+                PageSection("Devices") {
+                    VStack(spacing: 0) {
+                        ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
+                            PageRow(title: device.label, subtitle: device.added) { TileIcon(systemName: device.icon) }
                         }
                     }
+                    PageFooter("Messages are encrypted to each of these. If you don't recognise one, ask \(name).")
                 }
+                .padding(.top, 28)
             }
         }
-        .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(name) }
     }
 }
 
@@ -173,28 +193,24 @@ enum ShareAgents {
         }.sorted { $0.name < $1.name }
     }
 
-    /// The owned computer online now whose chat list has this contact; nil while none can be reached. A computer still
-    /// connecting counts: its call waits for the link, and the link is often ready before the first events arrive.
-    static func host(for contactId: String, accounts: AccountStore) async -> (any PersonChatHost)? {
-        for computer in accounts.ownedComputers {
-            guard let store = accounts.store(for: computer.id), store.connection == .online || store.connection == .connecting,
-                  let client = store.client,
-                  let ids = try? await client.personChatContactIds(), ids.contains(contactId) else { continue }
-            return client
-        }
-        return nil
-    }
-
-    /// Why `host` found nothing while an owned computer is on or coming on; nil when none is (the Mac really is off).
-    static func missing(accounts: AccountStore) -> String? {
+    /// The owned computer online or connecting that takes a share for this contact, or why none does. Only the owner's own
+    /// computers are asked (a guest's or a bot's never are): the share is owner-only on the Mac, which also refuses a contact
+    /// it doesn't list. A computer still connecting counts: its call waits for the link, and the link is often ready before
+    /// the first events arrive.
+    static func host(for contactId: String, accounts: AccountStore) async -> ShareHostOutcome {
         #if DEBUG
         // A shot shows the row as the demo made it (the demo's Mac is "online", which would say it didn't answer).
-        if DemoScreens.active { return DemoScreens.name == "people-share-outbox-why" ? "dropped" : nil }
+        if DemoScreens.active { return .missing(reason: DemoScreens.name == "people-share-outbox-why" ? "dropped" : nil) }
         #endif
-        let states = accounts.ownedComputers.compactMap { accounts.store(for: $0.id)?.connection }
-        if states.contains(.online) { return "noAnswer" }
-        if states.contains(.connecting) { return "connecting" }
-        return nil
+        return await ShareHostLookup.resolve(candidates(accounts), contactId: contactId)
+    }
+
+    static func candidates(_ accounts: AccountStore) -> [ShareHostCandidate] {
+        accounts.ownedComputers.compactMap { computer in
+            guard let store = accounts.store(for: computer.id), store.connection == .online || store.connection == .connecting,
+                  let client = store.client else { return nil }
+            return ShareHostCandidate(host: client, connecting: store.connection == .connecting) { try await client.personChatContactIds() }
+        }
     }
 }
 

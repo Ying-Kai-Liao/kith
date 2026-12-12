@@ -58,7 +58,7 @@ struct ProjectPageSectionView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("Couldn\u{2019}t refresh, \(ProjectPageRules.agoWord(at, now: context.now)). Retry."))
+        .accessibilityLabel(Text("Couldn\u{2019}t refresh, \(ProjectPageRules.agoWord(at, now: context.now)). Try again."))
     }
 }
 
@@ -78,8 +78,10 @@ struct ProjectTopicsSection: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 }
                 .font(.subheadline).foregroundStyle(Palette.secondary)
-                .frame(minHeight: BlockMetrics.tapTarget)
+                // 44 pt tap area that takes no layout: the title row stays its own height.
+                .padding(.vertical, 12)
                 .contentShape(Rectangle())
+                .padding(.vertical, -12)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("\(ProjectPageRules.topicCount(topics.total)), all topics"))
@@ -96,50 +98,5 @@ struct ProjectTopicsSection: View {
                 }
             }
         }
-    }
-}
-
-/// While the first answer is on its way: two sections of panel-coloured shapes pulsing together. Topics draw for real
-/// underneath, so this is never longer than the fetch.
-struct ProjectPageSkeleton: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            VStack(alignment: .leading, spacing: 12) {
-                Capsule().frame(width: 96, height: 14)
-                Capsule().frame(width: 120, height: 12)
-                Capsule().frame(height: 4)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                Capsule().frame(width: 130, height: 14)
-                ForEach(0..<2, id: \.self) { _ in
-                    HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous).frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Capsule().frame(width: 140, height: 12)
-                            Capsule().frame(width: 200, height: 10)
-                        }
-                    }
-                }
-            }
-        }
-        .foregroundStyle(Palette.bubbleAgent)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // A phase animator, not a repeating animation on the container: that would repeat every layout change too.
-        .phaseAnimator([1.0, 0.5]) { content, opacity in
-            content.opacity(opacity)
-        } animation: { _ in
-            .easeInOut(duration: 0.9)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Loading the page"))
-    }
-}
-
-/// "Release template · coder fills it after each merge": 28 under Topics, built here from the answer.
-struct ProjectPageFooter: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(.footnote).foregroundStyle(Palette.tertiary).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

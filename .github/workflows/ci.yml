@@ -98,6 +98,7 @@ jobs:
       registry: ${{ steps.f.outputs.registry }}
       schedule_fire: ${{ steps.f.outputs.schedule_fire }}
       team: ${{ steps.f.outputs.team }}
+      steps: ${{ steps.f.outputs.steps }}
       # <marker>_full: the model's filter matched and no pass is remembered for its inputs, so its job runs the full
       # rows and saves <marker>_key when they pass (every model's inputs sit inside its own filter). revoke_shards: on a
       # revoke match, the shards with no pass; else, or when all six have one, ["smoke"].
@@ -117,6 +118,8 @@ jobs:
       lease_key: ${{ steps.keys.outputs.lease_key }}
       holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' }}
       holder_idle_key: ${{ steps.keys.outputs.holder_idle_key }}
+      steps_full: ${{ steps.f.outputs.steps == 'true' && steps.pass_steps.outputs.cache-hit != 'true' }}
+      steps_key: ${{ steps.keys.outputs.steps_key }}
       guest_accounts_full: ${{ steps.f.outputs.guest_accounts == 'true' && steps.pass_guest_accounts.outputs.cache-hit != 'true' }}
       guest_accounts_key: ${{ steps.keys.outputs.guest_accounts_key }}
       secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' }}
@@ -219,7 +222,9 @@ jobs:
               - 'serve/host/src/terminal/**'
               - 'serve/host/src/cards/resume.rs'
               - 'serve/host/src/cards/resume/wake_clock.rs'
+              - 'serve/host/src/cards/resume/channel_wake.rs'
               - 'serve/host/src/detached/run_door.rs'
+              - 'serve/host/src/detached/core_ask.rs'
               - 'serve/host/src/api/threads.rs'
               - 'serve/host/src/api/bots.rs'
               - 'serve/host/src/api/botguests.rs'
@@ -380,6 +385,16 @@ jobs:
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
+            # The TLA+ model of the kernel's service steps and the steps broker, and the code it covers (the list in verification/steps/drift.sh).
+            steps:
+              - 'verification/steps/**'
+              - 'verification/threads/run.sh'
+              - 'core/kernel/src/steps/run.rs'
+              - 'core/kernel/src/steps/serve.rs'
+              - 'core/kernel/src/steps/status.rs'
+              - 'core/kernel/src/lifecycle/proc.rs'
+              - 'core/kernel/src/secrets/exec.rs'
+              - 'serve/host/src/steps.rs'
             # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in drift.sh).
             guest_accounts:
               - 'verification/guest-accounts/**'
@@ -419,6 +434,9 @@ jobs:
               - 'core/runtime/src/import/transcripts.rs'
               - 'core/runtime/src/cutover/modules/transcripts*.rs'
               - 'core/kernel/src/threads/registry.rs'
+              - 'core/kernel/src/threads/spool.rs'
+              - 'core/kernel/src/threads/core.rs'
+              - 'core/runtime/src/authority/agent_move_registry.rs'
             # The TLA+ model of the schedule fire protocol and the code it covers (the list in verification/schedule-fire/drift.sh).
             schedule_fire:
               - 'verification/schedule-fire/**'
@@ -543,6 +561,9 @@ jobs:
       - id: pass_holder_idle
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.holder_idle_key }}", lookup-only: true }
+      - id: pass_steps
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.steps_key }}", lookup-only: true }
       - id: pass_guest_accounts
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.guest_accounts_key }}", lookup-only: true }
@@ -592,7 +613,7 @@ jobs:
   # (verification/<m>/drift.sh: covered code changed since its SYNC). A drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.steps == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -611,6 +632,7 @@ jobs:
           GUEST_ACCOUNTS: ${{ needs.changes.outputs.guest_accounts }}
           SCHEDULE_FIRE: ${{ needs.changes.outputs.schedule_fire }}
           TEAM: ${{ needs.changes.outputs.team }}
+          STEPS: ${{ needs.changes.outputs.steps }}
         run: |
           models=()
           [ "$THREADS" != true ] || models+=(threads)
@@ -622,6 +644,7 @@ jobs:
           [ "$GUEST_ACCOUNTS" != true ] || models+=(guest-accounts)
           [ "$SCHEDULE_FIRE" != true ] || models+=(schedule-fire)
           [ "$TEAM" != true ] || models+=(team)
+          [ "$STEPS" != true ] || models+=(steps)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
   # runs exactly once; a shard runs all its checks even after one fails, then fails naming each failed check.
@@ -1013,6 +1036,33 @@ jobs:
         with:
           path: .model-pass
           key: ${{ needs.changes.outputs.holder_idle_key }}
+
+  # The same for the kernel's service steps and the steps broker (a step or call child runs past its deadline only while
+  # no pass has come; the `ci` rows): verification/steps/checks.tsv.
+  steps-model:
+    needs: changes
+    if: needs.changes.outputs.steps_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
+      - name: TLA+ model check
+        run: verification/steps/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/steps
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.steps_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.steps_key }}
 
   # The same for a shared agent using a guest's own connector account: verification/guest-accounts/checks.tsv.
   guest-accounts:
@@ -2079,7 +2129,7 @@ jobs:
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
