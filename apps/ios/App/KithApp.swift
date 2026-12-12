@@ -395,7 +395,7 @@ private struct DebugHooks: ViewModifier {
                     // The live shot shows the provider's cards; the other keeps the on-device engine.
                     UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
                     youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
@@ -882,6 +882,25 @@ final class AppStore {
             accounts.lastError = error.localizedDescription
         }
     }
+}
+
+extension AppStore {
+    /// Ends this account's own membership on each of a sharer's computers (see `MemberLeave`). Unlike `revokeAccess`,
+    /// which only takes back this iPhone's grant, this ends the person's membership for all their devices.
+    func leave(_ targets: [MemberLeave.Target], owner: String) async -> MemberLeave.Outcome {
+        guard let cloud else { return .failed(MemberLeaveWords.refused) }
+        return await MemberLeave.leave(targets, owner: owner, deps: AppLeaveDeps(cloud: cloud, accounts: accounts))
+    }
+}
+
+@MainActor
+private struct AppLeaveDeps: MemberLeaveDeps {
+    let cloud: CloudClient
+    let accounts: AccountStore
+
+    func leave(_ computer: ComputerID, membershipId: String) async throws { try await cloud.leaveComputer(computer, membershipId: membershipId) }
+    func forget(_ computer: ComputerID) { accounts.forget(computer) }
+    func refresh() async { await accounts.refreshCloud() }
 }
 
 /// A call answered in the system call UI, for the in-app voice call that follows.

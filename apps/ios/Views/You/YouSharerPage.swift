@@ -6,6 +6,8 @@ import SwiftUI
 /// what it costs you, a line that says the owner's keys are never yours, and Leave.
 struct YouSharerPage: View {
     let sharer: YouSharer
+    /// Tells You what to say once this page has closed itself.
+    var left: (String) -> Void = { _ in }
     @Environment(AccountStore.self) private var accounts
     @Environment(AppStore.self) private var app
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
@@ -19,6 +21,8 @@ struct YouSharerPage: View {
     @State private var showConnect = false
     @State private var toast: String?
     @State private var leaving = false
+    @State private var leaveFailure: String?
+    @State private var confirmLeave = false
 
     private var store: BotStore? { accounts.store(for: sharer.computerId) }
 
@@ -59,6 +63,9 @@ struct YouSharerPage: View {
 
             if canLeave { leaveButton }
         }
+        if let leaveFailure {
+            page = page.alert { PageAlert(title: leaveFailure, detail: "") }
+        }
         if let contact {
             page = page.actions {
                 HStack { PagePill(title: "Message", systemImage: "bubble.left") { openChat(contact) }; Spacer(minLength: 0) }
@@ -75,6 +82,12 @@ struct YouSharerPage: View {
                 }
             }
             .ownToast($toast)
+            .kithDialog(MemberLeaveWords.title(owner: owner), isPresented: $confirmLeave, message: MemberLeaveWords.message(owner: owner, services: connectedServices)) {
+                [DialogAction("Leave", destructive: true) { leave() }]
+            }
+            #if DEBUG
+            .task { demoLeave() }
+            #endif
             .kithSheet(isPresented: $showConnect) {
                 if let connecting {
                     OwnAccountConnectSheet(model: connecting, owner: owner, computer: sharer.host, name: agentName) { Task { await own?.load() } }
@@ -117,32 +130,68 @@ struct YouSharerPage: View {
         }
     }
 
-    /// Hidden outside the demo shots. Leave is meant to be its own member-side route that ends this person's membership
-    /// (architect, L2175: `POST v1/computers/{id}/leave`, waiting on the Mac-side part). `revokeAccess` below only takes
-    /// back this iPhone's grant, so it is not offered as Leave until that route exists.
+    /// The sharer's computers where this account is a member, with what is known of each.
+    private var leaveTargets: [MemberLeave.Target] {
+        // This computer, and any other whose rooms name the same person.
+        let ids = accounts.computers.map(\.id).filter { id in
+            id == sharer.computerId || accounts.store(for: id).flatMap {
+                InviteeCrew.ownerName(roomOwner: $0.myRooms.values.compactMap(\.ownerName).first, inviter: nil)
+            } == owner
+        }
+        return MemberLeave.targets(ids: ids, cloud: accounts.cloudComputers, reported: accounts.storage.memberLeave)
+    }
+
+    /// Leave is this person's own membership, ended on every one of the sharer's computers (`POST v1/computers/{id}/leave`),
+    /// which `revokeAccess` is not: that only takes back this iPhone's grant. It shows when at least one of those
+    /// computers said in its last Hello (kept while it sleeps) that it forgets a member who left; a Mac that never
+    /// said so is hidden, as without it the person's lends there would stay.
     private var canLeave: Bool {
         #if DEBUG
         if DemoScreens.active { return true }
         #endif
-        return false
+        return MemberLeave.canLeave(leaveTargets)
+    }
+
+    /// The names of the sign-ins this person connected here, which leaving deletes.
+    private var connectedServices: [String] {
+        own?.accounts.filter { $0.state == .connected }.map { OwnService.named($0.connector).name } ?? []
     }
 
     private var leaveButton: some View {
-        let name = InviteeCrew.possessive(owner)
-        return PageEndButton("Leave \(name) agents", role: .destructive,
-                             confirm: (title: "Leave \(name) agents?",
-                                       message: "\(name) agents stop working for you here. The chat with \(owner) stays, and you can ask to be added again.",
-                                       action: "Leave")) {
-            guard !leaving else { return }
-            leaving = true
-            Task {
-                await app.revokeAccess(sharer.computerId)
-                leaving = false
+        PageEndButton(leaving ? MemberLeaveWords.leaving : MemberLeaveWords.row(owner: owner), role: .destructive) { confirmLeave = true }
+            .disabled(leaving)
+    }
+
+    private func leave() {
+        guard !leaving else { return }
+        leaving = true
+        leaveFailure = nil
+        Task {
+            let outcome = await app.leave(leaveTargets, owner: owner)
+            leaving = false
+            switch outcome {
+            case .left:
+                // The computer is forgotten, so this page's row is gone: say it on You.
+                left(MemberLeaveWords.toast(owner: owner))
                 pop()
+            case .failed(let line):
+                leaveFailure = line
             }
         }
-        .disabled(leaving)
     }
+
+    #if DEBUG
+    /// `-kithDemoScreens invitee-leave-*`: the confirm, the Leaving state and the failure lines, without a cloud.
+    private func demoLeave() {
+        switch DemoScreens.name {
+        case "invitee-leave-confirm": confirmLeave = true
+        case "invitee-leave-leaving": leaving = true
+        case "invitee-leave-failed": leaveFailure = MemberLeaveWords.noConnection
+        case "invitee-leave-partial": leaveFailure = MemberLeaveWords.partial(left: ["Studio Mac"], failed: ["\(InviteeCrew.possessive(owner)) MacBook"])
+        default: break
+        }
+    }
+    #endif
 
     private func agentName(_ id: String) -> String { bots.first { $0.hqAgent == id }?.name ?? id }
 

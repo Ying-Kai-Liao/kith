@@ -275,7 +275,7 @@ public struct PageAlert: View {
             Image(systemName: systemImage).font(.system(size: 17)).foregroundStyle(Palette.attention).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                Text(detail).font(.subheadline).foregroundStyle(Palette.secondary)
+                if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Palette.secondary) }
                 if let action {
                     Button(action: action.run) {
                         Text(action.title)

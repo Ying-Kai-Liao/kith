@@ -14,6 +14,8 @@ struct YouView: View {
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var route: YouRoute?
+    /// A line over You, set by a page that closed itself (Leave): it must outlive that page.
+    @State private var toast: String?
     @State private var showBots = false
     /// The computer's people, for the names on a device waiting to connect.
     @State private var names: PeopleStore?
@@ -190,6 +192,7 @@ struct YouView: View {
         .task { await loadWidgets() }
         .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $route) { route in destination(route) }
+        .ownToast($toast)
         .kithSheet(isPresented: $showBots) {
             // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
             if ownerThings, let store = ownedStore {
@@ -210,7 +213,9 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
-            case "invitee-you-sharer", "invitee-accounts-you": route = sharers.first.map(YouRoute.sharer)
+            case "invitee-you-sharer", "invitee-accounts-you", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
+                route = sharers.first.map(YouRoute.sharer)
+            case "invitee-leave-toast": toast = MemberLeaveWords.toast(owner: sharers.first?.owner ?? "Kai")
             default: break
             }
         }
@@ -367,7 +372,7 @@ struct YouView: View {
         case .about: AboutPage()
         case .link:
             if let store = linkStore { YouSectionPage("Telegram and Discord") { LinkChatSection(store: store) } }
-        case .sharer(let sharer): YouSharerPage(sharer: sharer)
+        case .sharer(let sharer): YouSharerPage(sharer: sharer, left: { toast = $0 })
         }
     }
 
