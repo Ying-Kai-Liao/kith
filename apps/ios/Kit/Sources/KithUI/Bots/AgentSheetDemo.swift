@@ -72,7 +72,7 @@ public enum DemoAgent {
                 "plugins": ["github", "context7"],
                 "mcp_servers": [["name": "GitHub", "kind": "remote", "url": "https://api.githubcopilot.com/mcp"],
                                 ["name": "Context7", "kind": "local", "command": "npx -y @upstash/context7-mcp"]],
-                "memory": ["files": [["path": "MEMORY.md", "bytes": 900], ["path": "repos.md", "bytes": 2100], ["path": "style.md", "bytes": 700]],
+                "memory": ["files": [["path": "MEMORY.md", "bytes": 900], ["path": "repos.md", "bytes": 2100, "modified": now - 7_200_000], ["path": "style.md", "bytes": 700]],
                            "total_bytes": 3700],
                 "projects": [["id": "kith", "files": 41, "modified": now - 3_600_000],
                              ["id": "peace-guardian", "files": 12, "modified": now - 86_400_000]],
@@ -100,7 +100,7 @@ public struct DemoAgentSheet: View {
         let json: [String: Any] = [
             "id": DemoAgent.botId, "name": "Coder", "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
             "pinned": false, "lastAt": Int64(Date().timeIntervalSince1970 * 1000), "avatarColor": "kith:cyan", "backend": "claude",
-            "model": "opus", "hqAgent": "coder", "notify": true,
+            "model": "opus", "hqAgent": "coder", "notify": true, "hidden": DemoScreens.name == "agent-hidden",
         ]
         if let bot = (try? JSONSerialization.data(withJSONObject: json)).flatMap({ try? JSONDecoder().decode(Bot.self, from: $0) }) {
             store.bots[bot.id] = bot
@@ -118,10 +118,12 @@ public struct DemoAgentSheet: View {
         ScrollViewReader { proxy in
             BotDetailsView(botId: DemoAgent.botId, request: DetailsRequest(tab: tab, subpage: subpage), call: CallAction(blocked: nil) {})
                 .environment(store)
+                // The Share pill shows when the page has a share sheet to open.
+                .environment(\.agentShareSheet, AgentShareSheet { _, _, _ in AnyView(EmptyView()) })
                 .tint(Palette.accent)
                 .task {
                     // `agent-connectors` shows the page scrolled to its Connectors & skills section, `agent-end` to Delete.
-                    let target = ["agent-connectors": ("connectors-and-skills", UnitPoint.top), "agent-end": ("agent-end", UnitPoint.bottom)][DemoScreens.name ?? ""]
+                    let target = ["agent-connectors": ("connectors-and-skills", UnitPoint.top), "agent-end": ("agent-end", UnitPoint.bottom), "agent-hidden": ("agent-end", UnitPoint.bottom)][DemoScreens.name ?? ""]
                     guard let target else { return }
                     try? await Task.sleep(for: .seconds(1.5))
                     proxy.scrollTo(target.0, anchor: target.1)

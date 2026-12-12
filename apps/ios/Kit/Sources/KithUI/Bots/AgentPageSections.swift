@@ -37,7 +37,7 @@ struct AgentGlance: View {
 
     private var spendStatus: String {
         guard let usage else { return usageFailed ? "Unavailable" : "…" }
-        return usage.monthLabel
+        return usage.limit.map { "of " + Spend.money($0) } ?? usage.monthLabel
     }
 
     @ViewBuilder private var faces: some View {
@@ -59,7 +59,9 @@ struct AgentGlance: View {
 
     private var peopleStatus: String {
         guard let people else { return "…" }
-        return people.isEmpty ? "Only you" : people.count == 1 ? "1 person" : "\(people.count) people"
+        if people.isEmpty { return "Only you" }
+        let names = people.prefix(2).map(\.name).joined(separator: ", ")
+        return people.count > 2 ? "\(names) +\(people.count - 2)" : names
     }
 
     private var topicsStatus: String {
@@ -110,12 +112,7 @@ struct AgentExtensionsSection: View {
     private let cap = 6
 
     var body: some View {
-        PageSection("Connectors & skills", accessory: {
-            HStack(spacing: 14) {
-                if case .loaded = tools.load { Button("Add", action: add).font(.subheadline.weight(.semibold)).disabled(offline) }
-                PageSeeAll(action: seeAll)
-            }
-        }) {
+        PageSection("Connectors and skills", accessory: { PageSeeAll(action: seeAll) }) {
             let skills = info.map { $0.errors["skills"] == nil ? $0.skills : [] } ?? []
             switch tools.load {
             case .loading:
@@ -130,6 +127,9 @@ struct AgentExtensionsSection: View {
                     PageEmptyLine("No connectors or skills yet. Add one here, or install more from Extensions.")
                 } else {
                     PageGrid {
+                        PageRow(title: "Add a connector", subtitle: "From the ones installed", trailing: .chevron, dimmed: offline, open: offline ? nil : add) {
+                            TileIcon(systemName: "plus")
+                        }
                         ForEach(tools.connectors.prefix(cap)) { c in
                             let line = (c.isReady ? c.description : c.statusText).oneLineCandidates()
                             PageRow(title: tools.title(of: c), subtitle: line.first ?? "", shorter: Array(line.dropFirst()),

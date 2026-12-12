@@ -208,7 +208,7 @@ struct AgentPageView: View {
             .modifier(KithRefresh(store: kith))
         } else {
             InnerPage("Agent", root: true, thing: true) {
-                Circle().fill(Palette.panel).frame(width: 56, height: 56)
+                Circle().fill(Palette.panel).frame(width: 64, height: 64)
             } context: {
                 EmptyView()
             } content: {
@@ -219,7 +219,7 @@ struct AgentPageView: View {
 
     /// The face with the pencil that edits its name and look.
     private func face(_ bot: Bot) -> some View {
-        CharacterAvatar(bot: bot, size: 56)
+        CharacterAvatar(bot: bot, size: 64)
             .overlay(alignment: .bottomTrailing) {
                 Button { pickingLook = true } label: {
                     Image(systemName: "pencil")
@@ -271,11 +271,14 @@ struct AgentPageView: View {
     /// is no Pause row.
     @ViewBuilder private func settingsRows(_ bot: Bot) -> some View {
         PageGrid {
+            PageRow(title: "Memory", subtitle: memoryLine, trailing: .chevron, open: { path.append(.memory) }) {
+                TileIcon(systemName: "brain")
+            }
             PageRow(title: "Advanced", subtitle: "Asks before, model and more", trailing: .chevron, open: { path.append(.advanced) }) {
                 TileIcon(systemName: "slider.horizontal.3")
             }
             PageRow(title: bot.hidden ? "Show in Chat" : "Hide from Chat",
-                    subtitle: bot.hidden ? "Hidden. Its chat and files stay." : "Off the Chat list",
+                    subtitle: bot.hidden ? "Hidden from the Chat list" : "Its chat and files stay",
                     dimmed: offline, open: offline ? nil : { model.setHidden(bot, !bot.hidden) }) {
                 TileIcon(systemName: bot.hidden ? "eye" : "eye.slash")
             }
@@ -289,6 +292,17 @@ struct AgentPageView: View {
         }
         .disabled(offline)
         .id("agent-end")
+    }
+
+    /// "<N> notes · changed <when>", with only the parts kith has.
+    private var memoryLine: String {
+        guard let memory = kith?.info?.memory else { return "" }
+        var parts: [String] = []
+        if !memory.files.isEmpty { parts.append(memory.files.count == 1 ? "1 note" : "\(memory.files.count) notes") }
+        if let latest = memory.files.compactMap({ $0.modified?.date }).max() {
+            parts.append("changed " + latest.formatted(.relative(presentation: .named)))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var limitValue: String {

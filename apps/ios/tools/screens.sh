@@ -192,6 +192,7 @@ modes=(
   "demo-composio-manage-signedout|-kithDemoScreens composio-manage-signedout"
   "demo-agent-connectors|-kithDemoScreens agent-connectors"
   "demo-agent-end|-kithDemoScreens agent-end"
+  "demo-agent-hidden|-kithDemoScreens agent-hidden"
   "demo-room-turns|-kithDemoScreens room-turns"
   "demo-room-working|-kithDemoScreens room-working"
   "demo-room-stopped|-kithDemoScreens room-stopped"
