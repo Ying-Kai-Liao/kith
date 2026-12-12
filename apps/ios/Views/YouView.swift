@@ -148,7 +148,7 @@ struct YouView: View {
                     if hidden > 0 {
                         PageRow(title: "Hidden agents", subtitle: "\(hidden) hidden from Crew", trailing: .chevron, open: { route = .hidden }) { TileIcon(systemName: "eye.slash") }
                     }
-                    PageRow(title: "Privacy", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
+                    PageRow(title: "Privacy", subtitle: "", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
                     PageRow(title: "About", subtitle: "Kith \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")", trailing: .chevron, open: { route = .about }) {
                         TileIcon(systemName: "info.circle")
                     }
@@ -282,7 +282,7 @@ struct YouView: View {
     /// Telegram and Discord, and the bots an invited person invited: pages that held a Settings section before.
     @ViewBuilder private var extraRows: some View {
         if !botStores.isEmpty {
-            PageRow(title: "Your bots", trailing: .chevron, open: { route = .bots }) { TileIcon(systemName: "bubbles.and.sparkles") }
+            PageRow(title: "Your bots", subtitle: "", trailing: .chevron, open: { route = .bots }) { TileIcon(systemName: "bubbles.and.sparkles") }
         }
         if linkStore != nil {
             PageRow(title: "Telegram and Discord", subtitle: "Link your account", trailing: .chevron, open: { route = .link }) {
