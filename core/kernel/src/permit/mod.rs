@@ -37,9 +37,11 @@ mod call;
 mod feed;
 mod feed_topics;
 mod followup;
+mod routine;
 mod team;
 pub use feed_topics::TOOLS as FEED_TOPIC_TOOLS;
 pub use followup::TOOLS as FOLLOW_UP_TOOLS;
+pub use routine::TOOLS as ROUTINE_TOOLS;
 #[cfg(all(test, unix))]
 mod feed_tests;
 #[cfg(all(test, unix))]
@@ -47,6 +49,8 @@ mod feed_topics_tests;
 #[cfg(all(test, unix))]
 mod followup_tests;
 mod host;
+#[cfg(all(test, unix))]
+mod routine_tests;
 #[cfg(all(test, unix))]
 mod team_tests;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.

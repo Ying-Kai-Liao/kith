@@ -10,7 +10,7 @@ set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below: P2 (PR items), 2026-12-08, after run.sh was as expected.
 # 2026-12-10: room_people.rs's seat rule changed (5e8394889, e906de1d1); the join/leave poke the model reads did not.
-SYNC=d00476f449e072288fd883a8dc1e2bca4330b9a8
+SYNC=cb39ff3f3cab659c71d86c63ddfcec670f4c0dc2
 
 FILES=(
   serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop

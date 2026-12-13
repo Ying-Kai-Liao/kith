@@ -11,7 +11,7 @@ set -euo pipefail
 # Only RoomSeat.tla was confirmed to describe its files at this commit (its review fix, PR #1902, 2026-12-09). For
 # Rooms2, Rooms3, RoomJobs and RoomsRename (written 2026-11-12 to 11-16) and RoomGrants (12-01) it is an unreviewed
 # baseline: they had no SYNC before this file, so drift is reported from here on only.
-SYNC=e6ea37ac9389de28c2fd73c2ae8aba657309aff4
+SYNC=cb39ff3f3cab659c71d86c63ddfcec670f4c0dc2
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps

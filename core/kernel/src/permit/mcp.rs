@@ -19,6 +19,7 @@ use super::host::{ask_credentials, credentials};
 use super::pyval::{truthy, type_name};
 #[cfg(windows)]
 use super::refused::{ask_helper, report_bug, run_door};
+use super::routine;
 use crate::secrets::pyjson::dumps;
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
@@ -215,6 +216,10 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             if followup::offered(env) {
                 tools.extend(followup::defs());
             }
+            // and its routines (schedules), for a run that cannot reach Kith from Bash; the host judges the token again
+            if routine::available(env) {
+                tools.extend(routine::defs());
+            }
             // the call pair is only in the entry of an owner's codex run (exec.rs `codex_feed`); the host judges it again
             if has_pair(env) {
                 tools.push(call_def());
@@ -283,6 +288,12 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("follow_up_cancel") if followup::offered(env) => {
             args(|m, e, _| followup::follow_up_cancel(m, e))
         }
+        Some(n) if routine::TOOLS.contains(&n) && !routine::available(env) => {
+            Ok(text("Routines are not available to this run."))
+        }
+        Some("routine_add") => args(|m, e, _| routine::routine_add(m, e)),
+        Some("routines") => args(|m, e, _| routine::routines(m, e)),
+        Some("routine_remove") => args(|m, e, _| routine::routine_remove(m, e)),
         Some("ask_helper") => args(ask_helper),
         Some("run_door") => args(run_door),
         Some("report_bug") => args(report_bug),
