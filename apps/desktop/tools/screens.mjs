@@ -32,6 +32,7 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
   // The agent Details panel (inspector width) on an agent with connectors and skills, the Details tab.
