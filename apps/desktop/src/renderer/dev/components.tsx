@@ -217,15 +217,15 @@ function Gallery() {
 
       <Section title="Sidebar: Feed and Work" note="The first two rows above the chats: selected with its count, not selected with none, and the narrow rail's two buttons.">
         <Row gap={24}>
-          <div>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
             <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'coder and 3 more posted', work: '2 working', asks: 4 }} home="feed" open={() => {}} /></div>
             <Cap>Feed selected, 4 asks</Cap>
           </div>
-          <div>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
             <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'Nothing new', work: 'Nothing running', asks: 0 }} home={null} open={() => {}} /></div>
             <Cap>nothing selected, no asks</Cap>
           </div>
-          <div>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
             <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'coder posted', work: '1 working', asks: 120 }} home="work" open={() => {}} /></div>
             <Cap>Work selected, 99+</Cap>
           </div>

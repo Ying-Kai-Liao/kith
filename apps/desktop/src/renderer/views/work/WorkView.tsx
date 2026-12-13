@@ -175,17 +175,21 @@ function Row({ item, facts, open }: { item: WorkRowItem; facts: RowFacts; open: 
   )
 }
 
-/** An open handoff: its receiving agent's face, "from → to", and its state with the start of the brief. Opens the peek sheet. */
+/** An open handoff, drawn like a topic: its brief's first line as the title, who handed it over in the line. Opens the peek sheet. */
 function HandoffRow({ item, bot, open }: { item: HandoffItem; bot?: Bot; open: (h: HandoffItem) => void }) {
   const { peek } = item
   const turn = peek.state === 'needsYou'
   const face = bot ? faceOfBot(bot) : undefined
+  const from = `from ${peek.from.agent ?? peek.from.person ?? 'someone'}`
   return (
     <button className="wk-row press" onClick={() => open(item)}>
       <span className="wk-face">{face && bot ? <LiveBot face={face.face} color={face.color} size={40} id={bot.id} animated={false} /> : <i className="wk-blank" />}</span>
       <span className="wk-text">
-        <b>{`${peek.from.agent ?? peek.from.person ?? 'Someone'} → ${peek.to}`}</b>
-        <small className={turn ? 'wk-turn' : undefined}>{`${stateLabel(peek.state)} · ${peek.brief?.split('\n')[0] ?? 'no brief'}`}</small>
+        <b>{peek.brief?.split('\n')[0] || `Handoff to ${peek.to}`}</b>
+        <small className={turn ? 'wk-turn' : undefined}>
+          {peek.state === 'working' ? <><i className="wk-live" aria-hidden />{`${peek.to} is working`}</> : turn ? 'Your turn' : stateLabel(peek.state)}
+          {` · ${from}`}
+        </small>
       </span>
       <span className="wk-side">
         <time>{rowTime(peek.answeredMs ?? peek.startedMs)}</time>

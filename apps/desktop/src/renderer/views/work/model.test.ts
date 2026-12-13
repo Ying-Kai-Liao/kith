@@ -68,7 +68,8 @@ test('a handoff lands in its project, makes the group when it has no topics, and
     { peek: peek('h3'), computerId: 'mac', project: null },
   ])
   assert.deepEqual(out.map((g) => [g.project?.id ?? null, g.handoffs.map((h) => h.peek.id)]), [['kith', ['h1']], ['clients', ['h2']], [null, ['h3']]])
-  assert.equal(groupCount(out[1]), '1 handoff')
+  assert.equal(groupCount(out[1]), '1 topic')
+  assert.equal(groupCount(out[0]), '2 topics', 'a handoff counts with the topics')
   assert.equal(groups[0].handoffs.length, 0, 'the groups given are left alone')
 })
 

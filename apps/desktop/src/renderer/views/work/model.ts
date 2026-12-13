@@ -99,8 +99,8 @@ export function groupEntries(g: WorkGroup): WorkEntry[] {
   return all.sort((a, b) => Number(turnOf(b)) - Number(turnOf(a)) || atOf(b) - atOf(a))
 }
 
-/** "14 topics" for a header's right side; a project with only handoffs counts those. */
-export const groupCount = (g: WorkGroup) => (g.rows.length || !g.handoffs.length ? topicCount(g.rows.length) : `${g.handoffs.length} ${g.handoffs.length === 1 ? 'handoff' : 'handoffs'}`)
+/** "14 topics" for a header's right side: every row shown, a handoff counting as a topic. */
+export const groupCount = (g: WorkGroup) => topicCount(g.rows.length + g.handoffs.length)
 
 /** "coder is working", "coder and architect are working", "coder, architect and 1 more are working". */
 export function liveWord(names: string[]): string {
