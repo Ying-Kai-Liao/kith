@@ -37,6 +37,9 @@
 .kith-tool-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .kith-tool-text p { margin: 0; }
 .kith-tool-problem { color: var(--text); }
+.kith-tool-confirm { display: flex; align-items: center; gap: 6px; flex: none; }
+/* Remove is the destructive answer: the danger fill, not the accent. */
+.kith-tool-confirm .styled-button.primary { background: var(--danger-fill); color: #fff; }
 .kith-tool-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .kith-tool-error p { margin: 0; overflow-wrap: anywhere; }
 .kith-skill-head { display: flex; align-items: center; gap: 6px; min-width: 0; }

@@ -24,7 +24,7 @@ test.before(async () => {
         import { renderToStaticMarkup } from 'react-dom/server'
         import { AgentToolsView } from './AgentToolsView.tsx'
         const noop = () => {}
-        export const html = (props) => renderToStaticMarkup(createElement(AgentToolsView, { tools: null, error: null, busy: null, retry: noop, removeConnector: noop, removeSkill: noop, ...props }))
+        export const html = (props) => renderToStaticMarkup(createElement(AgentToolsView, { tools: null, error: null, busy: null, confirming: null, retry: noop, ask: noop, cancel: noop, removeConnector: noop, removeSkill: noop, ...props }))
       `,
       resolveDir: here,
       loader: 'tsx',
@@ -89,10 +89,12 @@ test('connectors and skills draw as rows with the words for each state', () => {
   const html = render({ tools })
   assert.match(html, /Connectors and skills/)
   for (const name of ['figma', 'notion', 'linear', 'stripe', 'critique', 'type-scale', 'frontend-design']) assert.match(html, new RegExp(`<strong[^>]*>${name}</strong>`))
-  assert.match(html, /Ready · part of its package/)
-  assert.match(html, /Sign in to use it/)
-  assert.match(html, /Needs API_KEY/)
-  assert.match(html, /Not installed on this Mac any more/)
+  // A ready connector says what it is; one with a problem says one of the iPhone's words, with the detail in the tooltip.
+  assert.match(html, /<p[^>]*>Frames and comments<\/p>/)
+  assert.match(html, /<p[^>]*title="Sign in to use it">Signed out<\/p>/)
+  assert.match(html, /<p[^>]*title="Needs API_KEY">Needs a key<\/p>/)
+  assert.match(html, /<p[^>]*title="Not installed on this Mac any more">Gone<\/p>/)
+  assert.doesNotMatch(html, />Needs API_KEY</)
   assert.match(html, /Its own · Review a screen/)
   assert.match(html, /Learned · The scale it settled on/)
   assert.match(html, /From GitHub · Frontend interfaces/)
@@ -140,24 +142,41 @@ test('an agent with neither connectors nor skills says so', () => {
 })
 
 test('a half that could not be read says why, and the other half still draws', () => {
-  const html = render({ tools: parseTools({ connectors: [], skills: [{ name: 'critique', kind: 'own' }], connectorsError: 'didn\'t print JSON' }) })
-  assert.match(html, /Couldn&#x27;t read connectors: didn&#x27;t print JSON/)
+  const html = render({ tools: parseTools({ connectors: [], skills: [{ name: 'critique', kind: 'own' }], connectorsError: '`kith x connectors --json` didn\'t print JSON' }) })
+  // The page says it failed and offers Retry; kith's own sentence is the tooltip, not the line.
+  assert.match(html, /<p[^>]*>Couldn&#x27;t load connectors\.<\/p>/)
+  assert.doesNotMatch(html, /--json[^"]*<\/p>/)
+  assert.match(html, />Retry</)
   assert.match(html, /<strong[^>]*>critique<\/strong>/)
   assert.doesNotMatch(html, /None yet/)
 })
 
 test('both halves unreadable is two errors and no empty line', () => {
   const html = render({ tools: parseTools({ connectorsError: 'a', skillsError: 'b' }) })
-  assert.match(html, /Couldn&#x27;t read connectors: a/)
-  assert.match(html, /Couldn&#x27;t read skills: b/)
+  assert.match(html, /Couldn&#x27;t load connectors\./)
+  assert.match(html, /Couldn&#x27;t load skills\./)
+  assert.equal(count(html, '>Retry<'), 1)
   assert.doesNotMatch(html, /None yet/)
 })
 
-test('a host that does not answer shows its words and Retry, not the loading line', () => {
-  const html = render({ error: 'The host is not answering.' })
-  assert.match(html, /The host is not answering\./)
+test('a host that does not answer says so plainly with Retry, not the loading line or the host\'s words', () => {
+  const html = render({ error: 'timed out after 90 s' })
+  assert.match(html, /Couldn&#x27;t load connectors and skills\./)
+  assert.doesNotMatch(html, /<p[^>]*>[^<]*timed out/)
   assert.match(html, />Retry</)
   assert.doesNotMatch(html, /Reading/)
+})
+
+test('Remove asks first: the asked row shows Cancel and Remove and what it does, the others keep the trash', () => {
+  const html = render({ tools, confirming: 'c:figma:figma/studio' })
+  assert.match(html, /role="group" aria-label="Remove figma\?"/)
+  assert.match(html, />Cancel</)
+  assert.match(html, /Takes figma off this agent\. Its package still asks for it\./)
+  assert.doesNotMatch(html, /title="Remove figma"/)
+  assert.match(html, /title="Remove notion"/)
+  const skill = render({ tools, confirming: 's:frontend-design' })
+  assert.match(skill, /Takes frontend-design off this agent\./)
+  assert.doesNotMatch(skill, /Its package still asks/)
 })
 
 test('a failed Remove keeps the list and says why, with no Retry', () => {

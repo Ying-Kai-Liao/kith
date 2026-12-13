@@ -13,6 +13,7 @@ export function AgentTools({ botId }: { botId: string }) {
   const [tools, setTools] = useState<KithTools | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
   // The newest read wins: a slow answer for the agent shown before must not replace this one's.
   const reads = useRef(0)
 
@@ -25,12 +26,15 @@ export function AgentTools({ botId }: { botId: string }) {
       setError(null)
     } catch (e) {
       if (mine !== reads.current) return
+      // The page says "couldn't load"; why goes to the log.
+      console.warn(`kithTools ${botId}:`, e)
       setError(e instanceof Error ? e.message : String(e))
     }
   }
   useEffect(() => {
     setTools(null)
     setError(null)
+    setConfirming(null)
     void load()
     return () => {
       reads.current++
@@ -39,14 +43,18 @@ export function AgentTools({ botId }: { botId: string }) {
 
   const remove = async (key: string, op: (c: HostClient) => Promise<unknown>) => {
     if (busy) return
+    setConfirming(null)
     setBusy(key)
     setError(null)
+    let why: string | null = null
     try {
       await op(await store.ready())
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      why = e instanceof Error ? e.message : String(e)
     }
+    // Read again either way; a successful read clears the error, so the failed Remove's reason goes back after it.
     await load()
+    if (why) setError(why)
     setBusy(null)
   }
 
@@ -55,7 +63,10 @@ export function AgentTools({ botId }: { botId: string }) {
       tools={tools}
       error={error}
       busy={busy}
+      confirming={confirming}
       retry={() => { setError(null); void load() }}
+      ask={setConfirming}
+      cancel={() => setConfirming(null)}
       removeConnector={(c) => void remove(connectorKey(c), (client) => client.kithDisconnect(botId, c.name))}
       removeSkill={(s) => void remove(skillKey(s), (client) => client.kithSkillRemove(botId, s.name))}
     />
