@@ -603,7 +603,7 @@ fn run_folder(plan: &plan::Plan, pid: i64) -> Result<PathBuf, String> {
 fn set_run_network(env: &mut Env, owner: bool, reads_others: bool, network_open: bool) {
     env.insert(
         "KITH_RUN_NETWORK".to_owned(),
-        if owner && (!reads_others || network_open) {
+        if super::settings::run_network(owner, reads_others, network_open) {
             "1"
         } else {
             "0"
