@@ -3,6 +3,7 @@
 //! no memory snapshot, no tidying. The agent's reply is its turn's text.
 
 use super::launch::{launch_commands, start_agent};
+use super::start_marks::StartMarks;
 use super::{Actor, NoticeStyle, Profile};
 use crate::agent::acp::Incoming;
 use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, Pick};
@@ -470,16 +471,21 @@ impl Actor {
     /// Which account answers is decided here, once per turn (see `agent::backups`): the first entry of the agent's
     /// chain that is ready and not out of usage. A turn already running is never moved.
     pub(super) async fn ensure_hq_session(&mut self, slot: Option<&str>) -> Result<()> {
+        // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
+        let mut marks = StartMarks::new(&self.cfg.id);
+        let started = self.ensure_hq_session_marked(slot, &mut marks).await;
+        marks.finish(started.as_ref().err().map(|e| format!("{e:#}")).as_deref());
+        started
+    }
+
+    async fn ensure_hq_session_marked(&mut self, slot: Option<&str>, marks: &mut StartMarks) -> Result<()> {
         let agent = self.cfg.hq_agent.clone().ok_or_else(|| anyhow!("not an hq agent"))?;
         // Writer mode: the process runs under a resident stub; one that was started without is stopped first. `Held` parks the turn.
-        // Stage marks for a start that never reaches `hq --launch-json`: the last one in the host log names the wait.
-        let began = Instant::now();
-        let mark = |bot: &str, stage: &str| tracing::info!(bot, stage, ms = began.elapsed().as_millis(), "hq start");
-        mark(&self.cfg.id, "begin");
+        marks.mark("begin");
         let resident = self.writer_align().await?;
-        mark(&self.cfg.id, "writer aligned");
+        marks.mark("writer aligned");
         let chain = self.hq_chain(&agent).await;
-        mark(&self.cfg.id, "chain read");
+        marks.mark("chain read");
         let mut skip: HashSet<String> = self.turn_tried.clone();
         let mut prepared = None;
         let person = self.cfg.person.clone();
@@ -498,7 +504,7 @@ impl Actor {
                 Pick::AllOut(outs) => return Err(NoAccount(self.hub.backups.all_out_text(&outs)).into()),
             };
             self.serving.clone_from(&backup);
-            mark(&self.cfg.id, "account picked");
+            marks.mark("account picked");
             let current = self.hq_session(slot);
             // Read once per attempt: the same value decides whether the process is reused and what a new one launches with.
             (room_people, room_gen) = self.run_room_people();
@@ -538,19 +544,19 @@ impl Actor {
                 (Some(sid), Some(conn)) if warm => conn.profiles.get(sid).map(|p| p.holds.clone()).unwrap_or_default(),
                 _ => Vec::new(),
             };
-            mark(&self.cfg.id, "room read");
+            marks.mark("room read");
             if prepared.is_none() {
                 crate::market::vault::unlock_if_sealed(&self.hub, crate::agent::auth::env_slot(&self.cfg.backend))
                     .await?;
-                mark(&self.cfg.id, "vault checked");
+                marks.mark("vault checked");
                 self.hub.set_runtime(&self.rt, |r| r.activity = "Starting agent…".into());
                 let Some(bin) = tokio::task::spawn_blocking(hq::bin).await? else {
                     bail!("{}", hq::missing());
                 };
                 // The place's own folder or project, else the bot's default; hq runs in it so the kernel finds the project.
-                mark(&self.cfg.id, "kernel found");
+                marks.mark("kernel found");
                 let target = folder::resolve(&self.hub.store, &self.cfg, &self.lane_of(slot)).await;
-                mark(&self.cfg.id, "folder resolved");
+                marks.mark("folder resolved");
                 if let Some(notice) = &target.notice {
                     self.notice(notice, NoticeStyle::Divider);
                 }
@@ -588,7 +594,7 @@ impl Actor {
                     }
                 }
             };
-            mark(&self.cfg.id, "grant minted");
+            marks.mark("grant minted");
             let reservation = access.as_ref().map(|(grant, _)| Reservation::open(grant.run_id(), carried));
             // A quick chat's thread keeps the engine and model it was started with, on every launch.
             let engine = slot
@@ -609,7 +615,7 @@ impl Actor {
             .await
             {
                 Ok(mut launch) => {
-                    mark(&self.cfg.id, "launch read");
+                    marks.mark("launch read");
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
                     // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.

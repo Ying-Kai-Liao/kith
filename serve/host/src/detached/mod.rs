@@ -60,6 +60,8 @@ pub struct Detached {
     /// Who runs the schedules (see [`switch`]); `Own` until the core's gate says otherwise.
     gate: Mutex<switch::Gate>,
     pub(crate) link: Mutex<Arc<dyn switch::Link>>,
+    /// Since when the gate has been unreadable, and whether that was warned about (see [`switch::Note`]).
+    held_since: Mutex<Option<(std::time::Instant, bool)>>,
     /// The wall-clock minute (ms / 60000) of the last core tick that was answered.
     last_core_tick: Mutex<Option<i64>>,
     /// Failed core ticks in the current streak and when it began, so a core that is down warns once, not every second.
@@ -80,6 +82,7 @@ impl Default for Detached {
         Self {
             gate: Mutex::default(),
             link: Mutex::new(Arc::new(switch::CoreLink)),
+            held_since: Mutex::default(),
             last_core_tick: Mutex::default(),
             tick_streak: Mutex::default(),
             unmounted: Mutex::default(),

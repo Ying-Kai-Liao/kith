@@ -72,6 +72,8 @@ struct BotState {
     /// How many sends (messages or files) still answer 429.
     rate_limit: usize,
     reject_html: bool,
+    /// How many setMyCommands still answer Telegram's "too many commands".
+    refuse_menu: usize,
     files: HashMap<String, Vec<u8>>,
     /// How long a file download takes, and how many started.
     file_delay: Duration,
@@ -163,6 +165,10 @@ async fn bot_call(
             } else {
                 failure(400, "Bad Request: file is too big", &json!({}))
             }
+        }
+        "setMyCommands" if st.refuse_menu > 0 => {
+            st.refuse_menu -= 1;
+            failure(400, "Bad Request: BOT_COMMANDS_TOO_MUCH", &json!({}))
         }
         _ => ok(json!(true)),
     }
@@ -771,6 +777,44 @@ async fn reactions_typing_and_the_menu_refresh() {
     tg.set_menu().await;
     assert_eq!(rig.bot.calls("setMyCommands").len(), sets + 1);
     task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_menu_is_told_once_and_tried_again() {
+    let rig = Rig::new().await;
+    rig.bot.state.locked().refuse_menu = 3;
+    let tg = rig.telegram(&rig.core);
+    tg.set_menu().await;
+    tg.set_menu().await;
+    // Refused twice with the same answer: one telling, and the menu is still not set.
+    assert_eq!(rig.bot.calls("setMyCommands").len(), 2);
+    assert_eq!(*tg.menu.locked(), Value::Null);
+    let told = tg.menu_refused.locked().clone().unwrap();
+    assert!(told.contains("BOT_COMMANDS_TOO_MUCH"), "{told}");
+    assert!(!tg.first_refusal(&told), "the same refusal is not told twice");
+    assert!(tg.first_refusal("400 Bad Request: BOT_COMMAND_INVALID"), "another one is");
+    tg.set_menu().await;
+    tg.set_menu().await;
+    assert_eq!(rig.bot.calls("setMyCommands").len(), 4);
+    assert_ne!(*tg.menu.locked(), Value::Null, "tried again until Telegram took it");
+    assert!(tg.first_refusal("x"), "a menu that was set clears what was told");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_menu_never_goes_over_telegrams_limit_and_keeps_hqs_own_commands() {
+    let rig = Rig::new().await;
+    for n in 0..130 {
+        let dir = rig.dir.join("agents").join(format!("a{n:03}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent.md"), "description: Another\n").unwrap();
+    }
+    let tg = rig.telegram(&new_core(&rig.paths));
+    let menu = tg.menu_now();
+    let names: Vec<&str> = menu.as_array().unwrap().iter().map(|c| c["command"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 100);
+    assert_eq!(&names[96..], ["agents", "default", "stop", "whoami"]);
+    assert_eq!(names[0], "a000", "agents in name order: the same ones are dropped every time");
+    assert_eq!(tg.menu_now(), menu);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
