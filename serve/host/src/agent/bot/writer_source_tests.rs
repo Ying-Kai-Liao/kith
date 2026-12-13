@@ -2,7 +2,7 @@
 //!
 //! The scripted cores of `writer_tests.rs` answered any source, so a word only the host knew (`group`, `routine`, `off`) went
 //! unseen until a person's first message in a room ("kith-core: no such turn source group"). Here every source the host can send
-//! is asked of `kith_core::is_turn_source`, and each kind of turn begins through the claim path on a daemon the host tests start
+//! is asked of `kith_api::TURN_SOURCES`, and each kind of turn begins through the claim path on a daemon the host tests start
 //! (`core_front::serve_for_test`), the room turn with the basis the core expects of it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -23,12 +23,12 @@ fn every_source_the_host_names_is_one_the_core_accepts() {
     for (what, off, routine, group, want) in KINDS {
         let source = source_of(off, routine, group);
         assert_eq!(source, want, "{what}");
-        assert!(kith_core::is_turn_source(source), "{what}: the core has no turn source {source:?}");
+        assert!(kith_api::TURN_SOURCES.contains(&source), "{what}: the core has no turn source {source:?}");
     }
     // Every combination, not only the ones an actor reaches today.
     for bits in 0..8u8 {
         let source = source_of(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-        assert!(kith_core::is_turn_source(source), "{bits:03b}: the core has no turn source {source:?}");
+        assert!(kith_api::TURN_SOURCES.contains(&source), "{bits:03b}: the core has no turn source {source:?}");
     }
 }
 
@@ -36,7 +36,7 @@ fn every_source_the_host_names_is_one_the_core_accepts() {
 #[test]
 fn the_words_the_host_used_before_are_not_the_cores() {
     for old in ["group", "routine", "off"] {
-        assert!(!kith_core::is_turn_source(old), "{old} became a core source: `source_of` may name it again");
+        assert!(!kith_api::TURN_SOURCES.contains(&old), "{old} became a core source: `source_of` may name it again");
     }
 }
 

@@ -130,7 +130,7 @@ impl World {
             "hostclaim.enqueue" => {
                 // As the real core's `check_turn`: a source it does not know is refused, whatever else the turn says.
                 let source = p["source"].as_str().unwrap_or_default();
-                if !kith_core::is_turn_source(source) {
+                if !kith_api::TURN_SOURCES.contains(&source) {
                     return Answer::Refused(format!("kith-core: no such turn source {source}"));
                 }
                 if self.revoke_enqueue {

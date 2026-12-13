@@ -43,6 +43,15 @@ fn terminal(core: &mut Core, sid: &str, person: &str) -> Value {
     )
 }
 
+/// The list the host's tests hold its sources to (`kith_api::TURN_SOURCES`) is the core's own, source for source.
+#[test]
+fn the_turn_sources_the_api_names_are_the_cores() {
+    assert_eq!(
+        crate::conversations::claims::SOURCES.as_slice(),
+        kith_api::TURN_SOURCES.as_slice()
+    );
+}
+
 #[test]
 fn the_rows_are_the_hosts_alone() {
     for name in [
