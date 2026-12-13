@@ -33,6 +33,13 @@ mod types;
 
 pub use table::{METHODS, method};
 
+/// The sources `hostclaim.enqueue` takes for a turn: where it came from. The core refuses any other (`no such turn source`), so the
+/// host names its turns from this list, and a test on each side holds it to the other: the core's own list is this one
+/// (`hostclaim_tests.rs`), and every source the host sends is in it (`writer_source_tests.rs`).
+pub const TURN_SOURCES: [&str; 9] = [
+    "app", "schedule", "ask", "wake", "terminal", "cli", "channel", "room", "bot",
+];
+
 /// A short fingerprint of the method table (FNV-1a over the generated OpenRPC document). The owner socket's hello
 /// compares it, so a CLI and a daemon built from different tables notice before one runs a call the other reads
 /// differently. Not a security check.

@@ -114,6 +114,24 @@ pub(super) fn end_report(core: &CoreWriter, run: &Running, end: End) -> Finished
     cancelled(core, run, end, core.retry_end(run, end))
 }
 
+/// The source of a turn at `hostclaim.enqueue`: one of the core's own (`conversations::claims::SOURCES`), which refuses any other.
+/// The core reads a source for one thing: `schedule`, `wake` and `ask` turns are detached runs (pulled and run by the host as processes
+/// of their own, and `wake` turns are also rolled back and fenced by that word). Any other source is a label, so what a turn may do
+/// comes from its person, level and basis, never from this word.
+/// - a turn in a room is `room`; the basis fields that make it a room turn travel with it (`room_fields`);
+/// - a routine run the host starts itself (a run of its own store; one the core fired and the host pulled is not enqueued again) is
+///   `schedule`, what the core calls the same routine when it fires it;
+/// - a message in the chat and a turn the agent opens by itself in that lane (`off`) are `app`: the same lane, person and session as
+///   the turn before. Not `wake`: that is the core's wake queue (an agent woken by a card or a request), which the agent's own
+///   work never went through.
+pub(super) fn source_of(off: bool, routine: bool, group: bool) -> &'static str {
+    match (off, routine, group) {
+        (false, true, _) => "schedule",
+        (false, false, true) => "room",
+        _ => "app",
+    }
+}
+
 impl Actor {
     /// `begin` on the process's stub, on a blocking thread. The stub goes out of its [`Proc`] for the call and comes back. `Ok` is
     /// the answer and whether the process was restarted meanwhile (a stub that failed, or an account switch): its connection is
@@ -180,15 +198,7 @@ impl Actor {
 
     /// What the claim names the turn: its source for the core's rows.
     fn turn_source(&self, off: bool) -> &'static str {
-        if off {
-            "off"
-        } else if self.active_routine.is_some() {
-            "routine"
-        } else if self.active_group.is_some() {
-            "group"
-        } else {
-            "app"
-        }
+        source_of(off, self.active_routine.is_some(), self.active_group.is_some())
     }
 
     /// The turn to begin, from what its item carried (the epochs are read now when it was accepted outside Writer mode).
@@ -605,3 +615,7 @@ impl Actor {
         self.writer.dirty = true;
     }
 }
+
+#[cfg(test)]
+#[path = "writer_source_tests.rs"]
+mod source_tests;
