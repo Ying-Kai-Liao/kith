@@ -800,6 +800,8 @@ fn codex_feed(
         tools.extend(crate::permit::FEED_TOPIC_TOOLS);
         // the same token sets the run's follow-ups (permit/followup.rs); the host judges it again
         tools.extend(crate::permit::FOLLOW_UP_TOOLS);
+        // and its routines, which a codex run cannot add from Bash (no owner socket in its box)
+        tools.extend(crate::permit::ROUTINE_TOOLS);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
         e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
     }
@@ -919,7 +921,7 @@ mod tests {
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
         assert_eq!(
             entry["env"]["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove"
         );
         #[cfg(unix)]
         {
@@ -1010,7 +1012,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,call_person"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1133,7 +1135,10 @@ mod tests {
                 "feed_end",
                 "follow_up",
                 "follow_ups",
-                "follow_up_cancel"
+                "follow_up_cancel",
+                "routine_add",
+                "routines",
+                "routine_remove"
             ]
         );
         assert_eq!(
