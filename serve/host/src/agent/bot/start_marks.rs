@@ -41,7 +41,7 @@ impl StartMarks {
     /// The start's one INFO line; `error` is why it ended without a session.
     pub(super) fn finish(self, error: Option<&str>) {
         let (total, slowest) = self.slowest(self.began.elapsed());
-        let (stage, took) = slowest.map_or(("", Duration::ZERO), |s| s);
+        let (stage, took) = slowest.unwrap_or(("", Duration::ZERO));
         let (total_ms, slowest_ms) = (total.as_millis(), took.as_millis());
         match error {
             None => {
