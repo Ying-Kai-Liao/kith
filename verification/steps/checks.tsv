@@ -1,3 +1,6 @@
+# Known gaps (what the model leaves out; from the Steps.tla header and the 12-12 re-read at 3fc655069): more than one agent;
+#   the 60 s gap between broker steps (a rate, not a safety rule); the overdue flag status.rs puts in the report and the
+#   card Tracker in serve/host/src/steps.rs that reads the store (PR #1912).
 # cfg	expected	when
 # when: ci = run.sh runs it by default (and CI); full = only run.sh --full (minutes each, 0.1-4 M states; run before moving SYNC)
 # --- P4 (S4): no step child and no broker call child runs past its deadline with no pass able to end it ---
