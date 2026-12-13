@@ -1,7 +1,6 @@
-import { buildBoard } from '@shared/board'
 import { useApp } from '../../store/context'
 import type { BotStore } from '../../store/bot-store'
-import { botGuestsFor } from '../../store/bot-guests-store'
+import { asksOf } from '../../store/asks-of'
 import { jumpToEntry } from '../thread/FollowUpChip'
 import { FeedView, type OpenFeed } from './FeedView'
 
@@ -15,19 +14,9 @@ function jumpWhenShown(id: string, tries = 14) {
 export function FeedPane() {
   const app = useApp()
   const stores = app.computers.map((c) => app.store(c.id)).filter((s): s is BotStore => !!s)
-  // The stores change in place and re-render the window on every change, so the board is built on each render.
-  const board = buildBoard(stores.map((store) => ({
-    id: store.computer.id,
-    hostName: store.hostName,
-    trouble: store.isOffline ? 'unreachable' : store.shownConnection.kind === 'connecting' ? 'catchingUp' : null,
-    bots: store.roster,
-    entries: store.entries,
-    guestPrompts: store.guestPrompts,
-    botRequests: botGuestsFor(store).pending,
-  })))
   const open: OpenFeed = (target, entry) => {
     app.select(target)
     if (entry) jumpWhenShown(entry)
   }
-  return <FeedView board={board} stores={stores} open={open} />
+  return <FeedView asks={asksOf(stores)} stores={stores} open={open} />
 }

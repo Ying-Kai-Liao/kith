@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Topic, WorkPart } from '../project/model.ts'
-import { liveWord, mergeWork, rowState } from './model.ts'
+import type { Peek } from '../../../shared/handoff-peek.ts'
+import { addHandoffs, groupCount, groupEntries, liveWord, mergeWork, rowState } from './model.ts'
 
 const topic = (id: string, over: Partial<Topic> = {}): Topic =>
   ({ id, kind: 'thread', title: id, agents: [], kaiCount: 0, msgCount: 0, threadCount: 1, stops: [], updatedAt: 0, ...over }) as Topic
@@ -54,4 +55,31 @@ test('the live line names one, two, or more agents', () => {
   assert.equal(liveWord(['a', 'a']), 'a is working')
   assert.equal(liveWord(['a', 'b']), 'a and b are working')
   assert.equal(liveWord(['a', 'b', 'c', 'd']), 'a, b and 2 more are working')
+})
+
+const peek = (id: string, over: Partial<Peek> = {}): Peek =>
+  ({ id, state: 'working', brief: null, from: { agent: 'coder', person: null }, to: 'designer', crossed: false, thread: null, live: null, startedMs: 0, answeredMs: null, ...over }) as Peek
+
+test('a handoff lands in its project, makes the group when it has no topics, and Not in a project stays last', () => {
+  const groups = mergeWork([{ computerId: 'mac', sections: [part('kith', [topic('a')]), part(null, [topic('x')])] }])
+  const out = addHandoffs(groups, [
+    { peek: peek('h1'), computerId: 'mac', project: { id: 'kith', name: 'KITH' } },
+    { peek: peek('h2'), computerId: 'mac', project: { id: 'clients', name: 'Clients' } },
+    { peek: peek('h3'), computerId: 'mac', project: null },
+  ])
+  assert.deepEqual(out.map((g) => [g.project?.id ?? null, g.handoffs.map((h) => h.peek.id)]), [['kith', ['h1']], ['clients', ['h2']], [null, ['h3']]])
+  assert.equal(groupCount(out[1]), '1 topic')
+  assert.equal(groupCount(out[0]), '2 topics', 'a handoff counts with the topics')
+  assert.equal(groups[0].handoffs.length, 0, 'the groups given are left alone')
+})
+
+test('topics and handoffs sort together: your turn first, then the newest', () => {
+  const [g] = addHandoffs(
+    mergeWork([{ computerId: 'mac', sections: [part('kith', [topic('old', { updatedAt: 1 }), topic('asked', { updatedAt: 2, ask })])] }]),
+    [
+      { peek: peek('new', { startedMs: 9 }), computerId: 'mac', project: { id: 'kith', name: 'KITH' } },
+      { peek: peek('turn', { state: 'needsYou', startedMs: 0 }), computerId: 'mac', project: { id: 'kith', name: 'KITH' } },
+    ],
+  )
+  assert.deepEqual(groupEntries(g).map((e) => (e.kind === 'topic' ? e.item.topic.id : e.item.peek.id)), ['asked', 'turn', 'new', 'old'])
 })

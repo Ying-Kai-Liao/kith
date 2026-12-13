@@ -1,4 +1,4 @@
-// What the owner's project page and the Projects list on Board read: pure, so a node test covers it without a screen.
+// What the owner's project page and Work's project groups read: pure, so a node test covers it without a screen.
 import type { PageSection, ProjectPage, Received, WorkAsk, WorkSection, WorkTopic } from '../../../shared/host-contract.gen.ts'
 
 export type Page = Received<ProjectPage>
@@ -84,7 +84,7 @@ export interface ProjectEntry {
 
 export const topicCount = (n: number) => `${n} ${n === 1 ? 'topic' : 'topics'}`
 
-/** The Projects section of Board: a row per project that has topics. A bound one reads "Release · <first glance block's fallback>". */
+/** A row per project that has topics. A bound one reads "Release · <first glance block's fallback>". */
 export function projectsOf(sections: WorkPart[]): ProjectEntry[] {
   const out: ProjectEntry[] = []
   for (const s of sections) {

@@ -94,8 +94,8 @@ export type WindowCommand =
   /** Something was shared to Kith (`kith://share?...`); the window takes it with `shares.takePending`. */
   | { kind: 'shareReceived' }
   | { kind: 'search' }
-  /** View > Crew / Board: the home sidebar's list. */
-  | { kind: 'sidebarMode'; mode: 'crew' | 'board' }
+  /** View > Feed / Work: open that view in the main pane. */
+  | { kind: 'openHome'; view: 'feed' | 'work' }
   | { kind: 'toggleSidebar' }
   | { kind: 'toggleDetails' }
   | { kind: 'respondPermission'; ref: string; entryId: string; optionId: string }

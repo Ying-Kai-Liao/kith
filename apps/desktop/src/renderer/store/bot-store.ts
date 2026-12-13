@@ -53,7 +53,7 @@ export class BotStore extends BotSync {
   /** Topic titles for the main chat's dividers, and the rooms those dividers open. */
   readonly topicRooms = new TopicRooms(() => this.changed(), (op) => this.withLink(op))
 
-  /** The owner's projects (Board's list, a project's page and its topics). */
+  /** The owner's projects (Work, a project's page and its topics). */
   readonly workProjects = new WorkProjects(() => this.changed(), (op) => this.withLink(op))
 
   /** The owner's Feed posts (the Feed view). */
