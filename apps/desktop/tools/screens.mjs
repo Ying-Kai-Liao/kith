@@ -32,8 +32,12 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
-  // The agent Details panel (inspector width) on a plain agent, the Details tab.
+  // The agent Details panel (inspector width) on an agent with connectors and skills, the Details tab.
   { name: 'details', path: '/details.html', widths: { wide: 340 } },
+  // Its Connectors and skills section when the agent has neither, when kith read neither, and when the host did not answer.
+  { name: 'details-empty', path: '/details.html?scene=empty', widths: { wide: 340 } },
+  { name: 'details-error', path: '/details.html?scene=error', widths: { wide: 340 } },
+  { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
 ]
 
 try {
