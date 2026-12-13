@@ -80,22 +80,21 @@ fn start_refusal(launch: &hq::Launch) -> Option<String> {
     (launch.permission_mode != Some(hq::PermissionMode::BypassPermissions)).then(|| engines::refusal(engine))
 }
 
-/// The environment that starts a codex adapter in a box: the wrapper as codex, and the profile it adds (no network: a
-/// warm session never had any). A kernel without the wrapper can't hold the session to its folders, so there is none.
+/// The environment that starts a codex adapter in a box: the wrapper as codex, and the profile it adds. With `network`
+/// (the launch's `run_network`: a reader whose role says `network: open`) it is the network profile and the proxy
+/// feature is on, built by the same function the one-shots use, so the two can't drift; without it the session has none.
+/// The profile is the process's, fixed when it starts: a role change applies at the next lane restart. A kernel without
+/// the wrapper can't hold the session to its folders, so there is none.
 fn codex_box_env(
     boxed: &CodexBox,
     writes: &[String],
+    network: bool,
     kernel: Option<&std::path::Path>,
+    config: Option<&str>,
 ) -> Result<Vec<(String, String)>> {
-    let wrapper = kernel
-        .map(|k| k.join("lib/codex-network"))
-        .filter(|w| w.is_file())
-        .ok_or_else(|| anyhow!("no lib/codex-network in this kernel, so this agent's codex session can't be held to its own folders; not started"))?;
-    Ok(vec![
-        ("CODEX_PATH".to_owned(), wrapper.to_string_lossy().into_owned()),
-        (CodexBox::PROFILE_NAME_ENV.to_owned(), CodexBox::profile_name(false).to_owned()),
-        (CodexBox::PROFILE_ENV.to_owned(), engines::toml_value(&boxed.profile(writes, false))),
-    ])
+    let (_, env) =
+        crate::engine_run::with_codex_box(boxed, writes, network, kernel, config).map_err(|e| anyhow!("{e}"))?;
+    Ok(env)
 }
 
 /// The environment of the agent process. The keys the host holds for Claude are the default login's and win over
@@ -420,8 +419,8 @@ impl Actor {
     /// A box session (see [`hq::Launch::codex_box`]) runs in the profile's mode and in no other: an adapter that doesn't
     /// list it, or a failed switch, ends the start, so the session never runs in a plain workspace-write mode that would
     /// let it write its role.
-    pub(super) async fn set_codex_box_mode(&mut self, sid: &str, res: &Value) -> Result<()> {
-        let mode = format!("permission-profile:{}", CodexBox::profile_name(false));
+    pub(super) async fn set_codex_box_mode(&mut self, sid: &str, res: &Value, network: bool) -> Result<()> {
+        let mode = format!("permission-profile:{}", CodexBox::profile_name(network));
         if res["modes"]["currentModeId"] == mode.as_str() {
             return Ok(());
         }
@@ -811,7 +810,14 @@ impl Actor {
             if let Some(boxed) = launch.codex_box() {
                 let mut writes = vec![launch.cwd(&self.cfg).to_owned()];
                 writes.extend(launch.real_add_dirs());
-                env.extend(codex_box_env(&boxed, &writes, crate::kernel::current_kernel().as_deref())?);
+                let config = env.iter().rev().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.clone());
+                env.extend(codex_box_env(
+                    &boxed,
+                    &writes,
+                    launch.run_network,
+                    crate::kernel::current_kernel().as_deref(),
+                    config.as_deref(),
+                )?);
             }
             let candidates = match std::env::var(hq::ACP_COMMAND_ENV) {
                 Ok(command) if !command.is_empty() => vec![command],
@@ -889,7 +895,7 @@ impl Actor {
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
                         if launch.codex_box().is_some() {
-                            self.set_codex_box_mode(&sid, &res).await?;
+                            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
                         } else if launch.other_engine().is_none() {
                             self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
                                 .await;
@@ -937,7 +943,7 @@ impl Actor {
         }
         self.hq_set_session(slot, &sid);
         if launch.codex_box().is_some() {
-            self.set_codex_box_mode(&sid, &res).await?;
+            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
         } else if launch.is_codex() {
             self.set_codex_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
         } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
@@ -1257,7 +1263,7 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{codex_permit_lane, with_permit_entry};
+    use super::{CodexBox, codex_box_env, codex_permit_lane, with_permit_entry};
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1324,5 +1330,43 @@ mod permit_entry_tests {
         for launch in [codex(json!(null)), codex(json!({"args": []}))] {
             assert_eq!(with_permit_entry(servers.clone(), &launch, Some(&vars())), servers);
         }
+    }
+
+    fn box_kernel(name: &str) -> std::path::PathBuf {
+        let kernel = std::env::temp_dir().join(format!("kith-lane-box-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(kernel.join("lib")).unwrap();
+        std::fs::write(kernel.join("lib/codex-network"), "#!/bin/sh\n").unwrap();
+        kernel
+    }
+
+    /// A reader's lane gets the network profile and the proxy only when its launch says `run_network` (`network: open`);
+    /// the mode asked of each session is the same profile's.
+    #[test]
+    fn a_reader_lane_gets_the_network_profile_with_the_proxy_only_when_its_role_says_so() {
+        let kernel = box_kernel("net");
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let writes = vec!["/a".to_owned()];
+        let get = |env: &[(String, String)], k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let closed = codex_box_env(&boxed, &writes, false, Some(kernel.as_path()), None).unwrap();
+        assert_eq!(get(&closed, "KITH_CODEX_PROFILE_NAME").as_deref(), Some("kith-box"));
+        assert_eq!(get(&closed, "CODEX_CONFIG"), None, "no proxy without network: open");
+        let open = codex_box_env(&boxed, &writes, true, Some(kernel.as_path()), Some(r#"{"model":"m"}"#)).unwrap();
+        assert_eq!(get(&open, "KITH_CODEX_PROFILE_NAME").as_deref(), Some("kith-network"));
+        assert_eq!(get(&open, "CODEX_CONFIG").as_deref(), Some(r#"{"model":"m","features":{"network_proxy":true}}"#));
+        assert!(
+            get(&open, "KITH_CODEX_PROFILE").unwrap().contains("\"/a/role\" = \"read\""),
+            "still the box's folders"
+        );
+        assert_eq!(CodexBox::profile_name(false), "kith-box");
+        assert_eq!(CodexBox::profile_name(true), "kith-network");
+        assert!(codex_box_env(&boxed, &writes, true, None, None).is_err(), "no wrapper: no lane");
+        let _ = std::fs::remove_dir_all(&kernel);
+    }
+
+    /// A non-reader's launch (no box) and a Claude lane never take the box's env, whatever `run_network` says.
+    #[test]
+    fn a_launch_without_a_box_has_no_codex_box() {
+        assert!(codex(json!(null)).codex_box().is_none());
+        assert!(!codex(json!(null)).run_network);
     }
 }
