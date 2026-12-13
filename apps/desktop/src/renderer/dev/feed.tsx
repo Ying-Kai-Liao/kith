@@ -25,7 +25,7 @@ const entry = (id: string, botId: string, data: object, over: Partial<Entry> = {
   ({ id, seq: 1, botId, rev: 1, kind: 'permission', turn: 1, createdAt: NOW - 20 * MIN, updatedAt: NOW - 20 * MIN, ...over, data }) as unknown as Entry
 
 const options = (...names: string[]) => names.map((name, i) => ({ optionId: `o${i}`, name, kind: i === 0 ? 'allow_once' : 'allow_always' }))
-const question = entry('q1', 'designer', { status: 'pending', canAnswer: true, title: 'Short intro or the long one?', agent: 'designer', toolKind: 'other', options: options('Short intro', 'Long intro') })
+const question = entry('q1', 'designer', { status: 'pending', canAnswer: true, title: 'Short intro or the long one?', agent: 'designer', toolKind: 'other', toolName: 'AskUserQuestion', options: options('Short intro', 'Long intro') }, { threadId: 't1' })
 const run = entry('q2', 'coder', { status: 'pending', canAnswer: true, title: 'Run npm test', command: 'npm test', agent: 'coder', toolKind: 'execute', options: options('Allow', 'Always allow') })
 const folder = entry('q3', 'architect', { status: 'pending', canAnswer: true, title: 'Read the shared folder', agent: 'architect', toolKind: 'read', options: options('Allow', 'Deny') })
 const limit = entry(
@@ -59,7 +59,8 @@ const posts: FeedPost[] = [
     attachment: { type: 'page', file: { id: 'f1', name: 'kith-review.html', size: 4200 }, shot: null },
     source: { chat: 'architect', thread: null, entry: 'e9' },
   }),
-  post('p3', 'devops', 'number', 'CI got much faster today', 'Median desktop job, last 7 days.', 150, { attachment: { type: 'number', value: 7.5, unit: 'min', delta: -4.2 } }),
+  post('p3', 'devops', 'number', 'CI got much faster today', 'Median desktop job, last 7 days.', 150, {
+    source: { chat: 'designer', thread: 't1', entry: null }, attachment: { type: 'number', value: 7.5, unit: 'min', delta: -4.2, tone: 'good' } }),
   post('p4', 'devops', 'failing', 'Nightly backup failed 3 times', 'The disk is nearly full.', 300, { streak: 3, items: [{ id: 'r1', at: 1, ok: false }, { id: 'r2', at: 2, ok: false }, { id: 'r3', at: 3, ok: false }, { id: 'r4', at: 4, ok: true }] }),
   post('p5', 'designer', 'page', 'Feed spec', 'Mac and iOS share one card.', 400, { attachment: { type: 'link', url: 'https://claude.ai/public/artifacts/feed-spec' } }),
   post('p6', 'coder', 'file', 'Release notes', 'The draft for this week.', 600, { attachment: { type: 'file', file: { id: 'f2', name: 'notes.md', size: 1800 } } }),

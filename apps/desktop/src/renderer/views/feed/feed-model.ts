@@ -1,5 +1,5 @@
 // What a Feed card draws, read out of a post: pure, so a node test covers it without a screen.
-import type { SharedFile } from '../../../shared/models.ts'
+import type { Entry, SharedFile } from '../../../shared/models.ts'
 import type { FeedPost } from '../../store/feed-posts.ts'
 
 /** The one attachment of a post. `none` is a post without one, or one of a type this app doesn't know: the plain card. */
@@ -7,7 +7,7 @@ export type FeedAttachment =
   | { type: 'file'; file: SharedFile }
   | { type: 'video'; file: SharedFile }
   | { type: 'page'; file: SharedFile | null; shot: SharedFile | null }
-  | { type: 'number'; value: number; unit: string | null; delta: number | null }
+  | { type: 'number'; value: number; unit: string | null; delta: number | null; tone: 'good' | 'bad' | null }
   | { type: 'link'; url: string }
   | { type: 'blocks'; blocks: unknown[]; twin: string }
   | { type: 'none' }
@@ -32,7 +32,7 @@ export function attachmentOf(post: Pick<FeedPost, 'attachment'>): FeedAttachment
     case 'page':
       return { type: 'page', file: fileOf(a.file), shot: fileOf(a.shot) }
     case 'number':
-      return typeof a.value === 'number' ? { type: 'number', value: a.value, unit: typeof a.unit === 'string' ? a.unit : null, delta: typeof a.delta === 'number' ? a.delta : null } : { type: 'none' }
+      return typeof a.value === 'number' ? { type: 'number', value: a.value, unit: typeof a.unit === 'string' ? a.unit : null, delta: typeof a.delta === 'number' ? a.delta : null, tone: a.tone === 'good' || a.tone === 'bad' ? a.tone : null } : { type: 'none' }
     case 'link':
       return typeof a.url === 'string' ? { type: 'link', url: a.url } : { type: 'none' }
     case 'blocks':
@@ -91,3 +91,9 @@ export const linkCaption = (url: string): string => {
     return url
   }
 }
+
+/** An agent's question to the person with answers of its own, as the host says (`toolName`); a host that doesn't send the name, or a question without two options, stays a permission card (iOS's `isQuestion`). */
+export const isQuestion = (e: Entry) => e.kind === 'permission' && e.data.toolName === 'AskUserQuestion' && (e.data.options?.length ?? 0) >= 2
+
+/** A page's name on its card: the file name without its extension. */
+export const pageName = (file: SharedFile | null, fallback: string) => file?.name.replace(/\.(html?|md)$/i, '') || fallback

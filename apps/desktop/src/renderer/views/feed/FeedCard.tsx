@@ -4,12 +4,13 @@ import { decodeBlocks } from '@shared/blocks-contract.gen'
 import type { Bot, SharedFile } from '@shared/models'
 import { isTask, taskTitle } from '@shared/tasks'
 import { Block } from '../../blocks/Block'
+import { placeHolds } from '../../blocks/model'
 import { BotAvatar } from '../../components/kith'
 import { Icon } from '../../components/Icon'
 import type { BotStore } from '../../store/bot-store'
 import type { FeedPost } from '../../store/feed-posts'
 import { findBot, resolver } from '../project/agents'
-import { ago, attachmentOf, linkCaption, MERGES_SHOWN, mergeItems, numberText, openableUrl, runItems } from './feed-model'
+import { ago, attachmentOf, linkCaption, MERGES_SHOWN, mergeItems, numberText, openableUrl, pageName, runItems } from './feed-model'
 
 const stop = (e: MouseEvent | KeyboardEvent) => e.stopPropagation()
 
@@ -55,9 +56,12 @@ function PageCard({ store, post, file, shot }: { store: BotStore; post: FeedPost
     await window.kith.pages.open(file.id, file.name, bytes, store.authorName(post.source.chat)).catch(() => setError(true))
   }
   return (
-    <button type="button" className="fd-pagecard" onClick={(e) => void open(e)} aria-label={file ? 'Open page' : 'Page'}>
-      {shot && entry ? <Shot store={store} entry={entry} file={shot} /> : <span className="fd-page-tile" aria-hidden><Icon name="doc.text" size={18} color="var(--kith-muted)" /></span>}
-      <span className="fd-page-caption">{error ? 'Could not open the page. Try again.' : 'Page'}</span>
+    <button type="button" className="fd-pagecard" onClick={(e) => void open(e)} aria-label={file ? `Open page ${pageName(file, post.title)}` : 'Page'}>
+      {shot && entry ? <Shot store={store} entry={entry} file={shot} /> : <span className="fd-shot fd-shot-wait" aria-hidden />}
+      <span className="fd-pagecard-text">
+        <b>{pageName(file, post.title)}</b>
+        <small className={error ? 'bad' : ''}>{error ? 'Could not open the page. Try again.' : 'Page'}</small>
+      </span>
     </button>
   )
 }
@@ -78,7 +82,7 @@ function Attachment({ store, post }: { store: BotStore; post: FeedPost }) {
         <div className="fd-number">
           <b>{numberText(a.value)}</b>
           {a.unit ? <span>{a.unit}</span> : null}
-          {a.delta ? <em className={a.delta > 0 ? 'up' : 'down'}>{a.delta > 0 ? '+' : '-'}{numberText(Math.abs(a.delta))}</em> : null}
+          {a.delta ? <em className={a.tone ?? ''}>{a.delta > 0 ? '+' : '-'}{numberText(Math.abs(a.delta))}</em> : null}
         </div>
       )
     case 'page':
@@ -104,7 +108,11 @@ function Attachment({ store, post }: { store: BotStore; post: FeedPost }) {
     }
     case 'blocks': {
       const blocks = decodeBlocks(a.blocks)
-      if (!blocks.length) return a.twin ? <p className="fd-line">{a.twin}</p> : null
+      // Blocks the Feed place doesn't hold would draw only their fallback: that is a plain line, not a framed card.
+      if (!blocks.some((b) => b.type !== 'unknown' && placeHolds('feed', b.type))) {
+        const text = a.twin || blocks.map((b) => b.fallback).filter(Boolean).join(' ')
+        return text ? <p className="fd-line">{text}</p> : null
+      }
       const resolveAgent = resolver([store])
       return (
         <div className="fd-blocks" onClick={stop}>

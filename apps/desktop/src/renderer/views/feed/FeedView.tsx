@@ -6,13 +6,13 @@ import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
 import { BotAvatar } from '../../components/kith'
 import { pairOf } from '../../components/kith/pair.ts'
 import { useModel, useModels } from '../../lib/observable'
-import { StoreContext } from '../../store/context'
 import type { BotStore } from '../../store/bot-store'
 import type { FeedPost } from '../../store/feed-posts'
 import { GuestPromptList } from '../GuestPromptList'
-import { OpenCard } from '../thread/ChatRows'
 import { LimitCard } from '../thread/LimitCard'
 import { FeedCard } from './FeedCard'
+import { isQuestion } from './feed-model'
+import { FeedQuestion } from './FeedQuestion'
 import './feed.css'
 
 /** How often the Feed reads its first page again. */
@@ -86,10 +86,14 @@ export function FeedView({ board, stores, open }: { board: BoardModel; stores: B
 
   const limits = board.needsYou.filter((d) => d.limit)
   const questions = board.needsYou.filter((d) => !d.guest && !d.limit)
-  const first = questions[0]
+  // Only an agent's question takes the open slot; a permission (run a command, read files) waits in the folded row.
+  const first = questions.find((d) => {
+    const e = entryOf(stores, d)
+    return !!e && isQuestion(e)
+  })
   const firstEntry = first ? entryOf(stores, first) : undefined
   const firstStore = first ? stores.find((s) => s.computer.id === first.target.computerId) : undefined
-  const rest = questions.slice(1)
+  const rest = questions.filter((d) => d !== first)
   const asked = new Set(questions.map((d) => d.id.slice(d.target.computerId.length + 1)))
 
   // A host's own "your turn" post for a question that is open above is not shown twice.
@@ -114,9 +118,7 @@ export function FeedView({ board, stores, open }: { board: BoardModel; stores: B
                 return store ? <LimitAsk key={d.id} store={store} decision={d} bot={botOf(d.target)} /> : null
               })}
               {first && firstEntry && firstStore ? (
-                <StoreContext.Provider value={firstStore}>
-                  <OpenCard entry={firstEntry} />
-                </StoreContext.Provider>
+                <FeedQuestion store={firstStore} entry={firstEntry} />
               ) : null}
               {rest.length ? <MoreAsks asks={rest} bots={botOf} review={() => open(rest[0].target, rest[0].id.slice(rest[0].target.computerId.length + 1))} /> : null}
               {stores.map((s) => <GuestPromptList key={s.computer.id} store={s} />)}
