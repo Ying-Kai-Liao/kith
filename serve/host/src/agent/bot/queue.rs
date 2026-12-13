@@ -468,6 +468,11 @@ impl Actor {
         let stopped = e.is::<super::turn::StartCancelled>();
         if self.turn.is_some() {
             self.report_turn(stopped, (!stopped).then_some(e), "start_failed");
+        } else {
+            // A parked start that is given up (a stop, a routine that expired, a room turn nobody waits for) has no turn
+            // left to report, but it has a run to end.
+            let (outcome, error) = if stopped { ("stopped", None) } else { ("failed", Some(format!("{e:#}"))) };
+            self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
         self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
