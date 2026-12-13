@@ -297,7 +297,8 @@ pub(super) fn check_plain(tx: &Transaction<'_>, t: &NewTurn<'_>) -> Result<()> {
     Ok(())
 }
 
-/// R-g: the conversation a turn goes to. A room conversation is the session of one (agent, room, join epoch). A room
+/// R-g: the conversation a turn goes to. A room conversation is the one conversation of an (agent, room, join epoch); the
+/// core holds the session it is bound to (`engine_sessions`), and the conversation's id is not that session's. A room
 /// turn goes to the conversation of its own epoch; a conversation of an older epoch takes the owner's turns only.
 fn check_target(tx: &Transaction<'_>, t: &NewTurn<'_>, b: &Basis, now: i64) -> Result<()> {
     type Target = (String, String, Option<String>, Option<i64>);
@@ -349,7 +350,7 @@ fn check_target(tx: &Transaction<'_>, t: &NewTurn<'_>, b: &Basis, now: i64) -> R
 }
 
 /// R-g: the row of a room conversation, made when it is missing. A second row for the same (agent, room, join epoch) under
-/// another id is refused, so there is never a second session for one epoch.
+/// another id is refused, so there is never a second conversation for one epoch.
 fn create_room_conversation(
     tx: &Transaction<'_>,
     id: &str,
@@ -382,36 +383,68 @@ fn create_room_conversation(
     Ok(())
 }
 
-/// `hostclaim.ensure` with a room: finds the conversation of (agent, room, join epoch) or makes it. An id that already
-/// names a conversation of another room or epoch is refused.
+/// `hostclaim.ensure` with a room: the conversation of (agent, room, join epoch), made when it is missing, answered by its
+/// id. `id` is the id the caller offers (an older host names a conversation by its session; none: the core makes one). The
+/// epoch's conversation is answered whatever id was offered, so a caller that lost it (a restart, a load that ended on another
+/// session) gets it back and does not make a second one. An offered id that names a conversation of another agent, room or
+/// epoch is refused, as is a new one named by another conversation's session.
 pub(crate) fn ensure_room(
     core: &mut Core,
-    id: &str,
+    id: Option<&str>,
     agent: &str,
     engine: &str,
     room: &str,
     join_epoch: i64,
     now: i64,
-) -> Result<()> {
+) -> Result<String> {
     let tx = core.claim_tx()?;
-    let existing: Option<(Option<String>, Option<i64>)> = tx
+    let own: Option<String> = tx
         .query_row(
-            "SELECT room, join_epoch FROM conversations WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            "SELECT id FROM conversations WHERE agent = ?1 AND room = ?2 AND join_epoch = ?3",
+            params![agent, room, join_epoch],
+            |r| r.get(0),
         )
         .optional()?;
-    match existing {
-        None => create_room_conversation(&tx, id, agent, engine, room, join_epoch, now)?,
-        Some((Some(r), Some(e))) if r == room && e == join_epoch => {}
-        Some(_) => {
-            return Err(refused(&format!(
-                "conversation {id} is not the conversation of room {room} at join epoch {join_epoch}"
-            )));
-        }
+    let named: Option<String> = match id {
+        Some(id) => tx
+            .query_row("SELECT id FROM conversations WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?,
+        None => None,
+    };
+    if let Some(named) = &named
+        && own.as_deref() != Some(named.as_str())
+    {
+        return Err(refused(&format!(
+            "conversation {named} is not the conversation of room {room} at join epoch {join_epoch} for {agent}"
+        )));
     }
+    let conversation = if let Some(own) = own {
+        own
+    } else {
+        let made = match id {
+            Some(id) => id.to_owned(),
+            None => new_conversation_id()?,
+        };
+        crate::transcripts::rows::refuse_session_name(&tx, &made)?;
+        create_room_conversation(&tx, &made, agent, engine, room, join_epoch, now)?;
+        made
+    };
     tx.commit()?;
-    Ok(())
+    Ok(conversation)
+}
+
+/// An id for a conversation the core names itself: 32 hex digits.
+fn new_conversation_id() -> Result<String> {
+    use std::fmt::Write as _;
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw)
+        .map_err(|e| Error::Io(format!("kith-core: no random id for a conversation: {e}")))?;
+    Ok(raw.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
 }
 
 /// Whether a basis person of this turn was revoked since the turn was queued (R-b at the claim: the fence).

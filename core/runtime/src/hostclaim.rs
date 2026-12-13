@@ -12,9 +12,16 @@
 //! | `{refused: "waiting", why}` | the claims wait for this generation's reconcile |
 //! | `{refused: "notWaiting", why}` | the turn is not waiting for that person (cancelled, expired, claimed) |
 //! | `{refused: "budget", why}` | the turn's per-message budget is spent (R-f): the caller drops the item with the note's line |
+//! | `{refused: "session", why}` | `hostclaim.ensure` or `hostclaim.enqueue` named a new conversation by another conversation's session |
+//! | `{refused: "session", have, why}` | `hostclaim.turn` (bind protocol): the session to prompt is not the conversation's. `have` is the session the conversation is bound to (load that one, or send `rebind` for a session this process made), `null` when the session is another conversation's and the host makes its own |
 //! | `{refused: "other", why}` | any other refusal (an unknown conversation) |
 //!
-//! A conversation is the Claude session id the host names its claim files by.
+//! A conversation is the core's row, and the session it prompts is the one its `engine_sessions` row names for the
+//! account. An older host names a conversation by the Claude session id it names its claim files by, so the two ids are
+//! the same for it; a room's conversation (`hostclaim.ensure` with `room`) is the one of its (agent, room, join epoch) and
+//! its id is the core's, whatever session it is bound to. `hostclaim.turn` carries the session to prompt (`sessionId`) and
+//! `rebind`: a host that sends `rebind` (true or false) speaks the bind protocol ([`rows::bind`]); one that sends none
+//! gets the older answer, the row it has kept whatever `sessionId` says, and the reply's `session` says which.
 
 use serde_json::{Value, json};
 
@@ -24,6 +31,7 @@ use crate::conversations::warm::{self, WarmProc};
 use crate::conversations::{detached, sched_run};
 use crate::db::Core;
 use crate::error::{Error, Result};
+use crate::transcripts::rows;
 
 /// `hostclaim.*` methods this module answers.
 pub(crate) fn serves(method: &str) -> bool {
@@ -131,6 +139,7 @@ fn refusal(e: Error) -> Result<Value> {
     let (kind, why) = match &e {
         Error::Stopped(w) => ("stopped", w.clone()),
         Error::Refused(w) if w.contains("has a writer") => ("held", w.clone()),
+        Error::Refused(w) if w.contains("is a session of conversation") => ("session", w.clone()),
         // Mac link limits: the computer's other asks hold all its places; the turn stays queued.
         Error::Refused(w) if w.contains("waits for a free place") => ("held", w.clone()),
         Error::Refused(w) if w.contains("turn budget of the chain") => ("budget", w.clone()),
@@ -170,31 +179,32 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value) -> Result<Valu
 pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Result<Value> {
     match method {
         "hostclaim.ensure" => {
-            let (id, agent, engine) = (
-                need(p, "conversation")?,
-                need(p, "agent")?,
-                need(p, "engine")?,
-            );
+            let (agent, engine) = (need(p, "agent")?, need(p, "engine")?);
             if let Some(room) = word(p, "room") {
-                // R-g: the conversation of one (agent, room, join epoch); a second one is refused.
+                // R-g: the conversation of one (agent, room, join epoch), whatever id the caller offers (none: the core
+                // makes one); a caller that lost it asks again and is answered the same one.
                 return match basis::ensure_room(
                     core,
-                    id,
+                    word(p, "conversation"),
                     agent,
                     engine,
                     room,
                     int(p, "joinEpoch")?,
                     now,
                 ) {
-                    Ok(()) => Ok(json!({ "conversation": id })),
+                    Ok(id) => Ok(json!({ "conversation": id })),
                     Err(e) => refusal(e),
                 };
             }
+            let id = need(p, "conversation")?;
             let tx = core.claim_tx()?;
             if crate::authority::agents::moving_from(&tx, agent)? {
                 return Err(Error::Refused(crate::authority::agents::moving_refusal(
                     agent,
                 )));
+            }
+            if let Err(e) = rows::refuse_session_name(&tx, id) {
+                return refusal(e);
             }
             // The same insert `enqueue_turn_in` makes; a row that exists keeps its agent and engine.
             tx.execute(
@@ -295,11 +305,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
                 deadline: p.get("deadline").and_then(Value::as_i64),
                 revoke_seen: int(p, "revokeSeen")?,
             };
-            let queued = match basis_of(p)? {
-                Some(b) => basis::enqueue(core, &t, &b, now),
-                None => claims::enqueue_turn(core, &t, now),
-            };
-            match queued {
+            match enqueue(core, &t, basis_of(p)?.as_ref(), now) {
                 Ok(id) => Ok(json!({ "turn": id })),
                 Err(e) => refusal(e),
             }
@@ -422,6 +428,19 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
             "kith-core: no method {method}"
         ))),
     }
+}
+
+/// `hostclaim.enqueue`: the turn, and with it the conversation when it is new, which another conversation's session may not
+/// name ([`rows::refuse_session_name`], read in the transaction that inserts it).
+fn enqueue(core: &mut Core, t: &NewTurn<'_>, basis: Option<&Basis>, now: i64) -> Result<i64> {
+    let tx = core.claim_tx()?;
+    rows::refuse_session_name(&tx, t.conversation)?;
+    let id = match basis {
+        Some(b) => basis::enqueue_in(&tx, t, b, now)?,
+        None => claims::enqueue_turn_in(&tx, t, now)?,
+    };
+    tx.commit()?;
+    Ok(id)
 }
 
 /// The `sources` a `hostclaim.queued` asks for: default `schedule` alone, so a host that only runs cron jobs never sees a
@@ -575,6 +594,13 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
         home: folders.home.clone(),
         env: &lookup,
     };
+    // `rebind` at all is the host saying it speaks the bind protocol; none is an older host (see the header).
+    let bind = match p.get("rebind") {
+        None | Some(Value::Null) => rows::Bind::Keep,
+        Some(v) => rows::Bind::Strict {
+            rebind: v.as_bool().ok_or_else(|| bad("rebind is true or false"))?,
+        },
+    };
     let req = NewClaim {
         conversation: need(p, "conversation")?,
         kind: Kind::Turn,
@@ -593,6 +619,7 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
             ctx: &tctx,
             cwd: need(p, "cwd")?,
             session_id: need(p, "sessionId")?,
+            bind,
         },
         now,
     );
@@ -601,11 +628,14 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
             claimed,
             account,
             fresh,
-            ..
+            session,
         }) => Ok(json!({
             "status": "claimed", "claimId": claimed.claim_id, "generation": claimed.generation,
-            "account": account, "fresh": fresh,
+            "account": account, "fresh": fresh, "session": session.session_id,
         })),
+        Ok(Started::Session { have, why }) => {
+            Ok(json!({ "refused": "session", "have": have, "why": why }))
+        }
         Ok(Started::Exhausted(text)) => Ok(json!({ "status": "exhausted", "text": text })),
         Err(e) => refusal(e),
     }
@@ -621,3 +651,7 @@ fn turn(_core: &mut Core, _p: &Value, _now: i64) -> Result<Value> {
 #[cfg(test)]
 #[path = "hostclaim_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hostclaim_bind_tests.rs"]
+mod bind_tests;

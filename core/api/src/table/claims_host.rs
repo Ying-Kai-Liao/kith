@@ -3,7 +3,9 @@
 //! unswitched: nothing calls them unless the host runs with `KITH_HOST_CORE_CLAIMS=1`, which is off by default. No command
 //! line reaches them.
 //!
-//! A conversation here is the Claude session id the host already names its claim files by. A turn claim is only made by
+//! A conversation here is the core's row. An older host names it by the Claude session id it names its claim files by; a
+//! room's conversation is the core's own (`hostclaim.ensure` with `room`), and the session a turn prompts is the one the
+//! row is bound to on the account (`hostclaim.turn`: `sessionId` and `rebind`). A turn claim is only made by
 //! `hostclaim.turn` (`claim_next`, which picks the account); `hostclaim.claim` makes the terminal and `external` kinds.
 
 use super::build::*;
@@ -51,15 +53,19 @@ const fn host(name: &'static str, summary: &'static str, params: &'static [Param
 pub(super) const ROWS: &[Method] = &[
     host(
         "hostclaim.ensure",
-        "The conversation row for a session, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`.",
+        "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. A new conversation named by another conversation's session is refused (`{refused: session}`). With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
         &[
-            need("conversation", "string", "The session id."),
+            opt(
+                "conversation",
+                "string",
+                "The session id (an older host's conversation id). Required without `room`; with `room` it is the id to give a new conversation, and may be left out.",
+            ),
             need("agent", "string", "The agent."),
             need("engine", "string", "The engine (claude)."),
             opt(
                 "room",
                 "string",
-                "A room conversation: the conversation of (agent, room, joinEpoch), made when missing. A second one for the same key is refused.",
+                "A room conversation: the conversation of (agent, room, joinEpoch), made when missing. A second one for the same key is never made.",
             ),
             opt("joinEpoch", "int", "The room's join epoch (with `room`)."),
         ],
@@ -220,7 +226,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     host(
         "hostclaim.turn",
-        "The claim for a queued or parked turn, through `claim_next` (it starts the session row on the account: the core picks it once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. Answers `{status: claimed, claimId, generation, account, fresh}` or `{status: exhausted, text}`.",
+        "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account: the core picks the account once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
         &[
             need("conversation", "string", "The session id."),
             need("turn", "int", "The turn."),
@@ -234,7 +240,12 @@ pub(super) const ROWS: &[Method] = &[
             need(
                 "sessionId",
                 "string",
-                "The id for a NEW engine session row.",
+                "The session to prompt (an older host, which sends no `rebind`: the id for a NEW engine session row).",
+            ),
+            opt(
+                "rebind",
+                "bool",
+                "Send it, true or false, to speak the bind protocol. True: move a conversation bound to another session onto `sessionId`, if no conversation holds that one.",
             ),
             opt(
                 "holderInstance",

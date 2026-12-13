@@ -457,13 +457,13 @@ fn the_room_rows_carry_the_basis_the_budget_and_the_processes() {
     crate::conversations::claims::revoke_person(&mut core, "ann", MS).expect("revoke");
     let stale = room(&mut core, &json!({"key": "k2"}));
     assert_eq!(stale["refused"], "revoked", "{stale}");
-    // The key of the conversation: a second (agent, room, epoch) row is refused as data.
+    // The key of the conversation: a second (agent, room, epoch) row is never made, the first is answered.
     let dup = row(
         &mut core,
         "hostclaim.ensure",
         &json!({"conversation": "rc2", "agent": "echo", "engine": "claude", "room": "r1", "joinEpoch": 1}),
     );
-    assert_eq!(dup["refused"], "other", "{dup}");
+    assert_eq!(dup["conversation"], "rc1", "{dup}");
     // Processes: register, move, revoke-reach, forget.
     let w = json!({"pid": 900, "started": "e900", "instance": "kith-serve-host/1-a", "person": "bob", "agent": "echo", "revokeSeen": 0});
     assert_eq!(row(&mut core, "hostclaim.proc", &w)["registered"], true);
