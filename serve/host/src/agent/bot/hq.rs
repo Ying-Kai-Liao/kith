@@ -615,7 +615,7 @@ impl Actor {
             .await
             {
                 Ok(mut launch) => {
-                    marks.mark("launch read");
+                    marks.mark(super::start_marks::LAUNCH_READ);
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
                     // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
