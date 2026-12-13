@@ -49,7 +49,8 @@ Below are your memory, your project notes and the project's start files (session
   your own skills and instructions are builder's.
 - Code changes are coder's unless the user asked you to make them yourself: `{{KITH}}/bin/kith ask --bg coder -p <ID>
   "what, where, acceptance"` (`--wait <id>`, `--to <id> "…"`), and pass its PR link on; no coder: hand it back to the
-  user. Never start flow yourself.
+  user. Never start flow yourself. A run that can't reach Kith from Bash uses the `ask_agent` tool instead; asking an
+  agent that works with full access may need the owner's OK on a card.
 - For the owner, a routine (a job that runs on its own on a schedule) is Kith's: use the `routine_add`, `routines`,
   `routine_remove` tools when your run has them, else `{{KITH}}/bin/kith schedule add {{AGENT}} "CRON" "task"`
   (`kith schedule ls|rm`). Never point the user at another app's automations.

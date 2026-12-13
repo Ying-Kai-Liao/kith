@@ -170,6 +170,7 @@ const OWNER_PERMIT_TOOLS: &[&str] = &[
     "routine_add",
     "routines",
     "routine_remove",
+    "ask_agent",
 ];
 
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
@@ -1302,7 +1303,7 @@ mod permit_entry_tests {
                 ("KITH_ASK_SOCKET", "/run/host.sock"),
                 (
                     "KITH_PERMIT_TOOLS",
-                    "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove"
+                    "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent"
                 )
             ]
         );
