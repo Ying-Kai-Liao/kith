@@ -745,7 +745,12 @@ fn a_room_turn_whose_process_died_before_its_end_is_ended_by_the_reaper_and_the_
 
     let mut seen = GoneSeen::new();
     let reap = |core: &mut Core, seen: &mut GoneSeen, at: i64| {
-        reap_gone_turns(core, &crate::gate::System, at, seen).expect("reap")
+        reap_gone_turns(core, &crate::gate::System, at, seen)
+            .expect("reap")
+            .ended
+            .iter()
+            .map(|r| r.claim)
+            .collect::<Vec<_>>()
     };
     // The host's own settle ends nothing: the claim is `running`, not `ending`.
     assert!(
