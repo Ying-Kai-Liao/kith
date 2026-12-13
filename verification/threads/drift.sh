@@ -70,7 +70,8 @@ FILES=(
   core/stub/src/main.rs               # the one-shot take, then --lock-alone's clear before the engine
   core/stub/src/clear.rs              # L-clear: stale markers, a stub holding another key's lock (75), killpg + wait gone
   core/stub/src/loaded.rs             # the <key>.loaded/<stubpid>-<start> markers
-  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, the one live row per conversation
+  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, reap_gone_turns (I3: a running host turn claim whose process and group stayed gone), stop_as (a room end's outcome), the one live row per conversation
+  core/runtime/src/kill_resend.rs     # I3: the daemon's tick runs the reaper (settle: end_gone, reap_gone_turns) beside the kill re-send
   core/runtime/src/conversations/external.rs # claim.external / claim_terminal: blocked_in (warm process), takeover
   core/runtime/src/conversations/warm.rs     # warm_procs: kill_at, adopt
   core/runtime/src/conversations/reconcile.rs # steps 5 and 7: rule K (a core restart keeps the host's live claims), not modelled here (Claims4)
