@@ -132,7 +132,8 @@ pub(crate) async fn background_env(
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
     let launch =
-        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None).await?;
+        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None, None)
+            .await?;
     Ok(account_env(saved, &launch, backup.is_some()))
 }
 
@@ -685,6 +686,7 @@ impl Actor {
                 person.as_deref(),
                 &room,
                 &members,
+                hq::room_projects(&self.hub.store, &members).as_deref(),
                 access.as_ref(),
                 engine.as_ref(),
             )

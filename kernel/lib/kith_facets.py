@@ -416,11 +416,32 @@ def _cut(text, cap=START_CAP):
     return text if len(text) <= cap else text[:cap] + '\n[cut at %d characters: read the file for the rest]' % cap
 
 
+def env_room_projects(env=None):
+    """KITH_ROOM_PROJECTS, set by the host beside KITH_ROOM_MEMBERS: the projects every person of the room has shared
+    with them. None when unset."""
+    env = os.environ if env is None else env
+    if 'KITH_ROOM_PROJECTS' not in env:
+        return None
+    return [p for p in (x.strip().lower() for x in env['KITH_ROOM_PROJECTS'].split(',')) if ID.match(p)]
+
+
+def project_files_load(agent, reader, room, project, env=None):
+    """Whether a project's own files (codebase map, decisions), which carry no audience, load here: anywhere but a group
+    room; in one only when it is the owner's alone or every person in it has the project shared. Members unknown, or
+    the list unset, is no (the core's `start_files` has the same rule)."""
+    if not is_group_room(room, agent, reader):
+        return True
+    ids = env_members(reader.get('kind'), env)
+    if ids is None:
+        return False
+    return not ids or project in (env_room_projects(env) or [])
+
+
 def start_files(agent, home, reader, room, project, members=None, state=None):
     """The start files of `project` after the notes: where the reader's last call on it left off (sessions/<ID>.md, by
     the same audience and room rule as a note), its codebase map, and its decisions: the last
-    DECISIONS_TAIL lines plus this agent's own open lines from before them. The shared project files load for every
-    run in the project, as the protocol had every run read them (a guest's sandbox already lets it read the folder)."""
+    DECISIONS_TAIL lines plus this agent's own open lines from before them. The project's files load for a run in the
+    project unless `project_files_load` says the room may not read them."""
     if not (project and ID.match(project)):
         return ''
     if is_one_to_one(room, reader):
@@ -437,6 +458,8 @@ def start_files(agent, home, reader, room, project, members=None, state=None):
     f = facets_for(rel, agent, t or '')
     if t and t.strip() and f['audience'] in aud and (not f['room'] or f['room'] == room):
         out.append(_tag(str(mem / rel), _cut(t), 'session:' + project))
+    if not project_files_load(agent, reader, room, project):
+        return '\n'.join(out)
     d = Path(state) / 'projects' / project
     t = _read(d / 'codebase.md')
     if t and t.strip():
