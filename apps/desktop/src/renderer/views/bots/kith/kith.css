@@ -4,6 +4,7 @@
 .kith-muted { color: var(--secondary); font-size: var(--text-callout); line-height: 1.45; }
 .kith-loading { display: flex; align-items: center; gap: 8px; }
 .kith-failed { font-style: italic; }
+.kith-card .kith-failed, .kith-card .kith-loading { margin: 0; }
 .kith-refresh { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: -14px; }
 .kith-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-l); color: var(--secondary); font-size: var(--text-callout); }
 
@@ -31,6 +32,13 @@
 
 .kith-group { display: flex; flex-direction: column; gap: 8px; padding-left: 2px; max-height: 320px; overflow-y: auto; }
 .kith-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* A connector or skill the agent holds: text on the left, Remove on the right (a row, unlike the column of .kith-item). */
+.kith-tool { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kith-tool-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.kith-tool-text p { margin: 0; }
+.kith-tool-problem { color: var(--text); }
+.kith-tool-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.kith-tool-error p { margin: 0; overflow-wrap: anywhere; }
 .kith-skill-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .kith-skill-desc { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
