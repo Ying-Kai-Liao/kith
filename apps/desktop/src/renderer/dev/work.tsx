@@ -21,7 +21,7 @@ const mac: WorkPart[] = [
   {
     project: { id: 'kith', name: 'Kith' },
     kind: { id: 'kith/release', title: 'Release' },
-    glance: [{ type: 'progress', id: 'g', fallback: 'Release · 14 of 16 merged' }],
+    glance: [{ type: 'progress', id: 'g', fallback: 'Release · 14 of 16 merged', label: 'Release', done: 14, total: 16, unit: 'merged' }],
     topics: [
       topic('t1', 'Memory model', 'architect', 60 * MIN, { lastLine: 'Notes, links and who can read them.' }),
       topic('t2', 'Room turns', 'coder', 1 * MIN, { lastLine: '3 PRs merged' }),
