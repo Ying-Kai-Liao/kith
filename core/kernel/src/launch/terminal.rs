@@ -75,6 +75,7 @@ fn followup_mcp(permit_mcp: &str) -> Option<String> {
     let tools = [
         crate::permit::FOLLOW_UP_TOOLS.as_slice(),
         crate::permit::ROUTINE_TOOLS.as_slice(),
+        crate::permit::ASK_AGENT_TOOLS.as_slice(),
     ]
     .concat()
     .join(",");
@@ -342,7 +343,7 @@ mod tests {
         assert_eq!(e["command"], "/b/kith");
         assert_eq!(
             e["env"]["KITH_PERMIT_TOOLS"],
-            "follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove"
+            "follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent"
         );
         assert!(followup_mcp("").is_none() && followup_mcp("{}").is_none());
     }
