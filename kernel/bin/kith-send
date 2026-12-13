@@ -20,6 +20,11 @@
 # origin at all, or `--to dm`, which is Telegram only. Started from a Kith app chat (KITH_VIA=serve) with no outbox it still goes to Telegram
 # but says so: the chat's own way to give the user a file or image is the send_file tool (mcp__kith-files__send_file).
 set -euo pipefail
+# `--help` is usage, never a message: this script sends what it is given.
+case ${1:-} in -h|--help)
+  echo 'usage: kith-send [--as AGENT] [--to TARGET] "text" | kith-send [--as AGENT] [--to TARGET] --caption "text" FILE...'
+  exit 0 ;;
+esac
 . "$(dirname "$0")/../lib/kith-env.sh"   # old HQ_X callers and secrets/env: KITH_X and HQ_X agree
 
 as=${KITH_AGENT:-kith}
