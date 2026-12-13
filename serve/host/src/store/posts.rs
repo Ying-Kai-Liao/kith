@@ -233,20 +233,24 @@ impl Store {
         Ok(c.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE id = ?1"), [id], row_post).optional()?)
     }
 
-    /// The picture of the page post that came from `entry` in `chat`, if `shot_id` is that post's current one. Hidden
-    /// posts count: the picture is the post's own file, and hiding only takes it off the Feed.
-    pub fn page_post_shot(&self, chat: &str, entry: &str, shot_id: &str) -> Result<Option<Value>> {
+    /// The meta of a file of the page post that came from `entry` in `chat`: its page (`file`) or its picture (`shot`),
+    /// whichever `file_id` names, when that is the post's current one. Hidden posts count: both are the post's own
+    /// files, and hiding only takes it off the Feed. A page needs this once its turn ended and the post points at the
+    /// reply, whose own list has no files.
+    pub fn page_post_file(&self, chat: &str, entry: &str, file_id: &str) -> Result<Option<Value>> {
         let c = self.db.locked();
-        let shot: Option<String> = c
+        let meta: Option<String> = c
             .query_row(
-                "SELECT json_extract(attachment, '$.shot') FROM posts WHERE source_chat = ?1 AND source_entry = ?2
-                    AND json_extract(attachment, '$.type') = 'page' AND json_extract(attachment, '$.shot.id') = ?3
+                "SELECT CASE WHEN json_extract(attachment, '$.shot.id') = ?3
+                        THEN json_extract(attachment, '$.shot') ELSE json_extract(attachment, '$.file') END
+                    FROM posts WHERE source_chat = ?1 AND source_entry = ?2 AND json_extract(attachment, '$.type') = 'page'
+                    AND (json_extract(attachment, '$.shot.id') = ?3 OR json_extract(attachment, '$.file.id') = ?3)
                     LIMIT 1",
-                params![chat, entry, shot_id],
+                params![chat, entry, file_id],
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(shot.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(meta.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
     /// Posts that are not hidden, newest `updated_at` first, older than `before`: at most `limit`.
