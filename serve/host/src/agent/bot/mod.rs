@@ -30,6 +30,7 @@ mod place;
 mod queue;
 mod room;
 mod room_turn;
+mod run_events;
 mod session;
 mod start_marks;
 mod team;
@@ -202,6 +203,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         start_entries: Vec::new(),
         project_turn: None,
         turn: None,
+        run_mark: None,
         topic_lane: None,
         next_topic: None,
         off_lane: None,
@@ -410,6 +412,8 @@ struct Actor {
     /// for a turn that isn't a person's message to an hq agent.
     project_turn: Option<hq::ProjectTurn>,
     turn: Option<i64>,
+    /// The turn's run in the host log (`run_events`): its id is on the start and end events.
+    run_mark: Option<run_events::RunMark>,
     /// The lane the running turn's work item is set under in the hub (`Hub::set_turn_topic`), so it is cleared with the turn.
     topic_lane: Option<Lane>,
     /// The topic of the turn about to start when no message says it (a routine run's job), taken by `start_turn_inner`.

@@ -31,6 +31,7 @@ mod followups;
 mod health;
 mod hqmem;
 mod hub;
+mod jsonlog;
 mod kernel;
 mod kernel_windows;
 #[cfg(unix)]
@@ -2092,12 +2093,21 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
     let listener =
         tokio::net::TcpListener::bind((bind, port)).await.with_context(|| format!("binding {bind}:{port}"))?;
     cap_log();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default_log_filter()))
-        // A failed log write would be reported with `eprintln!`, which panics when stderr is gone
-        // too (a closed terminal, a full disk): a log line must never take a task down.
-        .log_internal_errors(false)
+    // host.log (text, for people) and host.jsonl (for `kith logs` and agents): the same events through one filter.
+    let json = jsonlog::open(&service::data_dir());
+    let json_missing = json.is_none();
+    {
+        use tracing_subscriber::util::SubscriberInitExt;
+        jsonlog::subscriber(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default_log_filter()),
+            std::io::stdout,
+            json,
+        )
         .init();
+    }
+    if json_missing {
+        tracing::warn!("host.jsonl could not be opened: `kith logs` has nothing to read until it can");
+    }
     tracing::info!(
         lock_ms = locked.as_millis(),
         binary_identity_ms = identified.as_millis(),

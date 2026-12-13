@@ -196,6 +196,17 @@ impl Actor {
             crate::hqmem::summary::resume(&self.hub, &lane);
         }
         self.turn = Some(turn);
+        let source = if self.active_routine.is_some() {
+            "routine"
+        } else if self.active_group.is_some() {
+            "room"
+        } else if hidden {
+            "hidden"
+        } else {
+            "message"
+        };
+        let current = self.run_mark.take();
+        self.run_mark = Some(self.with_whose(|whose| super::run_events::RunMark::begin(current, whose, source)));
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
         // A routine run has no prompt entry; it is aside all the same (no Done push for it).
@@ -695,6 +706,16 @@ impl Actor {
         let started = self.hub.runtime(&self.rt).started_at.unwrap_or_else(now_ms);
         let ms = now_ms() - started;
         analytics::turn_finished(&self.hub, &self.cfg.backend, outcome, stop_reason, failure, source, ms);
+        if let Some(run) = &self.run_mark {
+            let said = match outcome {
+                TurnOutcome::Done => "done",
+                TurnOutcome::Stopped => "stopped",
+                TurnOutcome::Failed => "failed",
+                TurnOutcome::Incomplete => "incomplete",
+            };
+            let error = failure.map(|e| format!("{e:#}"));
+            self.with_whose(|whose| run.end(whose, said, stop_reason, error.as_deref()));
+        }
     }
 }
 
