@@ -1,7 +1,7 @@
 //! The `hostclaim.*` rows (M3-10f) on a real core.db: one writer per conversation, a stop that stays the writer until the
 //! process is confirmed gone, the refusals as data, and the rows open to the host principal alone.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use kith_api::Principal;
 use serde_json::{Value, json};

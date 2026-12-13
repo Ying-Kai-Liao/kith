@@ -1,4 +1,4 @@
-#![allow(clippy::items_after_statements)]
+#![allow(clippy::items_after_statements, clippy::assert_is_empty)]
 //! The reaper (I3): a `running` host turn claim whose process and group stayed gone is ended by the daemon's tick, the turn is
 //! settled by the host's late report or failed by the backstop, and a room turn's own end is recorded `done`. Processes are made
 //! up (`Procs`), the clock is passed in.
@@ -42,8 +42,8 @@ fn end_reason(c: &Core, id: i64) -> Option<String> {
 #[test]
 fn the_grace_is_longer_than_the_hosts_resend() {
     // The host resends a lost end every 2 s and waits up to 3 s for the group (`SLOW`, `settle_gone`).
-    assert!(REAP_GRACE_MS >= 5 * (2_000 + 3_000));
-    assert!(REAPED_TURN_MS > REAP_GRACE_MS);
+    const { assert!(REAP_GRACE_MS >= 5 * (2_000 + 3_000)) };
+    const { assert!(REAPED_TURN_MS > REAP_GRACE_MS) };
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn the_backstop_leaves_a_turn_under_another_ended_claim_alone() {
     let (_t, mut c) = open();
     let procs = Procs::default();
     let (id, t) = host_running(&mut c, "c1", 100, HOST);
-    c.conn().execute("UPDATE claims SET state = 'ended', ended_at = 1, end_reason = 'revoked' WHERE claim_id = ?1", [id]).unwrap();
+    c.conn().execute("UPDATE claims SET state = 'ended', ended_at = 1, end_reason = 'revoked' WHERE claim_id = ?1", [id]).expect("end it");
     let mut seen = GoneSeen::new();
     reap(&mut c, &procs, &mut seen, 10 * REAPED_TURN_MS);
     assert_eq!(turn_state(&c, t), "running");
