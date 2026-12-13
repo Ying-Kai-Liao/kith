@@ -409,7 +409,7 @@ def plugin():
     elif 'kith@kith' not in installed:
         warn('the plugin is still installed as hq@hq (subagents hq:<agent>): kith migrate run, or install.sh, moves it to kith@kith')
     elif have != want:
-        warn(f'plugin {have} installed, the kernel has {want}: claude plugin install kith@kith (then restart sessions)')
+        warn(f'plugin {have} installed, the kernel has {want}: claude plugin update kith@kith (then restart sessions)')
     else:
         ok(f'kith plugin {have}')
     try:
