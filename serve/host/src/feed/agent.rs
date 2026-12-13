@@ -187,7 +187,8 @@ fn room_source(hub: &Hub, who: &RunIdentity) -> Result<(BotConfig, Option<String
 
 /// A room run's fold, kept in the room's own names: the same fold of the same agent in the owner's chat, or in another
 /// room, is another card, so a room's post can never take over (and move to the room) a card that is not its own.
-fn room_fold(room: &str, fold: &str) -> String {
+/// `store::posts::topics::room_folded` knows its shape and keeps it out of the owner runs' topics.
+pub(crate) fn room_fold(room: &str, fold: &str) -> String {
     use sha2::{Digest, Sha256};
     let d = Sha256::digest(room.as_bytes());
     let hex: String = d.iter().take(4).fold(String::new(), |mut s, b| {

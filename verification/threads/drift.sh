@@ -12,7 +12,10 @@ set -euo pipefail
 # every change to the files below since b7a965f99 (#1224) re-read (routines/ renamed detached/, the Windows takers W12-4, the
 # work-key claim.attach of channel runs and channel wakes, team goal turns, launch-exec switched on). The model is unchanged:
 # each new caller takes an existing step. What it leaves out is in the Known gaps note at the top of checks.tsv.
-SYNC=dd3de6c5ca802255de403fdd7880130c93988079
+# Re-read 2026-12-13 at origin/main #1913: since dd3de6c5c only launch/exec.rs (codex's permit tool list gains
+# feed_topics/feed_end), lifecycle/proc.rs (parked_to takes separate stdout and stderr pipes) and bin/kith (`kith feed
+# topics|end` dispatch) changed; none touches a claim, a take or a release. Model unchanged.
+SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run

@@ -120,3 +120,22 @@ async fn a_room_run_and_any_other_guest_get_a_plain_refusal() {
     }
     assert_eq!(topics(&f.hub, &who("ops"))["topics"][0]["ended"], false, "nothing was ended");
 }
+
+#[tokio::test]
+async fn a_room_runs_card_is_no_topic_of_the_owners_runs() {
+    let f = Fixture::new();
+    let room: BotConfig =
+        serde_json::from_value(json!({"id": "grp1", "kind": "group", "name": "Crew", "members": ["ops"]})).unwrap();
+    f.hub.store.save_bot(&room).unwrap();
+    f.post("ops", "mine", json!({"kind": "p", "title": "Trip", "fold": "trip"})).await;
+    let guest = RunIdentity { scope: TokenScope::Guest, room: Some("grp1".into()), ..who("ops") };
+    let said = crate::feed::agent_post(&f.hub, &guest, &json!({"kind": "p", "title": "Guest's", "fold": "plan"})).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let folded = crate::feed::agent::room_fold("grp1", "plan");
+    assert_eq!(names(&topics(&f.hub, &who("ops"))), ["trip"], "the room's card is not listed");
+    let said = end(&f.hub, &who("ops"), &folded);
+    assert_eq!((said["ok"].clone(), said["ended"].clone()), (json!(true), json!(false)), "{said}");
+    let key = format!("tool:ops:{folded}");
+    let row = f.hub.store.posts_page(None, 10).unwrap().into_iter().find(|p| p.fold_key == key).unwrap();
+    assert_eq!(row.ended_at, None, "the room's card was not ended");
+}

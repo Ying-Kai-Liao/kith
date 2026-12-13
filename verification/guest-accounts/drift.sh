@@ -8,10 +8,14 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md).
-# Re-read 2026-12-10: #1805 built what the model assumes (the row of the person's id now, no fallback to the owner's
-# account, only servers the host checks per call); the other changes since 9761b01b5 narrow it or are outside it.
-SYNC=d00476f449e072288fd883a8dc1e2bca4330b9a8
+# The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md):
+# origin/main at #1913, the re-read of 2026-12-13. Since 9761b01b5: the guest launch (#1877: a guest's run starts only
+# servers from agent@canonical(person), own_only, the allow list per server) is the model's Run with NoFallback and
+# LookupCanon; #1900 scrubs the service env (no account choice); #1917 marks a forget before it starts and clears the mark
+# after the core's removal, so a forget that failed part-way is retried by the next pull (Gone stays one step: the model
+# has no partial forget, and the retry only finishes what Gone does). Model unchanged, every row as before. Not modelled:
+# G6, an owner run refusing a profile that is a guest's (grants.rs; the model's runs are guest runs).
+SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
