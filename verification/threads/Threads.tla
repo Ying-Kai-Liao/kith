@@ -68,6 +68,8 @@ CONSTANTS
     FailoverReclaims,      \* writer_turn: a move to the next account begins a NEW core turn (a new claim and lock)
     AbandonKeepsLock,      \* TRUE in the code: an abandon keeps the stub's lock until the stub dies with the kill (FALSE: the old order)
     AbandonSettlesEarly,   \* FALSE in the code: stop leaves the claim `ending` until the group is gone (settle_gone)
+    PromptFollowsClaim,    \* TRUE in the code: a step-7 reload that ends on another session gives the claim up (writer_turn.rs
+                           \* reload_under_claim); FALSE (broken): the prompt goes to that session, the claim names the old one
     RestartKeepsClaim,     \* W adopt: an old instance's claim is not "ours": it stays until its process is gone
     ExternalChecksWarm,    \* X external.rs blocked_in: claim.external refuses (and marks the kill) while a warm process
                            \* has the conversation loaded
@@ -390,6 +392,18 @@ HostTake ==
 HostRedeem ==
     /\ CoreWriter /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")   \* the stub is still there (else HostGiveUp)
     /\ hp' = "running" /\ eng' = hcl /\ ot' = FALSE
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to,
+                   lw, sig, n, C, lk, na, gate, again, pend, ev, ld>>
+
+\* W writer_turn.rs step 7 (reload_under_claim): the session loads again under the claim, and a load that could not load it (a
+\* session no turn has prompted has no transcript) starts another. In the code the turn gives the claim up (Rel::Left: the lock
+\* back, the claim ended) and begins again on the new session: that is HostGiveUp, from here. PromptFollowsClaim = FALSE
+\* (broken: what the code did before): the prompt goes to the new session while the claim names the old one, the engine
+\* writes under a claim that is not its own.
+HostPromptsOther ==
+    /\ CoreWriter /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ hp' = "running" /\ ot' = FALSE
+    /\ \E s \in Sids \ {hcl} : eng' = s
     /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to,
                    lw, sig, n, C, lk, na, gate, again, pend, ev, ld>>
 
@@ -802,7 +816,7 @@ Scan ==
 
 Next ==
     \/ AppGate \/ BotGate_ \/ Enqueue \/ HostStart \/ HostWake \/ HostClaim \/ HostEnd \/ HostRestart
-    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostFinish \/ HostReport
+    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostFinish \/ HostReport
     \/ HostGiveUp \/ HostAbandon \/ HostKill \/ HostSettle \/ HostKilled \/ EngineDied \/ HostDied
     \/ WarmKilled \/ StubExit \/ OffTurnWrite \/ OffTurnKilled \/ HostRestartCore \/ HostAdopt \/ OrphanGone \/ GateFlip
     \/ \E t \in Terminals :
@@ -893,6 +907,11 @@ NoBeginWhileHeld == [][(hp = "gated" /\ hp' = "begun") => gate = "ok"]_vars
 \* purpose (the old instance's, settled by adopt, a begin's settle or the core), so the check stops there.
 NoLeakedClaim ==
     "restart" \notin ev => \A s \in Sids : ~(HostKind(cl[s]) /\ hp = "none" /\ eng /= s)
+
+\* C7b. A turn never prompts a session its claim does not name (writer_turn.rs: a reload that ends on another session gives
+\* the claim up; turn.rs checks the claim's session before the prompt). A room's conversation is the session, so a prompt
+\* on another one left the room with a conversation no later turn could join (R-g).
+PromptedIsClaimed == hp = "running" => eng \in {0, hcl}
 
 \* C8. A begin never stays queued behind a claim of its own that has no process any more.
 NeverRefusedByDeadOwnClaim == "deadrefused" \notin ev

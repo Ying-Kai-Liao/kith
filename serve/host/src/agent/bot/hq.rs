@@ -876,6 +876,9 @@ impl Actor {
         let sid = res["sessionId"].as_str().ok_or_else(|| anyhow!("agent returned no sessionId"))?.to_owned();
         conn.loaded.insert(sid.clone(), Instant::now());
         conn.session_started(&sid, &res);
+        if let Some(proc) = conn.writer.as_mut() {
+            proc.made.insert(sid.clone());
+        }
         if let Some(digest) = &digest {
             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });

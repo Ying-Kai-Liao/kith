@@ -778,6 +778,70 @@ async fn a_room_turn_ends_with_a_stop_and_no_warm_process() {
     rig.until("the process forgotten", |r| r.w().procs.is_empty()).await;
 }
 
+/// A room person's first turn on a session its process just made: nothing wrote it, so it is not loaded again (a session no turn has
+/// prompted has no transcript to load, and the load would start another session than the one the claim names). Its process then goes
+/// with the turn's end, and the next room turn starts a new one with a stub and runs on the same conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_room_turn_runs_on_the_conversation_of_the_first() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+    rig.send("a", "one").await;
+    rig.until("the first reply", |r| r.replied("a", "one")).await;
+    rig.until("its end", |r| r.turn_state(1) == "done" && r.w().procs.is_empty()).await;
+    rig.send("a", "two").await;
+    rig.until("the second reply", |r| r.replied("a", "two")).await;
+    rig.until("its end", |r| r.turn_state(2) == "done").await;
+    let w = rig.w();
+    assert!(
+        w.claims.iter().all(|c| c.conv == "sess-a"),
+        "one conversation: {:?}",
+        w.claims.iter().map(|c| &c.conv).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        w.claims.iter().filter(|c| c.state == "ended").count(),
+        2,
+        "both ended, none left running: {:?}",
+        w.claims.iter().map(|c| &c.state).collect::<Vec<_>>()
+    );
+    assert!(w.asked.iter().filter(|(m, p)| m == "hostclaim.stop" && p["reason"] == "room-turn-end").count() >= 2);
+    drop(w);
+    assert!(rig.dir.join("a").join("transcript-sess-a").exists(), "the claimed session is the one prompted");
+    assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no other session was made and prompted");
+}
+
+/// The room's end settles before the next start asks for a stub: the process a room turn's end stopped is not the one the next turn
+/// begins on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_start_after_a_room_turn_has_a_process_with_a_stub() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    for (n, text) in ["one", "two", "three"].into_iter().enumerate() {
+        rig.send("a", text).await;
+        rig.until("the reply", |r| r.replied("a", text)).await;
+        rig.until("its end", |r| r.turn_state(i64::try_from(n).unwrap() + 1) == "done").await;
+    }
+    assert!(!rig.noticed("a", "Couldn't start"), "{:?}", rig.texts("a", "notice"));
+}
+
+actor_test! {
+    /// A stub that dies before its take is restarted under the begin, and the new process's session load starts a session of its own
+    /// (the first one was never prompted, so it has no transcript): the claim names the session that would be prompted, so it is given
+    /// up and the turn begins again on the new session. A session is never prompted that its claim does not name.
+    async fn a_reload_that_starts_another_session_gives_the_claim_up_and_begins_again(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().kill_procs_on_turn = 1;
+        rig.send("a", "first").await;
+        rig.until("the reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.last().is_some_and(|t| t.1 == "done")).await;
+        let w = rig.w();
+        let last = w.claims.last().unwrap();
+        assert_eq!(last.conv, "sess-a-1", "the turn that ran claimed the session it prompted: {:?}", w.claims.iter().map(|c| &c.conv).collect::<Vec<_>>());
+        assert_eq!(w.turns.iter().filter(|t| t.1 == "done").count(), 1);
+        drop(w);
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the first claim named was never prompted");
+    }
+}
+
 actor_test! {
     /// A reload that fails after `Running` (the restarted process's session row is refused) gives the claim up instead of leaving it in
     /// `writer.run`: the turn is cancelled, nothing is prompted, and the next message is a turn of its own.

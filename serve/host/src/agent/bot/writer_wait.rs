@@ -8,7 +8,7 @@ use super::{Actor, Done, NoticeStyle};
 use crate::chat::status::RequestStatus;
 use crate::hub::BotStatus;
 use crate::store::{EntryKind, Lane, now_ms};
-use crate::terminal::core_writer::Mode;
+use crate::terminal::core_writer::{Finished, Mode};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -166,7 +166,8 @@ impl Actor {
                 let (r, e, c) = (run.clone(), end, core.clone());
                 // The end that put the turn back is the one that cancels it (`writer_turn::cancel_reason`), once the core took it.
                 let sent = tokio::task::spawn_blocking(move || super::writer_turn::end_report(&c, &r, e)).await;
-                if !matches!(sent, Ok(crate::terminal::core_writer::Finished::Reported)) {
+                // A room end is taken once the core has the stop (what is left of the process is the core's to kill).
+                if !matches!(sent, Ok(Finished::Reported | Finished::RoomEnded { .. })) {
                     self.writer.lost.push((run, end));
                 }
             }

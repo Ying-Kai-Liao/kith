@@ -4,6 +4,8 @@
 #   The second row a channel run or wake attaches on its work key (claim.attach, after the session's claim the model has).
 #   A pulled turn whose conversation is not its session (a scheduled run on a fresh session): its core row is on the
 #   conversation, so against a terminal on that session only the stub's lock excludes (lk, not cl).
+#   A room end whose stop the core did not take (the end is sent again on the slow tick until it is, writer_turn.rs lost): a
+#   lost end report is the liveness gap above; the stop itself is the abandon's (HostAbandon, HostKill, HostSettle).
 #   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
@@ -78,6 +80,7 @@ core	INVARIANT	TerminalCovered	pass
 core	PROPERTY	ClaimsExclusive	pass
 core	INVARIANT	NoLeakedClaim	pass
 core	INVARIANT	NeverRefusedByDeadOwnClaim	pass
+core	INVARIANT	PromptedIsClaimed	pass
 # a gate that is not ok:true is Held. An owner run on the lock alone while the core is not answering, next to an off-turn
 # wake that writes with no lock and no claim: the stub clears it (L-clear, design 2026-11-16: holding the lock and before
 # claude starts, every warm process marked loaded on the conversation is killed and gone, or the run is busy). The code with
@@ -136,5 +139,6 @@ core-abandon-settles-early	INVARIANT	ClaimOutlivesEngine	fail
 core-external-ignores-warm	INVARIANT	OneWriter	fail
 core-claim-next-ignores-held	PROPERTY	ClaimsExclusive	fail
 core-died-no-report	INVARIANT	NoLeakedClaim	fail
+core-prompt-unclaimed	INVARIANT	PromptedIsClaimed	fail
 core-no-gate-read	PROPERTY	NoBeginWhileHeld	fail
 core-no-settle-own	INVARIANT	NeverRefusedByDeadOwnClaim	fail
