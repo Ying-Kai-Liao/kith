@@ -39,6 +39,7 @@ mod launch_cmd;
 #[cfg(unix)]
 mod lifecycle_cmd;
 mod limits;
+mod logs_cmd;
 mod market;
 mod mcp;
 mod page_cmd;
@@ -149,6 +150,40 @@ enum Sub {
         port: u16,
         #[arg(long)]
         json: bool,
+    },
+    /// Read the host's JSON log (host.jsonl): filter by time, person, room, bot, run, level, module or text, or
+    /// `--summary` to count what repeats. Read-only; works while the host is down.
+    Logs {
+        /// Only events since a span back from now (30s, 10m, 2h, 1d) or a time (2026-12-13T03:00:00Z).
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        person: Option<String>,
+        #[arg(long)]
+        room: Option<String>,
+        #[arg(long)]
+        bot: Option<String>,
+        /// One bot run: its `bot run started` to its `bot run ended` or `bot run failed`.
+        #[arg(long)]
+        run: Option<String>,
+        /// This level and above: error, warn, info or debug.
+        #[arg(long)]
+        level: Option<String>,
+        /// Events whose module path contains this.
+        #[arg(long)]
+        module: Option<String>,
+        /// Events with this text (not case sensitive) in the message or any text field.
+        #[arg(long)]
+        grep: Option<String>,
+        /// Group by module and message and count, with the first and last time of each.
+        #[arg(long)]
+        summary: bool,
+        /// Print the events (or groups) as JSON lines.
+        #[arg(long)]
+        json: bool,
+        /// The newest N events shown.
+        #[arg(long, default_value_t = logs_cmd::DEFAULT_LIMIT)]
+        limit: usize,
     },
     /// List or revoke the devices allowed to use this computer.
     Devices {
@@ -1568,6 +1603,14 @@ async fn main() -> Result<()> {
         // `wanted()` takes the flag before clap; reaching here with it set would run the host unsupervised.
         Sub::Serve { supervise: true, .. } => anyhow::bail!("--supervise reached the host unhandled"),
         Sub::Serve { port, bind, supervise: false } => serve(&bind, port).await,
+        Sub::Logs { since, person, room, bot, run, level, module, grep, summary, json, limit } => {
+            let level = level
+                .map(|l| logs_cmd::rank(&l).with_context(|| format!("--level {l:?}: use error, warn, info or debug")))
+                .transpose()?;
+            let since = since.map(|s| logs_cmd::parse_since(&s, chrono::Utc::now())).transpose()?;
+            let filter = logs_cmd::Filter { since, person, room, bot, run, level, module, grep };
+            logs_cmd::run(&service::data_dir(), &logs_cmd::Request { filter, summary, json, limit })
+        }
         Sub::Shoot { html, out } => std::process::exit(feed::shot::cli(&html, &out)),
         Sub::Pair { port, json } => pair(port, json).await,
         Sub::Info { port, json } => info(port, json).await,
