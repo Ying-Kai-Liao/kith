@@ -726,6 +726,7 @@ impl Actor {
             self.conn_members.clone_from(&members);
             self.conn_gen = room_gen;
             self.conn_team = lead_room;
+            self.conn_box = launch.codex_box().is_some();
             let provider = launch.other_engine().unwrap_or(self.cfg.backend.as_str());
             let mut env = process_env(crate::agent::auth::env(&self.hub.store, provider)?, &launch, backup.is_some());
             // Anyone but the owner asks the host who they are (`kith recall` over the run socket), with a token that
