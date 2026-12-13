@@ -163,7 +163,7 @@ enum Sub {
         room: Option<String>,
         #[arg(long)]
         bot: Option<String>,
-        /// One bot run: its `bot run started` to its `bot run ended` or `bot run failed`.
+        /// The events of one bot run: tagged with this run id (its `bot run started`, `hq start` and `bot run ended` or `bot run failed`).
         #[arg(long)]
         run: Option<String>,
         /// This level and above: error, warn, info or debug.

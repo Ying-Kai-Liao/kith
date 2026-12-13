@@ -64,7 +64,9 @@ pub fn parse_since(text: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
             'h' => 3600,
             _ => 86_400,
         };
-        return Ok(now - chrono::Duration::seconds(n.saturating_mul(seconds)));
+        return chrono::Duration::try_seconds(n.saturating_mul(seconds))
+            .and_then(|span| now.checked_sub_signed(span))
+            .ok_or_else(|| anyhow::anyhow!("--since {text:?}: that is further back than any time there is"));
     }
     DateTime::parse_from_rfc3339(text).map(|t| t.with_timezone(&Utc)).map_err(|_| {
         anyhow::anyhow!("--since {text:?}: use a span like 30s, 10m, 2h, 1d or a time like 2026-12-13T03:00:00Z")
@@ -237,6 +239,20 @@ pub struct Request {
     pub limit: usize,
 }
 
+/// Prints lines to stdout; a reader that closed the pipe (`| head`) ends the output quietly.
+fn print_lines(lines: impl Iterator<Item = String>) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for line in lines {
+        match writeln!(out, "{line}") {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Runs the command over `dir` (the host's data folder), printing to stdout.
 pub fn run(dir: &Path, request: &Request) -> Result<()> {
     let files = files(dir);
@@ -251,28 +267,15 @@ pub fn run(dir: &Path, request: &Request) -> Result<()> {
     if request.summary {
         let groups = summarize(&events);
         if request.json {
-            for g in &groups {
-                println!(
-                    "{}",
-                    serde_json::json!({"count": g.count, "level": g.level, "module": g.module, "message": g.message, "first": g.first, "last": g.last})
-                );
-            }
-        } else {
-            println!("{} events in {} groups", events.len(), groups.len());
-            for g in &groups {
-                println!("{}", show_group(g));
-            }
+            return print_lines(groups.iter().map(|g| {
+                serde_json::json!({"count": g.count, "level": g.level, "module": g.module, "message": g.message, "first": g.first, "last": g.last}).to_string()
+            }));
         }
-        return Ok(());
+        let head = format!("{} events in {} groups", events.len(), groups.len());
+        return print_lines(std::iter::once(head).chain(groups.iter().map(show_group)));
     }
     let shown = &events[events.len().saturating_sub(request.limit)..];
-    for event in shown {
-        if request.json {
-            println!("{event}");
-        } else {
-            println!("{}", show(event));
-        }
-    }
+    print_lines(shown.iter().map(|event| if request.json { event.to_string() } else { show(event) }))?;
     if shown.len() < events.len() {
         eprintln!("{} earlier events not shown (--limit {})", events.len() - shown.len(), request.limit);
     }
@@ -305,6 +308,8 @@ mod tests {
         assert_eq!(parse_since("2026-12-13T03:00:00Z", now()).unwrap().to_rfc3339(), "2026-12-13T03:00:00+00:00");
         assert!(parse_since("soon", now()).is_err());
         assert!(parse_since("-5m", now()).is_err());
+        assert!(parse_since("100000000d", now()).is_err(), "too far back is an error, not a crash");
+        assert!(parse_since("9223372036854775807d", now()).is_err());
     }
 
     #[test]
