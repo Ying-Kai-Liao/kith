@@ -5,7 +5,7 @@
 //! (numbers stay numbers, `true` stays a boolean, everything else is a string). `kith logs` reads it.
 //!
 //! **The ids.** The same thing has the same key everywhere, so one filter finds a person, a room or a run across the
-//! log: `person`, `room`, `bot`, `run`, `goal`, `device` ([`ID_KEYS`]). A call site that spelled one `bot_id` or
+//! log: `person`, `room`, `bot`, `run`, `goal`, `device`. A call site that spelled one `bot_id` or
 //! `run_id` is written under the plain name ([`canonical`]); new call sites use the plain name themselves. A bot's
 //! turn is one `run`: `bot run started` and `bot run ended` (or `bot run failed`, with `error`) carry the same `run`.
 //!
@@ -34,9 +34,8 @@ pub const FILE: &str = "host.jsonl";
 pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// The longest a string value goes in, in bytes.
 pub const MAX_VALUE: usize = 4096;
-/// The keys that name the same thing in every event.
-pub const ID_KEYS: [&str; 6] = ["person", "room", "bot", "run", "goal", "device"];
-/// Spellings call sites used before the plain keys, and the key each is written under.
+/// Spellings call sites used before the plain keys (`person`, `room`, `bot`, `run`, `goal`, `device`), and the key each
+/// is written under.
 const ALIASES: [(&str, &str); 6] = [
     ("person_id", "person"),
     ("room_id", "room"),
@@ -129,7 +128,7 @@ fn line(event: &Event<'_>, now: chrono::DateTime<chrono::Utc>) -> String {
     object.insert("message".into(), cut(&fields.message.unwrap_or_default()).into());
     // The plain keys first, so one that came with its old spelling keeps its own value and the old one stays as written.
     let (aliased, plain): (Vec<_>, Vec<_>) =
-        fields.values.into_iter().partition(|(name, _)| ALIASES.iter().any(|(alias, _)| alias == name));
+        fields.values.into_iter().partition(|(name, _)| ALIASES.iter().any(|(alias, _)| *alias == name.as_str()));
     for (name, value) in plain {
         object.insert(canonical(&name), value);
     }
@@ -248,6 +247,7 @@ pub fn open(dir: &Path) -> Option<JsonLayer<RotatingFile>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::Arc;
 
     #[derive(Clone, Default)]
@@ -288,7 +288,14 @@ mod tests {
     #[test]
     fn an_event_is_one_object_with_its_fields_typed_and_the_ids_under_their_plain_keys() {
         let (_, lines) = capture(|| {
-            tracing::warn!(bot_id = "b1", person = "kai", run_id = "r9", total_ms = 42_u64, ok = false, "it went wrong");
+            tracing::warn!(
+                bot_id = "b1",
+                person = "kai",
+                run_id = "r9",
+                total_ms = 42_u64,
+                ok = false,
+                "it went wrong"
+            );
         });
         assert_eq!(lines.len(), 1);
         let e = &lines[0];
@@ -372,6 +379,4 @@ mod tests {
     fn a_file_that_cannot_be_opened_is_no_file() {
         assert!(RotatingFile::open(Path::new("/nonexistent-dir-for-test/host.jsonl"), 10).is_none());
     }
-
-    use serde_json::json;
 }
