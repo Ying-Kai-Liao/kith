@@ -8,27 +8,24 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was last confirmed to describe the files below: main 841d5b796 (2026-12-12), read against
-# FollowUps.tla when this file was written (the model dates from 2026-12-08, dcee17a0a; the cap and quiet-hour removals and
-# the sweep's fired rule since then change no modelled action; checks.tsv, Known gaps, says what is left out).
-SYNC=841d5b7963cd1cf2ddc3c7fd6250d90363930094
+# The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
+# end marking by row id and the sweep counting only a run of the row's own time). What it leaves out, and what the code
+# does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
+SYNC=642a5e565f850fe3117d4d6c50f77d63783f396e
 
 FILES=(
-  serve/host/src/followups/create.rs    # Create (owner only, no room), Put and MarkSet under one lock, the agent's cancel (DropJob, EndRow)
-  serve/host/src/followups/source.rs    # ownerReq comes only from what the host sees (app message, tty, owner's routine)
-  serve/host/src/followups/sweep.rs     # SweepNoJob, SettleStale, SweepEndedJob, still_valid (LaunchRefuse), end_row's order
-  serve/host/src/followups/fire.rs      # the launch's ask before an engine starts (Fire)
-  serve/host/src/followups/caps.rs      # the pending window (SETTING_MAX_MS) and the grace the row's expiry uses
-  serve/host/src/followups/jobs.rs      # the core's job list, put and drop (jx)
-  serve/host/src/followups/mod.rs       # matches(): the job is as the row set it, trigger and task (Match)
-  serve/host/src/store/followups.rs     # the row: fu_mark_set, fu_end, fu_set_for_job
-  serve/host/src/runauth/followups.rs   # the tool entry: an owner token only, the agent and source from the token
-  serve/host/src/detached/sched_launch.rs  # build_with asks fire::at_launch before any engine or log exists
+  serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)
+  serve/host/src/store/followups.rs    # the rows: fu_mark_set (replace in one transaction), fu_end, fu_reply, fu_set_for_job
+  serve/host/src/runauth/followups.rs  # who may create: the owner's token, refused when it names a room
+  serve/host/src/detached/sched_launch.rs  # the launch asks the row; the Fired guard marks the row the run fired for
+  serve/host/src/run_outbox.rs         # the reply marks the row named in the outbox meta (followUp.id)
+  serve/host/src/channels/run.rs       # an owner channel run: owner_channel on its token
+  serve/host/src/runauth.rs            # ask_identity: the room an owner run's token carries (ChannelRoom)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
 
-root=$(git rev-parse --show-toplevel)
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$root"
 git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not in this clone; git fetch origin" >&2; exit 2; }
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
