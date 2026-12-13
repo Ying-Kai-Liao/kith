@@ -179,10 +179,10 @@ fn owner_may_ask(person: Option<&str>, agent: &str, room: &str, people_in_room: 
     person.is_none() && !people_in_room && room == hq::room_of(agent, None, None)
 }
 
-/// Whether this lane is an owner's Codex 1:1: the one lane on another engine that gets the owner's ask token, in a `kithpermit`
-/// entry (`hq_params`) and never in the process env.
-fn codex_permit_lane(launch: &hq::Launch, person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
-    launch.is_codex() && owner_may_ask(person, agent, room, people_in_room)
+/// Whether this lane is an owner's 1:1 on Claude or Codex: the lanes that get the owner's ask token for the `kithpermit`
+/// entry (`hq_params`). Codex never has it in the process env; Claude has it there already for `kith ask`.
+fn owner_permit_lane(launch: &hq::Launch, person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
+    (launch.is_codex() || launch.other_engine().is_none()) && owner_may_ask(person, agent, room, people_in_room)
 }
 
 /// `servers` (ACP's `mcpServers` list) with the lane's `kithpermit` entry, when it has a token. A kernel that printed no
@@ -194,12 +194,48 @@ fn with_permit_entry(mut servers: Value, launch: &hq::Launch, vars: Option<&[(St
             list.push(entry);
         }
     } else {
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            tracing::warn!("the kernel printed no permit_server: an owner's Codex chat has no routine tools");
-        });
+        warn_no_permit_server();
     }
     servers
+}
+
+fn warn_no_permit_server() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!("no permit server to run: an owner's chat has no routine tools");
+    });
+}
+
+/// The command of a Claude lane's `kithpermit` server, as the kernel gives a guest's: this program's `kernel permit`, or the
+/// script where `permit` isn't switched. The kernel prints it for no Claude launch (so its launch json stays as it was), so
+/// the host asks the same code. None: no kernel folder or program found.
+fn claude_permit_command() -> Option<(String, Vec<String>)> {
+    static COMMAND: std::sync::OnceLock<Option<(String, Vec<String>)>> = std::sync::OnceLock::new();
+    COMMAND
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?.to_string_lossy().into_owned();
+            let kernel = crate::kernel::current_kernel()?;
+            let env: kith_kernel::launch::assemble::Env = std::env::vars_os()
+                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+                .collect();
+            let bin = kith_kernel::launch::assemble::permit_hook_bin(&kernel, &env, Some(&exe));
+            Some(kith_kernel::launch::mcp::permit_command(bin.as_deref(), &kernel))
+        })
+        .clone()
+}
+
+/// A Claude lane's launch with the `kithpermit` entry in its `_meta`, when it has a token and a command to run.
+fn with_claude_permit(
+    launch: &hq::Launch,
+    vars: Option<&[(String, String)]>,
+    command: Option<(String, Vec<String>)>,
+) -> hq::Launch {
+    let Some(vars) = vars else { return launch.clone() };
+    let Some((command, args)) = command else {
+        warn_no_permit_server();
+        return launch.clone();
+    };
+    launch.with_claude_permit_server(&command, &args, vars, OWNER_PERMIT_TOOLS)
 }
 
 /// The project set of a turn and what changed with it.
@@ -482,7 +518,9 @@ impl Actor {
     /// engine (its servers as a list, the instructions as `systemPrompt` when it takes them).
     fn hq_params(&self, launch: &hq::Launch, session: Option<&str>) -> Value {
         if launch.other_engine().is_none() {
-            return launch.session_params(&self.cfg, session);
+            let vars = self.conn_permit.as_deref();
+            let command = vars.and_then(|_| claude_permit_command());
+            return with_claude_permit(launch, vars, command).session_params(&self.cfg, session);
         }
         let caps = self.conn.as_ref().map(|c| c.sessions);
         let servers = acp_servers(&launch.mcp_servers, caps.is_some_and(|c| c.mcp_http));
@@ -793,14 +831,18 @@ impl Actor {
             }
             // An owner's Codex lane gets the same token for its routine, follow-up and Feed tools, but never in the process env
             // (the engine's shells inherit it, as `codex_feed` keeps it out for a one-shot): it goes in each session's
-            // `kithpermit` entry (`hq_params`).
+            // `kithpermit` entry (`hq_params`). A Claude lane has the token in its env already (for `kith ask`); the entry
+            // gets the same grant, not a second one.
             self.conn_permit = None;
-            if grant.is_none()
-                && codex_permit_lane(&launch, person.as_deref(), &agent, &self.run_room(), !room_people.is_empty())
-                && let Some((run, vars)) = crate::runauth::owner_ask_grant(&agent, &conversation, None)
-            {
-                self.conn_permit = Some(vars);
-                grant = Some((run, Vec::new()));
+            if owner_permit_lane(&launch, person.as_deref(), &agent, &self.run_room(), !room_people.is_empty()) {
+                if launch.other_engine().is_none() {
+                    self.conn_permit = grant.as_ref().map(|(_, vars)| vars.clone());
+                } else if grant.is_none()
+                    && let Some((run, vars)) = crate::runauth::owner_ask_grant(&agent, &conversation, None)
+                {
+                    self.conn_permit = Some(vars);
+                    grant = Some((run, Vec::new()));
+                }
             }
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());
@@ -1264,7 +1306,7 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{CodexBox, codex_box_env, codex_permit_lane, with_permit_entry};
+    use super::{CodexBox, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1281,7 +1323,7 @@ mod permit_entry_tests {
     #[test]
     fn an_owners_codex_one_to_one_gets_the_entry_with_the_token_in_its_env_alone() {
         let launch = codex(json!({"command": "/k/kith", "args": ["kernel", "permit"]}));
-        assert!(codex_permit_lane(&launch, None, "personal", "1:1:personal:owner", false));
+        assert!(owner_permit_lane(&launch, None, "personal", "1:1:personal:owner", false));
         let out = with_permit_entry(
             json!([{"name": "kith-files", "command": "f", "args": [], "env": []}]),
             &launch,
@@ -1312,15 +1354,13 @@ mod permit_entry_tests {
     #[test]
     fn a_lane_that_is_not_an_owners_codex_one_to_one_gets_none() {
         let launch = codex(json!({"command": "/k/kith", "args": []}));
-        assert!(!codex_permit_lane(&launch, None, "personal", "group:abc", false), "a group room");
-        assert!(!codex_permit_lane(&launch, Some("sam"), "personal", "1:1:personal:sam", false), "a person");
+        assert!(!owner_permit_lane(&launch, None, "personal", "group:abc", false), "a group room");
+        assert!(!owner_permit_lane(&launch, Some("sam"), "personal", "1:1:personal:sam", false), "a person");
         assert!(
-            !codex_permit_lane(&launch, None, "personal", "1:1:personal:owner", true),
+            !owner_permit_lane(&launch, None, "personal", "1:1:personal:owner", true),
             "a person's stay in the room"
         );
-        // A Claude lane keeps its own grant and takes no entry; a lane with no token takes none either.
-        let claude = printed_launch(json!({"harness": "claude"}));
-        assert!(!codex_permit_lane(&claude, None, "personal", "1:1:personal:owner", false));
+        // A lane with no token takes no entry.
         let servers = json!([{"name": "kith-files"}]);
         assert_eq!(with_permit_entry(servers.clone(), &launch, None), servers);
     }
@@ -1331,6 +1371,51 @@ mod permit_entry_tests {
         for launch in [codex(json!(null)), codex(json!({"args": []}))] {
             assert_eq!(with_permit_entry(servers.clone(), &launch, Some(&vars())), servers);
         }
+    }
+
+    fn permit_command() -> (String, Vec<String>) {
+        ("/k/kith".into(), vec!["kernel".into(), "permit".into(), "--kernel".into(), "/k".into()])
+    }
+
+    #[test]
+    fn an_owners_claude_one_to_one_gets_the_entry_in_its_meta_and_the_token_stays_out_of_the_digest() {
+        let claude = printed_launch(json!({"harness": "claude", "allowed_tools": ["Read"]}));
+        assert!(owner_permit_lane(&claude, None, "personal", "1:1:personal:owner", false));
+        let out = with_claude_permit(&claude, Some(&vars()), Some(permit_command()));
+        let o = &out.meta()["claudeCode"]["options"];
+        let entry = &o["mcpServers"]["kithpermit"];
+        assert_eq!(entry["command"], "/k/kith");
+        assert_eq!(entry["args"], json!(["kernel", "permit", "--kernel", "/k"]));
+        assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "tok");
+        assert_eq!(entry["env"]["KITH_ASK_SOCKET"], "/run/host.sock");
+        assert!(entry["env"]["KITH_PERMIT_TOOLS"].as_str().unwrap().contains("routine_add,routines"));
+        assert_eq!(o["allowedTools"], json!(["Read", "mcp__kithpermit"]));
+        // Names only and no token: the same digest whatever the token, and the launch given is untouched.
+        let other =
+            with_claude_permit(&claude, Some(&[("KITH_ASK_TOKEN".into(), "other".into())]), Some(permit_command()));
+        assert_eq!(out.profile_digest(), other.profile_digest());
+        assert!(!claude.meta().to_string().contains("kithpermit"));
+        // Both session calls carry it.
+        let cfg: crate::store::BotConfig = serde_json::from_value(
+            json!({"id": "a", "name": "personal", "backend": "claude", "cwd": "/agents/personal", "hqAgent": "personal"}),
+        )
+        .unwrap();
+        for sid in [None, Some("s1")] {
+            assert!(
+                out.session_params(&cfg, sid)["_meta"]["claudeCode"]["options"]["mcpServers"]["kithpermit"].is_object()
+            );
+        }
+    }
+
+    #[test]
+    fn a_claude_lane_that_is_not_an_owners_one_to_one_gets_none() {
+        let claude = printed_launch(json!({"harness": "claude"}));
+        assert!(!owner_permit_lane(&claude, None, "personal", "group:abc", false), "a group room");
+        assert!(!owner_permit_lane(&claude, Some("sam"), "personal", "1:1:personal:sam", false), "a person");
+        assert!(!owner_permit_lane(&claude, None, "personal", "1:1:personal:owner", true), "someone else in the room");
+        // No token or no command to run: the launch as it was.
+        assert_eq!(with_claude_permit(&claude, None, Some(permit_command())).meta(), claude.meta());
+        assert_eq!(with_claude_permit(&claude, Some(&vars()), None).meta(), claude.meta());
     }
 
     fn box_kernel(name: &str) -> std::path::PathBuf {

@@ -1303,6 +1303,30 @@ impl Launch {
         }))
     }
 
+    /// This launch with the `kithpermit` server in Claude's own `mcpServers` format (a name to `{command, args, env}`, the env a
+    /// map) and the whole server allowed, so auto mode doesn't judge each call. The token is in the entry's env only: the copy
+    /// is for `session/new` and `session/load`, never for [`Launch::profile_digest`].
+    pub fn with_claude_permit_server(
+        &self,
+        command: &str,
+        args: &[String],
+        vars: &[(String, String)],
+        tools: &[&str],
+    ) -> Launch {
+        let mut out = self.clone();
+        if !out.mcp_servers.is_object() {
+            out.mcp_servers = json!({});
+        }
+        let mut env: Map<String, Value> = vars.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect();
+        env.insert("KITH_PERMIT_TOOLS".into(), tools.join(",").into());
+        out.mcp_servers[PERMIT_SERVER] = json!({"command": command, "args": args, "env": env});
+        let allow = format!("mcp__{PERMIT_SERVER}");
+        if !out.allowed_tools.contains(&allow) {
+            out.allowed_tools.push(allow);
+        }
+        out
+    }
+
     /// `add_dirs` as real paths, each once, for ACP's `additionalDirectories`: Codex refuses a writable root with a
     /// symlink in it (`~/.kith/cli/current`, `~/kith`), and then every command. A folder that can't be resolved stays
     /// as given. The one-shot path does the same (`kernel/adapters/harness.py`).
