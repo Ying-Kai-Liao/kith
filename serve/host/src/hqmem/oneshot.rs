@@ -1,6 +1,6 @@
 //! Background jobs for the hq agents (tidying, thread summaries): one prompt to a throwaway agent.
 
-use crate::agent::acp::{self, Acp, Incoming};
+use crate::agent::acp::{self, AUTH_REQUIRED, Acp, Incoming, RpcError};
 use crate::agent::bot::{Adapter, Instructions};
 use crate::hub::Hub;
 use crate::store::BotConfig;
@@ -77,6 +77,11 @@ async fn run(
         Ok(command) if plain && !command.is_empty() => vec![command],
         _ => crate::agent::bot::launch_commands(cfg, |_| {}).await?,
     };
+    // Named before the env is handed on, for the message of a refusal to sign in.
+    let account = env
+        .iter()
+        .find_map(|(k, v)| (k == "KITH_ACCOUNT_ID").then(|| v.clone()))
+        .unwrap_or_else(|| cfg.backend.clone());
     crate::agent::own_memory::turn_off(&cfg.backend, &cwd, &mut env, &mut commands).await;
     let mut conn = None;
     let mut last_err = None;
@@ -141,7 +146,19 @@ async fn run(
     }
     .await;
     acp.kill().await;
-    result
+    result.map_err(|e| explain_refusal(&account, e))
+}
+
+/// An agent that answers "Authentication required" says nothing of which login it was run on: the error gets the
+/// account and the command that signs it in again (the error stays an `RpcError` underneath).
+fn explain_refusal(account: &str, error: anyhow::Error) -> anyhow::Error {
+    if error.downcast_ref::<RpcError>().is_some_and(|r| r.code == AUTH_REQUIRED) {
+        return error.context(format!(
+            "the background Claude run was refused as signed out on account {account} (tidying and thread summaries \
+             use it; sign it in with `kith account login {account}`)"
+        ));
+    }
+    error
 }
 
 /// Keeps reply text; refuses anything the agent asks of us. False once the agent is gone.
@@ -169,6 +186,22 @@ async fn collect(acp: &Acp, inc: Option<Incoming>, out: &mut String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signed_out_run_says_which_account_to_sign_in() {
+        let refused = anyhow::Error::new(RpcError {
+            code: AUTH_REQUIRED,
+            message: "Authentication required".into(),
+            kind: None,
+            resets_at: None,
+            rejected: false,
+        });
+        let said = format!("{:#}", explain_refusal("claude:main", refused));
+        assert!(said.contains("kith account login claude:main"), "{said}");
+        assert!(said.ends_with("Authentication required"), "{said}");
+        let other = anyhow!("the background job timed out");
+        assert_eq!(format!("{:#}", explain_refusal("claude:main", other)), "the background job timed out");
+    }
 
     #[test]
     fn usage_is_read_from_the_prompt_result_when_the_agent_reports_it() {

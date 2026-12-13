@@ -31,6 +31,7 @@ mod queue;
 mod room;
 mod room_turn;
 mod session;
+mod start_marks;
 mod team;
 mod turn;
 mod updates;
