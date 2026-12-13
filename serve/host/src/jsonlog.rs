@@ -205,6 +205,11 @@ impl Write for Handle<'_> {
         if state.written > 0 && state.written + buf.len() as u64 > self.0.max {
             self.0.rotate(&mut state);
         }
+        if state.file.is_none() {
+            // A rotation that could not open the new file is tried again with the next line, not at the next start.
+            state.file = std::fs::OpenOptions::new().create(true).append(true).open(&self.0.path).ok();
+            state.written = 0;
+        }
         let Some(file) = state.file.as_mut() else { return Ok(buf.len()) };
         file.write_all(buf)?;
         state.written += buf.len() as u64;
@@ -372,6 +377,22 @@ mod tests {
         let last: Value = serde_json::from_str(now.lines().last().unwrap()).unwrap();
         assert_eq!(last["n"], 19, "the newest line is in the new file");
         assert!(now.lines().chain(before.lines()).all(|l| serde_json::from_str::<Value>(l).is_ok()), "whole lines");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_lost_at_a_rotation_is_opened_again_with_the_next_line() {
+        let dir = std::env::temp_dir().join(format!("kith-jsonlog-lost-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let file = RotatingFile::open(&path, 1000).unwrap();
+        // What a failed reopen leaves: no file, and nothing to write to.
+        file.state.lock().unwrap().file = None;
+        std::fs::remove_dir_all(&dir).unwrap();
+        file.make_writer().write_all(b"lost\n").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        file.make_writer().write_all(b"kept\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
