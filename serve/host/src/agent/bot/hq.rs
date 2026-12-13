@@ -548,7 +548,7 @@ impl Actor {
     /// chain that is ready and not out of usage. A turn already running is never moved.
     pub(super) async fn ensure_hq_session(&mut self, slot: Option<&str>) -> Result<()> {
         // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
-        let mut marks = StartMarks::new(&self.cfg.id);
+        let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
         let started = self.ensure_hq_session_marked(slot, &mut marks).await;
         marks.finish(started.as_ref().err().map(|e| format!("{e:#}")).as_deref());
         started
@@ -691,7 +691,7 @@ impl Actor {
             .await
             {
                 Ok(mut launch) => {
-                    marks.mark("launch read");
+                    marks.mark(super::start_marks::LAUNCH_READ);
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
                     // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
