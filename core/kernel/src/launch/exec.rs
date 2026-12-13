@@ -802,6 +802,8 @@ fn codex_feed(
         tools.extend(crate::permit::FOLLOW_UP_TOOLS);
         // and its routines, which a codex run cannot add from Bash (no owner socket in its box)
         tools.extend(crate::permit::ROUTINE_TOOLS);
+        // and asking another agent, which `kith ask` cannot do from the box
+        tools.extend(crate::permit::ASK_AGENT_TOOLS);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
         e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
     }
@@ -921,7 +923,7 @@ mod tests {
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
         assert_eq!(
             entry["env"]["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent"
         );
         #[cfg(unix)]
         {
@@ -1012,7 +1014,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,call_person"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1138,7 +1140,8 @@ mod tests {
                 "follow_up_cancel",
                 "routine_add",
                 "routines",
-                "routine_remove"
+                "routine_remove",
+                "ask_agent"
             ]
         );
         assert_eq!(
