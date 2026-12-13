@@ -15,7 +15,23 @@ set -euo pipefail
 # Re-read 2026-12-13 at origin/main #1913: since dd3de6c5c only launch/exec.rs (codex's permit tool list gains
 # feed_topics/feed_end), lifecycle/proc.rs (parked_to takes separate stdout and stderr pipes) and bin/kith (`kith feed
 # topics|end` dispatch) changed; none touches a claim, a take or a release. Model unchanged.
-SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
+# Re-read 2026-12-13 at b4faf65b4 (the host's turn sources, writer_turn.rs source_of): a turn's source is a label the model has no
+# variable for (no step reads it for a conversation that is not a detached run's); the scripted cores' tests and core_writer.rs's
+# doc comment changed, no step. Model unchanged; run.sh: every row as expected.
+# Re-read 2026-12-13 at c0405c3b0 (a room turn's second turn, writer_turn.rs / turn.rs / core_writer.rs / writer.rs): a session this
+# process made is not reloaded (newer_claim); a reload that ends on another session gives the claim up (Rel::Left, the HostGiveUp step)
+# and the turn begins again, and turn.rs refuses a prompt on a session the claim does not name (new: HostPromptsOther, the broken
+# form, and PromptedIsClaimed, variant core-prompt-unclaimed); a room end is the stop whichever path reaches it (the abandon's
+# order, HostAbandon / HostKill / HostSettle) and the settle of the last end comes before the next start asks for a stub.
+# The lost stop's resend is the liveness gap in checks.tsv. run.sh: every row as expected.
+# Re-read 2026-12-14 at f8b7427af (the core's reaper, I3, and a room end's outcome): claims.rs gains reap_gone_turns (a running host
+# turn claim whose stub and group stayed gone past a grace is ended, end_reason gone, a CAS on its pid and start), run by
+# kill_resend settle on the daemon tick (kill_resend.rs joins FILES); stop_as takes the turn's outcome (hostclaim.stop's `outcome:
+# done`, a finished room turn is done, not cancelled); report settles a late done / exit on a reaped claim; revoke_person cancels a
+# turn left running under one. New in the model: the lost stop (hp endingLost, HostSettleLost, StubDiesAlone), CoreReap (judges the
+# stub AND its group, ReapChecksGroup), Leaked / LeakIsReapable; rows core-lost-stop, core-reaper, broken-reap-stub-only. The turn's
+# settle (late report, backstop) has no variable here: the model has no turn row. run.sh: every row as expected.
+SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -61,7 +77,8 @@ FILES=(
   core/stub/src/main.rs               # the one-shot take, then --lock-alone's clear before the engine
   core/stub/src/clear.rs              # L-clear: stale markers, a stub holding another key's lock (75), killpg + wait gone
   core/stub/src/loaded.rs             # the <key>.loaded/<stubpid>-<start> markers
-  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, the one live row per conversation
+  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, reap_gone_turns (I3: a running host turn claim whose process and group stayed gone), stop_as (a room end's outcome), the one live row per conversation
+  core/runtime/src/kill_resend.rs     # I3: the daemon's tick runs the reaper (settle: end_gone, reap_gone_turns) beside the kill re-send
   core/runtime/src/conversations/external.rs # claim.external / claim_terminal: blocked_in (warm process), takeover
   core/runtime/src/conversations/warm.rs     # warm_procs: kill_at, adopt
   core/runtime/src/conversations/reconcile.rs # steps 5 and 7: rule K (a core restart keeps the host's live claims), not modelled here (Claims4)

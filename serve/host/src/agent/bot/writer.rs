@@ -406,6 +406,9 @@ pub(crate) struct Proc {
     /// Per session, the claim this process last ran a turn under (step 7): a claim of someone else above it means the session was
     /// written beside this process, and the next turn loads it again (see `CoreWriter::claim_since`).
     pub(super) ran: HashMap<String, i64>,
+    /// Sessions this process created (`session/new`): nobody else has written them, so a first turn on one has nothing to load again
+    /// (a session no turn has prompted has no transcript to load either).
+    pub(super) made: HashSet<String>,
 }
 
 impl Proc {
@@ -431,6 +434,7 @@ impl Proc {
             ctl,
             closed: HashSet::new(),
             ran: HashMap::new(),
+            made: HashSet::new(),
         }
     }
 }

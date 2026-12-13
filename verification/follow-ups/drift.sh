@@ -11,7 +11,7 @@ set -euo pipefail
 # The commit at which the model was last confirmed to describe the files below (coder/20261211-schedule-last-fire, 2026-12-11:
 # replace, the run's end marking by row id, the sweep counting only a run of the row's own time whose turn is done). What it
 # leaves out, and what the code does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
-SYNC=7777e06b59fb02e36c65d69f5a30545a367f2506
+SYNC=cb39ff3f3cab659c71d86c63ddfcec670f4c0dc2
 
 FILES=(
   serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)

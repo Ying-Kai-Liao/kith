@@ -335,7 +335,14 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
         ),
         "hostclaim.stop" => {
             let requeue = p.get("requeue").and_then(Value::as_bool).unwrap_or(false);
-            let kill = claims::stop(core, int(p, "claimId")?, need(p, "reason")?, requeue, now)?;
+            let outcome = match (word(p, "outcome"), requeue) {
+                (None, true) => claims::Outcome::Requeue,
+                (None, false) => claims::Outcome::Cancel,
+                (Some("done"), false) => claims::Outcome::Done,
+                _ => return Err(bad("outcome is `done`, and not with requeue")),
+            };
+            let kill =
+                claims::stop_with(core, int(p, "claimId")?, need(p, "reason")?, outcome, now)?;
             Ok(json!({ "kill": kill.map(|k| json!({
                 "claimId": k.claim_id, "pid": k.pid, "started": k.started,
             })) }))

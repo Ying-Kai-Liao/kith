@@ -281,6 +281,11 @@ pub(super) const ROWS: &[Method] = &[
                 "bool",
                 "Queue its turn again instead of cancelling it.",
             ),
+            opt(
+                "outcome",
+                "string",
+                "`done`: the host ended a turn that finished (a room turn's end), so its turn is recorded done, not cancelled. Not with requeue.",
+            ),
         ],
     ),
     host(
