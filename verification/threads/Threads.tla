@@ -70,6 +70,8 @@ CONSTANTS
     AbandonSettlesEarly,   \* FALSE in the code: stop leaves the claim `ending` until the group is gone (settle_gone)
     PromptFollowsClaim,    \* TRUE in the code: a step-7 reload that ends on another session gives the claim up (writer_turn.rs
                            \* reload_under_claim); FALSE (broken): the prompt goes to that session, the claim names the old one
+    ReloadFresh,           \* W reload_under_claim: the load under the claim may end on a session no turn has prompted (the claimed one has no
+                           \* transcript, a restart made a new process): the lane moves to that session. FALSE in the rows that do not look at it
     LostStop,              \* W abandon / End::Room: the stop may not reach the core (core down, a refusal) and the host forgets the
                            \* turn before its resend lands: FALSE in the rows that do not look at that gap (state space)
     CoreReaps,             \* X claims.rs end_gone (the daemon's tick): a running host turn claim whose process and group are gone
@@ -220,7 +222,7 @@ TypeOK ==
     /\ lk \in [Sids -> Terminals \cup {"none", "host"}] /\ eng \in {0} \cup Sids /\ ld \in {0, 1, 2, 3, 4}
     /\ ot \in BOOLEAN /\ na \subseteq Terminals /\ gate \in {"ok", "held"} /\ again \in BOOLEAN /\ pend \in BOOLEAN
     /\ ev \subseteq {"held", "busy", "settled", "deadrefused", "died", "killed", "failover", "restart", "restartlocked",
-                     "offturn", "lockout", "lockalone", "lost", "abandoned", "cleared", "stoplost", "reaped"}
+                     "offturn", "lockout", "lockalone", "lost", "abandoned", "cleared", "stoplost", "reaped", "reloaded"}
 
 -----------------------------------------------------------------------------
 Init ==
@@ -408,11 +410,37 @@ HostRedeem ==
 \* (broken: what the code did before): the prompt goes to the new session while the claim names the old one, the engine
 \* writes under a claim that is not its own.
 HostPromptsOther ==
-    /\ CoreWriter /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ CoreWriter /\ ~ReloadFresh /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
     /\ hp' = "running" /\ ot' = FALSE
     /\ \E s \in Sids \ {hcl} : eng' = s
     /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to,
                    lw, sig, n, C, lk, na, gate, again, pend, ev, ld>>
+
+\* W reload_under_claim with ReloadFresh (design 2026-12-13 step 3, 3a): the load under the claim ends on a session the claim does not
+\* name, which the lane moves to (thread_sessions) and the process has loaded; the thread continues on it (`cur`: a terminal resumes it, the empty session before is not one). The turn gives its claim up (Rel::Left: the lock
+\* back, the claim ended) and begins again as a new turn on that session: hp gated, a claim and a lock of its own, then the prompt.
+\* Once per run of the model. The claim the turn begins again on is `claim_next`'s as any: a terminal on the fresh session, or its
+\* claim, refuses it (held), which is OneWriter's to check here.
+HostReloadFresh ==
+    /\ CoreWriter /\ ReloadFresh /\ PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {hcl} : lane' = s /\ ld' = s /\ cur' = s
+    /\ cl' = RelOwn(cl)
+    /\ lk' = (IF lk[hcl] = "host" THEN [lk EXCEPT ![hcl] = "none"] ELSE lk)
+    /\ hp' = "gated" /\ hcl' = 0 /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, taking, to, lw, sig, n, C, eng,
+                   ot, na, gate, again, pend>>
+
+\* PromptFollowsClaim = FALSE (broken: what the code did before PR 2001): the prompt goes to the session the load ended on, while the
+\* claim and the lock name the old one. The engine writes under a claim that is not its own, and the conversation the core knows is
+\* not the session that has the transcript (a room's second turn is then refused as a second conversation of the epoch: R-g).
+HostPromptsFresh ==
+    /\ CoreWriter /\ ReloadFresh /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {hcl} : lane' = s /\ eng' = s /\ ld' = s /\ cur' = s
+    /\ hp' = "running" /\ ot' = FALSE /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, hcl, taking, to, lw, sig, n, C,
+                   lk, na, gate, again, pend>>
 
 \* W finish End::Done / OutOfUsage / Left: the lock is given back first (`release`), the engine is not writing; the end
 \* is reported next (HostReport). again: OutOfUsage / Left move on to the next account / session as a NEW core turn.
@@ -863,7 +891,7 @@ Scan ==
 
 Next ==
     \/ AppGate \/ BotGate_ \/ Enqueue \/ HostStart \/ HostWake \/ HostClaim \/ HostEnd \/ HostRestart
-    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostFinish \/ HostReport
+    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostReloadFresh \/ HostPromptsFresh \/ HostFinish \/ HostReport
     \/ HostGiveUp \/ HostAbandon \/ HostKill \/ HostSettle \/ HostSettleLost \/ StubDiesAlone \/ HostKilled \/ EngineDied \/ HostDied
     \/ WarmKilled \/ StubExit \/ OffTurnWrite \/ OffTurnKilled \/ HostRestartCore \/ HostAdopt \/ OrphanGone \/ GateFlip
     \/ \E s \in Sids : CoreReap(s)
@@ -965,7 +993,10 @@ LeakIsReapable ==
 
 \* C7b. A turn never prompts a session its claim does not name (writer_turn.rs: a reload that ends on another session gives
 \* the claim up; turn.rs checks the claim's session before the prompt). A room's conversation is the session, so a prompt
-\* on another one left the room with a conversation no later turn could join (R-g).
+\* on another one left the room with a conversation no later turn could join (R-g). With ReloadFresh the load under the claim does
+\* end on another session: the turn gives the claim up and begins again on it (HostReloadFresh), so what is prompted is what the new
+\* claim names; the broken form prompts it under the old claim (HostPromptsFresh, variant broken-prompt-new-session). That the core
+\* conversation names that session too (the third name) is verification/rooms/RoomBind.tla, RG3: this model's conversation is its session.
 PromptedIsClaimed == hp = "running" => eng \in {0, hcl}
 
 \* C8. A begin never stays queued behind a claim of its own that has no process any more.
@@ -986,6 +1017,8 @@ NeverLockBusy == "busy" \notin ev
 NeverAbandonEnding == hp /= "ending"
 NeverStopLost == "stoplost" \notin ev
 NeverReaped == "reaped" \notin ev
+NeverReloaded == "reloaded" \notin ev
+NeverRunsAfterReload == ~(hp = "running" /\ "reloaded" \in ev)
 NeverDied == "died" \notin ev
 NeverKilled == "killed" \notin ev
 NeverFailover == "failover" \notin ev
