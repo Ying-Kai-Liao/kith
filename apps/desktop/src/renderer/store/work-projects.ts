@@ -34,7 +34,7 @@ export class WorkProjects {
     }
     if (read !== this.reads) return
     this.sections = work.sections
-    this.smallChats = work.counts.smallChats
+    this.smallChats = work.counts?.smallChats ?? 0
     this.version++
     this.changed()
   }
