@@ -14,13 +14,14 @@ function followUpsOf(store: KithInfoStore | null): ChipFollowUp[] {
   return [...info.schedules.flatMap((s) => (s.followUp ? [s.followUp] : [])), ...info.followUpsEnded]
 }
 
-/** Scrolls to a message in the chat and flashes it; nothing when it is not loaded in the scrollback. */
-export function jumpToEntry(id: string) {
+/** Scrolls to a message in the chat and flashes it; false (and nothing done) when it is not loaded in the scrollback. */
+export function jumpToEntry(id: string): boolean {
   const row = document.querySelector(`[data-item="${CSS.escape(id)}"]`)
-  if (!row) return
+  if (!row) return false
   row.scrollIntoView({ block: 'center', behavior: 'smooth' })
   row.classList.add('follow-up-flash')
   setTimeout(() => row.classList.remove('follow-up-flash'), 1400)
+  return true
 }
 
 /** The chips under the message that made a promise, one per follow-up tied to it. */
