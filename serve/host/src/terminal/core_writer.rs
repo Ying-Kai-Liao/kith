@@ -157,7 +157,7 @@ pub struct Turn<'a> {
     pub session: Option<&'a str>,
     pub agent: &'a str,
     pub engine: &'a str,
-    /// `app`, `bot`, `wake`, `routine`, `group`...
+    /// One of the core's turn sources (`kith_core::is_turn_source`): `app`, `bot`, `room`, `schedule`...
     pub source: &'a str,
     /// The person the turn runs as; empty is the owner.
     pub person: &'a str,

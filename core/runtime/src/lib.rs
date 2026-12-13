@@ -138,6 +138,13 @@ pub use error::Error;
 pub use owner::Reached;
 pub use runtools::set_kernel_finder;
 
+/// Whether `hostclaim.enqueue` takes `source` as where a turn came from. The host's contract test asks this about every source it
+/// can send, so a source only one side knows fails there and not at a person's first message in a room.
+#[must_use]
+pub fn is_turn_source(source: &str) -> bool {
+    conversations::claims::SOURCES.contains(&source)
+}
+
 use kith_kernel::paths::Paths;
 
 use db::{MIGRATIONS, Migration, Mode, Opened};

@@ -184,6 +184,11 @@ fn answer(w: &mut World, method: &str, p: &Value) -> Answer {
             json!({"claimId": n, "generation": 1})
         }
         "hostclaim.enqueue" => {
+            // As the real core's `check_turn`: a source it does not know is refused.
+            let source = p["source"].as_str().unwrap_or_default();
+            if !kith_core::is_turn_source(source) {
+                return Answer::Refused(format!("kith-core: no such turn source {source}"));
+            }
             if w.revoked {
                 return refused("revoked");
             }
