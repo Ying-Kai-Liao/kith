@@ -10,6 +10,8 @@ import type { Page, WorkPart } from '../views/project/model'
 export class WorkProjects {
   sections: WorkPart[] = []
   version = 0
+  /** The newest read started; an answer to an older one is dropped so overlapping reloads can't write old sections over new. */
+  private reads = 0
 
   private readonly changed: () => void
   private readonly link: <T>(op: (c: HostClient) => Promise<T>) => Promise<T>
@@ -21,12 +23,14 @@ export class WorkProjects {
 
   /** Reads Work again; a host without it leaves the list as it was. */
   async load() {
+    const read = ++this.reads
     let work: Received<WorkAnswer>
     try {
       work = await this.link((c) => c.workItems())
     } catch {
       return
     }
+    if (read !== this.reads) return
     this.sections = work.sections
     this.version++
     this.changed()
