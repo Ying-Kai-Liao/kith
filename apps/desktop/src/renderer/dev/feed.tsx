@@ -3,7 +3,7 @@
 // host sends, and the empty Feed. A real store that never connects, filled by hand: no host. Not part of the app build.
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
-import { buildBoard } from '@shared/board'
+import { buildAsks } from '@shared/asks'
 import { normalizeBot, type Entry } from '@shared/models'
 import { BotStore } from '../store/bot-store'
 import type { FeedPost } from '../store/feed-posts'
@@ -60,7 +60,7 @@ const posts: FeedPost[] = [
     source: { chat: 'architect', thread: null, entry: 'e9' },
   }),
   post('p3', 'devops', 'number', 'CI got much faster today', 'Median desktop job, last 7 days.', 150, {
-    source: { chat: 'designer', thread: 't1', entry: null }, attachment: { type: 'number', value: 7.5, unit: 'min', delta: -4.2, tone: 'good' } }),
+    source: { chat: 'devops', thread: null, entry: null }, attachment: { type: 'number', value: 7.5, unit: 'min', delta: -4.2, tone: 'good' } }),
   post('p4', 'devops', 'failing', 'Nightly backup failed 3 times', 'The disk is nearly full.', 300, { streak: 3, items: [{ id: 'r1', at: 1, ok: false }, { id: 'r2', at: 2, ok: false }, { id: 'r3', at: 3, ok: false }, { id: 'r4', at: 4, ok: true }] }),
   post('p5', 'designer', 'page', 'Feed spec', 'Mac and iOS share one card.', 400, { attachment: { type: 'link', url: 'https://claude.ai/public/artifacts/feed-spec' } }),
   post('p6', 'coder', 'file', 'Release notes', 'The draft for this week.', 600, { attachment: { type: 'file', file: { id: 'f2', name: 'notes.md', size: 1800 } } }),
@@ -81,14 +81,14 @@ function demoStore(entries: [string, Entry[]][], list: FeedPost[]) {
   return store
 }
 
-const boardOf = (stores: BotStore[]) =>
-  buildBoard(stores.map((store) => ({ id: store.computer.id, hostName: store.hostName, bots: store.roster, entries: store.entries, guestPrompts: store.guestPrompts })))
+const asksOf = (stores: BotStore[]) =>
+  buildAsks(stores.map((store) => ({ id: store.computer.id, hostName: store.hostName, bots: store.roster, entries: store.entries, guestPrompts: store.guestPrompts })))
 
 const Scene = ({ stores, title }: { stores: BotStore[]; title: string }) => (
   <section style={{ margin: '0 0 24px', background: 'var(--background)', color: 'var(--kith-ink)' }}>
     <div className="kith-text-label" style={{ color: 'var(--kith-muted)', padding: '16px 24px 0' }}>{title.toUpperCase()}</div>
     <div style={{ display: 'flex', flexDirection: 'column', height: 'auto' }}>
-      <FeedView board={boardOf(stores)} stores={stores} open={() => {}} />
+      <FeedView asks={asksOf(stores)} stores={stores} open={() => {}} />
     </div>
   </section>
 )

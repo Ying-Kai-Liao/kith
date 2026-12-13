@@ -3,7 +3,7 @@ import type { HostClient } from '../client/host-client'
 import type { Page, WorkPart } from '../views/project/model'
 
 /**
- * The owner's projects on one computer: the sections of `workItems` (Board's Projects list and a project's topics) and
+ * The owner's projects on one computer: the sections of `workItems` (Work and a project's topics) and
  * the page each project is bound to (`projectPage`). Owner only; a host without either answers an error and the app
  * keeps the plain list.
  */

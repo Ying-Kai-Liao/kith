@@ -1,6 +1,7 @@
 // What the Work view draws: pure, so a node test covers the merge across computers without a screen.
 import type { Topic, WorkPart } from '../project/model.ts'
 import { topicCount } from '../project/model.ts'
+import type { Peek } from '../../../shared/handoff-peek.ts'
 
 /** One owned computer's answer: its id and the sections its `workItems` last gave. */
 export interface WorkSource {
@@ -22,6 +23,19 @@ export interface WorkGroup {
   /** The computer whose answer the glance blocks came from. */
   glanceFrom: string | null
   rows: WorkRowItem[]
+  /** Open handoffs whose receiving agent works in this project. */
+  handoffs: HandoffItem[]
+}
+
+/** An open handoff and the computer that holds it. */
+export interface HandoffItem {
+  peek: Peek
+  computerId: string
+}
+
+/** A handoff read with the project of its receiving agent (null when it has none). */
+export interface HandoffInProject extends HandoffItem {
+  project: { id: string; name: string } | null
 }
 
 export const yourTurn = (t: Topic) => !!t.ask
@@ -40,7 +54,7 @@ export function mergeWork(sources: WorkSource[]): WorkGroup[] {
       if (!s.topics.length) continue
       const key = s.project?.id ?? ''
       let g = groups.get(key)
-      if (!g) groups.set(key, (g = { project: s.project ?? null, kind: null, glance: [], glanceFrom: null, rows: [] }))
+      if (!g) groups.set(key, (g = { project: s.project ?? null, kind: null, glance: [], glanceFrom: null, rows: [], handoffs: [] }))
       g.kind ??= s.kind?.title ?? null
       // The first computer that sends glance blocks wins, so the blocks come from one answer and never mix.
       if (!g.glance.length && s.glance?.length) {
@@ -55,8 +69,38 @@ export function mergeWork(sources: WorkSource[]): WorkGroup[] {
   return [...all.filter(([k]) => k), ...all.filter(([k]) => !k)].map(([, g]) => g)
 }
 
-/** "14 topics" for a header's right side. */
-export const groupCount = (g: WorkGroup) => topicCount(g.rows.length)
+/**
+ * Open handoffs placed in their project's group, made if it has no topics; "Not in a project" stays last. Returns new
+ * groups and leaves the ones given as they were.
+ */
+export function addHandoffs(groups: WorkGroup[], handoffs: HandoffInProject[]): WorkGroup[] {
+  const out = groups.map((g) => ({ ...g, handoffs: [] as HandoffItem[] }))
+  for (const { project, ...item } of handoffs) {
+    let g = out.find((x) => (x.project?.id ?? '') === (project?.id ?? ''))
+    if (!g) {
+      g = { project, kind: null, glance: [], glanceFrom: null, rows: [], handoffs: [] }
+      if (project) out.splice(out.findIndex((x) => !x.project) < 0 ? out.length : out.findIndex((x) => !x.project), 0, g)
+      else out.push(g)
+    }
+    g.handoffs.push(item)
+  }
+  return out
+}
+
+/** One line of a group: a topic or a handoff. */
+export type WorkEntry = { kind: 'topic'; item: WorkRowItem } | { kind: 'handoff'; item: HandoffItem }
+
+const turnOf = (e: WorkEntry) => (e.kind === 'topic' ? yourTurn(e.item.topic) : e.item.peek.state === 'needsYou')
+const atOf = (e: WorkEntry) => (e.kind === 'topic' ? e.item.topic.updatedAt : (e.item.peek.answeredMs ?? e.item.peek.startedMs))
+
+/** A group's topics and handoffs together: your turn first, then the newest; a tie keeps topics before handoffs. */
+export function groupEntries(g: WorkGroup): WorkEntry[] {
+  const all: WorkEntry[] = [...g.rows.map((item): WorkEntry => ({ kind: 'topic', item })), ...g.handoffs.map((item): WorkEntry => ({ kind: 'handoff', item }))]
+  return all.sort((a, b) => Number(turnOf(b)) - Number(turnOf(a)) || atOf(b) - atOf(a))
+}
+
+/** "14 topics" for a header's right side: every row shown, a handoff counting as a topic. */
+export const groupCount = (g: WorkGroup) => topicCount(g.rows.length + g.handoffs.length)
 
 /** "coder is working", "coder and architect are working", "coder, architect and 1 more are working". */
 export function liveWord(names: string[]): string {

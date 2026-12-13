@@ -57,7 +57,7 @@ function PageCard({ store, post, file, shot }: { store: BotStore; post: FeedPost
   }
   return (
     <button type="button" className="fd-pagecard" onClick={(e) => void open(e)} aria-label={file ? `Open page ${pageName(file, post.title)}` : 'Page'}>
-      {shot && entry ? <Shot store={store} entry={entry} file={shot} /> : <span className="fd-shot fd-shot-wait" aria-hidden />}
+      {shot && entry ? <Shot store={store} entry={entry} file={shot} /> : <span className="fd-shot fd-shot-icon" aria-hidden><Icon name="doc.text" size={24} color="var(--kith-muted)" /></span>}
       <span className="fd-pagecard-text">
         <b>{pageName(file, post.title)}</b>
         <small className={error ? 'bad' : ''}>{error ? 'Could not open the page. Try again.' : 'Page'}</small>

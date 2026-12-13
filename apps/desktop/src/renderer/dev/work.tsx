@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
 import { normalizeBot, type Bot } from '@shared/models'
 import type { Topic, WorkPart } from '../views/project/model'
-import { mergeWork, type WorkRowItem } from '../views/work/model'
+import type { Peek } from '@shared/handoff-peek'
+import { addHandoffs, mergeWork, type WorkRowItem } from '../views/work/model'
 import { WorkBody } from '../views/work/WorkView'
 import '../views/project/project.css'
 import '../views/chat-window.css'
@@ -52,7 +53,13 @@ const facts = (item: WorkRowItem) => {
   return { bot, working: working.has(item.topic.id) && bot ? [bot.name] : [] }
 }
 const noop = () => {}
-const props = { facts, blockHost: {}, openRow: noop, openProject: noop, onReview: noop }
+const props = { facts, blockHost: {}, openRow: noop, handoffBot: (h: { peek: Peek }) => bots.get(h.peek.to), openHandoff: noop, openProject: noop, onReview: noop }
+/** One handoff waiting on the owner, in the Kith project: coder asked designer. */
+const handoff = {
+  peek: { id: 'h1', state: 'needsYou', brief: 'Draw the empty Feed\nWith the page icon.', from: { agent: 'coder', person: null }, to: 'designer', crossed: false, thread: null, live: null, startedMs: now - 4 * MIN, answeredMs: null } as unknown as Peek,
+  computerId: 'mac',
+  project: { id: 'kith', name: 'Kith' },
+}
 
 const Frame = ({ children }: { children: React.ReactNode }) => (
   <div style={{ display: 'flex', flexDirection: 'column', height: 900, background: 'var(--background)', color: 'var(--kith-ink)', borderBottom: '1px solid var(--kith-line)' }}>{children}</div>
@@ -61,7 +68,7 @@ const Frame = ({ children }: { children: React.ReactNode }) => (
 createRoot(document.getElementById('root')!).render(
   <>
     <Frame>
-      <WorkBody {...props} loaded groups={mergeWork([{ computerId: 'mac', sections: mac }, { computerId: 'mini', sections: mini }])} asks={{ count: 4, names: ['designer', 'coder', 'architect', 'devops'], bots: ['designer', 'coder', 'architect', 'devops'].map((n) => bots.get(n)!) }} />
+      <WorkBody {...props} loaded groups={addHandoffs(mergeWork([{ computerId: 'mac', sections: mac }, { computerId: 'mini', sections: mini }]), [handoff])} asks={{ count: 4, names: ['designer', 'coder', 'architect', 'devops'], bots: ['designer', 'coder', 'architect', 'devops'].map((n) => bots.get(n)!) }} />
     </Frame>
     <Frame>
       <WorkBody {...props} loaded groups={[]} asks={{ count: 0, names: [] }} />
