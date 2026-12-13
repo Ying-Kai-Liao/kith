@@ -1,7 +1,7 @@
 //! The `hostclaim.*` rows (M3-10f) on a real core.db: one writer per conversation, a stop that stays the writer until the
 //! process is confirmed gone, the refusals as data, and the rows open to the host principal alone.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use kith_api::Principal;
 use serde_json::{Value, json};
@@ -41,6 +41,15 @@ fn terminal(core: &mut Core, sid: &str, person: &str) -> Value {
         "hostclaim.claim",
         &json!({"conversation": sid, "kind": "terminal", "person": person, "revokeSeen": epoch}),
     )
+}
+
+/// The list the host's tests hold its sources to (`kith_api::TURN_SOURCES`) is the core's own, source for source.
+#[test]
+fn the_turn_sources_the_api_names_are_the_cores() {
+    assert_eq!(
+        crate::conversations::claims::SOURCES.as_slice(),
+        kith_api::TURN_SOURCES.as_slice()
+    );
 }
 
 #[test]
@@ -290,15 +299,20 @@ fn running_turn(core: &mut Core, sid: &str) -> (i64, i64) {
     )
     .expect("claim")
     .claim_id;
-    let started = kith_kernel::procstart::start_stamp(std::process::id()).expect("own start");
+    redeem_on(core, id, std::process::id());
+    (id, turn)
+}
+
+/// The host's redeem of `id` on process `pid` (its stub), read for its start stamp as the core compares it.
+fn redeem_on(core: &mut Core, id: i64, pid: u32) {
+    let started = kith_kernel::procstart::start_stamp(pid).expect("start stamp");
     let red = row(
         core,
         "hostclaim.redeem",
-        &json!({"claimId": id, "pid": i64::from(std::process::id()), "started": started,
+        &json!({"claimId": id, "pid": i64::from(pid), "started": started,
                 "holderInstance": "kith-serve-host"}),
     );
     assert_eq!(red["running"], true, "{red}");
-    (id, turn)
 }
 
 fn turn_state(core: &Core, turn: i64) -> String {
@@ -685,4 +699,129 @@ fn queued_lists_the_schedule_turns_no_host_began_and_says_which_ran_before() {
     assert_eq!(turns[1]["turn"], ran);
     assert_eq!(turns[1]["redeemedBefore"], true, "{listed}");
     assert!(turns[1]["job"].is_null(), "no fire row names it");
+}
+
+/// The room that wedged: a room turn's process dies before its end reaches the core (the stop was lost and the host let the turn go),
+/// so its claim stays `running` with no process and holds the conversation. The daemon's tick ends it once the process has stayed
+/// gone past the grace, the next turn of the room claims, and the host's end that comes late still settles the first turn.
+#[test]
+#[cfg(unix)]
+fn a_room_turn_whose_process_died_before_its_end_is_ended_by_the_reaper_and_the_room_goes_on() {
+    use crate::conversations::claims::{GoneSeen, REAP_GRACE_MS, reap_gone_turns};
+    let (_t, mut core, _m) = world();
+    let queued = room(&mut core, &json!({"key": "t1"}));
+    let turn = queued["turn"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{queued}"));
+    let id = crate::conversations::claims::claim(
+        &mut core,
+        &crate::conversations::claims::NewClaim {
+            conversation: "rc1",
+            kind: crate::conversations::claims::Kind::Turn,
+            person: "room-r1",
+            turn: Some(turn),
+            holder_instance: Some("kith-serve-host/7-a"),
+            account: None,
+            process: None,
+            revoke_seen: 0,
+        },
+        MS,
+    )
+    .expect("claim")
+    .claim_id;
+    // The stub of the turn: a process of its own that is killed and reaped before any end is sent.
+    let mut stub = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .expect("spawn");
+    let pid = stub.id();
+    redeem_on(&mut core, id, pid);
+    assert_eq!(
+        row(&mut core, "hostclaim.show", &json!({"conversation": "rc1"}))["claim"]["state"],
+        "running"
+    );
+    stub.kill().expect("kill");
+    stub.wait().expect("reaped");
+
+    let mut seen = GoneSeen::new();
+    let reap = |core: &mut Core, seen: &mut GoneSeen, at: i64| {
+        reap_gone_turns(core, &crate::gate::System, at, seen)
+            .expect("reap")
+            .ended
+            .iter()
+            .map(|r| r.claim)
+            .collect::<Vec<_>>()
+    };
+    // The host's own settle ends nothing: the claim is `running`, not `ending`.
+    assert!(
+        row(&mut core, "hostclaim.settle", &json!({}))["ended"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        reap(&mut core, &mut seen, MS).is_empty(),
+        "the grace starts"
+    );
+    assert_eq!(
+        terminal(&mut core, "rc1", "")["refused"],
+        "held",
+        "the dead claim still holds the room"
+    );
+    assert_eq!(reap(&mut core, &mut seen, MS + REAP_GRACE_MS), vec![id]);
+    let shown = row(&mut core, "hostclaim.show", &json!({"claimId": id}));
+    assert_eq!(shown["claim"]["state"], "ended", "{shown}");
+    assert_eq!(
+        turn_state(&core, turn),
+        "running",
+        "the reaper ends the claim only"
+    );
+    assert!(
+        terminal(&mut core, "rc1", "")["claimId"].is_i64(),
+        "the room is free again"
+    );
+    // The host's end of the first turn, late: the turn it ran is recorded done (a stop with the outcome), whoever holds the room now.
+    row(
+        &mut core,
+        "hostclaim.stop",
+        &json!({"claimId": id, "reason": "room-turn-end", "outcome": "done"}),
+    );
+    assert_eq!(turn_state(&core, turn), "done");
+}
+
+#[test]
+fn a_room_turn_end_records_the_turn_done_not_cancelled() {
+    let (_t, mut core, _m) = world();
+    let (id, turn) = running_turn(&mut core, "s1");
+    row(
+        &mut core,
+        "hostclaim.stop",
+        &json!({"claimId": id, "reason": "room-turn-end", "outcome": "done"}),
+    );
+    assert_eq!(turn_state(&core, turn), "done");
+    assert_eq!(
+        row(&mut core, "hostclaim.show", &json!({"claimId": id}))["claim"]["state"],
+        "ending",
+        "still the writer until the group is gone"
+    );
+    // A stop with no outcome is the user's: cancelled, as before.
+    let (id, turn) = running_turn(&mut core, "s2");
+    row(
+        &mut core,
+        "hostclaim.stop",
+        &json!({"claimId": id, "reason": "stopped by the user"}),
+    );
+    assert_eq!(turn_state(&core, turn), "cancelled");
+    // The outcome is `done` and nothing else, and not with a requeue.
+    let (id, _) = running_turn(&mut core, "s3");
+    for bad in [
+        json!({"outcome": "failed"}),
+        json!({"outcome": "done", "requeue": true}),
+    ] {
+        let mut p = json!({"claimId": id, "reason": "x"});
+        for (k, v) in bad.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        assert!(call_at(&mut core, "hostclaim.stop", &p, MS).is_err(), "{p}");
+    }
 }

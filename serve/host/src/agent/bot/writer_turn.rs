@@ -114,6 +114,24 @@ pub(super) fn end_report(core: &CoreWriter, run: &Running, end: End) -> Finished
     cancelled(core, run, end, core.retry_end(run, end))
 }
 
+/// The source of a turn at `hostclaim.enqueue`: one of the core's own (`conversations::claims::SOURCES`), which refuses any other.
+/// The core reads a source for one thing: `schedule`, `wake` and `ask` turns are detached runs (pulled and run by the host as processes
+/// of their own, and `wake` turns are also rolled back and fenced by that word). Any other source is a label, so what a turn may do
+/// comes from its person, level and basis, never from this word.
+/// - a turn in a room is `room`; the basis fields that make it a room turn travel with it (`room_fields`);
+/// - a routine run the host starts itself (a run of its own store; one the core fired and the host pulled is not enqueued again) is
+///   `schedule`, what the core calls the same routine when it fires it;
+/// - a message in the chat and a turn the agent opens by itself in that lane (`off`) are `app`: the same lane, person and session as
+///   the turn before. Not `wake`: that is the core's wake queue (an agent woken by a card or a request), which the agent's own
+///   work never went through.
+pub(super) fn source_of(off: bool, routine: bool, group: bool) -> &'static str {
+    match (off, routine, group) {
+        (false, true, _) => "schedule",
+        (false, false, true) => "room",
+        _ => "app",
+    }
+}
+
 impl Actor {
     /// `begin` on the process's stub, on a blocking thread. The stub goes out of its [`Proc`] for the call and comes back. `Ok` is
     /// the answer and whether the process was restarted meanwhile (a stub that failed, or an account switch): its connection is
@@ -180,15 +198,7 @@ impl Actor {
 
     /// What the claim names the turn: its source for the core's rows.
     fn turn_source(&self, off: bool) -> &'static str {
-        if off {
-            "off"
-        } else if self.active_routine.is_some() {
-            "routine"
-        } else if self.active_group.is_some() {
-            "group"
-        } else {
-            "app"
-        }
+        source_of(off, self.active_routine.is_some(), self.active_group.is_some())
     }
 
     /// The turn to begin, from what its item carried (the epochs are read now when it was accepted outside Writer mode).
@@ -245,10 +255,16 @@ impl Actor {
     /// transcript sync under the lock (design 1.3 step 7). `Ok(false)`: the mode is not Writer (the caller takes the files path).
     /// A begin that cannot run now is a [`WriterWait`]; any other answer that is not `Running` is the error the start fails with.
     pub(super) async fn writer_claim(&mut self, sid: &str, lane: &crate::store::Lane, off: bool) -> Result<bool> {
+        // First: settling the last turn's end can drop the connection (a room turn's end stops its process), and what is asked
+        // next is whether the process has a stub.
+        let had_process = self.conn.is_some();
+        self.writer_settle_end().await;
+        if had_process && self.conn.is_none() {
+            bail!("the agent process is gone");
+        }
         let Some(core) = self.conn.as_ref().and_then(|c| c.writer.as_ref()).map(|p| p.core.clone()) else {
             return Ok(false);
         };
-        self.writer_settle_end().await;
         if self.writer.run.as_ref().is_some_and(|r| r.conversation == sid) {
             return Ok(true);
         }
@@ -309,8 +325,9 @@ impl Actor {
         let claim = self.writer.run.as_ref().map(|r| r.run.claim);
         if restarted {
             // A new process has loaded nothing: its session loads under the lock, as a reload does.
-            self.writer_reload(lane).await?;
-            self.note_ran(sid, claim);
+            if let Some(next) = self.reload_under_claim(lane, sid, claim).await? {
+                return Ok(Some(next));
+            }
         }
         let mut synced = crate::terminal::sync_for_turn(&self.hub, lane, sid).await?;
         // A claim of someone else on this conversation above the last this process ran under (a lock-only `--direct` run leaves no
@@ -337,9 +354,7 @@ impl Actor {
                 if let Some(c) = self.conn.as_mut() {
                     c.loaded.remove(sid);
                 }
-                self.writer_reload(lane).await?;
-                self.note_ran(sid, claim);
-                Ok(None)
+                self.reload_under_claim(lane, sid, claim).await
             }
             crate::terminal::Synced::Forked { .. } => {
                 // The claim is on the session the thread left: ended with the process alive (an abandon would have the core kill it),
@@ -353,21 +368,47 @@ impl Actor {
                 }
                 self.writer_reload(lane).await?;
                 let next = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
-                if let Some(acc) = self.writer.acc.as_mut() {
-                    acc.turn = None;
-                    acc.key = new_turn_key();
-                }
+                self.begin_again();
                 Ok(Some(next))
             }
         }
     }
 
+    /// The session loads again under the claim `sid` was begun with. A load that could not load it (a session no turn has prompted
+    /// has no transcript) starts another, and the turn's claim names a session that is not the one that would be prompted: the claim
+    /// is given up and the turn begins again on the new one, as after a fork. A session is never prompted that its claim does not name.
+    async fn reload_under_claim(
+        &mut self,
+        lane: &crate::store::Lane,
+        sid: &str,
+        claim: Option<i64>,
+    ) -> Result<Option<String>> {
+        self.writer_reload(lane).await?;
+        let next = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
+        if next == sid {
+            self.note_ran(sid, claim);
+            return Ok(None);
+        }
+        self.writer_give_up(Rel::Left).await;
+        self.begin_again();
+        Ok(Some(next))
+    }
+
+    /// The next begin is a new turn (a given-up one is cancelled), with a key of its own.
+    fn begin_again(&mut self) {
+        if let Some(acc) = self.writer.acc.as_mut() {
+            acc.turn = None;
+            acc.key = new_turn_key();
+        }
+    }
+
     /// Whether someone else claimed `sid` since this process last ran a turn on it (`CoreWriter::claim_since`). No record: the
     /// session was loaded outside a begin (`claim_before_load` only registers the row) and nobody can say what wrote since, so it
-    /// reads as moved, once per session per process. A restart records its own load first.
+    /// reads as moved, once per session per process (not one the process made itself). A restart records its own load first.
     async fn newer_claim(&mut self, sid: &str, claim: i64) -> bool {
         let Some(proc) = self.conn.as_ref().and_then(|c| c.writer.as_ref()) else { return false };
-        let Some(after) = proc.ran.get(sid).copied() else { return true };
+        // A session this process made has no claim of anyone else to look for.
+        let Some(after) = proc.ran.get(sid).copied() else { return !proc.made.contains(sid) };
         let (core, sid) = (proc.core.clone(), sid.to_owned());
         tokio::task::spawn_blocking(move || core.claim_since(&sid, after, claim)).await.unwrap_or(true)
     }
@@ -605,3 +646,7 @@ impl Actor {
         self.writer.dirty = true;
     }
 }
+
+#[cfg(test)]
+#[path = "writer_source_tests.rs"]
+mod source_tests;

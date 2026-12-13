@@ -157,7 +157,7 @@ pub struct Turn<'a> {
     pub session: Option<&'a str>,
     pub agent: &'a str,
     pub engine: &'a str,
-    /// `app`, `bot`, `wake`, `routine`, `group`...
+    /// One of the core's turn sources (`kith_api::TURN_SOURCES`): `app`, `bot`, `room`, `schedule`...
     pub source: &'a str,
     /// The person the turn runs as; empty is the owner.
     pub person: &'a str,
@@ -883,12 +883,16 @@ impl CoreWriter {
     pub fn finish(&self, run: &Running, conversation: &str, stub: &mut dyn WarmStub, end: End) -> Finished {
         match end {
             End::Room => {
-                strays::forget_turn(run.turn);
-                let _ = self.call("hostclaim.stop", &json!({"claimId": run.claim, "reason": "room-turn-end"}));
+                // The group is killed whether or not the core took the stop; a stop it did not take is sent again (with the settle) by
+                // `send_end`, on the caller's slow tick.
+                let stopped = self.stop_room_turn(run);
                 stub.kill_group();
                 // Forgotten once confirmed gone: `end_gone` then ends the claim; until then the core keeps the row to kill.
                 let gone = self.settle_gone(run.pid, &run.started);
-                Finished::RoomEnded { gone }
+                match stopped {
+                    Ok(()) => Finished::RoomEnded { gone },
+                    Err(why) => Finished::ReportLost(why),
+                }
             }
             End::Killed | End::Died | End::Abandoned => self.retry_end(run, end),
             End::Done | End::OutOfUsage | End::Left => {
@@ -922,7 +926,7 @@ impl CoreWriter {
 
     /// Sends the end report of `run` again, after [`Finished::ReportLost`]: the lock is already released, so only the report
     /// goes (a report on a claim the core has ended is stored and changes nothing). The caller retries on its slow tick until
-    /// it gets [`Finished::Reported`]; a begin of the conversation never ends the claim for it. A room end has no report.
+    /// it gets [`Finished::Reported`]; a begin of the conversation never ends the claim for it. A room end is the stop, then the settle.
     ///
     /// A stub that is gone while its group is not (on macOS nothing kills the engine with its stub) has that group killed first
     /// ([`reap_orphan`]): the claim may end only once the group is gone, else a second writer could claim while the engine
@@ -940,7 +944,15 @@ impl CoreWriter {
             End::Done => self.report(run.claim, "done", pid, &json!({})),
             End::OutOfUsage => self.report(run.claim, "exit", pid, &json!({"out_of_usage": true})),
             End::Killed | End::Died | End::Left => self.report(run.claim, "exit", pid, &json!({})),
-            End::Room => return Finished::RoomEnded { gone: reaped && !pid_runs(run.pid) },
+            // A room turn's end is the stop, as in `finish`, also when the process is already gone (a stub that died, an end sent
+            // again): a claim only reported on stays `running` with a dead pid and holds the conversation. A stop is answered for a
+            // claim that has ended too, so a repeat is harmless.
+            End::Room => {
+                return match self.stop_room_turn(run) {
+                    Ok(()) => Finished::RoomEnded { gone: reaped && self.settle_gone(run.pid, &run.started) },
+                    Err(why) => Finished::ReportLost(why),
+                };
+            }
             End::Abandoned => {
                 return match self.stop_abandoned(run.claim) {
                     Ok(()) => {
@@ -976,6 +988,14 @@ impl CoreWriter {
             Ok(()) => Finished::Reported,
             Err(why) => Finished::ReportLost(why),
         }
+    }
+
+    /// The stop that ends a room turn at the core (its turn recorded `done`, not cancelled and not requeued: the turn finished; the
+    /// process killed by the caller).
+    fn stop_room_turn(&self, run: &Running) -> Result<(), String> {
+        strays::forget_turn(run.turn);
+        self.data("hostclaim.stop", &json!({"claimId": run.claim, "reason": "room-turn-end", "outcome": "done"}))
+            .map(drop)
     }
 
     fn stop_abandoned(&self, claim: i64) -> Result<(), String> {

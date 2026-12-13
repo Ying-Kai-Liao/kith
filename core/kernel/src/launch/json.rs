@@ -11,6 +11,26 @@ use super::assemble::get;
 use super::plan::Plan;
 use crate::secrets::pyjson;
 
+/// The `kithpermit` entry of the plan's MCP config without its env (a token never belongs in this object), when wanted.
+fn permit_server(permit_mcp: &str, wanted: bool) -> Value {
+    if !wanted {
+        return Value::Null;
+    }
+    let entry = serde_json::from_str::<Value>(permit_mcp)
+        .ok()
+        .and_then(|v| v["mcpServers"]["kithpermit"].as_object().cloned());
+    let Some(entry) = entry else {
+        return Value::Null;
+    };
+    let mut out = Map::new();
+    for k in ["command", "args"] {
+        if let Some(v) = entry.get(k) {
+            out.insert(k.to_owned(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
 /// The launch object's text.
 pub fn emit_json(plan: &Plan) -> String {
     let Plan {
@@ -42,7 +62,7 @@ pub fn emit_json(plan: &Plan) -> String {
         caller: _,
         resume: _,
         out_format: _,
-        permit_mcp: _,
+        permit_mcp,
         granted: _,
     } = plan;
     let (claude, p_owner) = (*claude, *p_owner);
@@ -139,6 +159,18 @@ pub fn emit_json(plan: &Plan) -> String {
     put("provider", nz("KITH_PROVIDER"));
     put("account", nz("KITH_ACCOUNT"));
     put("account_id", nz("KITH_ACCOUNT_ID"));
+    // the host gives a non-Claude owner lane (a Codex app-chat turn) the routine and follow-up tools: the server's command and
+    // args only, the host adds the token and the tool list. A person's launch never carries it, and where there is none the key
+    // is left out (a Claude launch prints what it always printed).
+    let server = permit_server(permit_mcp, p_owner && !claude);
+    if !server.is_null() {
+        put("permit_server", server);
+    }
+    // the host gives a non-Claude owner lane the engine's proxied network by this (the same rule as a one-shot's
+    // KITH_RUN_NETWORK); printed only when true so every other launch prints what it always printed.
+    if !claude && out.run_network(p_owner) {
+        put("run_network", json!(true));
+    }
     if let Some(sp) = spec {
         for k in ["engine", "acp", "role_prompt", "registry"] {
             put(k, sp.get(k).cloned().unwrap_or(Value::Null));
@@ -146,4 +178,23 @@ pub fn emit_json(plan: &Plan) -> String {
     }
     let _ = std::io::stdout().flush();
     pyjson::dumps(&Value::Object(obj))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PERMIT: &str = r#"{"mcpServers":{"kithpermit":{"command":"/b/kith","args":["kernel","permit"],"env":{"KITH_ASK_TOKEN":"t"}}}}"#;
+
+    #[test]
+    fn the_permit_server_is_the_owner_non_claude_entry_without_its_env() {
+        let got = permit_server(PERMIT, true);
+        assert_eq!(got["command"], "/b/kith");
+        assert_eq!(got["args"], json!(["kernel", "permit"]));
+        assert!(got.get("env").is_none());
+        // a Claude run or a person's launch: none
+        assert!(permit_server(PERMIT, false).is_null());
+        assert!(permit_server("", true).is_null());
+        assert!(permit_server("{}", true).is_null());
+    }
 }

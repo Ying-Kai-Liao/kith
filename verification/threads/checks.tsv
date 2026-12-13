@@ -4,6 +4,11 @@
 #   The second row a channel run or wake attaches on its work key (claim.attach, after the session's claim the model has).
 #   A pulled turn whose conversation is not its session (a scheduled run on a fresh session): its core row is on the
 #   conversation, so against a terminal on that session only the stub's lock excludes (lk, not cl).
+#   A room end whose stop the core did not take (the end is sent again on the slow tick until it is, writer_turn.rs lost): a
+#   lost end report is the liveness gap above; the stop itself is the abandon's (HostAbandon, HostKill, HostSettle).
+#   ReloadFresh (2026-12-14): the load under the claim ends on another session once per run; a session no turn has prompted is not tracked
+#   (the process loaded it or not is `ld`), and the conversation is the session, so the core's binding of a conversation to a session
+#   (a room's R-g conversation of an epoch) is RoomBind.tla's (verification/rooms), not this model's.
 #   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
@@ -78,6 +83,7 @@ core	INVARIANT	TerminalCovered	pass
 core	PROPERTY	ClaimsExclusive	pass
 core	INVARIANT	NoLeakedClaim	pass
 core	INVARIANT	NeverRefusedByDeadOwnClaim	pass
+core	INVARIANT	PromptedIsClaimed	pass
 # a gate that is not ok:true is Held. An owner run on the lock alone while the core is not answering, next to an off-turn
 # wake that writes with no lock and no claim: the stub clears it (L-clear, design 2026-11-16: holding the lock and before
 # claude starts, every warm process marked loaded on the conversation is killed and gone, or the run is busy). The code with
@@ -136,5 +142,38 @@ core-abandon-settles-early	INVARIANT	ClaimOutlivesEngine	fail
 core-external-ignores-warm	INVARIANT	OneWriter	fail
 core-claim-next-ignores-held	PROPERTY	ClaimsExclusive	fail
 core-died-no-report	INVARIANT	NoLeakedClaim	fail
+core-prompt-unclaimed	INVARIANT	PromptedIsClaimed	fail
 core-no-gate-read	PROPERTY	NoBeginWhileHeld	fail
 core-no-settle-own	INVARIANT	NeverRefusedByDeadOwnClaim	fail
+# --- the lost stop and the core's reaper (I3: every host turn claim ends). A room end's (or an abandon's) stop the core did not take
+# leaves the claim `running` with no process: end_gone ends only `ending` claims, so it held the conversation for ever unless the
+# host's resend landed first. The daemon's tick now ends a running host turn claim whose process and group are gone (CoreReap).
+# core-lost-stop: no reaper, the leak is there (C7), and it is one the reaper has grounds for (the process and its group are gone)
+core-lost-stop	INVARIANT	NoLeakedClaim	fail
+core-lost-stop	INVARIANT	LeakIsReapable	pass
+core-lost-stop	INVARIANT	NeverStopLost	fail
+core-reaper	INVARIANT	NoLeakedClaim	pass
+core-reaper	INVARIANT	LeakIsReapable	pass
+core-reaper	INVARIANT	ClaimOutlivesEngine	pass
+core-reaper	INVARIANT	EngineCovered	pass
+core-reaper	INVARIANT	OneWriter	pass
+core-reaper	INVARIANT	NeverReaped	fail
+# the stub alone is judged: an engine that outlived its stub loses its claim row while it writes (C2)
+broken-reap-stub-only	INVARIANT	ClaimOutlivesEngine	fail
+# --- the load under the claim ends on a session the claim does not name (design 2026-12-13, step 3a): a room's session that no turn
+# prompted has no transcript, so the next process starts another and the lane moves to it. The turn gives its claim up and begins
+# again on that session (HostReloadFresh), as a new turn: what it prompts is what its new claim names, and the other writers' rules
+# (OneWriter, the claim and the lock) hold on the way. Before PR 2001 it prompted the fresh session under the old claim
+# (HostPromptsFresh, broken-prompt-new-session). That the core's conversation names the same session is not here (this model's
+# conversation is its session): verification/rooms/RoomBind.tla, RG3 and RG4.
+core-reload-fresh	INVARIANT	TypeOK	pass
+core-reload-fresh	INVARIANT	PromptedIsClaimed	pass
+core-reload-fresh	INVARIANT	OneWriter	pass
+core-reload-fresh	INVARIANT	ClaimOutlivesEngine	pass
+core-reload-fresh	INVARIANT	EngineCovered	pass
+core-reload-fresh	INVARIANT	LockCoversRunning	pass
+core-reload-fresh	INVARIANT	NoLeakedClaim	pass
+core-reload-fresh	PROPERTY	ClaimsExclusive	pass
+core-reload-fresh	INVARIANT	NeverReloaded	fail
+core-reload-fresh	INVARIANT	NeverRunsAfterReload	fail
+broken-prompt-new-session	INVARIANT	PromptedIsClaimed	fail

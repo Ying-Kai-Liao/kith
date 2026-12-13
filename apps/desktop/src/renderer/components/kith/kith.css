@@ -10,7 +10,6 @@
 .kc-turn,
 .kc-dock-wrap,
 .kc-banner,
-.kc-switch,
 .kc-confirm,
 .kc-divider {
   font-family: var(--font-ui);
@@ -24,7 +23,6 @@
   .kc-thread-arrow,
   .kc-dock button,
   .kc-dock-call,
-  .kc-switch-item,
   .kc-glass-button,
   .kc-banner-button,
   .kc-held-stop,
@@ -49,7 +47,6 @@
 .kc-dock button:focus-visible,
 .kc-dock-field:focus-visible,
 .kc-dock-call:focus-visible,
-.kc-switch-item:focus-visible,
 .kc-glass-button:focus-visible,
 .kc-banner-button:focus-visible,
 .kc-held-stop:focus-visible,
@@ -769,25 +766,6 @@
 }
 
 /* ---- Top bar ---- */
-.kc-switch {
-  display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-  border-radius: var(--kith-radius-chip);
-}
-.kc-switch-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 16px;
-  border-radius: var(--kith-radius-chip);
-  color: var(--kith-muted);
-}
-.kc-switch-item.selected {
-  color: var(--kith-ink);
-  background: color-mix(in srgb, var(--kith-ink) 9%, transparent);
-}
 .kc-glass-button {
   display: grid;
   place-items: center;

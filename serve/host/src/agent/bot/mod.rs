@@ -211,6 +211,8 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         queue: VecDeque::new(),
         seg: Seg::None,
         tools: HashMap::new(),
+        mcp_calls: HashMap::new(),
+        box_noted: None,
         plan_entry: None,
         plan_card: None,
         last_text: None,
@@ -234,6 +236,8 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         conn_members: crate::agent::hq::Members::Unknown,
         conn_gen: 0,
         conn_team: false,
+        conn_box: false,
+        conn_permit: None,
         backup_sessions: HashMap::new(),
         preface: None,
         attempt_prompt: None,
@@ -426,6 +430,11 @@ struct Actor {
     queue: VecDeque<Queued>,
     seg: Seg,
     tools: HashMap<String, String>,
+    /// `toolCallId` -> the MCP server of each tool call reported (`rawInput.server`, codex-acp): its permission ask
+    /// carries the call's id and no input. Ids are unique, so stale ones are harmless; `note_mcp_call` bounds it.
+    mcp_calls: HashMap<String, String>,
+    /// The turn that already told the chat a box kept a command inside the agent's folders (once per turn).
+    box_noted: Option<i64>,
     plan_entry: Option<String>,
     /// The Plan card (a notice) drawn from `plan_entry`, rewritten with each plan update.
     plan_card: Option<String>,
@@ -472,6 +481,11 @@ struct Actor {
     conn_gen: i64,
     /// Whether the process was started with a lead's team token (see `ensure_hq_session`).
     conn_team: bool,
+    /// Whether the process was started in a Codex box (see `Launch::codex_box`): its permission asks are escapes.
+    conn_box: bool,
+    /// The owner ask token and socket of a Codex lane's process (`KITH_ASK_*`): only ever in the `kithpermit` entry of each
+    /// session's `mcpServers`, never in the process env, which the engine's shells inherit.
+    conn_permit: Option<Vec<(String, String)>>,
     /// The sessions a backup entry holds for this actor, by (entry, thread root or empty). Kept in memory only: the
     /// stored sessions are the agent's own, which come back when its limit lifts.
     backup_sessions: HashMap<(String, String), String>,
