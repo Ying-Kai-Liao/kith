@@ -990,10 +990,12 @@ impl CoreWriter {
         }
     }
 
-    /// The stop that ends a room turn at the core (its turn cancelled, not requeued; the process killed by the caller).
+    /// The stop that ends a room turn at the core (its turn recorded `done`, not cancelled and not requeued: the turn finished; the
+    /// process killed by the caller).
     fn stop_room_turn(&self, run: &Running) -> Result<(), String> {
         strays::forget_turn(run.turn);
-        self.data("hostclaim.stop", &json!({"claimId": run.claim, "reason": "room-turn-end"})).map(drop)
+        self.data("hostclaim.stop", &json!({"claimId": run.claim, "reason": "room-turn-end", "outcome": "done"}))
+            .map(drop)
     }
 
     fn stop_abandoned(&self, claim: i64) -> Result<(), String> {
