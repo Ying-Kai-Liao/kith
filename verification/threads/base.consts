@@ -36,6 +36,7 @@ DiedReports = TRUE
 FailoverReclaims = TRUE
 AbandonKeepsLock = TRUE
 AbandonSettlesEarly = FALSE
+PromptFollowsClaim = TRUE
 RestartKeepsClaim = TRUE
 ExternalChecksWarm = TRUE
 RequireStub = TRUE

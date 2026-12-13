@@ -68,6 +68,9 @@ pub(crate) struct World {
     pub fired: Vec<Value>,
     /// `hostclaim.adopt` answers as a core that is down, this many times (the gate and every other call still answer).
     pub adopt_down: u32,
+    /// (person, agent, conversation): a room person has one conversation per agent, as the core's R-g holds one per room, agent and
+    /// join epoch (the epoch is not modelled: a test's room has one).
+    pub room_convs: Vec<(String, String, String)>,
 }
 
 /// An ended claim of `conv` as the core would list it.
@@ -135,6 +138,20 @@ impl World {
                 }
                 if self.revoke_enqueue {
                     return refused("revoked");
+                }
+                // R-g (`conversations::basis`): a second conversation of the same room and agent is refused.
+                let (who, agent) = (p["person"].as_str().unwrap_or_default(), p["agent"].as_str().unwrap_or_default());
+                if who.starts_with("room-") {
+                    match self.room_convs.iter().find(|c| c.0 == who && c.1 == agent) {
+                        Some(c) if c.2 != conv => {
+                            return Answer::Refused(format!(
+                                "kith-core: room {who} already has conversation {} for {agent} at join epoch 0; a second one is refused",
+                                c.2
+                            ));
+                        }
+                        Some(_) => {}
+                        None => self.room_convs.push((who.to_owned(), agent.to_owned(), conv.clone())),
+                    }
                 }
                 let key = p["key"].as_str().expect("every enqueue carries a key").to_owned();
                 let seen = self.keys.iter().find(|k| k.0 == conv && k.1 == key).map(|k| k.2);
@@ -1136,6 +1153,35 @@ async fn a_room_level_turn_ends_with_a_stop_a_kill_and_the_process_forgotten() {
     assert!(stub.killed.get());
     assert!(r.w().procs.is_empty(), "forgotten once gone");
     assert_eq!(r.claim_state(1), "ended", "end_gone ended it");
+}
+
+/// A room end that does not go through `finish` (the stub died, the end is sent again on the slow tick) is still the stop: a claim
+/// that is only reported on stays `running` with a dead pid and holds the conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_room_end_of_a_gone_stub_still_stops_the_claim() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let run = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    stub.kill_now();
+    assert_eq!(r.writer.retry_end(&run, End::Room), Finished::RoomEnded { gone: true });
+    let stops: Vec<_> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.stop").map(|(_, p)| p.clone()).collect();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0]["reason"], "room-turn-end");
+    assert_eq!(r.claim_state(run.claim), "ended", "the stop, then the settle of a gone process");
+}
+
+/// The stop the core did not answer is lost, and sent again: the end of a room turn is not taken until the core has the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_room_end_the_core_did_not_take_is_lost_and_sent_again() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let run = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    stub.kill_now();
+    r.w().down = true;
+    assert!(matches!(r.writer.retry_end(&run, End::Room), Finished::ReportLost(_)));
+    r.w().down = false;
+    assert_eq!(r.writer.retry_end(&run, End::Room), Finished::RoomEnded { gone: true });
+    assert_eq!(r.claim_state(run.claim), "ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

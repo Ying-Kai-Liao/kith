@@ -18,7 +18,13 @@ set -euo pipefail
 # Re-read 2026-12-13 at b4faf65b4 (the host's turn sources, writer_turn.rs source_of): a turn's source is a label the model has no
 # variable for (no step reads it for a conversation that is not a detached run's); the scripted cores' tests and core_writer.rs's
 # doc comment changed, no step. Model unchanged; run.sh: every row as expected.
-SYNC=b4faf65b467d9adb8a75aa3d22fa15aee37ba4b3
+# Re-read 2026-12-13 at c0405c3b0 (a room turn's second turn, writer_turn.rs / turn.rs / core_writer.rs / writer.rs): a session this
+# process made is not reloaded (newer_claim); a reload that ends on another session gives the claim up (Rel::Left, the HostGiveUp step)
+# and the turn begins again, and turn.rs refuses a prompt on a session the claim does not name (new: HostPromptsOther, the broken
+# form, and PromptedIsClaimed, variant core-prompt-unclaimed); a room end is the stop whichever path reaches it (the abandon's
+# order, HostAbandon / HostKill / HostSettle) and the settle of the last end comes before the next start asks for a stub.
+# The lost stop's resend is the liveness gap in checks.tsv. run.sh: every row as expected.
+SYNC=c0405c3b0e5b5fad61f79823f07c3b3d34df0a4f
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
