@@ -4,6 +4,7 @@
 
 use super::Env;
 use super::access::{request_access, request_secret};
+use super::ask_agent;
 #[cfg(unix)]
 use super::bug::report_bug;
 use super::call::{call_person, has_pair};
@@ -220,6 +221,10 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             if routine::available(env) {
                 tools.extend(routine::defs());
             }
+            // and to ask another agent (`kith ask`), for a run that cannot reach Kith from Bash; the host judges the token again
+            if ask_agent::available(env) {
+                tools.extend(ask_agent::defs());
+            }
             // the call pair is only in the entry of an owner's codex run (exec.rs `codex_feed`); the host judges it again
             if has_pair(env) {
                 tools.push(call_def());
@@ -294,6 +299,10 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("routine_add") => args(|m, e, _| routine::routine_add(m, e)),
         Some("routines") => args(|m, e, _| routine::routines(m, e)),
         Some("routine_remove") => args(|m, e, _| routine::routine_remove(m, e)),
+        Some(n) if ask_agent::TOOLS.contains(&n) && !ask_agent::available(env) => {
+            Ok(text("Asking other agents is not available to this run."))
+        }
+        Some("ask_agent") => args(|m, e, _| ask_agent::ask_agent(m, e)),
         Some("ask_helper") => args(ask_helper),
         Some("run_door") => args(run_door),
         Some("report_bug") => args(report_bug),

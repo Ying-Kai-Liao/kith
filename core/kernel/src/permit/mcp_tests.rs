@@ -118,7 +118,8 @@ fn the_tool_list_follows_the_environment() {
             "follow_up_cancel",
             "routine_add",
             "routines",
-            "routine_remove"
+            "routine_remove",
+            "ask_agent"
         ]
     );
     // the Feed is the owner's: an owner token on a run that names a person is not offered it
