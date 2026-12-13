@@ -430,12 +430,31 @@ fn an_empty_job_list_is_not_read_as_every_job_gone() {
     assert_eq!(s.fu_get(&made.id).unwrap().state, "set", "left for a pass that can read the file");
 }
 
-/// A finished run as `schedule.jobs` shows it in `last`, for a time of `at` ms: the core's slot is the minute it fires,
-/// the time rounded up.
-fn finished_run(at: i64) -> Value {
+/// A fire as `schedule.jobs` shows it in `last`, for a time of `at` ms, with its turn's `state` (`running` is true only for
+/// a claimed turn whose process is alive): the core's slot is the minute it fires, the time rounded up.
+fn fired_run(at: i64, state: &str) -> Value {
     let minute = (at + MIN - 1).div_euclid(MIN) * MIN;
     let slot = chrono::DateTime::from_timestamp_millis(minute).unwrap().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    json!({"slot": slot, "running": false})
+    json!({"slot": slot, "state": state, "running": false})
+}
+
+fn finished_run(at: i64) -> Value {
+    fired_run(at, "done")
+}
+
+#[test]
+fn a_fire_whose_turn_has_not_run_does_not_end_the_row_as_fired() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    // Queued behind the agent's other work, then claimed by a process that is gone: neither has run.
+    for state in ["queued", "running"] {
+        c.edit("personal", &made.job_id, "last", &fired_run(NOW + HOUR, state));
+        sweep_once(&s, &c, NOW + HOUR + 20 * MIN);
+        assert_eq!(s.fu_get(&made.id).unwrap().state, "set", "{state}: still waiting for its turn");
+    }
+    c.edit("personal", &made.job_id, "last", &finished_run(NOW + HOUR));
+    sweep_once(&s, &c, NOW + HOUR + 30 * MIN);
+    assert_eq!(s.fu_get(&made.id).unwrap().ended_kind.as_deref(), Some("fired"));
 }
 
 #[test]

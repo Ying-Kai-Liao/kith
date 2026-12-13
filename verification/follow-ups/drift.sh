@@ -8,10 +8,10 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
-# end marking by row id and the sweep counting only a run of the row's own time). What it leaves out, and what the code
-# does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
-SYNC=642a5e565f850fe3117d4d6c50f77d63783f396e
+# The commit at which the model was last confirmed to describe the files below (coder/20261211-schedule-last-fire, 2026-12-11:
+# replace, the run's end marking by row id, the sweep counting only a run of the row's own time whose turn is done). What it
+# leaves out, and what the code does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
+SYNC=7777e06b59fb02e36c65d69f5a30545a367f2506
 
 FILES=(
   serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)

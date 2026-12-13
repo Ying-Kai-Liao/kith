@@ -179,7 +179,9 @@ Fire2 == /\ s2 = "set" /\ Match2
          /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch,
                         runEnded, s2, rT2, end2>>
 
-\* The sweep ends a live row `fired` when the job's last run is over, whether or not its launch marked it.
+\* The sweep ends a live row `fired` when the job's last run is over, whether or not its launch marked it. The code also waits
+\* for that run's turn to be done (sweep.rs ran: last.state = "done", not queued, parked or failed); left out here, since it
+\* only takes sweep steps away and no fairness rests on these two.
 SweepFiredByLast == /\ state = "set" /\ Match /\ lastSlot # NoRun /\ (~SlotCheck \/ lastSlot = rT)
                     /\ state' = "ended" /\ endedBy' = "fired"
                     /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>> /\ UNCHANGED r2
