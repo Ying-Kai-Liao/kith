@@ -10,7 +10,7 @@ struct SignInButtons: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if account.showsAppleSignIn {
+            if account.showsAppleSignIn || DemoScreens.active {
             Button { Task { await account.signIn(provider: .apple) } } label: {
                 ZStack {
                     HStack(spacing: 10) {
@@ -21,7 +21,7 @@ struct SignInButtons: View {
                     if account.isBusy { Spinner(size: 18) }
                 }
                 .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 50)
+                .frame(maxWidth: .infinity, minHeight: 26)
             }
             .buttonStyle(.primary)
             .disabled(account.isBusy)

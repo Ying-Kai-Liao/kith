@@ -40,6 +40,10 @@ struct RoutinePage: View {
     var body: some View {
         shell
             .refreshable { await loadRuns() }
+            #if DEBUG
+            // The scrolled shots (`-kithRoutineScroll end`) start at the foot: the run rows, footer and Delete routine.
+            .defaultScrollAnchor(UserDefaults.standard.string(forKey: "kithRoutineScroll") == "end" ? UnitPoint.bottom : UnitPoint.top)
+            #endif
             .task(id: "\(job.id)/\(job.lastRun?.date.timeIntervalSince1970 ?? 0)") { await loadRuns() }
             #if DEBUG
             // The Start when shot (`-kithRoutine when`) opens the sheet over the routine's page.
@@ -192,7 +196,7 @@ struct RoutinePage: View {
             PageSection("Last 14 days", accessory: { PageSectionCount(text: tally(days)) }) {
                 VStack(alignment: .leading, spacing: 0) {
                     RunDots(days: days)
-                    ForEach(runs.prefix(5)) { RunLine(run: $0) }
+                    ForEach(runs.prefix(5)) { RunLine(run: $0, limit: job.timeout) }
                 }
             }
         }
@@ -284,27 +288,36 @@ private struct RunDots: View {
 /// One run: when it was and how it went, in one line.
 private struct RunLine: View {
     let run: KithScheduleRun
+    let limit: Int?
 
     var body: some View {
         HStack(spacing: 10) {
             Text(when).font(.body).foregroundStyle(Palette.text).lineLimit(1)
             Spacer(minLength: 8)
-            Text(result).font(.subheadline).foregroundStyle(run.failed ? Palette.attention : Palette.secondary).lineLimit(1)
+            // Running has no counter: the orb and the word.
+            if run.word == "Running" { ThinkingOrb(size: 14, color: Palette.secondary) }
+            Text(result).font(.subheadline).foregroundStyle(run.failed || run.timedOut ? Palette.attention : Palette.secondary).lineLimit(1)
         }
         .padding(.horizontal, 4)
         .frame(minHeight: 48)
     }
 
     private var result: String {
-        run.word
+        run.resultText(limit: limit)
     }
 
     private var when: String {
         guard let date = run.date else { return run.at }
         let cal = Calendar.current
-        let time = date.formatted(date: .omitted, time: .shortened)
+        // Fixed 24-hour like the tiles, whatever the device's clock setting.
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = cal.timeZone
+        f.dateFormat = "H:mm"
+        let time = f.string(from: date)
         if cal.isDateInToday(date) { return "Today, " + time }
         if cal.isDateInYesterday(date) { return "Yesterday, " + time }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + ", " + time
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: date) + ", " + time
     }
 }

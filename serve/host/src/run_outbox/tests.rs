@@ -319,15 +319,15 @@ fn a_reply_after_the_runs_end_was_marked_still_attaches_and_a_repeat_changes_not
     let r = rig();
     fired_box(&r, "sched-echo-fu-d-1", &follow_row("fu-d", None));
     // The waiter saw the run end first, with no reply known.
-    mark_fired(&r.hub.store, "fu-d", None, 5);
+    mark_fired(&r.hub.store, "f1", None, 5);
     assert!(r.hub.store.fu_get("f1").unwrap().reply_entry.is_none());
     drain(&r.hub, &r.root, &no_jobs);
     let first = r.hub.store.fu_get("f1").unwrap();
     assert_eq!(first.ended_kind.as_deref(), Some("fired"));
     assert!(first.reply_entry.is_some());
     // A restart repeats both: the first reply stays.
-    mark_fired(&r.hub.store, "fu-d", None, 9);
-    mark_fired(&r.hub.store, "fu-d", Some(("own", "other")), 9);
+    mark_fired(&r.hub.store, "f1", None, 9);
+    mark_fired(&r.hub.store, "f1", Some(("own", "other")), 9);
     assert_eq!(r.hub.store.fu_get("f1").unwrap().reply_entry, first.reply_entry);
 }
 

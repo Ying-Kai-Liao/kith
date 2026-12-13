@@ -55,6 +55,7 @@ public struct RoutinesByAgentView: View {
         let followUps = KithFollowUps.group(jobs: listing.schedules, ended: listing.followUpsEnded)
         let plain = KithFollowUps.plain(listing.schedules)
         let canCreate = !store.isOffline && !agents.isEmpty
+        ScrollViewReader { proxy in
         Group {
             let page = InnerPage("Routines", back: "You", create: canCreate ? (label: "New routine", action: { creating = true }) : nil) {
                 TileIcon(systemName: "clock", size: 36)
@@ -93,7 +94,14 @@ public struct RoutinesByAgentView: View {
         }
         #if DEBUG
         .task(id: loaded) { await openDemo() }
+        // The paused-tile shot: Ada's group is below the fold, so scroll the paused routine into view.
+        .task(id: loaded) {
+            guard loaded, DemoScreens.routineDemo == "paused-row" else { return }
+            try? await Task.sleep(for: .milliseconds(800))
+            proxy.scrollTo("weekly-review", anchor: .center)
+        }
         #endif
+        }
     }
 
     // MARK: sections
@@ -114,10 +122,11 @@ public struct RoutinesByAgentView: View {
                             KithRoutineRow(job: job, busy: busy.contains("\(group.id)/\(job.id)"), offline: store.isOffline,
                                            open: { opened = RoutineRef(botId: group.id, routineId: job.id) },
                                            runAgain: { runAgain(job, group.id) })
+                                .id(job.id)
                         }
                     }
                 }
-                if group.error != nil { PageErrorLine("Couldn't read \(group.title)'s routines") { Task { await load(refresh: true) } } }
+                if group.error != nil { loadErrorLine(group.title) }
             }
         }
     }
@@ -221,4 +230,16 @@ public struct RoutinesByAgentView: View {
         }
     }
     #endif
+}
+
+private extension RoutinesByAgentView {
+    /// Muted, not red: the faces and the one amber word are the only colour on the page (board R1/R3).
+    func loadErrorLine(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Text("Couldn't read \(title)'s routines.").font(.footnote).foregroundStyle(Palette.secondary)
+            Button("Try again") { Task { await load(refresh: true) } }
+                .font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).buttonStyle(PressScale())
+        }
+        .padding(.leading, 4)
+    }
 }

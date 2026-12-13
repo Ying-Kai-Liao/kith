@@ -66,11 +66,12 @@ fn joined(field: &Value, sender: &str) -> Value {
 /// The `system` of a message when it is a share event the contract knows (`ShareSystemEvent`), the sender's own.
 fn share_event(field: &Value, sender: &str) -> Value {
     // Consumer mode: an event leaves out the fields it doesn't use, and it does not reject an event name it doesn't know,
-    // so the names are listed here.
-    let known = ["agentShared", "shareOpened", "shareChanged", "shareStopped", "shareReopen", "contactAdded"]
-        .iter()
-        .any(|e| field["event"] == *e)
-        && kith_wire::rpc::SCHEMA.check("ShareSystemEvent", field, kith_wire::check::Mode::Consumer).is_empty();
+    // so the name is checked against the contract's ShareEvent values.
+    let schema = &kith_wire::rpc::SCHEMA;
+    let named = field["event"]
+        .as_str()
+        .is_some_and(|e| schema.enum_schema("ShareEvent").is_some_and(|en| en.values.contains(&e)));
+    let known = named && schema.check("ShareSystemEvent", field, kith_wire::check::Mode::Consumer).is_empty();
     if known { claimed(field, sender) } else { Value::Null }
 }
 

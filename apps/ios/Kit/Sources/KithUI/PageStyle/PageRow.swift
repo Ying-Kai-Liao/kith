@@ -53,6 +53,7 @@ public struct PageRow<Picture: View>: View {
     var trailing: PageRowTrailing = .none
     /// The subtitle names a problem ("Signed out"): warning colour.
     var warning = false
+    var warningColor: Color = Palette.warning
     /// A paused or off item: the subtitle goes tertiary.
     var dimmed = false
     /// A state dot before the subtitle (Computers: online, needs you, off).
@@ -65,12 +66,13 @@ public struct PageRow<Picture: View>: View {
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, dimmed: Bool = false, dot: PageStatusDot? = nil, struck: Bool = false, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, warningColor: Color = Palette.warning, dimmed: Bool = false, dot: PageStatusDot? = nil, struck: Bool = false, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.shorter = shorter
         self.trailing = trailing
         self.warning = warning
+        self.warningColor = warningColor
         self.dimmed = dimmed
         self.dot = dot
         self.struck = struck
@@ -105,10 +107,10 @@ public struct PageRow<Picture: View>: View {
                 if let dot {
                     HStack(spacing: 6) {
                         Circle().fill(dot.color).frame(width: 8, height: 8).padding(.top, 2).accessibilityHidden(true)
-                        SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, dimmed: dimmed)
+                        SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, warningColor: warningColor, dimmed: dimmed)
                     }
                 } else {
-                    SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, dimmed: dimmed)
+                    SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, warningColor: warningColor, dimmed: dimmed)
                 }
             }
             Spacer(minLength: 8)
