@@ -51,8 +51,18 @@ modes=(
   "demo-crew|-kithDemoScreens crew"
   "demo-you|-kithDemoScreens you"
   "demo-you-scrolled|-kithDemoScreens you-scrolled"
+  "demo-you-computer|-kithDemoScreens you-computer"
+  "demo-you-switch|-kithDemoScreens you-switch"
+  "demo-you-switch-add|-kithDemoScreens you-switch-add"
+  "demo-you-signout|-kithDemoScreens you-signout"
+  "demo-you-bots|-kithDemoScreens you-bots"
   "demo-invitee-you|-kithDemoScreens invitee-you"
   "demo-invitee-you-sharer|-kithDemoScreens invitee-you-sharer"
+  "demo-invitee-leave-confirm|-kithDemoScreens invitee-leave-confirm"
+  "demo-invitee-leave-leaving|-kithDemoScreens invitee-leave-leaving"
+  "demo-invitee-leave-failed|-kithDemoScreens invitee-leave-failed"
+  "demo-invitee-leave-partial|-kithDemoScreens invitee-leave-partial"
+  "demo-invitee-leave-toast|-kithDemoScreens invitee-leave-toast"
   "demo-invitee-accounts-none|-kithDemoScreens invitee-accounts-none"
   "demo-invitee-accounts-connect|-kithDemoScreens invitee-accounts-connect"
   "demo-invitee-accounts-waiting|-kithDemoScreens invitee-accounts-waiting"
@@ -89,6 +99,15 @@ modes=(
   "demo-done-marks|-kithDemoScreens done-marks"
   "demo-follow-up-chip|-kithDemoScreens follow-up-chip"
   "demo-routines|-kithDemoScreens routines"
+  "demo-routine-one|-kithDemoScreens routines -kithRoutine morning-brief"
+  "demo-routine-paused|-kithDemoScreens routines -kithRoutine weekly-review"
+  "demo-routine-failed|-kithDemoScreens routines -kithRoutine backup-check"
+  "demo-routine-event|-kithDemoScreens routines -kithRoutine deploy-check"
+  "demo-routine-paused-row|-kithDemoScreens routines -kithRoutine paused-row"
+  "demo-routine-event-runs|-kithDemoScreens routines -kithRoutine deploy-check -kithRoutineScroll end"
+  "demo-routine-bottom|-kithDemoScreens routines -kithRoutine backup-check -kithRoutineScroll end"
+  "demo-routine-new|-kithDemoScreens routines -kithRoutine new"
+  "demo-routine-when|-kithDemoScreens routines -kithRoutine when"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
   "demo-feed|-kithDemoScreens feed"
@@ -151,6 +170,7 @@ modes=(
   "demo-agent-keys-give|-kithDemoScreens agent-keys-give"
   "demo-agent-keys-new|-kithDemoScreens agent-keys-new"
   "demo-agent-topics|-kithDemoScreens agent-topics"
+  "demo-agent-routines|-kithDemoScreens agent-routines"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
   "demo-keys-replace|-kithDemoScreens keys-replace"
@@ -179,6 +199,9 @@ modes=(
   "demo-composio-manage|-kithDemoScreens composio-manage"
   "demo-composio-manage-signedout|-kithDemoScreens composio-manage-signedout"
   "demo-agent-connectors|-kithDemoScreens agent-connectors"
+  "demo-agent-end|-kithDemoScreens agent-end"
+  "demo-agent-hidden|-kithDemoScreens agent-hidden"
+  "demo-agent-delete-confirm|-kithDemoScreens agent-delete-confirm"
   "demo-room-turns|-kithDemoScreens room-turns"
   "demo-room-working|-kithDemoScreens room-working"
   "demo-room-stopped|-kithDemoScreens room-stopped"
@@ -359,7 +382,7 @@ shoot() { # name args appearance
     # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
     # (The share extension's composer is such a sheet too.)
     case "$name" in
-      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      demo-routine-*|demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
       *) sleep 5 ;;
     esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep

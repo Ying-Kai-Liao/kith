@@ -14,14 +14,14 @@ struct YouView: View {
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var route: YouRoute?
-    @State private var showBots = false
+    /// A line over You, set by a page that closed itself (Leave): it must outlive that page.
+    @State private var toast: String?
     /// The computer's people, for the names on a device waiting to connect.
     @State private var names: PeopleStore?
     /// What a debug hook or screenshot opens the page on.
     private let opening: YouOpening?
     @State private var widgetsOnScreen: Int?
     @State private var changingPhoto = false
-    @State private var confirmSignOut = false
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
     /// The Keys store and the computer it was built for (another owned computer gets its own store). A reference the
@@ -41,8 +41,7 @@ struct YouView: View {
 
     init(opening: YouOpening? = nil) {
         self.opening = opening
-        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : opening == .keys ? .keys : nil)
-        _showBots = State(initialValue: opening == .bots)
+        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : opening == .keys ? .keys : opening == .bots ? .bots : nil)
     }
 
     /// A guest (joined computers by invite only) has no usage, extensions or widgets: those are the owner's.
@@ -149,20 +148,20 @@ struct YouView: View {
                     if hidden > 0 {
                         PageRow(title: "Hidden agents", subtitle: "\(hidden) hidden from Crew", trailing: .chevron, open: { route = .hidden }) { TileIcon(systemName: "eye.slash") }
                     }
-                    PageRow(title: "Privacy", subtitle: "What Kith keeps and where", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
+                    PageRow(title: "Privacy", subtitle: "", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
                     PageRow(title: "About", subtitle: "Kith \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")", trailing: .chevron, open: { route = .about }) {
                         TileIcon(systemName: "info.circle")
                     }
                 }
             }
 
-            if account.isSignedIn {
-                Button { confirmSignOut = true } label: {
-                    Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .contentShape(Rectangle())
+            SwitchAccountSection()
+
+            if account.isSignedIn || demoSignedIn {
+                PageEndButton("Sign out", role: .destructive,
+                              confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
+                    Task { await app.signOut() }
                 }
-                .buttonStyle(PageRowPressStyle())
                 .disabled(account.isBusy)
             }
         }
@@ -190,19 +189,8 @@ struct YouView: View {
         .task { await loadWidgets() }
         .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $route) { route in destination(route) }
-        .kithSheet(isPresented: $showBots) {
-            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
-            if ownerThings, let store = ownedStore {
-                YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
-            } else {
-                BotsView(stores: botStores)
-            }
-        }
+        .ownToast($toast)
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
-        .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                    message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
-            [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
-        }
         #if DEBUG
         .task {
             // `-kithDemoScreens usage` / `routines` open their page over the You page.
@@ -210,7 +198,13 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
-            case "invitee-you-sharer", "invitee-accounts-you": route = sharers.first.map(YouRoute.sharer)
+            case "invitee-you-sharer", "invitee-accounts-you", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
+                route = sharers.first.map(YouRoute.sharer)
+            case "invitee-leave-toast":
+                // The state after a leave: the computer is forgotten, so Kai's share is gone from You.
+                let owner = sharers.first?.owner ?? "Kai"
+                for sharer in sharers { accounts.forget(sharer.computerId) }
+                toast = MemberLeaveWords.toast(owner: owner)
             default: break
             }
         }
@@ -236,7 +230,7 @@ struct YouView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 3)
-            .accessibilityHint("Computers, phones and account")
+            .accessibilityHint("Computers")
             if !account.isSignedIn {
                 // The same buttons as the Account page.
                 if account.isConfigured { SignInButtons().padding(.top, 16) }
@@ -288,7 +282,7 @@ struct YouView: View {
     /// Telegram and Discord, and the bots an invited person invited: pages that held a Settings section before.
     @ViewBuilder private var extraRows: some View {
         if !botStores.isEmpty {
-            PageRow(title: "Your bots", subtitle: "Bots you invited", trailing: .chevron, open: { showBots = true }) { TileIcon(systemName: "bubbles.and.sparkles") }
+            PageRow(title: "Your bots", subtitle: "", trailing: .chevron, open: { route = .bots }) { TileIcon(systemName: "bubbles.and.sparkles") }
         }
         if linkStore != nil {
             PageRow(title: "Telegram and Discord", subtitle: "Link your account", trailing: .chevron, open: { route = .link }) {
@@ -357,7 +351,14 @@ struct YouView: View {
         case .usage: YouUsagePage()
         case .extensions: YouExtensionsPage()
         case .keys: YouKeysPage(holder: keysHolder)
-        case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
+        case .routines: YouRoutinesPage()
+        case .bots:
+            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
+            if ownerThings, let store = ownedStore {
+                BotsView(stores: [store], root: false, viewer: .owner)
+            } else {
+                BotsView(stores: botStores, root: false, viewer: .invitee)
+            }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
         case .notifications: NotificationsSettingsView()
@@ -367,7 +368,7 @@ struct YouView: View {
         case .about: AboutPage()
         case .link:
             if let store = linkStore { YouSectionPage("Telegram and Discord") { LinkChatSection(store: store) } }
-        case .sharer(let sharer): YouSharerPage(sharer: sharer)
+        case .sharer(let sharer): YouSharerPage(sharer: sharer, left: { toast = $0 })
         }
     }
 
@@ -418,7 +419,25 @@ struct YouView: View {
     /// The `you-scrolled` screenshot starts at the foot of the page.
     private var scrolledShot: Bool {
         #if DEBUG
-        DemoScreens.name == "you-scrolled"
+        ["you-scrolled", "you-switch", "you-switch-add", "you-signout"].contains(DemoScreens.name ?? "")
+        #else
+        false
+        #endif
+    }
+
+    /// The demo has no account, so its screenshots show the Sign out button anyway.
+    private var demoSignedIn: Bool {
+        #if DEBUG
+        DemoScreens.active
+        #else
+        false
+        #endif
+    }
+
+    /// The `you-signout` screenshot opens the confirmation.
+    private var demoSignOut: Bool {
+        #if DEBUG
+        DemoScreens.name == "you-signout"
         #else
         false
         #endif
@@ -476,7 +495,7 @@ enum YouOpening { case widgets, keys, bots, extensions }
 
 /// Where a pushed page of You goes.
 enum YouRoute: Hashable, Identifiable {
-    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions, keys
+    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions, keys, bots
     case sharer(YouSharer)
 
     var id: Self { self }
@@ -694,6 +713,29 @@ private struct YouUsagePage: View {
             .environment(store).id(store.computer.id)
         } else {
             YouComputerPage("Usage") { _ in EmptyView() }
+        }
+    }
+}
+
+/// Routines draws its own InnerPage header, so this picks the computer like YouUsagePage without a second header.
+private struct YouRoutinesPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            RoutinesByAgentView(
+                store: store,
+                computers: accounts.ownedComputers.count > 1 ? accounts.ownedComputers : [],
+                pick: { id in
+                    picked = id
+                    accounts.storage.lastComputerId = id
+                }
+            )
+            .environment(store).id(store.computer.id)
+        } else {
+            YouComputerPage("Routines") { _ in EmptyView() }
         }
     }
 }

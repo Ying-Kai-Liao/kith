@@ -359,6 +359,20 @@ fn runs_are_the_newest_fire_with_a_turn_and_fall_back_to_the_imported_run() {
         .execute("UPDATE turns SET state = 'failed'", [])
         .unwrap();
     assert_eq!(runs(&r, json!({"id": "a"}))[0]["state"], "failed");
+    // The turn's times ride along: a finish only once it has ended.
+    r.core
+        .conn()
+        .execute("UPDATE turns SET started_at = 1000, finished_at = 5000", [])
+        .unwrap();
+    let timed = runs(&r, json!({"id": "a"}));
+    assert_eq!(timed[0]["startedAt"], 1000);
+    assert_eq!(timed[0]["finishedAt"], 5000);
+    r.core
+        .conn()
+        .execute("UPDATE turns SET finished_at = NULL", [])
+        .unwrap();
+    assert!(runs(&r, json!({"id": "a"}))[0]["finishedAt"].is_null());
+    assert!(imported["finishedAt"].is_null());
     assert_eq!(runs(&r, json!({"agent": "ops"})).len(), 0);
     let err = read(
         &r.core,

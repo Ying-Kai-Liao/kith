@@ -234,6 +234,8 @@ impl Ctx<'_> {
                 "state": state,
                 "outcome": r.get::<_, Option<String>>("outcome")?,
                 "mac": mac,
+                "startedAt": r.get::<_, Option<i64>>("started_at")?,
+                "finishedAt": finished,
             }),
         })
     }
@@ -267,7 +269,7 @@ impl Ctx<'_> {
     }
 
     /// The newest run of every job that has one (all agents', or one agent's, or one job's): what `kith schedule log` lists
-    /// and `ls` shows as `last`. Once the schedules are the core's a run is a fire that made a turn, so the newest fire with a
+    /// and `ls` shows as `last`, each with `startedAt` and `finishedAt` (ms, null while unknown or still going). Once the schedules are the core's a run is a fire that made a turn, so the newest fire with a
     /// turn is the run, with how its turn went and its claim's process; a job that has none yet shows the run the import
     /// carried over from `kith-sched` (`sched_runs`), which nothing writes after the switch.
     fn latest_runs(&self, agent: Option<&str>, job: Option<&str>) -> Result<Value> {
@@ -300,9 +302,9 @@ impl Ctx<'_> {
     /// Per job, the newest fire that made a turn, keyed by its local minute: a core fire's run.
     fn fired_runs(&self, agent: Option<&str>, job: Option<&str>) -> Result<Vec<(String, Value)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT agent, job, slot, turn_id, at, tstate, pid, pid_started, ended FROM (
+            "SELECT agent, job, slot, turn_id, at, tstate, pid, pid_started, ended, started, finished FROM (
                SELECT f.agent, f.job, f.slot, f.turn_id, f.at, t.state AS tstate, c.pid, c.pid_started,
-                      c.end_reason AS ended,
+                      c.end_reason AS ended, t.started_at AS started, t.finished_at AS finished,
                       ROW_NUMBER() OVER (PARTITION BY f.agent, f.job ORDER BY f.at DESC, f.slot DESC) AS n
                FROM sched_fires f
                  LEFT JOIN turns t ON t.id = CAST(f.turn_id AS INTEGER)
@@ -351,6 +353,9 @@ impl Ctx<'_> {
                         "turn": r.get::<_, Option<String>>(3)?, "why": why, "pid": pid, "log": null,
                         "running": alive, "state": state,
                         "outcome": r.get::<_, Option<String>>(8)?,
+                        // The turn's own times (ms); the finish only once the turn has ended.
+                        "startedAt": r.get::<_, Option<i64>>(9)?,
+                        "finishedAt": r.get::<_, Option<i64>>(10)?,
                     }),
                 ))
             })?
