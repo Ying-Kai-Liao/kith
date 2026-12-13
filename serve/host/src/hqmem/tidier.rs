@@ -331,7 +331,7 @@ fn typed(data: &serde_json::Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dated, message, one_check, waiting};
+    use super::{dated, message, one_check, tell_failure, waiting};
     use crate::store::Store;
     use crate::store::{EntryKind, Lane};
     use serde_json::json;
