@@ -21,7 +21,9 @@
 (* hostclaim.turn carries the session to prompt and `rebind`; the core     *)
 (* binds an unbound conversation, refuses a conversation bound to another  *)
 (* session with `have`, and rebinds only to a session no conversation      *)
-(* holds.                                                                  *)
+(* holds. `rebind` is the host's word: the core cannot tell why a host     *)
+(* sends it (a pulled schedule always does, 3c), so the model's host sends *)
+(* it on every turn and the core's own check is what keeps RG2.            *)
 (*                                                                         *)
 (* A step in the code is one action; a check followed later by what it     *)
 (* guards is two. Ids are one pool: a conversation id and a session id are *)
@@ -57,10 +59,12 @@ CONSTANTS
     CoreOwnsBinding,     \* FALSE: today (the host names the conversation by its session). TRUE: the design (ensure, `have`, rebind)
     EnsureReturnsEpoch,  \* design: hostclaim.ensure with a room returns the epoch's conversation, whatever id the host offers
     CanRebind,           \* design: a turn that sends `rebind` may move its conversation to another session
-    RebindAnywhere,      \* BROKEN: a bind or rebind takes a session another conversation holds
+    BindAnywhere,        \* BROKEN: an unbound conversation takes a session another conversation holds
+    RebindAnywhere,      \* BROKEN: a rebind takes a session another conversation holds
     PromptFollowsClaim,  \* TRUE since PR 2001: a load that ends on another session gives the claim up. FALSE (before it): prompt it
     SecondConversation,  \* BROKEN: the core makes a second conversation for an epoch (R-g refusal dropped)
-    FreshAtJoin          \* TRUE: a join starts the room on a new session. FALSE: the host's lane keeps the old epoch's session
+    FreshAtJoin          \* TRUE: a join starts the room on a new session (the code: room_turn.rs, the room person's id carries
+                         \* the join gen). FALSE: the lane keeps the old epoch's session, a stale lane the design must refuse
 
 Ids == 1..NIds
 
@@ -73,7 +77,6 @@ VARIABLES
     pm,        \* sessions this process made (loaded in it: a restart forgets them)
     hs,        \* host: the session of the room's lane (0: none), what the next turn loads
     hc,        \* host: the epoch's conversation as hostclaim.ensure returned it (0: not asked since the process started)
-    hl,        \* host: a session this process could not load (the claim named it), which the session it made instead replaces
     ph,        \* the turn: "idle" "claimed" (hostclaim.turn gave a claim) "ready" (the session is loaded under the claim)
     cs,        \* the session the claim names (its lock key)
     cc,        \* the conversation the claim is on
@@ -82,7 +85,7 @@ VARIABLES
     viol,      \* RG3 tag
     ev         \* events that happened (for the reachability probes)
 
-vars == <<ep, ce, bound, tx, used, pm, hs, hc, hl, ph, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
+vars == <<ep, ce, bound, tx, used, pm, hs, hc, ph, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
 
 Holds(s) == {c \in Ids : bound[c] = s}
 HeldElsewhere(c, s) == \E o \in Ids : o /= c /\ bound[o] = s
@@ -92,48 +95,49 @@ Loadable(s) == s \in pm \/ tx[s]
 TypeOK ==
     /\ ep \in 1..MaxEpochs /\ ce \in [Ids -> 0..MaxEpochs] /\ bound \in [Ids -> 0..NIds]
     /\ tx \in [Ids -> BOOLEAN] /\ used \subseteq Ids /\ pm \subseteq used
-    /\ hs \in 0..NIds /\ hc \in 0..NIds /\ hl \in 0..NIds /\ ph \in {"idle", "claimed", "ready"}
+    /\ hs \in 0..NIds /\ hc \in 0..NIds /\ ph \in {"idle", "claimed", "ready"}
     /\ cs \in 0..NIds /\ cc \in 0..NIds /\ want \in 0..1
     /\ viol \subseteq {"RG3"}
     /\ ev \subseteq {"rebound", "have", "gaveup", "prompted", "epoch2", "second", "refused", "mixed"}
 
 Init ==
     /\ ep = 1 /\ ce = [c \in Ids |-> 0] /\ bound = [c \in Ids |-> 0] /\ tx = [s \in Ids |-> FALSE]
-    /\ used = {} /\ pm = {} /\ hs = 0 /\ hc = 0 /\ hl = 0 /\ ph = "idle" /\ cs = 0 /\ cc = 0 /\ want = 0
+    /\ used = {} /\ pm = {} /\ hs = 0 /\ hc = 0 /\ ph = "idle" /\ cs = 0 /\ cc = 0 /\ want = 0
     /\ turns = 0 /\ fails = 0 /\ restarts = 0 /\ losses = 0 /\ viol = {} /\ ev = {}
 
 \* A room post wants a turn.
 Post ==
     /\ want = 0 /\ turns < MaxTurns /\ ph = "idle"
     /\ want' = 1 /\ turns' = turns + 1
-    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hs, hc, hl, ph, cs, cc, fails, restarts, losses, viol, ev>>
+    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hs, hc, ph, cs, cc, fails, restarts, losses, viol, ev>>
 
 \* A person joins: a new epoch. The host's conversation is asked for again. FreshAtJoin = FALSE: its lane still holds the
 \* last epoch's session (a stale lane the core must not let the new epoch take).
 Join ==
     /\ want = 0 /\ ph = "idle" /\ ep < MaxEpochs
-    /\ ep' = ep + 1 /\ hc' = 0 /\ hl' = 0 /\ hs' = (IF FreshAtJoin THEN 0 ELSE hs)
+    /\ ep' = ep + 1 /\ hc' = 0 /\ hs' = (IF FreshAtJoin THEN 0 ELSE hs)
     /\ UNCHANGED <<ce, bound, tx, used, pm, ph, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
 
 \* The host restarts: the process has loaded and made nothing, the actor has asked for no conversation. The lane's session
 \* (kv) is still there.
 Restart ==
     /\ restarts < MaxRestarts /\ ph = "idle"
-    /\ restarts' = restarts + 1 /\ pm' = {} /\ hc' = 0 /\ hl' = 0
+    /\ restarts' = restarts + 1 /\ pm' = {} /\ hc' = 0
     /\ UNCHANGED <<ep, ce, bound, tx, used, hs, ph, cs, cc, want, turns, fails, losses, viol, ev>>
 
-\* The lane's session is gone from the host's store (a lane reset): the next turn starts a session, whatever the core has bound.
+\* The lane's session is gone from the host's store (a lane reset) or replaced by one made before (an old lane's, another
+\* lane's): the next turn starts a session or offers that one, whatever the core has bound.
 LoseLane ==
     /\ want = 1 /\ ph = "idle" /\ hs /= 0 /\ losses < MaxLoses
-    /\ losses' = losses + 1 /\ hs' = 0
-    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hc, hl, ph, cs, cc, want, turns, fails, restarts, viol, ev>>
+    /\ losses' = losses + 1 /\ hs' \in ({0} \cup used) \ {hs}
+    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hc, ph, cs, cc, want, turns, fails, restarts, viol, ev>>
 
 \* writer_claim ... sync_warm / ensure_session: a lane with no session starts one (a session no turn has prompted has no
 \* transcript).
 Prepare ==
     /\ want = 1 /\ ph = "idle" /\ hs = 0
     /\ \E f \in Ids \ used : hs' = f /\ used' = used \cup {f} /\ pm' = pm \cup {f}
-    /\ UNCHANGED <<ep, ce, bound, tx, hc, hl, ph, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
+    /\ UNCHANGED <<ep, ce, bound, tx, hc, ph, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
 
 \* H ensure with a room (design only): the conversation of (agent, room, epoch). Whatever id the host offers, the core
 \* answers the epoch's own when it has one (EnsureReturnsEpoch); FALSE: a second id for the epoch is refused (ensure_room).
@@ -145,7 +149,7 @@ Ensure ==
             ELSE UNCHANGED <<hc, ce, used>> /\ ev' = ev \cup {"refused"}
        ELSE \E n \in Ids \ used :
               /\ ce' = [ce EXCEPT ![n] = ep] /\ used' = used \cup {n} /\ hc' = n /\ UNCHANGED ev
-    /\ UNCHANGED <<ep, bound, tx, pm, hs, hl, ph, cs, cc, want, turns, fails, restarts, losses, viol>>
+    /\ UNCHANGED <<ep, bound, tx, pm, hs, ph, cs, cc, want, turns, fails, restarts, losses, viol>>
 
 \* W attempt / claim_turn -> H turn -> F claim_next: the claim and, with it, the conversation's session row.
 \* Today: the conversation is named by the session, the core creates it for the epoch on the first claim (R-g: not when the
@@ -160,41 +164,41 @@ BeginToday ==
             /\ ph' = "claimed" /\ cs' = hs /\ cc' = c /\ used' = used \cup {c}
             /\ ev' = IF EpochConv /= {} THEN ev \cup {"second"} ELSE ev
        ELSE UNCHANGED <<ce, bound, ph, cs, cc, used>> /\ ev' = ev \cup {"refused"}   \* R-g: the turn fails, the post waits
-    /\ UNCHANGED <<ep, tx, pm, hs, hc, hl, want, turns, fails, restarts, losses, viol>>
+    /\ UNCHANGED <<ep, tx, pm, hs, hc, want, turns, fails, restarts, losses, viol>>
 
-\* The design's claim: conversation hc, session hs, and `rebind` when the host could not load the session a claim named (hl)
-\* and made hs instead (the host's writer_claim loop). The bind runs in the claim's transaction: an unbound conversation
-\* takes the session, the session it has is the claim, another gets a refusal that names it (`have`), and a rebind needs a
-\* session no conversation holds.
+\* The design's claim: conversation hc, session hs, and `rebind`, which the host may send on any turn (a pulled schedule
+\* always does; a room actor when it could not load the session a claim named and made hs instead). The core takes only
+\* the host's word for it, so the model's host always sends it. The bind runs in the claim's transaction: an unbound
+\* conversation takes the session, the session it has is the claim, another gets a refusal that names it (`have`) unless
+\* the turn rebinds, and a bind or rebind needs a session no conversation holds.
 BeginDesign ==
     /\ CoreOwnsBinding /\ want = 1 /\ ph = "idle" /\ hs /= 0 /\ hc /= 0
     /\ LET c == hc
            s == hs
            b == bound[c]
-           rb == (hl /= 0 /\ s \in pm /\ ~tx[s])
-           free == RebindAnywhere \/ ~HeldElsewhere(c, s)
+           free == ~HeldElsewhere(c, s)
        IN IF b = s
           THEN /\ ph' = "claimed" /\ cs' = s /\ cc' = c /\ UNCHANGED <<bound, hs, ev>>
           ELSE IF b = 0
-          THEN IF free
+          THEN IF BindAnywhere \/ free
                THEN /\ bound' = [bound EXCEPT ![c] = s] /\ ph' = "claimed" /\ cs' = s /\ cc' = c
                     /\ UNCHANGED <<hs, ev>>
                ELSE \* the session is another conversation's: refused, the host makes its own
                     /\ hs' = 0 /\ ev' = ev \cup {"mixed"} /\ UNCHANGED <<bound, ph, cs, cc>>
-          ELSE IF CanRebind /\ rb /\ free
+          ELSE IF CanRebind /\ (RebindAnywhere \/ free)
                THEN /\ bound' = [bound EXCEPT ![c] = s] /\ ph' = "claimed" /\ cs' = s /\ cc' = c
                     /\ ev' = ev \cup {"rebound"} /\ UNCHANGED hs
                ELSE \* refused with `have`: the host loads the conversation's session
                     /\ hs' = b /\ ev' = ev \cup {"have"} /\ UNCHANGED <<bound, ph, cs, cc>>
-    /\ UNCHANGED <<ep, ce, tx, used, pm, hc, hl, want, turns, fails, restarts, losses, viol>>
+    /\ UNCHANGED <<ep, ce, tx, used, pm, hc, want, turns, fails, restarts, losses, viol>>
 
 \* W writer_step7 / reload_under_claim: the session loads again under the claim. A session that cannot be loaded (no
 \* transcript, not made by this process) starts another.
 Reload ==
     /\ ph = "claimed"
     /\ IF Loadable(hs)
-       THEN UNCHANGED <<hs, hl, used, pm>>
-       ELSE \E f \in Ids \ used : hs' = f /\ hl' = hs /\ used' = used \cup {f} /\ pm' = pm \cup {f}
+       THEN UNCHANGED <<hs, used, pm>>
+       ELSE \E f \in Ids \ used : hs' = f /\ used' = used \cup {f} /\ pm' = pm \cup {f}
     /\ ph' = "ready"
     /\ UNCHANGED <<ep, ce, bound, tx, hc, cs, cc, want, turns, fails, restarts, losses, viol, ev>>
 
@@ -205,11 +209,11 @@ Prompt ==
     /\ ph = "ready"
     /\ IF hs = cs \/ ~PromptFollowsClaim
        THEN /\ tx' = [tx EXCEPT ![hs] = TRUE]
-            /\ want' = 0 /\ ph' = "idle" /\ cs' = 0 /\ cc' = 0 /\ hl' = 0
+            /\ want' = 0 /\ ph' = "idle" /\ cs' = 0 /\ cc' = 0
             /\ viol' = IF ce[cc] = ep /\ bound[cc] = hs THEN viol ELSE viol \cup {"RG3"}
             /\ ev' = ev \cup {"prompted"} \cup (IF ep = 2 THEN {"epoch2"} ELSE {})
        ELSE /\ ph' = "idle" /\ cs' = 0 /\ cc' = 0 /\ ev' = ev \cup {"gaveup"}
-            /\ UNCHANGED <<tx, want, hl, viol>>
+            /\ UNCHANGED <<tx, want, viol>>
     /\ UNCHANGED <<ep, ce, bound, used, pm, hs, hc, turns, fails, restarts, losses>>
 
 \* The turn ends after the claim and before the prompt (a room end's stop, a process that died): the claim is given up, the
@@ -217,7 +221,7 @@ Prompt ==
 Fail ==
     /\ ph \in {"claimed", "ready"} /\ fails < MaxFails
     /\ fails' = fails + 1 /\ ph' = "idle" /\ cs' = 0 /\ cc' = 0
-    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hs, hc, hl, want, turns, restarts, losses, viol, ev>>
+    /\ UNCHANGED <<ep, ce, bound, tx, used, pm, hs, hc, want, turns, restarts, losses, viol, ev>>
 
 Host == Prepare \/ Ensure \/ BeginToday \/ BeginDesign \/ Reload \/ Prompt
 
