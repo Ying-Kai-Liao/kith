@@ -165,6 +165,28 @@ fn explain_refusal(account: &str, error: anyhow::Error) -> anyhow::Error {
     error
 }
 
+/// Keeps reply text; refuses anything the agent asks of us. False once the agent is gone.
+async fn collect(acp: &Acp, inc: Option<Incoming>, out: &mut String) -> bool {
+    match inc {
+        None | Some(Incoming::Closed { .. }) => false,
+        Some(Incoming::Notification { method, params }) => {
+            let u = &params["update"];
+            if method == "session/update" && u["sessionUpdate"] == "agent_message_chunk" {
+                out.push_str(&acp::content_text(&u["content"]));
+            }
+            true
+        }
+        Some(Incoming::Request { id, method, .. }) => {
+            let _ = if method == "session/request_permission" {
+                acp.respond(id, json!({"outcome": {"outcome": "cancelled"}})).await
+            } else {
+                acp.respond_error(id, -32601, "not supported").await
+            };
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
