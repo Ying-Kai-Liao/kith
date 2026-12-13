@@ -165,11 +165,21 @@ pub struct Launch {
     pub printed: kernel::Launch,
     /// An invited person's run (see [`Launch::confine_to`]): bypass mode is switched off for the whole session.
     pub confined: bool,
+    /// The kernel's `kithpermit` stdio entry (`{"command", "args"}`, no env) for an owner's run on another engine; null for
+    /// any other launch, and absent from an older kernel's. The host adds the token and tools in its env (`with_permit_server`).
+    pub permit_server: Option<Value>,
 }
 
 impl<'de> Deserialize<'de> for Launch {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        kernel::Launch::deserialize(d).map(|printed| Self { printed, confined: false })
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(flatten)]
+            printed: kernel::Launch,
+            #[serde(default)]
+            permit_server: Option<Value>,
+        }
+        Wire::deserialize(d).map(|w| Self { printed: w.printed, confined: false, permit_server: w.permit_server })
     }
 }
 
@@ -1161,6 +1171,8 @@ pub async fn chain(
 
 /// The name of the host's file-sharing server in an hq agent's launch.
 pub const FILES_SERVER: &str = "kith-files";
+/// The kernel's permit server: the owner's tools that need the host (`feed_post`, follow-ups, routines).
+pub const PERMIT_SERVER: &str = "kithpermit";
 
 impl Launch {
     /// Where the agent works: hq's choice, else the bot's folder.
@@ -1266,6 +1278,21 @@ impl Launch {
         }
     }
 
+    /// The `kithpermit` entry for an ACP session's `mcpServers`: the kernel's command and arguments with `env` (the run's ask
+    /// token and socket, and the tools to offer) as ACP lists it. The token is only ever in this entry, never the engine's own
+    /// environment. None: an older kernel that printed no `permit_server`.
+    pub fn with_permit_server(&self, vars: &[(String, String)], tools: &[&str]) -> Option<Value> {
+        let server = self.permit_server.as_ref().filter(|s| s["command"].is_string())?;
+        let mut env: Vec<Value> = vars.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
+        env.push(json!({"name": "KITH_PERMIT_TOOLS", "value": tools.join(",")}));
+        Some(json!({
+            "name": PERMIT_SERVER,
+            "command": server["command"],
+            "args": server["args"].as_array().cloned().unwrap_or_default(),
+            "env": env,
+        }))
+    }
+
     /// `add_dirs` as real paths, each once, for ACP's `additionalDirectories`: Codex refuses a writable root with a
     /// symlink in it (`~/.kith/cli/current`, `~/kith`), and then every command. A folder that can't be resolved stays
     /// as given. The one-shot path does the same (`kernel/adapters/harness.py`).
@@ -1311,6 +1338,20 @@ pub(crate) fn printed_launch(over: Value) -> Launch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kernels_permit_server_is_read_when_printed_and_absent_from_an_older_kernel() {
+        assert_eq!(printed_launch(json!({"harness": "codex"})).permit_server, None);
+        let l = printed_launch(
+            json!({"harness": "codex", "permit_server": {"command": "kith", "args": ["kernel", "permit"]}}),
+        );
+        let entry = l.with_permit_server(&[("KITH_ASK_TOKEN".into(), "t".into())], &["routines"]).unwrap();
+        assert_eq!(
+            entry,
+            json!({"name": "kithpermit", "command": "kith", "args": ["kernel", "permit"],
+                   "env": [{"name": "KITH_ASK_TOKEN", "value": "t"}, {"name": "KITH_PERMIT_TOOLS", "value": "routines"}]})
+        );
+    }
 
     /// The same CLI line gives the same result: the app's model, effort and harness picks run the line a person types.
     #[test]

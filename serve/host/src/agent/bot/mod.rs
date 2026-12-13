@@ -235,6 +235,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         conn_gen: 0,
         conn_team: false,
         conn_box: false,
+        conn_permit: None,
         backup_sessions: HashMap::new(),
         preface: None,
         attempt_prompt: None,
@@ -478,6 +479,9 @@ struct Actor {
     conn_team: bool,
     /// Whether the process was started in a Codex box (see `Launch::codex_box`): its permission asks are escapes.
     conn_box: bool,
+    /// The owner ask token and socket of a Codex lane's process (`KITH_ASK_*`): only ever in the `kithpermit` entry of each
+    /// session's `mcpServers`, never in the process env, which the engine's shells inherit.
+    conn_permit: Option<Vec<(String, String)>>,
     /// The sessions a backup entry holds for this actor, by (entry, thread root or empty). Kept in memory only: the
     /// stored sessions are the agent's own, which come back when its limit lifts.
     backup_sessions: HashMap<(String, String), String>,
