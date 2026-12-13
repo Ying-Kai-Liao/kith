@@ -4,6 +4,9 @@
 
 use std::time::{Duration, Instant};
 
+/// The stage after which the agent's launch is known: a start that got this far did the work of starting a session.
+pub(super) const LAUNCH_READ: &str = "launch read";
+
 pub(super) struct StartMarks {
     bot: String,
     /// The turn's run (see `run_events`), so the start's line is found with the run's start and end.
@@ -24,6 +27,11 @@ impl StartMarks {
         self.stages.push((stage, at));
     }
 
+    /// Whether the start got as far as the agent's launch (see [`LAUNCH_READ`]).
+    fn launched(&self) -> bool {
+        self.stages.iter().any(|(stage, _)| *stage == LAUNCH_READ)
+    }
+
     /// The total time, and the stage that took longest (the time since the stage before it) with that time.
     fn slowest(&self, total: Duration) -> (Duration, Option<(&'static str, Duration)>) {
         let mut before = Duration::ZERO;
@@ -38,12 +46,16 @@ impl StartMarks {
         (total, slowest)
     }
 
-    /// The start's one INFO line; `error` is why it ended without a session.
+    /// The start's one INFO line; `error` is why it ended without a session. A turn that finds its session warm never
+    /// gets to [`LAUNCH_READ`] and starts nothing: its line is DEBUG, so a busy chat is not a line per message.
     pub(super) fn finish(self, error: Option<&str>) {
         let (total, slowest) = self.slowest(self.began.elapsed());
         let (stage, took) = slowest.unwrap_or(("", Duration::ZERO));
         let (total_ms, slowest_ms) = (total.as_millis(), took.as_millis());
         match error {
+            None if !self.launched() => {
+                tracing::debug!(bot = %self.bot, run = self.run.as_deref(), total_ms, "hq start: session reused");
+            }
             None => {
                 tracing::info!(bot = %self.bot, run = self.run.as_deref(), total_ms, slowest = stage, slowest_ms, "hq start");
             }
@@ -78,6 +90,16 @@ mod tests {
         let (total, slowest) = marks.slowest(Duration::from_millis(2050));
         assert_eq!(total, Duration::from_millis(2050));
         assert_eq!(slowest, Some(("launch read", Duration::from_millis(2035))));
+    }
+
+    #[test]
+    fn only_a_start_that_reached_the_launch_is_an_info_line() {
+        let mut marks = StartMarks::new("b", None);
+        marks.mark("begin");
+        marks.mark("chain read");
+        assert!(!marks.launched(), "a warm session's turn starts nothing");
+        marks.mark(LAUNCH_READ);
+        assert!(marks.launched());
     }
 
     #[test]
