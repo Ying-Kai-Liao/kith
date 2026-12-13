@@ -229,6 +229,11 @@ impl Rig {
         self.w().turns.iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default()
     }
 
+    /// Claims the core has ended (a room turn's end is a stop, which ends its claim and cancels its turn).
+    fn ended_claims(&self) -> usize {
+        self.w().claims.iter().filter(|c| c.state == "ended").count()
+    }
+
     fn live_claims(&self) -> usize {
         self.w().claims.iter().filter(|c| ["claimed", "running", "ending"].contains(&c.state.as_str())).count()
     }
@@ -787,7 +792,7 @@ async fn a_second_room_turn_runs_on_the_conversation_of_the_first() {
     std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
     rig.send("a", "one").await;
     rig.until("the first reply", |r| r.replied("a", "one")).await;
-    rig.until("its end", |r| r.turn_state(1) == "done" && r.w().procs.is_empty()).await;
+    rig.until("its end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
     rig.send("a", "two").await;
     rig.until("the second reply", |r| r.replied("a", "two")).await;
     rig.until("its end", |r| r.turn_state(2) == "done").await;
@@ -817,7 +822,7 @@ async fn the_start_after_a_room_turn_has_a_process_with_a_stub() {
     for (n, text) in ["one", "two", "three"].into_iter().enumerate() {
         rig.send("a", text).await;
         rig.until("the reply", |r| r.replied("a", text)).await;
-        rig.until("its end", |r| r.turn_state(i64::try_from(n).unwrap() + 1) == "done").await;
+        rig.until("its end", |r| r.ended_claims() == n + 1 && r.w().procs.is_empty()).await;
     }
     assert!(!rig.noticed("a", "Couldn't start"), "{:?}", rig.texts("a", "notice"));
 }
