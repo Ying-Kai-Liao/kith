@@ -33,8 +33,14 @@ const pages = [
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
-  // The agent Details panel (inspector width) on a plain agent, the Details tab.
+  // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
+  { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
+  // The agent Details panel (inspector width) on an agent with connectors and skills, the Details tab.
   { name: 'details', path: '/details.html', widths: { wide: 340 } },
+  // Its Connectors and skills section when the agent has neither, when kith read neither, and when the host did not answer.
+  { name: 'details-empty', path: '/details.html?scene=empty', widths: { wide: 340 } },
+  { name: 'details-error', path: '/details.html?scene=error', widths: { wide: 340 } },
+  { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
 ]
 
 try {

@@ -307,12 +307,18 @@ impl World {
                     }
                 } else {
                     c.state = "ending".into();
-                    // As the core's `stop`: the claim's turn is put back, or cancelled.
+                    // As the core's `stop`: the claim's turn is put back, cancelled, or (`outcome: done`) recorded done.
                     let turn = c.turn;
                     if let Some(t) =
                         turn.and_then(|t| self.turn(t)).filter(|t| ["claimed", "running"].contains(&t.1.as_str()))
                     {
-                        t.1 = if requeue { "queued".into() } else { "cancelled".into() };
+                        t.1 = if p["outcome"] == "done" {
+                            "done".into()
+                        } else if requeue {
+                            "queued".into()
+                        } else {
+                            "cancelled".into()
+                        };
                     }
                 }
                 data(json!({"kill": null}))
@@ -1167,6 +1173,7 @@ async fn a_room_end_of_a_gone_stub_still_stops_the_claim() {
     let stops: Vec<_> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.stop").map(|(_, p)| p.clone()).collect();
     assert_eq!(stops.len(), 1, "{stops:?}");
     assert_eq!(stops[0]["reason"], "room-turn-end");
+    assert_eq!(stops[0]["outcome"], "done", "the turn finished: the core records it done, not cancelled");
     assert_eq!(r.claim_state(run.claim), "ended", "the stop, then the settle of a gone process");
 }
 

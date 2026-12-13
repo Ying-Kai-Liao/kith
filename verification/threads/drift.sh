@@ -24,7 +24,14 @@ set -euo pipefail
 # form, and PromptedIsClaimed, variant core-prompt-unclaimed); a room end is the stop whichever path reaches it (the abandon's
 # order, HostAbandon / HostKill / HostSettle) and the settle of the last end comes before the next start asks for a stub.
 # The lost stop's resend is the liveness gap in checks.tsv. run.sh: every row as expected.
-SYNC=c0405c3b0e5b5fad61f79823f07c3b3d34df0a4f
+# Re-read 2026-12-14 at f8b7427af (the core's reaper, I3, and a room end's outcome): claims.rs gains reap_gone_turns (a running host
+# turn claim whose stub and group stayed gone past a grace is ended, end_reason gone, a CAS on its pid and start), run by
+# kill_resend settle on the daemon tick (kill_resend.rs joins FILES); stop_as takes the turn's outcome (hostclaim.stop's `outcome:
+# done`, a finished room turn is done, not cancelled); report settles a late done / exit on a reaped claim; revoke_person cancels a
+# turn left running under one. New in the model: the lost stop (hp endingLost, HostSettleLost, StubDiesAlone), CoreReap (judges the
+# stub AND its group, ReapChecksGroup), Leaked / LeakIsReapable; rows core-lost-stop, core-reaper, broken-reap-stub-only. The turn's
+# settle (late report, backstop) has no variable here: the model has no turn row. run.sh: every row as expected.
+SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -70,7 +77,8 @@ FILES=(
   core/stub/src/main.rs               # the one-shot take, then --lock-alone's clear before the engine
   core/stub/src/clear.rs              # L-clear: stale markers, a stub holding another key's lock (75), killpg + wait gone
   core/stub/src/loaded.rs             # the <key>.loaded/<stubpid>-<start> markers
-  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, the one live row per conversation
+  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, reap_gone_turns (I3: a running host turn claim whose process and group stayed gone), stop_as (a room end's outcome), the one live row per conversation
+  core/runtime/src/kill_resend.rs     # I3: the daemon's tick runs the reaper (settle: end_gone, reap_gone_turns) beside the kill re-send
   core/runtime/src/conversations/external.rs # claim.external / claim_terminal: blocked_in (warm process), takeover
   core/runtime/src/conversations/warm.rs     # warm_procs: kill_at, adopt
   core/runtime/src/conversations/reconcile.rs # steps 5 and 7: rule K (a core restart keeps the host's live claims), not modelled here (Claims4)
