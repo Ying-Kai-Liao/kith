@@ -160,11 +160,12 @@ pub fn emit_json(plan: &Plan) -> String {
     put("account", nz("KITH_ACCOUNT"));
     put("account_id", nz("KITH_ACCOUNT_ID"));
     // the host gives a non-Claude owner lane (a Codex app-chat turn) the routine and follow-up tools: the server's command and
-    // args only, the host adds the token and the tool list. A person's launch never carries it.
-    put(
-        "permit_server",
-        permit_server(permit_mcp, p_owner && !claude),
-    );
+    // args only, the host adds the token and the tool list. A person's launch never carries it, and where there is none the key
+    // is left out (a Claude launch prints what it always printed).
+    let server = permit_server(permit_mcp, p_owner && !claude);
+    if !server.is_null() {
+        put("permit_server", server);
+    }
     if let Some(sp) = spec {
         for k in ["engine", "acp", "role_prompt", "registry"] {
             put(k, sp.get(k).cloned().unwrap_or(Value::Null));

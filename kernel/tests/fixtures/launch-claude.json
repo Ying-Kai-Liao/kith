@@ -119,7 +119,6 @@
  "mcp_servers": {},
  "model": null,
  "permission_mode": "auto",
- "permit_server": null,
  "project": null,
  "provider": "claude",
  "settings": {
