@@ -18,7 +18,7 @@ set -euo pipefail
 # Re-read 2026-12-13 at b4faf65b4 (the host's turn sources, writer_turn.rs source_of): a turn's source is a label the model has no
 # variable for (no step reads it for a conversation that is not a detached run's); the scripted cores' tests and core_writer.rs's
 # doc comment changed, no step. Model unchanged; run.sh: every row as expected.
-SYNC=b4faf65b467d9adb8a75aa3d22fa15aee37ba4b3
+SYNC=fadb461ea37f0ae208dcc4200df2f0b2d8eefe70
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
