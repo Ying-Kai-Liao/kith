@@ -1,6 +1,15 @@
 # Known gaps (what the models leave out): a person's ids and a suspension in RoomSeat (RoomsRename and RoomGrants hold
 #   them); one live check in flight at a time; budgets; only RoomSeat was confirmed at SYNC, which is an unreviewed
-#   baseline for the rest. (An allow answered after a take-back no longer re-seats the agent: PR #1938 writes it only if
+#   baseline for the rest. RoomBind: one agent and one room; one session row per conversation
+#   (the account walk gives a conversation one per account); the lane as one session id; no time, no failover: a turn that ends
+#   before its prompt, a host restart and a lost lane are steps taken once; no revoke and no guest basis (RoomJobs and RoomGrants hold
+#   those; the design binds a guest-basis room turn to a new session or its own epoch's, which the model's RG2 and RG3 cover without
+#   the basis); one pool of ids (a conversation id that is another conversation's session is not modelled: 3b refuses it); why a
+#   host sends `rebind` (the core takes its word: the model's host sends it on every turn, as a pulled schedule does, so the core's
+#   check that no other conversation holds the session is all that keeps RG2; a rebind away from a session with a transcript is
+#   allowed), and a pulled schedule turn's own path; the load before a begin (the model loads under the claim); the old conversation row
+#   a person deleted by hand. RG4 is a temporal property: a refusal that changes nothing is a state the turn never leaves.
+#   (An allow answered after a take-back no longer re-seats the agent: PR #1938 writes it only if
 #   the room epoch read before the core call is unchanged; RoomSeat's AllowCall/AllowWrite and row seat-allownoepoch.)
 # variant	module	expected	what it is (the states TLC found when the model was checked, 2026-11-12/13)
 # --- the design as built (PR C): every one of its invariants holds ---------------------------------------
@@ -57,3 +66,22 @@ seat-nofilter	RoomSeat	fail	seat_now counts a recorded allow for an agent that l
 seat-keepondisallow	RoomSeat	fail	the owner's take-back leaves the record: seat_now still seats her (SyncNeverWider)
 seat-noepoch	RoomSeat	fail	a live check in flight writes back an allow the owner took back after it read the core: seat_now seats her until her next live check (SyncNeverWider; review of #1902)
 seat-allownoepoch	RoomSeat	fail	an allow whose core answer returns after the owner took the same agent back writes it into the record: seat_now seats her until her next live check (SyncNeverWider; architect 12-10 daily review, S1)
+# --- room-turn design step 3 (architect 2026-12-13): which session a room turn prompts, and who decides. RoomBind.tla: one agent in one room, a join starts an epoch, an epoch has one conversation in the core (R-g); the host's room actor names the session it loaded, the core's conversation names the session it is bound to. The code names the conversation by the session; the design lets the core own the binding -----
+bind-code	RoomBind	pass	the code at PR 2001 (a join starts a session, FreshAtJoin = TRUE, in every bind-code row): the host names the conversation by its session, a load that ends on another session gives the claim up; one conversation per epoch (RG1), a session bound once (RG2), the session prompted is its epoch's (RG3)
+bind-code-wedge	RoomBind	fail	the same code with no lost lane: a session that cannot be loaded again (made, never prompted, the host restarted) is replaced by a fresh one the core refuses as a second conversation of the epoch, on every turn after: RG4 (Progress)
+bind-prompt-new-session	RoomBind	fail	before PR 2001: a load that ends on a fresh session is prompted under the claim of the old one (RG3)
+bind-code-second-conversation	RoomBind	fail	the fix that unwedges today's code without the binding, dropping the refusal of a second conversation for an epoch: two conversations in one epoch (RG1)
+bind-design	RoomBind	pass	the design: ensure returns the epoch's conversation, hostclaim.turn binds a session no conversation holds, answers `have` for a conversation bound to another session, and rebinds (the host may always ask) only to a session no conversation holds; RG1, RG2, RG3 and RG4, with a stale lane at a join (FreshAtJoin = FALSE, unlike the code: the core must hold without the host's fresh session) and a lane that comes back holding an old session
+bind-broken-bind	RoomBind	fail	an unbound conversation binds a session another conversation holds: a stale lane takes the last epoch's session into the new epoch's conversation (RG2)
+bind-broken-rebind	RoomBind	fail	a rebind (which the host may always ask for) takes a session another conversation holds: a lane that comes back holding the last epoch's session moves this epoch's conversation onto it (RG2)
+bind-design-no-rebind	RoomBind	fail	the design with no rebind: `have` sends the host back to the session it cannot load, and it never gets a turn (RG4)
+bind-design-ensure-refuses	RoomBind	fail	ensure refuses a second id for the epoch (as today) instead of returning the first: after a host restart the actor cannot learn its conversation (RG4)
+bind-design-prompt-new-session	RoomBind	fail	the design with a host that prompts what it loaded rather than what the claim names (RG3)
+# the RoomBind rows are not vacuous: every path they depend on happens
+bind-design-reach-prompted	RoomBind	fail	a turn is prompted
+bind-design-reach-epoch2	RoomBind	fail	a turn is prompted in the second epoch
+bind-design-reach-rebound	RoomBind	fail	a conversation is rebound to another session
+bind-design-reach-have	RoomBind	fail	the core answers a turn with the session the conversation is bound to
+bind-design-reach-mixed	RoomBind	fail	the core refuses a session another conversation holds and the host makes its own
+bind-code-reach-refused	RoomBind	fail	the core refuses a turn as a second conversation of the epoch
+bind-code-reach-gaveup	RoomBind	fail	a turn whose load ended on another session gives its claim up

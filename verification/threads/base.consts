@@ -37,6 +37,7 @@ FailoverReclaims = TRUE
 AbandonKeepsLock = TRUE
 AbandonSettlesEarly = FALSE
 PromptFollowsClaim = TRUE
+ReloadFresh = FALSE
 LostStop = FALSE
 CoreReaps = FALSE
 ReapChecksGroup = TRUE

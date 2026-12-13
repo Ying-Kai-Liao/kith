@@ -6,6 +6,9 @@
 #   conversation, so against a terminal on that session only the stub's lock excludes (lk, not cl).
 #   A room end whose stop the core did not take (the end is sent again on the slow tick until it is, writer_turn.rs lost): a
 #   lost end report is the liveness gap above; the stop itself is the abandon's (HostAbandon, HostKill, HostSettle).
+#   ReloadFresh (2026-12-14): the load under the claim ends on another session once per run; a session no turn has prompted is not tracked
+#   (the process loaded it or not is `ld`), and the conversation is the session, so the core's binding of a conversation to a session
+#   (a room's R-g conversation of an epoch) is RoomBind.tla's (verification/rooms), not this model's.
 #   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
@@ -157,3 +160,20 @@ core-reaper	INVARIANT	OneWriter	pass
 core-reaper	INVARIANT	NeverReaped	fail
 # the stub alone is judged: an engine that outlived its stub loses its claim row while it writes (C2)
 broken-reap-stub-only	INVARIANT	ClaimOutlivesEngine	fail
+# --- the load under the claim ends on a session the claim does not name (design 2026-12-13, step 3a): a room's session that no turn
+# prompted has no transcript, so the next process starts another and the lane moves to it. The turn gives its claim up and begins
+# again on that session (HostReloadFresh), as a new turn: what it prompts is what its new claim names, and the other writers' rules
+# (OneWriter, the claim and the lock) hold on the way. Before PR 2001 it prompted the fresh session under the old claim
+# (HostPromptsFresh, broken-prompt-new-session). That the core's conversation names the same session is not here (this model's
+# conversation is its session): verification/rooms/RoomBind.tla, RG3 and RG4.
+core-reload-fresh	INVARIANT	TypeOK	pass
+core-reload-fresh	INVARIANT	PromptedIsClaimed	pass
+core-reload-fresh	INVARIANT	OneWriter	pass
+core-reload-fresh	INVARIANT	ClaimOutlivesEngine	pass
+core-reload-fresh	INVARIANT	EngineCovered	pass
+core-reload-fresh	INVARIANT	LockCoversRunning	pass
+core-reload-fresh	INVARIANT	NoLeakedClaim	pass
+core-reload-fresh	PROPERTY	ClaimsExclusive	pass
+core-reload-fresh	INVARIANT	NeverReloaded	fail
+core-reload-fresh	INVARIANT	NeverRunsAfterReload	fail
+broken-prompt-new-session	INVARIANT	PromptedIsClaimed	fail
