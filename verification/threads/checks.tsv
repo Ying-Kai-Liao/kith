@@ -142,3 +142,18 @@ core-died-no-report	INVARIANT	NoLeakedClaim	fail
 core-prompt-unclaimed	INVARIANT	PromptedIsClaimed	fail
 core-no-gate-read	PROPERTY	NoBeginWhileHeld	fail
 core-no-settle-own	INVARIANT	NeverRefusedByDeadOwnClaim	fail
+# --- the lost stop and the core's reaper (I3: every host turn claim ends). A room end's (or an abandon's) stop the core did not take
+# leaves the claim `running` with no process: end_gone ends only `ending` claims, so it held the conversation for ever unless the
+# host's resend landed first. The daemon's tick now ends a running host turn claim whose process and group are gone (CoreReap).
+# core-lost-stop: no reaper, the leak is there (C7), and it is one the reaper has grounds for (the process and its group are gone)
+core-lost-stop	INVARIANT	NoLeakedClaim	fail
+core-lost-stop	INVARIANT	LeakIsReapable	pass
+core-lost-stop	INVARIANT	NeverStopLost	fail
+core-reaper	INVARIANT	NoLeakedClaim	pass
+core-reaper	INVARIANT	LeakIsReapable	pass
+core-reaper	INVARIANT	ClaimOutlivesEngine	pass
+core-reaper	INVARIANT	EngineCovered	pass
+core-reaper	INVARIANT	OneWriter	pass
+core-reaper	INVARIANT	NeverReaped	fail
+# the stub alone is judged: an engine that outlived its stub loses its claim row while it writes (C2)
+broken-reap-stub-only	INVARIANT	ClaimOutlivesEngine	fail

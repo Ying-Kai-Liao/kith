@@ -18061,6 +18061,14 @@
           "schema": {
             "type": "boolean"
           }
+        },
+        {
+          "name": "outcome",
+          "summary": "`done`: the host ended a turn that finished (a room turn's end), so its turn is recorded done, not cancelled. Not with requeue.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -18085,6 +18093,9 @@
             "kind": "caller"
           },
           "requeue": {
+            "kind": "caller"
+          },
+          "outcome": {
             "kind": "caller"
           }
         },

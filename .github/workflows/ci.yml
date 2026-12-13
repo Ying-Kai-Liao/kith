@@ -250,6 +250,7 @@ jobs:
               - 'kernel/lib/kith_claims.py'
               - 'kernel/lib/kith_registry.py'
               - 'core/runtime/src/conversations/**'
+              - 'core/runtime/src/kill_resend.rs'
               - 'core/runtime/src/terminal.rs'
               - 'core/runtime/src/cutover/modules/claims.rs'
               - 'serve/host/src/detached/core_runs.rs'
