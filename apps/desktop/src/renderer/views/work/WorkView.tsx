@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { boardWaiting, buildBoard } from '@shared/board'
 import { isWorkingIn, type Bot } from '@shared/models'
-import { LiveBot } from '../../components/Avatar'
+import { BotAvatar, LiveBot } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { Block } from '../../blocks/Block'
 import type { BlockHost } from '../../blocks/types'
@@ -42,6 +42,8 @@ export interface WorkAsks {
   count: number
   /** Who is asking, no repeats. */
   names: string[]
+  /** The askers' faces, no repeats; the strip draws the first three. */
+  bots?: Bot[]
 }
 
 export interface WorkBodyProps {
@@ -54,21 +56,24 @@ export interface WorkBodyProps {
   openRow: (item: WorkRowItem) => void
   openProject: (project: { id: string; name: string }) => void
   onReview: () => void
-  /** Topics left out of the answer ("6 small chats"); nothing when none. */
-  note?: string
 }
 
 /** The Work page: the ask strip, then a group per project, a row per topic. Props only, so the gallery draws it without a host. */
-export function WorkBody({ groups, loaded, asks, facts, blockHost, openRow, openProject, onReview, note }: WorkBodyProps) {
+export function WorkBody({ groups, loaded, asks, facts, blockHost, openRow, openProject, onReview }: WorkBodyProps) {
   return (
     <div className="wk-view">
       <div className="wk-scroll">
         <div className="wk-page">
           {asks.count > 0 ? (
             <div className="wk-asks">
+              {asks.bots?.length ? (
+                <span className="wk-asks-faces">
+                  {asks.bots.slice(0, 3).map((b) => <BotAvatar key={b.id} bot={b} size={30} animated={false} />)}
+                </span>
+              ) : null}
               <span className="wk-asks-text">
                 <b>{asks.count === 1 ? '1 ask' : `${asks.count} asks`}</b>
-                {asks.names.length ? <small> · {asks.names.slice(0, 4).join(', ')}</small> : null}
+                {asks.names.length ? ` · ${asks.names.slice(0, 4).join(', ')}` : null}
               </span>
               <button className="wk-review press" onClick={onReview}>Review</button>
             </div>
@@ -87,7 +92,6 @@ export function WorkBody({ groups, loaded, asks, facts, blockHost, openRow, open
             </section>
           ))}
           {!groups.length && loaded ? <p className="wk-empty">Nothing in Work yet. Topics from the chats appear here.</p> : null}
-          {groups.length && note ? <p className="wk-note">{note}</p> : null}
         </div>
       </div>
     </div>
@@ -162,7 +166,12 @@ export function WorkView({ onReview }: { onReview: () => void }) {
     guestPrompts: store.guestPrompts,
     botRequests: botGuestsFor(store).pending,
   })))
-  const asks: WorkAsks = { count: boardWaiting(board), names: [...new Set(board.needsYou.map((d) => d.botName))] }
+  const askers = new Map<string, Bot>()
+  for (const d of board.needsYou) {
+    const bot = storeOf(d.target.computerId)?.bots.get(d.target.botId)
+    if (bot) askers.set(`${d.target.computerId}/${bot.id}`, bot)
+  }
+  const asks: WorkAsks = { count: boardWaiting(board), names: [...new Set(board.needsYou.map((d) => d.botName))], bots: [...askers.values()] }
 
   const facts = (item: WorkRowItem): RowFacts => {
     const store = storeOf(item.computerId)
@@ -180,7 +189,6 @@ export function WorkView({ onReview }: { onReview: () => void }) {
     app.select({ computerId: store.computer.id, botId })
     store.requestThread(botId, threadOf(item))
   }
-  const smallChats = owned.reduce((n, s) => n + s.workProjects.smallChats, 0)
 
   return (
     <WorkBody
@@ -192,7 +200,6 @@ export function WorkView({ onReview }: { onReview: () => void }) {
       openRow={openRow}
       openProject={(p) => app.openProject(p)}
       onReview={onReview}
-      note={smallChats ? `Not shown: ${smallChats} small ${smallChats === 1 ? 'chat' : 'chats'}` : undefined}
     />
   )
 }

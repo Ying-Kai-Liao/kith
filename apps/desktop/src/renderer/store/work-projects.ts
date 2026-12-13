@@ -10,8 +10,6 @@ import type { Page, WorkPart } from '../views/project/model'
 export class WorkProjects {
   sections: WorkPart[] = []
   version = 0
-  /** Chats the answer leaves out as too small to be topics. */
-  smallChats = 0
   /** The newest read started; an answer to an older one is dropped so overlapping reloads can't write old sections over new. */
   private reads = 0
 
@@ -34,7 +32,6 @@ export class WorkProjects {
     }
     if (read !== this.reads) return
     this.sections = work.sections
-    this.smallChats = work.counts?.smallChats ?? 0
     this.version++
     this.changed()
   }

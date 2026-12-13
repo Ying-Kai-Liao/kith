@@ -41,7 +41,7 @@ const mini: WorkPart[] = [
     project: { id: 'pg', name: 'Peace Guardian' },
     topics: [
       topic('t5', 'Booth flow for Friday', 'coder', 5 * MIN, { lastLine: 'Jasmine asked at 12:40' }),
-      topic('t6', 'Landing hero', 'designer', 30 * 60 * MIN, { lastLine: 'two options are up' }),
+      topic('t6', 'Landing hero', 'designer', 30 * 60 * MIN, { kind: 'pr', stops: [{ n: 2012, state: 'merged' }], lastLine: 'merged #2012' }),
     ],
   },
 ] as unknown as WorkPart[]
@@ -61,7 +61,7 @@ const Frame = ({ children }: { children: React.ReactNode }) => (
 createRoot(document.getElementById('root')!).render(
   <>
     <Frame>
-      <WorkBody {...props} loaded groups={mergeWork([{ computerId: 'mac', sections: mac }, { computerId: 'mini', sections: mini }])} asks={{ count: 1, names: ['designer'] }} note="Not shown: 6 small chats" />
+      <WorkBody {...props} loaded groups={mergeWork([{ computerId: 'mac', sections: mac }, { computerId: 'mini', sections: mini }])} asks={{ count: 4, names: ['designer', 'coder', 'architect', 'devops'], bots: ['designer', 'coder', 'architect', 'devops'].map((n) => bots.get(n)!) }} />
     </Frame>
     <Frame>
       <WorkBody {...props} loaded groups={[]} asks={{ count: 0, names: [] }} />
