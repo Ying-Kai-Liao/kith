@@ -795,7 +795,7 @@ async fn a_second_room_turn_runs_on_the_conversation_of_the_first() {
     rig.until("its end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
     rig.send("a", "two").await;
     rig.until("the second reply", |r| r.replied("a", "two")).await;
-    rig.until("its end", |r| r.turn_state(2) == "done").await;
+    rig.until("its end", |r| r.ended_claims() == 2 && r.w().procs.is_empty()).await;
     let w = rig.w();
     assert!(
         w.claims.iter().all(|c| c.conv == "sess-a"),
