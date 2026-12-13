@@ -1,12 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
-import { boardWaiting, buildBoard } from '@shared/board'
+import { asksWaiting } from '@shared/asks'
 import { isWorkingIn, type Bot } from '@shared/models'
 import { BotAvatar, LiveBot } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { Block } from '../../blocks/Block'
 import type { BlockHost } from '../../blocks/types'
 import { useApp } from '../../store/context'
-import { botGuestsFor } from '../../store/bot-guests-store'
+import { asksOf } from '../../store/asks-of'
 import type { BotStore } from '../../store/bot-store'
 import { useModels } from '../../lib/observable'
 import { rowTime } from '../crew/row-time'
@@ -157,21 +157,13 @@ export function WorkView({ onReview }: { onReview: () => void }) {
   const groups = mergeWork(owned.map((s) => ({ computerId: s.computer.id, sections: s.workProjects.sections })))
   const loaded = owned.some((s) => s.workProjects.version > 0)
   const storeOf = (id: string) => owned.find((s) => s.computer.id === id)
-  const board = buildBoard(owned.map((store) => ({
-    id: store.computer.id,
-    hostName: store.hostName,
-    trouble: store.isOffline ? 'unreachable' : store.shownConnection.kind === 'connecting' ? 'catchingUp' : null,
-    bots: store.roster,
-    entries: store.entries,
-    guestPrompts: store.guestPrompts,
-    botRequests: botGuestsFor(store).pending,
-  })))
+  const waiting = asksOf(owned)
   const askers = new Map<string, Bot>()
-  for (const d of board.needsYou) {
+  for (const d of waiting.needsYou) {
     const bot = storeOf(d.target.computerId)?.bots.get(d.target.botId)
     if (bot) askers.set(`${d.target.computerId}/${bot.id}`, bot)
   }
-  const asks: WorkAsks = { count: boardWaiting(board), names: [...new Set(board.needsYou.map((d) => d.botName))], bots: [...askers.values()] }
+  const asks: WorkAsks = { count: asksWaiting(waiting), names: [...new Set(waiting.needsYou.map((d) => d.botName))], bots: [...askers.values()] }
 
   const facts = (item: WorkRowItem): RowFacts => {
     const store = storeOf(item.computerId)
