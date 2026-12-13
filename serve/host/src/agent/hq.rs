@@ -168,6 +168,9 @@ pub struct Launch {
     /// The kernel's `kithpermit` stdio entry (`{"command", "args"}`, no env) for an owner's run on another engine; null for
     /// any other launch, and absent from an older kernel's. The host adds the token and tools in its env (`with_permit_server`).
     pub permit_server: Option<Value>,
+    /// The kernel's `run_network`: this owner run on another engine gets the engine's proxied network, by the rule a
+    /// one-shot's `KITH_RUN_NETWORK` follows. False when not printed (an older kernel), so such a lane has none, as before.
+    pub run_network: bool,
 }
 
 impl<'de> Deserialize<'de> for Launch {
@@ -178,8 +181,15 @@ impl<'de> Deserialize<'de> for Launch {
             printed: kernel::Launch,
             #[serde(default)]
             permit_server: Option<Value>,
+            #[serde(default)]
+            run_network: bool,
         }
-        Wire::deserialize(d).map(|w| Self { printed: w.printed, confined: false, permit_server: w.permit_server })
+        Wire::deserialize(d).map(|w| Self {
+            printed: w.printed,
+            confined: false,
+            permit_server: w.permit_server,
+            run_network: w.run_network,
+        })
     }
 }
 
@@ -1351,6 +1361,12 @@ mod tests {
             json!({"name": "kithpermit", "command": "kith", "args": ["kernel", "permit"],
                    "env": [{"name": "KITH_ASK_TOKEN", "value": "t"}, {"name": "KITH_PERMIT_TOOLS", "value": "routines"}]})
         );
+    }
+
+    #[test]
+    fn the_kernels_run_network_is_read_when_printed_and_false_from_an_older_kernel() {
+        assert!(!printed_launch(json!({"harness": "codex"})).run_network);
+        assert!(printed_launch(json!({"harness": "codex", "run_network": true})).run_network);
     }
 
     /// The same CLI line gives the same result: the app's model, effort and harness picks run the line a person types.

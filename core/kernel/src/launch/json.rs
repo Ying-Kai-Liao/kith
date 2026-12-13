@@ -166,6 +166,11 @@ pub fn emit_json(plan: &Plan) -> String {
     if !server.is_null() {
         put("permit_server", server);
     }
+    // the host gives a non-Claude owner lane the engine's proxied network by this (the same rule as a one-shot's
+    // KITH_RUN_NETWORK); printed only when true so every other launch prints what it always printed.
+    if !claude && out.run_network(p_owner) {
+        put("run_network", json!(true));
+    }
     if let Some(sp) = spec {
         for k in ["engine", "acp", "role_prompt", "registry"] {
             put(k, sp.get(k).cloned().unwrap_or(Value::Null));
