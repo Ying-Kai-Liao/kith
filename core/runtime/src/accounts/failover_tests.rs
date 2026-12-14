@@ -166,6 +166,7 @@ impl World {
                 ctx: &tctx,
                 cwd: "/work/p",
                 session_id: sid,
+                bind: crate::transcripts::rows::Bind::Keep,
             },
             MS + 10,
         )

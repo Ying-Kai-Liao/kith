@@ -15,7 +15,12 @@ set -euo pipefail
 # session a turn prompts; its files join the list below, written against this commit). The one covered file that had changed since
 # cb39ff3f3, serve/host/src/agent/hq.rs, changed for the owner lanes' kithpermit entry and run_network (Launch.run_network,
 # with_claude_permit_server): no door, gen or room rule; the rooms models are unchanged by it.
-SYNC=6e3829a24641d0bf09dc5fe3d9ecbc79c14c4583
+# Moved 2026-12-14 to the commit of room-turn step 3b (the core binds the session: rows::bind, hostclaim.turn's rebind and have,
+# hostclaim.ensure answering the epoch's conversation, a new conversation named by another's session refused), which RoomBind.tla
+# already described (its bind-design rows; BeginToday is the older host that sends no rebind). The covered files that changed since
+# the last SYNC: claims.rs (the reaper of #2020: it ends a running host turn claim whose process is gone, no bind or room rule) and
+# the four files of 3b.
+SYNC=90d4d85fe995ce9fc60ec9b390c8996b37a3890a
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
@@ -38,11 +43,11 @@ FILES=(
   serve/host/src/chat/room_post.rs      # RoomSeat: a post's seat check
   serve/host/src/agent/bot/writer_turn.rs # RoomBind: a room turn's conversation (OwnedTurn: the session's id), reload_under_claim, begin_again
   serve/host/src/terminal/core_writer.rs # RoomBind: attempt / claim_turn: hostclaim.enqueue, then hostclaim.turn with the conversation and the session (lock_key)
-  core/runtime/src/hostclaim.rs         # RoomBind: ensure (a room's conversation), turn (claim_next with the session id)
+  core/runtime/src/hostclaim.rs         # RoomBind: ensure (a room's conversation), turn (claim_next with the session to prompt and rebind), enqueue (a new conversation named by another's session is refused)
   core/runtime/src/conversations/basis.rs # RoomBind: check_target, create_room_conversation, ensure_room (R-g: one conversation per agent, room and join epoch)
   core/runtime/src/conversations/claims.rs # RoomBind: claim_checked_in (the claim the session row is written in)
-  core/runtime/src/accounts/failover.rs # RoomBind: claim_next (the claim and transcripts::rows::start in one transaction)
-  core/runtime/src/transcripts/rows.rs  # RoomBind: start (a conversation's session row: the row that is there is kept, the session offered is ignored)
+  core/runtime/src/accounts/failover.rs # RoomBind: claim_next (the claim and transcripts::rows::bind in one transaction)
+  core/runtime/src/transcripts/rows.rs  # RoomBind: bind (a conversation's session row: insert, same, refuse with have, rebind to a session no row holds); start (an older host: the row that is there is kept)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
