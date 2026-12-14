@@ -6,21 +6,22 @@
   width: calc(100% - 28px);
   max-width: calc(620px * var(--scale) - 28px);
   margin: 0 auto 6px;
-  padding: 7px 12px;
+  /* One fixed line, so the composer never jumps. */
+  height: 36px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   background: var(--background);
-  box-shadow: var(--shadow-m);
+  /* The ring keeps the pill's edge in dark, where the shadow does not show. */
+  box-shadow: var(--shadow-m), inset 0 0 0 0.5px var(--kith-glass-edge);
   font-size: var(--text-footnote);
   color: var(--secondary);
   text-align: left;
 }
-.working-now > b {
-  color: var(--text);
-  font-weight: 600;
+.working-now > .working-now-what {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 40%;
 }
 .working-now-more {
   margin-left: auto;

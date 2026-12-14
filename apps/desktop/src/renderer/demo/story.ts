@@ -246,3 +246,46 @@ export const taskEntries: SeedEntry[] = [
   step('t4b', 't4', 4, 'Edit src/pace.js', 'edit'),
   said('t4c', 't4', 3, 'monthlyTotals is in; running the tests now.', false),
 ]
+
+/**
+ * `?chat`: Resource-manager mid-turn, for the Mac chat screenshot (`/chat.html` in Screens): a long markdown answer, a
+ * message of yours, and the agent working on a long raw shell command. The app must say "Working…" and never show it.
+ */
+export const chatBot: SeedBot = {
+  id: 'resource-manager', hqAgent: 'resource-manager', name: 'resource-manager', description: 'Keeps the Mac healthy', avatarColor: 'kith:mint', avatarShape: 'blob', backend: 'claude', model: 'opus',
+  status: 'working', activity: 'cd ~; du -xsk .[!.]* * 2>/dev/null | sort -rn | head -14 | awk \'{printf "%.1f GB %s\\n",$1/1048576,$2}\'; du -sk ~/Library/* 2>/dev/null | sort -rn | head -6; df -h /System/Volumes/Data | tail -1',
+  // The chat's own folder is the default one: the chip says only its name, in muted ink.
+  folder: { ...pace, inherited: true },
+}
+export const chatLanes = [{ chat: 'resource-manager', thread: 'c3' }]
+
+const rm = 'resource-manager'
+export const chatEntries: SeedEntry[] = [
+  user('c1', rm, 62, 'how much did the disk lose today?'),
+  user('c2', rm, 61, 'not just today, but it was 50gb'),
+  reply('c4', rm, rm, 58, [
+    "I can't find a 50 GB reading from last week, and I couldn't find where the space went. The watch log's highest reading since 12-08 is 38.7 GB (12-08 08:30), and that was right after cleanups I ran that day (uv 6.5 GB, DerivedData 1.1 GB). The devops monitor doesn't record disk space, so there's no other history. The watch also logged `None` for disk until 12-08 because of a bug (now fixed), so there's nothing earlier to compare.",
+    '',
+    '**What the log does show:**',
+    '',
+    '- **12-08 to 12-09:** free space fell 10.9 GB in one day (38.7 to 27.8 GB). It then held at about 26-28 GB until it fell to 21.0 GB this morning.',
+    '- **A likely cause for the 12-08 to 12-09 drop:** a Kith desktop update downloaded on 12-09. `~/Library/Caches/kith-desktop-updater` holds two copies of the same 316 MB zip (632 MB total). That explains only part of the drop.',
+    '- **Other growth I found:**',
+    '  - Simulator devices are now 22.5 GB by `du` (21.5 GB earlier today). Two devices have 0.6 GB and 1.0 GB of `coresymbolicationd` cache.',
+    '  - Claude transcripts grew from 9.5 GB to 10.0 GB.',
+    '  - Night builds keep adding temp files, and those are the dips I see.',
+    '',
+    '**Largest folders right now:**',
+    '',
+    '- `~/Library/Developer/CoreSimulator`: 22.5 GB',
+    '- `~/.claude/projects`: 10.0 GB',
+    '- `~/.cache/uv`: 6.5 GB',
+    '- `~/Library/Developer/Xcode/DerivedData`: 1.1 GB',
+    '- `~/Library/Caches/kith-desktop-updater`: 0.6 GB',
+    '',
+    "I haven't deleted anything this turn. The updater cache is safe to delete and regenerates. It would free about 0.6 GB.",
+    '',
+    "To catch the next drop, I'd change the watch to list the 5 largest folders that grew since the last check, instead of only logging free space. Want me to add that and clear the updater cache? Or do you want to look for the 50 GB figure first?",
+  ].join('\n')),
+  user('c3', rm, 3, 'oh, so wahts stacking up? whats in the computer now?', undefined, true),
+]

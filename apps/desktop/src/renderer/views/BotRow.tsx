@@ -91,10 +91,10 @@ function rightText(bot: Bot, store: BotStore): string {
   return rowTime(bot.lastAt)
 }
 
-/** The status line: what it needs, what it is doing, or its last message. */
+/** The status line: what it needs, else its last message (also while it works). */
 function statusLine(bot: Bot, store: BotStore): string {
-  if (needsInput(bot)) return bot.activity || 'Needs your approval'
-  if (isWorking(bot)) return bot.activity || 'Working…'
+  // Never the host's raw activity (a tool title or a shell command): the row's right side says "working" instead.
+  if (needsInput(bot)) return 'Needs your approval'
   if (bot.status === 'error') return messagePreview(bot.lastMessage ?? 'Something went wrong')
   return messagePreview(rowLine(bot) ?? (isGroup(bot) ? `${bot.members.length} bots` : `${store.backendName(bot.backend)} · ${folderName(bot)}`))
 }
