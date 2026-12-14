@@ -71,11 +71,11 @@ pub(crate) struct World {
     /// (person, agent, conversation): a room person has one conversation per agent, as the core's R-g holds one per room, agent and
     /// join epoch (the epoch is not modelled: a test's room has one).
     pub room_convs: Vec<(String, String, String)>,
-    /// (conversation, session): the core's `engine_sessions`, one account. `hostclaim.turn` binds as the real core does for a host
+    /// (conversation, account, session): the core's `engine_sessions`. `hostclaim.turn` binds as the real core does for a host
     /// that sends `rebind` (`transcripts/rows.rs` `bind`): a new row takes the session, the same session is accepted, another is
     /// refused with `have` unless `rebind` and no other conversation holds the offered one, and a session another conversation holds
-    /// is refused whatever `rebind` says.
-    pub bound: Vec<(String, String)>,
+    /// is refused whatever `rebind` says. A row is a conversation's on an account, so a backup account's row is another.
+    pub bound: Vec<(String, String, String)>,
     /// `hostclaim.turn` answers a session other than the one it was sent, as a core that binds by its own rule would.
     pub answer_session: Option<&'static str>,
     /// (agent, room, join epoch, conversation): the one conversation of a room's epoch that `hostclaim.ensure` answers.
@@ -105,6 +105,16 @@ fn refused(kind: &str) -> Answer {
 }
 
 impl World {
+    /// Binds `session` to `conv` on the world's own account, as an earlier turn would have.
+    pub(crate) fn bind(&mut self, conv: &str, session: &str) {
+        self.bound.push((conv.into(), self.account.clone(), session.into()));
+    }
+
+    /// The session `conv` is bound to on the world's own account.
+    pub(crate) fn bound_of(&self, conv: &str) -> Option<String> {
+        self.bound.iter().find(|b| b.0 == conv && b.1 == self.account).map(|b| b.2.clone())
+    }
+
     fn live(&self, conv: &str) -> Option<usize> {
         self.claims.iter().position(|c| c.conv == conv && LIVE.contains(&c.state.as_str()))
     }
@@ -210,17 +220,21 @@ impl World {
                 }
                 let session = p["sessionId"].as_str().unwrap_or_default().to_owned();
                 if let Some(rebind) = p["rebind"].as_bool() {
-                    let have = self.bound.iter().find(|b| b.0 == conv).map(|b| b.1.clone());
-                    let elsewhere = self.bound.iter().any(|b| b.0 != conv && b.1 == session);
+                    let account = self.account.clone();
+                    let at = |b: &&(String, String, String)| b.0 == conv && b.1 == account;
+                    let have = self.bound.iter().find(at).map(|b| b.2.clone());
+                    let elsewhere = self.bound.iter().any(|b| !(b.0 == conv && b.1 == account) && b.2 == session);
                     let sorry = |have: Option<String>| {
                         data(json!({"refused": "session", "have": have, "why": format!("not {session}")}))
                     };
                     match (&have, elsewhere, rebind) {
                         (Some(h), ..) if *h == session => {}
                         (have, true, _) => return sorry(have.clone()),
-                        (None, false, _) => self.bound.push((conv.clone(), session.clone())),
+                        (None, false, _) => self.bound.push((conv.clone(), account, session.clone())),
                         (Some(_), false, true) => {
-                            self.bound.iter_mut().filter(|b| b.0 == conv).for_each(|b| b.1.clone_from(&session));
+                            for b in self.bound.iter_mut().filter(|b| b.0 == conv && b.1 == account) {
+                                b.2.clone_from(&session);
+                            }
                         }
                         (Some(h), false, false) => return sorry(Some(h.clone())),
                     }
@@ -846,8 +860,8 @@ async fn every_claim_sends_rebind_and_the_session_it_will_prompt() {
 async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_turn_begins_on_the_session_it_names() {
     let r = Rig::new();
     let mut stub = r.stub("main");
-    r.w().bound.push(("epoch-conv".into(), "s-bound".into()));
-    r.w().bound.push(("other-conv".into(), "s-theirs".into()));
+    r.w().bind("epoch-conv", "s-bound");
+    r.w().bind("other-conv", "s-theirs");
     let mut t = r.turn("epoch-conv", None);
     t.session = Some("s-mine");
     let b = r.writer.begin(&t, &mut stub);
@@ -864,18 +878,23 @@ async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_tur
         let b = r.writer.begin(&t, &mut stub);
         assert!(matches!(&b, Begin::Have { turn: 1, have: Some(h), .. } if h == "s-bound"), "rebind {rebind}: {b:?}");
     }
-    let mut fresh = r.turn("new-conv", Some(1));
+    let mut fresh = r.turn("new-conv", None);
     fresh.session = Some("s-theirs");
     assert!(
         matches!(r.writer.begin(&fresh, &mut stub), Begin::Have { have: None, .. }),
         "a conversation with none gets no `have`"
     );
     // The session it was told: the same turn id, no second enqueue.
+    let enqueued = r.log().iter().filter(|m| *m == "hostclaim.enqueue").count();
     t.session = Some("s-bound");
     t.rebind = false;
     let run = running(r.writer.begin(&t, &mut stub));
     assert_eq!(run.turn, 1);
-    assert_eq!(r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(), 1, "the turn was enqueued once");
+    assert_eq!(
+        r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(),
+        enqueued,
+        "the turn was not enqueued again"
+    );
 }
 
 /// A host that made its own session after the refusal sends `rebind` and the core moves the conversation onto it.
@@ -883,14 +902,14 @@ async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_tur
 async fn a_session_made_after_a_refusal_goes_with_rebind_and_the_conversation_follows_it() {
     let r = Rig::new();
     let mut stub = r.stub("main");
-    r.w().bound.push(("epoch-conv".into(), "s-bound".into()));
+    r.w().bind("epoch-conv", "s-bound");
     let mut t = r.turn("epoch-conv", None);
     t.session = Some("s-made");
     assert!(matches!(r.writer.begin(&t, &mut stub), Begin::Have { have: Some(_), .. }));
     t.rebind = true;
     t.id = Some(1);
     running(r.writer.begin(&t, &mut stub));
-    assert_eq!(r.w().bound, vec![("epoch-conv".to_owned(), "s-made".to_owned())]);
+    assert_eq!(r.w().bound_of("epoch-conv").as_deref(), Some("s-made"));
 }
 
 /// A core that names another session than the one offered in its claim (a core that binds by a rule of its own) has the claim put
@@ -1298,6 +1317,8 @@ async fn a_usage_limit_move_of_a_pulled_run_begins_the_same_turn_on_the_backups_
     assert_eq!(r.writer.finish(&run, "s1", &mut stub, End::OutOfUsage), Finished::Reported);
     assert_eq!(r.turn_state(run.turn).0, "queued", "exit requeued it");
     let mut backup = r.stub("backup");
+    // The core picks the backup for the move: its row for the conversation is the backup account's own.
+    r.w().account = "backup".into();
     let again = Turn { session: Some("s1-backup"), ..r.turn(conv, Some(run.turn)) };
     let next = running(r.writer.begin(&again, &mut backup));
     assert_eq!(next.turn, run.turn, "the same turn");

@@ -961,7 +961,7 @@ actor_test! {
     /// another one) is refused with `have`, the session the core names is loaded, and the same turn prompts it. The session the host
     /// first offered is never prompted, and the turn is begun again, not enqueued again.
     async fn a_session_the_core_binds_to_another_is_loaded_and_the_one_offered_is_never_prompted(rig) {
-        rig.w().bound.push(("acp:a:".into(), "s-bound".into()));
+        rig.w().bind("acp:a:", "s-bound");
         wake(&rig, 501);
         pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
         assert_eq!(
@@ -972,7 +972,7 @@ actor_test! {
         assert!(rig.loads("a").contains(&"s-bound".to_owned()), "{:?}", rig.loads("a"));
         assert!(rig.dir.join("a").join("transcript-s-bound").exists(), "the conversation's session is the one prompted");
         assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session offered was never prompted");
-        assert_eq!(rig.w().bound, [("acp:a:".to_owned(), "s-bound".to_owned())], "nothing rebound");
+        assert_eq!(rig.w().bound_of("acp:a:").as_deref(), Some("s-bound"), "nothing rebound");
         assert!(rig.w().log.iter().all(|m| m != "hostclaim.enqueue"), "no second turn row");
     }
 }
@@ -983,14 +983,14 @@ actor_test! {
     /// keep its row.
     async fn a_session_that_cannot_be_loaded_is_replaced_by_a_fresh_one_with_rebind(rig) {
         std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
-        rig.w().bound.push(("acp:a:".into(), "s-gone".into()));
+        rig.w().bind("acp:a:", "s-gone");
         wake(&rig, 501);
         pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
         assert_eq!(
             claims_of(&rig.w(), 501),
             [("acp:a:".to_owned(), "sess-a".to_owned(), false), ("acp:a:".to_owned(), "sess-a-1".to_owned(), true)],
         );
-        assert_eq!(rig.w().bound, [("acp:a:".to_owned(), "sess-a-1".to_owned())], "the conversation follows the fresh session");
+        assert_eq!(rig.w().bound_of("acp:a:").as_deref(), Some("sess-a-1"), "the conversation follows the fresh session");
         assert!(rig.dir.join("a").join("transcript-sess-a-1").exists(), "the fresh session is the one prompted");
         assert!(!rig.dir.join("a").join("transcript-sess-a").exists() && !rig.dir.join("a").join("transcript-s-gone").exists());
     }
@@ -1001,7 +1001,7 @@ actor_test! {
     /// has no conversation to go back to, so the refused turn is cancelled and the next is a new one on the fresh session).
     async fn a_session_another_conversation_holds_is_not_prompted_and_the_turn_goes_on_a_fresh_one(rig) {
         std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
-        rig.w().bound.push(("their-conversation".into(), "sess-a".into()));
+        rig.w().bind("their-conversation", "sess-a");
         rig.send("a", "hello").await;
         rig.until("the reply", |r| r.replied("a", "hello")).await;
         rig.until("its end", |r| r.turn_state(2) == "done").await;
@@ -1374,7 +1374,7 @@ actor_test! {
         let routine = saved["routine"]["id"].as_str().unwrap().to_owned();
         // The job's conversation holds the last fire's session: this fire's own replaces it.
         let job_conversation = format!("schedule:{}:{routine}:claude", agent_a(&rig));
-        rig.w().bound.push((job_conversation.clone(), "s-last-fire".into()));
+        rig.w().bind(&job_conversation, "s-last-fire");
         fire(&rig, 101, "daily", false);
         fire(&rig, 102, &routine, false);
         pull_until(&rig, "both turns done", |r| r.turn_state(101) == "done" && r.turn_state(102) == "done").await;
@@ -1390,8 +1390,8 @@ actor_test! {
         assert_ne!(claims[0]["sessionId"], claims[0]["conversation"], "on a session of its own");
         assert_eq!(claims[0]["rebind"], true, "a pulled schedule rebinds: its fresh session replaces the last fire's");
         assert_eq!(
-            w.bound,
-            [(job_conversation.clone(), claims[0]["sessionId"].as_str().unwrap().to_owned())],
+            w.bound_of(&job_conversation).as_deref(),
+            claims[0]["sessionId"].as_str(),
             "the job's conversation follows the fire's session"
         );
         // The cron job: claimed once with no process, on the core's conversation, as the turn's person; no bot actor claim.
