@@ -1207,10 +1207,9 @@ actor_test! {
         assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"), "a new session, not the old one");
         assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
         assert_eq!(rig.claimed(), ["sess-a", "sess-a-1"], "the core's second claim is on the new session");
-        // The bind protocol: the first turn's place had no session stored, so it rebinds onto a conversation nothing is bound to
-        // (which changes nothing); the one after New session rebinds onto the fresh session.
+        // The bind protocol: the first turn has no session to move, the one after New session rebinds onto the fresh session.
         let w = rig.w();
-        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(true))]);
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
         assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
         assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
     }
@@ -1245,23 +1244,20 @@ async fn a_new_session_reaches_a_retired_room_actor() {
     let stored = |r: &Rig| {
         r.hub.store.kv_get(&crate::store::lane_key("session", &format!("a#{person}"), &lane)).filter(|s| !s.is_empty())
     };
-    let replied = |r: &Rig, text: &str| {
-        let all = r.hub.store.messages_after(&lane, 0, 100).unwrap();
-        all.iter().any(|e| e.kind == "agent" && e.data["text"].as_str().is_some_and(|t| t.contains(text)))
-    };
+    // QUIET: the agent passes, which ends the room's round (an echo would start the next round until the budget is spent). A pass
+    // posts nothing, so a turn's end is what the test waits on.
     let say = |text: &'static str| {
         crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": room, "text": text}))
     };
 
-    say("@a one").await.unwrap();
-    rig.until("the first room reply", |r| replied(r, "one")).await;
+    say("@a QUIET one").await.unwrap();
+    rig.until("the first room turn's end", |r| r.ended_claims() == 1).await;
     rig.until("the room actor retires", |r| !r.hub.has_actor(&key)).await;
     assert_eq!(stored(&rig).as_deref(), Some("sess-a"), "the room lane kept its session");
     rig.new_session("a").await;
     rig.until("the room lane's session dropped", |r| stored(r).is_none()).await;
-    say("@a two").await.unwrap();
-    rig.until("the second room reply", |r| replied(r, "two")).await;
-    rig.until("its end", |r| r.ended_claims() == 2).await;
+    say("@a QUIET two").await.unwrap();
+    rig.until("the second room turn's end", |r| r.ended_claims() == 2).await;
     *crate::remote::account::TEST_BIN.lock().unwrap() = None;
 
     assert_eq!(stored(&rig).as_deref(), Some("sess-a-1"), "the room lane is on the fresh session");
@@ -1279,11 +1275,12 @@ async fn a_new_session_reaches_a_retired_room_actor() {
             )
         })
         .collect();
-    // A first-ever room turn: nothing is bound to the epoch conversation yet, the rebind binds the session it made.
+    // The first room turn binds the epoch conversation to the session it made; the one after New session (its actor retired, so the
+    // stored session was emptied and the new actor starts knowing it) rebinds the conversation onto the fresh one.
     assert_eq!(
         turns,
         [
-            ("epoch-1".to_owned(), "sess-a".to_owned(), Some(true)),
+            ("epoch-1".to_owned(), "sess-a".to_owned(), Some(false)),
             ("epoch-1".to_owned(), "sess-a-1".to_owned(), Some(true))
         ],
         "one claim per turn, the second rebinding the epoch onto the fresh session"

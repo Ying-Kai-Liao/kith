@@ -238,13 +238,15 @@ impl Hub {
     }
 
     /// Drops the stored sessions of the bot's group places (`lane_key("session", bot, group lane)`, and a room person's
-    /// `lane_key("session", "<bot>#<person>", room lane)`, see `session_owner`), so one without a running actor starts afresh too.
+    /// `lane_key("session", "<bot>#<person>", room lane)`, see `session_owner`), so one without a running actor starts afresh too. The key
+    /// is emptied, not deleted, as `set_session(None)` leaves it: the actor that starts there then knows its session was dropped, and its
+    /// first begin rebinds what the core still binds to the old one.
     fn forget_group_sessions(&self, bot_id: &str) {
         let threads = lane_key("session", bot_id, &Lane::main(bot_id)) + "/";
         let people = self.store.kv_prefix(&format!("lane.session.{bot_id}#"));
         for key in self.store.kv_prefix(&format!("lane.session.{bot_id}@")).into_iter().chain(people) {
             if !key.starts_with(&threads)
-                && let Err(error) = self.store.kv_delete(&key)
+                && let Err(error) = self.store.kv_set(&key, "")
             {
                 tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't forget a group session");
             }

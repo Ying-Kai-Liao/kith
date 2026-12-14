@@ -262,9 +262,9 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         admission: None,
         waiting_shown: false,
     };
-    // An actor whose place has no stored session starts as one whose session was dropped (see `writer_turn::State::renewed`): New
-    // session while no actor ran there (a retired room actor) dropped only the stored one, and the core still binds the old.
-    actor.writer.renewed = actor.stored_own_session().is_none();
+    // An actor whose place's stored session was dropped starts as one whose session was dropped (see `writer_turn::State::renewed`): New
+    // session while no actor ran there (a retired room actor) emptied only the stored one, and the core still binds the old.
+    actor.writer.renewed = actor.own_session_dropped();
     let task = tokio::spawn(actor.run(rx, interrupted));
     BotHandle { tx, task }
 }

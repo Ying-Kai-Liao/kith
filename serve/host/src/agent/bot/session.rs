@@ -32,17 +32,16 @@ impl Actor {
         Some(sid)
     }
 
-    /// The session stored for the actor's own place on the primary account, read where [`Self::set_session`] writes it (a backup
-    /// account's are not stored).
-    pub(super) fn stored_own_session(&self) -> Option<String> {
-        let stored = match self.slot(&self.home) {
-            Some(root) => {
-                self.hub.store.kv_get(&lane_key("session", &self.cfg.id, &Lane::in_thread(&self.cfg.id, &root)))
-            }
-            None if self.is_main() => self.hub.store.bot(&self.cfg.id).ok().flatten().and_then(|b| b.session_id),
-            None => self.hub.store.kv_get(&lane_key("session", &session_owner(&self.cfg), &self.home)),
+    /// Whether the session stored for the actor's own place was dropped: the key is there and empty (what `set_session(None)` writes, and
+    /// what New session leaves for a place with no actor, see `Hub::forget_group_sessions`), where a place that never had a session has
+    /// no key. The bot's own chat has an actor from the start, which holds the drop itself.
+    pub(super) fn own_session_dropped(&self) -> bool {
+        let key = match self.slot(&self.home) {
+            Some(root) => lane_key("session", &self.cfg.id, &Lane::in_thread(&self.cfg.id, &root)),
+            None if self.is_main() => return false,
+            None => lane_key("session", &session_owner(&self.cfg), &self.home),
         };
-        stored.filter(|s| !s.is_empty())
+        self.hub.store.kv_get(&key).is_some_and(|s| s.is_empty())
     }
 
     pub(super) fn set_session(&mut self, slot: Option<&str>, sid: Option<&str>) {
