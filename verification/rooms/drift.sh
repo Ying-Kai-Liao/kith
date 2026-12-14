@@ -20,7 +20,7 @@ set -euo pipefail
 # already described (its bind-design rows; BeginToday is the older host that sends no rebind). The covered files that changed since
 # the last SYNC: claims.rs (the reaper of #2020: it ends a running host turn claim whose process is gone, no bind or room rule) and
 # the four files of 3b.
-SYNC=966ce674d7bc3d27a1a9d0e532596a77c9a0b112
+SYNC=90d4d85fe995ce9fc60ec9b390c8996b37a3890a
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
