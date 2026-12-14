@@ -53,7 +53,7 @@ const fn host(name: &'static str, summary: &'static str, params: &'static [Param
 pub(super) const ROWS: &[Method] = &[
     host(
         "hostclaim.ensure",
-        "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. A new conversation named by another conversation's session is refused (`{refused: session}`). With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
+        "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. With `bind` (the host speaks the bind protocol) a new conversation named by another conversation's session is refused (`{refused: session}`); an older host sends none and is answered as before. With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
         &[
             opt(
                 "conversation",
@@ -68,6 +68,11 @@ pub(super) const ROWS: &[Method] = &[
                 "A room conversation: the conversation of (agent, room, joinEpoch), made when missing. A second one for the same key is never made.",
             ),
             opt("joinEpoch", "int", "The room's join epoch (with `room`)."),
+            opt(
+                "bind",
+                "bool",
+                "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
+            ),
         ],
     ),
     host(
@@ -111,7 +116,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     host(
         "hostclaim.enqueue",
-        "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
+        "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`), or, with `bind`, the conversation is new and named by another conversation's session (`session`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
         &[
             need("conversation", "string", "The session id."),
             need("agent", "string", "The agent."),
@@ -169,6 +174,11 @@ pub(super) const ROWS: &[Method] = &[
                 "budgetFrom",
                 "int",
                 "A bot's or agent's turn: the turn that caused it. It spends one of that turn's rounds.",
+            ),
+            opt(
+                "bind",
+                "bool",
+                "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
             ),
             opt(
                 "key",

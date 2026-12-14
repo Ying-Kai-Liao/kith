@@ -12,7 +12,7 @@
 //! | `{refused: "waiting", why}` | the claims wait for this generation's reconcile |
 //! | `{refused: "notWaiting", why}` | the turn is not waiting for that person (cancelled, expired, claimed) |
 //! | `{refused: "budget", why}` | the turn's per-message budget is spent (R-f): the caller drops the item with the note's line |
-//! | `{refused: "session", why}` | `hostclaim.ensure` or `hostclaim.enqueue` named a new conversation by another conversation's session |
+//! | `{refused: "session", why}` | `hostclaim.ensure` or `hostclaim.enqueue` with `bind` named a new conversation by another conversation's session |
 //! | `{refused: "session", have, why}` | `hostclaim.turn` (bind protocol): the session to prompt is not the conversation's. `have` is the session the conversation is bound to (load that one, or send `rebind` for a session this process made), `null` when the session is another conversation's and the host makes its own |
 //! | `{refused: "other", why}` | any other refusal (an unknown conversation) |
 //!
@@ -21,7 +21,10 @@
 //! the same for it; a room's conversation (`hostclaim.ensure` with `room`) is the one of its (agent, room, join epoch) and
 //! its id is the core's, whatever session it is bound to. `hostclaim.turn` carries the session to prompt (`sessionId`) and
 //! `rebind`: a host that sends `rebind` (true or false) speaks the bind protocol ([`rows::bind`]); one that sends none
-//! gets the older answer, the row it has kept whatever `sessionId` says, and the reply's `session` says which.
+//! gets the older answer, the row it has kept whatever `sessionId` says, and the reply's `session` says which. The same host
+//! sends `bind: true` on `hostclaim.ensure` and `hostclaim.enqueue`, and only then is a new conversation named by another
+//! one's session refused ([`rows::refuse_session_name`]): an older host's rows bind sessions under other names (a pulled
+//! schedule turn's), and its next turn in that session's thread names the session as the conversation, as it always has.
 
 use serde_json::{Value, json};
 
@@ -59,6 +62,14 @@ fn need<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
 /// The principal of a claim: an empty one is the owner's, as the wake queue names it.
 fn person(p: &Value) -> Result<&str> {
     need(p, "person").map(|w| if w.is_empty() { "owner" } else { w })
+}
+
+/// `bind`: the host speaks the bind protocol (see the header). Absent is an older host.
+fn binds(p: &Value) -> Result<bool> {
+    match p.get("bind") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| bad("bind is true or false")),
+    }
 }
 
 fn int(p: &Value, key: &str) -> Result<i64> {
@@ -179,7 +190,7 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value) -> Result<Valu
 pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Result<Value> {
     match method {
         "hostclaim.ensure" => {
-            let (agent, engine) = (need(p, "agent")?, need(p, "engine")?);
+            let (agent, engine, bind) = (need(p, "agent")?, need(p, "engine")?, binds(p)?);
             if let Some(room) = word(p, "room") {
                 // R-g: the conversation of one (agent, room, join epoch), whatever id the caller offers (none: the core
                 // makes one); a caller that lost it asks again and is answered the same one.
@@ -190,6 +201,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
                     engine,
                     room,
                     int(p, "joinEpoch")?,
+                    bind,
                     now,
                 ) {
                     Ok(id) => Ok(json!({ "conversation": id })),
@@ -203,7 +215,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
                     agent,
                 )));
             }
-            if let Err(e) = rows::refuse_session_name(&tx, id) {
+            if bind && let Err(e) = rows::refuse_session_name(&tx, id) {
                 return refusal(e);
             }
             // The same insert `enqueue_turn_in` makes; a row that exists keeps its agent and engine.
@@ -305,7 +317,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
                 deadline: p.get("deadline").and_then(Value::as_i64),
                 revoke_seen: int(p, "revokeSeen")?,
             };
-            match enqueue(core, &t, basis_of(p)?.as_ref(), now) {
+            match enqueue(core, &t, basis_of(p)?.as_ref(), binds(p)?, now) {
                 Ok(id) => Ok(json!({ "turn": id })),
                 Err(e) => refusal(e),
             }
@@ -431,10 +443,18 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
 }
 
 /// `hostclaim.enqueue`: the turn, and with it the conversation when it is new, which another conversation's session may not
-/// name ([`rows::refuse_session_name`], read in the transaction that inserts it).
-fn enqueue(core: &mut Core, t: &NewTurn<'_>, basis: Option<&Basis>, now: i64) -> Result<i64> {
+/// name when the host sends `bind` ([`rows::refuse_session_name`], read in the transaction that inserts it).
+fn enqueue(
+    core: &mut Core,
+    t: &NewTurn<'_>,
+    basis: Option<&Basis>,
+    bind: bool,
+    now: i64,
+) -> Result<i64> {
     let tx = core.claim_tx()?;
-    rows::refuse_session_name(&tx, t.conversation)?;
+    if bind {
+        rows::refuse_session_name(&tx, t.conversation)?;
+    }
     let id = match basis {
         Some(b) => basis::enqueue_in(&tx, t, b, now)?,
         None => claims::enqueue_turn_in(&tx, t, now)?,

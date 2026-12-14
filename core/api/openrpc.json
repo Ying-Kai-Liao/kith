@@ -17116,7 +17116,7 @@
     },
     {
       "name": "hostclaim.ensure",
-      "summary": "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. A new conversation named by another conversation's session is refused (`{refused: session}`). With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
+      "summary": "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. With `bind` (the host speaks the bind protocol) a new conversation named by another conversation's session is refused (`{refused: session}`); an older host sends none and is answered as before. With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
       "params": [
         {
           "name": "conversation",
@@ -17157,6 +17157,14 @@
           "schema": {
             "type": "integer"
           }
+        },
+        {
+          "name": "bind",
+          "summary": "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
         }
       ],
       "result": {
@@ -17187,6 +17195,9 @@
             "kind": "caller"
           },
           "joinEpoch": {
+            "kind": "caller"
+          },
+          "bind": {
             "kind": "caller"
           }
         },
@@ -17342,7 +17353,7 @@
     },
     {
       "name": "hostclaim.enqueue",
-      "summary": "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
+      "summary": "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`), or, with `bind`, the conversation is new and named by another conversation's session (`session`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
       "params": [
         {
           "name": "conversation",
@@ -17487,6 +17498,14 @@
           }
         },
         {
+          "name": "bind",
+          "summary": "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
           "name": "key",
           "summary": "The caller's id for this enqueue, so a retry is not counted twice.",
           "required": false,
@@ -17559,6 +17578,9 @@
             "kind": "caller"
           },
           "budgetFrom": {
+            "kind": "caller"
+          },
+          "bind": {
             "kind": "caller"
           },
           "key": {

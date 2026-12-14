@@ -51,13 +51,14 @@ impl Rig {
         q["turn"].as_i64().unwrap_or_else(|| panic!("{q}"))
     }
 
-    /// A room turn of ann's on `conversation`, at join epoch `epoch`.
+    /// A room turn of ann's on `conversation`, at join epoch `epoch`, from a host that speaks the bind protocol.
     fn room_turn(&mut self, conversation: &str, epoch: i64) -> Value {
         self.row(
             "hostclaim.enqueue",
             &json!({"conversation": conversation, "agent": "echo", "engine": "claude", "source": "room",
                     "person": "room-r1", "prompt": "hi", "revokeSeen": 0, "level": "room", "basis": ["ann"],
-                    "epochs": {"ann": 0}, "room": "r1", "gen": 4, "joinEpoch": epoch, "author": "ann", "budget": 1}),
+                    "epochs": {"ann": 0}, "room": "r1", "gen": 4, "joinEpoch": epoch, "author": "ann", "budget": 1,
+                    "bind": true}),
         )
     }
 
@@ -260,18 +261,19 @@ fn a_conversation_is_never_named_by_another_conversations_session() {
     let named = |r: &mut Rig, p: Value| r.row("hostclaim.ensure", &p);
     let plain = named(
         &mut r,
-        json!({"conversation": "sa", "agent": "echo", "engine": "claude"}),
+        json!({"conversation": "sa", "agent": "echo", "engine": "claude", "bind": true}),
     );
     assert_eq!(plain["refused"], "session", "{plain}");
     let room = named(
         &mut r,
-        json!({"conversation": "sa", "agent": "echo", "engine": "claude", "room": "r1", "joinEpoch": 1}),
+        json!({"conversation": "sa", "agent": "echo", "engine": "claude", "room": "r1", "joinEpoch": 1,
+               "bind": true}),
     );
     assert_eq!(room["refused"], "session", "{room}");
     let queued = r.row(
         "hostclaim.enqueue",
         &json!({"conversation": "sa", "agent": "echo", "engine": "claude", "source": "app", "person": "",
-                "prompt": "hi", "revokeSeen": 0}),
+                "prompt": "hi", "revokeSeen": 0, "bind": true}),
     );
     assert_eq!(queued["refused"], "session", "{queued}");
     let queued_room = r.room_turn("sa", 1);
@@ -301,6 +303,38 @@ fn a_conversation_is_never_named_by_another_conversations_session() {
         )["conversation"],
         "own"
     );
+}
+
+/// A host that sends no `bind` names a conversation by a session another conversation holds, as it always has: today's host
+/// binds a pulled schedule turn's row (schedule conversation, its fresh session) under `Keep`, and a reply in that run's
+/// thread enqueues the session as its conversation. That turn is queued; only `bind` refuses it.
+#[test]
+fn an_older_host_that_sends_no_bind_may_name_a_conversation_by_another_ones_session() {
+    let mut r = rig();
+    let t1 = r.plain("schedule:echo:daily:claude");
+    let first = r.turn("schedule:echo:daily:claude", t1, "", "s1", None);
+    assert_eq!(first["status"], "claimed", "{first}");
+    r.end(&first);
+    let reply = |bind: Option<bool>| {
+        let mut p = json!({"conversation": "s1", "agent": "echo", "engine": "claude", "source": "app",
+                           "person": "", "prompt": "hi", "revokeSeen": 0});
+        if let Some(b) = bind {
+            p["bind"] = json!(b);
+        }
+        p
+    };
+    let refused = r.row("hostclaim.enqueue", &reply(Some(true)));
+    assert_eq!(refused["refused"], "session", "{refused}");
+    let queued = r.row("hostclaim.enqueue", &reply(None));
+    let turn = queued["turn"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("an older host's enqueue is queued: {queued}"));
+    assert_eq!(r.turn_state(turn), "queued");
+    let ensured = r.row(
+        "hostclaim.ensure",
+        &json!({"conversation": "s1", "agent": "echo", "engine": "claude"}),
+    );
+    assert_eq!(ensured["conversation"], "s1", "{ensured}");
 }
 
 /// A host that sends no `rebind` keeps what it always had: the row the account has stays, `sessionId` is only the id for a new

@@ -387,7 +387,11 @@ fn create_room_conversation(
 /// id. `id` is the id the caller offers (an older host names a conversation by its session; none: the core makes one). The
 /// epoch's conversation is answered whatever id was offered, so a caller that lost it (a restart, a load that ended on another
 /// session) gets it back and does not make a second one. An offered id that names a conversation of another agent, room or
-/// epoch is refused, as is a new one named by another conversation's session.
+/// epoch is refused, as is a new one named by another conversation's session when the host speaks the bind protocol (`bind`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the room key and the caller's offer"
+)]
 pub(crate) fn ensure_room(
     core: &mut Core,
     id: Option<&str>,
@@ -395,6 +399,7 @@ pub(crate) fn ensure_room(
     engine: &str,
     room: &str,
     join_epoch: i64,
+    bind: bool,
     now: i64,
 ) -> Result<String> {
     let tx = core.claim_tx()?;
@@ -427,7 +432,9 @@ pub(crate) fn ensure_room(
             Some(id) => id.to_owned(),
             None => new_conversation_id()?,
         };
-        crate::transcripts::rows::refuse_session_name(&tx, &made)?;
+        if bind {
+            crate::transcripts::rows::refuse_session_name(&tx, &made)?;
+        }
         create_room_conversation(&tx, &made, agent, engine, room, join_epoch, now)?;
         made
     };
