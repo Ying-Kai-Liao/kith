@@ -74,7 +74,9 @@ pub(crate) struct World {
     /// (conversation, account, session): the core's `engine_sessions`. `hostclaim.turn` binds as the real core does for a host
     /// that sends `rebind` (`transcripts/rows.rs` `bind`): a new row takes the session, the same session is accepted, another is
     /// refused with `have` unless `rebind` and no other conversation holds the offered one, and a session another conversation holds
-    /// is refused whatever `rebind` says. A row is a conversation's on an account, so a backup account's row is another.
+    /// is refused whatever `rebind` says. A turn that sends no `rebind` (an older host, a pulled wake) binds as `Bind::Keep`: a row
+    /// that is there stays and is the session answered, none takes the session offered. A row is a conversation's on an account, so
+    /// a backup account's row is another.
     pub bound: Vec<(String, String, String)>,
     /// `hostclaim.turn` answers a session other than the one it was sent, as a core that binds by its own rule would.
     pub answer_session: Option<&'static str>,
@@ -218,11 +220,11 @@ impl World {
                 if self.live(&conv).is_some() {
                     return refused("held");
                 }
-                let session = p["sessionId"].as_str().unwrap_or_default().to_owned();
+                let mut session = p["sessionId"].as_str().unwrap_or_default().to_owned();
+                let account = self.account.clone();
+                let at = |b: &&(String, String, String)| b.0 == conv && b.1 == account;
+                let have = self.bound.iter().find(at).map(|b| b.2.clone());
                 if let Some(rebind) = p["rebind"].as_bool() {
-                    let account = self.account.clone();
-                    let at = |b: &&(String, String, String)| b.0 == conv && b.1 == account;
-                    let have = self.bound.iter().find(at).map(|b| b.2.clone());
                     let elsewhere = self.bound.iter().any(|b| !(b.0 == conv && b.1 == account) && b.2 == session);
                     let sorry = |have: Option<String>| {
                         data(json!({"refused": "session", "have": have, "why": format!("not {session}")}))
@@ -237,6 +239,11 @@ impl World {
                             }
                         }
                         (Some(h), false, false) => return sorry(Some(h.clone())),
+                    }
+                } else {
+                    match have {
+                        Some(h) => session = h,
+                        None => self.bound.push((conv.clone(), account, session.clone())),
                     }
                 }
                 if self.kill_procs_on_turn > 0 {
@@ -573,7 +580,7 @@ impl Rig {
             id,
             conversation: conv,
             session: None,
-            rebind: false,
+            rebind: Some(false),
             agent: "builder",
             engine: "claude",
             source: "app",
@@ -832,8 +839,8 @@ async fn claimed_takes_the_lock_redeems_on_the_stubs_pid_and_a_normal_end_releas
 
 // --- the bind protocol (room-turn design step 3c) ----------------------------------------------------------------------
 
-/// Every claim says it speaks the bind protocol: `rebind` is sent, true or false, whatever the turn is, and the session it names is the
-/// lock key (a room turn's conversation is the core's id, not a session's).
+/// A claim says it speaks the bind protocol: `rebind` is sent, true or false, and the session it names is the lock key (a room turn's
+/// conversation is the core's id, not a session's). A pulled wake's sends none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_claim_sends_rebind_and_the_session_it_will_prompt() {
     let r = Rig::new();
@@ -841,7 +848,7 @@ async fn every_claim_sends_rebind_and_the_session_it_will_prompt() {
     let plain = running(r.writer.begin(&r.turn("s1", None), &mut stub));
     r.writer.finish(&plain, "s1", &mut stub, End::Done);
     let mut room = r.turn("epoch-conv", None);
-    (room.session, room.rebind) = (Some("s2"), true);
+    (room.session, room.rebind) = (Some("s2"), Some(true));
     running(r.writer.begin(&room, &mut stub));
     let asked: Vec<Value> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p.clone()).collect();
     assert_eq!(
@@ -873,7 +880,7 @@ async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_tur
     // Another conversation's session, whatever rebind says: no session of this conversation's is named.
     for rebind in [false, true] {
         t.session = Some("s-theirs");
-        t.rebind = rebind;
+        t.rebind = Some(rebind);
         t.id = Some(1);
         let b = r.writer.begin(&t, &mut stub);
         assert!(matches!(&b, Begin::Have { turn: 1, have: Some(h), .. } if h == "s-bound"), "rebind {rebind}: {b:?}");
@@ -887,7 +894,7 @@ async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_tur
     // The session it was told: the same turn id, no second enqueue.
     let enqueued = r.log().iter().filter(|m| *m == "hostclaim.enqueue").count();
     t.session = Some("s-bound");
-    t.rebind = false;
+    t.rebind = Some(false);
     let run = running(r.writer.begin(&t, &mut stub));
     assert_eq!(run.turn, 1);
     assert_eq!(
@@ -906,10 +913,29 @@ async fn a_session_made_after_a_refusal_goes_with_rebind_and_the_conversation_fo
     let mut t = r.turn("epoch-conv", None);
     t.session = Some("s-made");
     assert!(matches!(r.writer.begin(&t, &mut stub), Begin::Have { have: Some(_), .. }));
-    t.rebind = true;
+    t.rebind = Some(true);
     t.id = Some(1);
     running(r.writer.begin(&t, &mut stub));
     assert_eq!(r.w().bound_of("epoch-conv").as_deref(), Some("s-made"));
+}
+
+/// A pulled wake (no `rebind`) asks for no bind: the core keeps the wake conversation's row (here the lane's first wake's session) and
+/// names it in the claim, and the wake runs on the session it offered, the lane's current one. The row is not moved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_sends_no_rebind_and_runs_on_its_own_session_whatever_the_row_holds() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bind("acp:a:", "s-first-wake");
+    r.w().bind("s-lane", "s-lane");
+    let mut t = r.turn("acp:a:", None);
+    (t.session, t.rebind) = (Some("s-lane"), None);
+    let run = running(r.writer.begin(&t, &mut stub));
+    assert!(!r.lock_free("s-lane"), "the lane's session is the one locked");
+    r.writer.finish(&run, "s-lane", &mut stub, End::Done);
+    let asked: Vec<Value> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p.clone()).collect();
+    assert_eq!(asked[0].get("rebind"), None, "no rebind sent: {}", asked[0]);
+    assert_eq!(r.w().bound_of("acp:a:").as_deref(), Some("s-first-wake"), "the wake conversation's row is kept");
+    assert_eq!(r.w().bound_of("s-lane").as_deref(), Some("s-lane"), "the lane's own row is untouched");
 }
 
 /// A core that names another session than the one offered in its claim (a core that binds by a rule of its own) has the claim put

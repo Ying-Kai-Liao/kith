@@ -941,8 +941,8 @@ fn wake(rig: &Rig, turn: i64) {
         .unwrap();
 }
 
-/// The `hostclaim.turn` asks for `turn`, as (conversation, session, rebind).
-fn claims_of(w: &World, turn: i64) -> Vec<(String, String, bool)> {
+/// The `hostclaim.turn` asks for `turn`, as (conversation, session, rebind; `None` when not sent).
+fn claims_of(w: &World, turn: i64) -> Vec<(String, String, Option<bool>)> {
     w.asked
         .iter()
         .filter(|(m, p)| m == "hostclaim.turn" && p["turn"] == turn)
@@ -950,49 +950,67 @@ fn claims_of(w: &World, turn: i64) -> Vec<(String, String, bool)> {
             (
                 p["conversation"].as_str().unwrap().to_owned(),
                 p["sessionId"].as_str().unwrap().to_owned(),
-                p["rebind"] == true,
+                p.get("rebind").and_then(serde_json::Value::as_bool),
             )
         })
         .collect()
 }
 
+/// The `hostclaim.turn` asks on conversation `conv`, in order, as (turn, session).
+fn claims_on(w: &World, conv: &str) -> Vec<(i64, String)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["conversation"] == conv)
+        .map(|(_, p)| (p["turn"].as_i64().unwrap(), p["sessionId"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
 actor_test! {
-    /// The wedge heals: a turn on a conversation the core has bound to another session than the host's (a host that came back with
-    /// another one) is refused with `have`, the session the core names is loaded, and the same turn prompts it. The session the host
-    /// first offered is never prompted, and the turn is begun again, not enqueued again.
-    async fn a_session_the_core_binds_to_another_is_loaded_and_the_one_offered_is_never_prompted(rig) {
-        rig.w().bind("acp:a:", "s-bound");
+    /// A wake on a lane whose wake conversation `acp:a:` still holds an older session (the lane's first wake's: a row the core keeps)
+    /// prompts the lane's current session and leaves the lane on it: it sends no `rebind`, the core binds nothing, and the user's next
+    /// message resumes the lane's session.
+    async fn a_wake_on_a_lane_whose_wake_conversation_holds_an_older_session_prompts_the_lanes_own(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        assert_eq!(rig.w().bound_of("sess-a").as_deref(), Some("sess-a"), "the plain conversation holds the lane's session");
+        rig.w().bind("acp:a:", "s-old");
         wake(&rig, 501);
         pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
-        assert_eq!(
-            claims_of(&rig.w(), 501),
-            [("acp:a:".to_owned(), "sess-a".to_owned(), false), ("acp:a:".to_owned(), "s-bound".to_owned(), false)],
-            "the same turn, begun again on the session the core named"
-        );
-        assert!(rig.loads("a").contains(&"s-bound".to_owned()), "{:?}", rig.loads("a"));
-        assert!(rig.dir.join("a").join("transcript-s-bound").exists(), "the conversation's session is the one prompted");
-        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session offered was never prompted");
-        assert_eq!(rig.w().bound_of("acp:a:").as_deref(), Some("s-bound"), "nothing rebound");
-        assert!(rig.w().log.iter().all(|m| m != "hostclaim.enqueue"), "no second turn row");
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)], "one claim, on the lane's session");
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("acp:a:").as_deref(), Some("s-old"), "the core's row is kept, not followed");
+        drop(w);
+        assert!(!rig.loads("a").contains(&"s-old".to_owned()), "the old session was never loaded: {:?}", rig.loads("a"));
+        assert!(!rig.dir.join("a").join("transcript-s-old").exists(), "the old session was never prompted");
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
     }
 }
 
 actor_test! {
-    /// A session the core names that cannot be loaded (no transcript) is replaced by one the host makes, and that one goes with
-    /// `rebind`: the conversation moves onto it, so the turn runs and the conversation is no longer wedged. Without `rebind` the core would
-    /// keep its row.
-    async fn a_session_that_cannot_be_loaded_is_replaced_by_a_fresh_one_with_rebind(rig) {
-        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
-        rig.w().bind("acp:a:", "s-gone");
+    /// A lane's first wake: `acp:a:` has no row and the plain conversation holds the lane's session. The wake prompts that session and
+    /// is not refused; the user's next message resumes it on its own conversation, not a fresh one.
+    async fn a_lanes_first_wake_prompts_the_lanes_session_and_the_next_message_resumes_it(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
         wake(&rig, 501);
         pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
-        assert_eq!(
-            claims_of(&rig.w(), 501),
-            [("acp:a:".to_owned(), "sess-a".to_owned(), false), ("acp:a:".to_owned(), "sess-a-1".to_owned(), true)],
-        );
-        assert_eq!(rig.w().bound_of("acp:a:").as_deref(), Some("sess-a-1"), "the conversation follows the fresh session");
-        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists(), "the fresh session is the one prompted");
-        assert!(!rig.dir.join("a").join("transcript-sess-a").exists() && !rig.dir.join("a").join("transcript-s-gone").exists());
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)]);
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("sess-a").as_deref(), Some("sess-a"));
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
     }
 }
 
@@ -1007,8 +1025,8 @@ actor_test! {
         rig.until("its end", |r| r.turn_state(2) == "done").await;
         let w = rig.w();
         assert_eq!(w.turns[0].1, "cancelled", "the refused turn is given up: {:?}", w.turns);
-        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), false)]);
-        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), false)], "its own session, its own conversation");
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(false))], "its own session, its own conversation");
         drop(w);
         assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the core refused was never prompted");
         assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
@@ -1443,7 +1461,7 @@ actor_test! {
         assert_eq!(claims.len(), 1, "the wake's own turn is begun once: {claims:?}");
         assert_eq!(claims[0]["conversation"], "acp:a:");
         assert_eq!(claims[0]["person"], "kai");
-        assert_eq!(claims[0]["rebind"], false, "only a schedule's fire rebinds");
+        assert_eq!(claims[0].get("rebind"), None, "a wake sends no rebind: the core binds nothing for it");
     }
 }
 

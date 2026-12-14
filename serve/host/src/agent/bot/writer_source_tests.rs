@@ -157,7 +157,7 @@ mod real_core {
             id: None,
             conversation,
             session: None,
-            rebind: false,
+            rebind: Some(false),
             agent: "designer",
             engine: "claude",
             source,
@@ -242,7 +242,12 @@ mod real_core {
         key: &'a str,
         room: &'a Value,
     ) -> Turn<'a> {
-        Turn { id, session: Some(session), rebind, ..turn(conversation, "room", "room-fragenizer-1", key, Some(room)) }
+        Turn {
+            id,
+            session: Some(session),
+            rebind: Some(rebind),
+            ..turn(conversation, "room", "room-fragenizer-1", key, Some(room))
+        }
     }
 
     /// The turn a refused begin left queued.
@@ -414,5 +419,52 @@ mod real_core {
         let key = new_turn_key();
         let free = turn("s-fresh", "app", "", &key, None);
         assert!(matches!(writer.begin(&free, &mut stub), Begin::Running(_)), "the refused turn had bound the session");
+    }
+
+    /// A wake on a bot lane goes to the lane's conversation `acp:<bot>:<lane>`, whose row the core keeps from the lane's first wake.
+    /// The lane has moved on since (its plain conversation holds its current session). Bound strictly, the wake would be refused with
+    /// the old session as `have` and pull the lane back to it; sent without `rebind` (as the host sends a pulled wake) it runs on the
+    /// lane's current session, and the user's next message resumes that session on its own conversation.
+    #[test]
+    fn a_wake_runs_on_the_lanes_session_though_its_conversation_holds_an_older_one() {
+        let mut core = Core::start();
+        let writer = core.writer();
+        let mut stub = core.stub();
+        let wake = |session, key| Turn {
+            session: Some(session),
+            rebind: None,
+            ..turn("acp:designer:", "wake", "", key, None)
+        };
+        // The lane's first wake, on the session the lane had then: the core makes the wake conversation's row of it.
+        let key = new_turn_key();
+        let Begin::Running(run) = writer.begin(&wake("s-first", &key), &mut stub) else {
+            panic!("the first wake did not run")
+        };
+        end(&writer, &run, "s-first", &mut stub);
+        // The lane moved to `s-lane`: a message there binds it to the plain conversation of that name.
+        let key = new_turn_key();
+        let Begin::Running(run) = writer.begin(&turn("s-lane", "app", "", &key, None), &mut stub) else {
+            panic!("the message did not run")
+        };
+        end(&writer, &run, "s-lane", &mut stub);
+
+        // A later wake. With `rebind` the core binds strictly: refused, and `have` is the session the lane has left.
+        let key = new_turn_key();
+        let strict = Turn { rebind: Some(false), ..wake("s-lane", &key) };
+        let refused = writer.begin(&strict, &mut stub);
+        assert!(matches!(&refused, Begin::Have { have: Some(h), .. } if h == "s-first"), "{refused:?}");
+        let id = queued(&refused);
+        // Without it, as the host sends a wake: the same turn runs on the lane's current session.
+        let Begin::Running(run) = writer.begin(&Turn { id: Some(id), ..wake("s-lane", &key) }, &mut stub) else {
+            panic!("the wake was not run on the lane's session")
+        };
+        assert_eq!(run.turn, id);
+        end(&writer, &run, "s-lane", &mut stub);
+        // The user's next message resumes the lane's session.
+        let key = new_turn_key();
+        let Begin::Running(run) = writer.begin(&turn("s-lane", "app", "", &key, None), &mut stub) else {
+            panic!("the next message was refused the lane's session")
+        };
+        end(&writer, &run, "s-lane", &mut stub);
     }
 }

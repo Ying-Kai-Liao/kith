@@ -717,7 +717,7 @@ pub(super) struct OwnedTurn {
     pub id: Option<i64>,
     pub conversation: String,
     pub session: Option<String>,
-    pub rebind: bool,
+    pub rebind: Option<bool>,
     pub agent: String,
     pub engine: String,
     pub source: &'static str,

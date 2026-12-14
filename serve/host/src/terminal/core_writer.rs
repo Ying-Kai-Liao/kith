@@ -31,11 +31,15 @@
 //!
 //! **The core binds the session a turn prompts** (room-turn design 2026-12-13, step 3; `verification/rooms/RoomBind.tla`). A turn
 //! names its conversation (the core's row: a room's is the epoch's own, [`CoreWriter::ensure_room`]) and the session it will prompt
-//! ([`Turn::session`], else the conversation's id), and always sends [`Turn::rebind`], which is what tells the core this host
-//! speaks the bind protocol. The core binds the session in the claim's transaction, after its revoke, basis and stopped-ask
-//! checks: a conversation with no session takes it, one that holds it accepts it, and one bound to another is refused with
+//! ([`Turn::session`], else the conversation's id), and sends [`Turn::rebind`], which is what tells the core this host speaks the
+//! bind protocol. The core binds the session in the claim's transaction, after its revoke, basis and stopped-ask checks: a
+//! conversation with no session takes it, one that holds it accepts it, and one bound to another is refused with
 //! [`Begin::Have`] (the caller loads `have`, or, for a session this process made, begins again with `rebind` set). A session
 //! another conversation holds is refused whatever `rebind` says. What is prompted is the session the claim names, never the host's own guess.
+//!
+//! A wake on a bot lane (`acp:<bot>:<lane>`) sends no `rebind`: its conversation is keyed by the lane, not bound to a session the
+//! way a room's epoch is. It prompts the lane's current session, whatever the core's row for the wake conversation holds (the core
+//! keeps that row as it is), so a wake never moves the lane's chat onto another session.
 //!
 //! A `hostclaim.enqueue` whose reply was lost is safe to repeat: every enqueue carries [`Turn::key`] (made once at accept), so
 //! the retry lands on the same turn row. A `Down` is told apart from a refusal, so nothing else is guessed.
@@ -163,11 +167,12 @@ pub struct Turn<'a> {
     /// session's) or one the core queued itself (a schedule's fire, `schedule:<agent>:<job>:<engine>`, which runs on a fresh
     /// session the host made). It is the lock key and the session the core is asked to bind (`hostclaim.turn`'s `sessionId`).
     pub session: Option<&'a str>,
-    /// `hostclaim.turn`'s `rebind`, sent on every turn: true moves a conversation bound to another session onto
-    /// [`Self::lock_key`], when no other conversation holds that session. True for a session this process made after the core
-    /// refused another ([`Begin::Have`]), and for a pulled schedule's fire (its fresh session replaces the last fire's); false
-    /// otherwise, so a conversation keeps the session it has until the host chooses to leave it.
-    pub rebind: bool,
+    /// `hostclaim.turn`'s `rebind`: true moves a conversation bound to another session onto [`Self::lock_key`], when no other
+    /// conversation holds that session. True for a session this process made after the core refused another ([`Begin::Have`]),
+    /// and for a pulled schedule's fire (its fresh session replaces the last fire's); false otherwise, so a conversation keeps the
+    /// session it has until the host chooses to leave it. `None` (not sent) for a pulled wake: the core neither binds nor refuses
+    /// its session and keeps the wake conversation's row, and the turn prompts [`Self::lock_key`] whatever that row holds.
+    pub rebind: Option<bool>,
     pub agent: &'a str,
     pub engine: &'a str,
     /// One of the core's turn sources (`kith_api::TURN_SOURCES`): `app`, `bot`, `room`, `schedule`...
@@ -766,7 +771,10 @@ impl CoreWriter {
     ) -> Result<(i64, Option<String>), Begin> {
         let mut ask = json!({"conversation": t.conversation, "turn": turn_id, "person": person,
                              "revokeSeen": t.revoke_seen, "cwd": t.cwd, "sessionId": t.lock_key(),
-                             "rebind": t.rebind, "holderInstance": self.instance});
+                             "holderInstance": self.instance});
+        if let Some(rebind) = t.rebind {
+            ask["rebind"] = json!(rebind);
+        }
         if let Some(a) = account {
             ask["account"] = json!(a);
         }
@@ -790,9 +798,11 @@ impl CoreWriter {
 
     /// The claim the core gave (`v` is its answer). The session it names is the one the turn prompts: a core that binds another
     /// than the one offered (`session` in the answer, an older core sends none and keeps its row) has the claim put back, so a
-    /// session the claim does not name is never prompted.
+    /// session the claim does not name is never prompted. A turn that sent no `rebind` (a pulled wake) asked for no bind: the
+    /// session in the answer is the row the core kept, and the turn prompts its own.
     fn bound(&self, t: &Turn<'_>, turn: i64, claim: i64, v: &Value) -> Result<(i64, Option<String>), Begin> {
-        if let Some(bound) = v["session"].as_str().filter(|s| *s != t.lock_key()) {
+        let asked = v["session"].as_str().filter(|_| t.rebind.is_some());
+        if let Some(bound) = asked.filter(|s| *s != t.lock_key()) {
             let why = format!("the core bound session {bound}, not {}", t.lock_key());
             let _ = self
                 .call("hostclaim.stop", &json!({"claimId": claim, "reason": "bound another session", "requeue": true}));

@@ -291,13 +291,18 @@ impl Actor {
         };
         self.writer.conversation = Some(conversation.clone());
         // A pulled schedule makes a fresh session for each fire and the core's conversation of the job holds the last fire's: it
-        // always rebinds (the fresh session is no other conversation's, which the core checks).
+        // always rebinds (the fresh session is no other conversation's, which the core checks). A pulled wake (a card answer, a
+        // `ci:` result, a `kith ask` answer) is queued on the lane's conversation `acp:<bot>:<lane>`, which follows the lane rather
+        // than a session of its own: it sends no `rebind`, so the core binds nothing and the wake prompts the lane's current
+        // session. Bound strictly, the wake conversation's row (the lane's first wake's session, or the plain conversation's
+        // session) would move the lane onto an old or fresh session.
         let fires = acc.pulled.is_some() && source == "schedule";
+        let wakes = acc.pulled.is_some() && !fires;
         let turn = OwnedTurn {
             id: acc.turn,
             conversation,
             session,
-            rebind: rebind || fires,
+            rebind: (!wakes).then_some(rebind || fires),
             agent: self.writer_agent(),
             engine: self.turn_engine().into(),
             source,

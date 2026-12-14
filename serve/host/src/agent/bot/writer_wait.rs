@@ -110,6 +110,8 @@ impl Actor {
         self.writer.parked = Some(Parked {
             args,
             why: wait.why.clone(),
+            // Every park comes from a `WriterWait` that `writer_claim` raised, which resets `writer.conversation` at its top: this
+            // is the conversation of the start that parked, never an earlier turn's.
             conversation: self.writer.conversation.clone().unwrap_or(session),
             turn: wait.turn.or(self.writer.acc.as_ref().and_then(|a| a.turn)),
             since: before.as_ref().map_or_else(Instant::now, |b| b.2),
