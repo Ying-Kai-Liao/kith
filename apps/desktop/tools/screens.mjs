@@ -43,6 +43,10 @@ async function scrollChat(page) {
 // At the top of the chat, hover the second short message of yours (its toolbar sits over the first one's line), then the
 // first (its toolbar sits in the room under the header).
 async function hoverChat(page, shoot) {
+  // The end of the chat: the newest message must sit clear of the running bar's fade.
+  await page.locator('.transcript').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await page.waitForTimeout(300)
+  await shoot('chat-bottom')
   await page.locator('.transcript').evaluate((el) => { el.scrollTop = 0 })
   await page.waitForTimeout(300)
   await page.locator('.message.user').nth(1).hover()
