@@ -663,6 +663,7 @@ pub fn env_room_projects(env: &dyn Fn(&str) -> Option<String>) -> Option<Vec<Str
 /// The project's own files (codebase map, decisions) carry no audience: in a group room they load only when the room
 /// is the owner's alone (`members` is `Some([])`) or every person in it has the project shared (`room_projects`, the
 /// host's word). Members unknown, or the list unset, is none of them: a client in a room never reads a project's map.
+#[allow(clippy::too_many_arguments)]
 pub fn start_files(
     agent: &str,
     home: &Path,
