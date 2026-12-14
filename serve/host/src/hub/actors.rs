@@ -237,11 +237,12 @@ impl Hub {
         }
     }
 
-    /// Drops the stored sessions of the bot's group places (`lane_key("session", bot, group lane)`), so one without
-    /// a running actor starts afresh too.
+    /// Drops the stored sessions of the bot's group places (`lane_key("session", bot, group lane)`, and a room person's
+    /// `lane_key("session", "<bot>#<person>", room lane)`, see `session_owner`), so one without a running actor starts afresh too.
     fn forget_group_sessions(&self, bot_id: &str) {
         let threads = lane_key("session", bot_id, &Lane::main(bot_id)) + "/";
-        for key in self.store.kv_prefix(&format!("lane.session.{bot_id}@")) {
+        let people = self.store.kv_prefix(&format!("lane.session.{bot_id}#"));
+        for key in self.store.kv_prefix(&format!("lane.session.{bot_id}@")).into_iter().chain(people) {
             if !key.starts_with(&threads)
                 && let Err(error) = self.store.kv_delete(&key)
             {

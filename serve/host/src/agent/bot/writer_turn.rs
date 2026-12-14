@@ -42,9 +42,11 @@ const HAVES: u32 = 2;
 pub(super) struct State {
     /// The epoch conversation of the room turn being started, once the core answered `hostclaim.ensure`.
     pub epoch: Option<EpochConv>,
-    /// The session of this actor's own place was dropped (New session, a restart that starts afresh): the next begin on a session this
-    /// process made sends `rebind`, so a conversation the core has bound to the dropped session (a room's epoch) moves onto it instead
-    /// of being refused and pulling the place back to the old one.
+    /// The session of this actor's own place was dropped (New session, a restart that starts afresh), or the actor started with none
+    /// stored for its place on the primary account (New session while no actor ran there drops only the stored one): the next begin on
+    /// a session this process made sends `rebind`, so a conversation the core has bound to the dropped session (a room's epoch) moves
+    /// onto it instead of being refused and pulling the place back to the old one. A place that never had a session rebinds onto a
+    /// conversation nothing is bound to, which changes nothing; the core grants `rebind` only for a session no conversation holds.
     pub renewed: bool,
     /// The conversation the turn being started was begun on: where a parked start waits (`unpark` is the conversation's).
     pub conversation: Option<String>,

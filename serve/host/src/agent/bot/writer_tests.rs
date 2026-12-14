@@ -1207,12 +1207,88 @@ actor_test! {
         assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"), "a new session, not the old one");
         assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
         assert_eq!(rig.claimed(), ["sess-a", "sess-a-1"], "the core's second claim is on the new session");
-        // The bind protocol: the first turn has no session to move, the one after New session rebinds onto the fresh session.
+        // The bind protocol: the first turn's place had no session stored, so it rebinds onto a conversation nothing is bound to
+        // (which changes nothing); the one after New session rebinds onto the fresh session.
         let w = rig.w();
-        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(true))]);
         assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
         assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
     }
+}
+
+/// New session after a room person's actor has retired (no actor holds the room lane, so only its stored session can be dropped): the
+/// next room turn's actor starts with nothing stored and rebinds the room's epoch conversation onto the session it makes, instead of
+/// being refused (the core still binds the old one) and loading the old session back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_a_retired_room_actor() {
+    use crate::chat::room_turn::{RoomBasis, room_person_id};
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
+    rig.hub.store.kv_set("host.retire_after_ms", "200").unwrap();
+    // Every person holds every agent (kith-auth's answer), so the room turn's checks pass.
+    let auth = rig.dir.join("kith-auth");
+    std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth);
+    let cfg: BotConfig =
+        serde_json::from_value(json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]})).unwrap();
+    let room = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+    let joined = json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
+    rig.hub.store.join_room_person(&room, "ann", &joined).unwrap().unwrap();
+    let lane = Lane::main(&room);
+    let person = room_person_id(&room, RoomBasis::read(&rig.hub.store, &room).join_gen);
+    let key = super::super::actor_key_as("a", &lane, Some(&person));
+    let stored = |r: &Rig| {
+        r.hub.store.kv_get(&crate::store::lane_key("session", &format!("a#{person}"), &lane)).filter(|s| !s.is_empty())
+    };
+    let replied = |r: &Rig, text: &str| {
+        let all = r.hub.store.messages_after(&lane, 0, 100).unwrap();
+        all.iter().any(|e| e.kind == "agent" && e.data["text"].as_str().is_some_and(|t| t.contains(text)))
+    };
+    let say = |text: &'static str| {
+        crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": room, "text": text}))
+    };
+
+    say("@a one").await.unwrap();
+    rig.until("the first room reply", |r| replied(r, "one")).await;
+    rig.until("the room actor retires", |r| !r.hub.has_actor(&key)).await;
+    assert_eq!(stored(&rig).as_deref(), Some("sess-a"), "the room lane kept its session");
+    rig.new_session("a").await;
+    rig.until("the room lane's session dropped", |r| stored(r).is_none()).await;
+    say("@a two").await.unwrap();
+    rig.until("the second room reply", |r| replied(r, "two")).await;
+    rig.until("its end", |r| r.ended_claims() == 2).await;
+    *crate::remote::account::TEST_BIN.lock().unwrap() = None;
+
+    assert_eq!(stored(&rig).as_deref(), Some("sess-a-1"), "the room lane is on the fresh session");
+    assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+    let w = rig.w();
+    let turns: Vec<(String, String, Option<bool>)> = w
+        .asked
+        .iter()
+        .filter(|(m, _)| m == "hostclaim.turn")
+        .map(|(_, p)| {
+            (
+                p["conversation"].as_str().unwrap().to_owned(),
+                p["sessionId"].as_str().unwrap().to_owned(),
+                p["rebind"].as_bool(),
+            )
+        })
+        .collect();
+    // A first-ever room turn: nothing is bound to the epoch conversation yet, the rebind binds the session it made.
+    assert_eq!(
+        turns,
+        [
+            ("epoch-1".to_owned(), "sess-a".to_owned(), Some(true)),
+            ("epoch-1".to_owned(), "sess-a-1".to_owned(), Some(true))
+        ],
+        "one claim per turn, the second rebinding the epoch onto the fresh session"
+    );
+    assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
 }
 
 /// A bot that uses tasks runs the user's burst in a thread on a session of its own; New session ends that session too, or the
