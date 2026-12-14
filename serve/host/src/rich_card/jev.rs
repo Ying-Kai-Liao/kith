@@ -10,6 +10,14 @@
 //! the reply plain, and Jev being missing or down is never shown to anyone. Asking cards (Key, Access, permission)
 //! never come from here.
 //!
+//! A card never hides what the reply states: the apps fold the reply to its card, so whatever the card leaves out the
+//! reader can't see. Every block of the reply (headings aside, they only label) must therefore be on the card whole (as
+//! its title, verdict, a row or a link line) or be vetoed by Jev as a log line, a suggestion or a remark about the
+//! assistant (`skip_`, asked of every block that is not a heading). Otherwise the reply stays plain: a table with more
+//! rows than [`MAX_ROWS`] or with a row Jev did not pick, a table row of more than two cells (a card row has one label
+//! and one value), a paragraph or list item that is not on the card, a title that is only a paragraph's first sentence,
+//! a reply of more than [`MAX_BLOCKS`] blocks.
+//!
 //! Method from the lab's `jev-reply-cards` and `jev-result-card-check` experiments (kind `info` at 0.85, links at
 //! 0.5); the v2 picks are justified in the PR from live runs.
 
@@ -109,6 +117,8 @@ pub struct Block {
     /// The block as a card row: a table row's first cell and the next non-empty one, or the two sides of a
     /// `Label: value` line or item; marks removed. `None` when it doesn't split that way.
     pub pair: Option<(String, String)>,
+    /// A table row's non-empty cells (0 for any other block): a card row holds two of them.
+    pub cells: usize,
 }
 
 fn list_item(line: &str) -> Option<(usize, &str)> {
@@ -206,16 +216,16 @@ fn table_pair(cells: &[&str], header: Option<&[String]>) -> Option<(String, Stri
     Some((cells[label_at].clone(), value))
 }
 
-fn add_with(blocks: &mut Vec<Block>, kind: Kind, text: &str, pair: Option<(String, String)>) {
+fn add_with(blocks: &mut Vec<Block>, kind: Kind, text: &str, pair: Option<(String, String)>, cells: usize) {
     let text = text.trim();
     if !text.is_empty() {
-        blocks.push(Block { i: blocks.len() + 1, kind, text: text.to_owned(), pair });
+        blocks.push(Block { i: blocks.len() + 1, kind, text: text.to_owned(), pair, cells });
     }
 }
 
 fn add(blocks: &mut Vec<Block>, kind: Kind, text: &str) {
     let pair = matches!(kind, Kind::Item | Kind::Kv).then(|| label_value(&plain(text))).flatten();
-    add_with(blocks, kind, text, pair);
+    add_with(blocks, kind, text, pair, 0);
 }
 
 fn flush(blocks: &mut Vec<Block>, para: &mut Vec<&str>) {
@@ -271,7 +281,8 @@ pub fn split(text: &str) -> Vec<Block> {
                 let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
                 let pair = table_pair(&cells, header.as_deref());
                 let before = blocks.len();
-                add_with(&mut blocks, Kind::Row, &cells.join(" | "), pair);
+                let filled = cells.iter().filter(|c| !plain(c).is_empty()).count();
+                add_with(&mut blocks, Kind::Row, &cells.join(" | "), pair, filled);
                 last_cells = Some(cells.iter().map(|c| plain(c)).collect());
                 after_row = blocks.len() > before;
             }
@@ -350,6 +361,21 @@ fn plain(text: &str) -> String {
     out.replace("**", "").replace("__", "").replace('`', "").trim().to_owned()
 }
 
+/// Whether a block says nothing but a link: what is left of it when the links go is a label of a few words ("Full
+/// report:"), so a button for the link shows all of it.
+fn only_a_link(text: &str) -> bool {
+    let mut left = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let end = rest[open..].find("](").and_then(|mid| Some(open + mid + rest[open + mid..].find(')')?));
+        let Some(end) = end else { break };
+        left.push_str(&rest[..open]);
+        rest = &rest[end + 1..];
+    }
+    left.push_str(rest);
+    left.split_whitespace().filter(|w| !w.starts_with("http") && w.chars().any(char::is_alphanumeric)).count() <= 3
+}
+
 /// A link's button label: the markdown label the reply gave it when short, else a plain "Open".
 fn link_label(text: &str, url: &str) -> String {
     let label = text.find(&format!("]({url}")).and_then(|mid| {
@@ -411,8 +437,8 @@ fn row(b: &Block) -> Option<&(String, String)> {
 }
 
 /// What Jev is asked, all in one call: what the reply is (the lab's four-way wording, so a digest or a draft isn't
-/// forced into "result"), its title, its verdict line, and per row candidate how much it matters and whether it is a
-/// log line or a suggestion.
+/// forced into "result"), its title, its verdict line, per row candidate how much it matters, and per block (a heading
+/// aside) whether it is a log line or a suggestion: what the card leaves out must be that.
 pub fn ask_for(blocks: &[Block]) -> (Value, Map<String, Value>) {
     let shown = &blocks[..blocks.len().min(MAX_BLOCKS)];
     let state = json!({"reply": shown.iter().map(|b| json!({
@@ -448,6 +474,9 @@ pub fn ask_for(blocks: &[Block]) -> (Value, Map<String, Value>) {
                 format!("need_{n}"),
                 json!({"type": "noul", "instructions": IMPORTANT_QUESTION.replace("{n}", &n)}),
             );
+        }
+        if b.kind != Kind::Heading {
+            let n = b.i.to_string();
             q.insert(
                 format!("skip_{n}"),
                 json!({"type": "noul", "instructions": EXCLUDED_QUESTION.replace("{n}", &n)}),
@@ -510,7 +539,7 @@ pub fn card_from(blocks: &[Block], answers: &Value) -> Option<Value> {
     if rows.len() < MIN_ROWS {
         return None;
     }
-    let links: Vec<Value> = best(
+    let link_blocks = best(
         blocks
             .iter()
             .filter(|b| b.i <= MAX_BLOCKS && !urls(&b.text).is_empty())
@@ -518,13 +547,29 @@ pub fn card_from(blocks: &[Block], answers: &Value) -> Option<Value> {
             .collect(),
         LINK_MIN,
         MAX_LINKS,
-    )
-    .into_iter()
-    .filter_map(|b| {
-        let url = urls(&b.text).into_iter().next()?;
-        Some(json!({"label": link_label(&b.text, &url), "url": url}))
-    })
-    .collect();
+    );
+    // Nothing the reply states is left off the card: a block is on it whole, or Jev vetoed it as a log line or a
+    // suggestion. A table row of more than two cells loses its third on the card.
+    let on_card = |b: &Block| {
+        (b.i == title_block.i && plain(&b.text) == title)
+            || headline_block.is_some_and(|h| h.i == b.i)
+            || rows.iter().any(|r| r.i == b.i)
+            || (link_blocks.iter().any(|l| l.i == b.i) && only_a_link(&b.text))
+    };
+    let vetoed = |b: &Block| score(answers, &format!("skip_{}", b.i)).is_some_and(|s| s >= EXCLUDED_MIN);
+    if blocks.len() > MAX_BLOCKS
+        || rows.iter().any(|b| b.cells > 2)
+        || blocks.iter().any(|b| b.kind != Kind::Heading && !on_card(b) && !vetoed(b))
+    {
+        return None;
+    }
+    let links: Vec<Value> = link_blocks
+        .into_iter()
+        .filter_map(|b| {
+            let url = urls(&b.text).into_iter().next()?;
+            Some(json!({"label": link_label(&b.text, &url), "url": url}))
+        })
+        .collect();
     let mut snapshot = json!({
         "title": title,
         "rows": rows.iter().filter_map(|b| row(b)).map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),

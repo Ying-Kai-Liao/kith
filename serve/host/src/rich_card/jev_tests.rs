@@ -11,14 +11,14 @@ use std::sync::Mutex;
 
 const REPLY: &str = "Disk check on the Mac mini\n\n- Free space: 340 GB of 500 GB\n- Memory: 12 GB in use\n- Last backup: today 03:10\n- Full report: [Open report](https://example.com/report/1).\n\nNothing else needs attention right now, the machine looks healthy overall.";
 
-/// Jev's answers for `REPLY`'s blocks: a result, the first block its title, the closing remark its verdict, items 2
-/// and 3 needed rows (item 4 not needed, item 5 the report link), block 5 also a link.
+/// Jev's answers for `REPLY`'s blocks: a result, the first block its title, the closing remark its verdict, items 2 to 4
+/// needed rows, item 5 the report link (a link line, not a row). Every block is then on the card.
 fn answers() -> Value {
     json!({
         "kind": {"choice": "info", "probabilities": {"info": 0.95, "plain": 0.03, "digest": 0.01, "draft": 0.01}},
         "title": {"choice": "1", "probabilities": {"1": 0.9}},
         "headline": {"choice": "6", "probabilities": {"6": 0.8, "none": 0.1}},
-        "need_2": {"noul": 0.9}, "need_3": {"noul": 0.8}, "need_4": {"noul": 0.2}, "need_5": {"noul": 0.4},
+        "need_2": {"noul": 0.9}, "need_3": {"noul": 0.8}, "need_4": {"noul": 0.7}, "need_5": {"noul": 0.4},
         "skip_2": {"noul": 0.05}, "skip_3": {"noul": 0.05}, "skip_4": {"noul": 0.05}, "skip_5": {"noul": 0.1},
         "link_5": {"noul": 0.9},
     })
@@ -165,7 +165,11 @@ fn only_a_clear_result_with_a_title_and_rows_becomes_a_card() {
     assert_eq!(snap["sub"], "Nothing else needs attention right now, the machine looks healthy overall.");
     assert_eq!(
         snap["rows"],
-        json!([{"label": "Free space", "value": "340 GB of 500 GB"}, {"label": "Memory", "value": "12 GB in use"}])
+        json!([
+            {"label": "Free space", "value": "340 GB of 500 GB"},
+            {"label": "Memory", "value": "12 GB in use"},
+            {"label": "Last backup", "value": "today 03:10"},
+        ])
     );
     assert_eq!(snap["links"], json!([{"label": "Open report", "url": "https://example.com/report/1"}]));
 
@@ -182,31 +186,39 @@ fn only_a_clear_result_with_a_title_and_rows_becomes_a_card() {
     assert!(with(&["kind", "probabilities", "info"], json!(0.84)).is_none());
     assert!(with(&["kind", "choice"], json!("plain")).is_none());
     assert!(with(&["title", "probabilities", "1"], json!(0.59)).is_none());
-    // An unsure, absent or title-repeating verdict only drops `sub`; the card stands.
-    for card in [
+    // An unsure, absent or title-repeating verdict is left off the card, and the closing remark with it: that leaves
+    // the reply plain, unless Jev vetoed the remark as chatter, when the card stands without `sub`.
+    let verdicts = [
         with(&["headline", "probabilities", "6"], json!(0.59)),
         with(&["headline", "choice"], json!("none")),
         with(&["headline", "choice"], json!("1")),
         with(&["headline"], json!(null)),
-    ] {
-        assert!(card.is_some_and(|c| c["snapshot"].get("sub").is_none()));
+    ];
+    assert!(verdicts.iter().all(Option::is_none));
+    let mut chatter = answers();
+    chatter["skip_6"] = json!({"noul": 0.8});
+    for headline in [json!(null), json!({"choice": "none", "probabilities": {"none": 0.9}})] {
+        chatter["headline"] = headline;
+        assert!(card_from(&b, &chatter).is_some_and(|c| c["snapshot"].get("sub").is_none()));
     }
-    // Exclusion vetoes; a row that isn't needed enough is not shown.
+    // A row Jev vetoes is off the card; a row that isn't needed enough, or has no exclusion answer, is off the card
+    // too, and then the reply stays plain because the card would hide it.
     assert!(
-        with(&["skip_3", "noul"], json!(0.7)).is_some_and(|c| c["snapshot"]["rows"].as_array().unwrap().len() == 1)
+        with(&["skip_3", "noul"], json!(0.7)).is_some_and(|c| c["snapshot"]["rows"].as_array().unwrap().len() == 2)
     );
-    assert!(with(&["need_2", "noul"], json!(0.59)).is_some_and(|c| c["snapshot"]["rows"][0]["label"] == "Memory"));
-    assert!(with(&["need_4", "noul"], json!(0.6)).is_some_and(|c| c["snapshot"]["rows"][2]["label"] == "Last backup"));
-    // Without its exclusion answer a row is not shown.
+    assert!(with(&["need_2", "noul"], json!(0.59)).is_none());
+    assert!(with(&["need_4", "noul"], json!(0.6)).is_some());
+    assert!(with(&["need_4", "noul"], json!(0.59)).is_none());
     let mut missing = answers();
     missing.as_object_mut().unwrap().remove("skip_3");
-    assert!(card_from(&b, &missing).is_some_and(|c| c["snapshot"]["rows"][0]["label"] == "Free space"));
+    assert!(card_from(&b, &missing).is_none());
     // No row at all is no card.
     let mut none = answers();
     for n in 2..=5 {
         none[format!("need_{n}")] = json!({"noul": 0.2});
+        none[format!("skip_{n}")] = json!({"noul": 0.9});
     }
-    assert!(card_from(&b, &none).is_none());
+    assert!(card_from(&b, &none).is_none(), "vetoed rows leave nothing to show");
     // A title that names no block, or a block that can't be one.
     assert!(with(&["title", "choice"], json!("99")).is_none());
     assert!(with(&["title", "choice"], json!("not a number")).is_none());
@@ -214,23 +226,12 @@ fn only_a_clear_result_with_a_title_and_rows_becomes_a_card() {
 }
 
 #[test]
-fn the_devops_reply_becomes_a_card_with_its_headline_and_the_numbers_that_matter() {
+fn the_devops_reply_stays_plain_because_its_card_would_hide_the_note_column_and_the_prose() {
+    // Jev picks exactly what it did when this reply got a four-row card; that card dropped the table's Note column
+    // (every row has three cells), the monitor list and the "what needs you" items, with no veto on any of them.
     let blocks = split(DEVOPS);
-    let card = card_from(&blocks, &devops_answers()).unwrap();
-    assert_eq!(
-        card,
-        json!({"type": "result", "v": 2, "snapshot": {
-            "title": "Machine health, 2026-11-01 00:25",
-            "sub": "Overall: OK, but the disk is trending down and swap is in use.",
-            "rows": [
-                {"label": "Disk (internal)", "value": "22.7 GB free (10%) of 228 GB"},
-                {"label": "Swap", "value": "2.9 of 4.0 GB used"},
-                {"label": "CPU", "value": "Load 9.9, 9.0, 5.8 on 10 cores"},
-                {"label": "Two problems are open", "value": "swap (since 18:11) and bridge (since 10:26)"},
-            ],
-            "links": [],
-        }})
-    );
+    assert!(blocks.iter().filter(|b| b.kind == Kind::Row).all(|b| b.cells == 3));
+    assert_eq!(card_from(&blocks, &devops_answers()), None);
 }
 
 #[test]
@@ -241,7 +242,7 @@ fn log_lines_and_suggestions_are_vetoed_however_important_jev_finds_them() {
     let mut a = json!({
         "kind": {"choice": "info", "probabilities": {"info": 0.9}},
         "title": {"choice": "1", "probabilities": {"1": 0.9}},
-        "headline": {"choice": "none", "probabilities": {"none": 0.9}},
+        "headline": {"choice": "6", "probabilities": {"6": 0.9}},
     });
     // Jev rates the log line and the suggestion important too, but excluded.
     for (n, need, skip) in [(2, 0.9, 0.95), (3, 0.9, 0.9), (4, 0.9, 0.0), (5, 0.8, 0.0)] {
@@ -253,16 +254,23 @@ fn log_lines_and_suggestions_are_vetoed_however_important_jev_finds_them() {
 }
 
 #[test]
-fn the_rows_are_the_top_five_by_need_in_reply_order() {
+fn more_rows_than_a_card_holds_stay_plain_unless_jev_vetoes_the_rest() {
     let items = (1..=8).map(|i| format!("- Metric {i}: {i} GB\n")).collect::<Vec<_>>().concat();
     let blocks = split(&format!("# Report\n\n{items}\nThat is everything measured on the machine this time round."));
     let mut a = json!({
         "kind": {"choice": "info", "probabilities": {"info": 0.9}},
         "title": {"choice": "1", "probabilities": {"1": 0.9}},
+        "headline": {"choice": "10", "probabilities": {"10": 0.9}},
     });
     for n in 2..=9_u8 {
         a[format!("need_{n}")] = json!({"noul": 0.6 + f64::from(n) / 100.0});
         a[format!("skip_{n}")] = json!({"noul": 0.0});
+    }
+    // Eight rows are three more than a card holds: the card would hide the three lowest.
+    assert_eq!(card_from(&blocks, &a), None);
+    // With those three vetoed as log lines, the top five are the card, in reply order.
+    for n in 2..=4_u8 {
+        a[format!("skip_{n}")] = json!({"noul": 0.8});
     }
     let card = card_from(&blocks, &a).unwrap();
     let labels: Vec<&str> =
@@ -319,11 +327,15 @@ fn a_long_opening_paragraph_offers_its_first_sentence_as_the_title() {
     assert!(plain(&blocks[0].text).chars().count() > TITLE_CHARS);
     let (_, q) = ask_for(&blocks);
     assert_eq!(q["title"]["criteria"]["1"], "Free space fell from 6.7 to 5.3 GB while I scanned.");
-    let a = json!({
+    let mut a = json!({
         "kind": {"choice": "info", "probabilities": {"info": 0.95}},
         "title": {"choice": "1", "probabilities": {"1": 0.9}},
-        "need_2": {"noul": 0.9}, "skip_2": {"noul": 0.05},
+        "need_2": {"noul": 0.9}, "skip_2": {"noul": 0.05}, "need_3": {"noul": 0.9}, "skip_3": {"noul": 0.05},
     });
+    // The rest of that paragraph would be hidden by a card titled with its first sentence ...
+    assert_eq!(card_from(&blocks, &a), None);
+    // ... unless Jev vetoes the paragraph as a remark.
+    a["skip_1"] = json!({"noul": 0.8});
     let card = card_from(&blocks, &a).unwrap();
     assert_eq!(card["snapshot"]["title"], "Free space fell from 6.7 to 5.3 GB while I scanned.");
     // A short paragraph stays whole; a later long paragraph offers nothing.
@@ -348,7 +360,7 @@ fn a_reply_with_no_label_and_value_lines_gets_no_card() {
 
 #[test]
 fn every_string_on_a_card_comes_from_the_reply() {
-    let card = card_from(&split(DEVOPS), &devops_answers()).unwrap();
+    let card = card_from(&blocks(), &answers()).unwrap();
     let snap = &card["snapshot"];
     let strings = snap["rows"]
         .as_array()
@@ -356,7 +368,7 @@ fn every_string_on_a_card_comes_from_the_reply() {
         .iter()
         .flat_map(|r| [r["label"].clone(), r["value"].clone()])
         .chain([snap["title"].clone(), snap["sub"].clone()]);
-    let bare = plain(DEVOPS);
+    let bare = plain(REPLY);
     for s in strings {
         let s = s.as_str().unwrap();
         assert!(s.split_whitespace().all(|w| bare.contains(w)), "{s}");
@@ -395,6 +407,137 @@ fn the_question_set_for_the_devops_reply() {
         assert!(!q.contains_key(&format!("need_{n}")), "block {n} is not a row candidate");
     }
     assert_eq!(q.keys().filter(|k| k.starts_with("need_")).count(), 10);
+}
+
+/// The reply that got a one-row card (entry 8fc37555, 2026-12-14): intro, a ten-row table of three columns, a closing
+/// paragraph. The card kept the intro as its title and one row; the table's other nine rows, its Type column and the
+/// closing paragraph were gone, and the app folds the reply to the card.
+const DISK_REPLY: &str = "Here's what I've measured so far. The disk is 171 GB used of 228 GB, and these items add up to about 83 GB:\n\n| Size | What | Type |\n|---|---|---|\n| 22.5 GB | iOS simulators (14 devices) | your data |\n| 11.6 GB | `~/Workspace` projects | your data |\n| 11 GB | `~/.kith` (serve 2.6, browsers 1.4, accounts 0.8, hq-serve 0.8) | Kith's data |\n| 10 GB | Claude transcripts (`~/.claude/projects`) | needed for `--resume` |\n| 8.6 GB | `~/.hermes` | Hermes's data |\n| 6.9 GB | Colima (Docker) | your data |\n| 6.5 GB | `uv` cache | cache |\n| 3.2 GB | `$TMPDIR` | regrows every night |\n| 1.6 GB | `~/Library/Caches` (includes 0.6 GB of Kith updater files) | cache |\n| 0.9 GB | `~/.npm/_npx` | live Kith/MCP processes run from it |\n\nThat leaves about 88 GB of the 171 GB unaccounted for. Part of it is macOS itself and apps, but I don't know how much. I've started a full scan of your home folder, and it's slow, so it's still running. When it finishes I'll list the unexplained part by folder.";
+
+/// Jev's answers for a reply split into `blocks`: a result titled by `title`, `headline` the verdict (none when
+/// `None`); `rows` rated needed, `vetoed` rated a log line, every other block that can be a row rated not needed and
+/// not vetoed, and blocks that can't be rows not vetoed (no answer).
+fn picks(blocks: &[Block], title: usize, headline: Option<usize>, rows: &[usize], vetoed: &[usize]) -> Value {
+    let pick = |n: &str| json!({"choice": n, "probabilities": {n: 0.9}});
+    let mut a = json!({
+        "kind": {"choice": "info", "probabilities": {"info": 0.95}},
+        "title": pick(&title.to_string()),
+        "headline": pick(&headline.map_or("none".into(), |h| h.to_string())),
+    });
+    for b in blocks.iter().filter(|b| b.kind != Kind::Heading) {
+        let (need, skip) = match b.i {
+            n if vetoed.contains(&n) => (0.9, 0.9),
+            n if rows.contains(&n) => (0.9, 0.05),
+            _ => (0.2, 0.05),
+        };
+        if row(b).is_some() {
+            a[format!("need_{}", b.i)] = json!({"noul": need});
+        }
+        a[format!("skip_{}", b.i)] = json!({"noul": skip});
+    }
+    a
+}
+
+#[test]
+fn the_disk_reply_that_lost_nine_of_ten_rows_stays_plain() {
+    let blocks = split(DISK_REPLY);
+    assert_eq!(blocks.len(), 12, "intro, ten rows, closing paragraph");
+    assert!(prefilter(DISK_REPLY, &blocks));
+    // What Jev answered then: a result, the intro as title, no verdict, and only the iOS simulators needed.
+    let one_row = picks(&blocks, 1, None, &[2], &[]);
+    assert_eq!(card_from(&blocks, &one_row), None);
+    // Nor does picking the five biggest rows help: five rows, a lost Type column and a lost closing paragraph.
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, None, &[2, 3, 4, 5, 6], &[])), None);
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(12), &[2, 3, 4, 5, 6], &[])), None);
+}
+
+const STATUS: &str = "Disk check on the Mac mini\n\n| Part | State |\n|---|---|\n| Free space | 340 GB of 500 GB |\n| Memory | 12 GB in use |\n| Last backup | today 03:10 |\n\nNothing else needs attention right now, the machine looks healthy overall.";
+
+#[test]
+fn a_short_two_column_table_that_the_card_shows_whole_still_gets_its_card() {
+    let blocks = split(STATUS);
+    let card = card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3, 4], &[])).unwrap();
+    assert_eq!(
+        card["snapshot"],
+        json!({
+            "title": "Disk check on the Mac mini",
+            "sub": "Nothing else needs attention right now, the machine looks healthy overall.",
+            "rows": [
+                {"label": "Free space", "value": "340 GB of 500 GB"},
+                {"label": "Memory", "value": "12 GB in use"},
+                {"label": "Last backup", "value": "today 03:10"},
+            ],
+            "links": [],
+        })
+    );
+}
+
+#[test]
+fn a_table_row_the_card_leaves_off_keeps_the_reply_plain_unless_jev_vetoed_it() {
+    let blocks = split(STATUS);
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3], &[])), None);
+    let card = card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3], &[4])).unwrap();
+    assert_eq!(card["snapshot"]["rows"].as_array().unwrap().len(), 2);
+    // More rows than a card holds, every one of them wanted.
+    let rows = (1..=7).map(|i| format!("| Cache {i} | {i} GB |\n")).collect::<Vec<_>>().concat();
+    let blocks = split(&format!(
+        "Cache sizes\n\n| Item | Size |\n|---|---|\n{rows}\nThat is all of the caches I found on the disk today."
+    ));
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(9), &[2, 3, 4, 5, 6, 7, 8], &[])), None);
+    assert_eq!(MAX_ROWS, 5, "the case above is meant to be over the cap");
+}
+
+#[test]
+fn a_table_with_a_third_column_stays_plain_even_when_every_row_is_picked() {
+    let table = |rows: &str| {
+        format!(
+            "Disk check on the Mac mini\n\n| Part | State | Note |\n|---|---|---|\n{rows}\nNothing else needs attention right now, the machine looks healthy overall."
+        )
+    };
+    let blocks = split(&table(
+        "| Free space | 340 GB of 500 GB | fine |\n| Memory | 12 GB in use | fine |\n| Last backup | today 03:10 | ok |\n",
+    ));
+    assert!(blocks.iter().filter(|b| b.kind == Kind::Row).all(|b| b.cells == 3), "{blocks:?}");
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3, 4], &[])), None);
+    // A third column with nothing in it loses nothing.
+    let blocks = split(&table(
+        "| Free space | 340 GB of 500 GB | |\n| Memory | 12 GB in use | |\n| Last backup | today 03:10 | |\n",
+    ));
+    assert!(card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3, 4], &[])).is_some());
+}
+
+#[test]
+fn a_paragraph_the_card_leaves_off_keeps_the_reply_plain_unless_jev_vetoed_it() {
+    let text =
+        STATUS.replace("\nNothing else", "\nBackups are paused until you plug the drive back in.\n\nNothing else");
+    let blocks = split(&text);
+    assert_eq!(blocks[4].kind, Kind::Para);
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(6), &[2, 3, 4], &[])), None);
+    assert!(card_from(&blocks, &picks(&blocks, 1, Some(6), &[2, 3, 4], &[5])).is_some());
+    // No answer about it at all is no veto.
+    let mut a = picks(&blocks, 1, Some(6), &[2, 3, 4], &[5]);
+    a.as_object_mut().unwrap().remove("skip_5");
+    assert_eq!(card_from(&blocks, &a), None);
+    // A list item without a label and value is a block the card leaves off as well.
+    let blocks = split(&STATUS.replace("\nNothing else", "\n- Plug the drive back in\n\nNothing else"));
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(6), &[2, 3, 4], &[])), None);
+}
+
+#[test]
+fn a_link_line_is_on_the_card_as_its_button_but_a_sentence_around_a_link_is_not() {
+    assert!(only_a_link("Full report: [Open report](https://example.com/r/1)."));
+    assert!(only_a_link("https://example.com/r/1"));
+    assert!(!only_a_link("Your disk is nearly full, see [the report](https://example.com/r/1) before the weekend."));
+}
+
+#[test]
+fn what_jev_is_asked_about_leaving_off_covers_every_block_but_a_heading() {
+    let (_, q) = ask_for(&split("# Title\n\nSome prose here.\n\n- A: 1\n- Plan the work\n```\nls\n```"));
+    assert!(!q.contains_key("skip_1"), "a heading only labels");
+    for n in 2..=5 {
+        assert!(q.contains_key(&format!("skip_{n}")), "block {n}");
+    }
+    assert!(q.contains_key("need_3") && !q.contains_key("need_2") && !q.contains_key("need_4"));
 }
 
 #[test]
