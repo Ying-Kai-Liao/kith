@@ -6,7 +6,9 @@ use super::writer::{
     Accept, Armed, OwnedTurn, Proc, Rel, Run, Seen, Stub, Watch, Why, WriterWait, chain, chain_opened, core, now_ms,
     orphaned, read_epochs, turn_of,
 };
-use crate::terminal::core_writer::{Begin, CoreWriter, Dropped, End, Finished, Mode, Running, WarmStub, new_turn_key};
+use crate::terminal::core_writer::{
+    Begin, CoreWriter, Dropped, End, Ensured, Finished, Mode, Running, WarmStub, new_turn_key,
+};
 use crate::terminal::{pid_runs, proc_start};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -22,9 +24,26 @@ pub(super) struct InFlight {
     run: Running,
 }
 
+/// The core's conversation of a room's join epoch as `hostclaim.ensure` answered it, kept by the actor that asked (a restart asks again, and
+/// is answered the same one): a room turn is queued and claimed on it, never on a conversation the host named itself.
+#[derive(Clone, Debug)]
+pub(super) struct EpochConv {
+    room: String,
+    join: i64,
+    conversation: String,
+}
+
+/// How many times a begin may be refused a session ([`Begin::Have`]) before the start gives up: the conversation's own, then the
+/// host's own fresh one. A third refusal is a core that keeps contradicting itself.
+const HAVES: u32 = 2;
+
 /// The actor's Writer-mode state (one field of the actor).
 #[derive(Default)]
 pub(super) struct State {
+    /// The epoch conversation of the room turn being started, once the core answered `hostclaim.ensure`.
+    pub epoch: Option<EpochConv>,
+    /// The conversation the turn being started was begun on: where a parked start waits (`unpark` is the conversation's).
+    pub conversation: Option<String>,
     /// The turn that holds its claim and the lock now.
     pub run: Option<Run>,
     /// What the item being started carries from its accept; kept through parks and a requeue after a usage limit.
@@ -177,8 +196,9 @@ impl Actor {
         let basis = self.turn_basis.as_ref().filter(|b| b.level() == Level::Room)?;
         let group = self.active_group.as_ref()?;
         let epochs: serde_json::Map<String, Value> = seen.basis.iter().map(|(p, e)| (p.clone(), json!(e))).collect();
+        // `bind`: this host speaks the bind protocol, so a conversation named by another conversation's session is refused at the enqueue.
         let mut fields = json!({"level": "room", "basis": basis.people, "epochs": epochs, "room": basis.room, "gen": basis.room_gen,
-                                "joinEpoch": basis.join_gen, "author": group.author});
+                                "joinEpoch": basis.join_gen, "author": group.author, "bind": true});
         let (name, value) = chain(self.chain_root(), self.chain_budget());
         fields[name] = json!(value);
         Some(fields)
@@ -201,8 +221,35 @@ impl Actor {
         source_of(off, self.active_routine.is_some(), self.active_group.is_some())
     }
 
-    /// The turn to begin, from what its item carried (the epochs are read now when it was accepted outside Writer mode).
-    async fn writer_turn(&mut self, core: &Arc<CoreWriter>, sid: &str, off: bool) -> Result<OwnedTurn> {
+    /// The engine the core records a turn's conversation under.
+    fn turn_engine(&self) -> &'static str {
+        if self.cfg.backend == "codex" { "codex" } else { "claude" }
+    }
+
+    /// The core's conversation of the room turn's join epoch (`hostclaim.ensure`), asked once per epoch and kept: the host does not
+    /// name a room's conversation by the session it loaded, which is what left a room wedged when a restart loaded another one. The
+    /// core answers the epoch's own conversation whatever session it is bound to. Asked after the host's own may check
+    /// (`begin_room_turn`); the revoke, basis and stopped-ask checks are the enqueue's and the claim's, and run before any bind.
+    async fn epoch_conversation(&mut self, core: &Arc<CoreWriter>, turn: Option<i64>) -> Result<String> {
+        let Some(basis) = self.turn_basis.as_ref() else { bail!("a room turn has no room") };
+        let (room, join) = (basis.room.clone(), basis.join_gen);
+        if let Some(kept) = self.writer.epoch.as_ref().filter(|e| e.room == room && e.join == join) {
+            return Ok(kept.conversation.clone());
+        }
+        let (c, agent, engine, r) = (core.clone(), self.writer_agent(), self.turn_engine(), room.clone());
+        match tokio::task::spawn_blocking(move || c.ensure_room(&agent, engine, &r, join)).await? {
+            Ensured::Conversation(conversation) => {
+                self.writer.epoch = Some(EpochConv { room, join, conversation: conversation.clone() });
+                Ok(conversation)
+            }
+            Ensured::Down(_) => Err(WriterWait { why: Why::Core, turn }.into()),
+            Ensured::Refused(why) => Err(anyhow!("the core refused the room's conversation: {why}")),
+        }
+    }
+
+    /// The turn to begin, from what its item carried (the epochs are read now when it was accepted outside Writer mode). `rebind`: the
+    /// core refused the session offered and this process made another ([`Begin::Have`]).
+    async fn writer_turn(&mut self, core: &Arc<CoreWriter>, sid: &str, off: bool, rebind: bool) -> Result<OwnedTurn> {
         let basis: Vec<String> = self
             .turn_basis
             .as_ref()
@@ -229,17 +276,31 @@ impl Actor {
         let deadline = self.routine_deadline.map(|d| {
             now_ms() + i64::try_from(d.saturating_duration_since(std::time::Instant::now()).as_millis()).unwrap_or(0)
         });
-        let (conversation, session) = match &acc.pulled {
-            Some(p) => (p.conversation.clone(), Some(sid.to_owned())),
-            None => (sid.to_owned(), None),
+        let source = self.turn_source(off);
+        let (conversation, session) = match (&acc.pulled, &room) {
+            (Some(p), _) => (p.conversation.clone(), Some(sid.to_owned())),
+            // A room turn goes to its epoch's conversation, the core's own id, and prompts the session it loaded.
+            (None, Some(_)) => match self.epoch_conversation(core, acc.turn).await {
+                Ok(conversation) => (conversation, Some(sid.to_owned())),
+                Err(error) => {
+                    self.writer.acc = Some(acc);
+                    return Err(error);
+                }
+            },
+            (None, None) => (sid.to_owned(), None),
         };
+        self.writer.conversation = Some(conversation.clone());
+        // A pulled schedule makes a fresh session for each fire and the core's conversation of the job holds the last fire's: it
+        // always rebinds (the fresh session is no other conversation's, which the core checks).
+        let fires = acc.pulled.is_some() && source == "schedule";
         let turn = OwnedTurn {
             id: acc.turn,
             conversation,
             session,
+            rebind: rebind || fires,
             agent: self.writer_agent(),
-            engine: if self.cfg.backend == "codex" { "codex" } else { "claude" }.into(),
-            source: self.turn_source(off),
+            engine: self.turn_engine().into(),
+            source,
             person: principal,
             cwd: self.conn_started_as.as_ref().map_or_else(|| self.cfg.cwd.clone(), |s| s.1.clone()),
             revoke_seen: seen.principal,
@@ -275,10 +336,15 @@ impl Actor {
             self.writer_settle_end().await;
         }
         let mut sid = sid.to_owned();
-        for _ in 0..3 {
+        self.writer.conversation = None;
+        // `rebind` is set only for a session this process made after the core refused the one it offered.
+        let (mut moves, mut haves, mut rebind) = (0, 0, false);
+        loop {
             self.sync_warm().await?;
-            let t = self.writer_turn(&core, &sid, off).await?;
+            let t = self.writer_turn(&core, &sid, off, rebind).await?;
             let opens = t.room.as_ref().is_some_and(|r| r.get("budget").is_some());
+            // Named by its session: the conversation is the session's id, so another session is another conversation.
+            let named = t.session.is_none();
             let (begin, restarted) = self.begin_on_stub(&core, t).await?;
             if let (Some(id), Some(acc)) = (turn_of(&begin), self.writer.acc.as_mut()) {
                 acc.turn = Some(id);
@@ -294,6 +360,22 @@ impl Actor {
             let running = match begin {
                 Begin::Running(r) => r,
                 Begin::NotWriter { mode: Mode::Files | Mode::Shadow, .. } => return Ok(false),
+                // The core will not bind the session this turn would prompt: it is not prompted. The conversation's own is loaded (or,
+                // when that cannot be, a session of this process's own takes its place) and the same turn begins again. A turn named by
+                // its session has no other conversation to go to: it is given up and the next begins on a fresh session's own.
+                Begin::Have { turn, have, why } => {
+                    haves += 1;
+                    if haves > HAVES {
+                        self.writer_cancel_turn_now(&core, turn).await;
+                        bail!("the core would not bind a session to this conversation: {why}");
+                    }
+                    if named {
+                        self.writer_cancel_turn_now(&core, turn).await;
+                        self.begin_again();
+                    }
+                    (sid, rebind) = self.follow_core(lane, have.as_deref(), named).await?;
+                    continue;
+                }
                 other => {
                     return Err(self.writer_refusal(other));
                 }
@@ -301,7 +383,16 @@ impl Actor {
             self.writer.run = Some(Run { run: running, conversation: sid.clone() });
             match self.writer_step7(lane, &sid, restarted, off).await {
                 Ok(None) => return Ok(true),
-                Ok(Some(next)) => sid = next,
+                Ok(Some(next)) => {
+                    moves += 1;
+                    if moves >= 3 {
+                        bail!("the session moved under the turn three times");
+                    }
+                    // The load under the claim ended on another session. One this process made (the claimed one could not be loaded) is
+                    // the host's own for a conversation the core has bound to the one that could not: it begins with `rebind`.
+                    rebind = !named && self.made_here(&next);
+                    sid = next;
+                }
                 // Past the claim and the lock the start cannot go on: they are given up, not left in `run`.
                 Err(error) => {
                     self.writer_give_up(Rel::Abandon).await;
@@ -309,7 +400,48 @@ impl Actor {
                 }
             }
         }
-        bail!("the session moved under the turn three times")
+    }
+
+    /// The core refused the session a begin offered (`Begin::Have`): points the lane at the session the core says the conversation
+    /// is bound to (`have`) and loads it again. With no `have` (the session offered is another conversation's), or for a turn named
+    /// by its session (`named`: the session is its conversation's name, so the conversation's own session is no one to go back to),
+    /// the lane keeps none and the load starts a fresh one. A load that ends on a session of this process's own (the conversation's
+    /// could not be loaded, or there was none) is made for a conversation the core has bound to another: the next begin sends `rebind`
+    /// for it, which the core grants only for a session no conversation holds. Returns the session the lane follows now and whether
+    /// the next begin rebinds.
+    async fn follow_core(
+        &mut self,
+        lane: &crate::store::Lane,
+        have: Option<&str>,
+        named: bool,
+    ) -> Result<(String, bool)> {
+        let have = have.filter(|_| !named);
+        let slot = self.slot(lane);
+        match self.serving.clone() {
+            None => self.set_session(slot.as_deref(), have),
+            Some(entry) => {
+                let key = (entry, slot.clone().unwrap_or_default());
+                match have {
+                    Some(have) => self.backup_sessions.insert(key, have.to_owned()),
+                    None => self.backup_sessions.remove(&key),
+                };
+            }
+        }
+        self.writer_reload(lane).await?;
+        let next = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
+        let rebind = !named && self.made_here(&next) && have != Some(next.as_str());
+        Ok((next, rebind))
+    }
+
+    /// Whether the process made `sid` itself (`session/new`): no conversation can hold it yet, and the core grants a rebind to it.
+    fn made_here(&self, sid: &str) -> bool {
+        self.conn.as_ref().and_then(|c| c.writer.as_ref()).is_some_and(|p| p.made.contains(sid))
+    }
+
+    /// Cancels the queued turn a begin gave up on, and waits for the core to hear it.
+    async fn writer_cancel_turn_now(&self, core: &Arc<CoreWriter>, turn: i64) {
+        let core = core.clone();
+        let _ = tokio::task::spawn_blocking(move || core.cancel_turn(turn, "no session to bind")).await;
     }
 
     /// Step 7, after `Begin::Running`: a new process loads its session under the lock, then the transcript sync. `Ok(None)`: the turn
@@ -464,6 +596,7 @@ impl Actor {
             Begin::Dropped { why: Dropped::Refused, said, .. } => anyhow!("the core refused the turn: {said}"),
             Begin::Exhausted { text } => crate::agent::backups::NoAccount(text).into(),
             Begin::Failed { why, .. } => anyhow!("{why}"),
+            Begin::Have { why, .. } => anyhow!("the core would not bind a session to this conversation: {why}"),
             Begin::LockStuck { why } => {
                 self.conn = None;
                 anyhow!("the agent's session lock could not be released ({why}); the agent was stopped")

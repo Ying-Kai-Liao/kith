@@ -37,7 +37,8 @@ pub(super) struct StartArgs {
 pub(super) struct Parked {
     args: StartArgs,
     why: Why,
-    /// The Claude session the turn claims: where the core's park is.
+    /// The core's conversation the turn is queued on: where the core's park is (a plain turn's is the session it claims, a room
+    /// turn's is the epoch's own).
     conversation: String,
     /// The core's turn, when it was enqueued.
     turn: Option<i64>,
@@ -109,7 +110,7 @@ impl Actor {
         self.writer.parked = Some(Parked {
             args,
             why: wait.why.clone(),
-            conversation: session,
+            conversation: self.writer.conversation.clone().unwrap_or(session),
             turn: wait.turn.or(self.writer.acc.as_ref().and_then(|a| a.turn)),
             since: before.as_ref().map_or_else(Instant::now, |b| b.2),
             not_before,

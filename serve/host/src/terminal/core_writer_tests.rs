@@ -71,6 +71,15 @@ pub(crate) struct World {
     /// (person, agent, conversation): a room person has one conversation per agent, as the core's R-g holds one per room, agent and
     /// join epoch (the epoch is not modelled: a test's room has one).
     pub room_convs: Vec<(String, String, String)>,
+    /// (conversation, session): the core's `engine_sessions`, one account. `hostclaim.turn` binds as the real core does for a host
+    /// that sends `rebind` (`transcripts/rows.rs` `bind`): a new row takes the session, the same session is accepted, another is
+    /// refused with `have` unless `rebind` and no other conversation holds the offered one, and a session another conversation holds
+    /// is refused whatever `rebind` says.
+    pub bound: Vec<(String, String)>,
+    /// `hostclaim.turn` answers a session other than the one it was sent, as a core that binds by its own rule would.
+    pub answer_session: Option<&'static str>,
+    /// (agent, room, join epoch, conversation): the one conversation of a room's epoch that `hostclaim.ensure` answers.
+    pub epochs: Vec<(String, String, i64, String)>,
 }
 
 /// An ended claim of `conv` as the core would list it.
@@ -123,6 +132,21 @@ impl World {
                 data(json!({"ok": self.switched.unwrap_or(false)}))
             }
             "hostclaim.epoch" => data(json!({"epoch": 0})),
+            "hostclaim.ensure" => {
+                let key = (
+                    p["agent"].as_str().unwrap_or_default().to_owned(),
+                    p["room"].as_str().unwrap_or_default().to_owned(),
+                    p["joinEpoch"].as_i64().unwrap_or_default(),
+                );
+                let known =
+                    self.epochs.iter().find(|e| (&e.0, &e.1, e.2) == (&key.0, &key.1, key.2)).map(|e| e.3.clone());
+                let id = known.unwrap_or_else(|| {
+                    let id = format!("epoch-{}", self.epochs.len() + 1);
+                    self.epochs.push((key.0, key.1, key.2, id.clone()));
+                    id
+                });
+                data(json!({"conversation": id}))
+            }
             "hostclaim.queued" => {
                 let waits =
                     |id: i64| self.turns.iter().any(|t| t.0 == id && ["queued", "parked"].contains(&t.1.as_str()));
@@ -184,6 +208,23 @@ impl World {
                 if self.live(&conv).is_some() {
                     return refused("held");
                 }
+                let session = p["sessionId"].as_str().unwrap_or_default().to_owned();
+                if let Some(rebind) = p["rebind"].as_bool() {
+                    let have = self.bound.iter().find(|b| b.0 == conv).map(|b| b.1.clone());
+                    let elsewhere = self.bound.iter().any(|b| b.0 != conv && b.1 == session);
+                    let sorry = |have: Option<String>| {
+                        data(json!({"refused": "session", "have": have, "why": format!("not {session}")}))
+                    };
+                    match (&have, elsewhere, rebind) {
+                        (Some(h), ..) if *h == session => {}
+                        (have, true, _) => return sorry(have.clone()),
+                        (None, false, _) => self.bound.push((conv.clone(), session.clone())),
+                        (Some(_), false, true) => {
+                            self.bound.iter_mut().filter(|b| b.0 == conv).for_each(|b| b.1.clone_from(&session));
+                        }
+                        (Some(h), false, false) => return sorry(Some(h.clone())),
+                    }
+                }
                 if self.kill_procs_on_turn > 0 {
                     self.kill_procs_on_turn -= 1;
                     for pid in self.procs.iter().filter_map(|p| i32::try_from(*p).ok()) {
@@ -206,8 +247,10 @@ impl World {
                 if let Some(t) = self.turn(turn) {
                     t.1 = "claimed".into();
                 }
+                let session = self.answer_session.map_or(session, str::to_owned);
                 data(
-                    json!({"status": "claimed", "claimId": n, "generation": 1, "account": self.account, "fresh": false}),
+                    json!({"status": "claimed", "claimId": n, "generation": 1, "account": self.account, "fresh": false,
+                           "session": session}),
                 )
             }
             // A cron run's claim (`kind: scheduleRun`, the core's `sched_run::claim_run`): a claim of kind `turn` with no process,
@@ -516,6 +559,7 @@ impl Rig {
             id,
             conversation: conv,
             session: None,
+            rebind: false,
             agent: "builder",
             engine: "claude",
             source: "app",
@@ -770,6 +814,120 @@ async fn claimed_takes_the_lock_redeems_on_the_stubs_pid_and_a_normal_end_releas
     assert!(r.lock_free("s1"), "released first");
     assert_eq!((r.claim_state(1).as_str(), r.turn_state(1).0.as_str()), ("ended", "done"));
     assert_eq!(&r.log()[r.log().len() - 1], "hostclaim.report");
+}
+
+// --- the bind protocol (room-turn design step 3c) ----------------------------------------------------------------------
+
+/// Every claim says it speaks the bind protocol: `rebind` is sent, true or false, whatever the turn is, and the session it names is the
+/// lock key (a room turn's conversation is the core's id, not a session's).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_claim_sends_rebind_and_the_session_it_will_prompt() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let plain = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    r.writer.finish(&plain, "s1", &mut stub, End::Done);
+    let mut room = r.turn("epoch-conv", None);
+    (room.session, room.rebind) = (Some("s2"), true);
+    running(r.writer.begin(&room, &mut stub));
+    let asked: Vec<Value> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p.clone()).collect();
+    assert_eq!(
+        (asked[0]["conversation"].as_str(), asked[0]["sessionId"].as_str(), asked[0]["rebind"].as_bool()),
+        (Some("s1"), Some("s1"), Some(false))
+    );
+    assert_eq!(
+        (asked[1]["conversation"].as_str(), asked[1]["sessionId"].as_str(), asked[1]["rebind"].as_bool()),
+        (Some("epoch-conv"), Some("s2"), Some(true))
+    );
+}
+
+/// A session the core would not bind is not claimed and not prompted: `Have` names the conversation's own (or none), the turn
+/// stays queued with nothing written, and the same turn begins again on the session the core named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_turn_begins_on_the_session_it_names() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bound.push(("epoch-conv".into(), "s-bound".into()));
+    r.w().bound.push(("other-conv".into(), "s-theirs".into()));
+    let mut t = r.turn("epoch-conv", None);
+    t.session = Some("s-mine");
+    let b = r.writer.begin(&t, &mut stub);
+    assert_eq!(b, Begin::Have { turn: 1, have: Some("s-bound".into()), why: "not s-mine".into() });
+    assert_eq!(r.turn_state(1).0, "queued", "the turn waits as it was");
+    assert!(r.w().claims.is_empty(), "nothing was claimed");
+    assert!(r.lock_free("s-mine") && r.lock_free("s-bound"), "no lock was taken");
+    assert_eq!(r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(), 1);
+    // Another conversation's session, whatever rebind says: no session of this conversation's is named.
+    for rebind in [false, true] {
+        t.session = Some("s-theirs");
+        t.rebind = rebind;
+        t.id = Some(1);
+        let b = r.writer.begin(&t, &mut stub);
+        assert!(matches!(&b, Begin::Have { turn: 1, have: Some(h), .. } if h == "s-bound"), "rebind {rebind}: {b:?}");
+    }
+    let mut fresh = r.turn("new-conv", Some(1));
+    fresh.session = Some("s-theirs");
+    assert!(
+        matches!(r.writer.begin(&fresh, &mut stub), Begin::Have { have: None, .. }),
+        "a conversation with none gets no `have`"
+    );
+    // The session it was told: the same turn id, no second enqueue.
+    t.session = Some("s-bound");
+    t.rebind = false;
+    let run = running(r.writer.begin(&t, &mut stub));
+    assert_eq!(run.turn, 1);
+    assert_eq!(r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(), 1, "the turn was enqueued once");
+}
+
+/// A host that made its own session after the refusal sends `rebind` and the core moves the conversation onto it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_made_after_a_refusal_goes_with_rebind_and_the_conversation_follows_it() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bound.push(("epoch-conv".into(), "s-bound".into()));
+    let mut t = r.turn("epoch-conv", None);
+    t.session = Some("s-made");
+    assert!(matches!(r.writer.begin(&t, &mut stub), Begin::Have { have: Some(_), .. }));
+    t.rebind = true;
+    t.id = Some(1);
+    running(r.writer.begin(&t, &mut stub));
+    assert_eq!(r.w().bound, vec![("epoch-conv".to_owned(), "s-made".to_owned())]);
+}
+
+/// A core that names another session than the one offered in its claim (a core that binds by a rule of its own) has the claim put
+/// back: a session the claim does not name is never prompted. A core that names none (an older one) is run as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_that_names_another_session_is_put_back_and_never_runs() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().answer_session = Some("s-other");
+    let b = r.writer.begin(&r.turn("s1", None), &mut stub);
+    assert!(matches!(&b, Begin::Failed { turn: Some(1), why } if why.contains("s-other")), "{b:?}");
+    assert_eq!(r.turn_state(1).0, "queued", "put back, not run");
+    assert_eq!(r.claim_state(1), "ended");
+    assert!(r.lock_free("s1"), "no lock was taken");
+}
+
+/// `hostclaim.ensure` with a room: the core's conversation of the epoch, asked with the room's key and `bind` and no id offered,
+/// answered the same one again (a host that lost it gets it back) and another for the next epoch; silence is not a refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ensure_room_asks_the_core_for_the_epochs_conversation_and_tells_a_refusal_from_silence() {
+    let r = Rig::new();
+    let first = r.writer.ensure_room("designer", "claude", "r1", 3);
+    assert_eq!(first, Ensured::Conversation("epoch-1".into()));
+    assert_eq!(r.writer.ensure_room("designer", "claude", "r1", 3), first, "asked again, answered the same");
+    assert_eq!(
+        r.writer.ensure_room("designer", "claude", "r1", 4),
+        Ensured::Conversation("epoch-2".into()),
+        "a rejoin is a new conversation"
+    );
+    let ask = r.w().asked.iter().find(|(m, _)| m == "hostclaim.ensure").unwrap().1.clone();
+    assert_eq!(
+        ask,
+        json!({"agent": "designer", "engine": "claude", "room": "r1", "joinEpoch": 3, "bind": true}),
+        "no id is offered"
+    );
+    r.w().down = true;
+    assert!(matches!(r.writer.ensure_room("designer", "claude", "r1", 3), Ensured::Down(_)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

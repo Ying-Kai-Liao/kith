@@ -920,6 +920,101 @@ actor_test! {
     }
 }
 
+// MARK: the core binds the session a turn prompts (room-turn design step 3c)
+
+/// A wake turn on the core's conversation `acp:a:` (it is not named by its session), handed to the bot by its id.
+fn wake(rig: &Rig, turn: i64) {
+    use crate::store::{EntryKind, Lane};
+    rig.w().turns.push((turn, "queued".into(), None));
+    let lane = Lane::main("a");
+    let entry = rig.hub.add_entry(&lane, EntryKind::Notice, 0, &json!({"text": "answered", "style": "info"})).unwrap();
+    let pulled = crate::agent::bot::Pulled { conversation: "acp:a:".into(), person: "kai".into() };
+    rig.hub
+        .send_cmd(
+            "a",
+            Cmd::WakeBatch {
+                lane,
+                items: vec![(entry.id, "[kith wake run-5] answered".into())],
+                by_id: Some((turn, pulled)),
+            },
+        )
+        .unwrap();
+}
+
+/// The `hostclaim.turn` asks for `turn`, as (conversation, session, rebind).
+fn claims_of(w: &World, turn: i64) -> Vec<(String, String, bool)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["turn"] == turn)
+        .map(|(_, p)| {
+            (
+                p["conversation"].as_str().unwrap().to_owned(),
+                p["sessionId"].as_str().unwrap().to_owned(),
+                p["rebind"] == true,
+            )
+        })
+        .collect()
+}
+
+actor_test! {
+    /// The wedge heals: a turn on a conversation the core has bound to another session than the host's (a host that came back with
+    /// another one) is refused with `have`, the session the core names is loaded, and the same turn prompts it. The session the host
+    /// first offered is never prompted, and the turn is begun again, not enqueued again.
+    async fn a_session_the_core_binds_to_another_is_loaded_and_the_one_offered_is_never_prompted(rig) {
+        rig.w().bound.push(("acp:a:".into(), "s-bound".into()));
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(
+            claims_of(&rig.w(), 501),
+            [("acp:a:".to_owned(), "sess-a".to_owned(), false), ("acp:a:".to_owned(), "s-bound".to_owned(), false)],
+            "the same turn, begun again on the session the core named"
+        );
+        assert!(rig.loads("a").contains(&"s-bound".to_owned()), "{:?}", rig.loads("a"));
+        assert!(rig.dir.join("a").join("transcript-s-bound").exists(), "the conversation's session is the one prompted");
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session offered was never prompted");
+        assert_eq!(rig.w().bound, [("acp:a:".to_owned(), "s-bound".to_owned())], "nothing rebound");
+        assert!(rig.w().log.iter().all(|m| m != "hostclaim.enqueue"), "no second turn row");
+    }
+}
+
+actor_test! {
+    /// A session the core names that cannot be loaded (no transcript) is replaced by one the host makes, and that one goes with
+    /// `rebind`: the conversation moves onto it, so the turn runs and the conversation is no longer wedged. Without `rebind` the core would
+    /// keep its row.
+    async fn a_session_that_cannot_be_loaded_is_replaced_by_a_fresh_one_with_rebind(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().bound.push(("acp:a:".into(), "s-gone".into()));
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(
+            claims_of(&rig.w(), 501),
+            [("acp:a:".to_owned(), "sess-a".to_owned(), false), ("acp:a:".to_owned(), "sess-a-1".to_owned(), true)],
+        );
+        assert_eq!(rig.w().bound, [("acp:a:".to_owned(), "sess-a-1".to_owned())], "the conversation follows the fresh session");
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists(), "the fresh session is the one prompted");
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists() && !rig.dir.join("a").join("transcript-s-gone").exists());
+    }
+}
+
+actor_test! {
+    /// A session another conversation holds is never prompted, `rebind` or not: the host makes its own (a turn named by its session
+    /// has no conversation to go back to, so the refused turn is cancelled and the next is a new one on the fresh session).
+    async fn a_session_another_conversation_holds_is_not_prompted_and_the_turn_goes_on_a_fresh_one(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().bound.push(("their-conversation".into(), "sess-a".into()));
+        rig.send("a", "hello").await;
+        rig.until("the reply", |r| r.replied("a", "hello")).await;
+        rig.until("its end", |r| r.turn_state(2) == "done").await;
+        let w = rig.w();
+        assert_eq!(w.turns[0].1, "cancelled", "the refused turn is given up: {:?}", w.turns);
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), false)]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), false)], "its own session, its own conversation");
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the core refused was never prompted");
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
+    }
+}
+
 // MARK: smaller rules
 
 /// MUST 8: the host's count decides; the chain opens with the conversation's own budget, the default when it is not known.
@@ -1277,6 +1372,9 @@ actor_test! {
             .save(&rig.hub, "a", &json!({"name": "Digest", "instruction": "digest", "triggers": [{"type": "interval", "seconds": 3600}]}))
             .unwrap();
         let routine = saved["routine"]["id"].as_str().unwrap().to_owned();
+        // The job's conversation holds the last fire's session: this fire's own replaces it.
+        let job_conversation = format!("schedule:{}:{routine}:claude", agent_a(&rig));
+        rig.w().bound.push((job_conversation.clone(), "s-last-fire".into()));
         fire(&rig, 101, "daily", false);
         fire(&rig, 102, &routine, false);
         pull_until(&rig, "both turns done", |r| r.turn_state(101) == "done" && r.turn_state(102) == "done").await;
@@ -1290,6 +1388,12 @@ actor_test! {
         assert_eq!(claims[0]["conversation"], format!("schedule:{}:{routine}:claude", agent_a(&rig)), "on the core's conversation");
         assert_eq!(claims[0]["person"], "kai", "as the turn's person");
         assert_ne!(claims[0]["sessionId"], claims[0]["conversation"], "on a session of its own");
+        assert_eq!(claims[0]["rebind"], true, "a pulled schedule rebinds: its fresh session replaces the last fire's");
+        assert_eq!(
+            w.bound,
+            [(job_conversation.clone(), claims[0]["sessionId"].as_str().unwrap().to_owned())],
+            "the job's conversation follows the fire's session"
+        );
         // The cron job: claimed once with no process, on the core's conversation, as the turn's person; no bot actor claim.
         let runs: Vec<&serde_json::Value> = w
             .asked
@@ -1339,6 +1443,7 @@ actor_test! {
         assert_eq!(claims.len(), 1, "the wake's own turn is begun once: {claims:?}");
         assert_eq!(claims[0]["conversation"], "acp:a:");
         assert_eq!(claims[0]["person"], "kai");
+        assert_eq!(claims[0]["rebind"], false, "only a schedule's fire rebinds");
     }
 }
 
