@@ -92,6 +92,15 @@ impl Rig {
 
     /// [`Self::new`] with the bots running as `person` (a room person's actor, say).
     fn new_as(bots: &[&str], mac: Mac, person: Option<&str>) -> Self {
+        Self::build(bots, mac, person, false)
+    }
+
+    /// [`Self::new`] with the bots using tasks (a message goes on with the current task's thread).
+    fn new_tasks(bots: &[&str], mac: Mac) -> Self {
+        Self::build(bots, mac, None, true)
+    }
+
+    fn build(bots: &[&str], mac: Mac, person: Option<&str>, tasks: bool) -> Self {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         // Another test may hold the kernel (and even this thread's runtime is free to wait: each test has its own).
         let one = loop {
@@ -143,7 +152,7 @@ impl Rig {
             // The stand-in kernel puts an agent named `<test folder>.<id>` in `<tmp>/<test folder>/<id>`.
             let name = format!("{}.{id}", dir.file_name().unwrap().to_string_lossy());
             let cfg: BotConfig = serde_json::from_value(json!({
-                "id": id, "name": id, "backend": "fixture", "cwd": cwd, "tasks": false, "hqAgent": name,
+                "id": id, "name": id, "backend": "fixture", "cwd": cwd, "tasks": tasks, "hqAgent": name,
                 "command": crate::shell::python(&agent), "notify": false, "person": person,
             }))
             .unwrap();
@@ -169,6 +178,32 @@ impl Rig {
         crate::api::dispatch(&self.hub, &Caller::Local, "send", json!({"botId": bot, "text": text, "threadId": root}))
             .await
             .unwrap();
+    }
+
+    /// What the user's New session button sends.
+    async fn new_session(&self, bot: &str) {
+        crate::api::dispatch(&self.hub, &Caller::Local, "newSession", json!({"botId": bot})).await.unwrap();
+    }
+
+    /// Makes the fixture agent of `bot` name each session it starts apart (`sess-<bot>`, then `sess-<bot>-1`, ...), as a real engine does.
+    fn distinct_sessions(&self, bot: &str) {
+        std::fs::write(self.dir.join(bot).join("strict-load"), "").unwrap();
+    }
+
+    /// The session the bot's own chat holds.
+    fn chat_session(&self, bot: &str) -> Option<String> {
+        self.hub.store.bot(bot).unwrap().unwrap().session_id.filter(|s| !s.is_empty())
+    }
+
+    /// The session the bot holds for the thread `root`.
+    fn thread_session(&self, bot: &str, root: &str) -> Option<String> {
+        let key = crate::store::lane_key("session", bot, &Lane::in_thread(bot, root));
+        self.hub.store.kv_get(&key).filter(|s| !s.is_empty())
+    }
+
+    /// The conversations the core was asked for a turn on, in order.
+    fn claimed(&self) -> Vec<String> {
+        self.w().claims.iter().map(|c| c.conv.clone()).collect()
     }
 
     /// The id of the first message in the bot's main chat (a thread's root).
@@ -1151,6 +1186,71 @@ actor_test! {
         let forgotten = w.asked.iter().filter(|(m, p)| m == "hostclaim.procGone" && p["conversation"] == "sess-a").count();
         assert_eq!(forgotten, 0, "a forgotten session keeps its warm row: {:?}", w.asked);
     }
+}
+
+// MARK: New session
+
+actor_test! {
+    /// New session on the bot's own chat: the next turn starts a new agent session instead of loading the old one, and the core is
+    /// asked for a claim on the new session's conversation.
+    async fn a_new_session_makes_the_next_turn_start_another_agent_session(rig) {
+        rig.distinct_sessions("a");
+        rig.send("a", "first").await;
+        rig.until("the first reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"));
+        rig.new_session("a").await;
+        rig.until("the session dropped", |r| r.chat_session("a").is_none()).await;
+        rig.send("a", "second").await;
+        rig.until("the second reply", |r| r.replied("a", "second")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 2).await;
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"), "a new session, not the old one");
+        assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+        assert_eq!(rig.claimed(), ["sess-a", "sess-a-1"], "the core's second claim is on the new session");
+        // The bind protocol: the first turn has no session to move, the one after New session rebinds onto the fresh session.
+        let w = rig.w();
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+    }
+}
+
+/// A bot that uses tasks runs the user's burst in a thread on a session of its own; New session ends that session too, or the
+/// button would leave the agent on the same context (Kai's pemo: every turn of the day on one session).
+async fn a_new_session_reaches_the_task_a_message_goes_on_with(rig: Rig) {
+    // The turn is over once the task's root says so (the reply alone is a moment before its end).
+    let done = |r: &Rig, root: &str| r.hub.store.entry(root).is_some_and(|e| e.data["thread"]["status"] == "done");
+    rig.distinct_sessions("a");
+    rig.send("a", "first").await;
+    let root = rig.first_message("a");
+    rig.until("the first reply", |r| r.replied_in("a", &root, "first")).await;
+    rig.until("its end", |r| done(r, &root)).await;
+    rig.send("a", "second").await;
+    rig.until("the second reply", |r| r.replied_in("a", &root, "second")).await;
+    assert_eq!(rig.thread_session("a", &root).as_deref(), Some("sess-a"), "the task's thread holds the session");
+    rig.until("its end", |r| done(r, &root)).await;
+    rig.new_session("a").await;
+    rig.until("the task's session dropped", |r| r.thread_session("a", &root).is_none()).await;
+    // Still the same task (it was going a moment ago), now on another session.
+    rig.send("a", "third").await;
+    rig.until("the third reply", |r| r.replied_in("a", &root, "third")).await;
+    assert_eq!(rig.thread_session("a", &root).as_deref(), Some("sess-a-1"), "the task starts afresh");
+    assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+    let tasks =
+        rig.hub.store.history("a", i64::MAX, 300).unwrap().into_iter().filter(|e| e.data["task"] == true).count();
+    assert_eq!(tasks, 1, "one task throughout");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_the_current_task_in_writer_mode() {
+    let rig = Rig::new_tasks(&["a"], SWITCHED);
+    a_new_session_reaches_the_task_a_message_goes_on_with(rig).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_the_current_task_on_the_files_path() {
+    let rig = Rig::new_tasks(&["a"], Mac { file: false, ok: false });
+    a_new_session_reaches_the_task_a_message_goes_on_with(rig).await;
 }
 
 // MARK: off-turn: any error stops the process (check-in MUST 6)

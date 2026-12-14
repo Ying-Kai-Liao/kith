@@ -121,6 +121,10 @@ pub enum Cmd {
         option_id: Option<String>,
     },
     NewSession,
+    /// A new session for one thread of the bot's own chat (the task a plain message goes on with; see `Hub::send_cmd`).
+    NewSessionIn {
+        lane: Lane,
+    },
     /// The folder of a place changed (see `agent::folder`): its session ends, its agent restarts in the new folder.
     ResetPlace {
         lane: Lane,

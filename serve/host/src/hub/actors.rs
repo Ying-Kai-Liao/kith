@@ -205,13 +205,35 @@ impl Hub {
                     || Cmd::ForgetLoaded { lane: lane.clone() },
                 )
             }
-            // A new session starts the bot afresh in its groups too; its threads keep theirs.
+            // A new session starts the bot afresh in its groups too, and in the task a plain message would go on with (a bot
+            // that uses tasks runs it in a thread, on a session of its own: the chat's is not the one in use). Its other
+            // threads keep theirs.
             Cmd::NewSession => {
                 self.forget_group_sessions(bot_id);
                 self.each_actor(bot_id, |home| home.chat != bot_id, || Cmd::NewSession)?;
+                self.forget_task_session(bot_id);
                 self.deliver(bot_id, &Lane::main(bot_id), Cmd::NewSession)
             }
             cmd => self.deliver(bot_id, &Lane::main(bot_id), cmd),
+        }
+    }
+
+    /// Starts the task a plain message goes on with ([`crate::chat::tasks::continued`]) afresh: its thread's actor, and the chat's
+    /// (which holds the sessions of threads without an actor of their own, and a routine's run in a thread), drop its session.
+    fn forget_task_session(&self, bot_id: &str) {
+        let Ok(Some(row)) = self.store.bot(bot_id) else { return };
+        if row.deleted || !row.config.uses_tasks() {
+            return;
+        }
+        let Some(root) = crate::chat::tasks::continued(self, &row.config, false, crate::store::now_ms()) else {
+            return;
+        };
+        let lane = Lane::in_thread(bot_id, &root);
+        let main = Lane::main(bot_id);
+        if let Err(error) =
+            self.each_actor(bot_id, |home| *home == lane || *home == main, || Cmd::NewSessionIn { lane: lane.clone() })
+        {
+            tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't start the task afresh");
         }
     }
 
