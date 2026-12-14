@@ -424,7 +424,7 @@ fn picks(blocks: &[Block], title: usize, headline: Option<usize>, rows: &[usize]
         "title": pick(&title.to_string()),
         "headline": pick(&headline.map_or("none".into(), |h| h.to_string())),
     });
-    for b in blocks.iter().filter(|b| b.kind != Kind::Heading) {
+    for b in blocks.iter().filter(|b| !labels(blocks, b)) {
         let (need, skip) = match b.i {
             n if vetoed.contains(&n) => (0.9, 0.9),
             n if rows.contains(&n) => (0.9, 0.05),
@@ -527,17 +527,54 @@ fn a_paragraph_the_card_leaves_off_keeps_the_reply_plain_unless_jev_vetoed_it() 
 fn a_link_line_is_on_the_card_as_its_button_but_a_sentence_around_a_link_is_not() {
     assert!(only_a_link("Full report: [Open report](https://example.com/r/1)."));
     assert!(only_a_link("https://example.com/r/1"));
+    // The card keeps one link per block: a line with two loses the second.
+    assert!(!only_a_link("Reports: [disk](https://a.example/1) and [memory](https://b.example/2)"));
+    let text = STATUS.replace(
+        "\nNothing else",
+        "\nReports: [disk](https://a.example/1) and [memory](https://b.example/2)\n\nNothing else",
+    );
+    let blocks = split(&text);
+    let mut a = picks(&blocks, 1, Some(6), &[2, 3, 4], &[]);
+    a["link_5"] = json!({"noul": 0.9});
+    assert_eq!(card_from(&blocks, &a), None);
+    let one = STATUS.replace("\nNothing else", "\nReport: [disk](https://a.example/1)\n\nNothing else");
+    let blocks = split(&one);
+    let mut a = picks(&blocks, 1, Some(6), &[2, 3, 4], &[]);
+    a["link_5"] = json!({"noul": 0.9});
+    let card = card_from(&blocks, &a).unwrap();
+    assert_eq!(card["snapshot"]["links"], json!([{"label": "disk", "url": "https://a.example/1"}]));
     assert!(!only_a_link("Your disk is nearly full, see [the report](https://example.com/r/1) before the weekend."));
 }
 
 #[test]
-fn what_jev_is_asked_about_leaving_off_covers_every_block_but_a_heading() {
-    let (_, q) = ask_for(&split("# Title\n\nSome prose here.\n\n- A: 1\n- Plan the work\n```\nls\n```"));
-    assert!(!q.contains_key("skip_1"), "a heading only labels");
-    for n in 2..=5 {
+fn what_jev_is_asked_about_leaving_off_covers_every_block_but_a_heading_that_labels() {
+    let (_, q) = ask_for(&split(
+        "# Title\n\nSome prose here.\n\n- A: 1\n- Plan the work\n```\nls\n```\n## Section\n## Total: 83 GB\n\nMore prose.\n\n**All done**",
+    ));
+    assert!(!q.contains_key("skip_1"), "a heading before prose only labels");
+    // Blocks 2-5 are prose, an item, an item and code; 6 is a heading before a heading, 7 states a value, 9 is last.
+    for n in [2, 3, 4, 5, 6, 7, 8, 9] {
         assert!(q.contains_key(&format!("skip_{n}")), "block {n}");
     }
     assert!(q.contains_key("need_3") && !q.contains_key("need_2") && !q.contains_key("need_4"));
+}
+
+#[test]
+fn a_closing_bold_total_is_on_the_card_or_vetoed_else_the_reply_stays_plain() {
+    let text = format!("{STATUS}\n\n**Total: about 83 GB can be freed**");
+    let blocks = split(&text);
+    assert_eq!((blocks[5].kind, blocks[5].text.as_str()), (Kind::Heading, "Total: about 83 GB can be freed"));
+    // Jev took the closing remark as the verdict: the total would be hidden.
+    assert_eq!(card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3, 4], &[5])), None);
+    // As the verdict it is on the card; vetoed, it may be left off.
+    let card = card_from(&blocks, &picks(&blocks, 1, Some(6), &[2, 3, 4], &[5])).unwrap();
+    assert_eq!(card["snapshot"]["sub"], "Total: about 83 GB can be freed");
+    assert!(card_from(&blocks, &picks(&blocks, 1, Some(5), &[2, 3, 4], &[6])).is_some());
+    // A bold label over the table still only labels it.
+    let labelled = STATUS.replace("\n\n| Part", "\n\n**Disks and memory**\n\n| Part");
+    let blocks = split(&labelled);
+    assert_eq!(blocks[1].kind, Kind::Heading);
+    assert!(card_from(&blocks, &picks(&blocks, 1, Some(6), &[3, 4, 5], &[])).is_some());
 }
 
 #[test]

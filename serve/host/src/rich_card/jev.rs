@@ -11,12 +11,13 @@
 //! never come from here.
 //!
 //! A card never hides what the reply states: the apps fold the reply to its card, so whatever the card leaves out the
-//! reader can't see. Every block of the reply (headings aside, they only label) must therefore be on the card whole (as
-//! its title, verdict, a row or a link line) or be vetoed by Jev as a log line, a suggestion or a remark about the
-//! assistant (`skip_`, asked of every block that is not a heading). Otherwise the reply stays plain: a table with more
-//! rows than [`MAX_ROWS`] or with a row Jev did not pick, a table row of more than two cells (a card row has one label
-//! and one value), a paragraph or list item that is not on the card, a title that is only a paragraph's first sentence,
-//! a reply of more than [`MAX_BLOCKS`] blocks.
+//! reader can't see. Every block of the reply (a heading that only labels what follows it aside, see [`labels`]) must
+//! therefore be on the card whole (as its title, verdict, a row or a link line with one link) or be vetoed by Jev as a
+//! log line, a suggestion or a remark about the assistant (`skip_`, asked of every other block). Otherwise the reply
+//! stays plain: a table with more rows than [`MAX_ROWS`] or with a row Jev did not pick, a table row of more than two
+//! cells (a card row has one label and one value), a paragraph, list item or stating heading (a bold closing total)
+//! that is not on the card, a title that is only a paragraph's first sentence, a reply of more than [`MAX_BLOCKS`]
+//! blocks.
 //!
 //! Method from the lab's `jev-reply-cards` and `jev-result-card-check` experiments (kind `info` at 0.85, links at
 //! 0.5); the v2 picks are justified in the PR from live runs.
@@ -361,9 +362,12 @@ fn plain(text: &str) -> String {
     out.replace("**", "").replace("__", "").replace('`', "").trim().to_owned()
 }
 
-/// Whether a block says nothing but a link: what is left of it when the links go is a label of a few words ("Full
-/// report:"), so a button for the link shows all of it.
+/// Whether a block says nothing but one link: what is left of it when the link goes is a label of a few words ("Full
+/// report:"), so a button for the link shows all of it. A card keeps one link per block, so a second link is not shown.
 fn only_a_link(text: &str) -> bool {
+    if urls(text).len() != 1 {
+        return false;
+    }
     let mut left = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('[') {
@@ -393,6 +397,15 @@ const HEADLINE_QUESTION: &str = "Which block of `reply` is its verdict or summar
 const IMPORTANT_QUESTION: &str = "Does the reader need block {n} of `reply` to know the state of its subject or to decide what to do, such as a figure that changed or is near a limit?";
 const EXCLUDED_QUESTION: &str = "Is block {n} of `reply` a log of what the assistant did or checked, a suggestion or to-do for the reader, or a remark about the assistant, rather than a fact about the subject?";
 const LINK_QUESTION: &str = "Is block {n} of `reply` a link that the reader would open to see the result itself?";
+
+/// Whether `b` is a heading that only labels what follows it: another block, not a heading, comes next, and the heading
+/// doesn't state a value of its own (`**Total: 83 GB**`). Such a heading may be left off the card; any other must be on
+/// it or vetoed, like prose.
+fn labels(blocks: &[Block], b: &Block) -> bool {
+    b.kind == Kind::Heading
+        && label_value(&plain(&b.text)).is_none()
+        && blocks.iter().find(|n| n.i == b.i + 1).is_some_and(|n| n.kind != Kind::Heading)
+}
 
 /// A block that can name the reply or sum it up: prose or a heading, not code and not a label/value row.
 fn lead(b: &Block, max: usize) -> bool {
@@ -438,7 +451,7 @@ fn row(b: &Block) -> Option<&(String, String)> {
 
 /// What Jev is asked, all in one call: what the reply is (the lab's four-way wording, so a digest or a draft isn't
 /// forced into "result"), its title, its verdict line, per row candidate how much it matters, and per block (a heading
-/// aside) whether it is a log line or a suggestion: what the card leaves out must be that.
+/// that only labels aside) whether it is a log line or a suggestion: what the card leaves out must be that.
 pub fn ask_for(blocks: &[Block]) -> (Value, Map<String, Value>) {
     let shown = &blocks[..blocks.len().min(MAX_BLOCKS)];
     let state = json!({"reply": shown.iter().map(|b| json!({
@@ -475,7 +488,7 @@ pub fn ask_for(blocks: &[Block]) -> (Value, Map<String, Value>) {
                 json!({"type": "noul", "instructions": IMPORTANT_QUESTION.replace("{n}", &n)}),
             );
         }
-        if b.kind != Kind::Heading {
+        if !labels(blocks, b) {
             let n = b.i.to_string();
             q.insert(
                 format!("skip_{n}"),
@@ -549,7 +562,7 @@ pub fn card_from(blocks: &[Block], answers: &Value) -> Option<Value> {
         MAX_LINKS,
     );
     // Nothing the reply states is left off the card: a block is on it whole, or Jev vetoed it as a log line or a
-    // suggestion. A table row of more than two cells loses its third on the card.
+    // suggestion. A table row of more than two cells loses its third on the card; a heading that only labels says nothing.
     let on_card = |b: &Block| {
         (b.i == title_block.i && plain(&b.text) == title)
             || headline_block.is_some_and(|h| h.i == b.i)
@@ -559,7 +572,7 @@ pub fn card_from(blocks: &[Block], answers: &Value) -> Option<Value> {
     let vetoed = |b: &Block| score(answers, &format!("skip_{}", b.i)).is_some_and(|s| s >= EXCLUDED_MIN);
     if blocks.len() > MAX_BLOCKS
         || rows.iter().any(|b| b.cells > 2)
-        || blocks.iter().any(|b| b.kind != Kind::Heading && !on_card(b) && !vetoed(b))
+        || blocks.iter().any(|b| !labels(blocks, b) && !on_card(b) && !vetoed(b))
     {
         return None;
     }
