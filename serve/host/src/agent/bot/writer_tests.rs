@@ -666,6 +666,44 @@ async fn two_bots_get_two_conversations_and_run_side_by_side() {
     assert_eq!(convs.len(), 2, "two conversations: {convs:?}");
 }
 
+// MARK: a bot's run in the host log
+
+actor_test! {
+    /// A parked start that runs again goes on with the run it began: one start, one end.
+    async fn a_parked_start_that_runs_again_is_one_run(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.end_seeded();
+        rig.until("the reply", |r| r.replied("a", "park me")).await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert_eq!((runs[0].1, runs[1].1), ("started", "ended"));
+        assert_eq!(runs[0].0, runs[1].0);
+    }
+}
+
+actor_test! {
+    /// A parked start that is given up ends its run; the next turn is another run, not a continuation of the stopped one.
+    async fn a_parked_start_that_is_stopped_ends_its_run_and_the_next_turn_has_its_own(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.hub.send_to_actor("a", Cmd::Stop).unwrap();
+        rig.until("the stop", |r| r.noticed("a", "Stopped.")).await;
+        rig.end_seeded();
+        rig.send("a", "again").await;
+        rig.until("the reply", |r| r.replied("a", "again")).await;
+        rig.until("its end", |r| super::super::run_events::recorded(&r.hub).iter().filter(|e| e.1 == "ended").count() == 2).await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        let ids: std::collections::BTreeSet<&String> = runs.iter().map(|e| &e.0).collect();
+        assert_eq!(ids.len(), 2, "two turns, two runs: {runs:?}");
+        assert_eq!(runs.iter().filter(|e| e.1 == "started").count(), 2, "{runs:?}");
+        assert_eq!(runs[1].1, "ended", "the stopped run ended before the next began: {runs:?}");
+    }
+}
+
 // MARK: ends
 
 actor_test! {

@@ -97,11 +97,11 @@ pub(crate) fn settle(shared: &Shared) {
             now,
             &mut guard.gone,
         )?;
-        if !reaped.is_empty() {
-            log::note(
-                &shared.logs,
-                &format!("daemon: ended the claims {reaped:?}: their process and group are gone and the host did not end them"),
-            );
+        for r in &reaped.ended {
+            log::note(&shared.logs, &r.line());
+        }
+        for f in &reaped.failed {
+            log::note(&shared.logs, &f.line());
         }
         crate::conversations::warm::settle(c, &crate::gate::System)?;
         Ok(())

@@ -196,6 +196,17 @@ impl Actor {
             crate::hqmem::summary::resume(&self.hub, &lane);
         }
         self.turn = Some(turn);
+        let source = if self.active_routine.is_some() {
+            "routine"
+        } else if self.active_group.is_some() {
+            "room"
+        } else if hidden {
+            "hidden"
+        } else {
+            "message"
+        };
+        // A parked start that runs again goes on with its run (`writer_resume` sets `waited` around the call).
+        self.run_begin(source, self.writer.waited.is_some());
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
         // A routine run has no prompt entry; it is aside all the same (no Done push for it).
@@ -281,6 +292,7 @@ impl Actor {
                 Some("The agent could not reload this run's saved session; inspect before retrying".into()),
                 None,
             );
+            self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
             self.release_turn_claim();
             self.turn = None;
             self.end_turn_topic();
@@ -701,6 +713,13 @@ impl Actor {
         let started = self.hub.runtime(&self.rt).started_at.unwrap_or_else(now_ms);
         let ms = now_ms() - started;
         analytics::turn_finished(&self.hub, &self.cfg.backend, outcome, stop_reason, failure, source, ms);
+        let said = match outcome {
+            TurnOutcome::Done => "done",
+            TurnOutcome::Stopped => "stopped",
+            TurnOutcome::Failed => "failed",
+            TurnOutcome::Incomplete => "incomplete",
+        };
+        self.run_end(said, stop_reason, failure.map(|e| format!("{e:#}")).as_deref());
     }
 }
 

@@ -26,7 +26,12 @@ fn host_running(c: &mut Core, conv: &str, pid: u32, instance: &str) -> (i64, i64
 }
 
 fn reap(c: &mut Core, live: &dyn Liveness, seen: &mut GoneSeen, now: i64) -> Vec<i64> {
-    reap_gone_turns(c, live, now, seen).expect("reap")
+    reap_gone_turns(c, live, now, seen)
+        .expect("reap")
+        .ended
+        .iter()
+        .map(|r| r.claim)
+        .collect()
 }
 
 fn end_reason(c: &Core, id: i64) -> Option<String> {
@@ -361,4 +366,74 @@ fn end_gone_does_not_reap() {
             .is_empty()
     );
     assert_eq!(state(&c, id), "running");
+}
+
+/// The daemon logs these as they are: ids, agent, room and times only, one line each.
+#[test]
+fn a_reaped_claim_and_a_backstopped_turn_come_back_with_what_the_log_names() {
+    let (_t, mut c) = open();
+    let procs = Procs::default();
+    conversation(&c, "c1");
+    let t = turn(&c, "c1", "room-g-1");
+    c.conn()
+        .execute(
+            "UPDATE turns SET prompt = 'SECRET WORDS' WHERE id = ?1",
+            [t],
+        )
+        .expect("prompt");
+    let room_claim = NewClaim {
+        person: "room-g-1",
+        ..new_claim("c1", Some(t))
+    };
+    let id = claim(&mut c, &room_claim, 10).expect("claim").claim_id;
+    redeem(&mut c, id, 100, "e100", HOST, 20).expect("redeem");
+    let mut seen = GoneSeen::new();
+    reap_gone_turns(&mut c, &procs, 1_000, &mut seen).expect("first sight");
+    let ended_at = 1_000 + REAP_GRACE_MS + 2_000;
+    let r = reap_gone_turns(&mut c, &procs, ended_at, &mut seen).expect("reap");
+    assert!(r.failed.is_empty());
+    let [one] = r.ended.as_slice() else {
+        panic!("{r:?}")
+    };
+    assert_eq!(
+        one.line(),
+        format!(
+            "daemon: info: reaped claim {id} (turn {t}, agent a, room g-1): process and group gone 32 s, the host did not end it"
+        )
+    );
+    let r = reap_gone_turns(&mut c, &procs, ended_at + REAPED_TURN_MS + 5_000, &mut seen)
+        .expect("backstop");
+    assert!(r.ended.is_empty());
+    let [one] = r.failed.as_slice() else {
+        panic!("{r:?}")
+    };
+    let line = one.line();
+    assert_eq!(
+        line,
+        format!(
+            "daemon: warn: turn {t} failed under reaped claim {id} (agent a, room g-1): no end was reported in 605 s"
+        )
+    );
+    assert!(!line.contains("SECRET"));
+    assert_eq!(turn_state(&c, t), "failed");
+    // Once failed it is not reported again.
+    let r =
+        reap_gone_turns(&mut c, &procs, ended_at + 2 * REAPED_TURN_MS, &mut seen).expect("again");
+    assert!(r.ended.is_empty() && r.failed.is_empty());
+}
+
+#[test]
+fn a_turn_that_is_not_a_room_turn_logs_no_room() {
+    let (_t, mut c) = open();
+    let procs = Procs::default();
+    let (id, t) = host_running(&mut c, "c1", 100, HOST);
+    let mut seen = GoneSeen::new();
+    reap(&mut c, &procs, &mut seen, 1_000);
+    let r = reap_gone_turns(&mut c, &procs, 1_000 + REAP_GRACE_MS, &mut seen).expect("reap");
+    assert_eq!(
+        r.ended[0].line(),
+        format!(
+            "daemon: info: reaped claim {id} (turn {t}, agent a): process and group gone 30 s, the host did not end it"
+        )
+    );
 }

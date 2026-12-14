@@ -386,6 +386,14 @@ jobs:
               # RoomSeat.tla: the host's seat by a room allow (live_seat, seat_now, the record of what the core allowed)
               - 'serve/host/src/chat/room_access.rs'
               - 'serve/host/src/chat/room_post.rs'
+              # RoomBind.tla: a room turn's conversation, the session it is bound to and the session the turn prompts
+              - 'serve/host/src/agent/bot/writer_turn.rs'
+              - 'serve/host/src/terminal/core_writer.rs'
+              - 'core/runtime/src/hostclaim.rs'
+              - 'core/runtime/src/conversations/basis.rs'
+              - 'core/runtime/src/conversations/claims.rs'
+              - 'core/runtime/src/accounts/failover.rs'
+              - 'core/runtime/src/transcripts/rows.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
