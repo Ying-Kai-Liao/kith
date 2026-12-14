@@ -20,7 +20,12 @@ set -euo pipefail
 # already described (its bind-design rows; BeginToday is the older host that sends no rebind). The covered files that changed since
 # the last SYNC: claims.rs (the reaper of #2020: it ends a running host turn claim whose process is gone, no bind or room rule) and
 # the four files of 3b.
-SYNC=90d4d85fe995ce9fc60ec9b390c8996b37a3890a
+# Moved 2026-12-14 to the commit of room-turn step 3c (the host: a room actor keeps the epoch's conversation from hostclaim.ensure,
+# Turn.rebind is sent on every claim, hostclaim.turn's `session` refusal is Begin::Have and the writer_claim loop loads `have` or
+# rebinds a session the process made, a pulled schedule's fire rebinds), which RoomBind.tla already described (BeginDesign, Ensure,
+# Reload, the have and mixed branches; its host may rebind on any turn, the code's only for a session it made or a fire). The
+# covered files that changed since the last SYNC: writer_turn.rs and core_writer.rs (this step); no other covered file.
+SYNC=90b2fcd6c7bdcf8821659d874b2c0cd589bb15f0
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
@@ -41,8 +46,8 @@ FILES=(
   serve/host/src/remote/core_revokes.rs # RoomsRename: a revoke under every id
   serve/host/src/chat/room_access.rs    # RoomSeat: live_seat, seat_now, the record of what the core allowed (SEEN, epoch)
   serve/host/src/chat/room_post.rs      # RoomSeat: a post's seat check
-  serve/host/src/agent/bot/writer_turn.rs # RoomBind: a room turn's conversation (OwnedTurn: the session's id), reload_under_claim, begin_again
-  serve/host/src/terminal/core_writer.rs # RoomBind: attempt / claim_turn: hostclaim.enqueue, then hostclaim.turn with the conversation and the session (lock_key)
+  serve/host/src/agent/bot/writer_turn.rs # RoomBind: a room turn's conversation (epoch_conversation: hostclaim.ensure's answer, kept), the session it prompts (OwnedTurn.session), rebind, follow_core (Begin::Have), reload_under_claim, begin_again
+  serve/host/src/terminal/core_writer.rs # RoomBind: ensure_room, attempt / claim_turn: hostclaim.enqueue, then hostclaim.turn with the conversation, the session (lock_key) and rebind; not_claimed: Begin::Have
   core/runtime/src/hostclaim.rs         # RoomBind: ensure (a room's conversation), turn (claim_next with the session to prompt and rebind), enqueue (a new conversation named by another's session is refused)
   core/runtime/src/conversations/basis.rs # RoomBind: check_target, create_room_conversation, ensure_room (R-g: one conversation per agent, room and join epoch)
   core/runtime/src/conversations/claims.rs # RoomBind: claim_checked_in (the claim the session row is written in)
