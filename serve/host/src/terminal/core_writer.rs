@@ -29,6 +29,18 @@
 //!
 //! Blocking: every call is a core row or a stub line, so an async caller runs them on a blocking thread.
 //!
+//! **The core binds the session a turn prompts** (room-turn design 2026-12-13, step 3; `verification/rooms/RoomBind.tla`). A turn
+//! names its conversation (the core's row: a room's is the epoch's own, [`CoreWriter::ensure_room`]) and the session it will prompt
+//! ([`Turn::session`], else the conversation's id), and sends [`Turn::rebind`], which is what tells the core this host speaks the
+//! bind protocol. The core binds the session in the claim's transaction, after its revoke, basis and stopped-ask checks: a
+//! conversation with no session takes it, one that holds it accepts it, and one bound to another is refused with
+//! [`Begin::Have`] (the caller loads `have`, or, for a session this process made, begins again with `rebind` set). A session
+//! another conversation holds is refused whatever `rebind` says. What is prompted is the session the claim names, never the host's own guess.
+//!
+//! A wake on a bot lane (`acp:<bot>:<lane>`) sends no `rebind`: its conversation is keyed by the lane, not bound to a session the
+//! way a room's epoch is. It prompts the lane's current session, whatever the core's row for the wake conversation holds (the core
+//! keeps that row as it is), so a wake never moves the lane's chat onto another session.
+//!
 //! A `hostclaim.enqueue` whose reply was lost is safe to repeat: every enqueue carries [`Turn::key`] (made once at accept), so
 //! the retry lands on the same turn row. A `Down` is told apart from a refusal, so nothing else is guessed.
 //!
@@ -148,13 +160,19 @@ pub trait WarmStub {
 #[derive(Clone, Debug)]
 pub struct Turn<'a> {
     pub id: Option<i64>,
-    /// The core's conversation the turn is queued on: the Claude session id, which is also the stub's lock key, unless
-    /// [`Self::session`] names another.
+    /// The core's conversation the turn is queued on. A plain turn's is the Claude session id it prompts (also the stub's lock
+    /// key), unless [`Self::session`] names another; a room turn's is the epoch's own, as `hostclaim.ensure` answered it.
     pub conversation: &'a str,
-    /// The Claude session the turn runs on, when it is not the conversation's id: a turn the core queued on a conversation of
-    /// its own (a schedule's fire, `schedule:<agent>:<job>:<engine>`) runs on a fresh session the host made. It is the lock key
-    /// and the session id the claim records.
+    /// The Claude session the turn prompts, when it is not the conversation's id: a room's conversation (the core's id, not a
+    /// session's) or one the core queued itself (a schedule's fire, `schedule:<agent>:<job>:<engine>`, which runs on a fresh
+    /// session the host made). It is the lock key and the session the core is asked to bind (`hostclaim.turn`'s `sessionId`).
     pub session: Option<&'a str>,
+    /// `hostclaim.turn`'s `rebind`: true moves a conversation bound to another session onto [`Self::lock_key`], when no other
+    /// conversation holds that session. True for a session this process made after the core refused another ([`Begin::Have`]),
+    /// and for a pulled schedule's fire (its fresh session replaces the last fire's); false otherwise, so a conversation keeps the
+    /// session it has until the host chooses to leave it. `None` (not sent) for a pulled wake: the core neither binds nor refuses
+    /// its session and keeps the wake conversation's row, and the turn prompts [`Self::lock_key`] whatever that row holds.
+    pub rebind: Option<bool>,
     pub agent: &'a str,
     pub engine: &'a str,
     /// One of the core's turn sources (`kith_api::TURN_SOURCES`): `app`, `bot`, `room`, `schedule`...
@@ -265,6 +283,7 @@ pub enum Dropped {
 /// | `revoked` | turn cancelled, [`Self::Dropped`] |
 /// | `stopped` | [`Self::Dropped`] (the core cancelled it) |
 /// | `exhausted` | turn cancelled, [`Self::Exhausted`] |
+/// | `session` (with `have`) | [`Self::Have`]: the turn stays queued, nothing was claimed or bound |
 #[derive(Debug, PartialEq, Eq)]
 pub enum Begin {
     Running(Running),
@@ -309,6 +328,26 @@ pub enum Begin {
     LockStuck {
         why: String,
     },
+    /// The core would not bind the session the turn offered (`hostclaim.turn` refused `session`): nothing was claimed, the turn
+    /// stays queued, and the begin is asked again (same turn id) on another session. `have` is the session the conversation is
+    /// bound to (load it, or, when it cannot be loaded, make one and set [`Turn::rebind`]); `None` when the session offered is
+    /// another conversation's and this conversation has none (make one). The session offered is never prompted.
+    Have {
+        turn: i64,
+        have: Option<String>,
+        why: String,
+    },
+}
+
+/// What the core said to [`CoreWriter::ensure_room`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ensured {
+    /// The core's conversation of the room's (agent, join epoch): the one its turns are queued on.
+    Conversation(String),
+    /// The core ran its rules and said no (`why`): asking again changes nothing.
+    Refused(String),
+    /// Nothing answered: ask again later.
+    Down(String),
 }
 
 /// What the core said to a read of one claim.
@@ -421,6 +460,23 @@ impl CoreWriter {
     pub fn epoch(&self, person: &str) -> std::io::Result<i64> {
         let v = self.data("hostclaim.epoch", &json!({"person": owner_or(person)})).map_err(std::io::Error::other)?;
         v["epoch"].as_i64().ok_or_else(|| std::io::Error::other("the core gave no epoch"))
+    }
+
+    /// `hostclaim.ensure` with a room: the core's own conversation of (`agent`, `room`, `join_epoch`), made when the epoch has
+    /// none. The host offers no id: the answer is the epoch's conversation whatever session an earlier host run named it by, so
+    /// an actor that lost it (a restart, a load that ended on another session) is given it back and never makes a second one.
+    /// `bind` makes the core refuse a conversation that would be named by another conversation's session. Asked once the host's
+    /// own may check passed; the revoke, basis and stopped-ask checks stay the enqueue's and the claim's.
+    pub fn ensure_room(&self, agent: &str, engine: &str, room: &str, join_epoch: i64) -> Ensured {
+        let ask = json!({"agent": agent, "engine": engine, "room": room, "joinEpoch": join_epoch, "bind": true});
+        match self.call("hostclaim.ensure", &ask) {
+            Answer::Done(v) => match v["conversation"].as_str() {
+                Some(id) => Ensured::Conversation(id.to_owned()),
+                None => Ensured::Refused(v["why"].as_str().unwrap_or("the core gave no conversation").to_owned()),
+            },
+            Answer::Refused(said) => Ensured::Refused(said),
+            Answer::Down { why, .. } => Ensured::Down(why),
+        }
     }
 
     /// The live claim on a conversation (`None`: none), or the reason the core could not say.
@@ -716,6 +772,9 @@ impl CoreWriter {
         let mut ask = json!({"conversation": t.conversation, "turn": turn_id, "person": person,
                              "revokeSeen": t.revoke_seen, "cwd": t.cwd, "sessionId": t.lock_key(),
                              "holderInstance": self.instance});
+        if let Some(rebind) = t.rebind {
+            ask["rebind"] = json!(rebind);
+        }
         if let Some(a) = account {
             ask["account"] = json!(a);
         }
@@ -726,7 +785,7 @@ impl CoreWriter {
             Answer::Down { why, .. } => Err(Begin::CoreDown { turn: Some(turn_id), why }),
             Answer::Refused(said) => Err(Begin::Failed { turn: Some(turn_id), why: said }),
             Answer::Done(v) => match (v["status"].as_str(), v["claimId"].as_i64()) {
-                (Some("claimed"), Some(id)) => Ok((id, v["account"].as_str().map(str::to_owned))),
+                (Some("claimed"), Some(id)) => self.bound(t, turn_id, id, &v),
                 (Some("exhausted"), _) => {
                     self.cancel(turn_id, "no account left");
                     let text = v["text"].as_str().unwrap_or("no account left").to_owned();
@@ -735,6 +794,21 @@ impl CoreWriter {
                 _ => Err(self.not_claimed(t, turn_id, &v)),
             },
         }
+    }
+
+    /// The claim the core gave (`v` is its answer). The session it names is the one the turn prompts: a core that binds another
+    /// than the one offered (`session` in the answer, an older core sends none and keeps its row) has the claim put back, so a
+    /// session the claim does not name is never prompted. A turn that sent no `rebind` (a pulled wake) asked for no bind: the
+    /// session in the answer is the row the core kept, and the turn prompts its own.
+    fn bound(&self, t: &Turn<'_>, turn: i64, claim: i64, v: &Value) -> Result<(i64, Option<String>), Begin> {
+        let asked = v["session"].as_str().filter(|_| t.rebind.is_some());
+        if let Some(bound) = asked.filter(|s| *s != t.lock_key()) {
+            let why = format!("the core bound session {bound}, not {}", t.lock_key());
+            let _ = self
+                .call("hostclaim.stop", &json!({"claimId": claim, "reason": "bound another session", "requeue": true}));
+            return Err(Begin::Failed { turn: Some(turn), why });
+        }
+        Ok((claim, v["account"].as_str().map(str::to_owned)))
     }
 
     /// A claim the core would not give (`v` is its refusal as data).
@@ -754,6 +828,8 @@ impl CoreWriter {
                 Ok(_) => Begin::Queued { turn },
             },
             Some("waiting") => Begin::Retry { turn, after: RECONCILE_RETRY },
+            // The bind came after the revoke, basis and stopped-ask checks and rolled the claim back: the turn waits as it was.
+            Some("session") => Begin::Have { turn, have: v["have"].as_str().map(str::to_owned), why: said.clone() },
             Some("notWaiting") => drop(Dropped::NotWaiting),
             // A paused job's turn is cancelled by the core already, as a stopped ask's is.
             Some("stopped" | "paused") => drop(Dropped::Stopped),
