@@ -12,6 +12,7 @@ import { Text } from '../../components/Text'
 import { ThinkingOrb } from '../../components/ThinkingOrb'
 import { useStore as useLiveStore, useStoreRef as useStore } from '../../store/context'
 import { QUICK_REACTIONS, type BotStore } from '../../store/bot-store'
+import { activityPhrase } from './activity-phrase'
 import { AttachmentList } from './Attachments'
 import { relativeTime } from './chat-items'
 import { MarkdownText } from './Markdown'
@@ -520,7 +521,7 @@ export function WorkingIndicator({ bot, thinking }: { bot: Bot; thinking: string
       <button className="working" disabled={!thinking} onClick={() => setExpanded((e) => !e)} aria-expanded={thinking ? expanded : undefined}>
         <HStack as="span" gap={8}>
           <ThinkingOrb state={waiting ? 'listening' : 'working'} size={16} color={waiting ? 'var(--warning)' : 'var(--secondary)'} />
-          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{bot.activity || 'Working…'}</Text>
+          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{waiting ? 'Needs your approval' : activityPhrase(bot.activity)}</Text>
           {bot.startedAt ? <Timer since={bot.startedAt} /> : null}
           {thinking ? (
             <HStack as="span" align="stretch" className={expanded ? 'working-chevron expanded' : 'working-chevron'}>

@@ -216,7 +216,7 @@ function RegisterStep({ path, onUse, onRegistered, onBack, busy, error }: {
   )
 }
 
-/** The place's folder as a small button: kind icon, name, "inherited" when it follows a default. */
+/** The place's folder as a small button: kind icon and name; muted while it is the default, ink once one is picked for this chat. */
 export function PlaceFolderChip({ folder, onClick, className }: { folder: PlaceFolder; onClick: () => void; className?: string }) {
   const chip = chipOf(folder)
   return (
@@ -224,11 +224,10 @@ export function PlaceFolderChip({ folder, onClick, className }: { folder: PlaceF
       className={`press place-chip ${className ?? ''}`}
       onClick={onClick}
       title={folder.missing ? `${chip.title} is missing on this computer; the agent works in the bot’s folder` : chip.title}
-      aria-label={`Working folder: ${chip.label}${folder.inherited ? ', inherited' : ''}. Change`}
+      aria-label={`Working folder: ${chip.label}${folder.inherited ? ', default' : ''}. Change`}
     >
       <Icon name={chip.icon} size={11} color="var(--secondary)" />
-      <Text size="footnote" tone="secondary" truncate>{chip.label}</Text>
-      {folder.inherited ? <Text size="footnote" tone="tertiary">inherited</Text> : null}
+      <Text size="footnote" tone={folder.inherited ? 'tertiary' : 'text'} truncate>{chip.label}</Text>
       {folder.missing ? <Icon name="exclamationmark.triangle" size={11} color="var(--warning)" /> : null}
     </button>
   )

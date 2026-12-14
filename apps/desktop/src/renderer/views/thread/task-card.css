@@ -6,7 +6,9 @@
   width: calc(100% - 28px);
   max-width: calc(620px * var(--scale) - 28px);
   margin: 0 auto 6px;
-  padding: 7px 12px;
+  /* One fixed line, so the composer never jumps. */
+  height: 36px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   background: var(--background);
   box-shadow: var(--shadow-m);
@@ -14,13 +16,11 @@
   color: var(--secondary);
   text-align: left;
 }
-.working-now > b {
-  color: var(--text);
-  font-weight: 600;
+.working-now > .working-now-what {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 40%;
 }
 .working-now-more {
   margin-left: auto;

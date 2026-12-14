@@ -10,6 +10,8 @@
   --md-scale: var(--chat-scale);
   /* Messages and the composer share one readable column that grows with the text size. */
   --column: calc(820px * var(--scale));
+  /* The header's height: the title pill, then the folder chip below it. The transcript is masked and padded by it. */
+  --hdr-h: 88px;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -20,7 +22,8 @@
 }
 
 /* Grok's desktop chat: no title bar. The chat blurs and fades as it scrolls up, with the bot in
-   a floating solid pill and the actions as frosted buttons on the right. */
+   a floating solid pill and the actions as frosted buttons on the right. The transcript is masked under the header
+   (see .transcript), so scrolled-up bubbles never show through the glass buttons. */
 .top-chrome {
   position: absolute;
   top: 0;
@@ -46,29 +49,6 @@
 .title-pill {
   pointer-events: auto;
   -webkit-app-region: no-drag;
-}
-.top-fade {
-  /* Placed in grid area 1/1 its box would start inside the chrome's padding and leave hard
-     edges; auto placement makes it cover the whole chrome. It fades out 24px below the
-     chrome. */
-  grid-area: auto !important;
-  position: absolute;
-  inset: 0 0 -24px;
-  pointer-events: none;
-  background: linear-gradient(to bottom, var(--background) 0%, color-mix(in srgb, var(--background) 60%, transparent) 35%, transparent 100%);
-}
-.top-fade::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  backdrop-filter: blur(20px);
-  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 50%);
-  mask-image: linear-gradient(to bottom, #000, transparent 50%);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .top-fade::before {
-    backdrop-filter: none;
-  }
 }
 .title-stack {
   display: flex;
@@ -151,6 +131,10 @@
   height: 100%;
   overflow-y: auto;
   overflow-anchor: none;
+  /* Messages scroll away into nothing under the header (a mask on the scroller, so the glass buttons stay glass and
+     no opaque band is painted), then fade in over 24px. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent var(--hdr-h), #000 calc(var(--hdr-h) + 24px));
+  mask-image: linear-gradient(to bottom, transparent 0, transparent var(--hdr-h), #000 calc(var(--hdr-h) + 24px));
 }
 /* The scrolling body of a thread, under its header. */
 .thread-scroll {
@@ -167,8 +151,9 @@
   container-type: inline-size;
   max-width: var(--column);
   margin: 0 auto;
-  /* The floating title pill and composer sit over the list; messages pass underneath. */
-  padding: 64px 14px var(--composer-height, 70px);
+  /* The floating header and composer sit over the list. The first message starts below the header's fade, with room
+     above it for its hover toolbar. */
+  padding: calc(var(--hdr-h) + 32px) 14px var(--composer-height, 70px);
 }
 .load-earlier {
   display: block;
@@ -317,12 +302,14 @@
 .user-status-time.shown {
   opacity: 1;
 }
-/* A small floating strip at the message's top right: react, reply, more. */
+/* A small floating strip just above the message's top right: react, reply, more. It may cover the previous message's
+   last line while hovered, never the bubble being read. */
 .message-actions {
   position: absolute;
-  top: -16px;
+  top: auto;
+  bottom: calc(100% + 4px);
   right: 8px;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 0;
