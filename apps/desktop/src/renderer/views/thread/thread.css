@@ -153,7 +153,7 @@
   margin: 0 auto;
   /* The floating header and composer sit over the list. The first message starts below the header's fade, with room
      above it for its hover toolbar. */
-  padding: calc(var(--hdr-h) + 32px) 14px var(--composer-height, 70px);
+  padding: calc(var(--hdr-h) + 32px) 14px calc(var(--composer-height, 70px) + 24px);
 }
 .load-earlier {
   display: block;
@@ -320,6 +320,13 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--hover);
+}
+/* Your own one-line bubbles stack 4px apart: beside the bubble, so it never hides the line above. */
+.message-actions.leading {
+  top: 50%;
+  bottom: auto;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
 }
 .message-actions.shown {
   opacity: 1;

@@ -226,7 +226,7 @@ export function PlaceFolderChip({ folder, onClick, className }: { folder: PlaceF
       title={folder.missing ? `${chip.title} is missing on this computer; the agent works in the bot’s folder` : chip.title}
       aria-label={`Working folder: ${chip.label}${folder.inherited ? ', default' : ''}. Change`}
     >
-      <Icon name={chip.icon} size={11} color="var(--secondary)" />
+      <Icon name={chip.icon} size={11} color={folder.inherited ? 'var(--tertiary)' : 'var(--text)'} />
       <Text size="footnote" tone={folder.inherited ? 'tertiary' : 'text'} truncate>{chip.label}</Text>
       {folder.missing ? <Icon name="exclamationmark.triangle" size={11} color="var(--warning)" /> : null}
     </button>

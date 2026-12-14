@@ -11,7 +11,8 @@
   padding: 0 12px;
   border-radius: var(--radius-pill);
   background: var(--background);
-  box-shadow: var(--shadow-m);
+  /* The ring keeps the pill's edge in dark, where the shadow does not show. */
+  box-shadow: var(--shadow-m), inset 0 0 0 0.5px var(--kith-glass-edge);
   font-size: var(--text-footnote);
   color: var(--secondary);
   text-align: left;
