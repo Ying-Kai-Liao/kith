@@ -757,8 +757,8 @@ impl Actor {
     }
 
     fn writer_ended(&mut self, run: Running, end: End, finished: Finished, stub: Option<Stub>) {
-        let keep = !matches!(finished, Finished::RoomEnded { .. } | Finished::LockStuck(_));
-        if let (Some(stub), true) = (stub, keep)
+        let stopped = process_stopped(end, &finished);
+        if let (Some(stub), false) = (stub, stopped)
             && let Some(proc) =
                 self.conn.as_mut().and_then(|c| c.writer.as_mut()).filter(|p| p.stub.is_none() && p.pid == run.pid)
         {
@@ -770,8 +770,10 @@ impl Actor {
                 tracing::warn!(bot = %self.cfg.id, why, "the core did not take the end of a turn; sending it again");
                 self.writer.lost.push((run, end));
             }
-            // The process is stopped (a room turn, or a lock that could not be given back): its connection goes.
-            Finished::RoomEnded { .. } | Finished::LockStuck(_) => self.conn = None,
+            Finished::RoomEnded { .. } | Finished::LockStuck(_) => {}
+        }
+        if stopped {
+            self.conn = None;
         }
     }
 
@@ -793,6 +795,13 @@ impl Actor {
     pub(super) fn writer_forgot(&mut self) {
         self.writer.dirty = true;
     }
+}
+
+/// Whether a turn's end left its process stopped, so the actor keeps neither its connection nor its stub. A room turn's process
+/// never serves another turn: `CoreWriter::finish` kills its group at the end whether or not the core took the stop, so a lost
+/// room stop (`ReportLost`) stops it too and only the report is sent again. A lock that could not be given back also kills it.
+pub(super) fn process_stopped(end: End, finished: &Finished) -> bool {
+    end == End::Room || matches!(finished, Finished::RoomEnded { .. } | Finished::LockStuck(_))
 }
 
 #[cfg(test)]
