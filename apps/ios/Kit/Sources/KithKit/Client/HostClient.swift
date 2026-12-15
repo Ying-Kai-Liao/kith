@@ -629,12 +629,12 @@ public extension HostClient {
     }
 
     /// Points a group room at a Kith project, or (`nil`) back at each agent's own folder; the owner's alone. Every agent
-    /// of the owner's in the room works in it, and any added later; the response is the room's `folder`.
-    func setRoomProject(groupId: String, project: String?) async throws -> PlaceFolder {
+    /// of the owner's in the room works in it, and any added later; the response is the room's `project` (nil: none).
+    func setRoomProject(groupId: String, project: String?) async throws -> String? {
         struct Body: Encodable { var room: String; var project: String?; var clear: Bool? }
-        struct Res: Decodable { var folder: PlaceFolder }
+        struct Res: Decodable { var project: String? }
         let res: Res = try await call("setRoomProject", Body(room: groupId, project: project, clear: project == nil ? true : nil))
-        return res.folder
+        return res.project
     }
 
     func registerProject(id: String, path: String) async throws -> HQProject {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomProjectsOrder, selectionOfRecent } from './place-folders.ts'
+import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomFolderOf, roomProjectsOrder, selectionOfRecent } from './place-folders.ts'
 
 test('a folder name becomes a lowercase-kebab project id', () => {
   assert.equal(projectIdFromName('My Project_v2'), 'my-project-v2')
@@ -88,4 +88,18 @@ test('the room sheet lists recently used projects first', () => {
   const p = (id: string) => ({ id, path: `/h/${id}`, paths: [], parent: null, exists: true })
   const recent = [{ path: '/h/x', name: 'x', project: null }, { path: '/h/c', name: 'c', project: 'c' }, { path: '/h/a', name: 'a', project: 'a' }]
   assert.deepEqual(roomProjectsOrder([p('a'), p('b'), p('c'), p('d')], recent).map((x) => x.id), ['c', 'a', 'b', 'd'])
+})
+
+test('the room folder comes from the group project: none is each agent\'s folder, an unknown or folderless project is missing', () => {
+  const projects = [
+    { id: 'kith', path: '/h/kith', paths: [], parent: null, exists: true },
+    { id: 'moved', path: '/h/moved', paths: [], parent: null, exists: false },
+  ]
+  assert.deepEqual(roomFolderOf(null, projects), { kind: 'workspace', path: null, name: 'Each agent\'s folder', inherited: true })
+  assert.deepEqual(roomFolderOf('kith', projects), { kind: 'project', project: 'kith', path: '/h/kith', name: 'kith', inherited: false })
+  assert.equal(roomFolderOf('gone', projects).missing, true)
+  assert.equal(roomFolderOf('moved', projects).missing, true)
+  // Before the projects load the pick shows plain, not as missing.
+  assert.equal(roomFolderOf('kith', null).missing, undefined)
+  assert.equal(roomChipOf(roomFolderOf('gone', projects)).tone, 'attention')
 })

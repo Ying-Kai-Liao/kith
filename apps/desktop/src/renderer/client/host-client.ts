@@ -830,7 +830,7 @@ export class HostClient {
 
   /** A room's project (`{ project }`), or `{ clear: true }` for each agent's own folder; owner only. `folder` is the room's, as in its bot payload. */
   setRoomProject(room: string, selection: { project: string } | { clear: true }) {
-    return this.call<{ room: string; project: string | null; folder: PlaceFolder }>('setRoomProject', { room, ...selection }, 30_000)
+    return this.call<{ room: string; project: string | null }>('setRoomProject', { room, ...selection }, 30_000)
   }
 
   /** Bytes per `upload` call: base64 of it stays well under the channel's 1 MiB message. */

@@ -3,8 +3,8 @@ import KithKit
 import Testing
 @testable import KithUI
 
-private func room(folder: String?) throws -> Bot {
-    let field = folder.map { #","folder":\#($0)"# } ?? ""
+private func room(project: String?) throws -> Bot {
+    let field = project.map { #","project":"\#($0)""# } ?? ""
     return try JSONDecoder().decode(Bot.self, from: Data(#"{"id":"launch","name":"Launch page","kind":"group","rev":1,"members":["ada","remy"]\#(field)}"#.utf8))
 }
 
@@ -25,19 +25,25 @@ private func hello(granted: String?) throws -> Hello {
 }
 
 @MainActor
-@Test func theRoomChipShowsOnlyTheOwnerARoomFolderTheHostSent() throws {
+@Test func theRoomChipComesFromTheGroupProjectForTheOwnerOnly() throws {
     let store = BotStore(computer: randomComputer("Mac"), storage: context().0) { throw CancellationError() }
-    // An older host sends no room folder: no chip, no row.
-    store.bots["launch"] = try room(folder: nil)
-    #expect(store.roomFolder("launch") == nil)
-
-    store.bots["launch"] = try room(folder: #"{"kind":"workspace","name":"Each agent's folder","inherited":true}"#)
+    // No project: each agent's folder, muted.
+    store.bots["launch"] = try room(project: nil)
     #expect(store.roomFolder("launch")?.inherited == true)
     #expect(store.roomFolder("launch")?.roomLabel == "Each agent's folder")
 
-    store.bots["launch"] = try room(folder: #"{"kind":"project","project":"kith","name":"kith","inherited":false,"missing":true}"#)
+    // A pick, before the projects load: shown plain.
+    store.bots["launch"] = try room(project: "kith")
     #expect(store.roomFolder("launch")?.roomLabel == "kith")
+    #expect(store.roomFolder("launch")?.missing == false)
+
+    // A project this computer doesn't list, or whose folder is gone: the warning.
+    store.knownProjects = [HQProject(id: "kith", path: "/h/kith"), HQProject(id: "moved", path: "/h/moved", exists: false)]
+    #expect(store.roomFolder("launch")?.missing == false)
+    store.bots["launch"] = try room(project: "gone")
     #expect(store.roomFolder("launch")?.roomIcon == "exclamationmark.triangle.fill")
+    store.bots["launch"] = try room(project: "moved")
+    #expect(store.roomFolder("launch")?.missing == true)
 
     // A member never gets the pick, whatever the payload says.
     store.hello = try hello(granted: #"[{"agent":"ada","role":"member"}]"#)

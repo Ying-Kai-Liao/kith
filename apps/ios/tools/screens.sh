@@ -214,7 +214,6 @@ modes=(
   "demo-room-project-sheet|-kithDemoScreens room-project-sheet"
   "demo-room-project-confirm|-kithDemoScreens room-project-confirm"
   "demo-room-project-info|-kithDemoScreens room-project-info"
-  "demo-room-project-member|-kithDemoScreens room-project-member"
   "demo-call|-kithDemoScreens call"
   "demo-incoming-call|-kithDemoScreens incoming-call"
   "demo-people-menu|-kithDemoScreens people-menu"

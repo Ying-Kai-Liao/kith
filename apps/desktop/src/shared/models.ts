@@ -125,8 +125,7 @@ export function normalizeBot(raw: Partial<Bot> & { id: string }): Bot {
     command: raw.command ?? null,
     cwd: raw.cwd ?? '',
     project: raw.project || null,
-    // A group's folder is its room project (owner only; null from a host without room projects).
-    folder: normalizeFolder(raw.folder),
+    folder: raw.kind === 'group' ? null : normalizeFolder(raw.folder),
     managedWorkspace: raw.managedWorkspace ?? false,
     permission: raw.permission ?? 'auto',
     model: raw.model ?? null,

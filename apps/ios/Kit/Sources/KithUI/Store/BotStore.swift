@@ -132,6 +132,9 @@ public final class BotStore {
     @ObservationIgnored public let entries = EntryShelf()
     /// Where each thread works, by `threadFolderKey`; filled by `loadThread` and `setPlaceFolder`.
     public internal(set) var threadFolders: [String: PlaceFolder] = [:]
+    /// The owner's projects as last listed, to tell a room whose project has no folder here; nil until loaded.
+    public internal(set) var knownProjects: [HQProject]?
+    @ObservationIgnored var loadingKnownProjects = false
     public internal(set) var usage: Usage
     /// The owner's last `hostHealth` answer and when it arrived (this phone's clock). Never persisted; a failed call keeps it.
     public internal(set) var machineHealth: HostContract.HostHealth?

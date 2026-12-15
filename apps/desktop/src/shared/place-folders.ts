@@ -150,6 +150,18 @@ export function roomChipOf(folder: PlaceFolder) {
   } as const
 }
 
+/**
+ * The room's folder from the group's own `project` (the host sends nothing else): none picked is each agent's folder;
+ * a project not in `projects`, or with no folder on this computer, is missing. `projects` null (not loaded yet) shows
+ * the pick plain.
+ */
+export function roomFolderOf(project: string | null, projects: ProjectInfo[] | null): PlaceFolder {
+  if (!project) return { kind: 'workspace', path: null, name: ROOM_NO_PROJECT, inherited: true }
+  const p = projects?.find((x) => x.id === project)
+  const missing = projects !== null && (!p || !p.path || !p.exists)
+  return { kind: 'project', project, path: p?.path ?? null, name: project, inherited: false, ...(missing ? { missing: true } : {}) }
+}
+
 /** "Ada, Remy and Sol", then "and N more" past three. */
 export function joinNames(names: string[]) {
   if (names.length > 3) return `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`

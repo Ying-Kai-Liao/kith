@@ -19,7 +19,9 @@ extension BotStore {
     }
 
     public func projects(refresh: Bool = false) async throws -> ProjectList {
-        try await ready().projects(refresh: refresh)
+        let list = try await ready().projects(refresh: refresh)
+        if list.error == nil { knownProjects = list.projects }
+        return list
     }
 
     public func recentFolders() async throws -> [RecentFolder] {
@@ -43,19 +45,32 @@ extension BotStore {
         return folder
     }
 
-    /// The room's project, as the owner sees it in the header chip and Room info. Nil for a person in the room, and from
-    /// a host without room projects: neither shows the pick. `inherited` means none is picked (each agent's folder).
+    /// The room's project, as the owner sees it in the header chip and Room info, from the group's own `project`. Nil
+    /// for a person in the room, who never sees the pick. `inherited` means none is picked (each agent's folder).
     public func roomFolder(_ groupId: String) -> PlaceFolder? {
         guard isOwner, let room = bots[groupId], room.isGroup else { return nil }
-        return room.folder
+        if room.project != nil, knownProjects == nil, !loadingKnownProjects {
+            loadingKnownProjects = true
+            Task {
+                _ = try? await projects()
+                loadingKnownProjects = false
+            }
+        }
+        return Self.roomFolder(project: room.project, projects: knownProjects)
+    }
+
+    /// None picked is each agent's folder; a project not listed, or with no folder on this computer, is missing.
+    /// `projects` nil (not loaded yet) shows the pick plain.
+    nonisolated static func roomFolder(project: String?, projects: [HQProject]?) -> PlaceFolder {
+        guard let project, !project.isEmpty else { return PlaceFolder(kind: "workspace", name: RoomProjectText.none, inherited: true) }
+        let listed = projects?.first { $0.id == project }
+        let missing = projects != nil && (listed?.path == nil || listed?.exists != true)
+        return PlaceFolder(kind: "project", project: project, path: listed?.path, name: project, missing: missing)
     }
 
     /// Sets the room's project, or with nil returns every agent in it to its own folder. The host starts each agent's
     /// lane in the room on a fresh session.
-    @discardableResult
-    public func setRoomProject(_ groupId: String, project: String?) async throws -> PlaceFolder {
-        let folder = try await ready().setRoomProject(groupId: groupId, project: project)
-        bots[groupId]?.folder = folder
-        return folder
+    public func setRoomProject(_ groupId: String, project: String?) async throws {
+        bots[groupId]?.project = try await ready().setRoomProject(groupId: groupId, project: project)
     }
 }
