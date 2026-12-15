@@ -365,6 +365,10 @@ impl Hub {
         cfg.merged_into.clone_from(&row.config.merged_into);
         // A room's lead is the owner's to set (`setRoomLead`); an edit of the room keeps it, unless that lead left the room.
         cfg.lead.clone_from(&row.config.lead);
+        // So is a room's project (`setRoomProject`), which moves every member's lane.
+        if cfg.is_group() {
+            cfg.project.clone_from(&row.config.project);
+        }
         cfg.hidden |= cfg.merged_into.is_some();
         if cfg.is_hq() {
             refuse_cli_owned(&row.config, &cfg)?;
@@ -421,6 +425,12 @@ impl Hub {
                 crate::team::poke();
             }
             crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
+            // An agent that joins a room with a project works in it, though it had a pick of its own there before.
+            if cfg.project.is_some() {
+                for added in cfg.members.iter().filter(|m| !row.config.members.contains(m)) {
+                    folder::Pick::save(&self.store, added, &Lane::main(&id), None)?;
+                }
+            }
             crate::chat::group::members_changed(self, &id, &row.config.members, &cfg.members);
             self.close_group_places(&id, &cfg.members);
         } else {
