@@ -35,6 +35,8 @@ const TASK_BYTES: usize = 16 * 1024;
 const WAIT_S: u64 = 300;
 /// What `kith ask --bg` gets to print its id.
 const START_BUDGET: Duration = Duration::from_secs(60);
+/// What `kith ask --wait` gets beyond its own timeout to exit.
+const WAIT_SLACK_S: u64 = 30;
 /// The card's tool name: the same shape as `mcp__kithpermit__ask_helper`, the guest's card for the same act.
 pub const CARD_TOOL: &str = "mcp__kithpermit__ask_agent";
 /// What a run's session is prefixed with in a token (`ask_identity`).
@@ -200,7 +202,7 @@ impl World for Kernel {
 
     fn wait(&self, id: &str, secs: u64) -> Result<Option<String>, String> {
         let timeout = secs.to_string();
-        let budget = Duration::from_secs(secs + 30);
+        let budget = Duration::from_secs(secs + WAIT_SLACK_S);
         let (ok, out, err) = kith(&["ask", "--wait", id, "--timeout", timeout.as_str()], &[], budget)?;
         // Exit 3 is "no answer yet" (or the run parked on a card): the answer comes to the conversation later.
         if ok {
@@ -288,6 +290,18 @@ mod tests {
     use crate::runauth::{AskReply, ask_identity};
     use crate::store::CardState;
     use std::sync::Mutex;
+
+    // The kernel's tool waits longer than the longest this host holds a call (a card's whole live window, the start, then
+    // the wait), so a slow answer never comes back "not asked" and the agent asks (and cards) twice.
+    #[test]
+    fn the_kernel_tool_outwaits_the_longest_hold() {
+        let hold = crate::cards::WINDOW_MAX_S + START_BUDGET.as_secs() + WAIT_S + WAIT_SLACK_S;
+        assert!(
+            kith_kernel::permit::ASK_AGENT_CALL_S >= hold + 60,
+            "kernel {} s, host up to {hold} s",
+            kith_kernel::permit::ASK_AGENT_CALL_S
+        );
+    }
 
     /// The agents of the fake world and what was started.
     #[derive(Default)]
