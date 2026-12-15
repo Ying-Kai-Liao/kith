@@ -57,6 +57,36 @@ async function hoverChat(page, shoot) {
   await shoot('chat-hover-first')
 }
 
+// The room project (the Ship room on the demo host): wait for its chip, then open the sheet, pick another project for
+// the confirm, or open Details for its Project row.
+async function roomChip(page) {
+  await page.waitForSelector('.place-chip')
+  await page.waitForTimeout(400)
+}
+async function roomSheet(page) {
+  await roomChip(page)
+  await page.locator('.place-chip').click()
+  await page.waitForSelector('.place-row >> text=run-club-site')
+  await page.waitForTimeout(400)
+}
+async function roomConfirm(page) {
+  await roomSheet(page)
+  await page.locator('.place-row', { hasText: 'run-club-site' }).click()
+  await page.waitForSelector('.dialog.shown')
+  await page.waitForTimeout(300)
+}
+async function roomDetails(page) {
+  await roomChip(page)
+  await page.locator('.title-pill').click()
+  await page.waitForSelector('.room-project-row')
+  await page.waitForTimeout(400)
+}
+// A member's view: the room without a room folder (a member gets none from the host), so no chip.
+async function roomMember(page) {
+  await page.waitForSelector('.title-pill')
+  await page.waitForTimeout(800)
+}
+
 const pages = [
   { name: 'tokens', path: '/tokens.html', widths: { wide: 1280 } },
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
@@ -75,6 +105,14 @@ const pages = [
   // scrolled so a bubble sits under the header, the running bar, the sidebar's working row; then the hover toolbar.
   { name: 'chat', path: '/chat.html?chat&system', widths: { wide: 1280 }, height: 900, prepare: scrollChat, extra: hoverChat },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
+  // The room project: with a pick, without one, the sheet, the confirm, the Details row, and a member's view (no chip).
+  { name: 'room-project', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-none', path: '/chat.html?system&roomproject=none', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-missing', path: '/chat.html?system&roomproject=missing', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-sheet', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomSheet },
+  { name: 'room-project-confirm', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomConfirm },
+  { name: 'room-project-details', path: '/chat.html?system&roomproject=none', widths: { wide: 1280 }, height: 900, prepare: roomDetails },
+  { name: 'room-project-member', path: '/chat.html?system', widths: { wide: 1280 }, height: 900, prepare: roomMember },
 ]
 
 try {

@@ -739,6 +739,26 @@ export class BotStore extends BotSync {
     return folder
   }
 
+  /**
+   * The room's project chip and row: the group's own folder, for the owner of a room on this computer. Null (nothing
+   * shown) for a member, a room someone else owns, or a host without room projects. Never a member agent's lane.
+   */
+  roomFolder(groupId: string): PlaceFolder | null {
+    const room = this.bots.get(groupId)
+    if (!this.isOwner || this.myRooms.has(groupId) || room?.kind !== 'group') return null
+    return room.folder
+  }
+
+  /** Points every owner agent in the room at a project, or back to its own folder; the host starts them fresh. */
+  async setRoomProject(groupId: string, selection: { project: string } | { clear: true }) {
+    const res = await (await this.ready()).setRoomProject(groupId, selection)
+    const folder = normalizeFolder(res.folder)
+    const room = this.bots.get(groupId)
+    if (room) this.bots.set(groupId, { ...room, folder })
+    this.changed()
+    return folder
+  }
+
   async refreshUsage() {
     if (this.retired || !this.client) return
     try {

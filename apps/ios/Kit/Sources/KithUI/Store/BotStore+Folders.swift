@@ -42,4 +42,20 @@ extension BotStore {
         }
         return folder
     }
+
+    /// The room's project, as the owner sees it in the header chip and Room info. Nil for a person in the room, and from
+    /// a host without room projects: neither shows the pick. `inherited` means none is picked (each agent's folder).
+    public func roomFolder(_ groupId: String) -> PlaceFolder? {
+        guard isOwner, let room = bots[groupId], room.isGroup else { return nil }
+        return room.folder
+    }
+
+    /// Sets the room's project, or with nil returns every agent in it to its own folder. The host starts each agent's
+    /// lane in the room on a fresh session.
+    @discardableResult
+    public func setRoomProject(_ groupId: String, project: String?) async throws -> PlaceFolder {
+        let folder = try await ready().setRoomProject(groupId: groupId, project: project)
+        bots[groupId]?.folder = folder
+        return folder
+    }
 }

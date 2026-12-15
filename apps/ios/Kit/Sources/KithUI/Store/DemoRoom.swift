@@ -6,7 +6,8 @@ import Foundation
 /// The `room-*` demos: the agent-conversation pieces in a group room ("Launch page" with Ada and Remy, and Grok).
 /// Names: `room-turns` (the turns popover over the box), `room-working` (the live line), `room-stopped` (a stop line and a
 /// late reply), `room-spent` (out of turns), `room-add` (the Add sheet with Grok picked), `room-grok` (Grok in the room,
-/// the room waiting on it), `room-info`.
+/// the room waiting on it), `room-info`, and `room-project*` (the room project chip, sheet, confirm, Room info row; `-member`
+/// is a room with no folder, as a member sees it).
 extension DemoScreens {
     public static let roomId = "launch"
     public static var isRoom: Bool { name?.hasPrefix("room-") == true }
@@ -24,10 +25,19 @@ extension AccountStore {
         }
         var members = ["ada", "remy"]
         if DemoScreens.roomHasGrok { members.append("bg_grok") }
-        if let room: Bot = decode([
+        var roomJSON: [String: Any] = [
             "id": id, "name": "Launch page", "kind": "group", "rev": 1, "status": "idle", "unread": 0, "pinned": false,
             "members": members, "lastAt": now - 2 * minute, "avatarSource": "auto",
-        ]) { store.bots[id] = room }
+        ]
+        // The room-project shots: the owner's room folder (a pick, or "each agent's folder"); a member gets none.
+        switch screen {
+        case "room-project", "room-project-sheet", "room-project-info":
+            roomJSON["folder"] = ["kind": "project", "project": "kith", "path": "/Users/kai/Workspace/kith", "name": "kith", "inherited": false]
+        case "room-project-none", "room-project-confirm":
+            roomJSON["folder"] = ["kind": "workspace", "name": "Each agent's folder", "inherited": true]
+        default: break
+        }
+        if let room: Bot = decode(roomJSON) { store.bots[id] = room }
 
         store.botGuests.seedDemo([
             BotGuest(botId: "bg_grok", name: "Grok", provider: "grok", state: .active, agents: [], limits: BotGuestLimits(ratePerHour: 60, concurrent: 2, turnTimeoutS: 300, wakeProfile: "grok/kai"),

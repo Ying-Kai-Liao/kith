@@ -726,7 +726,14 @@ extension ThreadView {
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 4) {
                     topBar
-                    if bot?.isGroup != true, model.placeFolder(botId, thread: nil) != nil {
+                    if bot?.isGroup == true {
+                        // The room's project: the owner's alone (`roomFolder` is nil for a person in the room).
+                        if model.roomFolder(botId) != nil {
+                            RoomProjectChip(groupId: botId)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, KithSpacing.gutter)
+                        }
+                    } else if model.placeFolder(botId, thread: nil) != nil {
                         PlaceFolderChip(botId: botId)
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, KithSpacing.gutter)

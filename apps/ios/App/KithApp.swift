@@ -343,11 +343,12 @@ private struct DebugHooks: ViewModifier {
                     youScreen = "you-keys"
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
-                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
+                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
+                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-project-member":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
-                    if screen == "room-add" || screen == "room-info" {
+                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }

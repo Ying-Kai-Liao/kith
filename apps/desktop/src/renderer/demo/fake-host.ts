@@ -1,6 +1,7 @@
 import type { CallError } from '@shared/ipc'
 import { isChat, normalizeBot, type Bot, type BotDraft, type Entry, type GroupDraft } from '@shared/models'
 import { isAccountName } from '@shared/secret-card'
+import type { PlaceFolder } from '@shared/place-folders'
 import * as story from './story'
 import * as peopleScene from './people-scene'
 
@@ -70,6 +71,13 @@ export class FakeHost {
     revokedAt: state === 'revoked' ? Date.now() - 3_600_000 : null, revokedWhy: null, personId: `bot-${i}`, conversations: [],
   }))
 
+  /** The host's room folder: the project, or each agent's own folder when there is none. */
+  private roomFolder(project: string | null, missing = false): PlaceFolder {
+    return project
+      ? { kind: 'project', project, path: missing ? null : `/Users/demo/Workspace/${project}`, name: project, inherited: false, ...(missing ? { missing: true } : {}) }
+      : { kind: 'workspace', path: null, name: "Each agent's folder", inherited: true }
+  }
+
   /** Room conversations by `chat`+lane, as the host's `conversation` event has them. */
   private conversations = new Map<string, Record<string, unknown>>()
 
@@ -98,6 +106,11 @@ export class FakeHost {
     if (typeof location !== 'undefined' && /[?&]people\b/.test(location.search)) this.seedPeople(now)
     // `?room=live|livebot|idle|spent|quiet|stopped|late|bot` puts a room run in the Ship room (screenshots of the agent conversations).
     const room = typeof location !== 'undefined' ? /[?&]room=(\w+)/.exec(location.search)?.[1] : undefined
+    // `?roomproject=pick|none|missing` gives the Ship room its owner's room project (screenshots of the chip, sheet,
+    // confirm and Details row); without it the room has none, as an older host or a member sees it.
+    const roomProject = typeof location !== 'undefined' ? /[?&]roomproject=(\w+)/.exec(location.search)?.[1] ?? null : null
+    const ship = this.bots.get('ship')
+    if (ship && roomProject) ship.folder = this.roomFolder(roomProject === 'none' ? null : 'weekly-totals', roomProject === 'missing')
     // `?topics` puts a routine's telling line and an agent-to-agent topic in Pacer's chat (screenshots of the rooms).
     if (typeof location !== 'undefined' && /[?&]topics\b/.test(location.search)) this.seedTopics(now)
     if (room === 'topic' || room === 'topicwait') this.seedTopic(room === 'topicwait', now)
@@ -392,6 +405,17 @@ export class FakeHost {
             { id: 'codex', name: 'Codex', available: true, installed: true, signedIn: true, command: 'codex', installHint: '' },
           ],
         }
+      case 'projects':
+        return { projects: ['kith', 'weekly-totals', 'run-club-site', 'kith-desktop-release-notes-and-screens'].map((id) => ({ id, path: `/Users/demo/Workspace/${id}`, paths: [], parent: null, exists: true })) }
+      case 'recentFolders':
+        return { folders: [{ path: '/Users/demo/Workspace/run-club-site', name: 'run-club-site', project: 'run-club-site' }] }
+      case 'setRoomProject': {
+        const room = this.bots.get(str('botId'))
+        if (!room || room.kind !== 'group') throw fail('No such room.')
+        room.folder = this.roomFolder(b.clear ? null : str('project'))
+        this.emitBot(room)
+        return { folder: room.folder }
+      }
       case 'accessRequests':
         return { requests: [] }
       case 'cloudStatus':
