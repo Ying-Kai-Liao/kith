@@ -457,6 +457,40 @@ async fn a_rooms_project_is_where_its_agents_work_and_a_change_starts_them_afres
 }
 
 #[tokio::test]
+async fn a_rooms_project_change_starts_its_threads_afresh_too() {
+    let mut s = start().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let (alpha, beta) = (s.dir("alpha"), s.dir("beta"));
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.host.reply(&group, "open a thread").await;
+    let history = s.host.call("history", json!({"botId": group})).await;
+    let root = history["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "user").unwrap()["id"].clone();
+    let root = root.as_str().unwrap().to_owned();
+    s.thread_reply(&group, &root, "in the thread, alpha").await;
+    let alpha_news = requests_in(&alpha, "session/new").len();
+    assert_eq!(alpha_news, 2, "the room's session and the thread's");
+
+    // The thread's actor is running: it starts afresh in the new project, nothing loaded.
+    s.host.call("setRoomProject", json!({"room": group, "project": "beta"})).await;
+    s.thread_reply(&group, &root, "in the thread, beta").await;
+    assert_eq!(s.launches_in(&beta)[0]["args"], json!(["house", "--launch-json", "-p", "beta"]));
+    assert_eq!(requests_in(&beta, "session/new").len(), 1, "a fresh session for the thread");
+    assert_eq!(requests_in(&alpha, "session/new").len(), alpha_news);
+    assert_eq!(requests_in(&beta, "session/load").len() + requests_in(&alpha, "session/load").len(), 0);
+
+    // No actor runs (a restart): the thread's stored session is dropped all the same.
+    s.host.restart(|_| {}).await;
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.thread_reply(&group, &root, "in the thread, alpha again").await;
+    assert_eq!(requests_in(&alpha, "session/new").len(), alpha_news + 1, "a fresh session, not beta's");
+    assert_eq!(requests_in(&beta, "session/load").len() + requests_in(&alpha, "session/load").len(), 0);
+}
+
+#[tokio::test]
 async fn an_agent_added_after_the_rooms_pick_works_in_its_project_on_its_first_turn() {
     let mut s = start().await;
     s.register_projects();

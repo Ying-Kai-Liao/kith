@@ -425,10 +425,12 @@ impl Hub {
                 crate::team::poke();
             }
             crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
-            // An agent that joins a room with a project works in it, though it had a pick of its own there before.
+            // An agent that joins a room with a project works in it, though it had a pick of its own there before, and
+            // starts afresh there: a session it kept from an earlier stay may be in another folder.
             if cfg.project.is_some() {
                 for added in cfg.members.iter().filter(|m| !row.config.members.contains(m)) {
                     folder::Pick::save(&self.store, added, &Lane::main(&id), None)?;
+                    self.reset_room_places(added, &id);
                 }
             }
             crate::chat::group::members_changed(self, &id, &row.config.members, &cfg.members);

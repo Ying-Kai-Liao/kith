@@ -102,7 +102,7 @@ impl Hub {
     /// `setRoomProject`: makes `change` (a project, or `clear`) the project of the group room `room_id`, which every
     /// member's lane in the room works in, an agent that joins later included (see `agent::folder`). Setting one drops
     /// the members' own picks for the room's lane, so all of them work in it. A member whose folder moved starts afresh
-    /// there; one already in it keeps its session. The room's project after the change (null: none).
+    /// in every place it has in the room (threads and room people too); one already in it keeps its sessions. The room's project after the change (null: none).
     pub async fn set_room_project(&self, room_id: &str, change: Change) -> Result<Option<String>> {
         if matches!(change, Change::Set(Pick::Folder(_))) {
             bail!("a room works in a project: give `project` or `clear`");
@@ -154,7 +154,7 @@ impl Hub {
             tracing::warn!(error = format!("{error:#}"), "couldn't note the recent folder");
         }
         for member in &moved {
-            self.reset_place(member, &lane);
+            self.reset_room_places(member, room_id);
             self.emit_bot(member);
         }
         self.emit_bot(room_id);
@@ -181,6 +181,35 @@ impl Hub {
         bot::forget_inflight(&self.store, bot_id, lane);
         if let Err(error) = self.send_cmd(bot_id, Cmd::ResetPlace { lane: lane.clone() }) {
             tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't reset a place");
+        }
+    }
+
+    /// The room's folder for `bot_id` changed (`folder::room_project`): every place it has in the room `room_id` starts
+    /// afresh, its main lane, its threads there and its room people's places, running or retired. Their stored sessions
+    /// are emptied (as `forget_group_sessions` does), their cut-off turns dropped, and each running actor there reset.
+    pub(crate) fn reset_room_places(&self, bot_id: &str, room_id: &str) {
+        let in_room = |place: &str| place.split_once('/').map_or(place, |(chat, _)| chat) == room_id;
+        let sessions = [format!("lane.session.{bot_id}@"), format!("lane.session.{bot_id}#")];
+        for key in sessions.iter().flat_map(|prefix| self.store.kv_prefix(prefix)) {
+            let Some((_, place)) = key.split_once('@') else { continue };
+            if in_room(place)
+                && self.store.kv_get(&key).is_some_and(|s| !s.is_empty())
+                && let Err(error) = self.store.kv_set(&key, "")
+            {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't forget a room session");
+            }
+        }
+        for key in self.store.kv_prefix(&format!("turn.inflight.{bot_id}|")) {
+            if bot::place_of(key.trim_start_matches("turn.inflight.")).chat == room_id
+                && let Err(error) = self.store.kv_set(&key, "")
+            {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't clear a running-turn record");
+            }
+        }
+        for home in self.homes_in(bot_id, room_id) {
+            if let Err(error) = self.send_cmd(bot_id, Cmd::ResetPlace { lane: home }) {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't reset a place");
+            }
         }
     }
 
