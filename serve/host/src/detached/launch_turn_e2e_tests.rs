@@ -37,7 +37,8 @@ pub(super) fn built_kith() -> PathBuf {
     kith
 }
 
-/// Both engines record, once per real run, what they were started with; `HOLD` keeps them running until it is gone.
+/// Both engines record, once per real run, what they were started with; `HOLD` keeps them running until it is gone. A record
+/// is written as `.run.<pid>` and renamed into place, so `World::runs` never reads one half written.
 const ENGINE: &str = r#"#!/bin/sh
 case "$1 $2" in
   "--version "*) echo "2.1.309 (Claude Code)"; exit 0 ;;
@@ -48,7 +49,8 @@ while [ -e "$HOLD" ]; do sleep 0.1; done
 {
   echo "argv=$*"
   env | sort
-} > "$REC/run.$$"
+} > "$REC/.run.$$"
+mv "$REC/.run.$$" "$REC/run.$$"
 # What a run that answers says on stdout (the ask tests set it; the callee's out file is its answer).
 [ -z "$ANSWER" ] || echo "$ANSWER"
 exit 0
@@ -106,7 +108,7 @@ impl World {
         std::fs::write(
             &acp,
             format!(
-                "#!/bin/sh\nwhile [ -e \"$HOLD\" ]; do sleep 0.1; done\nenv | sort > \"$REC/run.$$\"\ntee \"$ACPIN\" | python3 {}\n",
+                "#!/bin/sh\nwhile [ -e \"$HOLD\" ]; do sleep 0.1; done\nenv | sort > \"$REC/.run.$$\"\nmv \"$REC/.run.$$\" \"$REC/run.$$\"\ntee \"$ACPIN\" | python3 {}\n",
                 echo.display()
             ),
         )
@@ -212,11 +214,13 @@ impl World {
         (turn, conversation, claim)
     }
 
-    /// The runs the engines recorded.
+    /// The runs the engines recorded, whole: a record still being written (`.run.<pid>`) is left out.
     pub(super) fn runs(&self) -> Vec<String> {
         std::fs::read_dir(self.dir.join("rec"))
             .unwrap()
-            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .map(|e| e.unwrap().path())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+            .map(|p| std::fs::read_to_string(p).unwrap())
             .collect()
     }
 
