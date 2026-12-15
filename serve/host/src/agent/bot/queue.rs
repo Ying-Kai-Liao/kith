@@ -114,16 +114,17 @@ impl Actor {
             }
             Cmd::Permission { entry_id, option_id } => self.answer_permission(&entry_id, option_id).await,
             // A group lane's (see `Hub::send_cmd`): a room turn that runs finishes; the next one starts afresh.
-            Cmd::NewSession if !self.is_main() => self.forget_session(),
+            Cmd::NewSession if !self.is_main() => self.new_session_here(),
             Cmd::NewSession => {
                 if self.turn.is_some() {
                     self.stop().await;
                 }
-                self.forget_session();
+                self.new_session_here();
                 // Retain and summarize completed exchanges even when the user starts afresh. The chat shows no line
                 // for it: the user just confirmed it.
                 let _ = self.tidier.send(memory::TidyEvent::Flush);
             }
+            Cmd::NewSessionIn { lane } => self.new_session_in(&lane).await,
             Cmd::Reconfigure(cfg) => {
                 let mut cfg = *cfg;
                 // A room person's actor runs as that person for as long as it lives: an edit of the bot (its whole config
