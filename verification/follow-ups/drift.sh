@@ -10,8 +10,8 @@ set -euo pipefail
 
 # The commit at which the model was last confirmed to describe the files below (coder/20261211-schedule-last-fire, 2026-12-11:
 # replace, the run's end marking by row id, the sweep counting only a run of the row's own time whose turn is done). What it
-# leaves out, and what the code does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
-SYNC=cb39ff3f3cab659c71d86c63ddfcec670f4c0dc2
+# leaves out is under Known gaps in checks.tsv. Re-read for PR #1916: an owner run on a group thread carries the room.
+SYNC=ecb6670728c645e3a39bd42474b509235693e0ae
 
 FILES=(
   serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)
@@ -20,7 +20,7 @@ FILES=(
   serve/host/src/detached/sched_launch.rs  # the launch asks the row; the Fired guard marks the row the run fired for
   serve/host/src/run_outbox.rs         # the reply marks the row named in the outbox meta (followUp.id)
   serve/host/src/channels/run.rs       # an owner channel run: owner_channel on its token
-  serve/host/src/runauth.rs            # ask_identity: the room an owner run's token carries (ChannelRoom)
+  serve/host/src/runauth.rs            # owner_env_identity, owner_group_room: the room an owner run's token carries (ChannelRoom)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
