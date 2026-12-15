@@ -5,6 +5,7 @@
 #
 #   .github/scripts/apt-install.sh PACKAGE...
 set -euo pipefail
-grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -0 -r sudo rm -f --
+# grep exits 1 when no source names it (an image without it): under pipefail that must not end the script.
+{ grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true; } | xargs -0 -r sudo rm -f --
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends "$@"
