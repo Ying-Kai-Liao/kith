@@ -764,13 +764,9 @@ impl Actor {
         {
             proc.stub = Some(stub);
         }
-        match finished {
-            Finished::Reported => {}
-            Finished::ReportLost(why) => {
-                tracing::warn!(bot = %self.cfg.id, why, "the core did not take the end of a turn; sending it again");
-                self.writer.lost.push((run, end));
-            }
-            Finished::RoomEnded { .. } | Finished::LockStuck(_) => {}
+        if let Finished::ReportLost(why) = finished {
+            tracing::warn!(bot = %self.cfg.id, why, "the core did not take the end of a turn; sending it again");
+            self.writer.lost.push((run, end));
         }
         if stopped {
             self.conn = None;
