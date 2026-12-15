@@ -24,7 +24,8 @@
 //! - `ok: false` with no warning: clearly not switched ([`Gate::Own`]); the host keeps its own runner.
 //! - anything else (a warning, a refusal, no daemon, a connection that broke): the host cannot tell. If the switch file for
 //!   schedules exists (stepping, rolling back, a marker that does not match, or a core that is down after the step) it
-//!   might be the core's turn, so it fires nothing, tells nobody anything and logs ([`Gate::Held`]); a delivery waiting
+//!   might be the core's turn, so it fires nothing, tells nobody anything and logs ([`Gate::Held`]: an INFO line at once, a WARN once it
+//!   has lasted a minute, since the core's daemon comes up beside the host and the host's first seconds ask before it answers); a delivery waiting
 //!   in the cloud queue is answered "try again". If there is no switch file the module was never switched, and an
 //!   unreachable core is just how a Mac without a daemon (or before it is up) looks: [`Gate::Own`].
 
@@ -35,6 +36,21 @@ use std::sync::atomic::Ordering;
 /// The module's name in the cutover framework.
 const MODULE: &str = "schedules";
 const MINUTE_MS: i64 = 60_000;
+
+/// How long the gate may stay unreadable (with a switch file) before it is a warning: the core's daemon starts beside
+/// the host, and the host's first seconds ask before it answers.
+const HELD_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the log is told about the gate being unreadable.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Note {
+    /// It just became unreadable.
+    Waiting,
+    /// It is still unreadable after [`HELD_GRACE`] (told once per stretch).
+    StillHeld(std::time::Duration),
+    /// It could be read again after this long.
+    Answered(std::time::Duration),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum Gate {
@@ -95,23 +111,68 @@ impl Detached {
         self.gate.locked().clone()
     }
 
-    /// Ask the core and remember the answer; a change is logged once.
+    /// Ask the core and remember the answer; a change is logged once. A gate the host cannot read is normal for the
+    /// seconds after a start (the core's daemon comes up beside the host), so it is an INFO line, and a WARN only
+    /// once it has lasted [`HELD_GRACE`].
     pub fn refresh_gate(&self) -> Gate {
         let link = self.link.locked().clone();
         let now = link.gate();
-        let mut held = self.gate.locked();
-        if *held != now {
+        let changed = {
+            let mut held = self.gate.locked();
+            let changed = *held != now;
+            if changed {
+                held.clone_from(&now);
+            }
+            changed
+        };
+        match (self.note_gate(&now, std::time::Instant::now()), &now) {
+            (Some(Note::Waiting), Gate::Held(why)) => tracing::info!(
+                why,
+                "routines: waiting for the core to say who owns the schedules; the host fires nothing until it does"
+            ),
+            (Some(Note::StillHeld(waited)), Gate::Held(why)) => tracing::warn!(
+                why,
+                waited_s = waited.as_secs(),
+                "routines: cannot tell whether the core owns the schedules; the host fires nothing"
+            ),
+            (Some(Note::Answered(waited)), _) => {
+                tracing::info!(waited_ms = waited.as_millis(), "routines: the core answered the schedule question");
+            }
+            _ => {}
+        }
+        if changed {
             match &now {
                 Gate::Own => tracing::info!("routines: the host runs its own routines"),
                 Gate::Core => tracing::info!("routines: the core runs the schedules; the host forwards"),
-                Gate::Held(why) => tracing::warn!(
-                    why,
-                    "routines: cannot tell whether the core owns the schedules; the host fires nothing"
-                ),
+                Gate::Held(_) => {}
             }
-            held.clone_from(&now);
         }
         now
+    }
+
+    /// What an answer of the gate adds to the log, given when the unreadable stretch began.
+    pub(super) fn note_gate(&self, now: &Gate, at: std::time::Instant) -> Option<Note> {
+        let mut since = self.held_since.locked();
+        match (now, since.as_mut()) {
+            (Gate::Held(_), None) => {
+                *since = Some((at, false));
+                Some(Note::Waiting)
+            }
+            (Gate::Held(_), Some((began, warned))) => {
+                let waited = at.saturating_duration_since(*began);
+                if *warned || waited < HELD_GRACE {
+                    return None;
+                }
+                *warned = true;
+                Some(Note::StillHeld(waited))
+            }
+            (_, Some((began, _))) => {
+                let waited = at.saturating_duration_since(*began);
+                *since = None;
+                Some(Note::Answered(waited))
+            }
+            (_, None) => None,
+        }
     }
 
     /// Use another way to the core (a test's).

@@ -83,6 +83,7 @@ jobs:
       heavy: ${{ steps.proved.outputs.skip != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'flow/batch-') || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'ci:full'))) }}
       kernel: ${{ steps.f.outputs.kernel }}
       kernel_host: ${{ steps.f.outputs.kernel_host }}
+      plugin: ${{ steps.f.outputs.plugin }}
       host: ${{ steps.h.outputs.host }}
       host_core: ${{ steps.h.outputs.host_core }}
       cloud: ${{ steps.h.outputs.cloud }}
@@ -95,9 +96,11 @@ jobs:
       lease: ${{ steps.f.outputs.lease }}
       holder_idle: ${{ steps.f.outputs.holder_idle }}
       guest_accounts: ${{ steps.f.outputs.guest_accounts }}
+      leave: ${{ steps.f.outputs.leave }}
       registry: ${{ steps.f.outputs.registry }}
       schedule_fire: ${{ steps.f.outputs.schedule_fire }}
       team: ${{ steps.f.outputs.team }}
+      steps: ${{ steps.f.outputs.steps }}
       # <marker>_full: the model's filter matched and no pass is remembered for its inputs, so its job runs the full
       # rows and saves <marker>_key when they pass (every model's inputs sit inside its own filter). revoke_shards: on a
       # revoke match, the shards with no pass; else, or when all six have one, ["smoke"].
@@ -113,12 +116,19 @@ jobs:
       schedule_fire_key: ${{ steps.keys.outputs.schedule_fire_key }}
       team_full: ${{ steps.f.outputs.team == 'true' && steps.pass_team.outputs.cache-hit != 'true' }}
       team_key: ${{ steps.keys.outputs.team_key }}
+      follow_ups: ${{ steps.f.outputs.follow_ups }}
+      follow_ups_full: ${{ steps.f.outputs.follow_ups == 'true' && steps.pass_follow_ups.outputs.cache-hit != 'true' }}
+      follow_ups_key: ${{ steps.keys.outputs.follow_ups_key }}
       lease_full: ${{ steps.f.outputs.lease == 'true' && steps.pass_lease.outputs.cache-hit != 'true' }}
       lease_key: ${{ steps.keys.outputs.lease_key }}
       holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' }}
       holder_idle_key: ${{ steps.keys.outputs.holder_idle_key }}
+      steps_full: ${{ steps.f.outputs.steps == 'true' && steps.pass_steps.outputs.cache-hit != 'true' }}
+      steps_key: ${{ steps.keys.outputs.steps_key }}
       guest_accounts_full: ${{ steps.f.outputs.guest_accounts == 'true' && steps.pass_guest_accounts.outputs.cache-hit != 'true' }}
       guest_accounts_key: ${{ steps.keys.outputs.guest_accounts_key }}
+      leave_full: ${{ steps.f.outputs.leave == 'true' && steps.pass_leave.outputs.cache-hit != 'true' }}
+      leave_key: ${{ steps.keys.outputs.leave_key }}
       secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' }}
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
       procstart: ${{ steps.f.outputs.procstart }}
@@ -194,6 +204,10 @@ jobs:
               - 'kernel/lib/**'
               - 'scripts/ci/**'
               - '.github/workflows/ci.yml'
+            # The Claude Code plugin: a change here needs a version bump (kith-plugin-version-check, job plugin-version).
+            plugin:
+              - 'kernel/adapters/claude-code/**'
+              - 'kernel/tests/kith-plugin-version-check'
             licenses:
               - '**/Cargo.lock'
               - '**/package-lock.json'
@@ -236,6 +250,7 @@ jobs:
               - 'kernel/lib/kith_claims.py'
               - 'kernel/lib/kith_registry.py'
               - 'core/runtime/src/conversations/**'
+              - 'core/runtime/src/kill_resend.rs'
               - 'core/runtime/src/terminal.rs'
               - 'core/runtime/src/cutover/modules/claims.rs'
               - 'serve/host/src/detached/core_runs.rs'
@@ -327,6 +342,8 @@ jobs:
               - 'core/kernel/src/access/**'
               - 'core/kernel/src/launch/terminal.rs'
               - 'core/kernel/src/launch/held.rs'
+              - 'serve/host/src/remote/forget.rs'
+              - 'core/runtime/src/conversations/claims.rs'
             # The TLA+ model of one secret card's steps and the code it covers (the list in verification/secrets/drift.sh).
             secrets:
               - 'verification/secrets/**'
@@ -342,8 +359,9 @@ jobs:
               - 'core/runtime/src/secrets/**'
               - 'core/runtime/src/authority/secret_writes.rs'
               - 'core/api/src/table/cards.rs'
+              - 'serve/host/src/store/agent_rename.rs'
             # The TLA+ models of rooms with people (what a room turn reads, stamps and is reused for; what a revoke ends) and
-            # the code they cover (the room parts of the revoke model and the roles property tests).
+            # the code they cover (the list in verification/rooms/drift.sh).
             rooms:
               - 'verification/rooms/**'
               - 'verification/threads/run.sh'
@@ -352,12 +370,15 @@ jobs:
               - 'serve/host/src/chat/group.rs'
               - 'serve/host/src/hub/room_turns.rs'
               - 'serve/host/src/agent/bot/room_turn.rs'
+              - 'serve/host/src/agent/hq.rs'
               - 'serve/host/src/runauth/room.rs'
               # a room person's token is the core's now: the basis rules, the revoke of a member and the tool run
               - 'core/runtime/src/runs.rs'
               - 'core/runtime/src/runtools.rs'
               - 'core/runtime/src/call.rs'
               - 'core/kernel/src/launch/room.rs'
+              - 'core/kernel/src/access/rules/room.rs'
+              - 'core/runtime/src/authority/rooms.rs'
               # RoomsRename.tla: a join, a removal and a leave over every id held_under returns (R-rename)
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/store/room_people.rs'
@@ -365,6 +386,14 @@ jobs:
               # RoomSeat.tla: the host's seat by a room allow (live_seat, seat_now, the record of what the core allowed)
               - 'serve/host/src/chat/room_access.rs'
               - 'serve/host/src/chat/room_post.rs'
+              # RoomBind.tla: a room turn's conversation, the session it is bound to and the session the turn prompts
+              - 'serve/host/src/agent/bot/writer_turn.rs'
+              - 'serve/host/src/terminal/core_writer.rs'
+              - 'core/runtime/src/hostclaim.rs'
+              - 'core/runtime/src/conversations/basis.rs'
+              - 'core/runtime/src/conversations/claims.rs'
+              - 'core/runtime/src/accounts/failover.rs'
+              - 'core/runtime/src/transcripts/rows.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
@@ -382,6 +411,16 @@ jobs:
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
+            # The TLA+ model of the kernel's service steps and the steps broker, and the code it covers (the list in verification/steps/drift.sh).
+            steps:
+              - 'verification/steps/**'
+              - 'verification/threads/run.sh'
+              - 'core/kernel/src/steps/run.rs'
+              - 'core/kernel/src/steps/serve.rs'
+              - 'core/kernel/src/steps/status.rs'
+              - 'core/kernel/src/lifecycle/proc.rs'
+              - 'core/kernel/src/secrets/exec.rs'
+              - 'serve/host/src/steps.rs'
             # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in drift.sh).
             guest_accounts:
               - 'verification/guest-accounts/**'
@@ -402,6 +441,17 @@ jobs:
               - 'serve/host/src/store/share.rs'
               - 'serve/host/src/remote/members.rs'
               - 'serve/host/src/api/people.rs'
+              - 'kernel/bin/kith-auth'
+            # The TLA+ model of a member leaving a sharer's computer (the people-share model plus Leave), and the code it covers (the list in drift.sh).
+            leave:
+              - 'verification/leave/**'
+              - 'serve/host/src/remote/left.rs'
+              - 'serve/host/src/remote/cloud.rs'
+              - 'serve/host/src/remote/forget.rs'
+              - 'serve/host/src/store/left.rs'
+              - 'serve/host/src/remote/members.rs'
+              - 'serve/cloud/src/routes/invites.ts'
+              - 'serve/cloud/src/routes/host.ts'
             # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'
@@ -443,7 +493,7 @@ jobs:
               - 'serve/host/src/agent/bot/writer_turn.rs'
               - 'kernel/bin/kith-sched'
               - 'serve/host/src/detached/run_door.rs'
-            # The TLA+ model of team agents (a lead and its agents work a goal in a room) and the code it covers (the list in the team-agents skill).
+            # The TLA+ model of team agents (a lead and its agents work a goal in a room) and the code it covers (the list in verification/team/drift.sh).
             team:
               - 'verification/team/**'
               - 'verification/threads/run.sh'
@@ -453,7 +503,21 @@ jobs:
               - 'serve/host/src/agent/bot/team.rs'
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/chat/group.rs'
+              - 'serve/host/src/chat/group/responders.rs'
               - 'serve/host/src/agent/bot/hq.rs'
+              - 'serve/host/src/runauth/team.rs'
+              - 'core/kernel/src/permit/team.rs'
+            # The TLA+ model of agent follow-ups (verification/follow-ups) and the code it covers (its drift.sh FILES).
+            follow_ups:
+              - 'verification/follow-ups/**'
+              - 'verification/threads/run.sh'
+              - 'serve/host/src/followups/**'
+              - 'serve/host/src/store/followups.rs'
+              - 'serve/host/src/runauth/followups.rs'
+              - 'serve/host/src/detached/sched_launch.rs'
+              - 'serve/host/src/run_outbox.rs'
+              - 'serve/host/src/channels/run.rs'
+              - 'serve/host/src/runauth.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.
@@ -542,15 +606,24 @@ jobs:
       - id: pass_team
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.team_key }}", lookup-only: true }
+      - id: pass_follow_ups
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.follow_ups_key }}", lookup-only: true }
       - id: pass_lease
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.lease_key }}", lookup-only: true }
       - id: pass_holder_idle
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.holder_idle_key }}", lookup-only: true }
+      - id: pass_steps
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.steps_key }}", lookup-only: true }
       - id: pass_guest_accounts
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.guest_accounts_key }}", lookup-only: true }
+      - id: pass_leave
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.leave_key }}", lookup-only: true }
       - id: pass_secrets
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.secrets_key }}", lookup-only: true }
@@ -593,11 +666,13 @@ jobs:
           done
           echo "shards=[${miss:-\"smoke\"}]" >> "$GITHUB_OUTPUT"
           echo "revoke shards to run: [${miss:-smoke}]"
-  # Writes nothing, fails nothing: when a change touches code a model covers, says which model to re-read
-  # (verification/<m>/drift.sh: covered code changed since its SYNC). A drift.sh that cannot run is an error here.
+  # Writes nothing. When a change touches code a model covers, says which model to re-read (verification/<m>/drift.sh:
+  # covered code changed since its SYNC). On a pull request that touched a covered file and left SYNC where its base
+  # had it, it fails unless the PR body or a commit says "model unchanged" (verification/model-keys.sh drift). A
+  # drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.leave == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true' || needs.changes.outputs.steps == 'true' || needs.changes.outputs.follow_ups == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -607,6 +682,8 @@ jobs:
       - name: Covered code changed since SYNC
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MODEL_DRIFT_STRICT: ${{ github.event_name == 'pull_request' && '1' || '' }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           THREADS: ${{ needs.changes.outputs.threads }}
           WRITER_LOCK: ${{ needs.changes.outputs.writer_lock }}
           REVOKE: ${{ needs.changes.outputs.revoke }}
@@ -614,8 +691,13 @@ jobs:
           LEASE: ${{ needs.changes.outputs.lease }}
           HOLDER_IDLE: ${{ needs.changes.outputs.holder_idle }}
           GUEST_ACCOUNTS: ${{ needs.changes.outputs.guest_accounts }}
+          LEAVE: ${{ needs.changes.outputs.leave }}
           SCHEDULE_FIRE: ${{ needs.changes.outputs.schedule_fire }}
           TEAM: ${{ needs.changes.outputs.team }}
+          REGISTRY: ${{ needs.changes.outputs.registry }}
+          ROOMS: ${{ needs.changes.outputs.rooms }}
+          STEPS: ${{ needs.changes.outputs.steps }}
+          FOLLOW_UPS: ${{ needs.changes.outputs.follow_ups }}
         run: |
           models=()
           [ "$THREADS" != true ] || models+=(threads)
@@ -625,9 +707,33 @@ jobs:
           [ "$LEASE" != true ] || models+=(lease)
           [ "$HOLDER_IDLE" != true ] || models+=(holder-idle)
           [ "$GUEST_ACCOUNTS" != true ] || models+=(guest-accounts)
+          [ "$LEAVE" != true ] || models+=(leave)
           [ "$SCHEDULE_FIRE" != true ] || models+=(schedule-fire)
           [ "$TEAM" != true ] || models+=(team)
+          [ "$REGISTRY" != true ] || models+=(registry)
+          [ "$ROOMS" != true ] || models+=(rooms)
+          [ "$STEPS" != true ] || models+=(steps)
+          [ "$FOLLOW_UPS" != true ] || models+=(follow-ups)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
+  # A pull request that changes the Claude Code plugin (kernel/adapters/claude-code/) must raise the version in its
+  # plugin.json, or Claude Code keeps serving the copy it cached for the old version. The rule is in the check's header.
+  # Needs the whole history: the check compares with the merge base of the PR's base branch and HEAD.
+  plugin-version:
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.plugin == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Plugin version check
+        env:
+          KITH_PLUGIN_BASE: origin/${{ github.base_ref }}
+        run: kernel/tests/kith-plugin-version-check
+      - name: Plugin version self-test (a plugin change with the version kept, lowered or dropped fails)
+        run: kernel/tests/kith-plugin-version-check --selftest
+
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
   # runs exactly once; a shard runs all its checks even after one fails, then fails naming each failed check.
   kernel:
@@ -1019,6 +1125,59 @@ jobs:
           path: .model-pass
           key: ${{ needs.changes.outputs.holder_idle_key }}
 
+  # The same for the kernel's service steps and the steps broker (a step or call child runs past its deadline only while
+  # no pass has come; the `ci` rows): verification/steps/checks.tsv.
+  steps-model:
+    needs: changes
+    if: needs.changes.outputs.steps_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
+      - name: TLA+ model check
+        run: verification/steps/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/steps
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.steps_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.steps_key }}
+
+  # The same for a member leaving a sharer's computer (the Mac forgets them in the pull): verification/leave/checks.tsv.
+  leave:
+    needs: changes
+    if: needs.changes.outputs.leave_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # 14 rows, each under two minutes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/leave/run.sh') }}
+      - name: TLA+ model check
+        run: verification/leave/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/leave
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.leave_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.leave_key }}
+
   # The same for a shared agent using a guest's own connector account: verification/guest-accounts/checks.tsv.
   guest-accounts:
     needs: changes
@@ -1105,7 +1264,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.team_full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # 17 rows, about 35 s on a laptop
+    timeout-minutes: 40   # 22 rows, about 10 min on a CI runner (615 s in run 48896659926); 4 rows at a time
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -1125,6 +1284,33 @@ jobs:
         with:
           path: .model-pass
           key: ${{ needs.changes.outputs.team_key }}
+
+  # Agent follow-ups (create, replace, the launch check, cancel and sweep, the run's end): verification/follow-ups/checks.tsv.
+  # Never a macOS runner.
+  follow-ups:
+    needs: changes
+    if: needs.changes.outputs.follow_ups_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20   # 22 rows, about 1 min on a laptop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
+      - name: TLA+ model check
+        run: verification/follow-ups/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/follow-ups
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.follow_ups_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.follow_ups_key }}
 
   # Format and clippy on the whole host workspace. The tests are in host-build, host-test and host-crates.
   host:
@@ -2084,7 +2270,7 @@ jobs:
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, plugin-version, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, leave, registry-step, schedule-fire, team-agents, follow-ups, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -229,6 +229,11 @@ impl Rig {
         self.w().turns.iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default()
     }
 
+    /// Claims the core has ended (a room turn's end is a stop, which ends its claim and cancels its turn).
+    fn ended_claims(&self) -> usize {
+        self.w().claims.iter().filter(|c| c.state == "ended").count()
+    }
+
     fn live_claims(&self) -> usize {
         self.w().claims.iter().filter(|c| ["claimed", "running", "ending"].contains(&c.state.as_str())).count()
     }
@@ -661,6 +666,44 @@ async fn two_bots_get_two_conversations_and_run_side_by_side() {
     assert_eq!(convs.len(), 2, "two conversations: {convs:?}");
 }
 
+// MARK: a bot's run in the host log
+
+actor_test! {
+    /// A parked start that runs again goes on with the run it began: one start, one end.
+    async fn a_parked_start_that_runs_again_is_one_run(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.end_seeded();
+        rig.until("the reply", |r| r.replied("a", "park me")).await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert_eq!((runs[0].1, runs[1].1), ("started", "ended"));
+        assert_eq!(runs[0].0, runs[1].0);
+    }
+}
+
+actor_test! {
+    /// A parked start that is given up ends its run; the next turn is another run, not a continuation of the stopped one.
+    async fn a_parked_start_that_is_stopped_ends_its_run_and_the_next_turn_has_its_own(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.hub.send_to_actor("a", Cmd::Stop).unwrap();
+        rig.until("the stop", |r| r.noticed("a", "Stopped.")).await;
+        rig.end_seeded();
+        rig.send("a", "again").await;
+        rig.until("the reply", |r| r.replied("a", "again")).await;
+        rig.until("its end", |r| super::super::run_events::recorded(&r.hub).iter().filter(|e| e.1 == "ended").count() == 2).await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        let ids: std::collections::BTreeSet<&String> = runs.iter().map(|e| &e.0).collect();
+        assert_eq!(ids.len(), 2, "two turns, two runs: {runs:?}");
+        assert_eq!(runs.iter().filter(|e| e.1 == "started").count(), 2, "{runs:?}");
+        assert_eq!(runs[1].1, "ended", "the stopped run ended before the next began: {runs:?}");
+    }
+}
+
 // MARK: ends
 
 actor_test! {
@@ -778,6 +821,70 @@ async fn a_room_turn_ends_with_a_stop_and_no_warm_process() {
     rig.until("the process forgotten", |r| r.w().procs.is_empty()).await;
 }
 
+/// A room person's first turn on a session its process just made: nothing wrote it, so it is not loaded again (a session no turn has
+/// prompted has no transcript to load, and the load would start another session than the one the claim names). Its process then goes
+/// with the turn's end, and the next room turn starts a new one with a stub and runs on the same conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_room_turn_runs_on_the_conversation_of_the_first() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+    rig.send("a", "one").await;
+    rig.until("the first reply", |r| r.replied("a", "one")).await;
+    rig.until("its end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
+    rig.send("a", "two").await;
+    rig.until("the second reply", |r| r.replied("a", "two")).await;
+    rig.until("its end", |r| r.ended_claims() == 2 && r.w().procs.is_empty()).await;
+    let w = rig.w();
+    assert!(
+        w.claims.iter().all(|c| c.conv == "sess-a"),
+        "one conversation: {:?}",
+        w.claims.iter().map(|c| &c.conv).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        w.claims.iter().filter(|c| c.state == "ended").count(),
+        2,
+        "both ended, none left running: {:?}",
+        w.claims.iter().map(|c| &c.state).collect::<Vec<_>>()
+    );
+    assert!(w.asked.iter().filter(|(m, p)| m == "hostclaim.stop" && p["reason"] == "room-turn-end").count() >= 2);
+    drop(w);
+    assert!(rig.dir.join("a").join("transcript-sess-a").exists(), "the claimed session is the one prompted");
+    assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no other session was made and prompted");
+}
+
+/// The room's end settles before the next start asks for a stub: the process a room turn's end stopped is not the one the next turn
+/// begins on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_start_after_a_room_turn_has_a_process_with_a_stub() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    for (n, text) in ["one", "two", "three"].into_iter().enumerate() {
+        rig.send("a", text).await;
+        rig.until("the reply", |r| r.replied("a", text)).await;
+        rig.until("its end", |r| r.ended_claims() == n + 1 && r.w().procs.is_empty()).await;
+    }
+    assert!(!rig.noticed("a", "Couldn't start"), "{:?}", rig.texts("a", "notice"));
+}
+
+actor_test! {
+    /// A stub that dies before its take is restarted under the begin, and the new process's session load starts a session of its own
+    /// (the first one was never prompted, so it has no transcript): the claim names the session that would be prompted, so it is given
+    /// up and the turn begins again on the new session. A session is never prompted that its claim does not name.
+    async fn a_reload_that_starts_another_session_gives_the_claim_up_and_begins_again(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().kill_procs_on_turn = 1;
+        rig.send("a", "first").await;
+        rig.until("the reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.last().is_some_and(|t| t.1 == "done")).await;
+        let w = rig.w();
+        let last = w.claims.last().unwrap();
+        assert_eq!(last.conv, "sess-a-1", "the turn that ran claimed the session it prompted: {:?}", w.claims.iter().map(|c| &c.conv).collect::<Vec<_>>());
+        assert_eq!(w.turns.iter().filter(|t| t.1 == "done").count(), 1);
+        drop(w);
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the first claim named was never prompted");
+    }
+}
+
 actor_test! {
     /// A reload that fails after `Running` (the restarted process's session row is refused) gives the claim up instead of leaving it in
     /// `writer.run`: the turn is cancelled, nothing is prompted, and the next message is a turn of its own.
@@ -810,6 +917,119 @@ actor_test! {
         let stop = w.log.iter().position(|m| m == "hostclaim.stop").unwrap();
         assert!(w.log[stop..].iter().any(|m| m == "hostclaim.settle"), "the abandoned claim ended through settle: {:?}", w.log);
         assert_eq!(w.claims.iter().filter(|c| c.state == "ending").count(), 0, "nothing left ending");
+    }
+}
+
+// MARK: the core binds the session a turn prompts (room-turn design step 3c)
+
+/// A wake turn on the core's conversation `acp:a:` (it is not named by its session), handed to the bot by its id.
+fn wake(rig: &Rig, turn: i64) {
+    use crate::store::{EntryKind, Lane};
+    rig.w().turns.push((turn, "queued".into(), None));
+    let lane = Lane::main("a");
+    let entry = rig.hub.add_entry(&lane, EntryKind::Notice, 0, &json!({"text": "answered", "style": "info"})).unwrap();
+    let pulled = crate::agent::bot::Pulled { conversation: "acp:a:".into(), person: "kai".into() };
+    rig.hub
+        .send_cmd(
+            "a",
+            Cmd::WakeBatch {
+                lane,
+                items: vec![(entry.id, "[kith wake run-5] answered".into())],
+                by_id: Some((turn, pulled)),
+            },
+        )
+        .unwrap();
+}
+
+/// The `hostclaim.turn` asks for `turn`, as (conversation, session, rebind; `None` when not sent).
+fn claims_of(w: &World, turn: i64) -> Vec<(String, String, Option<bool>)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["turn"] == turn)
+        .map(|(_, p)| {
+            (
+                p["conversation"].as_str().unwrap().to_owned(),
+                p["sessionId"].as_str().unwrap().to_owned(),
+                p.get("rebind").and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect()
+}
+
+/// The `hostclaim.turn` asks on conversation `conv`, in order, as (turn, session).
+fn claims_on(w: &World, conv: &str) -> Vec<(i64, String)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["conversation"] == conv)
+        .map(|(_, p)| (p["turn"].as_i64().unwrap(), p["sessionId"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+actor_test! {
+    /// A wake on a lane whose wake conversation `acp:a:` still holds an older session (the lane's first wake's: a row the core keeps)
+    /// prompts the lane's current session and leaves the lane on it: it sends no `rebind`, the core binds nothing, and the user's next
+    /// message resumes the lane's session.
+    async fn a_wake_on_a_lane_whose_wake_conversation_holds_an_older_session_prompts_the_lanes_own(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        assert_eq!(rig.w().bound_of("sess-a").as_deref(), Some("sess-a"), "the plain conversation holds the lane's session");
+        rig.w().bind("acp:a:", "s-old");
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)], "one claim, on the lane's session");
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("acp:a:").as_deref(), Some("s-old"), "the core's row is kept, not followed");
+        drop(w);
+        assert!(!rig.loads("a").contains(&"s-old".to_owned()), "the old session was never loaded: {:?}", rig.loads("a"));
+        assert!(!rig.dir.join("a").join("transcript-s-old").exists(), "the old session was never prompted");
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
+    }
+}
+
+actor_test! {
+    /// A lane's first wake: `acp:a:` has no row and the plain conversation holds the lane's session. The wake prompts that session and
+    /// is not refused; the user's next message resumes it on its own conversation, not a fresh one.
+    async fn a_lanes_first_wake_prompts_the_lanes_session_and_the_next_message_resumes_it(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)]);
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("sess-a").as_deref(), Some("sess-a"));
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
+    }
+}
+
+actor_test! {
+    /// A session another conversation holds is never prompted, `rebind` or not: the host makes its own (a turn named by its session
+    /// has no conversation to go back to, so the refused turn is cancelled and the next is a new one on the fresh session).
+    async fn a_session_another_conversation_holds_is_not_prompted_and_the_turn_goes_on_a_fresh_one(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().bind("their-conversation", "sess-a");
+        rig.send("a", "hello").await;
+        rig.until("the reply", |r| r.replied("a", "hello")).await;
+        rig.until("its end", |r| r.turn_state(2) == "done").await;
+        let w = rig.w();
+        assert_eq!(w.turns[0].1, "cancelled", "the refused turn is given up: {:?}", w.turns);
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(false))], "its own session, its own conversation");
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the core refused was never prompted");
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
     }
 }
 
@@ -1170,6 +1390,9 @@ actor_test! {
             .save(&rig.hub, "a", &json!({"name": "Digest", "instruction": "digest", "triggers": [{"type": "interval", "seconds": 3600}]}))
             .unwrap();
         let routine = saved["routine"]["id"].as_str().unwrap().to_owned();
+        // The job's conversation holds the last fire's session: this fire's own replaces it.
+        let job_conversation = format!("schedule:{}:{routine}:claude", agent_a(&rig));
+        rig.w().bind(&job_conversation, "s-last-fire");
         fire(&rig, 101, "daily", false);
         fire(&rig, 102, &routine, false);
         pull_until(&rig, "both turns done", |r| r.turn_state(101) == "done" && r.turn_state(102) == "done").await;
@@ -1183,6 +1406,12 @@ actor_test! {
         assert_eq!(claims[0]["conversation"], format!("schedule:{}:{routine}:claude", agent_a(&rig)), "on the core's conversation");
         assert_eq!(claims[0]["person"], "kai", "as the turn's person");
         assert_ne!(claims[0]["sessionId"], claims[0]["conversation"], "on a session of its own");
+        assert_eq!(claims[0]["rebind"], true, "a pulled schedule rebinds: its fresh session replaces the last fire's");
+        assert_eq!(
+            w.bound_of(&job_conversation).as_deref(),
+            claims[0]["sessionId"].as_str(),
+            "the job's conversation follows the fire's session"
+        );
         // The cron job: claimed once with no process, on the core's conversation, as the turn's person; no bot actor claim.
         let runs: Vec<&serde_json::Value> = w
             .asked
@@ -1232,6 +1461,7 @@ actor_test! {
         assert_eq!(claims.len(), 1, "the wake's own turn is begun once: {claims:?}");
         assert_eq!(claims[0]["conversation"], "acp:a:");
         assert_eq!(claims[0]["person"], "kai");
+        assert_eq!(claims[0].get("rebind"), None, "a wake sends no rebind: the core binds nothing for it");
     }
 }
 

@@ -2,8 +2,9 @@ import KithKit
 import KithUI
 import SwiftUI
 
-/// One person: who they signed in as, what they can use (tap a row to change it or stop it), and Remove. Opened from their
-/// chat. Sharing an agent is a card sent in the chat, so there is nothing to pause or configure here.
+/// One person: who they signed in as, what they can use (tap a row to change it or stop it), their monthly limits, and
+/// Remove. From a chat it is the root of a sheet (Close); `back` set means it was pushed from People. Sharing an agent is a
+/// card sent in the chat, so there is nothing to pause or configure here.
 struct PersonPageView: View {
     let personId: String
     let people: PeopleStore
@@ -12,6 +13,10 @@ struct PersonPageView: View {
     var memoryDemo: [String: [String]]?
     /// Set when opened from a chat: that contact, whether or not the host's list names this person.
     var contactId: String?
+    /// The previous page's name when this page is pushed ("People"); nil is a sheet root with Close.
+    var back: String?
+    /// Debug demos: what this person spent per agent, no host.
+    var spendDemo: [String: PeopleSpend]?
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismissModal) private var dismissModal
@@ -25,7 +30,7 @@ struct PersonPageView: View {
     @State private var guest = GuestAccountsModel(host: NoGuestAccountsHost())
 
     private enum Confirm: Identifiable {
-        case remove, undo
+        case undo
         var id: Self { self }
     }
 
@@ -42,64 +47,75 @@ struct PersonPageView: View {
     private var displayName: String { person?.name ?? contact.map(PersonChatNames.display) ?? "" }
 
     var body: some View {
-        if let agent = page, let person {
-            GuestSharePage(personName: displayName, personId: contact?.contactId ?? personId, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
-                           level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest,
-                           backLabel: displayName, setLevel: { setRole($0.role, of: agent) },
-                           stop: { setRole(nil, of: agent); page = nil }, back: { page = nil })
+        // A sheet root has no stack of its own; the one-share page pushes inside it.
+        if back == nil {
+            NavigationStack { main }
         } else {
             main
         }
     }
 
     private var main: some View {
-        PageScroll {
-            header(contact: contact)
+        var inner = InnerPage(displayName, root: back == nil, back: back, thing: true) {
+            PersonFace(name: displayName, id: contact?.contactId ?? personId, size: 64, faded: contact?.live == false)
+        } context: {
+            VStack(alignment: .leading, spacing: 2) {
+                if let line = ShareWords.signedIn(email: contact?.other.email) { PageContextLine(line) }
+                if let contact, let added = addedLine(contact) { PageContextLine(added) }
+            }
+        } content: {
             offlineNote
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
-            if let contact, !contact.live {
-                removedCard(contact)
-            } else if let person, person.revoked {
-                // Removed through the Mac (no cloud chat to undo it from): Add back is the way out.
-                hostRemovedCard(person)
-            } else {
+            if removed == nil {
                 if let person, !person.agents.isEmpty {
                     canUse(person)
                     limits(person)
                 }
                 botsSection
                 if person != nil { activityRow }
-                removeSection
+                removeButton
             }
         }
-        .background(Palette.background)
-        // The big header carries the name; the bar is only the way out.
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("") }
-        .refreshable { await people.load() }
-        // Reload on appear: another device may have changed them.
-        .task {
-            await people.load()
-            await store.botGuests.refresh()
-            #if DEBUG
-            if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
-            #endif
-            if let client = store.client { guest = GuestAccountsModel(host: client) }
-            await guest.load()
-        }
-        .botSheets($botSheet, viewer: .owner)
-        .kithSheet(isPresented: $showActivity) { ActivitySheet(people: people, personId: personId) }
-        .kithSheet(isPresented: $showShare) {
-            if let chats, let contact {
-                ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
+        if let removed { inner = inner.alert { removed } }
+        if let contact, contact.live, removed == nil {
+            inner = inner.actions {
+                PagePillPair(primary: .init("Message", systemImage: "bubble.left") { openChat(contact) },
+                             secondary: .init("Share an agent", systemImage: "person.badge.plus") { showShare = true })
             }
         }
-        .kithDialog("Remove \(displayName)?", isPresented: bound(.remove), message: removeMessage) {
-            [DialogAction("Remove", destructive: true) { run { await remove() } }]
-        }
-        .kithDialog("Add \(displayName) back?", isPresented: bound(.undo),
-                    message: "\(displayName) gets back the same agents, and you can message each other again.") {
-            [DialogAction("Add Back") { run { if let contact { _ = await chats?.undo(contact.contactId) }; await people.load() } }]
-        }
+        return inner
+            .background(Palette.background)
+            .refreshable { await people.load() }
+            // Reload on appear: another device may have changed them.
+            .task {
+                await people.load()
+                await store.botGuests.refresh()
+                #if DEBUG
+                if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
+                #endif
+                if let client = store.client { guest = GuestAccountsModel(host: client) }
+                await guest.load()
+            }
+            .navigationDestination(item: $page) { agent in
+                if let person {
+                    GuestSharePage(personName: displayName, personId: contact?.contactId ?? personId, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
+                                   level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest,
+                                   backLabel: displayName, setLevel: { setRole($0.role, of: agent) },
+                                   stop: { setRole(nil, of: agent); page = nil }, back: { page = nil })
+                        .hidesSystemNavigationBar()
+                }
+            }
+            .botSheets($botSheet, viewer: .owner)
+            .kithSheet(isPresented: $showActivity) { ActivitySheet(people: people, personId: personId) }
+            .kithSheet(isPresented: $showShare) {
+                if let chats, let contact {
+                    ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
+                }
+            }
+            .kithDialog("Add \(displayName) back?", isPresented: bound(.undo),
+                        message: "\(displayName) gets back the same agents, and you can message each other again.") {
+                [DialogAction("Add Back") { run { if let contact { _ = await chats?.undo(contact.contactId) }; await people.load() } }]
+            }
     }
 
     /// With a contact the removal goes to the cloud (it works while the Mac sleeps); the Mac hears of it from there.
@@ -115,36 +131,25 @@ struct PersonPageView: View {
 
     @ViewBuilder private var offlineNote: some View {
         if store.isOffline {
-            PageEmptyLine("\(store.hostName) is offline. \(displayName)'s agents can change when it's back.")
+            PageEmptyLine("\(store.hostName) is offline. What \(displayName) can use changes when it's back.")
         }
     }
 
-    private func removedCard(_ contact: Contact) -> some View {
-        let day = contact.endedAt.map { PersonChatTime.dayLabel(for: $0) } ?? ""
-        return CardSection {
-            HStack {
-                Text(day.isEmpty ? "Removed" : "Removed on \(day)").foregroundStyle(Palette.text)
-                Spacer()
-                // Only the one who removed can undo, and only while the cloud says it still may.
-                if contact.mayUndo == true {
-                    Button("Undo") { confirm = .undo }
-                        .fontWeight(.semibold).foregroundStyle(Palette.text)
-                        .disabled(working)
-                }
-            }
+    /// The alert of a removed person: through the cloud (Undo, while the cloud says it still may), or through the Mac
+    /// (no cloud chat to undo it from: Add back is the way out). Nil while they are active.
+    private var removed: PageAlert? {
+        let detail = "\(displayName) can't use your agents or message you."
+        if let contact, !contact.live {
+            let day = contact.endedAt.map { PersonChatTime.dayLabel(for: $0) } ?? ""
+            // Only the one who removed can undo, and only while the cloud says it still may.
+            return PageAlert(systemImage: "person.crop.circle.badge.minus", title: day.isEmpty ? "Removed" : "Removed on \(day)", detail: detail,
+                             action: contact.mayUndo == true && !working ? PageAlert.Action("Undo") { confirm = .undo } : nil)
         }
-    }
-
-    private func hostRemovedCard(_ person: HostPerson) -> some View {
-        CardSection {
-            HStack {
-                Text("Removed").foregroundStyle(Palette.text)
-                Spacer()
-                Button("Add \(displayName) back") { run { await people.restore(person.personId) } }
-                    .fontWeight(.semibold).foregroundStyle(Palette.text)
-                    .disabled(disabled)
-            }
+        if let person, person.revoked {
+            return PageAlert(systemImage: "person.crop.circle.badge.minus", title: "Removed", detail: detail,
+                             action: disabled ? nil : PageAlert.Action("Add \(displayName) back") { run { await people.restore(person.personId) } })
         }
+        return nil
     }
 
     /// The bots this person invited, each opening its sheet where the owner can end it.
@@ -182,26 +187,6 @@ struct PersonPageView: View {
         chats?.addedAt(contact.contactId).map { OwnAccountWords.added(atMs: $0, locale: PersonChatTime.appLocale) }
     }
 
-    private func header(contact: Contact?) -> some View {
-        IdentityHeader(name: displayName) {
-            PersonFace(name: displayName, id: contact?.contactId ?? personId, size: 56, faded: contact?.live == false)
-        } context: {
-            if let line = ShareWords.signedIn(email: contact?.other.email) {
-                Text(line).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(2)
-            }
-            if let contact, let added = addedLine(contact) {
-                Text(added).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
-            }
-        } actions: {
-            if let contact, contact.live {
-                HStack(spacing: 8) {
-                    PagePill(title: "Message", systemImage: "bubble.left") { openChat(contact) }
-                    PagePill(title: "Share an agent", systemImage: "person.badge.plus") { showShare = true }
-                }
-            }
-        }
-    }
-
     /// Opens the chat, or goes back to it when this page was opened from there.
     private func openChat(_ contact: Contact) {
         let ref = PersonChatRoute.ref(contact.contactId)
@@ -209,26 +194,21 @@ struct PersonPageView: View {
         dismissModal()
     }
 
-    /// What they can use, one row each: tap for Can ask, Can work or Stop sharing.
+    /// What they can use, one row each: tap for Can ask, Can work, their accounts or Stop sharing.
     private func canUse(_ person: HostPerson) -> some View {
         PageSection("Can use") {
-            ForEach(person.agents.keys.sorted(), id: \.self) { agent in
-                let role = person.agents[agent] ?? .guest
-                Button { page = agent } label: {
-                    HStack(spacing: 12) {
-                        PersonChatAgentFace(agent: agent, name: agentName(agent), size: 30,
+            PageGrid {
+                ForEach(person.agents.keys.sorted(), id: \.self) { agent in
+                    let role = person.agents[agent] ?? .guest
+                    // "Can work · Ben's accounts" while the switch is on.
+                    let line = guest.isOn(agent: agent, person: person.personId)
+                        ? "\(ShareLevel(role: role).title) · \(OwnAccountWords.possessive(displayName)) accounts" : ShareLevel(role: role).title
+                    PageRow(title: agentName(agent), subtitle: line, trailing: .chevron, open: { page = agent }) {
+                        PersonChatAgentFace(agent: agent, name: agentName(agent), size: 46,
                                             source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
-                        Text(agentName(agent)).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                        Spacer()
-                        // "Can work · Ben's accounts" while the switch is on.
-                        Text(guest.isOn(agent: agent, person: person.personId) ? "\(ShareLevel(role: role).title) · \(OwnAccountWords.possessive(displayName)) accounts" : ShareLevel(role: role).title)
-                            .font(.subheadline).foregroundStyle(Palette.secondary)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.tertiary)
                     }
-                    .frame(minHeight: 50).contentShape(Rectangle())
+                    .disabled(disabled)
                 }
-                .buttonStyle(.plain)
-                .disabled(disabled)
             }
         }
     }
@@ -236,8 +216,11 @@ struct PersonPageView: View {
     /// One monthly limit per shared agent: the owner's only spend control.
     private func limits(_ person: HostPerson) -> some View {
         PageSection("Monthly limit") {
-            ForEach(person.agents.keys.sorted(), id: \.self) { agent in
-                PersonLimitRow(store: store, agent: agent, name: agentName(agent), person: person)
+            PageGrid {
+                ForEach(person.agents.keys.sorted(), id: \.self) { agent in
+                    PersonLimitRow(store: store, agent: agent, name: agentName(agent), person: person, demo: spendDemo?[agent],
+                                   source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
+                }
             }
         }
     }
@@ -252,54 +235,83 @@ struct PersonPageView: View {
 
     /// What this person asked the computer to do, kept 90 days.
     private var activityRow: some View {
-        CardSection {
-            Button { showActivity = true } label: {
-                LinkRow { Label("Activity", systemImage: "list.bullet.rectangle") }
+        PageSection("Activity") {
+            PageGrid {
+                PageRow(title: "What \(displayName) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
+                    TileIcon(systemName: "list.bullet.rectangle")
+                }
             }
-            .buttonStyle(.plain)
         }
     }
 
-    private var removeSection: some View {
+    private var removeButton: some View {
         // A removal through the cloud doesn't need the Mac; the old host path does.
         let blocked = contact == nil ? disabled : working
-        return Button { confirm = .remove } label: {
-            Text("Remove \(displayName)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .contentShape(Rectangle())
+        return PageEndButton("Remove \(displayName)", role: .destructive,
+                             confirm: (title: "Remove \(displayName)?", message: removeMessage, action: "Remove")) {
+            run { await remove() }
         }
-        .buttonStyle(.plain)
         .disabled(blocked)
     }
 }
 
-/// One agent's monthly limit for this person, in the settings look.
+/// One agent's monthly limit for this person: a meter, and a menu to change it.
 private struct PersonLimitRow: View {
     let person: HostPerson
-    @State private var spend: PeopleSpend
     let name: String
+    let source: String?
+    @State private var spend: PeopleSpend
+    @State private var asking = false
+    @State private var custom = ""
 
-    init(store: BotStore, agent: String, name: String, person: HostPerson) {
+    init(store: BotStore, agent: String, name: String, person: HostPerson, demo: PeopleSpend? = nil, source: String? = nil) {
         self.person = person
         self.name = name
-        _spend = State(initialValue: PeopleSpend(store: store, agent: agent))
+        self.source = source
+        self.agent = agent
+        _spend = State(initialValue: demo ?? PeopleSpend(store: store, agent: agent))
     }
+
+    private let agent: String
+
+    private var face: some View { PersonChatAgentFace(agent: agent, name: name, size: 46, source: source) }
 
     var body: some View {
         Group {
-            if spend.people != nil {
-                PersonAgentLimit(spend: spend, personId: person.personId, name: name)
-            } else {
-                // Spend didn't load (no host, or an older one): the row is still there, as No limit.
-                HStack {
-                    Text(name).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                    Spacer()
-                    Text("No limit").font(.subheadline).foregroundStyle(Palette.secondary)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.tertiary)
+            if let people = spend.people {
+                let s = people.spend(of: person.personId)
+                Menu {
+                    ForEach(Spend.budgetPresets, id: \.self) { amount in
+                        Button(Spend.money(amount)) { set(amount) }
+                    }
+                    Button("No limit") { set(nil) }
+                    Button("Custom…") { custom = s.budget.map { String(format: "%g", $0) } ?? ""; asking = true }
+                } label: {
+                    if let budget = s.budget {
+                        PageMeterRow(title: name, value: people.line(for: person.personId), fraction: Spend.fullness(s.spent, budget)) { face }
+                    } else {
+                        PageRow(title: name, subtitle: "No limit · \(people.line(for: person.personId))") { face }
+                    }
                 }
-                .frame(minHeight: 50)
+                .buttonStyle(.plain)
+                .disabled(spend.busy != nil)
+                .accessibilityHint("Change the monthly limit")
+                .alert("Monthly limit for \(name)", isPresented: $asking) {
+                    TextField("25", text: $custom).keyboardType(.decimalPad)
+                    Button("Set") { if let amount = typed { set(amount) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Dollars a month.")
+                }
+            } else {
+                // Not loaded yet, or the host can't say: the row stays, and says nothing it doesn't know.
+                PageRow(title: name, subtitle: "") { face }
             }
         }
         .task { await spend.load() }
     }
+
+    private var typed: Double? { Double(custom.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil } }
+
+    private func set(_ budget: Double?) { Task { await spend.setBudget(person.personId, budget) } }
 }

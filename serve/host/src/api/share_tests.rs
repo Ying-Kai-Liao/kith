@@ -15,21 +15,21 @@ use kith_wire::pc;
 use serde_json::{Value, json};
 use x25519_dalek::StaticSecret;
 
-const CONTACT: &str = "ct_sam";
-const SAM: &str = "user_sam";
+pub(super) const CONTACT: &str = "ct_sam";
+pub(super) const SAM: &str = "user_sam";
 const MESSAGES: &str = "/v1/host/contacts/ct_sam/messages";
 
-async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
+pub(super) async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
     dispatch(&r.hub, &Caller::Local, method, b).await
 }
 
-struct Phone {
+pub(super) struct Phone {
     sign: SigningKey,
     box_pub: [u8; 32],
 }
 
 impl Phone {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { sign: SigningKey::from_bytes(&[7u8; 32]), box_pub: x25519_pub(&StaticSecret::from([9u8; 32])) }
     }
 
@@ -41,7 +41,7 @@ impl Phone {
 }
 
 /// The cloud's state with Sam's contact: `live`, at `base`, and the account ids the owner holds revoked.
-fn state(r: &Rig, phone: &Phone, live: bool, base: i64, revoked: &[&str]) -> Value {
+pub(super) fn state(r: &Rig, phone: &Phone, live: bool, base: i64, revoked: &[&str]) -> Value {
     let directory = json!({"devices": [phone.listed()], "computers": [{"userId": "user_owner",
         "computerId": r.hub.identity.computer_id(), "signKey": r.hub.identity.sign_pub_b64(),
         "boxKey": r.hub.identity.box_pub_b64()}]});
@@ -62,12 +62,12 @@ fn state(r: &Rig, phone: &Phone, live: bool, base: i64, revoked: &[&str]) -> Val
         "memberships": members, "contacts": [contact]})
 }
 
-async fn pull(r: &Rig) {
+pub(super) async fn pull(r: &Rig) {
     cloud::pull(&r.hub, &cloud::url(&r.hub.store).unwrap()).await.unwrap();
 }
 
 /// A computer whose owner has Sam as a live contact (base 1) and two agents.
-async fn with_sam() -> (Rig, Phone) {
+pub(super) async fn with_sam() -> (Rig, Phone) {
     let r = Rig::new().await;
     r.owner_bot("house");
     r.owner_bot("money");
@@ -83,7 +83,7 @@ fn share_args(request: &str, agents: Value) -> Value {
     json!({"userId": SAM, "requestId": request, "agents": agents})
 }
 
-fn house_ask() -> Value {
+pub(super) fn house_ask() -> Value {
     json!([{"agent": "house", "level": "ask"}])
 }
 
@@ -97,7 +97,7 @@ async fn system_of(r: &Rig, n: usize) -> Value {
     page["messages"].as_array().unwrap()[n]["share"].clone()
 }
 
-async fn share(r: &Rig, request: &str, agents: Value) -> Value {
+pub(super) async fn share(r: &Rig, request: &str, agents: Value) -> Value {
     call(r, "shareAgent", share_args(request, agents)).await.unwrap()
 }
 
@@ -167,7 +167,7 @@ async fn the_persons_open_bound_invite_is_reused_for_another_share() {
 }
 
 /// Sam has accepted the bound invite of a first share: bound, in.
-async fn sam_is_in(r: &Rig) -> (String, String) {
+pub(super) async fn sam_is_in(r: &Rig) -> (String, String) {
     let out = share(r, "req-1", house_ask()).await;
     let invite = system_of(r, 0).await["inviteId"].as_str().unwrap().to_owned();
     let listed = [Listed {

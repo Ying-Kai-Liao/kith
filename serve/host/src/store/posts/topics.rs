@@ -24,20 +24,30 @@ pub fn topic_key(agent: &str, topic: &str) -> String {
 }
 
 /// The slug a key carries for `agent`, when it is a topic: a post made with no fold has a key of its own (32 hex digits),
-/// which is no topic.
+/// which is no topic, and a room run's fold (`r<8 hex>-<fold>`, `feed::agent::room_fold`) is the room's card, which a
+/// guest steered: the owner's runs neither read nor end it as their own topic.
 pub fn topic_of<'a>(agent: &str, key: &'a str) -> Option<&'a str> {
     let slug = key.strip_prefix("tool:")?.strip_prefix(agent)?.strip_prefix(':')?;
     let anonymous = slug.len() == 32 && slug.bytes().all(|b| b.is_ascii_hexdigit());
-    (!slug.is_empty() && !anonymous).then_some(slug)
+    (!slug.is_empty() && !anonymous && !room_folded(slug)).then_some(slug)
+}
+
+/// Whether `slug` has the shape `feed::agent::room_fold` gives a room run's fold.
+fn room_folded(slug: &str) -> bool {
+    let b = slug.as_bytes();
+    b.len() > 10 && b[0] == b'r' && b[9] == b'-' && b[1..9].iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl Store {
     /// Ends `agent`'s topic `topic` at `now`. A topic that is over (by an earlier end or by its `until`) or not there
-    /// answers so and changes nothing.
+    /// answers so and changes nothing; a room's card (`topic_of`) is not there.
     pub fn end_topic(&self, agent: &str, topic: &str, now: i64) -> Result<Ended> {
+        let key = topic_key(agent, topic);
+        if topic_of(agent, &key).is_none() {
+            return Ok(Ended::Unknown);
+        }
         let c = self.db.locked();
         let tx = c.unchecked_transaction()?;
-        let key = topic_key(agent, topic);
         let Some(mut p) =
             tx.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE fold_key = ?1"), [&key], row_post).optional()?
         else {

@@ -115,7 +115,11 @@ fn the_tool_list_follows_the_environment() {
             "feed_end",
             "follow_up",
             "follow_ups",
-            "follow_up_cancel"
+            "follow_up_cancel",
+            "routine_add",
+            "routines",
+            "routine_remove",
+            "ask_agent"
         ]
     );
     // the Feed is the owner's: an owner token on a run that names a person is not offered it
@@ -132,7 +136,11 @@ fn the_tool_list_follows_the_environment() {
     assert!(!names(&invitee).contains(&"feed_post".to_owned()));
     // follow-ups are the owner's alone: not a room person's, not an invitee's
     for guest in [&room, &invitee] {
-        assert!(!names(guest).iter().any(|n| n.starts_with("follow_up")));
+        assert!(
+            !names(guest)
+                .iter()
+                .any(|n| n.starts_with("follow_up") || n.starts_with("routine"))
+        );
     }
     // a token with no socket is no way to ask
     assert_eq!(names(&Env::with(&[("KITH_ASK_TOKEN", "t")])).len(), 3);

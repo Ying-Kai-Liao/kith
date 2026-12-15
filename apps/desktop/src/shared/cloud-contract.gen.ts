@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'd4d82a1042c8a459158b18a25cb987dfd4a01ae447675e93dd83668e74e1accb'
+export const CONTRACT_SHA256 = '023e38f44402aee1453b86f9eba9e8ac512edc575c2fb1bcf860b2a230414edf'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -200,6 +200,7 @@ export interface CloudComputer {
   claimedAt?: number | null
   access?: ComputerAccess | null
   role?: ComputerRole | null
+  membershipId?: string | null
 }
 
 export interface ComputerClaimed {
@@ -310,6 +311,23 @@ export interface Membership {
   name?: string | null
 }
 
+/** A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it. */
+export interface HostLeft {
+  membershipId: string
+  userId: string
+  inviteId: string
+  leftAt: number
+}
+
+/** Body of a leave: the membership the caller holds on that computer (a late copy naming an older one changes nothing). */
+export interface LeaveComputer {
+  membershipId: string
+}
+
+export interface LeftAck {
+  membershipIds: string[]
+}
+
 /** An active bot device of this computer. */
 export interface BotDevice {
   botDeviceId: string
@@ -331,6 +349,7 @@ export interface HostState {
   peerRequests?: HostPeerRequest[] | null
   peers?: HostPeer[] | null
   contacts?: HostContact[] | null
+  left?: HostLeft[] | null
 }
 
 /** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner made the contact (invited or added the other account) and absent from a cloud that predates it: a host then takes it as true; it stays for old hosts, which only end a contact they made. ender says who ended it (null while live; absent from a cloud that predates codes, a host then reads it from endedBy). base is the contact's fresh start: a re-live after an end raises it, and a person made at an older base is forgotten whole. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it. */
@@ -664,6 +683,9 @@ export interface Types {
   HostGrant: HostGrant
   HostAccessRequest: HostAccessRequest
   Membership: Membership
+  HostLeft: HostLeft
+  LeaveComputer: LeaveComputer
+  LeftAck: LeftAck
   BotDevice: BotDevice
   HostState: HostState
   HostContact: HostContact
@@ -767,6 +789,8 @@ export const ROUTES = {
   hostUnclaim: { method: 'POST', path: 'v1/host/unclaim', pattern: /^\/v1\/host\/unclaim$/, kind: 'json', response: 'EmptyAnswer' },
   hostCreateInvite: { method: 'POST', path: 'v1/host/invites', pattern: /^\/v1\/host\/invites$/, kind: 'json', request: 'CreateInvite', response: 'OkAnswer' },
   hostRevokeInvite: { method: 'POST', path: 'v1/host/invites/{inviteId}/revoke', pattern: /^\/v1\/host\/invites\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
+  leaveComputer: { method: 'POST', path: 'v1/computers/{computerId}/leave', pattern: /^\/v1\/computers\/([A-Za-z0-9_-]{1,64})\/leave$/, kind: 'json', request: 'LeaveComputer', response: 'OkAnswer' },
+  hostLeftAck: { method: 'POST', path: 'v1/host/left/ack', pattern: /^\/v1\/host\/left\/ack$/, kind: 'json', request: 'LeftAck', response: 'OkAnswer' },
   hostRevokeMembership: { method: 'POST', path: 'v1/host/memberships/{membershipId}/revoke', pattern: /^\/v1\/host\/memberships\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
   hostRevokePerson: { method: 'POST', path: 'v1/host/people/revoke', pattern: /^\/v1\/host\/people\/revoke$/, kind: 'json', request: 'PersonRevoke', response: 'PersonRevoked' },
   hostUnrevokePerson: { method: 'POST', path: 'v1/host/people/unrevoke', pattern: /^\/v1\/host\/people\/unrevoke$/, kind: 'json', request: 'PersonRevoke', response: 'PersonRevoked' },
@@ -845,6 +869,8 @@ export interface Responses {
   hostUnclaim: EmptyAnswer
   hostCreateInvite: OkAnswer
   hostRevokeInvite: OkAnswer
+  leaveComputer: OkAnswer
+  hostLeftAck: OkAnswer
   hostRevokeMembership: OkAnswer
   hostRevokePerson: PersonRevoked
   hostUnrevokePerson: PersonRevoked
@@ -887,6 +913,8 @@ export interface Requests {
   hostPeerNonce: HostNonce
   hostPeerDecision: HostDecision
   hostCreateInvite: CreateInvite
+  leaveComputer: LeaveComputer
+  hostLeftAck: LeftAck
   hostRevokePerson: PersonRevoke
   hostUnrevokePerson: PersonRevoke
   addContact: AddContact
@@ -940,6 +968,8 @@ export const paths = {
   hostUnclaim: () => `v1/host/unclaim`,
   hostCreateInvite: () => `v1/host/invites`,
   hostRevokeInvite: (inviteId: string) => `v1/host/invites/${inviteId}/revoke`,
+  leaveComputer: (computerId: string) => `v1/computers/${computerId}/leave`,
+  hostLeftAck: () => `v1/host/left/ack`,
   hostRevokeMembership: (membershipId: string) => `v1/host/memberships/${membershipId}/revoke`,
   hostRevokePerson: () => `v1/host/people/revoke`,
   hostUnrevokePerson: () => `v1/host/people/unrevoke`,
@@ -1061,7 +1091,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DeviceList: { fields: { devices: '[CloudDevice]' } },
     ClaimChallenge: { fields: { claimId: 'string', nonce: 'string', expiresAt: 'int' } },
     CompleteClaim: { fields: { signKey: 'string', boxKey: 'string', sig: 'string', computerId: 'string', name: 'string', platform: 'HostPlatform', device: 'string?', version: 'string' } },
-    CloudComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', device: 'string?', signKey: 'string', boxKey: 'string?', version: 'string?', online: 'bool?', lastSeenAt: 'int?', claimedAt: 'int?', access: 'ComputerAccess?', role: 'ComputerRole?' } },
+    CloudComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', device: 'string?', signKey: 'string', boxKey: 'string?', version: 'string?', online: 'bool?', lastSeenAt: 'int?', claimedAt: 'int?', access: 'ComputerAccess?', role: 'ComputerRole?', membershipId: 'string?' }, mayOmit: ['membershipId'] },
     ComputerClaimed: { fields: { computer: 'CloudComputer' } },
     ComputerList: { fields: { computers: '[CloudComputer]' } },
     RenameComputer: { fields: { name: 'string' } },
@@ -1078,8 +1108,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostGrant: { fields: { grantId: 'string', deviceKey: 'string', deviceName: 'string?', platform: 'string?', scopes: '[string]?', userId: 'string?' } },
     HostAccessRequest: { fields: { requestId: 'string', userId: 'string?', deviceKey: 'string', deviceName: 'string', platform: 'string', email: 'string?', commit: 'string', hostNonce: 'string?', deviceNonce: 'string?', createdAt: 'int', expiresAt: 'int' }, mayOmit: ['hostNonce', 'deviceNonce'] },
     Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' } },
+    HostLeft: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', leftAt: 'int' } },
+    LeaveComputer: { fields: { membershipId: 'string' } },
+    LeftAck: { fields: { membershipIds: '[string]' } },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
-    HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
+    HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?', left: '[HostLeft]?' }, mayOmit: ['left'] },
     HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' } },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
