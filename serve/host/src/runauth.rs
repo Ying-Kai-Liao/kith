@@ -1976,10 +1976,10 @@ mod tests {
         }
     }
 
-    // An owner run of a group channel thread carries the room in its token, so a follow-up set from it is refused: its own
-    // channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's resume or a wake (no KITH_ROOM; the room comes
-    // from the thread record), and a thread with no private mark and no chat (`channel:<key>`). The owner's private thread
-    // (KITH_ROOM its 1:1, or a resume of it) still sets one.
+    // An owner run of a group channel thread carries the room in its token, so a follow-up, an ask of another agent and a
+    // routine set from it are refused: its own channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's
+    // resume or a wake (no KITH_ROOM; the room comes from the thread record), and a thread with no private mark and no
+    // chat (`channel:<key>`). The owner's private thread (KITH_ROOM its 1:1, or a resume of it) still sets a follow-up.
     #[test]
     fn an_owner_run_in_a_group_carries_the_room_and_cannot_set_a_follow_up() {
         let t = open_table();
@@ -1990,17 +1990,33 @@ mod tests {
         assert_eq!(owner_group_room(None, None), None);
         assert_eq!(owner_group_room(Some(ThreadRoom::Private), Some(group.clone())), None, "the thread record wins");
         let pid = std::cell::Cell::new(10);
-        let ask = |room: Option<String>, owner_channel: bool| {
+        let call = |room: Option<String>, owner_channel: bool, line: Value| {
             pid.set(pid.get() + 1);
             let who = owner_env_identity("echo", "wk#1", None, owner_channel, room);
-            let token = t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap();
-            let l =
-                json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
+            let mut l = line;
+            l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
             authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
         };
+        let follow_up = json!({"method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
+        let ask = |room: Option<String>, owner_channel: bool| call(room, owner_channel, follow_up.clone());
+        // Each line a group's text must not reach: a follow-up, asking another agent (`ask_agent`) and a standing job
+        // (`routine_add`); each is judged on the token the real mint gave.
+        let lines = [
+            ("followUp", follow_up.clone()),
+            ("askAgent", json!({"method": "askAgent", "agent": "coder", "task": "t"})),
+            ("routineAdd", json!({"method": "routineAdd", "every": 3600, "task": "t"})),
+        ];
         let refused = |room: Option<String>, what: &str| {
-            let Err(Response::Line(got)) = ask(room, false) else { panic!("{what}: the follow-up was not refused") };
-            assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some("room")), "{what}");
+            for (method, line) in &lines {
+                let Err(Response::Line(got)) = call(room.clone(), false, line.clone()) else {
+                    panic!("{what}: {method} was not refused")
+                };
+                assert_eq!(
+                    (got["ok"].clone(), got["reason"].as_str()),
+                    (json!(false), Some("room")),
+                    "{what}: {method}"
+                );
+            }
         };
         refused(owner_group_room(None, Some(group.clone())), "the group's channel run");
         refused(owner_group_room(Some(ThreadRoom::Group(group.clone())), None), "a resumed group thread");
