@@ -410,11 +410,11 @@ export class FakeHost {
       case 'recentFolders':
         return { folders: [{ path: '/Users/demo/Workspace/run-club-site', name: 'run-club-site', project: 'run-club-site' }] }
       case 'setRoomProject': {
-        const room = this.bots.get(str('botId'))
+        const room = this.bots.get(str('room'))
         if (!room || room.kind !== 'group') throw fail('No such room.')
         room.folder = this.roomFolder(b.clear ? null : str('project'))
         this.emitBot(room)
-        return { folder: room.folder }
+        return { room: room.id, project: b.clear ? null : str('project'), folder: room.folder }
       }
       case 'accessRequests':
         return { requests: [] }
