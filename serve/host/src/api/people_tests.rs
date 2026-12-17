@@ -262,3 +262,23 @@ async fn a_failed_invites_undo_does_not_keep_a_grant_only_a_used_invite_once_off
     assert!(r.allowed("ben", "money"), "access the owner set stays");
     assert!(r.hub.store.person("ben").is_some(), "the person with a used invite stays");
 }
+
+/// S7: kith-auth already holds a held invite's grant, so a refresh during the cloud post copies it into the mirror. The
+/// failed invite's undo must not read that copy as the owner's grant: it removes it and brings the mirror back in step.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_failed_invites_undo_removes_its_grant_a_mid_post_mirror_refresh_copied() {
+    let r = Rig::new().await;
+    let (a, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
+    crate::remote::members::refresh_mirror(&r.hub).await;
+    assert!(
+        r.hub.store.person("ben").is_some_and(|p| p.agents.contains_key("house")),
+        "the refresh mirrored the pending grant"
+    );
+    r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
+    release.notify_one();
+    let e = a.await.unwrap().unwrap_err();
+    assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
+    assert!(!r.allowed("ben", "house"), "the failed invite's grant was removed");
+    assert!(r.hub.store.person("ben").is_none_or(|p| !p.agents.contains_key("house")), "the mirror no longer lists it");
+}
