@@ -80,6 +80,8 @@ const pages = [
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // The agent Access tab's Give it a key sheet: saved keys by service, none left, a failed grant, and Add a new key.
+  { name: 'give-key', path: '/give-key.html', widths: { wide: 1100 } },
   // Settings > Shared with you: the list of sharers, a sharer's page, and the page with the Try again alert.
   { name: 'shared', path: '/shared.html', widths: { wide: 1280 } },
   // Settings › Chat's Hidden agents row, and its sheet on one Mac, on two (one offline) and empty.
