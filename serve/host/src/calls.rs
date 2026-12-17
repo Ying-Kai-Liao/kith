@@ -99,6 +99,8 @@ pub struct Calls {
 }
 
 impl Calls {
+    /// A missing or unreadable `call-floor.json` starts the history empty (fail open for one day's count): the host
+    /// must still start, and the 10-minute gap and the one-call-at-a-time rule keep holding in memory.
     pub fn open(path: Option<PathBuf>, ring_ms: i64) -> Self {
         let rung = path
             .as_ref()
