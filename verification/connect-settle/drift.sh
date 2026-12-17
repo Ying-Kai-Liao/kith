@@ -11,7 +11,7 @@ set -euo pipefail
 # The commit at which the model was last confirmed to describe the files below. Written by architect 2026-12-18 as a
 # design model before cards/connect.rs existed; confirmed against the code by the connect-card host PR (2026-12-18): the
 # settle in cards/connect/settle.rs follows the rules in ConnectSettle.tla's header, and run.sh is as expected.
-SYNC=352ea4c4e423dddca3771863c43b705660cdf2d3
+SYNC=b3ab4dd5905413b5ac1639e9994cdf2736dda017
 
 FILES=(
   serve/host/src/cards/connect.rs   # the connect card: request, plan, respond (Not now), connectStart/Check, the sweep and start recovery
