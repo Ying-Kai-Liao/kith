@@ -27,6 +27,7 @@ import { AccountsView } from './AccountsView'
 import { LinkChatRow, ReplyCardsRow, ScheduleMessagesRow } from './LinkChatRow'
 import { errorText, isMac, thisMac } from './parts'
 import { BackupChains } from './BackupChain'
+import { HiddenAgents, hiddenCaption, useHiddenAgents } from './HiddenAgents'
 import { UsageLimits } from './UsageLimits'
 import { SpendSection } from '../usage/SpendSection'
 import { VoiceChatSettingsView } from './VoiceChatSettingsView'
@@ -223,7 +224,7 @@ function AccountSettings() {
   )
 }
 
-/** Crew order, linked chats and backups; then the display and system preferences. */
+/** Crew order, linked chats, backups and hidden agents; then the display and system preferences. */
 function CrewSettings() {
   const [crewOrder, setCrewOrder] = usePref(prefs.crewOrder)
   const [textSize, setTextSize] = usePref(prefs.textSize)
@@ -237,6 +238,8 @@ function CrewSettings() {
   const [island, setIsland] = useState(false)
   useEffect(() => void window.kith.island.enabled().then(setIsland), [])
   const [backups, setBackups] = useState(false)
+  const [hiddenOpen, setHiddenOpen] = useState(false)
+  const hidden = useHiddenAgents()
 
   return (
     <>
@@ -254,6 +257,15 @@ function CrewSettings() {
           </VStack>
           <Icon name="chevron.right" size={11} color="var(--secondary)" />
         </button>
+        {hidden ? (
+          <button className="settings-row settings-nav-row" onClick={() => setHiddenOpen(true)}>
+            <VStack grow className="settings-stack">
+              <span>Hidden agents</span>
+              <Text size="caption" tone="secondary">{hiddenCaption(hidden.count)}</Text>
+            </VStack>
+            <Icon name="chevron.right" size={11} color="var(--secondary)" />
+          </button>
+        ) : null}
       </CardSection>
       <CardSection title="Display">
         <ValueRow label="Text size">
@@ -299,6 +311,12 @@ function CrewSettings() {
         <ModalHeader title="Backups" />
         <div className="settings-devices-body">
           <BackupChains />
+        </div>
+      </Sheet>
+      <Sheet className="settings-sheet" open={hiddenOpen && hidden !== null} onClose={() => setHiddenOpen(false)} width={460}>
+        <ModalHeader title="Hidden agents" />
+        <div className="settings-devices-body">
+          <HiddenAgents hosts={hidden?.hosts ?? []} />
         </div>
       </Sheet>
     </>
