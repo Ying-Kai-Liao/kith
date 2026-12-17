@@ -1,0 +1,57 @@
+/* Settings › Shared with you: the list of sharers and one sharer's page. */
+.shared-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+}
+.shared-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shared-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.shared-back {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--secondary);
+}
+.shared-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+}
+.shared-head .kc-sky {
+  flex: none;
+  border-radius: 50%;
+}
+.shared-paid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shared-alert {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-l, 18px);
+  background: var(--kith-panel);
+}
+/* The end button is red, like the iPhone's. */
+.shared-page .styled-button.shared-leave {
+  align-self: stretch;
+  color: var(--danger);
+}
