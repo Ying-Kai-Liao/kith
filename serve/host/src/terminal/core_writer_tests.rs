@@ -82,6 +82,8 @@ pub(crate) struct World {
     pub answer_session: Option<&'static str>,
     /// (agent, room, join epoch, conversation): the one conversation of a room's epoch that `hostclaim.ensure` answers.
     pub epochs: Vec<(String, String, i64, String)>,
+    /// `hostclaim.stop` answers as a core that is down, this many times (the stop is not applied).
+    pub stop_lost: u32,
 }
 
 /// An ended claim of `conv` as the core would list it.
@@ -359,6 +361,10 @@ impl World {
                 data(json!({"stored": true, "applied": kind}))
             }
             "hostclaim.stop" => {
+                if self.stop_lost > 0 {
+                    self.stop_lost -= 1;
+                    return Answer::Down { why: "the stop got no answer".into(), lost: false };
+                }
                 let requeue = p["requeue"] == true;
                 let Some(c) = self.claims.iter_mut().find(|c| c.id == id && LIVE.contains(&c.state.as_str())) else {
                     return data(json!({"kill": null}));

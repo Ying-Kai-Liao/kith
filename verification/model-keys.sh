@@ -7,11 +7,13 @@
 #   verification/model-keys.sh drift BASE MODEL...   runs verification/MODEL/drift.sh for each MODEL (a folder name) and reports
 #                                                    covered code changed since SYNC. With MODEL_DRIFT_STRICT=1 (a pull
 #                                                    request) a change (git diff BASE...HEAD, a move counted as delete and
-#                                                    add) that leaves SYNC where BASE had it and either touches a covered
-#                                                    file that differs from SYNC, or deletes or moves away one BASE covered
-#                                                    along with its FILES line, is an ::error and exit 1, unless a line
-#                                                    "model unchanged: MODEL[, MODEL]" in a commit message in BASE..HEAD or
-#                                                    in the PR body (PR_BODY, as it was at the last push) names the model.
+#                                                    add) that touches a covered file which differs between SYNC and HEAD
+#                                                    (SYNC moved or not: a SYNC moved before a later edit does not cover
+#                                                    it), or that leaves SYNC where BASE had it and deletes or moves away
+#                                                    one BASE covered along with its FILES line, is an ::error and exit 1,
+#                                                    unless a line starting "model unchanged: MODEL[, MODEL]" in a commit
+#                                                    message in BASE..HEAD or in the PR body (PR_BODY, as it was at the last
+#                                                    push) names the model.
 #                                                    Otherwise covered drift is a ::warning. A drift.sh that cannot run
 #                                                    (exit 2) is an ::error, exit 1.
 #
@@ -60,16 +62,17 @@ sync_at() { git -C "$ROOT" show "$1:verification/$2/drift.sh" 2>/dev/null | sed 
 
 drift() {
   local base=$1; shift
-  local zero=0000000000000000000000000000000000000000 touched="" bad=0 m out code sync skill hit dropped fault msgs waivers
+  local zero=0000000000000000000000000000000000000000 touched="" bad=0 m out code sync skill hit dropped fault msgs waivers stale t
   if [[ -z $base || $base == "$zero" ]] || ! git -C "$ROOT" cat-file -e "$base^{commit}" 2>/dev/null; then
     base=$(git -C "$ROOT" merge-base origin/main HEAD 2>/dev/null || true)
   fi
   # --no-renames: a covered file moved elsewhere must show under its old path too
   [[ -z $base ]] || touched=$(git -C "$ROOT" diff --no-renames --name-only "$base...HEAD")
   # A waiver names its models: a batch PR carries every member's commits, so one change's waiver must not speak for
-  # another model. The messages are read whole first: grep -q in a pipe stops at the first hit, and pipefail loses it.
+  # another model. It starts its line, so this gate's own error text quoted in a PR body is not one. The messages are
+  # read whole first: grep -q in a pipe stops at the first hit, and pipefail loses it.
   msgs=${PR_BODY:-}$'\n'$([[ -z $base ]] || git -C "$ROOT" log --format=%B "$base..HEAD")
-  waivers=$(tr '[:upper:]' '[:lower:]' <<<"$msgs" | grep -oE 'model unchanged: *[a-z0-9-]+( *, *[a-z0-9-]+)*' \
+  waivers=$(tr '[:upper:]' '[:lower:]' <<<"$msgs" | tr -d '\r' | grep -oE '^model unchanged: *[a-z0-9-]+( *, *[a-z0-9-]+)*' \
     | sed 's/^model unchanged://' | tr ',' '\n' | tr -d ' ' || true)
   summary=${GITHUB_STEP_SUMMARY:-/dev/null}
   for m in "$@"; do
@@ -86,11 +89,17 @@ drift() {
         | grep -Fxv -f <(printf '%s\n' "$hit") || true)
     fi
     fault=""
-    if [[ ${MODEL_DRIFT_STRICT:-} == 1 && -n $base && $sync == "$(sync_at "$base" "$m")" ]] && ! grep -qxF "$m" <<<"$waivers"; then
-      fault=$({ (( code == 0 )) || printf '%s\n' "$hit"; printf '%s\n' "$dropped"; } | listed)
+    if [[ ${MODEL_DRIFT_STRICT:-} == 1 && -n $base ]] && ! grep -qxF "$m" <<<"$waivers"; then
+      # a touched covered file counts when it differs between SYNC and HEAD, whether or not this change moved SYNC; a dropped
+      # one only when SYNC stayed (a moved SYNC is the re-read that dropped it)
+      stale=$(while IFS= read -r t; do
+        [[ -z $t ]] || git -C "$ROOT" diff --quiet "$sync" HEAD -- "$t" 2>/dev/null || echo "$t"
+      done <<<"$hit")
+      [[ $sync == "$(sync_at "$base" "$m")" ]] || dropped=""
+      fault=$(printf '%s\n%s\n' "$stale" "$dropped" | listed)
     fi
     if [[ -n $fault ]]; then
-      echo "::error title=model drift::$m: this change touched covered code ($fault) and left SYNC at ${sync:0:9}. Re-read verification/$m against the code, run its run.sh, move SYNC in drift.sh (CLAUDE.md, TLA+ models). If the model still describes the code, put \"model unchanged: $m\" and why in a commit message and push (an empty commit works; re-running this job does not re-read an edited PR body). That speaks for this change only: SYNC stays behind."
+      echo "::error title=model drift::$m: this change touched covered code ($fault) that differs from SYNC ${sync:0:9}. Re-read verification/$m against the code, run its run.sh, move SYNC in drift.sh (CLAUDE.md, TLA+ models). If the model still describes the code, put \"model unchanged: $m\" and why in a commit message and push (an empty commit works; re-running this job does not re-read an edited PR body). That speaks for this change only: SYNC stays behind."
       bad=1
     fi
     if (( code == 0 )); then
@@ -112,5 +121,5 @@ case "${1:-}" in
         rows | while IFS=$'\t' read -r m _; do echo "${m//-/_}_key=$2-$m-$(hash_of "$m")"; done ;;
   hash) hash_of "${2:?model-keys.sh: hash wants MARKER}" ;;
   drift) shift; drift "$@" ;;
-  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

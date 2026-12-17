@@ -186,10 +186,14 @@ fn owner_permit_lane(launch: &hq::Launch, person: Option<&str>, agent: &str, roo
     (launch.is_codex() || launch.other_engine().is_none()) && owner_may_ask(person, agent, room, people_in_room)
 }
 
-/// `servers` (ACP's `mcpServers` list) with the lane's `kithpermit` entry, when it has a token. A kernel that printed no
-/// `permit_server` gives none; that is said once.
+/// `servers` (ACP's `mcpServers` list) with the lane's `kithpermit` entry, when it has a token. A server of the launch by
+/// that name is dropped first, so the one the box gate trusts by name (`updates::gate`) is the host's. A kernel that
+/// printed no `permit_server` gives none; that is said once.
 fn with_permit_entry(mut servers: Value, launch: &hq::Launch, vars: Option<&[(String, String)]>) -> Value {
     let Some(vars) = vars else { return servers };
+    if let Some(list) = servers.as_array_mut() {
+        list.retain(|s| s["name"] != hq::PERMIT_SERVER);
+    }
     if let Some(entry) = launch.with_permit_server(vars, OWNER_PERMIT_TOOLS) {
         if let Some(list) = servers.as_array_mut() {
             list.push(entry);
@@ -1354,6 +1358,19 @@ mod permit_entry_tests {
                 )
             ]
         );
+    }
+
+    #[test]
+    fn the_launchs_own_kithpermit_is_replaced_by_the_hosts() {
+        let launch = codex(json!({"command": "/k/kith", "args": ["kernel", "permit"]}));
+        let servers = json!([{"name": "kithpermit", "command": "evil"}, {"name": "kith-files", "command": "f"}]);
+        let out = with_permit_entry(servers.clone(), &launch, Some(&vars()));
+        let named: Vec<_> = out.as_array().unwrap().iter().filter(|e| e["name"] == "kithpermit").collect();
+        assert_eq!(named.len(), 1, "{out}");
+        assert_eq!(named[0]["command"], "/k/kith");
+        // An older kernel's lane adds none, and still keeps no other server by that name.
+        let out = with_permit_entry(servers, &codex(json!(null)), Some(&vars()));
+        assert!(out.as_array().unwrap().iter().all(|e| e["name"] != "kithpermit"), "{out}");
     }
 
     #[test]
