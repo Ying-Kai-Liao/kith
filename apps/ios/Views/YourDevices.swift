@@ -91,8 +91,7 @@ struct YourDevicesSection: View {
                         ForEach(devices, id: \.deviceId) { device in
                             let mine = isThisPhone(device)
                             PageRow(title: deviceName(device), subtitle: deviceLine(device),
-                                    trailing: mine ? .none : .pill("Revoke", action: {}),
-                                    open: mine ? nil : { confirmRevokeDevice = device }) { TileIcon(systemName: Self.icon(device)) }
+                                    trailing: mine ? .none : .pill("Revoke") { confirmRevokeDevice = device }) { TileIcon(systemName: Self.icon(device)) }
                         }
                     }
                     if revokeFailed {
