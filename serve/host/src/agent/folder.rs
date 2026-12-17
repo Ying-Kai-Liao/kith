@@ -3,8 +3,9 @@
 //! terminal. A place's pick is kept in the store under `lane_key("folder", bot, lane)`; a place without one takes
 //! the bot's default project, then the bot's own `cwd` (its managed workspace, or the folder it was given).
 //!
-//! A group's members each work in their own pick for the group's lane, else their own default: a group has no
-//! folder of its own.
+//! A group room may have a project of its own (`setRoomProject`, kept in the room's `BotConfig.project`): each member's
+//! lane in the room works in it unless the member has a pick for that lane, so an agent that joins later works in it
+//! from its first turn. A room without one leaves its members on their own default.
 
 use crate::agent::hq::{self, Project, ProjectExt as _};
 use crate::agent::workspace;
@@ -96,8 +97,24 @@ pub fn default_of(cfg: &BotConfig) -> (Option<&str>, Option<&str>) {
     }
 }
 
+/// The place's own pick, then the project of the room the lane is in, then the bot's default project, then its `cwd`.
 pub fn effective(store: &Store, cfg: &BotConfig, lane: &Lane) -> Effective {
-    choose(Pick::load(store, &cfg.id, lane), cfg.project.as_deref())
+    let room = room_project(store, &cfg.id, lane);
+    choose(Pick::load(store, &cfg.id, lane), room.as_deref().or(cfg.project.as_deref()))
+}
+
+/// Whether `bot`'s `lane` works in the bot's default: it has no pick of its own and is in no room with a project.
+pub fn follows_default(store: &Store, bot: &str, lane: &Lane) -> bool {
+    Pick::load(store, bot, lane).is_none() && room_project(store, bot, lane).is_none()
+}
+
+/// The project of the group room `lane` is in, when it is a lane of another bot's (a room) and the room has one.
+pub fn room_project(store: &Store, bot: &str, lane: &Lane) -> Option<String> {
+    if lane.chat == bot {
+        return None;
+    }
+    let room = store.bot(&lane.chat).ok().flatten().filter(|r| !r.deleted && r.config.is_group())?;
+    room.config.project.filter(|p| !p.is_empty())
 }
 
 /// What an agent for a place is started with.
