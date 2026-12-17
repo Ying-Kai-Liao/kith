@@ -4,11 +4,13 @@ import SwiftUI
 /// The pages an agent's page opens (mock keys a:, agadv:, agkeys:, perms:, aga:, and the memory and routines lists).
 enum AgentSubpage: Hashable {
     case advanced, keys, permissions, people, memory, routines, topics, accounts, backups
+    /// One connection (a connector's id), opened from the Connections rows.
+    case connection(String)
 
     /// Pages drawn on the v5 inner-page shell, which brings its own bar and scroll.
     var usesInnerPage: Bool {
         switch self {
-        case .advanced, .permissions, .accounts, .backups, .routines, .memory: true
+        case .advanced, .permissions, .accounts, .backups, .routines, .memory, .connection: true
         default: false
         }
     }
@@ -42,6 +44,7 @@ enum AgentSubpage: Hashable {
         case .topics: "text.bubble"
         case .accounts: "person.crop.circle"
         case .backups: "externaldrive"
+        case .connection: "link"
         }
     }
 
@@ -56,6 +59,7 @@ enum AgentSubpage: Hashable {
         case .topics: "Topics"
         case .accounts: "Accounts"
         case .backups: "Backups"
+        case .connection: "Connection"
         }
     }
 }
@@ -90,6 +94,10 @@ struct AgentPageView: View {
     @State private var browsingExtensions = false
     @State private var addingConnector = false
     @State private var removingConnector: KithAgentConnector?
+    @State private var connectingApp: ComposioApp?
+    @State private var keyingConnector: InstalledConnector?
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.openURL) private var openURL
 
     init(botId: String, request: DetailsRequest, call: CallAction?) {
         self.botId = botId
@@ -168,8 +176,23 @@ struct AgentPageView: View {
             }
         ) {
             guard let c = removingConnector else { return [] }
-            return [DialogAction("Remove", destructive: true) { Task { await tools.disconnect(c.name, model) } }]
+            return [DialogAction("Remove", destructive: true) {
+                Task {
+                    await tools.disconnect(c.name, model)
+                    if case .connection(c.name) = path.last { pop() }
+                }
+            }]
         }
+        .kithSheet(item: $connectingApp) { app in
+            // The sign-in only; this agent gets it below, so the sheet doesn't ask who else may use it.
+            ComposioConnectSheet(app: app, picker: false) {
+                Task {
+                    await tools.connect(ComposioApp.connectorId(app.slug), model)
+                }
+            }
+        }
+        .kithSheet(item: $keyingConnector) { c in ConnectorCredentialEditor(connector: c) }
+        .onChange(of: keyingConnector) { _, now in if now == nil { Task { await tools.refresh(model) } } }
         // A card approval or an install elsewhere changes what the agent holds; read it again.
         .task(id: model.installedConnectors.map(\.id)) { await tools.refresh(model) }
         .onChange(of: browsingExtensions) { _, open in if !open { Task { await tools.refresh(model) } } }
@@ -198,9 +221,12 @@ struct AgentPageView: View {
                             openUsage: { showingUsage = true }, openPeople: { path.append(.people) }, openTopics: { path.append(.topics) })
                 FollowUpsSection(followUps: KithFollowUps.group(jobs: kith?.info?.schedules ?? [], ended: kith?.info?.followUpsEnded ?? [], botId: botId), store: model, botId: botId) { kith?.adopt($0) }
                 AgentRoutinesSection(kith: kith) { path.append(.routines) }
-                AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
-                                       add: { addingConnector = true }, remove: { removingConnector = $0 })
-                    .id("connectors-and-skills")
+                AgentConnectionsSection(agentName: name, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
+                                        add: { addingConnector = true }, retry: { Task { await tools.refresh(model) } },
+                                        actions: connectionActions)
+                    .id("connections")
+                AgentSkillsSection(info: kith?.info, seeAll: { browsingExtensions = true })
+                    .id("skills")
                 settingsRows(bot)
             }
             .actions { actions }
