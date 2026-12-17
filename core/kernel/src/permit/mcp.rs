@@ -4,6 +4,7 @@
 
 use super::Env;
 use super::access::{request_access, request_secret};
+use super::ask_agent;
 #[cfg(unix)]
 use super::bug::report_bug;
 use super::call::{call_person, has_pair};
@@ -11,6 +12,7 @@ use super::decide::{decide, deny};
 #[cfg(unix)]
 use super::door::run_door;
 use super::feed::{self, feed_post};
+use super::feed_topics;
 use super::followup;
 #[cfg(unix)]
 use super::helper::ask_helper;
@@ -18,6 +20,7 @@ use super::host::{ask_credentials, credentials};
 use super::pyval::{truthy, type_name};
 #[cfg(windows)]
 use super::refused::{ask_helper, report_bug, run_door};
+use super::routine;
 use crate::secrets::pyjson::dumps;
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
@@ -91,7 +94,7 @@ fn feed_def() -> Value {
     tool(
         "feed_post",
         "Put one card on the owner's Feed: something they would want to look at (a result, a number that moved, a page or video you \
-         made, a link). One line of what and why, not a log. Give at most one of file, url or number. `fold` names a card of yours \
+         made, a link). One line of what and why, not a log. Give at most one of file, url, number or blocks. `fold` names a card of yours \
          that this replaces (a later post with the same fold updates it instead of adding another). Use kind `merges` with `pr` for a PR you merged.",
         json!({"kind": {"type": "string", "description": "a short word: file, number, page, video, link, failing, ..."},
                "title": {"type": "string", "description": "one line, at most 80 characters"},
@@ -101,7 +104,11 @@ fn feed_def() -> Value {
                "number": {"type": "object", "description": "a figure: value, unit?, delta? (the change)",
                           "properties": {"value": {"type": "number"}, "unit": {"type": "string"}, "delta": {"type": "number"}},
                           "required": ["value"]},
-               "fold": {"type": "string", "description": "a-z, 0-9 and -, at most 40: posts with the same fold are one card"},
+               "blocks": {"type": "array", "description": "up to 8 blocks drawn in the card: text, rows, metric, link, image, weather, checklist, message (the same shapes as a page's blocks, each {type, ...}). Refused with the reasons when one is wrong",
+                          "items": {"type": "object"}},
+               "fold": {"type": "string", "description": "a-z, 0-9 and -, at most 40: posts with the same fold are one card, a topic (see feed_topics)"},
+               "basis": {"type": "integer", "description": "with fold: the contentRev of the topic you read in feed_topics; refused if it changed since"},
+               "until": {"type": "string", "description": "with fold: when the topic ends by itself (epoch seconds, or an ISO-8601 time with an offset); it stays in the Feed as history"},
                "pr": {"type": "string", "description": "owner/repo#number, with kind merges"}}),
         &["kind", "title"],
     )
@@ -202,9 +209,21 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             {
                 tools.push(feed_def());
             }
+            // an owner's own run reads and ends its own Feed topics; a room person's has none (the host judges the token again)
+            if followup::offered(env) {
+                tools.extend(feed_topics::defs());
+            }
             // an owner's own run (an owner pair, no person) may set its follow-ups; the host judges the token again
             if followup::offered(env) {
                 tools.extend(followup::defs());
+            }
+            // and its routines (schedules), for a run that cannot reach Kith from Bash; the host judges the token again
+            if routine::available(env) {
+                tools.extend(routine::defs());
+            }
+            // and to ask another agent (`kith ask`), for a run that cannot reach Kith from Bash; the host judges the token again
+            if ask_agent::available(env) {
+                tools.extend(ask_agent::defs());
             }
             // the call pair is only in the entry of an owner's codex run (exec.rs `codex_feed`); the host judges it again
             if has_pair(env) {
@@ -258,6 +277,13 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("request_access") => args(|m, e, _| request_access(m, e)),
         Some("request_secret") => args(|m, e, _| request_secret(m, e)),
         Some("feed_post") => args(|m, e, _| feed_post(m, e)),
+        Some("feed_topics") if followup::offered(env) => {
+            args(|m, e, _| feed_topics::feed_topics(m, e))
+        }
+        Some("feed_end") if followup::offered(env) => args(|m, e, _| feed_topics::feed_end(m, e)),
+        Some(n) if feed_topics::TOOLS.contains(&n) => {
+            Ok(text("Feed topics are not available to this run."))
+        }
         Some("call_person") => args(call_person),
         Some(n) if followup::TOOLS.contains(&n) && !followup::offered(env) => {
             Ok(text("Follow-ups are not available to this run."))
@@ -267,6 +293,16 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("follow_up_cancel") if followup::offered(env) => {
             args(|m, e, _| followup::follow_up_cancel(m, e))
         }
+        Some(n) if routine::TOOLS.contains(&n) && !routine::available(env) => {
+            Ok(text("Routines are not available to this run."))
+        }
+        Some("routine_add") => args(|m, e, _| routine::routine_add(m, e)),
+        Some("routines") => args(|m, e, _| routine::routines(m, e)),
+        Some("routine_remove") => args(|m, e, _| routine::routine_remove(m, e)),
+        Some(n) if ask_agent::TOOLS.contains(&n) && !ask_agent::available(env) => {
+            Ok(text("Asking other agents is not available to this run."))
+        }
+        Some("ask_agent") => args(|m, e, _| ask_agent::ask_agent(m, e)),
         Some("ask_helper") => args(ask_helper),
         Some("run_door") => args(run_door),
         Some("report_bug") => args(report_bug),

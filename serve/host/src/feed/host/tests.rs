@@ -128,3 +128,76 @@ fn a_routines_html_is_one_page_post_and_its_other_files_stay_files() {
     let (attachment, kind) = routine_file(&pdf);
     assert_eq!((kind, attachment["type"].as_str()), ("file", Some("file")));
 }
+
+fn news(rows: Value, lead: &str) -> Value {
+    let mut card = json!({"type": "news", "v": 1, "snapshot": {"name": "Morning brief", "lead": lead, "tail": ""}});
+    card["snapshot"]["rows"] = rows;
+    card
+}
+
+#[test]
+fn a_news_card_becomes_one_rows_block_that_opens_over_https_only() {
+    let card = news(
+        json!([
+            {"title": "Rain by noon", "line": "take a coat", "source": "BOM", "domain": "bom.gov.au", "url": "https://bom.gov.au/nsw"},
+            {"title": "Old site", "line": "", "source": null, "domain": "old.example", "url": "http://old.example/x"},
+        ]),
+        "Your morning:",
+    );
+    let (stack, line) = news_feed(&card);
+    assert_eq!(line, "Your morning:");
+    let stack = stack.unwrap();
+    assert_eq!(stack["type"], "blocks");
+    let rows = &stack["blocks"][0];
+    assert_eq!(rows["type"], "rows");
+    assert_eq!(rows["items"][0]["title"], "Rain by noon");
+    assert_eq!(rows["items"][0]["sub"], "take a coat");
+    assert_eq!(rows["items"][0]["trail"], "BOM · bom.gov.au");
+    assert_eq!(rows["items"][0]["open"], json!({"to": "url", "href": "https://bom.gov.au/nsw"}));
+    assert_eq!(rows["items"][1]["trail"], "old.example", "the domain alone");
+    assert!(rows["items"][1].get("open").is_none(), "an http row is shown and not opened");
+    assert!(stack["twin"].as_str().unwrap().contains("Rain by noon"));
+}
+
+#[test]
+fn a_brief_with_no_lead_takes_its_first_titles_and_a_stack_the_validator_refuses_is_left_off() {
+    let rows = json!([
+        {"title": "One", "line": "", "source": null, "domain": "a.b", "url": "https://a.b/1"},
+        {"title": "Two", "line": "", "source": null, "domain": "a.b", "url": "https://a.b/2"},
+    ]);
+    let (stack, line) = news_feed(&news(rows, ""));
+    assert!(stack.is_some());
+    assert_eq!(line, "One; Two");
+    // A word the validator guards (a secret's name in a title) refuses the stack: the post is made without it.
+    let refused = json!([{"title": "Your password is ready", "line": "", "source": null, "domain": "a.b", "url": "https://a.b/1"}]);
+    let (stack, line) = news_feed(&news(refused, "Lead"));
+    assert!(stack.is_none(), "{stack:?}");
+    assert_eq!(line, "Lead");
+}
+
+#[test]
+fn a_news_run_post_carries_the_stack_and_a_refused_one_is_still_posted() {
+    let f = Fixture::new();
+    let rows = json!([{"title": "Rain", "line": "", "source": null, "domain": "a.b", "url": "https://a.b/1"}]);
+    let (stack, line) = news_feed(&news(rows, "Lead"));
+    run_post(
+        &f.hub,
+        RunFact {
+            name: "Daily news",
+            text: &line,
+            attachment: stack,
+            kind: Some("news"),
+            ..run("mine", "run-1", true)
+        },
+    );
+    let posts = f.posts();
+    assert_eq!((posts[0].kind.as_str(), posts[0].line.as_str()), ("news", "Lead"));
+    assert_eq!(posts[0].attachment.as_ref().unwrap()["type"], "blocks");
+    run_post(
+        &f.hub,
+        RunFact { name: "Daily news", text: "Lead 2", kind: Some("news"), fact_at: 2000, ..run("mine", "run-2", true) },
+    );
+    let posts = f.posts();
+    assert_eq!((posts.len(), posts[0].line.as_str()), (1, "Lead 2"));
+    assert!(posts[0].attachment.is_none(), "the newer run replaces the stack");
+}

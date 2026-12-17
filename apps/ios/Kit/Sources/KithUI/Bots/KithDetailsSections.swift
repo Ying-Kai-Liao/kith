@@ -25,7 +25,7 @@ struct KithIdentityLine: View {
 
     var body: some View {
         if store.info?.errors["package"] != nil {
-            Text("Couldn't read the package").font(.system(size: 11.5)).foregroundStyle(Palette.muted)
+            Text("Couldn't read the version.").font(.system(size: 11.5)).foregroundStyle(Palette.muted)
         } else if let package = store.info?.package, let chip = package.chip {
             DropdownMenu {
                 var items: [MenuItem] = []
@@ -54,19 +54,17 @@ struct KithIdentityLine: View {
 }
 
 /// The Details page for a kith bot, top to bottom (serve/docs/bot-info.md, app-style/agent-sheet.png): the host's
-/// About rows, Cost, Schedules & routines (one list), Projects, Harness, then Skills, Tools and Plugins.
+/// About rows, Schedules & routines (one list), Projects, Harness, then Skills, Tools and Plugins. Cost is the agent
+/// page's "This month" glance, which opens Usage.
 struct KithDetailsSections<About: View, Routines: View>: View {
     let store: KithInfoStore
-    let tint: AgentTint
     let about: About
     /// The routines list, given kith's routines and whether it couldn't read them.
     let routines: ([KithSchedule], Bool) -> Routines
-    @State private var period = CostPeriod.month
 
-    init(store: KithInfoStore, tint: AgentTint, @ViewBuilder about: () -> About,
+    init(store: KithInfoStore, @ViewBuilder about: () -> About,
          @ViewBuilder routines: @escaping ([KithSchedule], Bool) -> Routines) {
         self.store = store
-        self.tint = tint
         self.about = about()
         self.routines = routines
     }
@@ -100,74 +98,8 @@ struct KithDetailsSections<About: View, Routines: View>: View {
 
     @ViewBuilder private func sections(_ info: KithInfo) -> some View {
         about
-        cost(info)
         routines(info.schedules, info.errors["schedules"] != nil)
         KithMadeOf(info: info)
-    }
-
-    // MARK: cost
-
-    enum CostPeriod: String, CaseIterable { case today, week, month, all
-        var label: String {
-            switch self {
-            case .today: "Today"
-            case .week: "7 d"
-            case .month: "30 d"
-            case .all: "All"
-            }
-        }
-    }
-
-    @ViewBuilder private func cost(_ info: KithInfo) -> some View {
-        CardSection("Cost") {
-            if info.errors["cost"] != nil {
-                SheetNote(text: "Couldn't read the cost")
-            } else if let cost = info.cost {
-                VStack(alignment: .leading, spacing: 12) {
-                    SegmentedChoice(selection: $period, options: CostPeriod.allCases.map { ($0, $0.label) })
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(KithCost.format(amount(cost)))
-                            .font(.system(size: 26, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Palette.ink)
-                        Spacer(minLength: 8)
-                        // The host counts requests and models over 30 days only.
-                        if period == .month {
-                            Text("\(cost.requestsMonth) requests").font(.system(size: 11.5)).foregroundStyle(Palette.muted)
-                        }
-                    }
-                    if period == .month {
-                        ForEach(cost.topModels, id: \.model) { entry in
-                            HStack(spacing: 10) {
-                                Text(entry.model).lineLimit(1).truncationMode(.middle).frame(width: 64, alignment: .leading)
-                                GeometryReader { proxy in
-                                    Capsule().fill(Palette.line)
-                                        .overlay(alignment: .leading) {
-                                            Capsule()
-                                                .fill(LinearGradient(colors: [tint.a, tint.b], startPoint: .leading, endPoint: .trailing))
-                                                .frame(width: max(4, proxy.size.width * entry.share))
-                                        }
-                                }
-                                .frame(height: 5)
-                                Text(KithCost.format(entry.usd)).monospacedDigit().frame(minWidth: 44, alignment: .trailing)
-                            }
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Palette.muted)
-                        }
-                    }
-                }
-            } else {
-                SheetNote(text: "No cost recorded yet")
-            }
-        }
-    }
-
-    private func amount(_ cost: KithCost) -> Double {
-        switch period {
-        case .today: cost.today
-        case .week: cost.week
-        case .month: cost.month
-        case .all: cost.all
-        }
     }
 }
 
@@ -187,6 +119,37 @@ struct KithInstructionsRow: View {
             .buttonStyle(.plain)
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             if open { MarkdownText(text).padding(.leading, 29) }
+        }
+    }
+}
+
+/// Advanced's "About" section: the package version as a row with the chip at the right. Tapping it lists where the
+/// package comes from (changes, unpushed, pinned). A package with no version shows no row.
+struct KithVersionSection: View {
+    let store: KithInfoStore
+
+    var body: some View {
+        if store.info?.errors["package"] != nil {
+            PageSection("About") { PageErrorLine("Couldn't read the version.") { Task { await store.load(refresh: true) } } }
+        } else if let package = store.info?.package, let chip = package.chip {
+            PageSection("About") {
+                PageGrid {
+                    DropdownMenu {
+                        var items: [MenuItem] = []
+                        if let remote = package.remote { items.append(MenuItem(remote, icon: "link") {}) }
+                        if package.dirty { items.append(MenuItem("Uncommitted changes", icon: "pencil") {}) }
+                        if package.unpushed { items.append(MenuItem("Not pushed", icon: "arrow.up") {}) }
+                        if let pinned = package.pinned { items.append(MenuItem("Pinned to \(pinned)", icon: "pin") {}) }
+                        items.append(MenuItem("Package version \(package.version ?? chip)", icon: "shippingbox") {})
+                        return items
+                    } label: {
+                        SettingRow("Version", icon: "shippingbox") {
+                            Text(chip).font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Version \(chip)")
+                }
+            }
         }
     }
 }

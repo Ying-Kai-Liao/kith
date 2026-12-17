@@ -288,3 +288,93 @@ async fn the_owners_methods_list_page_and_mark_the_chats_read() {
     assert_eq!(first["more"], true);
     assert!(call(&r, "personChatHistory", json!({"contactId": "ct_nobody"})).await.is_err());
 }
+
+/// A stored message of the chat whose sealed body is `body`, as the history keeps it.
+fn stored(id: &str, at: i64, from: &str, body: &Value) -> crate::store::PcMessage {
+    crate::store::PcMessage {
+        msg_id: id.into(),
+        contact_id: CONTACT.into(),
+        epoch: 2,
+        sender_user_id: from.into(),
+        sender_key: "key".into(),
+        sender_device: None,
+        plaintext: body.to_string(),
+        sent_at: at,
+        received_at: at,
+        state: "ok".into(),
+    }
+}
+
+/// The phone decodes `system` as the agentJoined shape and fails the whole chat list on any other, so a share event (or
+/// anything unknown) must never be there: share events are in `share`, and both answers conform to the contract.
+#[tokio::test]
+async fn a_share_event_is_in_share_and_never_in_system_so_every_answer_conforms_to_the_contract() {
+    use kith_wire::check::Mode::Consumer;
+    let (r, _phone) = with_a_contact(&[]).await;
+    let shared = json!({"event": "agentShared", "ofUser": "user_owner", "card": "sc_a", "computerId": "c1",
+        "agents": [{"agent": "house", "name": "House", "level": "ask"}], "inviteId": "inv_1", "token": "t", "expiresAt": 9});
+    let joined = json!({"event": "agentJoined", "agent": "house", "name": "House", "by": "owner", "level": "ask",
+        "ofUser": "user_owner"});
+    let opened = json!({"event": "shareOpened", "ofUser": "user_sam", "card": "sc_a"});
+    let forged = json!({"event": "shareOpened", "ofUser": "user_owner", "card": "sc_a"});
+    let unknown = json!({"event": "somethingNew", "ofUser": "user_owner", "x": 1});
+    let half = json!({"event": "agentJoined", "agent": "house", "ofUser": "user_owner"});
+    let rows = [
+        stored("pm_1", 10, "user_owner", &json!({"v": 1, "text": "shared", "system": shared})),
+        stored("pm_2", 20, "user_owner", &json!({"v": 1, "text": "joined", "system": joined})),
+        stored("pm_3", 30, "user_sam", &json!({"v": 1, "text": "forged", "system": forged})),
+        stored("pm_4", 40, "user_owner", &json!({"v": 1, "text": "new", "system": unknown})),
+        stored("pm_5", 50, "user_owner", &json!({"v": 1, "text": "half", "system": half})),
+        stored("pm_6", 60, "user_sam", &json!({"v": 1, "text": "opened", "system": opened})),
+    ];
+    r.hub.store.store_collected(&rows).unwrap();
+    let chats = call(&r, "personChats", json!({})).await.unwrap();
+    let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
+    assert_eq!(kith_wire::rpc::SCHEMA.check("PersonChats", &chats, Consumer), Vec::<String>::new());
+    assert_eq!(kith_wire::rpc::SCHEMA.check("PersonChatPage", &page, Consumer), Vec::<String>::new());
+    // Nothing but a whole agentJoined is ever in `system`.
+    let msgs = page["messages"].as_array().unwrap();
+    for m in msgs {
+        assert!(m["system"].is_null() || m["system"]["event"] == "agentJoined", "{m}");
+    }
+    let by = |id: &str| msgs.iter().find(|m| m["msgId"] == id).unwrap();
+    assert_eq!(by("pm_1")["share"]["event"], "agentShared");
+    assert_eq!(by("pm_1")["share"]["token"], "t", "the owner still reads the card");
+    assert_eq!(by("pm_2")["system"]["event"], "agentJoined");
+    assert!(by("pm_3")["share"].is_null(), "a sender's claim for the other account is dropped");
+    assert!(by("pm_4")["share"].is_null() && by("pm_4")["system"].is_null(), "an unknown shape is dropped");
+    assert!(by("pm_5")["system"].is_null() && by("pm_5")["share"].is_null(), "a half agentJoined is dropped");
+    assert_eq!(by("pm_6")["share"]["event"], "shareOpened");
+    assert_eq!(chats["contacts"][0]["lastMessage"]["share"]["event"], "shareOpened");
+}
+
+/// Every `ShareEvent` the contract has reaches `share`: a new event added to the contract is not dropped by the Mac.
+#[tokio::test]
+async fn every_share_event_in_the_contract_reaches_share() {
+    let (r, _phone) = with_a_contact(&[]).await;
+    let names = kith_wire::rpc::SCHEMA.enum_schema("ShareEvent").unwrap().values;
+    assert_ne!(names.len(), 0);
+    let rows: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            // The wire enum reads each name as itself, not as unknown.
+            let parsed: kith_wire::rpc::ShareEvent = serde_json::from_value(json!(name)).unwrap();
+            assert_eq!(parsed.as_str(), *name);
+            let system = json!({"event": name, "ofUser": "user_owner"});
+            stored(
+                &format!("pm_{i}"),
+                i64::try_from(i).unwrap(),
+                "user_owner",
+                &json!({"v": 1, "text": name, "system": system}),
+            )
+        })
+        .collect();
+    r.hub.store.store_collected(&rows).unwrap();
+    let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
+    let msgs = page["messages"].as_array().unwrap();
+    for name in names {
+        let m = msgs.iter().find(|m| m["text"] == *name).unwrap();
+        assert_eq!(m["share"]["event"], *name, "{m}");
+    }
+}

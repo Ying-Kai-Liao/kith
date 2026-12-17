@@ -1,4 +1,4 @@
-//! `readFile` serves a page post's picture, and only that post's current one.
+//! `readFile` serves a page post's page and picture, and only that post's current ones.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -51,6 +51,8 @@ fn post(hub: &Hub, chat: &str, entry: &str, fold: &str, attachment: Value) {
         by: By::Agent,
         fact_at: 1,
         fact_id: fold.into(),
+        basis: None,
+        until: None,
     };
     hub.store.put_post(&w).unwrap().unwrap();
 }
@@ -95,4 +97,48 @@ async fn a_shot_of_another_chat_or_a_non_page_post_is_refused() {
     assert!(read(&hub, &a, s["id"].as_str().unwrap(), 0).await.is_ok());
     assert!(read(&hub, &b, s["id"].as_str().unwrap(), 0).await.is_err());
     assert!(read(&hub, &a, t["id"].as_str().unwrap(), 0).await.is_err());
+}
+
+#[tokio::test]
+async fn a_page_made_in_a_live_turn_reads_through_the_reply_the_post_then_points_at() {
+    let hub = hub();
+    let (html, png) = (shot("chat-a", b"<html>concept</html>"), shot("chat-a", b"png"));
+    let (other_html, other_png) = (shot("chat-a", b"<html>other</html>"), shot("chat-a", b"png2"));
+    let attachment = |file: &Value, shot: &Value| json!({"type": "page", "version": "v1", "file": file, "shot": shot});
+    // feed_post during the turn: the post is made before the reply exists, so it names the message that began the turn.
+    let started = entry(&hub, "chat-a");
+    post(&hub, "chat-a", &started, "concept", attachment(&html, &png));
+    post(&hub, "chat-a", &started, "other", attachment(&other_html, &other_png));
+    let ids: Vec<String> = hub.store.posts_page(None, 10).unwrap().into_iter().map(|p| p.id).collect();
+    for id in &ids {
+        hub.post_fills.add("chat-a", None, id, 1);
+    }
+    // The turn ends: the plain-text reply carries no files, and the posts point at it.
+    let reply = entry(&hub, "chat-a");
+    crate::feed::point_at_reply(&hub, "chat-a", None, 0, Some(&reply));
+    assert!(hub.store.posts_page(None, 10).unwrap().iter().all(|p| p.source_entry.as_deref() == Some(&reply)));
+
+    // Both ids of the page post read through the reply (the page and its picture) ...
+    let got = read(&hub, &reply, html["id"].as_str().unwrap(), 0).await.unwrap();
+    assert_eq!(got["size"], 20);
+    assert!(read(&hub, &reply, png["id"].as_str().unwrap(), 0).await.is_ok());
+    // ... another entry, an unknown id and a file of another chat still refuse.
+    assert!(read(&hub, &started, html["id"].as_str().unwrap(), 0).await.is_err());
+    assert!(read(&hub, &reply, &uuid::Uuid::new_v4().to_string(), 0).await.is_err());
+    let elsewhere = entry(&hub, "chat-b");
+    assert!(read(&hub, &elsewhere, html["id"].as_str().unwrap(), 0).await.is_err());
+}
+
+#[tokio::test]
+async fn a_file_post_or_a_page_post_of_another_entry_gives_no_file() {
+    let hub = hub();
+    let (page, doc) = (shot("chat-a", b"<html></html>"), shot("chat-a", b"doc"));
+    let (a, b) = (entry(&hub, "chat-a"), entry(&hub, "chat-a"));
+    post(&hub, "chat-a", &a, "page", json!({"type": "page", "version": "v1", "file": page, "shot": null}));
+    post(&hub, "chat-a", &b, "doc", json!({"type": "file", "file": doc}));
+    assert!(read(&hub, &a, page["id"].as_str().unwrap(), 0).await.is_ok());
+    // A page of another message, and a plain file post (its file reads through the message's own list only).
+    assert!(read(&hub, &b, page["id"].as_str().unwrap(), 0).await.is_err());
+    assert!(read(&hub, &b, doc["id"].as_str().unwrap(), 0).await.is_err());
+    assert!(read(&hub, &a, doc["id"].as_str().unwrap(), 0).await.is_err());
 }

@@ -19,6 +19,7 @@ struct FeedAttachmentView: View {
             case let .file(file): row("doc", file.name, Self.size(file.size))
             case let .video(file): row("play.rectangle", file.name, Self.size(file.size))
             case let .link(url): linkCard(url)
+            case let .blocks(blocks, twin): blocksCard(blocks, twin)
             case .unknown, nil: EmptyView()
             }
         }
@@ -64,6 +65,28 @@ struct FeedAttachmentView: View {
         .padding(.top, 10)
         .accessibilityLabel(FeedLinks.caption(url))
         .accessibilityHint("Opens the link")
+    }
+
+    /// A block stack in the page card's frame. Only a block's own link rows take taps (https only, the host's rule);
+    /// everything else lets the tap through to the card, which opens the chat. No readable blocks: the twin as text.
+    @ViewBuilder
+    private func blocksCard(_ blocks: [Blocks.Block], _ twin: String) -> some View {
+        if blocks.isEmpty {
+            Text(twin).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+        } else {
+            let context = BlockContext(now: Date(), onOpen: { target in
+                guard target.to == .url, let href = target.href, let url = URL(string: href), url.scheme == "https" else { return }
+                FeedLinkOpener.open(url)
+            })
+            PageCardShell {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(blocks) { BlockView(block: $0, place: .feed, context: context) }
+                }
+                .padding(.horizontal, 12)
+            }
+            .padding(.top, 10)
+        }
     }
 
     private func number(_ value: Double, _ unit: String?, _ delta: Double?) -> some View {

@@ -49,7 +49,7 @@ test('the footer is built from the kind and the filler', () => {
   assert.equal(footerLine({ ...page, kind: { id: 'k', title: 'Release' } }, null), 'Release template')
 })
 
-test('Projects on Board: a row per project with topics; bound ones read kind and glance', () => {
+test('Projects: a row per project with topics; bound ones read kind and glance', () => {
   const sections = [
     { project: { id: 'kith', name: 'Kith' }, topics: [topic('a')], kind: { id: 'kith/release', title: 'Release' }, glance: [{ type: 'progress', id: 'g', fallback: '14 of 16 merged' }] },
     { project: { id: 'x', name: 'Taipei' }, topics: [topic('b'), topic('c')] },

@@ -1,0 +1,34 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "weather",
+      "place": "Hobart",
+      "days": [
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Thu 10",
+          "sky": "partSun",
+          "hi": 21,
+          "lo": 12,
+          "rain": 20
+        },
+        {
+          "day": "Fri 11",
+          "sky": "rain",
+          "hi": 17,
+          "lo": 10,
+          "rain": 80
+        }
+      ],
+      "fallback": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain"
+    }
+  ],
+  "twin": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain"
+}

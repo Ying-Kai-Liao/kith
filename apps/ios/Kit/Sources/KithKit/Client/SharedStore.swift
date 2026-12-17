@@ -41,7 +41,7 @@ public enum SharedStore {
         }
 
         private static let names = ["computers", "bots", "usage", "lastComputerId", "composerDrafts", "computerOrder",
-                                    "pendingShares", "lastShareTarget", "personNames", "myCode"]
+                                    "pendingShares", "lastShareTarget", "personNames", "myCode", "memberLeave"]
         private func key(_ name: String) -> String { accountID == nil ? name : "account.\(id).\(name)" }
         public static func digest(_ value: String) -> String {
             SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -93,6 +93,13 @@ public enum SharedStore {
         public var personNames: [String: String] {
             get { read([String: String].self, "personNames") ?? [:] }
             nonmutating set { write(newValue.isEmpty ? nil : newValue, "personNames") }
+        }
+
+        /// Whether each computer's last Hello said it forgets a member who left (`Hello.memberLeave`), kept so Leave still
+        /// shows while the Mac sleeps. A computer never heard from has no entry: Leave stays hidden.
+        public var memberLeave: [ComputerID: Bool] {
+            get { read([ComputerID: Bool].self, "memberLeave") ?? [:] }
+            nonmutating set { write(newValue.isEmpty ? nil : newValue, "memberLeave") }
         }
 
         /// This account's contact code and link, kept so the QR draws before the cloud answers. Not a secret; erased with the account.

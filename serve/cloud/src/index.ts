@@ -98,6 +98,8 @@ const handlers: Handlers = {
   hostCreateInvite: api.hostCreateInvite,
   hostRevokeInvite: api.hostRevokeInvite,
   hostRevokeMembership: api.hostRevokeMembership,
+  leaveComputer: api.leaveComputer,
+  hostLeftAck: api.hostLeftAck,
   hostRevokePerson: api.hostRevokePerson,
   hostUnrevokePerson: api.hostUnrevokePerson,
   acceptInvite: api.acceptInvite,

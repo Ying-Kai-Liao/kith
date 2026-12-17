@@ -78,59 +78,42 @@ struct SharedAgentPage: View {
     }
 
     private var page: some View {
-        PageScroll {
+        InnerPage(bot?.name ?? "Agent", root: true, thing: true) {
+            if let bot { CharacterAvatar(bot: bot, size: 64) }
+        } context: {
             if let bot {
-                IdentityHeader(name: bot.name) {
-                    CharacterAvatar(bot: bot, size: 56)
-                } context: {
-                    if !bot.description.isEmpty { PageContextLine(bot.description) }
-                } actions: {
-                    HStack(spacing: 10) {
-                        PagePill(title: "Message", systemImage: "bubble.left.fill") { dismiss() }
-                        if let call {
-                            PagePill(title: "Call", systemImage: "phone.fill", action: call.start)
-                                .disabled(call.blocked != nil).opacity(call.blocked == nil ? 1 : 0.4)
-                        }
-                    }
-                }
-                .padding(.trailing, 36)
+                PageContextLine(bot.description.isEmpty ? InviteeCrew.possessive(owner) : "\(InviteeCrew.possessive(owner)) \u{00B7} \(bot.description)")
+            }
+        } content: {
+            if bot != nil {
                 glance
-                if let accounts {
+                if let accounts, let bot {
                     OwnAccountsSection(model: accounts, agent: agent, agentName: bot.name, owner: owner, connect: startConnect(_:),
                                        open: { accountPage = $0 }, askOwner: askOwner(_:))
                 }
             }
         }
-        .overlay(alignment: .topTrailing) { closeButton }
+        .actions {
+            if let call, call.blocked == nil {
+                PagePillPair(primary: .init("Message", systemImage: "bubble.left.fill") { dismiss() },
+                             secondary: .init("Call", systemImage: "phone.fill", action: call.start))
+            } else {
+                PagePill(title: "Message", systemImage: "bubble.left.fill") { dismiss() }
+            }
+        }
         .task(id: "\(botId)/\(agent)") { await load() }
     }
 
-    /// Her use and what she can do, as one card of rows. Either row is left out when the host doesn't say.
+    /// Her use and what she can do, as two plain rows under the pills. Either row is left out when the host doesn't say.
     @ViewBuilder private var glance: some View {
         let spend = SharedAgentGlance.usage(usage, owner: owner)
         let access = SharedAgentGlance.access(AccessLevel.agentRole(agent, granted: model.hello?.grantedAgents), owner: owner)
         if spend != nil || access != nil {
-            CardSection {
-                if let spend { SheetRow(title: spend.title, detail: spend.detail) }
-                if let access { SheetRow(title: access.title, detail: access.detail) }
+            PageGrid {
+                if let spend { PageRow(title: spend.title, subtitle: spend.detail) { TileIcon(systemName: "chart.bar") } }
+                if let access { PageRow(title: access.title, subtitle: access.detail) { TileIcon(systemName: "bolt") } }
             }
-            .environment(\.cardStyle, .outlined)
-            .environment(\.noteLines, 2)
         }
-    }
-
-    private var closeButton: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Palette.muted)
-                .frame(width: 28, height: 28)
-                .background(Palette.panel, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Close details")
-        .padding(.top, 14)
-        .padding(.horizontal, 16)
     }
 
     /// An older host knows neither method: the card and the usage row simply stay out.

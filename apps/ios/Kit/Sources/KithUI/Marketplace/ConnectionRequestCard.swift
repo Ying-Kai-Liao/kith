@@ -159,75 +159,6 @@ struct ConnectionRequestCard: View {
     }
 }
 
-/// Password managers › 1Password: the service account token that lets `op://` references in a connector's keys resolve.
-struct OnePasswordView: View {
-    let back: () -> Void
-    /// Tells the Keys screen the new state after a connect or disconnect.
-    let changed: (Bool) -> Void
-    @Environment(BotStore.self) private var model
-    @State private var token = ""
-    @State private var status: CredentialStatus?
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton(action: back).keyboardShortcut(.cancelAction)
-            } title: {
-                Text("1Password").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-            } trailing: {
-                EmptyView()
-            }
-            CardForm {
-                CardSection("1Password", footer: "Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.") {
-                    Text(status?.onePasswordConnected == true ? "Connected" : "Connect a shared vault")
-                    if status?.onePasswordConnected == true {
-                        Button("Disconnect") { save("") }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
-                    } else {
-                        CredentialFieldRow("Service account token") {
-                            SecureField("Paste your token", text: $token).plainTextInput()
-                        }
-                        Button("Connect") { save(token) }.buttonStyle(PrimaryButtonStyle()).disabled(busy || token.isEmpty)
-                    }
-                    Text("Use op://vault/item/field in a connector's credential field. Kith retrieves the value when the connector runs.")
-                        .font(.footnote).foregroundStyle(Palette.secondary)
-                }
-                if busy { Spinner() }
-                if let error { Text(error).foregroundStyle(Palette.danger) }
-            }
-        }
-        .background(Palette.background)
-        .textFieldStyle(.plain)
-        .task {
-            #if DEBUG
-            if DemoScreens.active {
-                // The shot opens from a "Connected" row, so the page shows the connected state too.
-                status = try? JSONDecoder().decode(CredentialStatus.self, from: Data(#"{"provider":"1password","onePasswordConnected":true}"#.utf8))
-                return
-            }
-            #endif
-            do { status = try await model.client?.credentialStatus() }
-            catch { self.error = error.localizedDescription }
-        }
-        .onDisappear { token = "" }
-    }
-
-    private func save(_ value: String) {
-        guard let client = model.client, !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                status = try await client.setOnePasswordToken(value)
-                token = ""
-                changed(status?.onePasswordConnected == true)
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
 struct ConnectorCredentialEditor: View {
     let connector: InstalledConnector
     @Environment(BotStore.self) private var model
@@ -267,23 +198,6 @@ struct ConnectorCredentialEditor: View {
                 await model.refreshPlugins()
                 dismiss()
             } catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-private struct CredentialFieldRow<Content: View>: View {
-    let title: String
-    let content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption).foregroundStyle(Palette.secondary)
-            content.accessibilityLabel(title)
         }
     }
 }

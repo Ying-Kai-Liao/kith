@@ -277,9 +277,11 @@ async fn an_invitee_sees_and_touches_only_their_own_chats() {
     assert!(sam_view[0]["usage"].is_null() && sam_view[0]["screen"].is_null(), "hello is trimmed");
     assert!(sam_view.iter().all(|e| e["type"] != "usage"));
 
-    // Hello hides this computer's paths and addresses.
+    // Hello hides this computer's paths and addresses, but keeps the relay URL: a guest's phone reaches this Mac by it.
     let hello = call(&r, &sam, "hello", json!({})).await.unwrap();
     assert!(hello["home"].is_null() && hello["urls"].is_null() && hello["hostId"].is_string());
+    let cloud = cloud::url(&r.hub.store).expect("the rig points the host at a fake cloud");
+    assert_eq!(hello["cloud"], json!(cloud), "a guest's hello carries the relay base URL");
     // Only the agents they hold, with their role; `money` is set up here but not theirs.
     assert_eq!(hello["grantedAgents"], json!([{"agent": "house", "name": "house", "role": "member"}]));
     r.auth(&["member", "money", "sam", "preset=guest"]);

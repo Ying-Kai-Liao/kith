@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'd110204617c121ffa0df3a7a1fec9a0794f7fdb0e947cf43fdbefa01a386f238'
+export const CONTRACT_SHA256 = 'd753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -206,7 +206,7 @@ export interface GrantedAgent {
   role: AgentRole
 }
 
-/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. */
+/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. */
 export interface Hello {
   hostId: string
   computerId: string
@@ -230,6 +230,7 @@ export interface Hello {
   cli?: unknown | null
   nativeBots?: number | null
   wakeRunner?: boolean | null
+  memberLeave?: boolean | null
 }
 
 /** An agent's card as a member sees it: only what it says about itself. */
@@ -982,7 +983,7 @@ export interface PostSource {
   entry?: string | null
 }
 
-/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost). */
+/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta}, {type:link,url} and {type:blocks,blocks,twin} (a stack of blocks, held to the Feed place of the blocks contract; twin is its plain text); file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost). */
 export interface Post {
   id: string
   rev: number
@@ -1133,7 +1134,7 @@ export interface FeedRoute {
   others: string[]
 }
 
-/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. */
+/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped. */
 export interface PersonChatMessage {
   msgId: string
   contactId: string
@@ -1147,6 +1148,7 @@ export interface PersonChatMessage {
   receivedAt: number
   author?: PersonChatAuthor | null
   system?: PersonChatSystem | null
+  share?: ShareSystemEvent | null
 }
 
 /** Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender. */
@@ -1220,7 +1222,13 @@ export interface PersonChatDevice {
   addedAt: number
 }
 
-/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. */
+/** A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay. */
+export interface PersonChatLeft {
+  at: number
+  agents: string[]
+}
+
+/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave. */
 export interface PersonChatContact {
   contactId: string
   userId: string
@@ -1232,6 +1240,7 @@ export interface PersonChatContact {
   lastMessage?: PersonChatMessage | null
   unread: number
   devicesAdded: PersonChatDevice[]
+  left?: PersonChatLeft | null
 }
 
 export interface PersonChats {
@@ -2050,6 +2059,7 @@ export interface Types {
   PersonChatAgent: PersonChatAgent
   PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
+  PersonChatLeft: PersonChatLeft
   PersonChatContact: PersonChatContact
   PersonChats: PersonChats
   PersonChatPage: PersonChatPage
@@ -2554,7 +2564,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
-    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
+    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?', memberLeave: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner', 'memberLeave'] },
     KithCard: { fields: { name: 'string?', description: 'string?', avatar: 'json?' }, mayOmit: ['name', 'description', 'avatar'] },
     KithInfo: { fields: { info: 'KithCard?', fetchedAt: 'int', error: 'string?' }, mayOmit: ['error'] },
     WorkingLane: { fields: { chat: 'string', thread: 'string?' } },
@@ -2660,7 +2670,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
-    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?', share: 'ShareSystemEvent?' }, mayOmit: ['author', 'system', 'share'] },
     PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
     PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
     ShareEventAgent: { fields: { agent: 'string', name: 'string', level: 'ShareLevel', line: 'string?' } },
@@ -2670,7 +2680,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
     PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
-    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
+    PersonChatLeft: { fields: { at: 'int', agents: '[string]' } },
+    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]', left: 'PersonChatLeft?' }, mayOmit: ['left'] },
     PersonChats: { fields: { contacts: '[PersonChatContact]' } },
     PersonChatPage: { fields: { messages: '[PersonChatMessage]', more: 'bool' } },
     PersonChatSent: { fields: { msgId: 'string', status: 'string', sentAt: 'int' } },

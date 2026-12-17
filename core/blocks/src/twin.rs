@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use crate::r#gen::{
-    Block, Body, ChoiceBlock, FALLBACK_MAX_CHARS, Field, FieldKind, FormBlock, ImageBlock,
-    LeadKind, LinkBlock, LinkTo, Row,
+    Block, Body, ChecklistBlock, ChoiceBlock, FALLBACK_MAX_CHARS, Field, FieldKind, FormBlock,
+    ImageBlock, LeadKind, LinkBlock, LinkTo, MessageBlock, Row, Sky, WeatherBlock,
 };
 
 /// How many rows a twin lists before "(k more)".
@@ -43,6 +43,9 @@ pub fn twin(block: &Block) -> String {
             format!("{}: {} of {}{unit}.", b.label, b.done, b.total)
         }
         Body::Link(b) => link(b),
+        Body::Weather(b) => weather(b),
+        Body::Checklist(b) => checklist(b),
+        Body::Message(b) => message(b),
         Body::Unknown { .. } => block.fallback.clone(),
     };
     cap(&text)
@@ -102,12 +105,20 @@ fn host(href: &str) -> &str {
 }
 
 fn rows(items: &[Row]) -> String {
+    // A row's `group` (a day of an itinerary) is printed once, on the first row of each run, so a whole-trip
+    // twin still shows its days.
+    let mut group: Option<&str> = None;
     let mut out: Vec<String> = items
         .iter()
         .take(ROWS_LISTED)
         .enumerate()
         .map(|(i, r)| {
-            let mut s = format!("{}. {}", i + 1, r.title);
+            let mut s = String::new();
+            if let Some(g) = r.group.as_deref().filter(|g| Some(*g) != group) {
+                let _ = writeln!(s, "{g}:");
+            }
+            group = r.group.as_deref().or(group);
+            let _ = write!(s, "{}. {}", i + 1, r.title);
             if let Some(trail) = &r.trail {
                 let _ = write!(s, " · {trail}");
             }
@@ -186,6 +197,59 @@ fn form(b: &FormBlock) -> String {
         b.submit.to_lowercase()
     ));
     out.join("\n")
+}
+
+fn sky(s: Sky) -> &'static str {
+    match s {
+        Sky::Sun => "sunny",
+        Sky::PartSun => "part sun",
+        Sky::Cloud => "cloudy",
+        Sky::Drizzle => "drizzle",
+        Sky::Rain => "rain",
+        Sky::Storm => "storms",
+        Sky::Wind => "windy",
+        Sky::Fog => "fog",
+        Sky::Snow => "snow",
+        Sky::Unknown => "",
+    }
+}
+
+fn weather(b: &WeatherBlock) -> String {
+    let mut out = vec![format!("Weather in {}:", b.place)];
+    out.extend(b.days.iter().map(|d| {
+        let mut s = format!("{}: {}, {}/{}", d.day, sky(d.sky), d.hi, d.lo);
+        if let Some(rain) = d.rain {
+            let _ = write!(s, ", {rain}% rain");
+        }
+        s
+    }));
+    out.join("\n")
+}
+
+fn checklist(b: &ChecklistBlock) -> String {
+    let mut out: Vec<String> = b.title.iter().cloned().collect();
+    out.extend(b.items.iter().map(|i| {
+        let mark = if i.done == Some(true) { "[x]" } else { "[ ]" };
+        match &i.sub {
+            Some(sub) => format!("{mark} {} ({sub})", i.label),
+            None => format!("{mark} {}", i.label),
+        }
+    }));
+    out.join("\n")
+}
+
+fn message(b: &MessageBlock) -> String {
+    let mut who = b.from.clone();
+    if let Some(role) = &b.role {
+        let _ = write!(who, ", {role}");
+    }
+    if let Some(service) = &b.service {
+        let _ = write!(who, " ({service})");
+    }
+    match &b.yours {
+        Some(q) => format!("You: {}\n{who}: {}", q.text, b.text),
+        None => format!("{who}: {}", b.text),
+    }
 }
 
 fn link(b: &LinkBlock) -> String {

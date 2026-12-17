@@ -43,7 +43,10 @@ use crate::db::Core;
 use crate::error::Error;
 use crate::error::Result;
 #[cfg(unix)]
-use crate::transcripts::{self, SessionPtr, rows::EngineSession};
+use crate::transcripts::{
+    self, SessionPtr,
+    rows::{Bind, Bound, EngineSession},
+};
 
 /// `claims.end_reason` of a claim that ended on a usage limit.
 pub(crate) const OUT_OF_USAGE: &str = "out_of_usage";
@@ -267,8 +270,11 @@ fn humanize(secs: i64) -> String {
 pub(crate) struct NewSession<'a> {
     pub ctx: &'a threads::Ctx<'a>,
     pub cwd: &'a str,
-    /// The id for a NEW session row. An account that already has one keeps its own: use `Started::Claimed.session`.
+    /// The session the turn prompts. Under `Bind::Keep` (an older host) it is only the id for a NEW session row, and an
+    /// account that already has a row keeps its own: use `Started::Claimed.session`. Under `Bind::Strict` it is bound to the
+    /// conversation, or refused (`Started::Session`).
     pub session_id: &'a str,
+    pub bind: Bind,
 }
 
 #[cfg(unix)]
@@ -278,11 +284,16 @@ pub(crate) enum Started {
     Claimed {
         claimed: Claimed,
         account: String,
-        /// True when the session row is new (the engine starts `session.session_id` empty and is told the latest
-        /// messages); false when the account already had one, which the engine resumes whatever id was offered.
+        /// True when the session row is new or was rebound to another session (the engine starts `session.session_id`
+        /// empty and is told the latest messages); false when the account already had one, which the engine resumes
+        /// (`Bind::Keep`: whatever id was offered).
         fresh: bool,
         session: Box<EngineSession>,
     },
+    /// `Bind::Strict` refused the session offered; the claim was rolled back and the turn stays as it was. `have` is the
+    /// session the conversation is bound to on the account (the host loads that one), `None` when it has none and the
+    /// session offered is another conversation's.
+    Session { have: Option<String>, why: String },
     /// The turn is `failed`: no account is left for it.
     Exhausted(String),
 }
@@ -386,16 +397,21 @@ pub(crate) fn claim_next(
             Ok(claimed) => claimed,
             Err(fence) => return Ok(Err(fence)),
         };
-        let fresh = transcripts::rows::get(&tx, req.conversation, &account)?.is_none();
-        let session = transcripts::rows::start(
+        // After the claim's own checks (the fence: revoke epoch, R-a, a stopped ask): a refusal below rolls it all back.
+        let (fresh, session) = match transcripts::rows::bind(
             &tx,
+            new.bind,
             req.conversation,
             &account,
             new.cwd,
             new.session_id,
             &pointer,
             now_ms / 1000,
-        )?;
+        )? {
+            Bound::Inserted(row) | Bound::Rebound(row) => (true, row),
+            Bound::Same(row) => (false, row),
+            Bound::Refused { have, why } => return Ok(Ok(Started::Session { have, why })),
+        };
         tx.commit()?;
         Ok::<_, Error>(Ok(Started::Claimed {
             claimed,

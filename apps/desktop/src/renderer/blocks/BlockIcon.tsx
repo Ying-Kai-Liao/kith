@@ -30,6 +30,7 @@ const ICONS: Record<Icon, Node> = {
   video: L.Clapperboard,
   link: L.Link,
   flag: L.Flag,
+  open: L.CircleDashed,
 }
 
 /** UI marks the blocks draw themselves (not a block's `icon` field). */
