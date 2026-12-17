@@ -177,7 +177,7 @@ async fn a_leftover_secret_card_being_written_holds_the_rename_back() {
     let card = "c-hub-rename-secret";
     hub.store.exec_for_test(&format!(
         "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
-         VALUES('{card}', 's-1', 'run', 'owner', '{}', '{{}}', 'whos-kai', 'pending', 'secret:github', 1000, 101000);",
+         VALUES('{card}', 's-1', 'run', 'owner', '{}', '{{}}', 'whos-kai', 'pending', 'secret:github', 0, 101000);",
         crate::cards::secret::TOOL
     ));
     let writing = crate::cards::secret::hold_for_test(card);
