@@ -65,6 +65,10 @@ const pages = [
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // Settings > Shared with you: the list of sharers, a sharer's page, and the page with the Try again alert.
+  { name: 'shared', path: '/shared.html', widths: { wide: 1280 } },
+  // Settings › Chat's Hidden agents row, and its sheet on one Mac, on two (one offline) and empty.
+  { name: 'hidden', path: '/hidden.html', widths: { wide: 640 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
