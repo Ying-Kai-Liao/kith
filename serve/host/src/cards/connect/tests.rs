@@ -634,3 +634,19 @@ async fn a_grant_that_fails_for_ever_is_voided_once_the_cards_own_time_is_up() {
     assert!(f.log().last().unwrap().starts_with("take house"), "the take-back is made before it closes");
     assert!(!w.hub().store.connect_row(&card.id).unwrap().granting);
 }
+
+#[tokio::test]
+async fn the_sweep_turns_a_signin_card_with_no_sign_in_into_a_grant_when_the_app_is_connected() {
+    let w = World::new().await;
+    let f = Fake::default();
+    w.ask(&f, "house", SESSION, false).await;
+    let (card, _) = w.open("house");
+    sweep_with(w.hub(), &f).await;
+    assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "signin", "not connected: still waiting");
+    f.ready.store(true, Ordering::SeqCst);
+    sweep_with(w.hub(), &f).await;
+    assert!(w.card(&card).state.open(), "the owner's tap is still needed");
+    assert!(f.log().is_empty());
+    assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "grant");
+    assert_eq!(w.entry(&card)["options"][0]["name"], "Give access");
+}

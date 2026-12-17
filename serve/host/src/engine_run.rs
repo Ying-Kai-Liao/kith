@@ -295,7 +295,9 @@ fn with_network(
 /// agent that has no way to fix it: the run is told to ask for the connection (`request_connection`) and uses Kith's own.
 /// `CODEX_CONFIG` is merged into the session config (see [`with_network`]), so the feature is switched off there, keeping
 /// every key the environment already had and the proxy feature a network profile added to `env`.
-/// (<https://learn.chatgpt.com/docs/config-file/config-reference>, `features.apps`)
+/// The key is `features.apps` (<https://learn.chatgpt.com/docs/config-file/config-reference>). `CODEX_CONFIG` is a JSON object
+/// of config keys, the form `network_proxy` already travels in (`kernel/tests/kith-codex-box-live` sets it so for codex-acp);
+/// a terminal run says the same as `--disable apps` (`-c features.apps=false`).
 fn without_apps(engine: &str, mut env: Vec<(String, String)>, config: Option<&str>) -> Vec<(String, String)> {
     if engine != "codex" {
         return env;

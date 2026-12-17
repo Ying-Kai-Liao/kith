@@ -282,6 +282,12 @@ fn a_codex_run_never_has_codexs_built_in_apps_and_keeps_what_the_config_already_
     let get = |env: &[(String, String)]| {
         serde_json::from_str::<Value>(&env.iter().find(|(k, _)| k == "CODEX_CONFIG").unwrap().1).unwrap()
     };
+    // The form codex-acp reads: a JSON object of config keys, as for `features.network_proxy` (kernel/tests/kith-codex-box-live
+    // passes that one the same way, and the terminal's `--disable apps` is the same key), written exactly so.
+    assert_eq!(
+        without_apps("codex", Vec::new(), None),
+        [("CODEX_CONFIG".to_owned(), r#"{"features":{"apps":false}}"#.to_owned())]
+    );
     // Nothing in the environment: the one feature.
     assert_eq!(get(&without_apps("codex", Vec::new(), None)), json!({"features": {"apps": false}}));
     // The process's own config keeps its keys; one that is not an object does not stop the switch.

@@ -254,6 +254,21 @@ fn replan(hub: &Hub, card: &Card, target: &Target, plan: &str) {
     }
 }
 
+/// A `signin` card with no sign-in started, for an app the owner is connected to now (they connected it another way, or
+/// someone else's tap did): it becomes a `grant` card, so nothing waits on a sign-in nobody will start.
+async fn reflip(hub: &Arc<Hub>, ports: &impl Ports, row: &ConnectRow, via: Via) {
+    if row.plan != "signin" || row.pending.is_some() || row.g0.is_some() {
+        return;
+    }
+    let probe = ConnectRow { plan: "grant".into(), ..row.clone() };
+    if !ports.ready(&hub.store, &probe, via).await.unwrap_or(false) {
+        return;
+    }
+    if let Some(card) = hub.store.card(&row.card_id).filter(|c| c.state.open()) {
+        flip_to_grant(hub, &card, row);
+    }
+}
+
 /// Another agent's `signin` card for an app the owner just connected for someone else: it is its own consent, so it becomes
 /// a `grant` card naming the account and waits for its own tap.
 pub(super) fn flip_to_grant(hub: &Hub, card: &Card, row: &ConnectRow) {
@@ -431,6 +446,8 @@ fn entry_of(hub: &Hub, entry_id: &str) -> Value {
 /// returns to the host's own address). A `grant` card, or one whose app is ready, is settled at once (`done`).
 pub async fn connect_start(hub: &Arc<Hub>, entry_id: &str, local: bool) -> anyhow::Result<Value> {
     let (card, row) = open_card(hub, entry_id).ok_or_else(closed)?;
+    reflip(hub, &Live, &row, Via::Direct).await;
+    let row = hub.store.connect_row(&card.id).unwrap_or(row);
     if row.plan == "grant" || Live.ready(&hub.store, &row, Via::Direct).await.unwrap_or(false) {
         return start_done(hub, &card, &row, entry_id).await;
     }
@@ -557,8 +574,10 @@ pub(crate) async fn sweep_with(hub: &Arc<Hub>, ports: &impl Ports) {
             if let Some(slot) = Slot::take(&row.card_id) {
                 settle::recover(hub, ports, row, slot).await;
             }
-        } else if row.plan == "signin" && (row.pending.is_some() || row.kind != "composio") {
+        } else if row.plan == "signin" && row.pending.is_some() {
             settle(hub, ports, &row.card_id, Via::Cached).await;
+        } else {
+            reflip(hub, ports, &row, Via::Cached).await;
         }
     }
 }

@@ -12,7 +12,7 @@
 //!   no (`cards_sweep` skips it).
 
 use super::Store;
-use super::cards::{Card, get};
+use super::cards::{Card, get, save_open};
 use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -169,13 +169,7 @@ impl Store {
     pub fn connect_save(&self, card_id: &str, by: &str, now: i64, keep_until: i64) -> Result<Option<Card>> {
         let c = self.db.locked();
         let tx = c.unchecked_transaction()?;
-        let done = tx.execute(
-            "UPDATE cards SET state = 'used', used_by_ask = 1, answer = 'saved', allowed = 1, answered_by = ?2,
-                              answered_at = ?3, answered_parked = 1, granted_at = ?3, deadline = MAX(deadline, ?4)
-              WHERE id = ?1 AND state IN ('pending','live','parked')",
-            params![card_id, by, now, keep_until],
-        )?;
-        let card = if done == 1 { get(&tx, card_id)? } else { None };
+        let card = save_open(&tx, card_id, by, now, keep_until)?;
         tx.execute(
             "UPDATE card_connect SET g0 = NULL, claim_deadline = NULL, granting = 0 WHERE card_id = ?1",
             [card_id],
