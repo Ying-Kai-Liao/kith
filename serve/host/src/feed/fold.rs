@@ -13,7 +13,7 @@ const LINE_MAX: usize = 200;
 const RUNS_KEPT: usize = 10;
 /// The kinds a card can have, besides the ones a tool names freely (an unknown one shows as a plain card).
 const KIND_MAX: usize = 32;
-const ATTACHMENTS: [&str; 5] = ["file", "page", "video", "number", "link"];
+const ATTACHMENTS: [&str; 6] = ["file", "page", "video", "number", "link", "blocks"];
 
 /// The row key of a write: from the fold and the agent, never from a caller. A tool post with no `fold` gets a key of
 /// its own, so it is always a new card.
@@ -45,8 +45,14 @@ pub fn one_line(s: &str, max: usize) -> String {
     cut
 }
 
-/// Refuses a write no fold could make sense of.
-fn check(w: &PostWrite) -> Result<()> {
+/// A topic's name: the fold of a tool post.
+pub fn is_slug(f: &str) -> bool {
+    !f.is_empty() && f.len() <= 40 && f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Refuses a write no fold could make sense of. The attachment a `blocks` write is stored as (the validator's own output,
+/// never the request's) comes back: `decide` writes that, not what was sent.
+fn check(w: &PostWrite) -> Result<Option<Value>> {
     if w.agent.trim().is_empty() || w.source.chat.is_empty() || w.fact_id.is_empty() {
         bail!("a post needs an agent, a chat and a fact id");
     }
@@ -54,13 +60,10 @@ fn check(w: &PostWrite) -> Result<()> {
     if !kind_ok {
         bail!("a post's kind is a short word");
     }
-    if let Fold::Tool { fold: Some(f) } = &w.fold {
-        let slug = !f.is_empty()
-            && f.len() <= 40
-            && f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        if !slug {
-            bail!("fold is a slug of a-z, 0-9 and -, at most 40 characters");
-        }
+    if let Fold::Tool { fold: Some(f) } = &w.fold
+        && !is_slug(f)
+    {
+        bail!("fold is a slug of a-z, 0-9 and -, at most 40 characters");
     }
     match &w.fold {
         Fold::Merges { pr, .. } if pr.trim().is_empty() => bail!("a merges post names its PR"),
@@ -71,7 +74,7 @@ fn check(w: &PostWrite) -> Result<()> {
         _ if w.title.trim().is_empty() => bail!("a post needs a title"),
         _ => {}
     }
-    check_attachment(w.attachment.as_ref())?;
+    let sealed = check_attachment(w.attachment.as_ref())?;
     if let (Fold::Page { version, .. }, Some(a)) = (&w.fold, &w.attachment)
         && (a["type"] != "page" || a["version"] != version.as_str())
     {
@@ -80,15 +83,19 @@ fn check(w: &PostWrite) -> Result<()> {
     if matches!(w.fold, Fold::Page { .. }) && w.attachment.is_none() {
         bail!("a page post carries its page");
     }
-    Ok(())
+    Ok(sealed)
 }
 
-/// At most one attachment, of a kind the apps know; a link is https only.
-fn check_attachment(a: Option<&Value>) -> Result<()> {
-    let Some(a) = a else { return Ok(()) };
+/// At most one attachment, of a kind the apps know; a link is https only. A `blocks` stack is held to the Feed's rules
+/// and comes back as the validator made it, with its own twin.
+fn check_attachment(a: Option<&Value>) -> Result<Option<Value>> {
+    let Some(a) = a else { return Ok(None) };
     let kind = a["type"].as_str().unwrap_or_default();
     if !ATTACHMENTS.contains(&kind) {
         bail!("unknown attachment type");
+    }
+    if kind == "blocks" {
+        return seal_blocks(&a["blocks"]).map(Some);
     }
     let ok = match kind {
         "file" | "video" => a["file"].is_object(),
@@ -99,7 +106,51 @@ fn check_attachment(a: Option<&Value>) -> Result<()> {
     if !ok {
         bail!("the {kind} attachment is malformed");
     }
-    Ok(())
+    Ok(None)
+}
+
+/// The `blocks` attachment for `raw`: what `kith_blocks::validate` (Feed place) normalized, and the twin of that, or every
+/// reason it refused, so an agent can fix and retry.
+pub fn seal_blocks(raw: &Value) -> Result<Value> {
+    let blocks = kith_blocks::validate(kith_blocks::Place::Feed, raw).map_err(|refused| {
+        let why: Vec<String> = refused
+            .iter()
+            .map(|r| match r.index {
+                Some(i) if r.path.is_empty() => format!("block {i}: {}", r.message),
+                Some(i) => format!("block {i} {}: {}", r.path, r.message),
+                None => r.message.clone(),
+            })
+            .collect();
+        anyhow::anyhow!("the blocks are refused: {}", why.join("; "))
+    })?;
+    if blocks.is_empty() {
+        bail!("the blocks are refused: give at least one block");
+    }
+    let twin = kith_blocks::twin_all(&blocks);
+    let blocks: Vec<Value> = blocks.iter().map(kith_blocks::Block::to_value).collect();
+    Ok(json!({"type": "blocks", "blocks": blocks, "twin": twin}))
+}
+
+/// What a write's `line` is: the caller's, and with blocks and no line, the first line of their twin (older apps and
+/// `memberFeed` show title and line only).
+fn line_of(w: &PostWrite, sealed: Option<&Value>) -> String {
+    let twin = sealed.and_then(|a| a["twin"].as_str()).unwrap_or_default();
+    match w.line.trim() {
+        "" => twin.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned(),
+        line => line.to_owned(),
+    }
+}
+
+/// What a post shows, as one hash: its kind, title, line and attachment. A tool write whose hash is the row's changes
+/// nothing (the store compares them), so an agent that re-posts what it posted does not bring the card back to the top.
+pub fn content_hash(p: &Post) -> String {
+    use sha2::{Digest, Sha256};
+    let shown = json!([p.kind, p.title, p.line, p.attachment]);
+    Sha256::digest(shown.to_string().as_bytes()).iter().fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 /// A new row for `w` (no id or rev yet: the store gives those).
@@ -126,11 +177,16 @@ fn fresh(w: &PostWrite, key: &str, now: i64) -> Post {
         liked_at: None,
         noted_at: None,
         hidden_at: None,
+        content_rev: 0,
+        life: 1,
+        ended_at: None,
+        until_at: w.until,
     }
 }
 
 /// What the stored row `old` becomes when `new`'s content replaces what it shows: its id, birth, like and memory note
-/// stay, and, as the content changed, it moves to the top and a dismissed card comes back.
+/// stay, and, as the content changed, it moves to the top and a dismissed card comes back (a tool topic stays dismissed:
+/// `tool`).
 fn replaced(old: &Post, new: Post, now: i64) -> Post {
     Post {
         id: old.id.clone(),
@@ -140,6 +196,10 @@ fn replaced(old: &Post, new: Post, now: i64) -> Post {
         noted_at: old.noted_at,
         updated_at: now,
         hidden_at: None,
+        content_rev: old.content_rev,
+        life: old.life,
+        ended_at: old.ended_at,
+        until_at: old.until_at,
         ..new
     }
 }
@@ -147,12 +207,14 @@ fn replaced(old: &Post, new: Post, now: i64) -> Post {
 /// The row `w` makes of `old` (None: no row yet), or None when the fact changes nothing (a repeat, a PR already in,
 /// a late fact the rules keep out): no rev is taken.
 pub fn decide(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Result<Option<Post>> {
-    check(w)?;
+    let sealed = check(w)?;
+    let line = line_of(w, sealed.as_ref());
+    let w = &PostWrite { attachment: sealed.or_else(|| w.attachment.clone()), line, ..w.clone() };
     Ok(match &w.fold {
         Fold::Merges { pr, title } => merges(old, w, key, now, pr, title),
         Fold::Routine { ok, .. } => routine(old, w, key, now, *ok),
         Fold::Page { version, .. } => page(old, w, key, now, version),
-        Fold::Tool { .. } => tool(old, w, key, now),
+        Fold::Tool { .. } => tool(old, w, key, now)?,
     })
 }
 
@@ -223,11 +285,32 @@ fn page(old: Option<&Post>, w: &PostWrite, key: &str, now: i64, version: &str) -
     (!same && w.fact_at >= o.fact_at).then(|| replaced(o, new, now))
 }
 
-/// A tool post replaces its earlier one of the same fold when it is not older; with no fold it is always new.
-fn tool(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Option<Post> {
+/// A tool post replaces its earlier one of the same fold when it is not older; with no fold it is always new. The fold
+/// is a topic (design `proactive-feed.md` 2): a write whose `basis` is older than the row's `content_rev` is refused (the
+/// agent wrote from a stale read; no `basis` is last-writer-wins), a write to a topic that is over (ended, or its `until`
+/// passed) starts its next life on the same row, and a topic its owner hid stays hidden through its updates: only a new
+/// life brings it back. The row keeps `content_rev`; `Store::put_post` moves it.
+fn tool(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Result<Option<Post>> {
     let new = fresh(w, key, now);
-    let Some(o) = old else { return Some(new) };
-    (w.fact_at >= o.fact_at && w.fact_id != o.fact_id).then(|| replaced(o, new, now))
+    let Some(o) = old else { return Ok(Some(new)) };
+    if w.fact_at < o.fact_at || w.fact_id == o.fact_id {
+        return Ok(None);
+    }
+    if let Some(basis) = w.basis.filter(|b| *b < o.content_rev) {
+        bail!(
+            "the topic changed since you read it: read again (it is at content_rev {}, you wrote from {basis})",
+            o.content_rev
+        );
+    }
+    let mut p = replaced(o, new, now);
+    p.until_at = w.until;
+    if o.ended_by(now).is_some() {
+        p.life = o.life + 1;
+        p.ended_at = None;
+    } else {
+        p.hidden_at = o.hidden_at;
+    }
+    Ok(Some(p))
 }
 
 #[cfg(test)]

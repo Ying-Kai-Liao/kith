@@ -271,8 +271,20 @@ exit 1
         let go = |engine: Option<ThreadEngine>| {
             let bin = hq::bin().unwrap();
             async move {
-                hq::launch(&bin, "scratch", "/", None, None, None, "r", &hq::Members::Unknown, None, engine.as_ref())
-                    .await
+                hq::launch(
+                    &bin,
+                    "scratch",
+                    "/",
+                    None,
+                    None,
+                    None,
+                    "r",
+                    &hq::Members::Unknown,
+                    None,
+                    None,
+                    engine.as_ref(),
+                )
+                .await
             }
         };
         let plain = go(None).await.unwrap();

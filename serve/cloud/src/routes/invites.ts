@@ -246,11 +246,11 @@ export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevok
   const stamp = restorable(contact, revoked?.revoked_at);
   await c.env.DB.batch([
     // The memberships this revoke cut (stamped with its own time) are active again, so the Macs that kept them for the undo
-    // find them listed. A membership ended before, or by the owner on its own, keeps its end.
+    // find them listed. A membership ended before, by the owner on its own, or by its person leaving, keeps its end.
     ...(revoked && stamp
       ? [
           c.env.DB.prepare(
-            `UPDATE memberships SET revoked_at = NULL WHERE user_id = ? AND revoked_at = ?
+            `UPDATE memberships SET revoked_at = NULL WHERE user_id = ? AND revoked_at = ? AND left_at IS NULL
              AND computer_id IN (SELECT id FROM computers WHERE owner_user_id = ?)`,
           ).bind(userId, stamp, owner),
           // Their devices' grants the same revoke cut are granted again, under new ids: the relay lifts its block on a
@@ -382,4 +382,80 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
   await audit(c.env, u.userId, "invite.accept", inviteId!, "ok", c.now).run();
   await notify(c.env, inv.computer_id);
   return { computerId: inv.computer_id, membershipId: saved?.membership_id ?? membershipId };
+}
+
+/**
+ * A member leaves one computer's owner (the person's own end of their membership, never anyone else's): one batch
+ * opened by a token on the membership row, every later statement guarded on it, so two leaves racing, or a copy that
+ * lost to an owner's end, write nothing twice. The membership is marked `left_at` and its grants relabelled `left`, so
+ * no owner undo or resume (which restore by `revoked_at` stamp and reason `membershipRevoked`) can bring it back. Only
+ * narrows: auth is the account alone, like revokeGrant. The contact, its base and epoch, the revocations and the person
+ * chat are not touched. The Mac learns of it from host state's `left`, forgets the person, then acks.
+ */
+export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Responses["leaveComputer"]> {
+  const u = await user(c);
+  const membershipId = str(body(c), "membershipId", 64);
+  // Only the caller's own membership of this very computer, and never the owner's: anything else is not found.
+  const m = await c.env.DB.prepare(
+    `SELECT m.left_at FROM memberships m JOIN computers k ON k.id = m.computer_id
+     WHERE m.membership_id = ? AND m.computer_id = ? AND m.user_id = ? AND k.owner_user_id IS NOT ?3`,
+  )
+    .bind(membershipId, computerId, u.userId)
+    .first<{ left_at: number | null }>();
+  if (!m) throw new ApiError("notFound");
+  if (m.left_at !== null) return { ok: true };
+  // The caller's devices that hold an active grant here, for the relay to block once the batch is in.
+  const held = await c.env.DB.prepare(
+    `SELECT g.id, d.sign_pub FROM grants g JOIN devices d ON d.id = g.device_id
+     WHERE g.computer_id = ? AND g.status = 'active' AND d.owner_user_id = ?`,
+  )
+    .bind(computerId, u.userId)
+    .all<{ id: string; sign_pub: string }>();
+  const op = randomId("op_");
+  const P = [membershipId, computerId, u.userId, c.now, op];
+  const run = (sql: string) => c.env.DB.prepare(sql).bind(...P);
+  const guard = "EXISTS (SELECT 1 FROM memberships WHERE membership_id = ?1 AND left_op = ?5)";
+  // A late copy naming an older membership of a person who was re-shared since must not cut the new one: the rest only
+  // runs when the caller holds no other live membership here.
+  const alone = `NOT EXISTS (SELECT 1 FROM memberships WHERE computer_id = ?2 AND user_id = ?3 AND revoked_at IS NULL AND membership_id != ?1)`;
+  const mine = "(SELECT id FROM devices WHERE owner_user_id = ?3)";
+  const [left] = await c.env.DB.batch([
+    run(
+      `UPDATE memberships SET left_at = ?4, revoked_at = COALESCE(revoked_at, ?4), left_op = ?5
+       WHERE membership_id = ?1 AND computer_id = ?2 AND user_id = ?3 AND left_at IS NULL`,
+    ),
+    // Active, or cut earlier by an owner's end or pause: either way it ends as `left`, which no undo matches.
+    run(
+      `UPDATE grants SET status = 'revoked', revoked_reason = 'left', revoked_at = COALESCE(revoked_at, ?4)
+       WHERE computer_id = ?2 AND device_id IN ${mine} AND (status = 'active' OR (status = 'revoked' AND revoked_reason = 'membershipRevoked'))
+         AND ${alone} AND ${guard}`,
+    ),
+    run(
+      `UPDATE access_requests SET status = 'cancelled', decided_at = ?4
+       WHERE computer_id = ?2 AND user_id = ?3 AND status = 'pending' AND ${alone} AND ${guard}`,
+    ),
+    run(
+      `UPDATE invites SET revoked_at = ?4
+       WHERE computer_id = ?2 AND for_user = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND ${alone} AND ${guard}`,
+    ),
+    // A leave that named an older membership while a newer live one exists was only marking the old row for the restore
+    // guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
+    run(`UPDATE memberships SET left_acked_at = ?4 WHERE membership_id = ?1 AND NOT ${alone} AND ${guard}`),
+    run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?3, 'membership.leave', ?1, 'ok', ?4 WHERE ${guard}`),
+  ]);
+  // Lost to another leave: it did the same work, so this one is answered as done.
+  if (left!.meta.changes === 0) {
+    const now = await c.env.DB.prepare("SELECT left_at FROM memberships WHERE membership_id = ?").bind(membershipId).first<{ left_at: number | null }>();
+    if (now?.left_at == null) throw new ApiError("conflict");
+    return { ok: true };
+  }
+  // Block only the grants this batch ended: in the late-copy case the live membership's devices keep theirs.
+  const ended = await c.env.DB.prepare(
+    `SELECT id FROM grants WHERE computer_id = ? AND revoked_reason = 'left' AND revoked_at = ? AND id IN (${held.results.map(() => "?").join(",") || "NULL"})`,
+  )
+    .bind(computerId, c.now, ...held.results.map((g) => g.id))
+    .all<{ id: string }>();
+  const gone = new Set(ended.results.map((g) => g.id));
+  await notify(c.env, computerId!, held.results.filter((g) => gone.has(g.id)).map((g) => ({ dk: g.sign_pub, grantId: g.id })));
+  return { ok: true };
 }

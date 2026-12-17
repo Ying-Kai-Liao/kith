@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# kith-plugin-version-check — a change under kernel/adapters/claude-code/ (the Claude Code plugin: plugin.json, hooks/)
+# must raise "version" in its .claude-plugin/plugin.json.
+#
+# Why: Claude Code copies a plugin into ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/ at install and
+# decides an update only when the version it computes differs from the one it recorded. The version comes from
+# plugin.json first (then the marketplace entry, then the commit), so a plugin.json that keeps "0.8.0" pins every
+# installed copy to the first one cached, however many commits change the hooks. Sessions then run stale hook code
+# (this is how the invoke fix of #1985 never reached them). `claude plugin update kith@kith` and
+# `claude plugin marketplace update kith` compare versions the same way, so without a bump they say "already at the
+# latest version".
+#
+# The rule, against the PR's base branch (the merge base of BASE and HEAD, so a base that moved on does not count):
+#   - no tracked file under kernel/adapters/claude-code/ differs from the base: pass
+#   - some file differs and plugin.json "version" is not greater than the base's (dotted numbers, 0.8.0 < 0.9.0): fail
+#   - the plugin is new (no plugin.json at the base): pass
+# The working tree counts, so a local run sees uncommitted edits too. CI runs it on pull requests only
+# (job plugin-version in .github/workflows/ci.yml), with the whole history fetched.
+#
+#   kernel/tests/kith-plugin-version-check [BASE]   BASE defaults to $KITH_PLUGIN_BASE, then origin/main
+#   kernel/tests/kith-plugin-version-check --selftest   builds a throwaway repo and expects each case below to pass or fail
+#   kernel/tests/kith-plugin-version-check --root DIR [BASE]   check the repo at DIR instead of this checkout
+set -uo pipefail
+
+DIR=kernel/adapters/claude-code
+MANIFEST=$DIR/.claude-plugin/plugin.json
+
+# version of a plugin.json on stdin, or nothing when it does not parse or has none
+version_of() { python3 -I -c 'import json,sys
+try: v = json.load(sys.stdin).get("version", "")
+except Exception: v = ""
+print(v if isinstance(v, str) else "")'; }
+
+# 0 when $2 is a higher dotted-number version than $1; other strings only need to differ
+newer() { python3 -I -c 'import re,sys
+a, b = sys.argv[1:3]
+def nums(s): return [int(x) for x in s.split(".")] if re.fullmatch(r"\d+(\.\d+)*", s) else None
+x, y = nums(a), nums(b)
+sys.exit(0 if (x is not None and y is not None and y > x) or ((x is None or y is None) and a != b) else 1)' "$1" "$2"; }
+
+# check ROOT BASE: prints one line, returns 0 (pass) or 1 (fail)
+check() {
+  local root=$1 base=$2 mb changed old new
+  mb=$(git -C "$root" merge-base "$base" HEAD 2>/dev/null) || { echo "FAIL cannot find the merge base of $base and HEAD (shallow clone? fetch the base branch and its history)"; return 1; }
+  changed=$(git -C "$root" diff --name-only "$mb" -- "$DIR") || { echo "FAIL git diff against $mb failed"; return 1; }
+  # a file added and not yet committed has no diff against the base: count untracked ones too
+  changed+=$'\n'$(git -C "$root" ls-files --others --exclude-standard -- "$DIR")
+  changed=$(printf '%s\n' "$changed" | grep .)
+  if [ -z "$changed" ]; then echo "ok   no file under $DIR changed since $base"; return 0; fi
+  if ! git -C "$root" cat-file -e "$mb:$MANIFEST" 2>/dev/null; then echo "ok   $MANIFEST is new since $base"; return 0; fi
+  old=$(git -C "$root" show "$mb:$MANIFEST" | version_of)
+  new=$(version_of < "$root/$MANIFEST" 2>/dev/null)
+  if [ -z "$new" ]; then echo "FAIL $MANIFEST has no readable \"version\""; return 1; fi
+  if newer "$old" "$new"; then echo "ok   plugin version $old -> $new with $(printf '%s\n' "$changed" | grep -c .) file(s) changed under $DIR"; return 0; fi
+  echo "FAIL $DIR changed since $base (see below) but $MANIFEST version is $new, base has $old."
+  echo "     Claude Code keeps a cached copy of the plugin per version, so installed copies would never see this change."
+  echo "     Raise \"version\" in $MANIFEST (for example 0.9.0 -> 0.9.1)."
+  printf '%s\n' "$changed" | sed 's/^/       /'
+  return 1
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-plugin-version.XXXXXX") || exit 1
+  trap 'rm -rf "$T"' EXIT
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  R=$T/repo
+  g() { git -C "$R" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+  mkdir -p "$R/$DIR/.claude-plugin" "$R/$DIR/hooks" "$R/other"
+  printf '{"name":"kith","version":"0.9.0"}\n' > "$R/$MANIFEST"
+  echo one > "$R/$DIR/hooks/register.tsx"; echo one > "$R/other/x"
+  g init -q -b main && g add -A && g commit -q -m base
+  fails=0
+  # case NAME EXPECTED(0|1) STEPS...: branch off main, run the steps (shell, in the repo), commit, check, go back
+  case_() {
+    local name=$1 want=$2 steps=$3 out code
+    g checkout -q -b t main
+    (cd "$R" && eval "$steps")
+    g add -A && g commit -q -m t --allow-empty
+    out=$("$0" --root "$R" main 2>&1); code=$?
+    g checkout -q main && g branch -q -D t
+    if [ "$code" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name (exit $code, wanted $want)"; printf '%s\n' "$out" | sed 's/^/       /'; fails=1; fi
+  }
+  case_ "a change outside the plugin needs no bump"           0 'echo two > other/x'
+  case_ "a hook change with the same version fails"           1 "echo two > $DIR/hooks/register.tsx"
+  case_ "a new file in the plugin with the same version fails" 1 "echo x > $DIR/hooks/new.json"
+  case_ "a hook change with a higher version passes"          0 "echo two > $DIR/hooks/register.tsx; printf '{\"name\":\"kith\",\"version\":\"0.9.1\"}\n' > $MANIFEST"
+  case_ "0.10.0 counts as higher than 0.9.0"                  0 "echo two > $DIR/hooks/register.tsx; printf '{\"name\":\"kith\",\"version\":\"0.10.0\"}\n' > $MANIFEST"
+  case_ "a lower version fails"                               1 "echo two > $DIR/hooks/register.tsx; printf '{\"name\":\"kith\",\"version\":\"0.8.0\"}\n' > $MANIFEST"
+  case_ "a manifest edit that keeps the version fails"        1 "printf '{\"name\":\"kith\",\"version\":\"0.9.0\",\"description\":\"x\"}\n' > $MANIFEST"
+  case_ "a manifest that loses its version fails"             1 "echo two > $DIR/hooks/register.tsx; printf '{\"name\":\"kith\"}\n' > $MANIFEST"
+  # the base moving on must not count against the branch: main bumps and changes a hook, the branch touches only other/
+  g checkout -q -b old main && echo y > "$R/other/y" && g add -A && g commit -q -m old
+  g checkout -q main && echo two > "$R/$DIR/hooks/register.tsx" && printf '{"name":"kith","version":"0.9.1"}\n' > "$R/$MANIFEST" && g add -A && g commit -q -m "main moves on"
+  g checkout -q old
+  out=$("$0" --root "$R" main 2>&1); code=$?
+  if [ "$code" = 0 ]; then echo "ok   a base that moved on is not charged to the branch"; else echo "FAIL moved-on base (exit $code)"; printf '%s\n' "$out" | sed 's/^/       /'; fails=1; fi
+  exit "$fails"
+fi
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+if [ "${1:-}" = "--root" ]; then ROOT=$2; shift 2; fi
+BASE=${1:-${KITH_PLUGIN_BASE:-origin/main}}
+check "$ROOT" "$BASE"

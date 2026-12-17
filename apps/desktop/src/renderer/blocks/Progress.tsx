@@ -3,6 +3,8 @@ import type { Of } from './types.ts'
 
 /** How far an outcome has got: "14 of 16 merged" read as the bar's value text. */
 export function ProgressView({ block }: { block: Of<'progress'> }) {
+  // A block that reached here without its numbers (a gallery's hand-written one) draws nothing rather than "undefined".
+  if (typeof block.done !== 'number' || typeof block.total !== 'number') return null
   const text = progressText(block.done, block.total, block.unit)
   return (
     <div className="blk-progress">

@@ -311,10 +311,11 @@ impl Store {
         items(&c, "WHERE id = ?1", [id]).ok()?.pop()
     }
 
-    /// A goal's items, oldest first.
+    /// A goal's items, oldest first. Items handed in the same ms keep hand order: the ids are random, so ordering by id
+    /// would not be hand order, and the lead's first ask must be the first item.
     pub fn team_items(&self, goal: &str) -> Result<Vec<TeamItem>> {
         let c = self.db.locked();
-        items(&c, "WHERE goal = ?1 ORDER BY created_at, id", [goal])
+        items(&c, "WHERE goal = ?1 ORDER BY created_at, rowid", [goal])
     }
 
     /// Whether any result of `ask` was delivered or set aside (a drop marks `ended` without a notice).
@@ -732,4 +733,42 @@ fn delivered(c: &Connection, item: &str, ask: &str, kind: &str, head: &str) -> R
     )
     .optional()?
     .is_some())
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use crate::store::tests::temp_store;
+
+    fn item(id: &str, created_at: i64) -> TeamItem {
+        TeamItem {
+            id: id.into(),
+            goal: "g".into(),
+            member: "coder".into(),
+            title: id.into(),
+            brief_hash: "h".into(),
+            asks: vec![],
+            result: None,
+            pr_ref: None,
+            pr_head: None,
+            pr_state: None,
+            pr_checks: None,
+            pr_checked_at: None,
+            pr_changed_at: None,
+            pr_missing_since: None,
+            pr_error: None,
+            created_at,
+        }
+    }
+
+    /// Items handed in one ms come back in hand order, even when their random ids sort the other way.
+    #[test]
+    fn same_ms_items_keep_hand_order() {
+        let store = temp_store();
+        for id in ["izzz", "iaaa", "immm"] {
+            store.team_item_add(&item(id, 5000), 5000).unwrap();
+        }
+        let ids: Vec<String> = store.team_items("g").unwrap().into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, ["izzz", "iaaa", "immm"]);
+    }
 }

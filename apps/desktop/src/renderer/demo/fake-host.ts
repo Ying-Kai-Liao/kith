@@ -89,6 +89,11 @@ export class FakeHost {
       this.bots.set(story.taskBot.id, normalizeBot({ ...story.taskBot, cwd: story.cwd, createdAt: now - 86_400_000, permission: 'default', workingLanes: story.taskLanes }))
       for (const s of story.taskEntries) this.add({ botId: s.botId, threadId: s.threadId ?? null, kind: s.kind, data: s.data }, s.id, now - s.at * 60_000, false)
     }
+    // `?chat`: Resource-manager working on a long shell command (the Mac chat screenshot, `/chat.html`).
+    if (typeof location !== 'undefined' && /[?&]chat\b/.test(location.search)) {
+      this.bots.set(story.chatBot.id, normalizeBot({ ...story.chatBot, cwd: story.cwd, createdAt: now - 86_400_000, permission: 'default', workingLanes: story.chatLanes }))
+      for (const s of story.chatEntries) this.add({ botId: s.botId, threadId: s.threadId ?? null, kind: s.kind, data: s.data }, s.id, now - s.at * 60_000, false)
+    }
     // `?people`: Studio, a room with people (see people-scene.ts).
     if (typeof location !== 'undefined' && /[?&]people\b/.test(location.search)) this.seedPeople(now)
     // `?room=live|livebot|idle|spent|quiet|stopped|late|bot` puts a room run in the Ship room (screenshots of the agent conversations).

@@ -1178,3 +1178,24 @@ fn a_run_outbox_that_is_a_symlink_out_of_the_outbox_is_not_added() {
     let out = t.codex("kith/agents/echo", &[]).unwrap();
     assert_eq!(out.add_dirs, [real(&t, "kith/agents/echo")]);
 }
+
+/// The run-network rule a one-shot (`KITH_RUN_NETWORK`) and a chat lane (the launch json's `run_network`) share: the owner's,
+/// unless a reader's role did not say `network: open`. A guest never has it.
+#[test]
+fn the_run_network_rule_is_the_owners_unless_a_reader_is_not_open() {
+    assert!(
+        settings::run_network(true, false, false),
+        "an owner who reads no one else's text"
+    );
+    assert!(
+        !settings::run_network(true, true, false),
+        "a reader without network: open"
+    );
+    assert!(
+        settings::run_network(true, true, true),
+        "a reader with network: open"
+    );
+    for (reads, open) in [(false, false), (true, false), (true, true), (false, true)] {
+        assert!(!settings::run_network(false, reads, open), "a guest never");
+    }
+}

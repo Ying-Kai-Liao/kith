@@ -66,11 +66,12 @@ fn joined(field: &Value, sender: &str) -> Value {
 /// The `system` of a message when it is a share event the contract knows (`ShareSystemEvent`), the sender's own.
 fn share_event(field: &Value, sender: &str) -> Value {
     // Consumer mode: an event leaves out the fields it doesn't use, and it does not reject an event name it doesn't know,
-    // so the names are listed here.
-    let known = ["agentShared", "shareOpened", "shareChanged", "shareStopped", "shareReopen", "contactAdded"]
-        .iter()
-        .any(|e| field["event"] == *e)
-        && kith_wire::rpc::SCHEMA.check("ShareSystemEvent", field, kith_wire::check::Mode::Consumer).is_empty();
+    // so the name is checked against the contract's ShareEvent values.
+    let schema = &kith_wire::rpc::SCHEMA;
+    let named = field["event"]
+        .as_str()
+        .is_some_and(|e| schema.enum_schema("ShareEvent").is_some_and(|en| en.values.contains(&e)));
+    let known = named && schema.check("ShareSystemEvent", field, kith_wire::check::Mode::Consumer).is_empty();
     if known { claimed(field, sender) } else { Value::Null }
 }
 
@@ -97,13 +98,22 @@ fn chats(hub: &Hub) -> Result<Value> {
             _ => Vec::new(),
         };
         let person = hub.store.membership_of_user(&c.user_id).map(|m| m.person_id);
-        out.push(json!({
+        let mut row = json!({
             "contactId": c.contact_id, "userId": c.user_id, "personId": person, "live": c.live, "mine": c.mine,
             "epoch": c.epoch, "endedBy": c.ended_by,
             "lastMessage": last.as_ref().map(|m| message_json(m, &c.user_id)),
             "unread": hub.store.pc_unread(&c.contact_id, &c.user_id)?,
             "devicesAdded": added,
-        }));
+        });
+        // The person left (their own act, `remote::left`): the contact and chat stay, the person is gone. Read while the
+        // account has no live binding, so a share that seated them again hides it (the row is kept).
+        if person.is_none()
+            && let Some(l) = hub.store.left_of_user(&c.user_id)
+        {
+            row["left"] =
+                json!({"at": l.left_at, "agents": l.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>()});
+        }
+        out.push(row);
     }
     Ok(json!({"contacts": out}))
 }
