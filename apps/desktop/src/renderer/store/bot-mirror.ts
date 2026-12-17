@@ -128,8 +128,20 @@ export class BotMirror extends Observable {
     return this.waiting > 0 && this.connection.kind === 'online' ? { kind: 'connecting' } : this.connection
   }
 
+  /**
+   * The account's name for this computer (the cloud's row), set by the app model; null off the account. It wins over the host's
+   * hello: the host reports its own name on every connect, so an owner's rename would otherwise show only until the next one.
+   */
+  cloudName: string | null = null
+
+  setCloudName(name: string | null) {
+    if (name === this.cloudName) return
+    this.cloudName = name
+    this.changed()
+  }
+
   get hostName() {
-    return this.hello?.name ?? this.computer.name
+    return this.cloudName || this.hello?.name || this.computer.name
   }
 
   get mismatch(): VersionMismatch | null {
