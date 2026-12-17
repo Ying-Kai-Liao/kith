@@ -68,7 +68,7 @@ struct HomeFeedStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
+        DemoScreens.name.map { ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "feed-blocks", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
         #else
         false
         #endif
@@ -276,7 +276,7 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end"].contains($0) } == true
+        DemoScreens.name.map { ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end", "work-project-search"].contains($0) } == true
         #else
         false
         #endif
@@ -309,7 +309,7 @@ struct HomeWorkStack: View {
         .tint(Palette.text)
         #if DEBUG
         .task {
-            if DemoScreens.name == "work-project" { path.append(WorkProjectRoute(projectId: "harbour")) }
+            if DemoScreens.name == "work-project" || DemoScreens.name == "work-project-search" { path.append(WorkProjectRoute(projectId: "harbour")) }
             if DemoScreens.name == "work-release" || DemoScreens.name == "work-release-end" { path.append(WorkProjectRoute(projectId: "kith")) }
         }
         #endif
@@ -319,7 +319,7 @@ struct HomeWorkStack: View {
 #if DEBUG
 /// `-kithDemoScreens work`: Work over invented items; `work-bound` and `work-release` put Kith on the Release kind.
 private struct WorkDemoScreen: View {
-    @State private var source = (DemoScreens.name.map { ["work-bound", "work-release", "work-release-end"].contains($0) } == true) ? ProjectPageDemo.make() : WorkDemo.make()
+    @State private var source = (DemoScreens.name.map { ["work-bound", "work-release", "work-release-end", "work-project-search"].contains($0) } == true) ? ProjectPageDemo.make() : WorkDemo.make()
     var body: some View { WorkView(sources: [source]) }
 }
 #endif

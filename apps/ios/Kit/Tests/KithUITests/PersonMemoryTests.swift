@@ -106,4 +106,5 @@ private func decode<T: Decodable>(_ json: String) throws -> T {
 @Test func notesReadAsTitlesNotFiles() {
     #expect(PersonMemorySheet.noteTitle("people/sam/trip-plans.md") == "Trip plans")
     #expect(PersonMemorySheet.noteTitle("people/sam/z/recipes.md") == "Recipes")
+    #expect(PersonMemorySheet.noteTitle("MEMORY.md") == "Memory")
 }

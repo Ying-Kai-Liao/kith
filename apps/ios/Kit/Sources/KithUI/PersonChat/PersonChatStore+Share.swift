@@ -192,7 +192,7 @@ extension PersonChatStore {
         } else if outbox(contactId).contains(where: \.removedByYou) {
             // Live, but the Mac's own removal still stands (a co-remove, or the other side added again): the Mac lifts it.
             var found = host
-            if found == nil { found = await shareHost?(contactId) }
+            if found == nil, case .found(let host)? = await shareHost?(contactId) { found = host }
             if found == nil { found = await hostFor?(contactId) }
             guard let found, let userId = contact(contactId)?.other.userId else { return false }
             do { try await found.unrevokePerson(userId: userId) } catch { return false }
@@ -213,10 +213,16 @@ extension PersonChatStore {
         shareSending.insert(row.requestId)
         defer { shareSending.remove(row.requestId) }
         var found = given
-        if found == nil { found = await shareHost?(row.contactId) }
+        var why: String?
+        if found == nil, let outcome = await shareHost?(row.contactId) {
+            switch outcome {
+            case .found(let host): found = host
+            case .missing(let reason): why = reason
+            }
+        }
         if found == nil { found = await hostFor?(row.contactId) }
         // No computer now: the row stays, and so does the card that says so (or why a computer that is on wasn't used).
-        guard let host = found else { return setReason(shareHostMissing?(row.contactId), row) }
+        guard let host = found else { return setReason(why, row) }
         do {
             let result = try await host.shareAgent(userId: row.userId, agents: row.items, requestId: row.requestId)
             // The answer clears the row, whether or not the card has reached the cloud yet (`sent`): the Mac keeps it.

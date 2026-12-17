@@ -17,9 +17,9 @@ struct RootView: View {
     /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
-        if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
+        if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "feed-blocks", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
                                          "asks-invitee", "asks-key-keyboard"].contains(name) { return .feed }
-        if ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
+        if ["work", "work-project", "work-project-search", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
                                          "invitee-work", "invitee-work-empty", "invitee-work-unreachable"].contains(DemoScreens.name ?? "") { return .work }
         #endif
         return .crew
@@ -307,43 +307,7 @@ private struct ChatScreen: View {
 /// Where your bots show up outside the app: Widget, Live Activity and Dynamic Island,
 /// each designed and switched on here. Settings > Widgets & Live Activities.
 struct WidgetsAndActivitiesView: View {
-    enum Surface: Hashable { case widget, liveActivity, island }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Screenshots: KITH_STATE_SURFACE=widget|liveActivity|island opens it on that gallery.
-    @State private var surface: Surface = {
-        #if DEBUG
-            switch ProcessInfo.processInfo.environment["KITH_STATE_SURFACE"] {
-            case "liveActivity": return .liveActivity
-            case "island": return .island
-            default: return .widget
-            }
-        #else
-            return .widget
-        #endif
-    }()
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SegmentedChoice(selection: $surface, options: [
-                (.widget, "Widget"), (.liveActivity, "Live Activity"), (.island, "Dynamic Island"),
-            ])
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            ZStack {
-                // Holds the gallery's pushes (Lock Screen widgets); no bar shows.
-                NavigationStack { WidgetGalleryView() }
-                    .environment(\.stateSurfaceActive, surface == .widget)
-                    .tabLayer(surface == .widget)
-                ActivityGalleryView(forms: [.lockScreen])
-                    .tabLayer(surface == .liveActivity)
-                ActivityGalleryView(forms: [.compact, .minimal, .expanded])
-                    .tabLayer(surface == .island)
-            }
-            .animation(Motion.reduced(Motion.fade, reduceMotion), value: surface)
-        }
-        .page("Widgets & Live Activities", pushed: true)
-    }
+    var body: some View { WidgetGalleryView() }
 }
 
 /// Usage for one computer at a time: the last active one, which the Usage widget shows too.

@@ -298,7 +298,7 @@ type BoxedRun = (Vec<String>, Vec<(String, String)>);
 /// writes and the files that hold secrets are unreadable. `writes` are the run's folders (the first is where it starts).
 /// Only the profile's mode is asked for: an adapter that does not list it ends the run before its task, never one in a
 /// plain workspace-write mode. A kernel without the wrapper is an error, for the same reason.
-fn with_codex_box(
+pub(crate) fn with_codex_box(
     boxed: &CodexBox,
     writes: &[String],
     network: bool,

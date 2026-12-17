@@ -23,6 +23,8 @@ final class AccountSession {
         let sessionID: String
         let email: String
         let avatarURL: URL?
+        /// How it signs in ("Apple", "Google", "GitHub"); nil for an email code.
+        let signIn: String?
     }
 
     var userID: String? { clerk?.session?.status == .active ? clerk?.user?.id : nil }
@@ -33,7 +35,8 @@ final class AccountSession {
                   let user = session.user, seen.insert(user.id).inserted else { return nil }
             return Account(id: user.id, sessionID: session.id,
                            email: user.primaryEmailAddress?.emailAddress ?? "Kith account",
-                           avatarURL: URL(string: user.imageUrl).flatMap { $0.scheme == "https" ? $0 : nil })
+                           avatarURL: URL(string: user.imageUrl).flatMap { $0.scheme == "https" ? $0 : nil },
+                           signIn: Self.providerName(user.externalAccounts.first?.provider))
         }
     }
     var supportsMultipleAccounts: Bool { clerk?.environment?.authConfig.singleSessionMode == false }
@@ -58,7 +61,11 @@ final class AccountSession {
 
     /// How the active account signs in ("Apple", "Google", "GitHub"); nil for an email code or an unknown provider.
     var signInProvider: String? {
-        guard let provider = clerk?.user?.externalAccounts.first?.provider.lowercased() else { return nil }
+        Self.providerName(clerk?.user?.externalAccounts.first?.provider)
+    }
+
+    private static func providerName(_ provider: String?) -> String? {
+        guard let provider = provider?.lowercased() else { return nil }
         return ["apple": "Apple", "google": "Google", "github": "GitHub"][provider]
     }
 

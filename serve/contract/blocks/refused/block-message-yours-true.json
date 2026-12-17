@@ -1,0 +1,19 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "message",
+      "from": "Sam",
+      "at": 1,
+      "text": "Hi",
+      "yours": true
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "yours",
+      "code": "WrongType"
+    }
+  ]
+}

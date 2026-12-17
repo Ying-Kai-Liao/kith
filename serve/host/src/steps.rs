@@ -6,8 +6,11 @@
 //!   is killed at [`KILL_AFTER`].
 //! - The pass runs with a cleared environment ([`ENV_KEEP`] only): no run token, person or turn claim, so the verb does not
 //!   refuse it as "inside a run".
-//! - Three failed rows in a row for one (agent, step) raise one Needs-you card; an ok row closes it. A pass whose output can't
-//!   be read changes nothing. The card and the log carry the agent, the step, the outcome and the verb's redacted tail only.
+//! - The first pass runs at start (an interval's first tick is immediate), then every ten minutes.
+//! - Three failed or timed-out rows in a row for one (agent, step) raise one Needs-you card; an ok row closes it, and so does a
+//!   not-granted or gone row (the step no longer runs; neither counts as a failure). The card is found in the store each pass,
+//!   not held in memory, so a host restart neither orphans an open card nor opens a second. A pass whose output can't be read
+//!   changes nothing. The card and the log carry the agent, the step, the outcome and the verb's redacted tail only.
 
 use crate::hub::Hub;
 use crate::remote::push::{self, AlertKind};
@@ -63,8 +66,9 @@ pub fn parse(out: &str) -> Option<Vec<Row>> {
         .collect()
 }
 
-/// Where the owner is told: opens a card for a failing step (its id back) and closes one.
+/// Where the owner is told: the step's open cards, opening one for a failing step (its id back) and closing one.
 pub trait Sink {
+    fn pending(&self, agent: &str, service: &str) -> Vec<String>;
     fn open(&self, row: &Row, fails: u32) -> Option<String>;
     fn close(&self, id: &str);
 }
@@ -72,35 +76,38 @@ pub trait Sink {
 #[derive(Default)]
 struct Seen {
     fails: u32,
-    card: Option<String>,
+    /// A card was opened since the last ok: the owner's "Got it" closes it without a new one on the next failure. Memory
+    /// only: after a restart a step still failing is told again after [`FAILS`] more failed rows.
+    told: bool,
 }
 
-/// The failures in a row of each (agent, step), and the card each has open.
+/// The failures in a row of each (agent, step). The cards themselves are the sink's (the store), read each pass.
 #[derive(Default)]
 pub struct Tracker {
     seen: HashMap<(String, String), Seen>,
 }
 
 impl Tracker {
-    /// Folds in one pass. Busy and recent rows did not run the step: they change nothing. A card that could not be saved is
-    /// tried again by the next failing row.
+    /// Folds in one pass. Busy and recent rows did not run the step: they change nothing, as does an outcome this host does
+    /// not know. A card that could not be saved is tried again by the next failing row.
     pub fn observe(&mut self, rows: &[Row], sink: &dyn Sink) {
         for row in rows {
             let seen = self.seen.entry((row.agent.clone(), row.service.clone())).or_default();
             match row.outcome.as_str() {
-                "busy" | "recent" => {}
-                "ok" => {
-                    seen.fails = 0;
-                    if let Some(id) = seen.card.take() {
+                "ok" | "not-granted" | "gone" => {
+                    *seen = Seen::default();
+                    for id in sink.pending(&row.agent, &row.service) {
                         sink.close(&id);
                     }
                 }
-                _ => {
+                "failed" | "timeout" => {
                     seen.fails = seen.fails.saturating_add(1);
-                    if seen.fails >= FAILS && seen.card.is_none() {
-                        seen.card = sink.open(row, seen.fails);
+                    if seen.fails >= FAILS && !seen.told {
+                        seen.told =
+                            !sink.pending(&row.agent, &row.service).is_empty() || sink.open(row, seen.fails).is_some();
                     }
                 }
+                _ => {}
             }
         }
     }
@@ -176,6 +183,10 @@ pub(crate) fn card(bot: &str, row: &Row, fails: u32) -> Value {
 }
 
 impl Sink for Cards {
+    fn pending(&self, agent: &str, service: &str) -> Vec<String> {
+        self.0.store.pending_step_cards(agent, service).into_iter().map(|e| e.id).collect()
+    }
+
     fn open(&self, row: &Row, fails: u32) -> Option<String> {
         let hub = &self.0;
         let chat = crate::cards::chat_for(hub, "", &row.agent);
@@ -209,7 +220,7 @@ pub fn respond(hub: &Hub, entry: &Entry, option: Option<&str>) -> Value {
     json!({})
 }
 
-/// Every ten minutes.
+/// At start, then every ten minutes.
 pub async fn run(hub: Arc<Hub>) {
     let sink = Cards(hub);
     let mut tracker = Tracker::default();

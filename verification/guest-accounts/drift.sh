@@ -8,8 +8,14 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below (origin/main when the model was added; the design is docs/plans/guest-own-connectors.md).
-SYNC=9761b01b5b18442461c2cf16fbdf7e09cf7e2535
+# The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md):
+# origin/main at #1913, the re-read of 2026-12-13. Since 9761b01b5: the guest launch (#1877: a guest's run starts only
+# servers from agent@canonical(person), own_only, the allow list per server) is the model's Run with NoFallback and
+# LookupCanon; #1900 scrubs the service env (no account choice); #1917 marks a forget before it starts and clears the mark
+# after the core's removal, so a forget that failed part-way is retried by the next pull (Gone stays one step: the model
+# has no partial forget, and the retry only finishes what Gone does). Model unchanged, every row as before. Not modelled:
+# G6, an owner run refusing a profile that is a guest's (grants.rs; the model's runs are guest runs).
+SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
@@ -28,6 +34,7 @@ FILES=(
   serve/host/src/store/share.rs         # forget_person_rows, ended_people
   serve/host/src/remote/members.rs      # end_access: the last membership gone ends their accounts
   serve/host/src/api/people.rs          # revoke_person: a Remove ends their accounts
+  kernel/bin/kith-auth                  # exec's core read at start (AccountGrants s2a), set, revoke of the agent@person row
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

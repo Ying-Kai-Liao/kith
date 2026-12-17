@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# kith-model-drift-check — the strict model-drift gate (verification/model-keys.sh drift with MODEL_DRIFT_STRICT=1, CI's
+# model-drift job on a pull request), on a throwaway git repo holding one model, demo, that covers src/a.rs. Fails when:
+#   - a change that edits a covered file passes without moving SYNC or naming the model on a "model unchanged:" line;
+#   - a change whose SYNC moved past one edit passes when a later commit edits the covered file again (SYNC moved, not
+#     far enough);
+#   - "model unchanged: demo" passes when it is not at the start of a line (the gate's own error text quoted in a PR body);
+#   - a waiver at the start of a line, in a commit or in the PR body, or a SYNC that holds HEAD, fails the gate;
+#   - an edit no FILES entry covers fails it.
+#
+#   kernel/tests/kith-model-drift-check     a few seconds
+set -o pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-drift-check.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+R=$T/repo
+g() { git -C "$R" "$@"; }
+mkdir -p "$R/verification/demo" "$R/src"
+cp "$ROOT/verification/model-keys.sh" "$R/verification/model-keys.sh"
+printf 'demo\tdemo-job\tverification/demo src/a.rs\n' > "$R/verification/model-keys.tsv"
+g init -q -b main
+g config user.email check@example.invalid
+g config user.name check
+g config commit.gpgsign false
+echo one > "$R/src/a.rs"; echo one > "$R/src/b.rs"
+g add -A; g commit -qm start
+
+set_sync() {   # set_sync COMMIT: the demo model's drift.sh, in the shape of the real ones, confirmed at COMMIT
+  cat > "$R/verification/demo/drift.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+SYNC=$1
+
+FILES=(
+  src/a.rs   # the covered file
+)
+paths=()
+for f in "\${FILES[@]}"; do paths+=("\${f%% *}"); done
+cd "\$(git rev-parse --show-toplevel)"
+git cat-file -e "\$SYNC^{commit}" 2>/dev/null || exit 2
+git diff --quiet "\$SYNC" -- "\${paths[@]}" && exit 0
+git diff --stat "\$SYNC" -- "\${paths[@]}"
+exit 1
+EOF
+  chmod +x "$R/verification/demo/drift.sh"
+}
+set_sync "$(g rev-parse HEAD)"
+g add -A; g commit -qm 'demo model'
+BASE=$(g rev-parse HEAD)
+
+edit() {   # edit FILE MESSAGE: a commit that changes FILE
+  echo "$RANDOM" >> "$R/$1"; g add -A; g commit -qm "$2"
+}
+bad=0
+gate() {   # gate WANT WHAT [PR_BODY]: run the strict gate on HEAD; WANT is pass or fail
+  local out code
+  out=$(cd "$R" && MODEL_DRIFT_STRICT=1 PR_BODY=${3:-} GITHUB_STEP_SUMMARY=/dev/null verification/model-keys.sh drift "$BASE" demo 2>&1)
+  code=$?
+  if { [ "$1" = pass ] && [ "$code" = 0 ]; } || { [ "$1" = fail ] && [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '::error title=model drift::demo'; }; then
+    echo "ok   $2"
+  else
+    echo "FAIL $2: wanted $1, exit $code:"; printf '%s\n' "$out" | sed 's/^/     /'; bad=1
+  fi
+}
+branch() { g checkout -q -B "$1" "$BASE"; }
+
+branch uncovered; edit src/b.rs 'b only'
+gate pass 'an edit no FILES entry covers passes'
+
+branch nosync; edit src/a.rs 'a, SYNC stays'
+gate fail 'a covered edit that leaves SYNC and names no model fails'
+gate pass 'a "model unchanged: demo" line in the PR body passes' $'why\nmodel unchanged: demo, other\n'
+gate fail 'the gate'"'"'s error text quoted in the PR body is no waiver' $'put "model unchanged: demo" and why in a commit message'
+g commit -q --allow-empty -m $'still holds\n\nmodel unchanged: demo: a.rs is outside what it describes'
+gate pass 'a "model unchanged: demo" line in a commit passes'
+
+branch moved; edit src/a.rs 'a'; set_sync "$(g rev-parse HEAD)"; g add -A; g commit -qm 'demo re-read'
+gate pass 'a SYNC moved to the edit passes'
+edit src/a.rs 'a again, after the re-read'
+gate fail 'a covered edit after the moved SYNC fails'
+
+branch moved-nowaiver-midline; edit src/a.rs 'a'; set_sync "$(g rev-parse HEAD)"; g add -A; g commit -qm 'demo re-read'
+edit src/a.rs 'a again; see "model unchanged: demo" above'
+gate fail 'a waiver in the middle of a commit line does not count'
+
+exit "$bad"

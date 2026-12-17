@@ -37,6 +37,11 @@ function Body({ block, host }: { block: DecodedBlock; host: Omit<BlockProps, 'bl
       return <ProgressView block={block} />
     case 'link':
       return <LinkView block={block} host={host} />
+    // The Feed is an iOS surface for now: the twin says what these hold.
+    case 'weather':
+    case 'checklist':
+    case 'message':
+      return <FallbackView text={block.fallback} />
   }
 }
 

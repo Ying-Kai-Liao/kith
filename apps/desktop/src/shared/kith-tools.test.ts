@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canInstall, connectorStatusText, installName, parseAvailable, parseMarket, parsePreview, parseTools, removableSkill, skillHolders, targetBots } from './kith-tools.ts'
+import { canInstall, connectorStatusDetail, connectorStatusText, installName, parseAvailable, parseMarket, parsePreview, parseTools, removableSkill, skillHolders, targetBots } from './kith-tools.ts'
 import type { Bot } from './models.ts'
 
 const bot = (over: Partial<Bot>) => ({ id: 'b', kind: 'agent', name: 'B', hqAgent: 'b', ...over }) as Bot
@@ -31,8 +31,15 @@ test('parseTools keeps a half answer and the error of the other half', () => {
 })
 
 test('status words and what comes off', () => {
-  assert.equal(connectorStatusText({ status: 'unknown service', missing: [] }), 'Not installed on this Mac any more')
-  assert.equal(connectorStatusText({ status: 'missing secrets', missing: ['KEY'] }), 'Needs KEY')
+  assert.equal(connectorStatusText({ status: 'ok' }), 'Ready')
+  assert.equal(connectorStatusText({ status: 'signed out' }), 'Signed out')
+  assert.equal(connectorStatusText({ status: 'unknown service' }), 'Gone')
+  assert.equal(connectorStatusText({ status: 'no such profile' }), 'Gone')
+  assert.equal(connectorStatusText({ status: 'missing secrets' }), 'Needs a key')
+  assert.equal(connectorStatusText({ status: 'half-ready' }), 'Half-ready')
+  assert.equal(connectorStatusDetail({ status: 'missing secrets', missing: ['KEY'] }), 'Needs KEY')
+  assert.equal(connectorStatusDetail({ status: 'unknown service', missing: [] }), 'Not installed on this Mac any more')
+  assert.equal(connectorStatusDetail({ status: 'ok', missing: [] }), null)
   assert.equal(removableSkill({ name: 'a', kind: 'linked', description: '' }), true)
   assert.equal(removableSkill({ name: 'a', kind: 'own', description: '' }), false)
 })

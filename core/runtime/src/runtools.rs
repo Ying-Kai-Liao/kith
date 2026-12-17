@@ -31,6 +31,7 @@ pub(crate) const SCRUB: &[&str] = &[
     "KITH_ROOM",
     "HQ_ROOM",
     "KITH_ROOM_MEMBERS",
+    "KITH_ROOM_PROJECTS",
     "KITH_ROOM_OWNER_ONLY",
     "KITH_PROJECT",
     "HQ_PROJECT",

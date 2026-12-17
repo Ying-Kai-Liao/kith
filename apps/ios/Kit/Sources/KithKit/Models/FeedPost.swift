@@ -8,6 +8,9 @@ public enum FeedAttachment: Equatable, Sendable {
     case video(SharedFile)
     case number(value: Double, unit: String?, delta: Double?)
     case link(URL)
+    /// A stack of blocks the agent pushed, held to the Feed place by the host. `twin` is the same thing as plain text:
+    /// what shows when the blocks are empty or can't be read.
+    case blocks([Blocks.Block], twin: String)
     case unknown
 
     public init?(_ value: HostContract.JSONValue?) {
@@ -39,6 +42,14 @@ public enum FeedAttachment: Equatable, Sendable {
         case "link":
             // https only, like the host's own rule.
             self = string("url").flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }.map(Self.link) ?? .unknown
+        case "blocks":
+            let twin = string("twin") ?? ""
+            // One unreadable block spoils the array: the twin stands in for all of it. A block of a type this app
+            // doesn't know decodes fine and draws its own fallback.
+            var blocks: [Blocks.Block] = []
+            if let list = o["blocks"], case .array = list, let data = try? JSONEncoder().encode(list),
+               let decoded = try? JSONDecoder().decode([Blocks.Block].self, from: data) { blocks = decoded }
+            self = blocks.isEmpty && twin.isEmpty ? .unknown : .blocks(blocks, twin: twin)
         default: self = .unknown
         }
     }

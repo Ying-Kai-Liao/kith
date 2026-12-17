@@ -107,6 +107,25 @@ fn the_gate_follows_the_rule_in_the_module_doc() {
 }
 
 #[test]
+fn an_unreadable_gate_is_a_warning_only_after_a_minute_and_the_answer_is_noted() {
+    use super::switch::Note;
+    use std::time::{Duration, Instant};
+    let hub = hub();
+    let d = &hub.routines.detached;
+    let held = || Gate::Held("no core is running".into());
+    let t0 = Instant::now();
+    assert_eq!(d.note_gate(&held(), t0), Some(Note::Waiting));
+    assert_eq!(d.note_gate(&held(), t0 + Duration::from_secs(5)), None, "a start's few seconds are not a warning");
+    assert_eq!(d.note_gate(&held(), t0 + Duration::from_secs(61)), Some(Note::StillHeld(Duration::from_secs(61))));
+    assert_eq!(d.note_gate(&held(), t0 + Duration::from_secs(90)), None, "told once per stretch");
+    assert_eq!(d.note_gate(&Gate::Core, t0 + Duration::from_secs(95)), Some(Note::Answered(Duration::from_secs(95))));
+    assert_eq!(d.note_gate(&Gate::Core, t0 + Duration::from_secs(96)), None);
+    // A stretch that ends within the grace is noted as answered, never warned.
+    assert_eq!(d.note_gate(&held(), t0 + Duration::from_secs(100)), Some(Note::Waiting));
+    assert_eq!(d.note_gate(&Gate::Own, t0 + Duration::from_secs(104)), Some(Note::Answered(Duration::from_secs(4))));
+}
+
+#[test]
 fn edits_and_run_now_are_refused_while_the_core_owns_the_schedules_and_work_as_before_otherwise() {
     let hub = hub();
     let (bot, id) = routine(&hub, Some("mel"), &json!([{"type": "webhook"}]));
