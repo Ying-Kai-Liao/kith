@@ -160,11 +160,15 @@ public struct ThreadView: View {
             .fullScreenCover(item: $room) { RoomScreen(store: model, topicId: $0.topicId).background(Palette.background) }
             // The dividers read their titles from Work's list of topics.
             .task { if model.isOwner, model.work.phase == .idle { await model.work.load() } }
+            // The system menu can't be opened for a shot, so the demo shows the dialog its New session row opens.
+            .task { if DemoScreens.name == "reply-group-new-session", bot?.isGroup == true { confirmNewSession = true } }
             .kithSheet(isPresented: $editingGroup) {
                 GroupEditorView(group: bot)
             }
             .kithDialog("Start a new session?", isPresented: $confirmNewSession,
-                          message: "The conversation stays here, but the agent starts with a fresh context.") {
+                          message: bot?.isGroup == true
+                            ? "The conversation stays here, but every agent in it starts with a fresh context."
+                            : "The conversation stays here, but the agent starts with a fresh context.") {
                 [DialogAction("New session") { model.newSession(botId) }]
             }
             .deleteBotConfirmation($confirmDelete) { dismiss() }
@@ -380,6 +384,10 @@ public struct ThreadView: View {
         if let bot, bot.isGroup {
             items.append(MenuItem("Edit group", icon: "person.2") { editingGroup = true })
             items.append(MenuItem(bot.pinned ? "Unpin" : "Pin", icon: "pin") { model.setPinned(bot, !bot.pinned) })
+            // Owner only: a member room lives on someone else's computer, so there is no session of ours to restart.
+            if model.isOwner {
+                items.append(MenuItem("New session", icon: "arrow.counterclockwise") { confirmNewSession = true })
+            }
             items.append(MenuItem("Delete group", icon: "trash", destructive: true, divider: true) { confirmDelete = bot })
             return items
         }
