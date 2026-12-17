@@ -40,7 +40,7 @@ mod feed_topics;
 mod followup;
 mod routine;
 mod team;
-pub use ask_agent::TOOLS as ASK_AGENT_TOOLS;
+pub use ask_agent::{CALL_S as ASK_AGENT_CALL_S, TOOLS as ASK_AGENT_TOOLS};
 pub use feed_topics::TOOLS as FEED_TOPIC_TOOLS;
 pub use followup::TOOLS as FOLLOW_UP_TOOLS;
 pub use routine::TOOLS as ROUTINE_TOOLS;
