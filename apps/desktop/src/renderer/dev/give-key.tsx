@@ -9,10 +9,10 @@ import { GiveKeyBody } from '../views/bots/kith/GiveKeySheet'
 const key = (service: string, account: string, lastUsed: string | null = null): KeyRow => ({ profile: `${service}/${account}`, service, account, owner: null, vars: [], agents: [], lastUsed })
 const noop = () => {}
 
-/** The sheet's card, drawn where the modal would put it. */
+/** The sheet's card, drawn where the modal would put it. .modal-content is transparent until a shown .modal-card is above it, so show it outright. */
 function Card({ giveable, adding = false, error = null }: { giveable: KeyRow[]; adding?: boolean; error?: string | null }) {
   return (
-    <div className="modal-content" style={{ position: 'relative', width: 460, height: 520, margin: '0 0 24px 24px', display: 'flex', flexDirection: 'column' }}>
+    <div className="modal-content" style={{ position: 'relative', width: 460, height: 520, margin: '0 0 24px 24px', display: 'flex', flexDirection: 'column', opacity: 1, transform: 'none' }}>
       <GiveKeyBody agent="coder" giveable={giveable} adding={adding} busy={null} error={error} disabled={false} onGive={noop} onAdd={noop} onOpenCard={noop} onBack={noop} />
     </div>
   )

@@ -22,10 +22,12 @@ import { MyBotsPage } from './BotGuestsView'
 import { ProfileImagePicker } from './ProfileImagePicker'
 import { SwitchAccountCard } from './SwitchAccountCard'
 import { KeysView } from './KeysView'
+import { SharedWithYouSettings } from './SharedWithYou'
 import { AccountsView } from './AccountsView'
 import { LinkChatRow, ReplyCardsRow, ScheduleMessagesRow } from './LinkChatRow'
 import { errorText, isMac, thisMac } from './parts'
 import { BackupChains } from './BackupChain'
+import { HiddenAgents, hiddenCaption, useHiddenAgents } from './HiddenAgents'
 import { UsageLimits } from './UsageLimits'
 import { SpendSection } from '../usage/SpendSection'
 import { VoiceChatSettingsView } from './VoiceChatSettingsView'
@@ -42,6 +44,7 @@ export type { SettingsPage }
 // Account is the sidebar's header, not a row; `computers` is a page name that opens it (see resolveSettingsPage).
 const pages: { id: SettingsPage; title: string; icon: string; gapAfter?: boolean }[] = [
   { id: 'account', title: 'Account', icon: 'person.crop.circle' },
+  { id: 'shared', title: 'Shared with you', icon: 'person.2' },
   { id: 'crew', title: 'Chat', icon: 'person.2' },
   { id: 'keys', title: 'Keys and accounts', icon: 'key' },
   { id: 'accounts', title: 'Accounts', icon: 'person.crop.circle.badge.checkmark' },
@@ -71,6 +74,7 @@ export function SettingsWindow({ initial }: { initial: SettingsPage }) {
   const app = useApp()
   const account = useAccount()
   useSSHAttachments(app)
+  useModel(app.cloud)
   const role = useComputerRole()
   // A host before invites answers "unknown method": People hides rather than failing.
   const people = useModel(app.local ? peopleFor(app.local) : null)
@@ -83,7 +87,9 @@ export function SettingsWindow({ initial }: { initial: SettingsPage }) {
   useModels(memberBots.map(botGuestsFor))
   useEffect(() => void memberBots.forEach((s) => void botGuestsFor(s).load()), [memberBots.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const hasBots = memberBots.some((s) => botGuestsFor(s).supported === true)
-  const visible = pagesFor(role, pages.map((p) => p.id), ownerOnly).filter((id) => (id !== 'people' || people?.supported === true) && (id !== 'bots' || hasBots))
+  // Only for a person connected to someone else's computer: an owner-only setup has no page.
+  const hasShared = app.cloud.computers.some((c) => cloudRole(c.role) !== 'owner')
+  const visible = pagesFor(role, pages.map((p) => p.id), ownerOnly).filter((id) => (id !== 'people' || people?.supported === true) && (id !== 'bots' || hasBots) && (id !== 'shared' || hasShared))
   const shown = pages.filter((p) => visible.includes(p.id) && p.id !== 'account')
   const current = shown.find((p) => p.id === page) ?? pages[0]!
   const approval = app.currentApproval
@@ -129,6 +135,8 @@ function PageContent({ page }: { page: SettingsPage }) {
   switch (page) {
     case 'account':
       return <AccountSettings />
+    case 'shared':
+      return <SharedWithYouSettings />
     case 'crew':
       return <CrewSettings />
     case 'computers':
@@ -216,7 +224,7 @@ function AccountSettings() {
   )
 }
 
-/** Crew order, linked chats and backups; then the display and system preferences. */
+/** Crew order, linked chats, backups and hidden agents; then the display and system preferences. */
 function CrewSettings() {
   const [crewOrder, setCrewOrder] = usePref(prefs.crewOrder)
   const [textSize, setTextSize] = usePref(prefs.textSize)
@@ -230,6 +238,8 @@ function CrewSettings() {
   const [island, setIsland] = useState(false)
   useEffect(() => void window.kith.island.enabled().then(setIsland), [])
   const [backups, setBackups] = useState(false)
+  const [hiddenOpen, setHiddenOpen] = useState(false)
+  const hidden = useHiddenAgents()
 
   return (
     <>
@@ -247,6 +257,15 @@ function CrewSettings() {
           </VStack>
           <Icon name="chevron.right" size={11} color="var(--secondary)" />
         </button>
+        {hidden ? (
+          <button className="settings-row settings-nav-row" onClick={() => setHiddenOpen(true)}>
+            <VStack grow className="settings-stack">
+              <span>Hidden agents</span>
+              <Text size="caption" tone="secondary">{hiddenCaption(hidden.count)}</Text>
+            </VStack>
+            <Icon name="chevron.right" size={11} color="var(--secondary)" />
+          </button>
+        ) : null}
       </CardSection>
       <CardSection title="Display">
         <ValueRow label="Text size">
@@ -292,6 +311,12 @@ function CrewSettings() {
         <ModalHeader title="Backups" />
         <div className="settings-devices-body">
           <BackupChains />
+        </div>
+      </Sheet>
+      <Sheet className="settings-sheet" open={hiddenOpen && hidden !== null} onClose={() => setHiddenOpen(false)} width={460}>
+        <ModalHeader title="Hidden agents" />
+        <div className="settings-devices-body">
+          <HiddenAgents hosts={hidden?.hosts ?? []} />
         </div>
       </Sheet>
     </>
