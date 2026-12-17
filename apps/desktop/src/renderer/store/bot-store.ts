@@ -402,6 +402,14 @@ export class BotStore extends BotSync {
     return this.withLink((c) => c.revokeKey(agent, service, profile))
   }
 
+  grantKey(agent: string, service: string, profile: string) {
+    return this.withLink((c) => c.grantKey(agent, service, profile))
+  }
+
+  openKeyCard(service: string, profile: string, grant: string) {
+    return this.withLink((c) => c.openKeyCard(service, profile, grant))
+  }
+
   allowedRules(agent: string) {
     return this.withLink((c) => c.allowedRules(agent))
   }

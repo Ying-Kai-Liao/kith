@@ -86,6 +86,12 @@ public struct CloudClient: Sendable {
         return res.computers
     }
 
+    /// Owner only: the account's name for the computer. Works while the computer is off.
+    public func renameComputer(_ id: ComputerID, name: String) async throws -> CloudComputer {
+        let res: ComputerRenamed = try await request("PATCH", CloudPath.renameComputer(id), body: RenameComputer(name: name))
+        return res.computer
+    }
+
     /// Removes the computer from the account; every device's access to it through the account ends.
     public func removeComputer(_ id: ComputerID) async throws {
         try await send("DELETE", CloudPath.removeComputer(id))
