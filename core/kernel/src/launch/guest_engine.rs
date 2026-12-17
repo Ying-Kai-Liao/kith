@@ -60,6 +60,7 @@ pub(super) fn keeps_member_model(switched: bool, model: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
