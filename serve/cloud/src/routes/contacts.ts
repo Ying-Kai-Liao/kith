@@ -136,13 +136,14 @@ const endedByView = (k: ContactRow, me: string): "me" | "them" | "system" | null
 export async function contactViews(c: Ctx, userId: string, onlyId?: string): Promise<Contact[]> {
   const { results } = await c.env.DB.prepare(
     `SELECT k.*, a.name AS other_name, a.email AS other_email, a.profile_checked_at AS other_checked,
-       EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = k.inviter_user_id AND r.user_id = a.user_id) AS has_row
+       EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = k.inviter_user_id AND r.user_id = a.user_id) AS has_row,
+       EXISTS (SELECT 1 FROM contact_mutes x WHERE x.contact_id = k.contact_id AND x.user_id = ?1) AS is_muted
      FROM contacts k
      JOIN accounts a ON a.user_id = CASE WHEN k.user_lo = ?1 THEN k.user_hi ELSE k.user_lo END
      WHERE (k.user_lo = ?1 OR k.user_hi = ?1) AND (?2 IS NULL OR k.contact_id = ?2) ORDER BY k.created_at, k.contact_id`,
   )
     .bind(userId, onlyId ?? null)
-    .all<ContactRow & { other_name: string | null; other_email: string | null; other_checked: number | null; has_row: number }>();
+    .all<ContactRow & { other_name: string | null; other_email: string | null; other_checked: number | null; has_row: number; is_muted: number }>();
   // Names the sign-in token never carried: ask Clerk for a few of them now (once each), the rest on later lists.
   const filled = await fillProfiles(
     c.env,
@@ -168,6 +169,8 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
       live: k.live === 1,
       // Paused: live, with the owner's revocation row (the agents are cut, the chat is not).
       paused: k.live === 1 && k.has_row === 1,
+      // The caller's own mute only; the other person's is never read here.
+      muted: k.is_muted === 1,
       endedBy: endedByView(k, userId),
       endedAt: k.ended_at,
       via: (k.made_via ?? "invite") as Contact["via"],
@@ -218,7 +221,8 @@ async function notifyPc(env: Env, computerId: string): Promise<void> {
   }
 }
 
-/** Each recipient phone of a queued message that handed us a push ticket, with its own sealed row (the sender's own account is left out). */
+/** Each recipient phone of a queued message that handed us a push ticket, with its own sealed row (the sender's own account is left out).
+ * A recipient who muted the contact gets no push at all; the message is still queued for them and collected on open. */
 async function pushTargets(env: Env, msgId: string): Promise<PushTarget[]> {
   const { results } = await env.DB.prepare(
     `SELECT d.sign_pub, d.push_ticket, m.contact_id, m.epoch, m.sender_user_id, m.sender_key, m.created_at,
@@ -226,7 +230,8 @@ async function pushTargets(env: Env, msgId: string): Promise<PushTarget[]> {
      FROM pc_recipients r
      JOIN pc_messages m ON m.msg_id = r.msg_id
      JOIN devices d ON d.sign_pub = r.recipient_key AND d.owner_user_id = r.recipient_user_id
-     WHERE r.msg_id = ?1 AND r.recipient_user_id != m.sender_user_id AND d.revoked_at IS NULL AND d.push_ticket IS NOT NULL`,
+     WHERE r.msg_id = ?1 AND r.recipient_user_id != m.sender_user_id AND d.revoked_at IS NULL AND d.push_ticket IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM contact_mutes x WHERE x.contact_id = m.contact_id AND x.user_id = r.recipient_user_id)`,
   )
     .bind(msgId)
     .all<{ sign_pub: string; push_ticket: string; contact_id: string; epoch: number; sender_user_id: string; sender_key: string; created_at: number; ct: string; sig: string; rhash: string; epk: string; wrap: string }>();
@@ -819,6 +824,23 @@ export async function endContactRoute(c: Ctx, [contactId]: string[]): Promise<Re
   // Either side may end it; loadContact finds only a contact the caller is in.
   const k = await loadContact(c, contactId!, u.userId);
   return endContact(c, k, epoch, `owner:${u.userId}`, u.userId);
+}
+
+/** Sets (not toggles) the caller's own mute of a contact, from any of their devices. Only (contactId, caller) is ever written. */
+export async function setContactMuteRoute(c: Ctx, [contactId]: string[]): Promise<Responses["setContactMute"]> {
+  const u = await user(c);
+  await device(c, u.userId);
+  const muted = body(c).muted;
+  if (typeof muted !== "boolean") throw new ApiError("badRequest", "Invalid muted");
+  const k = await loadContact(c, contactId!, u.userId);
+  await c.env.DB.prepare(
+    muted
+      ? "INSERT OR REPLACE INTO contact_mutes (contact_id, user_id, muted_at) VALUES (?1, ?2, ?3)"
+      : "DELETE FROM contact_mutes WHERE contact_id = ?1 AND user_id = ?2",
+  )
+    .bind(...(muted ? [k.contact_id, u.userId, c.now] : [k.contact_id, u.userId]))
+    .run();
+  return (await contactViews(c, u.userId, k.contact_id))[0]!;
 }
 
 export async function undoEndContactRoute(c: Ctx, [contactId]: string[]): Promise<Responses["undoEndContact"]> {

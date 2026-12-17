@@ -338,6 +338,7 @@
       "doc": "Answer to a person revoke or undo. status, epoch and live are null when the person has no contact (nothing but the revocation changed). A staleEpoch answer changed nothing: epoch is the contact's current one.",
       "fields": { "ok": "bool", "status": "ContactChange?", "epoch": "int?", "live": "bool?", "pgen": "int?" }
     },
+    "ContactMute": { "doc": "The value to set, not a toggle.", "fields": { "muted": "bool" } },
     "ContactPerson": { "doc": "The other account of a contact, as that account's name and email are known.", "fields": { "userId": "string", "name": "string?", "email": "string?" } },
     "DirectoryDevice": {
       "doc": "A device with a person-chat box key. boxSig is checked by the cloud at registration and by every sender.",
@@ -363,7 +364,8 @@
         "directory": "ContactDirectory?",
         "via": "ContactVia?",
         "enderUserId": "string?",
-        "mayUndo": "bool?"
+        "mayUndo": "bool?",
+        "muted": "bool?"
       },
       "mayOmit": ["directory"]
     },
@@ -527,6 +529,10 @@
     "endContact": {
       "doc": "Ends the contact at once, from any device (a web one too). Either side may end it (it was the inviter's only): the ender is recorded (Contact.enderUserId, mayUndo), the chat ends and what each side lent the other is cut. Only the ender may undo it.",
       "method": "POST", "path": "v1/contacts/{contactId}/end", "auth": "user+sig", "request": "ContactEpoch", "response": "ContactChanged"
+    },
+    "setContactMute": {
+      "doc": "Sets the caller's own notifications for one person chat, from any of their devices: muted stops this contact's message pushes on all of the caller's phones (messages still arrive). Self-only: only (contact, caller) is written, so it cannot touch the other person's setting. Repeating it changes nothing. A contact the caller is not on: 404.",
+      "method": "POST", "path": "v1/contacts/{contactId}/mute", "auth": "user+sig", "request": "ContactMute", "response": "Contact"
     },
     "undoEndContact": {
       "doc": "Brings an ended contact back at a new epoch; from a native device only, and only by the account that ended it (anyone else: forbidden). Restores exactly what that end cut.",

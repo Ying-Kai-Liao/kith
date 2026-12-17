@@ -84,6 +84,8 @@ modes=(
   "demo-share-accounts-confirm|-kithDemoScreens share-accounts-confirm"
   "demo-share-accounts-failed|-kithDemoScreens share-accounts-failed"
   "demo-person-accounts|-kithDemoScreens person-accounts"
+  "demo-person-mute|-kithDemoScreens person-mute"
+  "demo-person-muted|-kithDemoScreens person-muted"
   "demo-page-kit|-kithDemoScreens page-kit"
   "demo-page-host-a|-kithDemoScreens page-host-a"
   "demo-page-host-b|-kithDemoScreens page-host-b"
