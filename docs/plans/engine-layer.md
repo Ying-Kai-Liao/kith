@@ -82,7 +82,7 @@ bg ask and a schedule), host chat (the app's thread, one ACP process per chat), 
 | Tool cards | ACP `session/request_permission`: `bot/updates.rs:101` (host chat), `core/acp/src/run_once.rs:521` (one-shot: approve, or ask-and-refuse) | yes | yes | yes | yes (never reached outside bypass) |
 | Claude-specific card parts | `updates.rs:279` `_meta.claudeCode.toolName`; `updates.rs:701-764` Claude's option ids and "always" | yes | no tool name: guest grants match by `kind` only (`access::acp_in_grants`) | same | same |
 | Granted MCP tool asks in a one-shot | `engines.rs:175`: only Codex; every other engine's ask stays refused | n/a | yes | no | no |
-| Guests (invited person, bot guest) | `engines.rs:255` `serves_guests` (hooks + modes + per-run MCP): Claude only; `agent/hq.rs:199`, `plan.rs:1090`, `launch_cmd.rs:148` | yes | **no** | no | no |
+| Guests (invited person, bot guest) | `engines.rs:255` `serves_guests` (hooks + modes + per-run MCP): Claude only; `agent/hq.rs:199`, `plan.rs:1090`, `launch_cmd.rs:148`. A guest's run of an agent on another engine is **switched, not refused**: `launch/guest_engine.rs` runs it on the agent's guest engine (`agents.<a>.guest_harness` of this Mac's settings, Claude when unset) with `guest_model` (else the default model), the owner's run unchanged; the refusal at `plan.rs` stays as the backstop | yes | **no** | no | no |
 | Tool hooks (deny, ledger) | `enforces.tool_hooks`; written into Claude's settings (`settings.rs`) | yes | no | no | no |
 
 ### 1.3 Cost, usage, accounts

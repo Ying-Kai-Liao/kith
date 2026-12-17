@@ -533,6 +533,8 @@ export interface Hello {
   analytics?: boolean
   /** For an invited person: the agents the owner gave them. Absent from an owner's hello and from a host before roles. */
   grantedAgents?: GrantedAgent[] | null
+  /** True when this computer forgets a member who left: the Mac shows Leave only to one that says so. */
+  memberLeave?: boolean | null
 }
 
 /** Events only the desktop app knows about; the host records everything else from API calls. */

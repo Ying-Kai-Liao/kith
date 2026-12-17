@@ -277,6 +277,11 @@ export class CloudModel extends Observable {
     return call('revokeGrant', [computerId, grantId])
   }
 
+  /** The caller's own membership of a computer someone else shares ends (`POST v1/computers/{id}/leave`); the cloud answers ok again on a repeat. The caller refreshes the list once, after every computer is left. */
+  async leaveComputer(computerId: string, membershipId: string) {
+    await call('leaveComputer', [computerId], { membershipId })
+  }
+
   async renameComputer(computerId: string, name: string) {
     await call('renameComputer', [computerId], { name })
     await this.refresh()

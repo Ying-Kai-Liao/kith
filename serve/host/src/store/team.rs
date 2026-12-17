@@ -179,9 +179,13 @@ pub struct Delivery<'a> {
 }
 
 impl Store {
-    /// Writes a new goal. False when its thread already holds a live one (the unique index).
+    /// Writes a new goal. False when its thread already holds a live one (the unique index). Refused unless `g.lead` still
+    /// leads the room, read under the same connection lock as the insert: `save_bot` refuses a lead change while the room
+    /// has a live goal under that lock too, so a lead taken out of the room never leaves a live goal behind (S6).
     pub fn team_goal_add(&self, g: &TeamGoal) -> Result<bool> {
         let c = self.db.locked();
+        let lead = super::bots::stored_lead(&c, &g.room)?;
+        ensure!(lead.as_deref() == Some(g.lead.as_str()), "not authorized");
         let n = c.execute(
             &format!("INSERT OR IGNORE INTO team_goals({GOAL_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"),
             params![
