@@ -1,4 +1,4 @@
-# Known gaps (what the model leaves out; re-read at e901fe63b, 2026-12-18):
+# Known gaps (what the model leaves out; re-read at fc1cd5cde, 2026-12-18):
 # - the sync lease: the model reads the cloud atomically; a Mac whose link died keeps serving up to LEASE (120 s)
 # - a launch's in-sync read and its claim are two steps; a revoke not yet pulled can land between them
 # - GrantWrite unswitched: kernel/bin/kith-auth do_grant checks only need_person (the core's secret_grant also refuses a
