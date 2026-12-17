@@ -27,6 +27,13 @@ async function waitForServer() {
 }
 
 // The second of your two short messages goes half under the header (the transcript is masked there).
+// The Details page's Connect on the Slack row, then wait for the row to settle.
+async function tapConnect(page) {
+  const row = page.locator('.kith-tool', { hasText: 'Slack' })
+  await row.getByRole('button', { name: 'Connect' }).click()
+  await page.waitForTimeout(600)
+}
+
 async function scrollChat(page) {
   await page.waitForSelector('.working-now')
   // The markdown below keeps laying out for a moment, so aim again until it holds still.
@@ -65,6 +72,10 @@ const pages = [
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // Settings > Shared with you: the list of sharers, a sharer's page, and the page with the Try again alert.
+  { name: 'shared', path: '/shared.html', widths: { wide: 1280 } },
+  // Settings › Chat's Hidden agents row, and its sheet on one Mac, on two (one offline) and empty.
+  { name: 'hidden', path: '/hidden.html', widths: { wide: 640 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
@@ -79,6 +90,10 @@ const pages = [
   // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
   { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
+  // Connections: eight rows (six and See all), then a Composio row after Connect: waiting for the browser, and failed.
+  { name: 'details-many', path: '/details.html?scene=many', widths: { wide: 340 } },
+  { name: 'details-connecting', path: '/details.html?scene=connecting', widths: { wide: 340 }, prepare: tapConnect },
+  { name: 'details-connect-failed', path: '/details.html?scene=failed', widths: { wide: 340 }, prepare: tapConnect },
 ]
 
 try {

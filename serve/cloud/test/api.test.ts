@@ -309,6 +309,33 @@ describe("claims", () => {
   });
 });
 
+describe("computer names", () => {
+  it("keeps a renamed, claimed computer's name when the host registers again", async () => {
+    const u = await newUser();
+    const host = await newHost();
+    expect((await claim(u, host)).status).toBe(200);
+    expect((await call("PATCH", `/v1/computers/${host.cid}`, { token: u.token, body: { name: "Studio" } })).status).toBe(200);
+    const again = await call("POST", "/v1/host/register", {
+      key: host.sign,
+      body: { boxKey: ref.b64url(host.box.pub), name: "Host Mac", platform: "macos", device: "laptop", version: "0.1.1" },
+    });
+    expect(again.status).toBe(200);
+    const list = await call("GET", "/v1/computers", { token: u.token });
+    expect(list.body.computers[0]).toMatchObject({ name: "Studio", version: "0.1.1" });
+  });
+
+  it("gives an unclaimed computer the host's name on each register", async () => {
+    const host = await newHost();
+    const again = await call("POST", "/v1/host/register", {
+      key: host.sign,
+      body: { boxKey: ref.b64url(host.box.pub), name: "Renamed Host", platform: "macos", device: "laptop", version: "0.1.0" },
+    });
+    expect(again.status).toBe(200);
+    const row = await env.DB.prepare("SELECT name FROM computers WHERE id = ?").bind(host.cid).first<{ name: string }>();
+    expect(row?.name).toBe("Renamed Host");
+  });
+});
+
 describe("access requests", () => {
   it("runs commit → host nonce → reveal → approve, and both sides get the same SAS", async () => {
     const u = await newUser();
