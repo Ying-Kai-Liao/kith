@@ -42,7 +42,7 @@ export function RenameComputerDialog({ open, name, onClose, onSave }: { open: bo
       actions={[{ title: 'Save', keepOpen: true, disabled: saving || unchanged, action: () => void save() }]}
       onClose={onClose}
     >
-      <div onKeyDown={(e) => e.key === 'Enter' && void save()}>
+      <div className="dialog-field" onKeyDown={(e) => e.key === 'Enter' && void save()}>
         <Field value={text} onChange={setText} label="Name" />
         {error ? <Text as="div" size="caption" tone="attention">{error}</Text> : null}
       </div>
