@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Dialog } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { Field } from '../marketplace/pieces'
-import { errorText } from './parts'
 
 /**
  * Rename a computer on the account: a field filled with its name, Cancel and Save. Save waits for a changed, non-empty name
@@ -32,7 +31,7 @@ export function RenameComputerDialog({ open, name, onClose, onSave }: { open: bo
       await onSave(trimmed)
       onClose()
     } catch (e) {
-      setError(`Couldn't rename: ${errorText(e)}`)
+      setError(`Couldn't rename: ${e instanceof Error ? e.message : String(e)}`)
       setSaving(false)
     }
   }
