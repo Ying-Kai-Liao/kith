@@ -42,6 +42,12 @@ const HAVES: u32 = 2;
 pub(super) struct State {
     /// The epoch conversation of the room turn being started, once the core answered `hostclaim.ensure`.
     pub epoch: Option<EpochConv>,
+    /// The session of this actor's own place was dropped (New session, a restart that starts afresh), or was dropped while no actor ran
+    /// there (New session empties the stored session of a place with no actor, and the actor that starts there reads it: see
+    /// `Actor::own_session_dropped`): the next begin on a session this process made sends `rebind`, so a conversation the core has bound
+    /// to the dropped session (a room's epoch) moves onto it instead of being refused and pulling the place back to the old one. A place
+    /// that never had a session is not renewed: the core's own `have` then points the host at the conversation's session.
+    pub renewed: bool,
     /// The conversation the turn being started was begun on: where a parked start waits (`unpark` is the conversation's).
     pub conversation: Option<String>,
     /// The turn that holds its claim and the lock now.
@@ -297,12 +303,15 @@ impl Actor {
         // session. Bound strictly, the wake conversation's row (the lane's first wake's session, or the plain conversation's
         // session) would move the lane onto an old or fresh session.
         let fires = acc.pulled.is_some() && source == "schedule";
+        // The place's session was dropped and this is the one made after it: no conversation holds it, and the core's, bound to the
+        // dropped one, moves onto it.
+        let renews = self.writer.renewed && self.made_here(sid);
         let wakes = acc.pulled.is_some() && !fires;
         let turn = OwnedTurn {
             id: acc.turn,
             conversation,
             session,
-            rebind: (!wakes).then_some(rebind || fires),
+            rebind: (!wakes).then_some(rebind || fires || renews),
             agent: self.writer_agent(),
             engine: self.turn_engine().into(),
             source,
@@ -386,6 +395,7 @@ impl Actor {
                 }
             };
             self.writer.run = Some(Run { run: running, conversation: sid.clone() });
+            self.writer.renewed = false;
             match self.writer_step7(lane, &sid, restarted, off).await {
                 Ok(None) => return Ok(true),
                 Ok(Some(next)) => {
@@ -747,21 +757,19 @@ impl Actor {
     }
 
     fn writer_ended(&mut self, run: Running, end: End, finished: Finished, stub: Option<Stub>) {
-        let keep = !matches!(finished, Finished::RoomEnded { .. } | Finished::LockStuck(_));
-        if let (Some(stub), true) = (stub, keep)
+        let stopped = process_stopped(end, &finished);
+        if let (Some(stub), false) = (stub, stopped)
             && let Some(proc) =
                 self.conn.as_mut().and_then(|c| c.writer.as_mut()).filter(|p| p.stub.is_none() && p.pid == run.pid)
         {
             proc.stub = Some(stub);
         }
-        match finished {
-            Finished::Reported => {}
-            Finished::ReportLost(why) => {
-                tracing::warn!(bot = %self.cfg.id, why, "the core did not take the end of a turn; sending it again");
-                self.writer.lost.push((run, end));
-            }
-            // The process is stopped (a room turn, or a lock that could not be given back): its connection goes.
-            Finished::RoomEnded { .. } | Finished::LockStuck(_) => self.conn = None,
+        if let Finished::ReportLost(why) = finished {
+            tracing::warn!(bot = %self.cfg.id, why, "the core did not take the end of a turn; sending it again");
+            self.writer.lost.push((run, end));
+        }
+        if stopped {
+            self.conn = None;
         }
     }
 
@@ -783,6 +791,13 @@ impl Actor {
     pub(super) fn writer_forgot(&mut self) {
         self.writer.dirty = true;
     }
+}
+
+/// Whether a turn's end left its process stopped, so the actor keeps neither its connection nor its stub. A room turn's process
+/// never serves another turn: `CoreWriter::finish` kills its group at the end whether or not the core took the stop, so a lost
+/// room stop (`ReportLost`) stops it too and only the report is sent again. A lock that could not be given back also kills it.
+pub(super) fn process_stopped(end: End, finished: &Finished) -> bool {
+    end == End::Room || matches!(finished, Finished::RoomEnded { .. } | Finished::LockStuck(_))
 }
 
 #[cfg(test)]

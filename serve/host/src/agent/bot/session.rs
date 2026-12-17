@@ -32,6 +32,18 @@ impl Actor {
         Some(sid)
     }
 
+    /// Whether the session stored for the actor's own place was dropped: the key is there and empty (what `set_session(None)` writes, and
+    /// what New session leaves for a place with no actor, see `Hub::forget_group_sessions`), where a place that never had a session has
+    /// no key. The bot's own chat has an actor from the start, which holds the drop itself.
+    pub(super) fn own_session_dropped(&self) -> bool {
+        let key = match self.slot(&self.home) {
+            Some(root) => lane_key("session", &self.cfg.id, &Lane::in_thread(&self.cfg.id, &root)),
+            None if self.is_main() => return false,
+            None => lane_key("session", &session_owner(&self.cfg), &self.home),
+        };
+        self.hub.store.kv_get(&key).is_some_and(|s| s.is_empty())
+    }
+
     pub(super) fn set_session(&mut self, slot: Option<&str>, sid: Option<&str>) {
         // A session ended for good ends on a backup account too.
         if sid.is_none() {
@@ -227,15 +239,44 @@ impl Actor {
         self.writer_forgot();
     }
 
-    /// Drops the session of the actor's own place so its next turn starts a fresh one.
-    pub(super) fn forget_session(&mut self) {
+    /// Drops the session of the actor's own place so its next turn starts a fresh one. The session it held.
+    pub(super) fn forget_session(&mut self) -> Option<String> {
         let slot = self.slot(&self.home);
-        let old = self.session_for(slot.as_deref());
-        self.set_session(slot.as_deref(), None);
+        self.forget_session_in(slot.as_deref())
+    }
+
+    /// Drops the session held for `slot` (a thread of the bot's own chat, by root; `None`: the actor's own place), so its next
+    /// turn starts a fresh one. The session it held.
+    fn forget_session_in(&mut self, slot: Option<&str>) -> Option<String> {
+        let old = self.session_for(slot);
+        self.set_session(slot, None);
+        // Writer mode: what the core binds to the dropped session moves onto the next one (see `State::renewed`).
+        self.writer.renewed |= old.is_some() && slot == self.slot(&self.home).as_deref();
         // Writer mode: a session the process no longer serves has no row (the process's idle release closes it later).
-        if let (Some(old), Some(conn)) = (old, self.conn.as_mut().filter(|c| c.writer.is_some())) {
-            conn.loaded.remove(&old);
+        if let (Some(old), Some(conn)) = (&old, self.conn.as_mut().filter(|c| c.writer.is_some())) {
+            conn.loaded.remove(old);
             self.writer_forgot();
+        }
+        old
+    }
+
+    /// New session in a place of the bot's own chat (the user's own, or a group lane's): what the bot held there is dropped.
+    pub(super) fn new_session_here(&mut self) {
+        let old = self.forget_session();
+        tracing::info!(bot = %self.cfg.id, place = %self.home.key(), old_session = ?old, "new session");
+    }
+
+    /// New session for the task a plain message goes on with (`lane`, a thread of the bot's own chat): a thread keeps its own
+    /// session, so the one of the bot's chat being dropped leaves it as it was. A turn running there ends first (as the chat's
+    /// does); what it held of the thread's session is dropped from here and from the store, which any actor of the bot may hold.
+    pub(super) async fn new_session_in(&mut self, lane: &Lane) {
+        let Some(root) = lane.thread.as_deref().filter(|_| lane.chat == self.cfg.id) else { return };
+        if self.turn.is_some() && self.lane == *lane {
+            self.cancel_turn().await;
+        }
+        let old = self.forget_session_in(Some(root));
+        if old.is_some() {
+            tracing::info!(bot = %self.cfg.id, place = %lane.key(), old_session = ?old, "new session");
         }
     }
 }

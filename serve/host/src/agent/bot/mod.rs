@@ -121,6 +121,10 @@ pub enum Cmd {
         option_id: Option<String>,
     },
     NewSession,
+    /// A new session for one thread of the bot's own chat (the task a plain message goes on with; see `Hub::send_cmd`).
+    NewSessionIn {
+        lane: Lane,
+    },
     /// The folder of a place changed (see `agent::folder`): its session ends, its agent restarts in the new folder.
     ResetPlace {
         lane: Lane,
@@ -177,7 +181,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
     };
     let interrupted = place::interrupted(&hub.store, &rt, &home);
     let retire_after = lifecycle::retire_after(&hub.store);
-    let actor = Actor {
+    let mut actor = Actor {
         hub,
         cfg,
         conn: None,
@@ -258,6 +262,9 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         admission: None,
         waiting_shown: false,
     };
+    // An actor whose place's stored session was dropped starts as one whose session was dropped (see `writer_turn::State::renewed`): New
+    // session while no actor ran there (a retired room actor) emptied only the stored one, and the core still binds the old.
+    actor.writer.renewed = actor.own_session_dropped();
     let task = tokio::spawn(actor.run(rx, interrupted));
     BotHandle { tx, task }
 }
