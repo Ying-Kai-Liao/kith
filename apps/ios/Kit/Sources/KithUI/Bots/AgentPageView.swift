@@ -229,6 +229,7 @@ struct AgentPageView: View {
                     .id("skills")
                 settingsRows(bot)
             }
+            .alert { if let connectionAlert { connectionAlert } }
             .actions { actions }
             .scrollDismissesKeyboard(.interactively)
             .modifier(KithRefresh(store: kith))
@@ -416,10 +417,43 @@ struct AgentPageView: View {
             EmptyView()
         case .topics:
             AgentTopicsPage(name: name, topics: topics)
+        case .connection(let id):
+            AgentConnectionPage(name: id, agentName: name, tools: tools, offline: offline, actions: connectionActions,
+                                remove: { removingConnector = $0 })
         case .routines:
             // A routine's page pushes on the sheet's stack too.
             AgentRoutinesPage(botId: botId, name: name, initialId: routineId, kith: kith, leave: { dismiss() })
         }
+    }
+
+    // MARK: connections
+
+    /// Open pushes the connection's page. Fix is the row's pill: a Composio app signs in through its sheet, a connector that
+    /// needs a key opens the key editor, anything else runs the native sign-in and then gives it to this agent.
+    private var connectionActions: ConnectionActions {
+        ConnectionActions(open: { path.append(.connection($0.name)) }, fix: { fix($0) })
+    }
+
+    private func fix(_ c: KithAgentConnector) {
+        let installed = model.installedConnectors.first { $0.id == c.name }
+        if let slug = c.composioSlug {
+            connectingApp = installed.flatMap(ComposioApp.init(installed:)) ?? ComposioApp(slug: slug, name: tools.title(of: c))
+        } else if c.connectionState == .needsKey, let installed {
+            keyingConnector = installed
+        } else {
+            let flow = ConnectorSignInFlow(model: model, webAuthenticationSession: webAuthenticationSession, openURL: openURL)
+            // A remote connector signed out on this computer needs the sign-in; one that is only not given yet does not.
+            let signIn = c.connectionState == .signedOut || installed?.needsSignIn == true
+            Task { await tools.connectFromRow(c.name, signIn: signIn, flow: flow, model) }
+        }
+    }
+
+    /// The top banner: the first signed-out connection, with its fix.
+    private var connectionAlert: PageAlert? {
+        guard let c = ConnectionLine.firstProblem(tools.connectors) else { return nil }
+        let title = tools.title(of: c)
+        return PageAlert(title: "\(title) is signed out", detail: "\(name) can't use it until you sign in.",
+                         action: .init("Reconnect") { fix(c) })
     }
 
     // MARK: asking in chat

@@ -119,7 +119,12 @@ enum ConnectorsDemo {
     }
 
     static var agentConnectors: [KithAgentConnector] {
-        [KithAgentConnector(name: "notion", description: "Pages and databases"), KithAgentConnector(name: "slack", description: "Channels and messages")]
+        // One per state: the page orders them, problems first.
+        [KithAgentConnector(name: "notion", description: "Pages and databases"),
+         KithAgentConnector(name: "slack", description: "Channels and messages", status: "signed out"),
+         KithAgentConnector(name: "github", description: "Repos and issues", status: "not granted"),
+         KithAgentConnector(name: "linear", description: "Issues and projects", status: "missing secrets", missing: ["LINEAR_API_KEY"]),
+         KithAgentConnector(name: "old-tool", description: "", status: "unknown service")]
     }
 
     @MainActor static func seed(_ store: BotStore) {
