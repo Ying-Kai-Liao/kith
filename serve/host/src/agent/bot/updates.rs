@@ -19,8 +19,9 @@ fn engine_tool_name(tool: &Value) -> Option<&str> {
 /// Said in the chat when a box refuses a command that asked to leave the agent's folders.
 const BOX_NOTICE: &str = "This agent's sandbox keeps commands inside its own folders, so a command that asked to run outside them was refused.";
 
-/// Kith's own MCP servers, whose tools need no card.
-const OWN_SERVERS: [&str; 2] = ["kithpermit", "kith-files"];
+/// The asks a box connection may still put on a card: an edit, which stays inside the agent's folders or is the owner's
+/// to judge. Every other kind (a command, codex's extra-permissions ask, one this list doesn't know) is an escape.
+const BOX_CARD_KINDS: [&str; 1] = ["edit"];
 
 enum Gate {
     /// The ordinary path: a card.
@@ -31,17 +32,19 @@ enum Gate {
     Escape,
 }
 
-/// `kind` is the call's kind (the ask's, else the one its tool row has), `server` the MCP server codex-acp named for it.
-fn gate(boxed: bool, params: &Value, kind: Option<&str>, server: Option<&str>) -> Gate {
+/// `kind` is the call's kind (the ask's, else the one its tool row has), `server` the MCP server codex-acp named for it,
+/// `own` the servers of Kith's that the host itself put on this connection (a same-named one of the agent's was dropped).
+fn gate(boxed: bool, params: &Value, kind: Option<&str>, server: Option<&str>, own: &[&str]) -> Gate {
     let mcp = params["_meta"]["is_mcp_tool_approval"].as_bool() == Some(true);
-    if mcp && server.is_some_and(|s| OWN_SERVERS.contains(&s)) {
+    if mcp && server.is_some_and(|s| own.contains(&s)) {
         return Gate::Allow;
     }
     let raw = &params["toolCall"]["rawInput"];
     let command = kind == Some("execute")
         || params["toolCall"]["name"] == "request_permissions"
         || !raw["additionalPermissions"].is_null();
-    if boxed && !mcp && command { Gate::Escape } else { Gate::Card }
+    let card_kind = kind.is_some_and(|k| BOX_CARD_KINDS.contains(&k));
+    if boxed && !mcp && (command || !card_kind) { Gate::Escape } else { Gate::Card }
 }
 
 /// What an invited person may pick on a card: allow or reject this once. Everything else the adapter offers changes
@@ -298,9 +301,12 @@ impl Actor {
     ///   (codex-acp's `execute` kind, or its "Additional sandbox permissions" ask) wants to leave the sandbox, and a yes
     ///   would run it where it can read the key files. It is answered with the reject option, makes no card, and the chat
     ///   hears once per turn that the box keeps commands inside the agent's folders. codex-acp's ask doesn't say how far a
-    ///   command goes outside, so every command ask on a box connection is refused. Edits and other asks keep their card.
-    /// - A tool of Kith's own servers (`kithpermit`, `kith-files`), which the host already scoped, is allowed once with
-    ///   no card, box or not. codex-acp marks such an ask `_meta.is_mcp_tool_approval` and the call's `rawInput.server`
+    ///   command goes outside, so every command ask on a box connection is refused, and so is any other ask but an edit
+    ///   (`BOX_CARD_KINDS`): an ask the box doesn't recognise is refused, not carded. Edits and MCP calls keep their card.
+    /// - A tool of Kith's own servers that the host put on this connection, which it already scoped, is allowed once with
+    ///   no card, box or not: `kith-files` (an owner launch's, `Launch::with_files_server` replaces any of the agent's by
+    ///   that name) and `kithpermit` only when the lane has the host's (`conn_permit`; `with_permit_entry` drops any
+    ///   other by that name). codex-acp marks such an ask `_meta.is_mcp_tool_approval` and the call's `rawInput.server`
     ///   names the server; a granted connector's server is none of these, so it keeps its card.
     fn pre_card(&self, params: &Value) -> Gate {
         if self.cfg.person.is_some() {
@@ -313,7 +319,9 @@ impl Actor {
             let entry = self.hub.store.entry(self.tools.get(id)?)?;
             entry.data["toolKind"].as_str().map(str::to_owned)
         });
-        gate(self.conn_box, params, kind.as_deref(), server)
+        let permit = [crate::agent::hq::FILES_SERVER, crate::agent::hq::PERMIT_SERVER];
+        let own = if self.conn_permit.is_some() { &permit[..] } else { &permit[..1] };
+        gate(self.conn_box, params, kind.as_deref(), server, own)
     }
 
     fn note_mcp_call(&mut self, tool_id: &str, server: &str) {
@@ -803,25 +811,33 @@ mod tests {
         ask
     }
 
+    const OWN: [&str; 2] = ["kith-files", "kithpermit"];
+
     #[test]
     fn a_box_connections_command_ask_is_an_escape_and_makes_no_card() {
         let run = ask(json!({"toolCallId": "c", "kind": "execute", "rawInput": {"command": "cat key"}}), false);
-        assert!(matches!(gate(true, &run, Some("execute"), None), Gate::Escape));
+        assert!(matches!(gate(true, &run, Some("execute"), None, &OWN), Gate::Escape));
         // A started command's ask repeats no kind: the tool row's is used.
         let bare = ask(json!({"toolCallId": "c", "rawInput": {"command": "ls"}}), false);
-        assert!(matches!(gate(true, &bare, Some("execute"), None), Gate::Escape));
+        assert!(matches!(gate(true, &bare, Some("execute"), None, &OWN), Gate::Escape));
         // codex's extra-permissions ask.
         let extra = ask(json!({"toolCallId": "c", "name": "request_permissions", "kind": "other"}), false);
-        assert!(matches!(gate(true, &extra, Some("other"), None), Gate::Escape));
+        assert!(matches!(gate(true, &extra, Some("other"), None, &OWN), Gate::Escape));
         // An edit keeps its card.
         let edit = ask(json!({"toolCallId": "c", "kind": "edit"}), false);
-        assert!(matches!(gate(true, &edit, Some("edit"), None), Gate::Card));
+        assert!(matches!(gate(true, &edit, Some("edit"), None, &OWN), Gate::Card));
+        // Any other ask is refused, not carded: one the box doesn't recognise (or whose kind it can't tell) may run outside.
+        for kind in [Some("other"), Some("fetch"), Some("delete"), Some("move"), Some("think"), None] {
+            let call = ask(json!({"toolCallId": "c", "kind": kind}), false);
+            assert!(matches!(gate(true, &call, kind, None, &OWN), Gate::Escape), "{kind:?}");
+            assert!(matches!(gate(false, &call, kind, None, &OWN), Gate::Card), "outside a box: {kind:?}");
+        }
     }
 
     #[test]
     fn a_non_box_codex_connections_command_ask_keeps_its_card() {
         let run = ask(json!({"toolCallId": "c", "kind": "execute"}), false);
-        assert!(matches!(gate(false, &run, Some("execute"), None), Gate::Card));
+        assert!(matches!(gate(false, &run, Some("execute"), None, &OWN), Gate::Card));
     }
 
     #[test]
@@ -829,20 +845,25 @@ mod tests {
         let call = ask(json!({"toolCallId": "c"}), true);
         for boxed in [true, false] {
             for server in ["kithpermit", "kith-files"] {
-                assert!(matches!(gate(boxed, &call, Some("other"), Some(server)), Gate::Allow), "{server}");
+                assert!(matches!(gate(boxed, &call, Some("other"), Some(server), &OWN), Gate::Allow), "{server}");
             }
         }
         // Not marked as an MCP approval: a server name alone is not enough.
         let plain = ask(json!({"toolCallId": "c"}), false);
-        assert!(matches!(gate(false, &plain, Some("other"), Some("kithpermit")), Gate::Card));
+        assert!(matches!(gate(false, &plain, Some("other"), Some("kithpermit"), &OWN), Gate::Card));
+        // A lane the host gave no `kithpermit`: a server by that name is the agent's own (its config.toml), so it keeps
+        // its card.
+        for boxed in [true, false] {
+            assert!(matches!(gate(boxed, &call, Some("other"), Some("kithpermit"), &OWN[..1]), Gate::Card));
+        }
     }
 
     #[test]
     fn a_granted_connectors_call_still_makes_a_card() {
         let call = ask(json!({"toolCallId": "c"}), true);
         for boxed in [true, false] {
-            assert!(matches!(gate(boxed, &call, Some("other"), Some("github")), Gate::Card));
-            assert!(matches!(gate(boxed, &call, None, None), Gate::Card));
+            assert!(matches!(gate(boxed, &call, Some("other"), Some("github"), &OWN), Gate::Card));
+            assert!(matches!(gate(boxed, &call, None, None, &OWN), Gate::Card));
         }
     }
 

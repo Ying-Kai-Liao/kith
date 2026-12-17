@@ -856,6 +856,26 @@ async fn a_room_turn_ends_with_a_stop_and_no_warm_process() {
     rig.until("the process forgotten", |r| r.w().procs.is_empty()).await;
 }
 
+/// A room turn whose stop the core does not take: the group is killed anyway, so the actor drops that process (no connection
+/// or stub left to prompt), the slow tick sends the stop again, and the next room turn starts a new process and runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_room_stop_leaves_no_process_behind_and_the_next_turn_runs() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    rig.w().stop_lost = 1;
+    rig.send("a", "one").await;
+    rig.until("the first reply", |r| r.replied("a", "one")).await;
+    rig.until("the stop sent again and taken", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
+    let first = rig.w().claims[0].pid;
+    rig.send("a", "two").await;
+    rig.until("the second reply", |r| r.replied("a", "two")).await;
+    rig.until("its end", |r| r.ended_claims() == 2).await;
+    let w = rig.w();
+    assert!(w.asked.iter().filter(|(m, p)| m == "hostclaim.stop" && p["reason"] == "room-turn-end").count() >= 3);
+    assert_ne!(w.claims[1].pid, first, "the second turn ran on a new process, not the killed one");
+    drop(w);
+    assert!(!rig.noticed("a", "Couldn't"), "{:?}", rig.texts("a", "notice"));
+}
+
 /// A room person's first turn on a session its process just made: nothing wrote it, so it is not loaded again (a session no turn has
 /// prompted has no transcript to load, and the load would start another session than the one the claim names). Its process then goes
 /// with the turn's end, and the next room turn starts a new one with a stub and runs on the same conversation.
@@ -1403,9 +1423,9 @@ async fn a_turn_parked_behind_a_direct_run_asks_less_and_less_often() {
 
 mod units {
     use crate::agent::bot::writer::{Adoption, Rel, adopt_backoff, budget, chain, chain_opened, chain_root};
-    use crate::agent::bot::writer_turn::{cancel_reason, end_for, gone_for};
+    use crate::agent::bot::writer_turn::{cancel_reason, end_for, gone_for, process_stopped};
     use crate::agent::bot::writer_wait::lock_backoff;
-    use crate::terminal::core_writer::End;
+    use crate::terminal::core_writer::{End, Finished};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -1430,6 +1450,19 @@ mod units {
         assert_eq!(end_for(Some(Rel::Left), false, false), End::Left, "a fork leaves the claim, the process lives on");
         assert_eq!(end_for(None, false, true), End::Room, "a room person's turn");
         assert_eq!(end_for(Some(Rel::OutOfUsage), false, true), End::OutOfUsage);
+    }
+
+    /// A room turn's process is stopped at its end whether the core took the stop or not, so a lost room stop leaves the actor
+    /// no connection or stub to a killed process; any other lost report keeps the process, which serves the next turn.
+    #[test]
+    fn a_room_turns_process_is_stopped_even_when_its_stop_is_lost() {
+        let lost = || Finished::ReportLost("down".into());
+        assert!(process_stopped(End::Room, &lost()), "a lost room stop: the group was killed anyway");
+        assert!(process_stopped(End::Room, &Finished::RoomEnded { gone: false }));
+        assert!(process_stopped(End::Done, &Finished::LockStuck("stuck".into())));
+        assert!(!process_stopped(End::Done, &lost()), "a lost done report: the process lives on");
+        assert!(!process_stopped(End::Done, &Finished::Reported));
+        assert!(!process_stopped(End::Abandoned, &lost()), "an abandon's kill and settle are its own");
     }
 
     /// A killed process its parent has not reaped yet still runs to `kill(pid, 0)`: for a failed prompt it is gone (the turn ends
