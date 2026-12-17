@@ -192,6 +192,8 @@ impl Actor {
             c.acp.kill().await;
         }
         self.set_session(slot.as_deref(), None);
+        // As New session does: the core's conversation (a room's epoch) is bound to the dropped session and moves onto the next one.
+        self.writer.renewed |= had_session;
         self.thread_intro = None;
         if self.is_main() {
             let _ = self.tidier.send(memory::TidyEvent::Flush);

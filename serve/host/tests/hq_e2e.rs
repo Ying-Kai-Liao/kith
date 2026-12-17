@@ -1231,3 +1231,48 @@ async fn a_bot_guests_warm_run_in_a_room_starts_again_when_the_rooms_members_cha
     assert_eq!(initialized(&s, 2).await, 2, "a changed room starts the guest's process again");
     assert_eq!(last_room_env(&s), (Some("kim,sam".to_owned()), None));
 }
+
+#[tokio::test]
+async fn a_rooms_project_reaches_the_kernel_as_shared_only_when_every_person_in_the_room_has_it() {
+    let mut s = start_for_a_person().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    let other = s.host.native_row("Other").await;
+    let people = |sam: &str, kim: &str| {
+        let (sam, kim, other) = (sam.to_owned(), kim.to_owned(), other.clone());
+        move |dir: &Path| {
+            let db = rusqlite::Connection::open(dir.join("serve.db")).unwrap();
+            db.execute("UPDATE bots SET config = json_set(config, '$.person', 'kim') WHERE id = ?1", [&other]).unwrap();
+            db.execute("UPDATE bots SET config = json_set(config, '$.person', 'sam') WHERE id != ?1", [&other])
+                .unwrap();
+            for (id, projects) in [("sam", &sam), ("kim", &kim)] {
+                db.execute(
+                    "INSERT INTO people(person_id, name, projects, created_at) VALUES(?1, ?1, ?2, 0)
+                     ON CONFLICT(person_id) DO UPDATE SET projects = ?2",
+                    rusqlite::params![id, projects],
+                )
+                .unwrap();
+            }
+        }
+    };
+    s.host.restart(people(r#"["alpha","beta"]"#, r#"["beta"]"#)).await;
+    s.house().await;
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house, other]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let last_projects = |s: &Setup| s.launches().pop().expect("a launch")["room_projects"].as_str().map(str::to_owned);
+
+    // The room works in alpha, which kim does not have shared: the member runs there, the kernel is not told to load its files.
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.host.reply(&group, "first").await;
+    let launches = s.launches_in(&s.dir("alpha"));
+    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
+    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
+    assert_eq!(last_projects(&s).as_deref(), Some("beta"), "only what every person has shared, not alpha");
+
+    // Every person has it: now it is listed.
+    s.host.restart(people(r#"["alpha","beta"]"#, r#"["alpha","beta"]"#)).await;
+    s.house().await;
+    s.host.reply(&group, "second").await;
+    assert_eq!(last_projects(&s).as_deref(), Some("alpha,beta"));
+}
