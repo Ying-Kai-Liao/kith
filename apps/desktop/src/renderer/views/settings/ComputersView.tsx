@@ -22,6 +22,7 @@ import { SSHRow } from './SSHRow'
 import { BackupChains } from './BackupChain'
 import { VoiceChatSettingsView } from './VoiceChatSettingsView'
 import { MachineNow, MachineStatus } from './MachineNow'
+import { RenameComputerDialog } from './RenameComputerDialog'
 import { PairingCode, type PairingSource } from '../PairingCode'
 
 /**
@@ -171,7 +172,11 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
   const macs = app.relayMacs
   const store = app.store(row.id)
   useModel(store ?? null)
+  useModel(app.cloud)
   const menu = useContextMenu()
+  const [renaming, setRenaming] = useState(false)
+  // The cloud renames for its owner only, and only a computer on the account (not an SSH one: it has its Edit sheet).
+  const canRename = row.kind !== 'ssh' && app.cloud.computers.some((c) => c.computerId === row.id && c.role === 'owner')
   const route = row.kind === 'relay' ? 'Cloudflare' : row.kind === 'ssh' ? 'SSH' : store?.cloud?.enabled && store.cloud.connected ? 'Wi-Fi · reach from anywhere on' : 'Wi-Fi'
   const bots = store ? `${store.roster.length} bot${store.roster.length === 1 ? '' : 's'} · ` : ''
   const sub = row.kind === 'relay' && !store ? `in your account · ${row.status.toLowerCase()}` : `${bots}${route}${row.online ? '' : ` · ${row.status.toLowerCase()}`}`
@@ -182,6 +187,7 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
           { title: 'Backups', icon: 'arrow.triangle.2.circlepath', action: () => openPanel('backups', store) },
         ]
       : []),
+    ...(canRename ? [{ title: 'Rename…', icon: 'pencil', action: () => setRenaming(true) }] : []),
     ...(row.kind === 'relay' && (row.action === 'disconnect' || row.action === 'forget')
       ? [{ title: row.action === 'forget' ? 'Forget' : 'Disconnect', icon: 'xmark.circle', destructive: true, divider: !!store && row.online, action: () => void macs.disconnect(row.id) }]
       : []),
@@ -189,6 +195,7 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
   const hasMenu = items().length > 0
   const hasSwitch = store !== undefined && row.action !== 'forget'
   return (
+    <>
     <div
       className={`settings-computer${onOpen ? ' settings-computer-open' : ''}`}
       onContextMenu={hasMenu ? menu.onContextMenu : undefined}
@@ -214,6 +221,9 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
       {onOpen ? <Icon name="chevron.right" size={11} color="var(--secondary)" /> : null}
       <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={items} />
     </div>
+    {/* Outside the row: a click in the dialog would bubble through React to the row's onClick. */}
+    <RenameComputerDialog open={renaming} name={row.name} onClose={() => setRenaming(false)} onSave={(name) => app.cloud.renameComputer(row.id, name)} />
+    </>
   )
 }
 

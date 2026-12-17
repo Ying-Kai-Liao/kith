@@ -57,6 +57,14 @@ async function hoverChat(page, shoot) {
   await shoot('chat-hover-first')
 }
 
+// Types a new name and saves: the fake host refuses, so the dialog shows its reason.
+async function renameError(page) {
+  await page.waitForTimeout(400)
+  await page.getByLabel('Name').fill('Studio Mac 2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByText("Couldn't rename").waitFor()
+}
+
 const pages = [
   { name: 'tokens', path: '/tokens.html', widths: { wide: 1280 } },
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
@@ -65,6 +73,9 @@ const pages = [
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // Settings › Account › Your devices' Rename… dialog: the current name filled in; then a refused save, which keeps it open with the reason.
+  { name: 'rename-computer', path: '/rename.html', widths: { wide: 720 }, prepare: (page) => page.waitForTimeout(400) },
+  { name: 'rename-computer-error', path: '/rename.html?s=error', widths: { wide: 720 }, prepare: renameError },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
