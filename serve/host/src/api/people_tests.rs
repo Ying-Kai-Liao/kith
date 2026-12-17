@@ -270,7 +270,7 @@ async fn a_failed_invites_undo_does_not_keep_a_grant_only_a_used_invite_once_off
 async fn a_failed_invites_undo_removes_its_grant_a_mid_post_mirror_refresh_copied() {
     let r = Rig::new().await;
     let (a, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
-    crate::remote::members::refresh_mirror(&r.hub).await;
+    members::refresh_mirror(&r.hub).await;
     assert!(
         r.hub.store.person("ben").is_some_and(|p| p.agents.contains_key("house")),
         "the refresh mirrored the pending grant"
