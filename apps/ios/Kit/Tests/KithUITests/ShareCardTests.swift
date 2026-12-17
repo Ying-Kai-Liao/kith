@@ -130,7 +130,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     #expect(macHost.calls.map(\.requestId) == [id, id])
     // The Mac is back: a reconnect sends the same row once, and it clears.
     macHost.up = true
-    store.shareHost = { _ in macHost }
+    store.shareHost = { _ in .found(macHost) }
     await store.flushShareOutbox()
     #expect(macHost.calls.map(\.requestId) == [id, id, id])
     #expect(store.outbox("ct_1").isEmpty)
@@ -151,7 +151,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
         if waits.next() == 3 { box.available = true }
     })
     await store.loadContacts()
-    store.shareHost = { _ in box.available ? macHost : nil }
+    store.shareHost = { _ in box.available ? .found(macHost) : .missing(reason: nil) }
     let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
     #expect(await store.share(agents, with: "ct_1"))
     let id = store.outbox("ct_1")[0].requestId
@@ -167,17 +167,21 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     await store.loadContacts()
     let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
     // No owned Mac is on: the old line, no reason.
-    store.shareHost = { _ in nil }
-    store.shareHostMissing = { _ in nil }
+    store.shareHost = { _ in .missing(reason: nil) }
     #expect(await store.share(agents, with: "ct_1"))
     #expect(store.outbox("ct_1")[0].reason == nil)
     #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends when your Mac is on")
     #expect(store.outbox("ct_1")[0].waitingLine(sending: true) == "Sending…")
-    // A Mac is on but doesn't list the chat: the row says so.
-    store.shareHostMissing = { _ in "noAnswer" }
+    // The call to a Mac that is on failed: the row says it didn't answer.
+    store.shareHost = { _ in .missing(reason: "noAnswer") }
     await store.flushShareOutbox()
     #expect(store.outbox("ct_1")[0].reason == "noAnswer")
     #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Your Mac didn't answer · trying again")
+    // Every Mac answered and none lists the person: another code, another line.
+    store.shareHost = { _ in .missing(reason: "notOnMac") }
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1")[0].reason == "notOnMac")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends once this chat is on your Mac")
     var r = store.outbox("ct_1")[0]
     for (code, line) in [("offline", "Sends when you're back online"), ("connecting", "Connecting to your Mac…"), ("dropped", "Couldn't reach your Mac · trying again"), ("future", "Couldn't reach your Mac · trying again")] {
         r.reason = code
@@ -186,7 +190,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     // The reason goes with the row once the share is sent.
     let macHost = Mac()
     macHost.up = true
-    store.shareHost = { _ in macHost }
+    store.shareHost = { _ in .found(macHost) }
     await store.flushShareOutbox()
     #expect(store.outbox("ct_1").isEmpty)
 }
@@ -196,7 +200,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     await store.loadContacts()
     let macHost = Mac()
     macHost.refuse = HostError.unreachable
-    store.shareHost = { _ in macHost }
+    store.shareHost = { _ in .found(macHost) }
     let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
     #expect(await store.share(agents, with: "ct_1"))
     #expect(store.outbox("ct_1")[0].reason == "dropped")
@@ -447,7 +451,7 @@ private final class Box: @unchecked Sendable { var available = false }
     #expect(store.error == nil)
     #expect(items(store).isEmpty)
     // A reconnect doesn't try a refused row again.
-    store.shareHost = { _ in macHost }
+    store.shareHost = { _ in .found(macHost) }
     await store.flushShareOutbox()
     #expect(macHost.calls.count == 1)
     // Added back: the same request id goes again, and the row clears.
@@ -524,4 +528,48 @@ private final class Box: @unchecked Sendable { var available = false }
     cloud.inbox = [row("a", from: owner, key: "key_mac", at: 1_000), row("b", from: owner, key: "key_mac2", at: 2_000)]
     await store.collect()
     #expect(items(store).first { $0.kind == .shareCard }?.share?.token == "tok")
+}
+
+// MARK: finding the Mac that takes a share
+
+private struct Boom: Error {}
+
+private func candidate(_ host: Mac, connecting: Bool = false, ids: [String]?, asked: Counter? = nil) -> ShareHostCandidate {
+    ShareHostCandidate(host: host, connecting: connecting) {
+        _ = asked?.next()
+        guard let ids else { throw Boom() }
+        return ids
+    }
+}
+
+private func outcome(_ o: ShareHostOutcome) -> (found: Bool, reason: String?, host: Mac?) {
+    switch o {
+    case .found(let host): return (true, nil, host as? Mac)
+    case .missing(let reason): return (false, reason, nil)
+    }
+}
+
+@Test @MainActor func oneOwnedComputerTakesTheShareWithoutAskingItsChatList() async {
+    let asked = Counter()
+    let r = outcome(await ShareHostLookup.resolve([candidate(Mac(), ids: nil, asked: asked)], contactId: "ct_1"))
+    #expect(r.found)
+    #expect(asked.next() == 1)
+}
+
+@Test @MainActor func severalComputersPickTheOneThatListsTheContactAndTellAFailedCallFromAMissingContact() async {
+    let a = Mac(), b = Mac()
+    // Only the second lists it.
+    let found = await ShareHostLookup.resolve([candidate(a, ids: ["ct_9"]), candidate(b, ids: ["ct_1"])], contactId: "ct_1")
+    #expect(outcome(found).found)
+    #expect(outcome(found).host === b)
+    // The list call fails on one and answers without the contact on the other: the call failed.
+    #expect(outcome(await ShareHostLookup.resolve([candidate(a, ids: nil), candidate(b, ids: [])], contactId: "ct_1")).reason == "noAnswer")
+    // A failed list on one and the contact on the other still finds it.
+    #expect(outcome(await ShareHostLookup.resolve([candidate(a, ids: nil), candidate(b, ids: ["ct_1"])], contactId: "ct_1")).found)
+    // Every one answered and none lists it.
+    #expect(outcome(await ShareHostLookup.resolve([candidate(a, ids: []), candidate(b, ids: [])], contactId: "ct_1")).reason == "notOnMac")
+    // One still connecting, nothing failed.
+    #expect(outcome(await ShareHostLookup.resolve([candidate(a, ids: []), candidate(b, connecting: true, ids: [])], contactId: "ct_1")).reason == "connecting")
+    // No owned computer on.
+    #expect(outcome(await ShareHostLookup.resolve([], contactId: "ct_1")).reason == nil)
 }

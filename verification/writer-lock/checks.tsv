@@ -1,3 +1,5 @@
+# Known gaps (what the model leaves out; from the writer-lock skill deleted in b5cba622a): the claims cutover step; the
+#   holder relay's bookkeeping.
 # module	cfg	expected	fails	speed   (fails: the invariant that is violated, or temporal for a PROPERTY; speed: fast = every run, slow = only with --all)
 # --- WriterLock4: the refined design (results4.md, "Fix"). The two safety rows with 2 direct runs take 15-30 min on 1 worker ---
 WriterLock4	r4-fix-survive-live-revoke	pass	-	fast

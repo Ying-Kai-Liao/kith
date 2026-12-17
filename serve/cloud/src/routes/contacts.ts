@@ -688,7 +688,7 @@ export async function undoContact(c: Ctx, k: ContactRow, epoch: number, actor: s
     const ownersComputers = `(SELECT id FROM computers WHERE owner_user_id = ${o})`;
     return [
       // The memberships this end cut (stamped with its own time) are active again; one ended before keeps its end.
-      run(`UPDATE memberships SET revoked_at = NULL WHERE user_id = ${t} AND revoked_at = ?6 AND computer_id IN ${ownersComputers} AND ${guard(bit)}`),
+      run(`UPDATE memberships SET revoked_at = NULL WHERE user_id = ${t} AND revoked_at = ?6 AND left_at IS NULL AND computer_id IN ${ownersComputers} AND ${guard(bit)}`),
       // Their devices' grants the same end cut are granted again under new ids: the relay lifts its block on a device
       // only when the ACL lists it under another grant than the revoked one (§7.3).
       run(
@@ -781,7 +781,7 @@ export async function resumeContact(c: Ctx, k: ContactRow, pgen: number | null, 
   const mine = "(SELECT id FROM computers WHERE owner_user_id = ?3)";
   const [bumped] = await c.env.DB.batch([
     run("UPDATE contacts SET pgen = pgen + 1, updated_at = ?2, op = ?8 WHERE contact_id = ?1 AND live = 1 AND (?6 IS NULL OR pgen = ?6)", 8),
-    run(`UPDATE memberships SET revoked_at = NULL WHERE user_id = ?4 AND revoked_at = ?5 AND computer_id IN ${mine} AND ${guard}`, 5),
+    run(`UPDATE memberships SET revoked_at = NULL WHERE user_id = ?4 AND revoked_at = ?5 AND left_at IS NULL AND computer_id IN ${mine} AND ${guard}`, 5),
     run(
       `INSERT INTO grants(id, computer_id, device_id, scopes, status, created_at)
        SELECT 'grt_' || lower(hex(randomblob(16))), g.computer_id, g.device_id, g.scopes, 'active', ?2

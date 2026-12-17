@@ -405,15 +405,23 @@ impl Cx {
         Some(s)
     }
 
-    /// Text a person may tap: no look-alike spelling, and none of a host card's words.
-    pub fn tappable(&mut self, path: &str, key: &str, s: Option<&String>) {
+    /// A name a person reads: no look-alike spelling. Card words are fine in it (a sender named Grant, a place
+    /// called Key West): nothing here is tapped as a host card's own ask.
+    pub fn name(&mut self, path: &str, key: &str, s: Option<&String>) {
         if s.is_some_and(|s| words::mixed_script(s)) {
             self.refuse(
                 &at(path, key),
                 Code::BadChars,
                 "a word mixes Latin with Cyrillic or Greek letters",
             );
-        } else if s.is_some_and(|s| words::host_card(s)) {
+        }
+    }
+
+    /// Text a person may tap: no look-alike spelling, and none of a host card's words.
+    pub fn tappable(&mut self, path: &str, key: &str, s: Option<&String>) {
+        let before = self.out.len();
+        self.name(path, key, s);
+        if self.out.len() == before && s.is_some_and(|s| words::host_card(s)) {
             self.refuse(
                 &at(path, key),
                 Code::HostCardWords,

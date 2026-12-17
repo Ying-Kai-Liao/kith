@@ -232,6 +232,7 @@ impl Rig {
                 ctx: &tctx,
                 cwd: "/work/p",
                 session_id: "s-1",
+                bind: crate::transcripts::rows::Bind::Keep,
             },
             MS,
         )

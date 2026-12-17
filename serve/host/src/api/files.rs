@@ -25,12 +25,13 @@ async fn read_file(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
     ensure!(entry.bot_id == bot, "not a bot chat file");
     ensure!(hub.store.bot(bot)?.is_some_and(|row| !row.deleted), "unknown bot");
     let id = str_arg(body, "fileId")?;
-    // A page post's picture is kept in the post, not in the message's list (it would show as a download card).
+    // A page post's page and picture are kept in the post, not in the message's list (the picture would show as a
+    // download card; the reply a finished turn leaves has no list at all). Only that post's own two files.
     let meta = match entry.data["files"].as_array().and_then(|files| files.iter().find(|meta| meta["id"] == id)) {
         Some(meta) => meta.clone(),
         None => hub
             .store
-            .page_post_shot(&entry.bot_id, &entry.id, id)?
+            .page_post_file(&entry.bot_id, &entry.id, id)?
             .ok_or_else(|| anyhow!("file does not belong to this message"))?,
     };
     let meta: SharedFile = serde_json::from_value(meta)?;

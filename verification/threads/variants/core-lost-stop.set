@@ -1,0 +1,8 @@
+CoreWriter = TRUE
+ClaudeForks = FALSE
+Terminals = {"t1"}
+MaxSends = 1
+LostStop = TRUE
+CoreReaps = FALSE
+OffTurnWakes = FALSE
+WrapperDies = FALSE

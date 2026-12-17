@@ -11,6 +11,8 @@ mod detached_tests;
 pub(crate) mod external;
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod reaper_tests;
 pub(crate) mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;

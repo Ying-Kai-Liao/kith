@@ -1,0 +1,24 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "weather",
+      "place": "Hobart",
+      "days": [
+        {
+          "day": "Wed 9",
+          "sky": "hail",
+          "hi": 24,
+          "lo": 15
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "days[0].sky",
+      "code": "BadEnum"
+    }
+  ]
+}

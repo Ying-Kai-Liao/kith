@@ -211,6 +211,19 @@ pub struct Output {
     pub warnings: Vec<String>,
 }
 
+/// Whether an owner's run on a non-Claude engine gets the engine's proxied network: the owner's, unless it reads
+/// others' text and its role did not say `network: open`. One rule for a one-shot (`KITH_RUN_NETWORK`) and a chat lane
+/// (the launch json's `run_network`).
+pub fn run_network(owner: bool, reads_others: bool, network_open: bool) -> bool {
+    owner && (!reads_others || network_open)
+}
+
+impl Output {
+    pub fn run_network(&self, owner: bool) -> bool {
+        run_network(owner, self.reads_others, self.network_open)
+    }
+}
+
 /// The run's own outbox: `KITH_RUN_OUTBOX` when it is an existing folder directly in `<machine>/outbox` (real paths
 /// compared) and not a dot folder; else empty. Never `<machine>/outbox` itself or anything outside it.
 fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>) -> String {

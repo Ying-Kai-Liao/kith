@@ -234,11 +234,18 @@ impl Ctx<'_> {
                 "state": state,
                 "outcome": r.get::<_, Option<String>>("outcome")?,
                 "mac": mac,
+                "startedAt": r.get::<_, Option<i64>>("started_at")?,
+                "finishedAt": finished,
             }),
         })
     }
 
+    /// The job's newest run, as `schedule.runs` shows it: the newest fire that made a turn, else the run the import carried
+    /// over from `kith-sched`.
     fn last_run(&self, agent: &str, job: &str) -> Result<Option<Run>> {
+        if let Some((_, json)) = self.fired_runs(Some(agent), Some(job))?.pop() {
+            return Ok(Some(Run { json }));
+        }
         Ok(self
             .conn
             .query_row(
@@ -262,14 +269,42 @@ impl Ctx<'_> {
     }
 
     /// The newest run of every job that has one (all agents', or one agent's, or one job's): what `kith schedule log` lists
-    /// and `ls` shows as `last`. Once the schedules are the core's a run is a fire that made a turn, so the newest fire with a
+    /// and `ls` shows as `last`, each with `startedAt` and `finishedAt` (ms, null while unknown or still going). Once the schedules are the core's a run is a fire that made a turn, so the newest fire with a
     /// turn is the run, with how its turn went and its claim's process; a job that has none yet shows the run the import
     /// carried over from `kith-sched` (`sched_runs`), which nothing writes after the switch.
     fn latest_runs(&self, agent: Option<&str>, job: Option<&str>) -> Result<Value> {
+        let mut runs = self.fired_runs(agent, job)?;
+        // The imported history of a job the fire has not run since.
+        let mut hist = self.conn.prepare(
+            "SELECT * FROM sched_runs WHERE id IN (SELECT MAX(id) FROM sched_runs GROUP BY agent, job)
+               AND (?1 IS NULL OR agent = ?1) AND (?2 IS NULL OR job = ?2)",
+        )?;
+        let imported = hist
+            .query_map(params![agent, job], |r| {
+                let mut run = self.run_json(r)?.json;
+                run["agent"] = json!(r.get::<_, String>("agent")?);
+                run["id"] = json!(r.get::<_, String>("job")?);
+                Ok(run)
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for run in imported {
+            let own = runs
+                .iter()
+                .any(|(_, x)| x["agent"] == run["agent"] && x["id"] == run["id"]);
+            if !own {
+                runs.push((run["at"].as_str().unwrap_or_default().to_owned(), run));
+            }
+        }
+        runs.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(json!({"runs": runs.into_iter().map(|r| r.1).collect::<Vec<_>>()}))
+    }
+
+    /// Per job, the newest fire that made a turn, keyed by its local minute: a core fire's run.
+    fn fired_runs(&self, agent: Option<&str>, job: Option<&str>) -> Result<Vec<(String, Value)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT agent, job, slot, turn_id, at, tstate, pid, pid_started, ended FROM (
+            "SELECT agent, job, slot, turn_id, at, tstate, pid, pid_started, ended, started, finished FROM (
                SELECT f.agent, f.job, f.slot, f.turn_id, f.at, t.state AS tstate, c.pid, c.pid_started,
-                      c.end_reason AS ended,
+                      c.end_reason AS ended, t.started_at AS started, t.finished_at AS finished,
                       ROW_NUMBER() OVER (PARTITION BY f.agent, f.job ORDER BY f.at DESC, f.slot DESC) AS n
                FROM sched_fires f
                  LEFT JOIN turns t ON t.id = CAST(f.turn_id AS INTEGER)
@@ -278,7 +313,7 @@ impl Ctx<'_> {
                  AND (?1 IS NULL OR f.agent = ?1) AND (?2 IS NULL OR f.job = ?2))
              WHERE n = 1",
         )?;
-        let mut runs: Vec<(String, Value)> = stmt
+        let runs: Vec<(String, Value)> = stmt
             .query_map(params![agent, job], |r| {
                 let (agent, job, slot): (String, String, String) =
                     (r.get(0)?, r.get(1)?, r.get(2)?);
@@ -318,33 +353,14 @@ impl Ctx<'_> {
                         "turn": r.get::<_, Option<String>>(3)?, "why": why, "pid": pid, "log": null,
                         "running": alive, "state": state,
                         "outcome": r.get::<_, Option<String>>(8)?,
+                        // The turn's own times (ms); the finish only once the turn has ended.
+                        "startedAt": r.get::<_, Option<i64>>(9)?,
+                        "finishedAt": r.get::<_, Option<i64>>(10)?,
                     }),
                 ))
             })?
             .collect::<std::result::Result<_, _>>()?;
-        // The imported history of a job the fire has not run since.
-        let mut hist = self.conn.prepare(
-            "SELECT * FROM sched_runs WHERE id IN (SELECT MAX(id) FROM sched_runs GROUP BY agent, job)
-               AND (?1 IS NULL OR agent = ?1) AND (?2 IS NULL OR job = ?2)",
-        )?;
-        let imported = hist
-            .query_map(params![agent, job], |r| {
-                let mut run = self.run_json(r)?.json;
-                run["agent"] = json!(r.get::<_, String>("agent")?);
-                run["id"] = json!(r.get::<_, String>("job")?);
-                Ok(run)
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        for run in imported {
-            let own = runs
-                .iter()
-                .any(|(_, x)| x["agent"] == run["agent"] && x["id"] == run["id"]);
-            if !own {
-                runs.push((run["at"].as_str().unwrap_or_default().to_owned(), run));
-            }
-        }
-        runs.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(json!({"runs": runs.into_iter().map(|r| r.1).collect::<Vec<_>>()}))
+        Ok(runs)
     }
 
     fn tick(&self) -> Result<Value> {

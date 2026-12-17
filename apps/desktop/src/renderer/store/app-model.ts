@@ -17,11 +17,14 @@ export interface BotRef {
   botId: string
 }
 
-/** A project open in the main pane (Board's Projects). Its page reads every computer's Work, so it names no computer. */
+/** A project open in the main pane (from a Work header). Its page reads every computer's Work, so it names no computer. */
 export interface ProjectRef {
   id: string
   name: string
 }
+
+/** The two full-width views the sidebar's first rows open in the main pane. */
+export type Home = 'feed' | 'work'
 
 export const refKey = (r: BotRef) => `${r.computerId}/${r.botId}`
 export const parseRef = (key: string): BotRef | null => {
@@ -55,6 +58,8 @@ export class AppModel extends Observable {
   selection: BotRef | null = null
   /** The project page open in the main pane; opening a chat closes it and the other way round. */
   project: ProjectRef | null = null
+  /** The Feed or Work open in the main pane; opening a chat or a project closes it and the other way round. */
+  home: Home | null = null
   lastError: string | null = null
   /** Kith Screen waits for the user to allow it in System Settings → Login Items. */
   screenNeedsApproval = false
@@ -170,13 +175,27 @@ export class AppModel extends Observable {
 
   select(ref: BotRef | null) {
     this.selection = ref
-    if (ref) this.project = null
+    if (ref) {
+      this.project = null
+      this.home = null
+    }
     this.changed()
   }
 
   openProject(project: ProjectRef | null) {
     this.project = project
-    if (project) this.selection = null
+    if (project) {
+      this.selection = null
+      this.home = null
+    }
+    this.changed()
+  }
+
+  /** Sets rather than toggles: ⌥⌘1 pressed twice keeps the Feed open. */
+  openHome(home: Home) {
+    this.home = home
+    this.selection = null
+    this.project = null
     this.changed()
   }
 

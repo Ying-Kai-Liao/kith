@@ -8,7 +8,7 @@ use super::{Actor, Done, NoticeStyle};
 use crate::chat::status::RequestStatus;
 use crate::hub::BotStatus;
 use crate::store::{EntryKind, Lane, now_ms};
-use crate::terminal::core_writer::Mode;
+use crate::terminal::core_writer::{Finished, Mode};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -37,7 +37,8 @@ pub(super) struct StartArgs {
 pub(super) struct Parked {
     args: StartArgs,
     why: Why,
-    /// The Claude session the turn claims: where the core's park is.
+    /// The core's conversation the turn is queued on: where the core's park is (a plain turn's is the session it claims, a room
+    /// turn's is the epoch's own).
     conversation: String,
     /// The core's turn, when it was enqueued.
     turn: Option<i64>,
@@ -109,7 +110,9 @@ impl Actor {
         self.writer.parked = Some(Parked {
             args,
             why: wait.why.clone(),
-            conversation: session,
+            // Every park comes from a `WriterWait` that `writer_claim` raised, which resets `writer.conversation` at its top: this
+            // is the conversation of the start that parked, never an earlier turn's.
+            conversation: self.writer.conversation.clone().unwrap_or(session),
             turn: wait.turn.or(self.writer.acc.as_ref().and_then(|a| a.turn)),
             since: before.as_ref().map_or_else(Instant::now, |b| b.2),
             not_before,
@@ -166,7 +169,8 @@ impl Actor {
                 let (r, e, c) = (run.clone(), end, core.clone());
                 // The end that put the turn back is the one that cancels it (`writer_turn::cancel_reason`), once the core took it.
                 let sent = tokio::task::spawn_blocking(move || super::writer_turn::end_report(&c, &r, e)).await;
-                if !matches!(sent, Ok(crate::terminal::core_writer::Finished::Reported)) {
+                // A room end is taken once the core has the stop (what is left of the process is the core's to kill).
+                if !matches!(sent, Ok(Finished::Reported | Finished::RoomEnded { .. })) {
                     self.writer.lost.push((run, end));
                 }
             }

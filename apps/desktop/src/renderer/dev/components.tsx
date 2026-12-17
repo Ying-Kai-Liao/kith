@@ -7,7 +7,6 @@ import {
   BotAvatar,
   ChatDock,
   CountBadge,
-  CrewBoardSwitch,
   CrewRow,
   DecisionCard,
   GlassButton,
@@ -24,12 +23,14 @@ import {
   WriterBanner,
   WriterChip,
   pairOf,
-  type CrewBoard,
   type CrewFace,
 } from '../components/kith'
 import { sessionOutcome } from '../views/thread/permission-outcome.ts'
 import { PermissionCard } from '../views/thread/PermissionCard'
 import type { Entry } from '@shared/models'
+import { HomeRail, HomeRows } from '../views/crew/HomeRows'
+import '../views/crew/crew-sidebar.css'
+import '../views/chat-window.css'
 
 const face = (name: string, color: string): CrewFace => ({ face: { kind: 'crew', name }, color: `kith:${color}`, id: name })
 const coder = face('coder', 'sky')
@@ -59,7 +60,6 @@ const Cap = ({ children }: { children: ReactNode }) => <div className="kith-text
 
 function Gallery() {
   const narrow = new URLSearchParams(location.search).has('narrow')
-  const [tab, setTab] = useState<CrewBoard>('crew')
   const [open, setOpen] = useState(true)
   const [text, setText] = useState('')
   const [typed, setTyped] = useState('Merge it once Greptile is happy')
@@ -79,7 +79,6 @@ function Gallery() {
           <div className="kith-text-secondary" style={{ color: 'var(--kith-muted-on-sky)', margin: '4px 0 18px' }}>top bar and dock over the sky</div>
           <Row gap={10}>
             <ProfileButton><SkyPatch id="me" you size={42} /></ProfileButton>
-            <CrewBoardSwitch value={tab} onChange={setTab} boardCount={3} />
             <NewChatButton />
           </Row>
           <div style={{ marginTop: 14 }}><TopBarTitle>Top bar text, Inter 600 16</TopBarTitle></div>
@@ -156,7 +155,7 @@ function Gallery() {
         <div style={{ ...col(460), display: 'flex', flexDirection: 'column', gap: 12 }}>
           <TranscriptDivider>Today 8:12</TranscriptDivider>
           <TranscriptTurn role="user" thread={thread({ origin: 'terminal' })}>Why is swap so high on the mini?</TranscriptTurn>
-          <TranscriptTurn role="user" thread={thread({ replies: 5, newCount: 1, time: '8:52', place: { kind: 'folder', name: 'apps/ios' }, agent: designer, pair: designerPair })}>Add the waits section to Board</TranscriptTurn>
+          <TranscriptTurn role="user" thread={thread({ replies: 5, newCount: 1, time: '8:52', place: { kind: 'folder', name: 'apps/ios' }, agent: designer, pair: designerPair })}>Add the asks section to Feed</TranscriptTurn>
           <TranscriptTurn role="user" thread={thread({ yourTurn: true, replies: 1, time: '9:10' })}>Pick the icon set</TranscriptTurn>
           <TranscriptTurn role="user" thread={thread({ writer: { working: true }, replies: 2, time: 'now', open: open, onToggle: () => setOpen(!open) })}
             replies={<>
@@ -175,7 +174,7 @@ function Gallery() {
           <div style={{ marginTop: 14 }}><CountBadge count={1} /><Cap>1</Cap></div>
           <div style={{ marginTop: 14 }}><CountBadge count={42} /><Cap>42</Cap></div>
           <div style={{ marginTop: 14 }}><CountBadge count={100} /><Cap>99+</Cap></div>
-          <div style={{ marginTop: 14 }}><CountBadge count={3} size={16} /><Cap>board 16</Cap></div>
+          <div style={{ marginTop: 14 }}><CountBadge count={3} size={16} /><Cap>16 (rail)</Cap></div>
           <div style={{ marginTop: 14 }}><CountBadge count={0} /><Cap>0 hidden</Cap></div>
           <div style={{ marginTop: 14, padding: 10, background: '#000', borderRadius: 10 }}><CountBadge count={2} inverted /><Cap>inverted (island)</Cap></div>
         </Row>
@@ -216,10 +215,30 @@ function Gallery() {
         </div>
       </Section>
 
+      <Section title="Sidebar: Feed and Work" note="The first two rows above the chats: selected with its count, not selected with none, and the narrow rail's two buttons.">
+        <Row gap={24}>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
+            <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'coder and 3 more posted', work: '2 working', asks: 4 }} home="feed" open={() => {}} /></div>
+            <Cap>Feed selected, 4 asks</Cap>
+          </div>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
+            <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'Nothing new', work: 'Nothing running', asks: 0 }} home={null} open={() => {}} /></div>
+            <Cap>nothing selected, no asks</Cap>
+          </div>
+          <div style={{ flex: '1 1 276px', maxWidth: 276, minWidth: 0 }}>
+            <div style={{ width: '100%', maxWidth: 276, boxSizing: 'border-box', padding: 8, background: 'var(--kith-ground)', borderRadius: 12 }}><HomeRows lines={{ feed: 'coder posted', work: '1 working', asks: 120 }} home="work" open={() => {}} /></div>
+            <Cap>Work selected, 99+</Cap>
+          </div>
+          <div>
+            <div style={{ width: 64, padding: '8px 0', background: 'var(--kith-ground)', borderRadius: 12, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}><HomeRail asks={4} home="feed" open={() => {}} /></div>
+            <Cap>rail</Cap>
+          </div>
+        </Row>
+      </Section>
+
       <Section title="Top bar pieces">
         <Row gap={10}>
           <ProfileButton><SkyPatch id="acct_mia" size={42} /></ProfileButton>
-          <CrewBoardSwitch value="board" onChange={() => {}} boardCount={120} />
           <GlassButton label="More" icon="ellipsis" />
           <NewChatButton />
         </Row>

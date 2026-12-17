@@ -2,7 +2,12 @@
 
 One session per folder, named after it (`sess-<folder>`), so a test can seed the core's claim for the conversation before the agent
 exists. A prompt says what to do: HANG waits for session/cancel, DIE exits at once (a process killed under its turn), WAKE answers
-and then writes by itself half a second later (the agent waking itself), STUBBORN ignores cancel, SLOW answers after two seconds, anything else is echoed.
+and then writes by itself half a second later (the agent waking itself), STUBBORN ignores cancel, SLOW answers after two seconds, QUIET answers `(pass)` (a
+room member with nothing to add: the room's round ends there, where an echo would start the next round until the budget is spent),
+anything else is echoed.
+
+A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
+`session/load` of one without is "Resource not found". Its `session/new` answers `sess-<folder>` first and `sess-<folder>-<n>` after.
 """
 
 import json
@@ -32,6 +37,7 @@ def prompt(m):
     text = "".join(p.get("text", "") for p in m["params"]["prompt"])
     with open("prompts.jsonl", "a") as log:
         log.write(json.dumps(text) + "\n")
+    open("transcript-" + session, "a").close()
     if "DIE" in text:
         os._exit(3)
     if "STUBBORN" in text:
@@ -45,7 +51,7 @@ def prompt(m):
         return
     if "SLOW" in text:
         time.sleep(2)
-    chunk(session, "ok " + text)
+    chunk(session, "(pass)" if "QUIET" in text else "ok " + text)
     send({"id": m["id"], "result": {"stopReason": "end_turn"}})
     if "WAKE" in text:
         def later():
@@ -62,11 +68,21 @@ for line in sys.stdin:
     if method == "initialize":
         send({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
     elif method == "session/new":
-        send({"id": m["id"], "result": {"sessionId": sid}})
+        made = sid
+        if os.path.exists("strict-load"):
+            with open("news.jsonl", "a") as log:
+                log.write("{}\n")
+            with open("news.jsonl") as log:
+                n = len(log.readlines()) - 1
+            made = sid if n == 0 else "%s-%d" % (sid, n)
+        send({"id": m["id"], "result": {"sessionId": made}})
     elif method == "session/load":
         with open("loads.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["sessionId"]) + "\n")
-        send({"id": m["id"], "result": {}})
+        if os.path.exists("strict-load") and not os.path.exists("transcript-" + m["params"]["sessionId"]):
+            send({"id": m["id"], "error": {"code": -32002, "message": "Resource not found"}})
+        else:
+            send({"id": m["id"], "result": {}})
     elif method == "session/prompt":
         threading.Thread(target=prompt, args=(m,), daemon=True).start()
     elif method == "session/cancel":
