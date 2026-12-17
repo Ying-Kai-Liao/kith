@@ -60,7 +60,7 @@ async function hoverChat(page, shoot) {
 // Types a new name and saves: the fake host refuses, so the dialog shows its reason.
 async function renameError(page) {
   await page.waitForTimeout(400)
-  await page.getByLabel('Name').fill('Studio Mac 2')
+  await page.getByRole('textbox').fill('Studio Mac 2')
   await page.getByRole('button', { name: 'Save' }).click()
   await page.getByText("Couldn't rename").waitFor()
 }
