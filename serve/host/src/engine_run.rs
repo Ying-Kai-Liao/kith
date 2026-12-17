@@ -290,6 +290,31 @@ fn with_network(
     )
 }
 
+/// A codex run without Codex's built-in apps. They come with the signed-in `ChatGPT` account (a Google Calendar the owner once
+/// linked there), not with Kith's connectors, and a call to one that lacks a scope fails with "missing permissions" for an
+/// agent that has no way to fix it: the run is told to ask for the connection (`request_connection`) and uses Kith's own.
+/// `CODEX_CONFIG` is merged into the session config (see [`with_network`]), so the feature is switched off there, keeping
+/// every key the environment already had and the proxy feature a network profile added to `env`.
+/// (<https://learn.chatgpt.com/docs/config-file/config-reference>, `features.apps`)
+fn without_apps(engine: &str, mut env: Vec<(String, String)>, config: Option<&str>) -> Vec<(String, String)> {
+    if engine != "codex" {
+        return env;
+    }
+    let current = env.iter().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).or(config);
+    let mut config =
+        current.and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(Value::is_object).unwrap_or(json!({}));
+    config["features"] = match config.get("features").cloned() {
+        Some(Value::Object(mut f)) => {
+            f.insert("apps".to_owned(), json!(false));
+            Value::Object(f)
+        }
+        _ => json!({ "apps": false }),
+    };
+    env.retain(|(k, _)| k != "CODEX_CONFIG");
+    env.push(("CODEX_CONFIG".to_owned(), config.to_string()));
+    env
+}
+
 /// The session modes and added environment of a run (see [`with_network`]).
 type BoxedRun = (Vec<String>, Vec<(String, String)>);
 
@@ -435,6 +460,7 @@ pub async fn run(a: Args) -> Result<i32> {
             config.as_deref(),
         ),
     };
+    let env = without_apps(engine.id, env, config.as_deref());
     let spec = RunSpec {
         command,
         cwd,

@@ -1,0 +1,49 @@
+# Known gaps (what the model leaves out; architect 2026-12-18, a design model, read against cards/connect/settle.rs by the
+# connect-card host PR the same day; bounds MaxTries 2, MaxRetries 1, one restart; every row under 1,000 distinct states):
+# - one card, one Composio app, one asking agent; the settle-all of a completion (every other open signin card of the app, each
+#   under its own claim and its own run of these steps, settle.rs `settle`) is the same steps again, not a new interleaving
+# - the take-back of a voided card (`kith-auth disconnect`) is a subprocess and runs outside the lock, after the post-check
+#   decided; the row stays marked granting until it worked, so a restart takes it back again (SResume). The model takes it back
+#   in the same step as the decision
+# - a grant that fails for a reason other than the app being owed (kith-auth down, a timeout): the code leaves the row marked
+#   granting and the next sweep grants again (idempotent) and saves, or voids if a removal came; the model has only the
+#   refusal while owed (RefuseOwed)
+# - native (MCP OAuth) connectors: their ids are tombstoned and the core's close refuses a late connect
+#   (market/removal.rs remove, verification/guest-accounts AccountGrants.tla), so only the claim rows apply to them; the code
+#   takes the same steps with no generation (always 0) and treats "gone from the catalog" as owed
+# - a restart during the removal itself (its owed mark and settle_owed are guest-accounts' and removal.rs's)
+# - an owner reconnect after the removal: NoOrphanGrant's generation check stands for "the grant would reach the next account"
+# - the agent-page connect (composioConnect then kithConnect from the app) has no card and is not this model
+# - Composio answering 'active' for an account it has already deleted (a stale read) is the read in SRead, nothing more
+# variant	kind	property	expected
+# --- the design: claim only while not owed with g0 on the claim, mark granting, a check under the lock before and after the grant ---
+design	INVARIANT	TypeOK	pass
+design	INVARIANT	ClosedNeverGranted	pass
+design	INVARIANT	NoOrphanGrant	pass
+design	INVARIANT	GrantMeansSaved	pass
+design	INVARIANT	SavedMeansGranted	pass
+# --- the check before the grant is only a shortcut: the check after it (and the durable g0) carry the safety ---
+compensate-only	INVARIANT	ClosedNeverGranted	pass
+compensate-only	INVARIANT	NoOrphanGrant	pass
+compensate-only	INVARIANT	GrantMeansSaved	pass
+compensate-only	INVARIANT	SavedMeansGranted	pass
+# --- each rule is needed: take it away and a property breaks ---
+# no claim: Not now (or the deadline) lands between the grant and the save; the agent keeps the app on a denied card
+no-claim	INVARIANT	ClosedNeverGranted	fail
+# g0 taken while a disconnect is under way: the read sees 'active' before the delete, the disconnect finishes, gen = g0,
+# and the grant lands on a deleted account with the owed mark gone (found by this model in the first design, 2026-12-18)
+claim-while-owed	INVARIANT	NoOrphanGrant	fail
+# no durable 'granting' mark: a restart after the grant, the resumed settle reads a deleted account and releases the claim;
+# the card goes back to open and the owner's Not now closes a card whose agent got the app (also found by this model)
+no-granting-mark	INVARIANT	ClosedNeverGranted	fail
+# no check after the grant: active read, the whole disconnect runs (mark, delete, release none, empty re-read, clear), then the grant lands
+no-compensate	INVARIANT	NoOrphanGrant	fail
+# ... behind a card that says saved: only NoOrphanGrant sees it
+no-compensate	INVARIANT	GrantMeansSaved	pass
+# g0 not on the claim: a restart after the grant releases the claim; the disconnect finishes; the grant stays, the card expires
+no-durable	INVARIANT	NoOrphanGrant	fail
+no-durable	INVARIANT	ClosedNeverGranted	fail
+# the check before the grant alone (no check after, no durable g0): the same late grant as no-compensate
+check-only	INVARIANT	NoOrphanGrant	fail
+# today's code alone (kith-auth refuses a connect while owed, nothing else): refusal only covers the owed window
+refuse-only	INVARIANT	NoOrphanGrant	fail

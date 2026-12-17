@@ -7,6 +7,11 @@
       "values": ["user", "agent", "thought", "tool", "plan", "permission", "notice"],
       "unknown": "unknown"
     },
+    "ConnectStartStatus": {
+      "doc": "What connectStart came to: redirect (open url, then call connectCheck), needsFields (show fields, then call connectFields), done (the card is settled, see entry).",
+      "values": ["redirect", "needsFields", "done"],
+      "unknown": "unknown"
+    },
     "BotKind": {
       "doc": "A roster row: an agent bot, or a group chat of bots and the user.",
       "values": ["agent", "group"],
@@ -353,6 +358,17 @@
     "Attachment": { "doc": "A sent file.", "fields": { "id": "string", "name": "string?", "size": "int" } },
     "Uploaded": { "doc": "The file, once its last chunk is in; null before.", "fields": { "attachment": "Attachment?" } },
     "UploadChunk": { "doc": "A chunk of a sent file: base64 data, and the file's whole size.", "fields": { "data": "string", "size": "int" } },
+    "ConnectStarted": {
+      "doc": "A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now.",
+      "fields": {
+        "status": "ConnectStartStatus",
+        "url": "string?",
+        "mode": "string?",
+        "fields": "json?",
+        "entry": "Entry?"
+      },
+      "mayOmit": ["url", "mode", "fields", "entry"]
+    },
     "PermissionAnswered": {
       "doc": "closed: the card was already answered or is gone, so this answer changed nothing.",
       "fields": { "closed": "bool?" },
@@ -1546,6 +1562,24 @@
       "who": ["owner"],
       "params": { "project": "string?", "agent": "string?" },
       "result": "WorkAnswer"
+    },
+    "connectStart": {
+      "doc": "Owner: begins what a connect card (data.card connect) needs: a sign-in page to open, the fields a key app takes, or, when the app is ready, the grant itself. A repeat of a started sign-in returns the same page. Refused for a card that is closed.",
+      "who": ["owner"],
+      "params": { "entryId": "string" },
+      "result": "ConnectStarted"
+    },
+    "connectFields": {
+      "doc": "Owner: sends the form a connect card's connectStart asked for (mode and fields as it returned them). The card settles when the account is active.",
+      "who": ["owner"],
+      "params": { "entryId": "string", "mode": "string", "fields": "json" },
+      "result": "MaybeEntry"
+    },
+    "connectCheck": {
+      "doc": "Owner: reads the account a connect card's sign-in started and settles the card (the agent is given the app and woken). Safe to repeat; a closed card answers with its entry as it is.",
+      "who": ["owner"],
+      "params": { "entryId": "string" },
+      "result": "MaybeEntry"
     },
     "projectPage": {
       "doc": "The owner's page of one project (see ProjectPage). Owner-only until invited people get pages (P4): never a member's or a bot's method. A host from before project pages refuses it; the app then keeps today's page.",

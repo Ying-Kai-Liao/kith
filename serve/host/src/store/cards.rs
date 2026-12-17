@@ -192,7 +192,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Card> {
     })
 }
 
-fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Card>> {
+pub(super) fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Card>> {
     c.query_row(&format!("SELECT {COLS} FROM cards WHERE id = ?1"), [id], row).optional()
 }
 
@@ -689,14 +689,16 @@ impl Store {
         }
     }
 
-    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open.
+    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open. A connect
+    /// card marked `granting` is never expired: it ends saved or voided (rule 8, verification/connect-settle).
     pub fn cards_sweep(&self, now: i64) -> Result<Vec<Card>> {
         let c = self.db.locked();
         move_where(
             &c,
             // An approved card whose wake is in the queue stays until a turn carried it: expiring it would lose the yes.
             "deadline < ?1 AND state IN ('pending','live','parked','approved')
-                AND NOT (state = 'approved' AND resumed_at IS NOT NULL AND applied_at IS NULL)",
+                AND NOT (state = 'approved' AND resumed_at IS NOT NULL AND applied_at IS NULL)
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)",
             params![now],
             CardState::Expired,
         )

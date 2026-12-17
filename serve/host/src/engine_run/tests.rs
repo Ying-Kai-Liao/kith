@@ -276,3 +276,29 @@ fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_m
     assert!(with_codex_box(&boxed, &writes, false, None, None).is_err());
     let _ = std::fs::remove_dir_all(&kernel);
 }
+
+#[test]
+fn a_codex_run_never_has_codexs_built_in_apps_and_keeps_what_the_config_already_held() {
+    let get = |env: &[(String, String)]| {
+        serde_json::from_str::<Value>(&env.iter().find(|(k, _)| k == "CODEX_CONFIG").unwrap().1).unwrap()
+    };
+    // Nothing in the environment: the one feature.
+    assert_eq!(get(&without_apps("codex", Vec::new(), None)), json!({"features": {"apps": false}}));
+    // The process's own config keeps its keys; one that is not an object does not stop the switch.
+    assert_eq!(
+        get(&without_apps("codex", Vec::new(), Some(r#"{"model":"m","features":{"x":true}}"#))),
+        json!({"model": "m", "features": {"x": true, "apps": false}})
+    );
+    assert_eq!(get(&without_apps("codex", Vec::new(), Some("[1]"))), json!({"features": {"apps": false}}));
+    // A network profile's CODEX_CONFIG (already merged with the process's) keeps its proxy feature, and stays the only one.
+    let env = vec![
+        ("CODEX_PATH".to_owned(), "/w".to_owned()),
+        ("CODEX_CONFIG".to_owned(), r#"{"features":{"network_proxy":true}}"#.to_owned()),
+    ];
+    let env = without_apps("codex", env, Some(r#"{"model":"m"}"#));
+    assert_eq!(env.iter().filter(|(k, _)| k == "CODEX_CONFIG").count(), 1);
+    assert_eq!(get(&env), json!({"features": {"network_proxy": true, "apps": false}}));
+    assert!(env.iter().any(|(k, v)| k == "CODEX_PATH" && v == "/w"));
+    // Another engine has no such config.
+    assert_eq!(without_apps("hermes", Vec::new(), None).len(), 0);
+}

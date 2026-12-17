@@ -388,6 +388,21 @@ pub async fn finish(store: &Store, state: &str, code: Option<&str>, error: Optio
     Ok(c)
 }
 
+/// [`finish`], then every open connect card waiting on that connector settles (`cards::connect`). The desktop's loopback page
+/// finishes with no client to ask the host to check, so this is what closes the card there; a phone's own finish call also
+/// goes through it, and a repeat is safe.
+pub async fn finish_for_cards(
+    hub: &std::sync::Arc<crate::hub::Hub>,
+    state: &str,
+    code: Option<&str>,
+    error: Option<&str>,
+) -> Result<Connector> {
+    let c = finish(&hub.store, state, code, error).await?;
+    let (hub, id) = (hub.clone(), c.id.clone());
+    tokio::spawn(async move { crate::cards::connect::after_signin(&hub, &id).await });
+    Ok(c)
+}
+
 async fn token_request(oauth: &OAuth, form: &[(&str, &str)]) -> Result<Value> {
     let mut form: Vec<(&str, &str)> = form.to_vec();
     form.push(("client_id", &oauth.client_id));

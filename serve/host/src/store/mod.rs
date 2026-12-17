@@ -12,6 +12,7 @@ mod aside;
 mod botguests;
 mod bots;
 mod cards;
+mod connect_cards;
 mod contacts;
 mod conversations;
 mod devices;
@@ -52,6 +53,7 @@ mod topics;
 pub use agent_rename::{Applied, Homes, Outcome, RenameRec};
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
 pub use cards::{Answered, Card, CardState, NewCard, Opened};
+pub use connect_cards::ConnectRow;
 pub use contacts::PcContact;
 #[cfg(test)]
 pub use conversations::RoomQueue;
