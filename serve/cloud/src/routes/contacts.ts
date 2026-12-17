@@ -169,8 +169,8 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
       live: k.live === 1,
       // Paused: live, with the owner's revocation row (the agents are cut, the chat is not).
       paused: k.live === 1 && k.has_row === 1,
-      // The caller's own mute only; the other person's is never read here.
-      muted: k.is_muted === 1,
+      // The caller's own mute only (the other person's is never read here); absent means unmuted.
+      ...(k.is_muted === 1 ? { muted: true } : {}),
       endedBy: endedByView(k, userId),
       endedAt: k.ended_at,
       via: (k.made_via ?? "invite") as Contact["via"],

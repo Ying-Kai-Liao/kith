@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "e7059e7af31f67ee78e2e29376ca9ecb9c084b14f8f1feea5941aca6f1014567";
+pub const CONTRACT_SHA256: &str = "915e5edbd32f0a67225e6ed96fc5c63998d9048fe213bd1650f0eda24594fd6f";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -916,7 +916,7 @@ describe("muting a person chat", () => {
     expect(m.status).toBe(200);
     expect(m.body).toMatchObject({ contactId, muted: true });
     expect(await mutedOf(jas, contactId)).toBe(true);
-    expect(await mutedOf(kai, contactId)).toBe(false);
+    expect(await mutedOf(kai, contactId)).toBeFalsy();
 
     expect(await sendOne(kai, contactId)).toBe("ok");
     await settle();
@@ -929,7 +929,7 @@ describe("muting a person chat", () => {
     await vi.waitFor(() => expect(relayCalls).toHaveLength(1));
     expect(relayCalls[0]!.body.ticket).toBe("ticket-kai");
 
-    expect((await mute(jas, contactId, false)).body.muted).toBe(false);
+    expect((await mute(jas, contactId, false)).body.muted).toBeFalsy();
     expect(await sendOne(kai, contactId)).toBe("ok");
     await vi.waitFor(() => expect(relayCalls).toHaveLength(2));
     expect(relayCalls[1]!.body.ticket).toBe("ticket-jas");

@@ -367,7 +367,7 @@
         "mayUndo": "bool?",
         "muted": "bool?"
       },
-      "mayOmit": ["directory"]
+      "mayOmit": ["directory", "muted"]
     },
     "MyCode": {
       "doc": "The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing).",

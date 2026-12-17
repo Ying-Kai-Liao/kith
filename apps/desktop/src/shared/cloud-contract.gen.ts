@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'e7059e7af31f67ee78e2e29376ca9ecb9c084b14f8f1feea5941aca6f1014567'
+export const CONTRACT_SHA256 = '915e5edbd32f0a67225e6ed96fc5c63998d9048fe213bd1650f0eda24594fd6f'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1148,7 +1148,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DirectoryDevice: { fields: { userId: 'string', key: 'string', boxKey: 'string', boxSig: 'string', platform: 'string', name: 'string', addedAt: 'int' } },
     DirectoryComputer: { fields: { userId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string' } },
     ContactDirectory: { fields: { devices: '[DirectoryDevice]', computers: '[DirectoryComputer]' } },
-    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?', muted: 'bool?' }, mayOmit: ['directory'] },
+    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?', muted: 'bool?' }, mayOmit: ['directory', 'muted'] },
     MyCode: { fields: { code: 'string', link: 'string' } },
     CodeOwner: { fields: { userId: 'string', name: 'string?' } },
     AddContact: { fields: { code: 'string', via: 'ContactAddVia', epoch: 'int?' } },
