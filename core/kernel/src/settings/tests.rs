@@ -114,6 +114,86 @@ fn call_model_names() {
 }
 
 #[test]
+fn a_guest_engine_and_model_are_written_read_and_forgotten() {
+    let (root, sys) = world("guest", Some(r#"{"agents": {"x": {"limit": 4}}}"#));
+    // an alias is stored as the engine's id
+    assert_eq!(
+        go(&root, &sys, &["set", "guest_harness", "x", "claude-code"]),
+        Out::default()
+    );
+    assert_eq!(
+        go(
+            &root,
+            &sys,
+            &["set", "guest_model", "x", "claude-opus-4-5[1m]"]
+        ),
+        Out::default()
+    );
+    let s: serde_json::Value = serde_json::from_str(&file(&root)).unwrap();
+    assert_eq!(s["agents"]["x"]["guest_harness"], "claude");
+    assert_eq!(s["agents"]["x"]["guest_model"], "claude-opus-4-5[1m]");
+    assert_eq!(s["agents"]["x"]["limit"], 4);
+    assert_eq!(go(&root, &sys, &["guest_harness", "x"]).stdout, "claude\n");
+    assert_eq!(
+        go(&root, &sys, &["guest_model", "x"]).stdout,
+        "claude-opus-4-5[1m]\n"
+    );
+    assert_eq!(go(&root, &sys, &["guest_model", "other"]).stdout, "\n");
+    // the planner reads what the verb wrote
+    assert_eq!(
+        crate::launch::assemble::guest_setting(&root, "x", "guest_model"),
+        "claude-opus-4-5[1m]"
+    );
+    for key in ["guest_harness", "guest_model"] {
+        assert_eq!(
+            go(&root, &sys, &["set", key, "x", "default"]),
+            Out::default()
+        );
+    }
+    let s: serde_json::Value = serde_json::from_str(&file(&root)).unwrap();
+    assert_eq!(s["agents"]["x"], json!({"limit": 4}));
+}
+
+#[test]
+fn a_guest_engine_must_serve_guests_and_a_model_must_be_a_name() {
+    let (root, sys) = world("guest-bad", None);
+    let long = "m".repeat(65);
+    for (key, bad) in [
+        ("guest_harness", "codex"),
+        ("guest_harness", "nope"),
+        ("guest_model", "gpt 6"),
+        ("guest_model", long.as_str()),
+    ] {
+        let out = go(&root, &sys, &["set", key, "x", bad]);
+        assert_eq!(out.code, 1, "{key} {bad}");
+        assert!(out.stderr.contains("kith: guest "), "{out:?}");
+    }
+    // a global setting is not a thing: they are per agent
+    assert_eq!(go(&root, &sys, &["set", "guest_model", "sonnet"]).code, 1);
+    // exactly 64 characters is allowed
+    assert_eq!(
+        go(&root, &sys, &["set", "guest_model", "x", &"m".repeat(64)]),
+        Out::default()
+    );
+    let out = go(
+        &root,
+        &sys,
+        &["set", "guest_harness", "x", "codex", "--json"],
+    );
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.contains(r#""ok": false"#), "{out:?}");
+    let out = go(
+        &root,
+        &sys,
+        &["set", "guest_harness", "x", "claude", "--json"],
+    );
+    assert!(
+        out.stdout.contains(r#""setting": "guest-harness""#),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn python_text() {
     assert_eq!(pyval::str_repr("it's"), "\"it's\"");
     assert_eq!(

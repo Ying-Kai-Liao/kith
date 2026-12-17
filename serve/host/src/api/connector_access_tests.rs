@@ -84,6 +84,25 @@ async fn a_revoked_persons_agent_call_is_refused_even_with_the_row() {
 }
 
 #[tokio::test]
+async fn a_person_revoked_in_the_core_and_a_bot_of_theirs_under_an_old_id_are_refused() {
+    // A switched Mac asks the core (`people.secretsView`), which writes a revoke or a suspend as `{"at": <when>}`.
+    let grants = json!({"scout@sam": {"linear": "linear/sam"}, "scout@sambot": {"linear": "linear/sambot"}});
+    let mut view = tables(
+        &grants,
+        &json!({"kai": {"owner": true}, "sam": {"was": ["s1"], "revoked": {"at": 1_765_000_000}}, "sambot": {"bot_of": "s1"}}),
+    );
+    view["profiles"] = json!({"linear/sam": {"person": "sam"}, "linear/sambot": {"person": "sambot"}});
+    let p = Pinned::new(&tables(&json!({}), &people())).await;
+    *TEST_VIEW.lock().unwrap() = Some(Ok(view));
+    for person in ["sam", "s1", "sambot"] {
+        let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": person})).await;
+        assert!(said.contains("access was removed"), "{person}: {said}");
+        let said = p.refused("connectorRuntime", json!({"id": "linear", "agent": "scout", "person": person})).await;
+        assert!(said.contains("access was removed"), "{person}: {said}");
+    }
+}
+
+#[tokio::test]
 async fn a_guest_run_without_an_owner_made_row_is_refused_though_the_agent_holds_it() {
     let p = Pinned::new(&tables(&json!({"scout": {"linear": "linear/host"}}), &people())).await;
     let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": "sam"})).await;
