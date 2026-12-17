@@ -145,7 +145,7 @@ export function AgentToolsView({ agentName, tools, error, busy, confirming, conn
               {shown(connections, 'connections').map(connectionRow)}
               {more('connections', connections.length)}
               <button className="kith-tool kith-tool-add" onClick={addConnection}>
-                <TileIcon name="plus" />
+                <span className="kith-tool-tile"><TileIcon name="plus" /></span>
                 <div className="kith-tool-text">
                   <strong className="kith-ellipsis">Add a connection</strong>
                   <p className="kith-muted kith-ellipsis">From the ones installed</p>

@@ -74,8 +74,10 @@ const host: Record<string, (b?: unknown) => Promise<unknown>> = {
   composioConnection: async () => ({ status: 'initiated' }),
   kithConnectorsAvailable: async () => parseAvailable(available),
 }
+// `call` is what the market models go through (`market.connectors`, `market.composioStatus`).
+const call = (method: string, args?: unknown) => (host[method] ?? (() => Promise.reject(new Error('demo'))))(args)
 // A client that answers only what the page reads; any other call fails like a host that is not there.
-const client = new Proxy({}, { get: (_t, name: string) => (name === 'then' ? undefined : host[name] ?? (() => Promise.reject(new Error('demo')))) }) as unknown as HostClient
+const client = new Proxy({}, { get: (_t, name: string) => (name === 'then' ? undefined : name === 'call' ? call : host[name] ?? (() => Promise.reject(new Error('demo')))) }) as unknown as HostClient
 
 // A real store that never connects, so every other read stays empty. A hand-made fake lacked fields the panel's
 // children read (hello, members, ...), so React threw and the page painted nothing.

@@ -55,6 +55,8 @@
 .kith-stale { opacity: 0.55; transition: opacity 0.15s; }
 .kith-stale > .kith-file { pointer-events: none; }
 /* Connections: a logo, the text, then at most a pill and the trash. The Add row is a plain button with a + tile. */
-.kith-tool .market-logo, .kith-tool .market-tile { flex: none; }
-.kith-tool-add { width: 100%; padding: 0; background: none; border: 0; text-align: left; color: inherit; cursor: pointer; }
+.kith-tool .market-logo { flex: none; }
+/* The tile fills its parent, as in the marketplace rows. */
+.kith-tool-tile { display: block; width: 28px; height: 28px; flex: none; }
+.kith-card .kith-tool-add { width: 100%; padding: 0; background: none; border: 0; text-align: left; color: inherit; cursor: pointer; }
 .kith-see-all { align-self: flex-start; }
