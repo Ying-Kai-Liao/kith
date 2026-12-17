@@ -113,6 +113,7 @@ const handlers: Handlers = {
   pcInbox: api.pcInbox,
   pcAck: api.pcAck,
   endContact: api.endContactRoute,
+  setContactMute: api.setContactMuteRoute,
   undoEndContact: api.undoEndContactRoute,
   hostPcInbox: api.hostPcInbox,
   hostPcAck: api.hostPcAck,
