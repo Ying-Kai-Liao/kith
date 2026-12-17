@@ -17,6 +17,7 @@ struct KithApp: App {
         // A tapped widget bot arrives as an intent, not a URL.
         OpenBotIntent.open = { AppStore.shared.open($0) }
         KithUIFonts.register()
+        PageHostStartup.prewarm()
     }
 
     var body: some Scene {
