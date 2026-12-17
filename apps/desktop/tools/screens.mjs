@@ -27,6 +27,13 @@ async function waitForServer() {
 }
 
 // The second of your two short messages goes half under the header (the transcript is masked there).
+// The Details page's Connect on the Slack row, then wait for the row to settle.
+async function tapConnect(page) {
+  const row = page.locator('.kith-tool', { hasText: 'Slack' })
+  await row.getByRole('button', { name: 'Connect' }).click()
+  await page.waitForTimeout(600)
+}
+
 async function scrollChat(page) {
   await page.waitForSelector('.working-now')
   // The markdown below keeps laying out for a moment, so aim again until it holds still.
@@ -83,6 +90,10 @@ const pages = [
   // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
   { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
+  // Connections: eight rows (six and See all), then a Composio row after Connect: waiting for the browser, and failed.
+  { name: 'details-many', path: '/details.html?scene=many', widths: { wide: 340 } },
+  { name: 'details-connecting', path: '/details.html?scene=connecting', widths: { wide: 340 }, prepare: tapConnect },
+  { name: 'details-connect-failed', path: '/details.html?scene=failed', widths: { wide: 340 }, prepare: tapConnect },
 ]
 
 try {
