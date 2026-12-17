@@ -37,7 +37,7 @@ CONSTANTS AnyCaller,    \* TRUE: a guest, bot or room token may create too (the 
           Settle,       \* TRUE: the sweep settles a row left `setting`
           EndedSweep,   \* TRUE: the sweep drops the job an ended row left behind
           MarkById,     \* TRUE: the run's end marks the row it fired for; FALSE: the live row of the job id
-          ChannelRoom,  \* TRUE: an owner channel run in a group carries room=<group> (runauth ask_identity)
+          ChannelRoom,  \* TRUE: an owner channel run in a group carries room=<group> (runauth owner_group_room)
           LiveHold,     \* TRUE: the sweep keeps a job a `replaced` row or a live row holds (sweep.rs ended-row pass)
           SlotCheck,    \* TRUE: the job's last run counts only for the row whose time it ran (sweep.rs ran)
           MaxEdits
