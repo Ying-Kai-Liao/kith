@@ -113,7 +113,7 @@ public struct PlanMeters: Hashable, Sendable {
         }
     }
 
-    static func providerName(_ harness: String) -> String {
+    public static func providerName(_ harness: String) -> String {
         switch harness {
         case "claude": "Claude"
         case "codex": "Codex"
@@ -122,11 +122,20 @@ public struct PlanMeters: Hashable, Sendable {
     }
 
     /// The host names a window by id; the page shows what the plan calls it.
-    static func windowLabel(_ name: String) -> String {
+    public static func windowLabel(_ name: String) -> String {
         switch name {
         case "five_hour": "5-hour"
         case "seven_day": "Weekly"
         default: name.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    /// The short name beside a plan, where space is tight (Usage, One Mac's Plans): takes a host id or a `windowLabel`.
+    public static func shortWindowLabel(_ name: String) -> String {
+        switch name {
+        case "seven_day", "Weekly": "week"
+        case "five_hour", "5-hour": "session"
+        default: windowLabel(name)
         }
     }
 }

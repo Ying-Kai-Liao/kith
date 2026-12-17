@@ -3,7 +3,7 @@ import type { RelayState } from '../relay.ts'
 import { FrameOpener, FrameSealer, Handshake, TooLarge, computerIdOf, fromText, signatureHeader, text as utf8, unb64url, type Signer } from './crypto.ts'
 
 /**
- * One device-to-Mac channel over the Kith cloud relay (docs/reference/remote-relay.md §7): the signed upgrade, the
+ * One device-to-Mac channel over the Kith cloud relay: the signed upgrade, the
  * hello/welcome handshake pinned to the computer's sign key, encrypted frames carrying inner RPC (§6.5), and the
  * reconnect loop. The iOS client (ChannelTransport) is the other implementation of this; the two behave alike.
  * Shared by the desktop main process and the web client: no node, electron or DOM imports. The socket is injected

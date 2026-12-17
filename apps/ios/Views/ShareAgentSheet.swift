@@ -17,16 +17,30 @@ struct ShareAgentSheet: View {
     @State private var level: HostContract.ShareLevel = .ask
     @State private var making = false
     @State private var failure: String?
-    @State private var changing: SharingPerson?
+    /// The one-share page: a person who holds the agent already.
+    @State private var page: SharingPerson?
+    /// Kai's switch for a picked person: live for someone who holds the agent, kept until Share for someone who doesn't.
+    @State private var accountsOn = false
+    @State private var guest: GuestAccountsModel
+    private let demoPage: Bool
+    private let demoConfirm: Bool
+    private let demoGuest: Bool
 
-    /// `people` and `created` are for the DEBUG demo screens; the app passes neither.
-    init(store: BotStore, agent: String, name: String, people: PeopleStore? = nil, created: CreatedInvite? = nil) {
+    /// The rest are for the DEBUG demo screens; the app passes none.
+    init(store: BotStore, agent: String, name: String, people: PeopleStore? = nil, created: CreatedInvite? = nil,
+         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false, failed: Bool = false) {
         self.store = store
+        demoPage = page
+        demoConfirm = confirming
+        demoGuest = guest != nil
+        _guest = State(initialValue: guest ?? GuestAccountsModel(host: NoGuestAccountsHost()))
+        _picked = State(initialValue: picked)
         self.agent = agent
         self.name = name
         let people = people ?? PeopleStore(store: store)
         _service = State(initialValue: HostSharingService(people: people, agents: { agentsOffered(on: store, plus: [agent]) }))
         _created = State(initialValue: created)
+        if failed { _failure = State(initialValue: "Shared \(name) with Ben, but Ben's accounts didn't turn on. Turn the switch on to try again.") }
     }
 
     /// Everyone the owner has a live contact with, whoever added whom, and the people the owner removed (shown as Removed).
@@ -50,28 +64,82 @@ struct ShareAgentSheet: View {
 
     private func has(_ contact: Contact) -> Bool { holderContacts.contains(contact.contactId) }
 
+    /// Someone-new links made for this agent that nobody has used yet.
+    private var pendingLinks: [HostInvite] { service.store.pending.filter { $0.agents[agent] != nil } }
+
     private var holders: [(person: SharingPerson, share: Share)] { service.holders(of: agent) }
 
     var body: some View {
         Group {
-            if let created {
+            if let person = page {
+                sharePage(person)
+            } else if let created {
                 SomeoneNewView(invite: created, agent: agent, name: name, avatar: store.bots.values.first { $0.hqAgent == agent }?.avatarSource, back: { self.created = nil })
             } else {
                 form
             }
         }
         .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Share \(name)") }
-        .task { await service.reload() }
-        .kithDialog("\(changing?.name ?? "")", isPresented: Binding(get: { changing != nil }, set: { if !$0 { changing = nil } }),
-                    message: "What \(changing?.name ?? "") can do with \(name).") {
-            guard let person = changing else { return [] }
-            return [
-                DialogAction("Can ask") { Task { _ = await service.setLevel(.chat, of: agent, for: person.id) } },
-                DialogAction("Can work") { Task { _ = await service.setLevel(.work, of: agent, for: person.id) } },
-                DialogAction("Stop sharing \(name)", destructive: true) { Task { _ = await service.unshare(.agent(agent), from: person.id) } },
-            ]
+        .safeAreaInset(edge: .top, spacing: 0) { if page == nil { ModalHeader("Share \(name)") } }
+        .task {
+            await service.reload()
+            if !demoGuest, let client = store.client { guest = GuestAccountsModel(host: client) }
+            await guest.load()
+            if demoPage, page == nil { page = holders.first { $0.person.id == "ben" }?.person }
         }
+    }
+
+    // MARK: guest accounts
+
+    /// The host's person for a contact: by account when the Mac knows it, else by name.
+    private func hostPerson(_ contact: Contact) -> HostPerson? {
+        let people = service.store.people
+        if let hit = people.first(where: { !($0.userId ?? "").isEmpty && $0.userId == contact.other.userId }) { return hit }
+        return people.first { $0.name.lowercased() == PersonChatNames.display(contact).lowercased() }
+    }
+
+    private func holds(_ contact: Contact) -> HostPerson? { has(contact) ? hostPerson(contact) : nil }
+
+    /// "Can use Ben's accounts" under the level line, for a picked person (not for Someone new: a link can't carry it).
+    @ViewBuilder private func accountsSwitch(_ contact: Contact) -> some View {
+        if !guest.unsupported, contact.live {
+            let host = holds(contact)
+            GuestAccountsToggle(personName: PersonChatNames.display(contact), agentName: name, computer: store.hostName,
+                                isOn: host.map { guest.isOn(agent: agent, person: $0.personId) } ?? accountsOn,
+                                inUse: host.map { guest.services(agent: agent, person: $0.personId) } ?? [],
+                                enabled: !guest.busy) { on in
+                if on { failure = nil }
+                if let host { Task { await guest.set(on, agent: agent, person: host.personId) } } else { accountsOn = on }
+            }
+            .padding(.top, 14)
+        }
+    }
+
+    /// After a share with a person who didn't hold the agent: the switch they asked for goes to the computer.
+    private func applyAccounts(_ contact: Contact) async -> Bool {
+        guard accountsOn else { return true }
+        await service.reload()
+        var applied = false
+        if let host = hostPerson(contact) { applied = await guest.set(true, agent: agent, person: host.personId) }
+        guard applied else {
+            let who = PersonChatNames.display(contact)
+            failure = "Shared \(name) with \(who), but \(OwnAccountWords.possessive(who)) accounts didn't turn on. Turn the switch on to try again."
+            return false
+        }
+        return true
+    }
+
+    private func sharePage(_ person: SharingPerson) -> some View {
+        let share = holders.first { $0.person.id == person.id }?.share
+        let contact = contacts.first { hostPerson($0)?.personId == person.id }
+        let added = contact.flatMap { chats?.addedAt($0.contactId) }.map { OwnAccountWords.added(atMs: $0) }
+        return GuestSharePage(personName: person.name, personId: person.id, hostPerson: person.id, agent: agent, agentName: name,
+                              level: share?.level ?? .chat, added: added, computer: store.hostName,
+                              model: guest,
+                              backLabel: "Share \(name)", confirming: demoConfirm,
+                              setLevel: { level in Task { _ = await service.setLevel(level, of: agent, for: person.id) } },
+                              stop: { Task { _ = await service.unshare(.agent(agent), from: person.id); page = nil } },
+                              back: { page = nil })
     }
 
     private var form: some View {
@@ -85,10 +153,12 @@ struct ShareAgentSheet: View {
                     .padding(.horizontal, 2).padding(.vertical, 6)
                 }
                 ShareLevelLine(level: $level).padding(.top, 14)
+                if let contact = contacts.first(where: { $0.contactId == picked }) { accountsSwitch(contact) }
                 if let failure {
                     Text(failure).kithText(.secondary).foregroundStyle(Palette.danger).padding(.top, 10)
                 }
                 if !holders.isEmpty { hasIt }
+                if !pendingLinks.isEmpty { pendingList }
             }
             .padding(.horizontal, KithSpacing.gutter)
             .padding(.bottom, 100)
@@ -129,7 +199,7 @@ struct ShareAgentSheet: View {
         let who = PersonChatNames.display(contact)
         let on = picked == id
         let had = has(contact)
-        return Button { picked = on ? nil : id } label: {
+        return Button { picked = on ? nil : id; accountsOn = false } label: {
             VStack(spacing: 4) {
                 PersonFace(name: who, id: id, size: 52)
                     .overlay(Circle().strokeBorder(Palette.ink, lineWidth: on ? 2.5 : 0).padding(-3))
@@ -158,7 +228,7 @@ struct ShareAgentSheet: View {
             VStack(spacing: 0) {
                 ForEach(Array(holders.enumerated()), id: \.element.person.id) { index, holder in
                     if index > 0 { Divider() }
-                    Button { if !holder.share.everyone { changing = holder.person } } label: {
+                    Button { if !holder.share.everyone { page = holder.person } } label: {
                         HStack(spacing: 10) {
                             PersonFace(name: holder.person.name, id: holder.person.id, size: 30)
                             Text(holder.person.name).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
@@ -176,15 +246,46 @@ struct ShareAgentSheet: View {
         }
     }
 
+    /// A quiet list under the main action: each open link with its expiry and a way to cancel it.
+    private var pendingList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Links not used yet").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.muted).padding(.top, 22)
+            VStack(spacing: 0) {
+                ForEach(Array(pendingLinks.enumerated()), id: \.element.inviteId) { index, invite in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Image(systemName: "link").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.secondary).frame(width: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Link for \(name)").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            Text("Works once, expires in \(RelativeTime.until(invite.expiry))").kithText(.secondary).foregroundStyle(Palette.secondary)
+                        }
+                        Spacer()
+                        Button("Cancel") { Task { await service.store.revokeInvite(invite.inviteId) } }
+                            .buttonStyle(.plain).foregroundStyle(Palette.danger).disabled(service.busy)
+                    }
+                    .frame(minHeight: 50)
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
     private func share(with contact: Contact) {
         guard let chats else { return }
         let rows = [ShareOutboxRow.Agent(agent: agent, name: name, level: level)]
         let id = contact.contactId
         let host = store.client
+        let notHolder = !has(contact)
         Task {
             // A removed person is added back first; the same share then goes with its own request id.
             _ = contact.live ? await chats.share(rows, with: id, host: host) : await chats.addBack(rows, with: id, host: host)
-            if !chats.outbox(id).contains(where: \.removedByYou) { dismiss() }
+            guard !chats.outbox(id).contains(where: \.removedByYou) else { return }
+            if notHolder {
+                let applied = await applyAccounts(contact)
+                if !applied { return }
+            }
+            dismiss()
         }
     }
 
@@ -196,6 +297,7 @@ struct ShareAgentSheet: View {
         defer { making = false }
         do {
             created = try await client.createInvite(name: nil, personId: nil, agents: [agent: .guest])
+            await service.reload()
         } catch {
             failure = (error as? LocalizedError)?.errorDescription ?? "Couldn't make the link. Try again."
         }

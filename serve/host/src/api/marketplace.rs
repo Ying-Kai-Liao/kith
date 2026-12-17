@@ -60,6 +60,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let id = str_arg(&b, "id")?;
             // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
             let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            // A guest's account is theirs and lives in the core's envelope, which exec puts in the server's own
+            // environment. The connector row's environment is the owner's vault: never handed to a guest's proxy.
+            if held.guest {
+                return Err(anyhow!("{id} is run from this guest's own account, not from the owner's settings"));
+            }
             let c = market::connectors(&hub.store)?
                 .into_iter()
                 .find(|c| c.id == id)
@@ -87,12 +92,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
             let connector = str_arg(&b, "connector")?;
-            market::access::check(connector, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
                 connector,
                 str_arg(&b, "name")?,
                 b.get("arguments").unwrap_or(&Value::Null),
+                &held,
             )
             .await?;
             json!({"result": result})
@@ -105,6 +111,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 if let Err(error) = market::removal::settle_owed(&polled.store, &market::removal::AuthCli, None).await {
                     tracing::warn!(error = format!("{error:#}"), "couldn't finish releasing a Composio app");
                 }
+                // Guests' accounts: owed deletes, closing marks and open sign-ins, whether or not a guest calls in.
+                if let Err(error) =
+                    market::own_accounts::settle_all(&polled.store, &market::own_accounts::RealCore).await
+                {
+                    tracing::debug!(error = format!("{error:#}"), "a guest accounts pass left something for the next");
+                }
                 market::composio::refresh_soon(&polled.store).await;
             });
             market::composio::status(&hub.store)?
@@ -112,20 +124,25 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
             let grants = market::removal::AuthCli;
-            if key.trim().is_empty() {
-                // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
-                market::removal::release_composio(&hub.store, &grants).await?;
-                let answer = market::composio::set_key(&hub.store, key).await?;
-                market::removal::settle_owed(&hub.store, &grants, None).await?;
-                answer
-            } else {
-                // Another key may be another Composio project: apps it doesn't list are released like a removed app.
-                // The comparison is noted first and made on the first good read with the new key, which may be a later one.
-                market::removal::note_key_change(&hub.store)?;
-                let answer = market::composio::set_key(&hub.store, key).await?;
-                market::removal::settle_owed(&hub.store, &grants, None).await?;
-                answer
-            }
+            // Another key (or none) is another Composio project: what the guests made under the old one is kept, closed and
+            // owed around the change (`around_key_change`); the same key again changes nothing.
+            market::own_accounts::around_key_change(&hub.store, &market::own_accounts::RealCore, key, async {
+                if key.trim().is_empty() {
+                    // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
+                    market::removal::release_composio(&hub.store, &grants).await?;
+                    let answer = market::composio::set_key(&hub.store, key).await?;
+                    market::removal::settle_owed(&hub.store, &grants, None).await?;
+                    Ok(answer)
+                } else {
+                    // Another key may be another Composio project: apps it doesn't list are released like a removed app.
+                    // The comparison is noted first and made on the first good read with the new key, which may be a later one.
+                    market::removal::note_key_change(&hub.store)?;
+                    let answer = market::composio::set_key(&hub.store, key).await?;
+                    market::removal::settle_owed(&hub.store, &grants, None).await?;
+                    Ok(answer)
+                }
+            })
+            .await?
         }
         "composioToolkits" => {
             market::composio::toolkits(
@@ -154,6 +171,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         // All or nothing: every holder, the accounts at Composio, the app. The same as `removeConnector` on its id.
         "composioDisconnect" => {
+            let own = format!("{}{}", market::composio::PREFIX, str_arg(&b, "toolkit")?);
+            market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, Some(&own)).await;
             market::removal::remove_composio(&hub.store, str_arg(&b, "toolkit")?, &market::removal::AuthCli).await?;
             json!({})
         }
@@ -218,6 +237,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "removeConnector" => {
             let id = str_arg(&b, "id")?;
             if let Some(toolkit) = id.strip_prefix(market::composio::PREFIX) {
+                market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, Some(id)).await;
                 // Every grant row first and again after (an id is reused on reconnect, so none may be left behind).
                 market::removal::remove_composio(&hub.store, toolkit, &market::removal::AuthCli).await?;
             } else {

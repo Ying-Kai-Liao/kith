@@ -44,7 +44,7 @@ public actor ChannelTransport: RemoteTransport {
     let onBackoff: (@Sendable (Bool) -> Void)?
     private var supervisor: Task<Void, Never>?
     private var monitor: NWPathMonitor?
-    private var lastInterfaces: [String]?
+    private var lastInterfaces: Set<String>?
     /// Relay upgrades refused with 403 since the last handshake. Right after a pairing or an
     /// approval the device can reach the relay before the host's new ACL does, so a few are retried.
     var refusals = 0
@@ -110,7 +110,7 @@ public actor ChannelTransport: RemoteTransport {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            let interfaces = path.availableInterfaces.map(\.name)
+            let interfaces = Self.networkKinds(path.availableInterfaces.map(\.type))
             Task { await self?.networkChanged(interfaces) }
         }
         monitor.start(queue: .global(qos: .utility))
@@ -152,12 +152,24 @@ public actor ChannelTransport: RemoteTransport {
         wake()
     }
 
-    private func networkChanged(_ interfaces: [String]) {
+    private func networkChanged(_ interfaces: Set<String>) {
         // The monitor reports the current path right away, then every small path change
         // (DNS, expensive/constrained flags); only a different set of interfaces is a new network.
         defer { lastInterfaces = interfaces }
-        guard let lastInterfaces, lastInterfaces != interfaces else { return }
+        guard Self.shouldRestart(last: lastInterfaces, now: interfaces) else { return }
         reconnect()
+    }
+
+    /// Kinds of network, not interface names or their order: a VPN (utun), AWDL or loopback coming and going is no new
+    /// network, and a restart fails every call in flight.
+    static func networkKinds(_ types: [NWInterface.InterfaceType]) -> Set<String> {
+        Set(types.filter { $0 != .other && $0 != .loopback }.map { "\($0)" })
+    }
+
+    /// A restart only for a different set of kinds; the first report (nothing before it) is no change.
+    static func shouldRestart(last: Set<String>?, now: Set<String>) -> Bool {
+        guard let last else { return false }
+        return last != now
     }
 
     /// Waits until the first attempt is decided (ready, offline, failed, unauthorized).

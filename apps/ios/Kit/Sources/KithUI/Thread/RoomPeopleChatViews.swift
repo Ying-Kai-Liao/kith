@@ -126,7 +126,7 @@ struct WontAnswerLine: View {
                 Image(systemName: "person.crop.circle.badge.xmark").foregroundStyle(Palette.muted)
                 Text(line).font(.system(size: 13)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button(action: fix) { Text("Fix").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.accent).frame(minWidth: 44, minHeight: 44) }
+                Button(action: fix) { Text("Fix").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink).frame(minWidth: 44, minHeight: 44) }
                     .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)

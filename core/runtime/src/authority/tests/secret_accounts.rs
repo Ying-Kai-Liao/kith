@@ -609,3 +609,45 @@ fn a_disconnect_reaches_a_suspended_persons_row_and_moves_its_revision() {
     rig.call("people.undo", &json!({"id": "sam"})).unwrap();
     assert!(rig.tables()["grants"].get("house@sam").is_none());
 }
+
+#[test]
+fn an_add_grant_joins_what_is_held_in_its_own_step_and_never_makes_a_profile() {
+    // the host's give-a-key: a revoke that ran first is not undone, since the union is made under the write's own lock
+    let mut rig = rig();
+    for p in ["github/work", "github/home"] {
+        rig.call("people.secretSet", &set(p, &["GITHUB_TOKEN"], None))
+            .unwrap();
+    }
+    rig.call(
+        "people.secretGrant",
+        &grant(&["house"], "github", &["github/work"]),
+    )
+    .unwrap();
+    let mut add = grant(&["house"], "github", &["github/home"]);
+    add["add"] = json!(true);
+    assert_eq!(rig.call("people.secretGrant", &add).unwrap()["ok"], true);
+    assert_eq!(
+        rig.tables()["grants"]["house"]["github"],
+        json!(["github/work", "github/home"])
+    );
+    // a key revoked between the picker and the write is not brought back: the add finds the row as it is now
+    rig.call(
+        "people.secretRevoke",
+        &via(json!({"agent": "house", "service": "github", "profile": "github/work"})),
+    )
+    .unwrap();
+    let mut again = grant(&["house"], "github", &["github/home"]);
+    again["add"] = json!(true);
+    rig.call("people.secretGrant", &again).unwrap();
+    assert_eq!(
+        rig.tables()["grants"]["house"]["github"],
+        json!("github/home")
+    );
+    // a profile that does not exist is refused, and nothing is made
+    let before = rig.tables();
+    let mut none = grant(&["house"], "github", &["github/nope"]);
+    none["add"] = json!(true);
+    let (why, _) = died(&rig.call("people.secretGrant", &none).unwrap());
+    assert!(why.contains("does not exist"), "{why}");
+    assert_eq!(rig.tables(), before);
+}

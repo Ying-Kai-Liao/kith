@@ -17,6 +17,7 @@ import { ShareModel } from '../store/share-agents'
 import { ChoiceSheet, type Choice } from './people/ChoiceSheet'
 import { InkButton, LevelLine, TextButton } from './people/Ink'
 import { QrImage } from './people/QrImage'
+import { OwnAccountsFoot, OwnAccountsSwitch, ShareAgentPage } from './people/OwnAccounts'
 import { ShareFoot, ShareNote } from './people/SharePanel'
 import { inviteLife } from './settings/InviteSheet'
 import './settings/settings.css'
@@ -98,11 +99,17 @@ export function FacesRow({ faces, pick, onPick }: { faces: Face[]; pick: string 
 }
 
 /** The level line and "Share with <name>" for one picked contact; "Add <name> back" takes the button's place after the host's refusal. */
-export function ShareToContact({ share, name, onShared }: { share: ShareModel; name: string; onShared?: () => void }) {
+export function ShareToContact({ share, name, accounts, onShared }: { share: ShareModel; name: string; /** Where the accounts switch's footer names the agent and the computer; without it (or a host that has no switch) no row shows. */ accounts?: { agent: string; computer: string }; onShared?: () => void }) {
   useModel(share)
   return (
     <VStack gap={8}>
       <LevelLine level={share.level} meaning={levelMeaning(share.level, name)} onChange={(l) => share.setLevel(l)} disabled={share.busy} />
+      {accounts && share.canOwnAccounts ? (
+        <>
+          <OwnAccountsSwitch userId={share.userId} name={name} on={share.ownAccounts} disabled={share.busy} onChange={(on) => share.setOwnAccounts(on)} />
+          {share.ownAccounts ? <OwnAccountsFoot name={name} agent={accounts.agent} computer={accounts.computer} /> : null}
+        </>
+      ) : null}
       <ShareNote share={share} name={name} />
       <ShareFoot share={share} name={name} label={`Share with ${name}`} />
       {share.phase.kind === 'shared' ? <TextButton onClick={() => onShared?.()}>Done</TextButton> : null}
@@ -148,6 +155,8 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   const [making, setMaking] = useState(false)
   const [makeError, setMakeError] = useState<string | null>(null)
   const [choosing, setChoosing] = useState<{ title: string; choices: Choice[] } | null>(null)
+  // One person's share of this agent, on its own page.
+  const [page, setPage] = useState<string | null>(null)
   useEffect(() => {
     people.notice = null
     void people.load()
@@ -179,12 +188,9 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
     }
   }
 
-  const holderChoices = (person: Person, held: Role): Choice[] => [
-    { label: levelName('ask'), selected: held !== 'member', action: () => void people.setAccess(person.personId, { ...person.agents, [agent]: 'guest' }) },
-    { label: levelName('work'), selected: held === 'member', action: () => void people.setAccess(person.personId, { ...person.agents, [agent]: 'member' }) },
-    { label: 'Stop sharing', destructive: true, action: () => void people.removeAgent(person, agent) },
-  ]
   const inviteChoices = (invite: PendingInvite): Choice[] => [{ label: 'Cancel link', destructive: true, action: () => void people.revokeInvite(invite.inviteId) }]
+
+  if (page) return <ShareAgentPage store={store} personId={page} agent={agent} agentName={name} onBack={() => { setPage(null); void people.load() }} />
 
   if (made) {
     return (
@@ -211,7 +217,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
           </VStack>
         ) : null}
 
-        {face?.userId && share ? <ShareToContact share={share} name={face.name} onShared={() => void people.load()} /> : null}
+        {face?.userId && share ? <ShareToContact share={share} name={face.name} accounts={{ agent: name, computer: store.hostName }} onShared={() => void people.load()} /> : null}
 
         <VStack gap={2}>
           <Text size="caption" tone="secondary">{`Has ${name}`}</Text>
@@ -219,7 +225,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
           <HasRows
             holders={holders}
             pending={pending.map((i) => ({ key: i.inviteId, name: nameOf(i.personId), role: i.agents[agent] ?? 'guest', onOpen: () => setChoosing({ title: 'Link not used yet', choices: inviteChoices(i) }) }))}
-            onHolder={(person, held) => setChoosing({ title: person.name, choices: holderChoices(person, held) })}
+            onHolder={(person) => setPage(person.personId)}
           />
         </VStack>
         {people.error ? <Text size="footnote" tone="danger">{people.error}</Text> : null}

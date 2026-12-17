@@ -95,6 +95,11 @@ public struct CloudClient: Sendable {
         try await send("DELETE", CloudPath.revokeGrant(id, grantId))
     }
 
+    /// Ends this account's own membership on a computer. Repeating it answers ok; a membership that is not the caller's is not found.
+    public func leaveComputer(_ id: ComputerID, membershipId: String) async throws {
+        try await send("POST", CloudPath.leaveComputer(id), body: LeaveComputer(membershipId: membershipId))
+    }
+
     // MARK: access requests (§4.2 B, commit-then-reveal SAS)
 
     /// Commit → wait for the host's nonce → reveal. Returns once `code` can be shown.

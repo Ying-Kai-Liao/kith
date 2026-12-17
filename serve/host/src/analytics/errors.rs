@@ -1,7 +1,7 @@
 //! Error tracking: panics and uncaught client errors as `PostHog` `$exception` events, sent with
 //! usage analytics (same switch, same identity). Never content: an error's message is dropped
 //! (a panic keeps only a literal written in the code), and a file path keeps only what lies
-//! inside the code base. What is collected: docs/features/analytics.md.
+//! inside the code base.
 
 use super::{Event, Msg, capture};
 use crate::hub::Hub;

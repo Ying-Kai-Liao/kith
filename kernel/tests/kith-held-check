@@ -29,7 +29,7 @@ BIN=${KITH_BIN:-$(find_bin kith)}; STUB=${KITH_STUB_BIN:-$(find_bin kith-stub)};
 [[ $(uname) == Darwin || $(uname) == Linux ]] || { echo "skip: held terminals are Unix only"; exit 0; }
 
 # A short path: the daemon's sockets live under it and a Unix socket path is at most ~100 bytes.
-T=$(mktemp -d /tmp/khc.XXXXXX)
+T=$(mktemp -d /tmp/khc.XXXXXX) || exit 1
 T=$(cd "$T" && pwd -P)
 PIDS=()
 cleanup() {

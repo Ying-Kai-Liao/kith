@@ -1,5 +1,5 @@
 //! `kith kernel permit ...`: the command-line verbs of `kernel/bin/kith-permit`, the permission prompt tool of every `claude -p`
-//! run, in Rust: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR`, `apply SETTINGS_FILE` and `feed-post ...` (new, no Python twin). The same command
+//! run, in Rust: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR`, `apply SETTINGS_FILE`, `feed-post ...`, `feed-topics ...` and `feed-end ...` (new, no Python twin). The same command
 //! line prints the same thing and exits with the same code (the difftest golden `permit.json` holds the Python's answers);
 //! `kith-permit` itself stays Python until `permit` is in `lib/core-switched.txt`.
 //!
@@ -33,15 +33,30 @@ mod door;
 mod helper;
 mod hooks;
 pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
+mod ask_agent;
 mod call;
 mod feed;
+mod feed_topics;
 mod followup;
+mod routine;
+mod team;
+pub use ask_agent::{CALL_S as ASK_AGENT_CALL_S, TOOLS as ASK_AGENT_TOOLS};
+pub use feed_topics::TOOLS as FEED_TOPIC_TOOLS;
 pub use followup::TOOLS as FOLLOW_UP_TOOLS;
+pub use routine::TOOLS as ROUTINE_TOOLS;
+#[cfg(all(test, unix))]
+mod ask_agent_tests;
 #[cfg(all(test, unix))]
 mod feed_tests;
 #[cfg(all(test, unix))]
+mod feed_topics_tests;
+#[cfg(all(test, unix))]
 mod followup_tests;
 mod host;
+#[cfg(all(test, unix))]
+mod routine_tests;
+#[cfg(all(test, unix))]
+mod team_tests;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.
 pub use host::call_host_ask;
 mod issue;
@@ -179,7 +194,11 @@ pub fn run(env: &Env, kernel: &Path, args: &[String], stdin: &mut dyn Read) -> O
                 ..Out::default()
             }
         }
-        ["feed-post", rest @ ..] => feed::cli(rest, env),
+        ["feed-post", rest @ ..] => feed::cli(rest, env, kernel),
+        [verb @ ("feed-topics" | "feed-end"), rest @ ..] => {
+            feed_topics::cli(verb, rest, env, kernel)
+        }
+        ["team", rest @ ..] => team::cli(rest, env, stdin),
         #[cfg(unix)]
         ["apply", file] => apply::apply(env, kernel, file),
         #[cfg(windows)]
@@ -213,7 +232,7 @@ pub fn is_verb(args: &[String]) -> bool {
             | ["issue", _, _, _, "--interactive"]
             | ["denied" | "once", "--dir", _]
             | ["apply", _]
-            | ["feed-post", ..]
+            | ["feed-post" | "feed-topics" | "feed-end" | "team", ..]
     )
 }
 

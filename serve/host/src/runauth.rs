@@ -25,9 +25,21 @@
 //! service's key (`cards::secret`): it makes a card in the owner's chat and answers at once `{"ok": true, "carded":
 //! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized".
 //!
-//! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"?, "fold"?, "pr"?}`)
+//! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"? | "blocks"?, "fold"?, "pr"?}`)
 //! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
-//! author is the token's agent and the chat comes from its session, neither from the request.
+//! author is the token's agent and the chat comes from its session, neither from the request. On a topic (a post with a
+//! `fold`) it may also carry `basis` (the `contentRev` the run read: an older one is refused) and `until` (when the topic
+//! ends by itself). `feedTopics` (`{"token", "method": "feedTopics"}`) lists the token's agent's own topics and `feedEnd`
+//! (`{"token", "method": "feedEnd", "topic"}`) ends one (`feed::topics`): an owner token alone, a room person's is refused.
+//!
+//! `routineAdd`, `routines` and `routineRemove` are the routine tools of an owner run that has no owner socket (a Codex lane in
+//! its box): an owner token alone, never a room's, answered through the same jobs as the follow-ups (`routines.rs`). They are
+//! on no member or bot list and no device method calls them; the run's agent is the token's, and it may change only its own
+//! `rt-*` jobs unless it is answering the owner.
+//!
+//! `askAgent` is the `ask_agent` tool of the same kind of run: an owner token alone, never a room's, that starts `kith ask --bg` as
+//! the token's agent (`ask_agent.rs`). An agent that works with full access is asked of the owner on a card first. It is on no
+//! member or bot list and no device method calls it.
 //!
 //! `consumeOnce` (`{"token", "method": "consumeOnce", "tool", "input"}`) is the owner run's `PreToolUse` hook using up the
 //! yes of an auto-mode card ("Allow once"): the host noted it when `requestPermission` with `autoMode` ended in allow, under
@@ -115,6 +127,15 @@ pub struct RunIdentity {
     /// prefix. Said by the kernel when it issues the token, fixed there, never from a request. The token's `session` stays the
     /// run's own (a card's resume reads it as a Claude session), so the follow-ups' routine signal reads this instead.
     pub schedule: Option<String>,
+    /// An owner run of a chat channel's one-to-one thread (Telegram, Slack, Discord) answering a message the owner sent:
+    /// the channels decide it when they start the run (the thread's person resolves to the owner, the thread is private and the
+    /// batch holds a line the owner sent, not only a wake's note). One of the signals the host takes for "the owner asked"
+    /// (`followups`); fixed when the token is issued, never from a request; false for everything else.
+    pub owner_channel: bool,
+    /// A lead's owner run (team agents T8): the goal, room and thread its turn works in. Set by the host from its own rows when
+    /// the token is minted and at the start of each turn (`RunGrant::set_team`), never from a request; `None` for every
+    /// other token (a member run, a guest, a room person, `issueAskToken`, a nested launch).
+    pub team: Option<crate::team::TeamScope>,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -220,6 +241,7 @@ impl TokenTable {
                         "runId": e.identity.run_id,
                         "interactive": e.identity.interactive,
                         "schedule": e.identity.schedule,
+                        "ownerChannel": e.identity.owner_channel,
                         "replyTo": reply.map(|r| &r.to),
                         "askedBy": reply.and_then(|r| r.asked_by.as_ref()),
                     })
@@ -228,6 +250,12 @@ impl TokenTable {
             .collect();
         if let Err(e) = write_saved(path, &Value::Array(records)) {
             tracing::warn!(path = %path.display(), "keeping owner ask tokens: {e:#}");
+        }
+    }
+
+    fn set_team(&self, key: &[u8; 32], team: Option<crate::team::TeamScope>) {
+        if let Some(e) = self.entries.locked().get_mut(key).filter(|e| e.identity.scope == TokenScope::OwnerAsk) {
+            e.identity.team = team;
         }
     }
 
@@ -339,17 +367,6 @@ impl TokenTable {
         self.entries.locked().len()
     }
 
-    /// The agent and session a live token stands for, without the peer check: for an answer that only holds something back
-    /// (a held call), where an unknown token is the same as none.
-    pub fn session_of(&self, token: &str) -> Option<(String, String)> {
-        let entries = self.entries.locked();
-        let e = entries.get(&digest(token))?;
-        if e.expires.is_some_and(|t| t <= Instant::now()) {
-            return None;
-        }
-        Some((e.identity.agent.clone(), e.identity.session.clone()))
-    }
-
     /// The one place a token becomes an identity: the token must be live and the peer must be the run's own process
     /// or below it. Unknown, revoked, unbound and foreign peers are all `None`.
     pub fn resolve(&self, token: &str, peer: PeerInfo) -> Option<RunIdentity> {
@@ -417,6 +434,8 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             trigger: None,
             interactive: r["interactive"].as_bool() == Some(true),
             schedule: field("schedule"),
+            owner_channel: r["ownerChannel"].as_bool() == Some(true),
+            team: None,
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -483,6 +502,14 @@ impl RunGrant {
             run_id: run.run_id.clone(),
             scope: TokenScope::Guest,
             core: Some(run),
+        }
+    }
+
+    /// Sets what the lead's turn works on (`identity.team`), at the start of each turn: the process lives across turns and
+    /// lanes, the scope is the turn's. Only an owner token the host's own table holds takes one; nothing else ever does.
+    pub fn set_team(&self, team: Option<crate::team::TeamScope>) {
+        if self.core.is_none() && self.scope == TokenScope::OwnerAsk {
+            self.table.set_team(&self.key, team);
         }
     }
 
@@ -647,6 +674,8 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         trigger: None,
         interactive: false,
         schedule: None,
+        owner_channel: false,
+        team: None,
     }
 }
 
@@ -657,8 +686,33 @@ pub fn owner_ask_grant(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
+    owner_ask_grant_for(agent, session, reply, false)
+}
+
+/// [`owner_ask_grant`] for a lead's turn in a room (team agents T8): the token carries `team` from the start. The host sets
+/// it from its own rows; no other mint passes one.
+pub fn owner_ask_grant_team(
+    agent: &str,
+    session: &str,
+    team: Option<crate::team::TeamScope>,
+) -> Option<(RunGrant, Vec<(String, String)>)> {
     let socket = SOCKET.get()?;
-    let grant = RunGrant::issue(table(), ask_identity(agent, session, reply)).ok()?;
+    let identity = RunIdentity { team, ..ask_identity(agent, session, None) };
+    let grant = RunGrant::issue(table(), identity).ok()?;
+    let vars = grant.env(socket);
+    Some((grant, vars))
+}
+
+/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread.
+fn owner_ask_grant_for(
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+) -> Option<(RunGrant, Vec<(String, String)>)> {
+    let socket = SOCKET.get()?;
+    let identity = RunIdentity { owner_channel, ..ask_identity(agent, session, reply) };
+    let grant = RunGrant::issue(table(), identity).ok()?;
     let vars = grant.env(socket);
     Some((grant, vars))
 }
@@ -672,6 +726,17 @@ pub fn grant_for_env(
     agent: &str,
     session: &str,
     reply: Option<AskReply>,
+) -> Option<RunGrant> {
+    grant_for_env_with(env, agent, session, reply, false)
+}
+
+/// [`grant_for_env`] with `owner_channel`: only the owner's list (no `KITH_PERSON`) takes it; a person's run never does.
+fn grant_for_env_with(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
 ) -> Option<RunGrant> {
     let get = |name: &str| env.iter().rev().find(|(k, _)| k == name).and_then(|(_, v)| v.to_str()).map(str::to_owned);
     let (grant, vars) = if let Some(person) = get("KITH_PERSON").filter(|p| !p.is_empty()) {
@@ -692,7 +757,7 @@ pub fn grant_for_env(
             get("KITH_PROJECT").as_deref(),
         )?
     } else {
-        owner_ask_grant(agent, session, reply)?
+        owner_ask_grant_for(agent, session, reply, owner_channel)?
     };
     env.extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
     Some(grant)
@@ -705,9 +770,20 @@ pub async fn grant_for_env_async(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<RunGrant> {
+    grant_for_env_async_with(env, agent, session, reply, false).await
+}
+
+/// [`grant_for_env_async`] for a chat channel's run, which says whether it answers the owner's own message (`owner_channel`).
+pub async fn grant_for_env_async_with(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+) -> Option<RunGrant> {
     let (mut own, agent, session) = (std::mem::take(env), agent.to_owned(), session.to_owned());
     let done = tokio::task::spawn_blocking(move || {
-        let grant = grant_for_env(&mut own, &agent, &session, reply);
+        let grant = grant_for_env_with(&mut own, &agent, &session, reply, owner_channel);
         (grant, own)
     })
     .await;
@@ -809,11 +885,21 @@ pub enum AccessCall {
     /// An owner run posts to the owner's Feed (`feed_post`): the arguments, only the known ones, each string capped.
     /// `feed::agent_post` judges them; the author and the chat come from the token, never from here.
     Post(Value),
+    /// An owner run reads its own Feed topics (`feedTopics`).
+    Topics,
+    /// An owner run ends one of its own Feed topics (`feedEnd`): the topic's slug.
+    EndTopic(String),
     /// An owner run asks for the card history (`kith cards history`): answered only for an agent whose package says
     /// `cards: read`, `cards::history`.
     History(usize),
     /// An owner run's follow-up call (`followUp`, `followUps`, `followUpCancel`): see `followups.rs`.
     FollowUp(followups::Call),
+    /// An owner run's routine call (`routineAdd`, `routines`, `routineRemove`): see `routines.rs`.
+    Routine(routines::Call),
+    /// An owner run's `ask_agent` (`askAgent`): see `ask_agent.rs`.
+    AskAgent(ask_agent::Call),
+    /// A lead's team verb (`teamGoal`, `teamHand`, ...): see `team.rs`.
+    Team(crate::team::verbs::Verb),
     /// The `PreToolUse` hook asks to use up the yes of an auto-mode card for this call (`consumeOnce`): the key of the call,
     /// `None` for an input that gets no yes.
     ConsumeOnce(Option<String>),
@@ -941,6 +1027,33 @@ pub fn authorize_with(
                     _ => return Err(Response::refused("bad request")),
                 }
             }
+            // A topic's revision and end: whole numbers or text, judged by `feed::agent_post`.
+            match &req["basis"] {
+                Value::Null => {}
+                b @ Value::Number(_) => {
+                    post.insert("basis".to_owned(), b.clone());
+                }
+                _ => return Err(Response::refused("bad request")),
+            }
+            match &req["until"] {
+                Value::Null => {}
+                u @ Value::Number(_) => {
+                    post.insert("until".to_owned(), u.clone());
+                }
+                Value::String(s) if s.len() <= MAX_ARG_LEN => {
+                    post.insert("until".to_owned(), Value::String(s.clone()));
+                }
+                _ => return Err(Response::refused("bad request")),
+            }
+            // A list of blocks is checked by the Feed (`feed::fold`); here only its shape. The whole line is held to
+            // MAX_REQUEST above, so the 4 KiB of a string argument does not apply to it.
+            match &req["blocks"] {
+                Value::Null => {}
+                b @ Value::Array(_) => {
+                    post.insert("blocks".to_owned(), b.clone());
+                }
+                _ => return Err(Response::refused("bad request")),
+            }
             match &req["number"] {
                 Value::Null => {}
                 Value::Object(n)
@@ -955,6 +1068,19 @@ pub fn authorize_with(
                 _ => return Err(Response::refused("bad request")),
             }
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::Post(Value::Object(post))) })
+        }
+        "feedTopics" | "feedEnd" => {
+            // The owner run's own topics (the agent is the token's): a room person's run posts but reads and ends nothing,
+            // and any other guest is not told why.
+            if identity.scope != TokenScope::OwnerAsk {
+                return Err(Response::refused("not authorized"));
+            }
+            let call = match (method, req["topic"].as_str()) {
+                ("feedTopics", _) => AccessCall::Topics,
+                ("feedEnd", Some(topic)) if topic.len() <= MAX_ARG_LEN => AccessCall::EndTopic(topic.to_owned()),
+                _ => return Err(Response::refused("bad request")),
+            };
+            Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "consumeOnce" => {
             // The owner's run only, and only the yes its own token asked for (the table is keyed by the run).
@@ -978,9 +1104,21 @@ pub fn authorize_with(
             let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 500) as usize;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::History(limit)) })
         }
+        m if team::is_team_method(m) => {
+            let verb = team::parse(m, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::Team(verb)) })
+        }
         "followUp" | "followUps" | "followUpCancel" => {
             let call = followups::parse(method, &req, &identity)?;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::FollowUp(call)) })
+        }
+        m if routines::is_routine_method(m) => {
+            let call = routines::parse(method, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::Routine(call)) })
+        }
+        m if ask_agent::is_ask_agent_method(m) => {
+            let call = ask_agent::parse(&req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::AskAgent(call)) })
         }
         _ => Err(Response::refused("unknown method")),
     }
@@ -1063,10 +1201,17 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
             (Some(hub), AccessCall::Post(args)) => {
                 Response::Line(crate::feed::agent_post(&hub, &identity, &args).await)
             }
+            (Some(hub), AccessCall::Topics) => Response::Line(crate::feed::topics::topics(&hub, &identity)),
+            (Some(hub), AccessCall::EndTopic(topic)) => {
+                Response::Line(crate::feed::topics::end(&hub, &identity, &topic))
+            }
             (Some(hub), AccessCall::History(limit)) => {
                 Response::Line(crate::cards::history::list(&hub, &identity, limit).await)
             }
             (Some(hub), AccessCall::FollowUp(call)) => Response::Line(followups::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::Routine(call)) => Response::Line(routines::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::AskAgent(call)) => Response::Line(ask_agent::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::Team(verb)) => Response::Line(team::answer(&hub, &identity, verb).await),
             (None, _) => Response::refused("Approvals aren't available right now."),
         },
         // `authorize_with` makes no other kind of job: a method either asks for a card or makes an access call.
@@ -1290,6 +1435,8 @@ mod tests {
             trigger: None,
             interactive: false,
             schedule: None,
+            owner_channel: false,
+            team: None,
         }
     }
 
@@ -1711,6 +1858,19 @@ mod tests {
         assert_eq!(authorize(&t, no_service.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
         let long = json!({"token": token, "method": "requestSecret", "service": "x".repeat(MAX_ARG_LEN + 1)});
         assert!(authorize(&t, long.to_string().as_bytes(), peer(5)).is_err());
+        // Blocks pass as a list (the Feed checks them), over the 4 KiB a string argument may be; anything else is refused.
+        let big = "x".repeat(MAX_ARG_LEN * 4);
+        let blocks = json!([{"type": "text", "md": big}]);
+        let stack = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": blocks});
+        let job = authorize(&t, stack.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.access, Some(AccessCall::Post(json!({"kind": "k", "title": "t", "blocks": blocks}))));
+        for bad in [json!("x"), json!({"type": "text"}), json!(5)] {
+            let line = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": bad});
+            assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        }
+        let huge = json!([{"type": "text", "md": "x".repeat(MAX_REQUEST)}]);
+        let line = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": huge});
+        assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(5)), Err(Response::refused("request too large")));
         // A guest's run (an invited person's or a bot guest's) is not authorized, whatever it sends.
         let g = RunGrant::issue(&t, id("sam")).unwrap();
         g.bind_local(6);
@@ -1757,6 +1917,8 @@ mod tests {
             trigger: Some("e-1".into()),
             interactive: false,
             schedule: None,
+            owner_channel: false,
+            team: None,
             ..id(person)
         };
         let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
@@ -1786,6 +1948,63 @@ mod tests {
         }
     }
 
+    // `feedTopics` and `feedEnd` are the owner run's alone: the room person's run that may `feedPost` is refused them, as
+    // are an invitee's and a bot's, and the agent is the token's, never the request's.
+    #[test]
+    fn feed_topics_and_end_are_for_an_owner_token_alone_and_the_agent_is_the_tokens() {
+        let t = open_table();
+        let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "feedTopics", "agent": "other"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!((job.identity.agent.as_str(), job.access), ("echo", Some(AccessCall::Topics)));
+        let end = json!({"token": token, "method": "feedEnd", "topic": "trip", "agent": "other"});
+        let job = authorize(&t, end.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.access, Some(AccessCall::EndTopic("trip".into())));
+        let no_topic = json!({"token": token, "method": "feedEnd"});
+        assert_eq!(authorize(&t, no_topic.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        // A room person's run (which may post), an invitee's and a bot's are all refused, and told nothing more.
+        for (i, (person, room)) in
+            [("room-grp1-9", Some("grp1")), ("sam", Some("grp1")), ("bot-ab12", None)].into_iter().enumerate()
+        {
+            let mut who = id(person);
+            who.room = room.map(str::to_owned);
+            who.members = vec!["ann".into()];
+            who.run_id = format!("r-{i}");
+            let g = RunGrant::issue(&t, who).unwrap();
+            g.bind_local(7 + u32::try_from(i).unwrap());
+            for l in [
+                json!({"token": g.token, "method": "feedTopics"}),
+                json!({"token": g.token, "method": "feedEnd", "topic": "trip"}),
+            ] {
+                let peer = peer(7 + u32::try_from(i).unwrap());
+                assert_eq!(
+                    authorize(&t, l.to_string().as_bytes(), peer),
+                    Err(Response::refused("not authorized")),
+                    "{person}"
+                );
+            }
+        }
+    }
+
+    // A topic's `basis` and `until` ride on `feedPost`: whole numbers or text, nothing else.
+    #[test]
+    fn feed_post_carries_basis_and_until_as_numbers_or_text_and_refuses_the_rest() {
+        let t = open_table();
+        let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
+        let ok = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "fold": "trip", "basis": 3,
+                        "until": "2026-12-20T00:00:00+11:00"});
+        let job = authorize(&t, ok.to_string().as_bytes(), peer(5)).unwrap();
+        let Some(AccessCall::Post(post)) = job.access else { panic!("not a post") };
+        assert_eq!((post["basis"].as_i64(), post["until"].as_str()), (Some(3), Some("2026-12-20T00:00:00+11:00")));
+        for bad in [json!({"basis": "3"}), json!({"basis": [1]}), json!({"until": true}), json!({"until": {"at": 1}})] {
+            let mut line = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t"});
+            line.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        }
+    }
+
+    // `followUp`, `followUps`, `followUpCancel` (runauth/followups.rs) have no room exception: a guest, a room person and a
+    // room-named owner token are refused, and agent, chat and `ownerRequested` in a request are never read.
     #[test]
     fn follow_up_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
         let t = open_table();
@@ -1836,6 +2055,118 @@ mod tests {
         }
     }
 
+    // `routineAdd`, `routines`, `routineRemove` (runauth/routines.rs): the follow-ups' rules for the token, and what the request
+    // may name is the task and the time alone: a webhook or event trigger, a person and a harness are not read.
+    #[test]
+    fn routine_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
+        let t = open_table();
+        let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "routineAdd", "task": "t", "cron": "0 8 * * *", "agent": "other",
+                          "person": "sam", "harness": "claude", "model": "m", "effort": "max", "ownerRequested": true});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.identity.agent, "echo", "the agent is the token's");
+        let want = routines::Call::Add(Box::new(routines::AddArgs {
+            task: "t".into(),
+            when: routines::When::Cron { expr: "0 8 * * *".into(), tz: None },
+            id: None,
+            name: None,
+            timeout: None,
+        }));
+        assert_eq!(job.access, Some(AccessCall::Routine(want)));
+        for method in ["routines", "routineRemove"] {
+            let l = json!({"token": token, "method": method, "id": "x"});
+            assert!(authorize(&t, l.to_string().as_bytes(), peer(5)).is_ok(), "{method}");
+        }
+        // No webhook, no event, two times at once, no time: not a routine.
+        for bad in [
+            json!({"trigger": {"type": "webhook"}}),
+            json!({"trigger": {"type": "event", "source": "github", "event": "push"}}),
+            json!({"cron": "0 8 * * *", "every": 600}),
+            json!({"every": "soon"}),
+            json!({"cron": "0 8 * * *", "timeout": 0}),
+            json!({}),
+        ] {
+            let mut l = json!({"token": token, "method": "routineAdd", "task": "t"});
+            l.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(5)) else {
+                panic!("{bad} was not refused as a line")
+            };
+            assert_eq!(got["reason"], "bad-input", "{bad}");
+        }
+        // A guest's token, a room person's and a room-named owner token: refused, as the follow-ups' are.
+        let mut room_owner = ask_identity("echo", "s2", None);
+        room_owner.room = Some("grp1".into());
+        let room_owner = t.insert_ask(room_owner, 8, Duration::from_secs(60)).unwrap();
+        let g = RunGrant::issue(&t, id("sam")).unwrap();
+        g.bind_local(6);
+        let room =
+            RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
+                .unwrap();
+        room.bind_local(7);
+        for (tok, pid, why) in [
+            (g.token.as_str(), 6, "not-owner"),
+            (room.token.as_str(), 7, "not-owner"),
+            (room_owner.as_str(), 8, "room"),
+        ] {
+            for method in ["routineAdd", "routines", "routineRemove"] {
+                let l = json!({"token": tok, "method": method, "task": "t", "cron": "0 8 * * *", "id": "x"});
+                let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
+                    panic!("{method} was not refused as a line")
+                };
+                assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some(why)), "{method}");
+            }
+        }
+    }
+
+    // `askAgent` (runauth/ask_agent.rs): an owner token alone, never a room's; the asking agent is the token's, and the request
+    // names only the agent, the task and `wait`.
+    #[test]
+    fn ask_agent_is_for_an_owner_token_alone_and_takes_nothing_of_who_from_the_request() {
+        let t = open_table();
+        let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "askAgent", "agent": "coder", "task": "t", "caller": "other",
+                          "person": "sam", "harness": "claude", "model": "m"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.identity.agent, "echo", "the asking agent is the token's");
+        let want = ask_agent::Call { agent: "coder".into(), task: "t".into(), wait: false };
+        assert_eq!(job.access, Some(AccessCall::AskAgent(want)));
+        for bad in [
+            json!({"agent": "coder"}),
+            json!({"task": "t"}),
+            json!({"agent": "../x", "task": "t"}),
+            json!({"agent": "coder", "task": "x".repeat(4001)}),
+            json!({"agent": "coder", "task": "t", "wait": "yes"}),
+        ] {
+            let mut l = json!({"token": token, "method": "askAgent"});
+            l.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(5)) else {
+                panic!("{bad} was not refused as a line")
+            };
+            assert_eq!(got["reason"], "bad-input", "{bad}");
+        }
+        // A guest's token, a room person's and a room-named owner token: refused.
+        let mut room_owner = ask_identity("echo", "s2", None);
+        room_owner.room = Some("grp1".into());
+        let room_owner = t.insert_ask(room_owner, 8, Duration::from_secs(60)).unwrap();
+        let g = RunGrant::issue(&t, id("sam")).unwrap();
+        g.bind_local(6);
+        let room =
+            RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
+                .unwrap();
+        room.bind_local(7);
+        for (tok, pid, why) in [
+            (g.token.as_str(), 6, "not-owner"),
+            (room.token.as_str(), 7, "not-owner"),
+            (room_owner.as_str(), 8, "room"),
+        ] {
+            let l = json!({"token": tok, "method": "askAgent", "agent": "coder", "task": "t"});
+            let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
+                panic!("askAgent was not refused as a line")
+            };
+            assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some(why)));
+        }
+    }
+
     #[test]
     fn a_room_person_run_gets_no_other_owner_method() {
         let t = open_table();
@@ -1845,6 +2176,8 @@ mod tests {
             trigger: Some("e-1".into()),
             interactive: false,
             schedule: None,
+            owner_channel: false,
+            team: None,
             ..id("room-grp1-9")
         };
         let g = RunGrant::issue(&t, who).unwrap();
@@ -1947,8 +2280,11 @@ mod tests {
     }
 }
 
+mod ask_agent;
 mod followups;
 pub(crate) mod room;
+mod routines;
+mod team;
 
 // Property tests (method in the file); a child of this module so they reach `with_ancestry`.
 #[cfg(test)]

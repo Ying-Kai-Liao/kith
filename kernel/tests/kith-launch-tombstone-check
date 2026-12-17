@@ -23,7 +23,7 @@ command -v sqlite3 >/dev/null || { echo "skip: needs sqlite3"; exit 0; }
 [[ $(uname) == Darwin || $(uname) == Linux ]] || { echo "skip: Unix only"; exit 0; }
 
 # A short path: the core's sockets live under it.
-T=$(mktemp -d /tmp/klt.XXXXXX)
+T=$(mktemp -d /tmp/klt.XXXXXX) || exit 1
 T=$(cd "$T" && pwd -P)
 cleanup() { [[ -n ${LT_KEEP:-} ]] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT

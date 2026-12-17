@@ -12,6 +12,7 @@ import { Text } from '../../components/Text'
 import { ThinkingOrb } from '../../components/ThinkingOrb'
 import { useStore as useLiveStore, useStoreRef as useStore } from '../../store/context'
 import { QUICK_REACTIONS, type BotStore } from '../../store/bot-store'
+import { activityPhrase } from './activity-phrase'
 import { AttachmentList } from './Attachments'
 import { relativeTime } from './chat-items'
 import { MarkdownText } from './Markdown'
@@ -51,6 +52,7 @@ import { plainFirstLine } from '@shared/topics'
 import './others-fold.css'
 import { artifactLinks } from './artifact-links'
 import { ArtifactCards } from './ArtifactCards'
+import { FollowUpChips, FollowUpReplyLine } from './FollowUpChip'
 
 /** The first line of the message that opened the run a reply belongs to, for a late reply to quote; null when unknown. */
 export function lateQuoteOf(store: BotStore, entry: Entry): string | null {
@@ -118,6 +120,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
           <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
+          <FollowUpChips entry={entry} />
           {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
         </VStack>
       )
@@ -129,10 +132,12 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       return (
         <VStack align="flex-start" gap={4} className={groupStart || late ? 'chat-row group-start' : 'chat-row'}>
           {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+          <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
           <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
+            <FollowUpChips entry={entry} />
             {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
           </VStack>
         </VStack>
@@ -516,7 +521,7 @@ export function WorkingIndicator({ bot, thinking }: { bot: Bot; thinking: string
       <button className="working" disabled={!thinking} onClick={() => setExpanded((e) => !e)} aria-expanded={thinking ? expanded : undefined}>
         <HStack as="span" gap={8}>
           <ThinkingOrb state={waiting ? 'listening' : 'working'} size={16} color={waiting ? 'var(--warning)' : 'var(--secondary)'} />
-          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{bot.activity || 'Working…'}</Text>
+          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{waiting ? 'Needs your approval' : activityPhrase(bot.activity)}</Text>
           {bot.startedAt ? <Timer since={bot.startedAt} /> : null}
           {thinking ? (
             <HStack as="span" align="stretch" className={expanded ? 'working-chevron expanded' : 'working-chevron'}>

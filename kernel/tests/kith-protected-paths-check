@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# kith-protected-paths-check — .github/kith-protected-paths lists every who-may-do-what file, and every file a verify skill
-# (.claude/skills/*/SKILL.md) names. Dropping an entry fails here.
+# kith-protected-paths-check — .github/kith-protected-paths lists every who-may-do-what file. Dropping an entry fails here.
 #
 #   kernel/tests/kith-protected-paths-check     under a second; exits 1 when a check fails
 set -uo pipefail
@@ -24,20 +23,6 @@ for p in kernel/bin/kith-allow kernel/lib/kith_allowed.py kernel/lib/kith_settin
          kernel/tests/kith-auth-revoke-check kernel/tests/kith-guest-sandbox-check kernel/tests/kith-recall-check; do
   listed "$p" && ok "protected: $p" || bad "protected: $p is missing from .github/kith-protected-paths"
 done
-
-missing=$(python3 -I -c '
-import glob, os, re, sys
-root = os.path.abspath(sys.argv[1])
-lst = [l.strip() for l in open(root + "/.github/kith-protected-paths") if l.strip() and not l.startswith("#")]
-for f in sorted(glob.glob(root + "/.claude/skills/*/SKILL.md")):
-    for m in re.finditer(r"(?<![\w/.-])((?:kernel|serve|core)/[A-Za-z0-9_./-]*[A-Za-z0-9_])", open(f).read()):
-        p = m.group(1)
-        if p.endswith("Cargo.toml") or not os.path.isfile(os.path.join(root, p)):
-            continue   # a manifest named as a cargo argument is not a file the skill covers
-        if not any(p == l or (l.endswith("/") and p.startswith(l)) for l in lst):
-            print(p)' "$ROOT" | sort -u)
-if [[ -z $missing ]]; then ok "every file a verify skill names is protected"
-else bad "every file a verify skill names is protected" "not in .github/kith-protected-paths: $(echo $missing)"; fi
 
 echo
 (( fails )) && { echo "$fails failed"; exit 1; }

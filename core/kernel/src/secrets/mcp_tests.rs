@@ -18,6 +18,21 @@ fn home(name: &str) -> (Home, super::session::Env) {
     (h, env)
 }
 
+/// What the host's mirror writes for a connector: the server is the host's proxy, which asks the host on every call. A guest's
+/// run starts no other kind.
+fn proxy_services(h: &Home) {
+    let proxy = |kind: &str| {
+        json!({
+            "kind": "mcp",
+            "secrets": ["TOKEN"],
+            "connector": {"id": "svca", "kind": kind},
+            "mcp": {"command": "kith", "args": ["serve", "mcp", kind, "--connector", "svca"], "env": {"WHO": "agent-$KITH_AGENT"}}
+        })
+    };
+    h.service("svca", &proxy("remote"));
+    h.service("svcb", &proxy("local"));
+}
+
 fn config(h: &Home, env: &super::session::Env, starter: &Starter) -> (String, Vec<String>) {
     let made = mcp_config(&h.ctx(), env, "echo", starter).unwrap();
     (pyjson::dumps(&made.config), made.notes)
@@ -154,6 +169,7 @@ fn a_granted_but_not_needed_service_reaches_the_owner_only() {
     h.service("svca", &svca());
     let mut guest = env.clone();
     guest.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
     let made = mcp_config(&c, &guest, "echo", &Starter::Script).unwrap();
@@ -170,6 +186,7 @@ fn the_person_is_copied_into_the_server_s_env() {
     t["grants"]["echo@sam"] = json!({"svca": "p2"});
     h.tables(&t);
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
@@ -184,15 +201,17 @@ fn someone_else_s_profile_is_left_out_with_why() {
     let (h, mut env) = home("refused");
     let mut t = tables();
     t["profiles"]["p1"]["person"] = json!("kai");
+    t["grants"]["echo@sam"] = json!({"svca": "p1"});
     h.tables(&t);
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
     assert_eq!(made.config, json!({"mcpServers": {}}));
     assert_eq!(
         made.notes,
-        ["kith: echo: svca left out this run: sam has no account of their own for svca on echo"]
+        ["kith: echo: svca left out this run: p1 is not sam's own account for svca"]
     );
 }
 
@@ -416,6 +435,7 @@ fn a_cut_person_s_grant_is_left_out_and_an_undo_brings_it_back() {
     t["people"]["sam"]["revoked"] = json!(true);
     h.tables(&t);
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
@@ -440,6 +460,7 @@ fn config_for(name: &str, person: &str, t: &Value) -> (Value, Vec<String>) {
     let (h, mut env) = home(name);
     h.tables(t);
     env.insert("KITH_PERSON".to_owned(), person.to_owned());
+    proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some(person.to_owned());
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
@@ -448,13 +469,104 @@ fn config_for(name: &str, person: &str, t: &Value) -> (Value, Vec<String>) {
 
 #[test]
 fn a_guest_never_falls_back_to_the_agent_s_own_connector_row() {
-    // guest-own-connectors I2 / G1: the owner's row holds p1 and sam has none
+    // guest-own-connectors I2 / G1: the owner's row holds p1 and sam has none, so nothing is even tried
     let (config, notes) = guest_config("fence-a", &tables());
     assert_eq!(config, json!({"mcpServers": {}}));
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_guest_with_their_own_row_and_profile_gets_exactly_that_server() {
+    let mut t = tables();
+    t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+    t["grants"]["echo@sam"] = json!({"svca": "p2"});
+    let (config, notes) = guest_config("own-a", &t);
+    assert_eq!(notes, Vec::<String>::new());
     assert_eq!(
-        notes,
-        ["kith: echo: svca left out this run: sam has no account of their own for svca on echo"]
+        config["mcpServers"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["svca"]
     );
+    // a connector the package does not need, in the guest's row, is started too; the owner's row's is not
+    let (h, mut env) = home("own-b");
+    h.agent("echo", &[]);
+    h.service("svcb", &svca());
+    t["grants"]["echo@sam"] = json!({"svca": "p2", "svcb": "p2"});
+    t["grants"]["echo"] = json!({"svca": "p1", "svcb": "p1", "svcc": "p1"});
+    h.tables(&t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    let mut names: Vec<_> = made.config["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    names.sort();
+    assert_eq!(names, ["svca", "svcb"]);
+}
+
+#[test]
+fn a_need_the_guest_s_row_does_not_hold_is_not_tried() {
+    // the row holds only svcb; echo needs svca, which the owner holds
+    let (h, mut env) = home("own-c");
+    h.service("svcb", &svca());
+    let mut t = tables();
+    t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+    t["grants"]["echo@sam"] = json!({"svcb": "p2"});
+    h.tables(&t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    proxy_services(&h);
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    let names: Vec<_> = made.config["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(names, ["svcb"]);
+}
+
+#[test]
+fn a_renamed_guest_run_under_an_old_id_gets_their_row() {
+    let mut t = tables();
+    t["people"]["sam"] = json!({"name": "Sam", "was": ["sammy"]});
+    t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+    t["grants"]["echo@sam"] = json!({"svca": "p2"});
+    let (config, notes) = config_for("own-d", "sammy", &t);
+    assert!(
+        config["mcpServers"]["svca"].is_object(),
+        "{config} {notes:?}"
+    );
+}
+
+#[test]
+fn an_owner_run_refuses_a_profile_that_is_a_guest_s() {
+    // G6: the owner's row naming sam's account, with the run for the owner
+    let mut t = tables();
+    t["profiles"]["p1"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+    let (config, notes) = config_for("g6-a", "kai", &t);
+    assert_eq!(config, json!({"mcpServers": {}}));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("left out this run"), "{notes:?}");
+    // the owner's own, a shared and an unowned profile still start
+    for person in [json!("kai"), json!("*"), Value::Null] {
+        let mut t = tables();
+        t["profiles"]["p1"] = json!({"TOKEN": "env:SVC_TOKEN", "person": person});
+        let (config, notes) = config_for("g6-b", "kai", &t);
+        assert!(
+            config["mcpServers"]["svca"].is_object(),
+            "{person} {notes:?}"
+        );
+    }
 }
 
 #[test]
@@ -529,17 +641,49 @@ fn bots_and_rooms_never_get_a_connector_account_from_the_agent_s_row_or_anyone_e
         };
         let (config, notes) = config_for("bots-a", run, &t);
         assert_eq!(config, json!({"mcpServers": {}}), "{run}");
-        assert_eq!(notes.len(), 1, "{run} {notes:?}");
+        assert_eq!(notes, Vec::<String>::new(), "{run}");
         for profile in ["p1", "p2"] {
             let mut t = t.clone();
             t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
             t["grants"][format!("echo@{run}")] = json!({"svca": profile});
             let (config, notes) = config_for("bots-b", run, &t);
             assert_eq!(config, json!({"mcpServers": {}}), "{run} {profile}");
-            assert!(
-                notes[0].contains("left out this run"),
-                "{run} {profile} {notes:?}"
-            );
+            assert_eq!(notes, Vec::<String>::new(), "{run} {profile}");
         }
     }
+}
+
+#[test]
+fn a_guest_starts_nothing_while_the_switch_is_off_or_for_a_server_that_skips_the_host() {
+    // the row and the profile are theirs, but the share's own_accounts is off (absent, null, false): nothing starts
+    for off in [None, Some(Value::Null), Some(json!(false))] {
+        let mut t = tables();
+        t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+        t["grants"]["echo@sam"] = json!({"svca": "p2"});
+        if let Some(v) = off.clone() {
+            t["members"]["echo"]["sam"]["own_accounts"] = v;
+        } else {
+            t["members"]["echo"]["sam"] = json!({});
+        }
+        let (config, notes) = config_for("sw-off", "sam", &t);
+        assert_eq!(config, json!({"mcpServers": {}}), "{off:?}");
+        assert_eq!(notes, Vec::<String>::new(), "{off:?}");
+    }
+    // on, but the server is a key-injected stdio one (no per-call check): left out with a note
+    let (h, mut env) = home("sw-stdio");
+    let mut t = tables();
+    t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+    t["grants"]["echo@sam"] = json!({"svca": "p2"});
+    h.tables(&t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    assert_eq!(made.config, json!({"mcpServers": {}}));
+    assert_eq!(made.notes.len(), 1, "{:?}", made.notes);
+    assert!(
+        made.notes[0].contains("does not go through the host"),
+        "{:?}",
+        made.notes
+    );
 }

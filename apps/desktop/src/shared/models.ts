@@ -320,6 +320,8 @@ export interface EntryData {
   waitsFor?: string
   title?: string
   toolKind?: string
+  /** permission: the engine's own name for the tool (`AskUserQuestion` is an agent's question to the person, not an approval); absent from an older host. */
+  toolName?: string
   output?: string
   diffs?: FileDiff[]
   locations?: { path: string; line?: number }[]
@@ -392,6 +394,8 @@ export interface EntryData {
   /** user, in the main chat: the first message of a task; the task goes on in its thread (see `tasks`). */
   task?: boolean
   reactions?: string[]
+  /** agent, a fired follow-up's reply: which follow-up it answers and the promise it quotes (see `FollowUpReplyLine`). */
+  followUp?: { id: string; job?: string; quote?: string | null }
   attachments?: Attachment[]
   files?: SharedFile[]
   callSeconds?: number

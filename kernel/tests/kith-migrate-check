@@ -9,7 +9,7 @@ set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$KERNEL/.." && pwd -P)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-migrate-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-migrate-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export PYTHONPYCACHEPREFIX=$T/pycache PYTHONDONTWRITEBYTECODE=1

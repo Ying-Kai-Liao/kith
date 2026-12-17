@@ -60,7 +60,7 @@ export function RoutinesView({ botId, initialId, onClose }: {
     }
   }, [botId])
 
-  const mine = (listing?.routines ?? []).filter((r) => r.botId === botId)
+  const mine = (listing?.routines ?? []).filter((r) => r.botId === botId && !r.followUp)
   const groups = new Map<string, KithRoutine[]>()
   for (const r of mine) groups.set(r.agent || r.botId, [...(groups.get(r.agent || r.botId) ?? []), r])
   const agentError = listing?.errors[botId] ?? null

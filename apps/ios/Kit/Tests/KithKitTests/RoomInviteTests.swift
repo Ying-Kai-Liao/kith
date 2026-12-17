@@ -186,3 +186,15 @@ private func answer(_ json: String) throws -> RoomInviteAnswer {
     // A reply without an invite id can't be shared, whatever else it holds.
     #expect(RoomInviteLogic.outcome(of: try answer(#"{"link":"https://kith.example/i/x"}"#), name: "Ben") == .done)
 }
+
+@Test func theOwnersNoteStepsAsideWhileHisCardWaitsAndOutcomeLinesLoseTheirStop() {
+    let waiting = card()
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben"), entries: [waiting]) == nil)
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben"), entries: [])?.waiting == "waiting on you")
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben"), entries: [card(status: "answered", selected: "allow")])?.waiting == "waiting on you")
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben", state: "closed"), entries: [waiting])?.lead == "You answered \u{00B7} invite for Ben")
+    var line = EntryData()
+    line.text = "Kai let Mia in."
+    let entry = Entry(id: "o1", seq: 5, botId: "demo", rev: 1, kind: "agent", turn: 5, data: line, createdAt: 5, updatedAt: 5)
+    #expect(RoomInviteLogic.outcomeText(entry) == "Kai let Mia in")
+}

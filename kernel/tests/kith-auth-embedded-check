@@ -23,7 +23,7 @@ command -v sqlite3 >/dev/null || { echo "skip: needs sqlite3"; exit 0; }
 [[ $(uname) == Darwin || $(uname) == Linux ]] || { echo "skip: Unix only"; exit 0; }
 
 # A short path: the daemon's sockets live under it and a Unix socket path is at most ~100 bytes.
-T=$(mktemp -d /tmp/kae.XXXXXX)
+T=$(mktemp -d /tmp/kae.XXXXXX) || exit 1
 T=$(cd "$T" && pwd -P)
 DPID=
 cleanup() {

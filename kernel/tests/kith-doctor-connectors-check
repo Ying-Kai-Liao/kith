@@ -5,7 +5,7 @@
 #   kernel/tests/kith-doctor-connectors-check     a second or two; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-connectors-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-connectors-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export KITH_HOME=$T/kith HOME=$T/home
 mkdir -p "$HOME" "$HOME/.config/kith/services" "$T/fakebin"

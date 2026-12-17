@@ -17,7 +17,10 @@ export function ShareNote({ share, name }: { share: ShareModel; name: string }) 
   const phase = share.phase
   if (phase.kind === 'removed') return <Text size="footnote" tone="secondary" role="status">{removedLine(name)}</Text>
   if (phase.kind === 'failed') return <Text size="footnote" tone="secondary" role="status">{phase.text}</Text>
-  if (phase.kind === 'shared') return <Text size="footnote" tone="secondary" role="status">{phase.result.sent ? `Shared with ${name}.` : `Shared with ${name}. The card sends when the cloud is reachable.`}</Text>
+  if (phase.kind === 'shared') {
+    const line = phase.result.sent ? `Shared with ${name}.` : `Shared with ${name}. The card sends when the cloud is reachable.`
+    return <Text size="footnote" tone="secondary" role="status">{phase.accountsFailed ? `${line} Couldn't turn on ${name}'s accounts. Try again from ${name}'s page.` : line}</Text>
+  }
   return null
 }
 

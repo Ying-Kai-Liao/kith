@@ -2,14 +2,14 @@ import KithKit
 import Foundation
 import Observation
 
-/// What a caller already knows when it opens the invite sheet. Empty is the plain "Add a friend" from Crew, People
-/// and Sharing.
+/// What a caller already knows when it opens the invite sheet: the group room it adds to, and the person when one was
+/// invited already. Empty is Someone new with nothing picked.
 public struct InvitePrefill: Equatable, Sendable {
     /// Agents switched on from the start, with their level (an agent page's Share row, a chat).
     public var agents: [String: InviteRole]
     /// Group rooms ticked from the start (a room's Add); their agents come on as Can ask.
     public var rooms: [String]
-    /// Someone already invited: the sheet adds to them instead of asking for a name.
+    /// Someone already invited: the sheet adds to them instead of making a new person.
     public var personId: String?
 
     public init(agents: [String: InviteRole] = [:], rooms: [String] = [], personId: String? = nil) {
@@ -24,19 +24,12 @@ public struct InvitePrefill: Equatable, Sendable {
 
 /// The arguments of one `createInvite` call.
 public struct InviteRequest: Equatable, Sendable {
-    public var name: String?
     public var personId: String?
     public var agents: [String: InviteRole]
     public var rooms: [String]
-    /// Host projects, the second kind of room the old Sharing flow offered; applied as access, never in the invite.
-    public var projects: [String] = []
-    /// The email or phone the invite is meant for; the computer checks it and keeps it. Nil when left empty.
-    public var address: String?
-    /// A line or two the invitee sees before they accept; sealed in the link's preview. Nil when left empty.
-    public var note: String?
 }
 
-/// The invite sheet's state: who, which agents at which level, which group rooms. The view draws it; `request` is
+/// The invite sheet's state: who (a person already invited, else Someone new), which agents at which level, which group room. The view draws it; `request` is
 /// exactly what the computer is asked.
 @MainActor
 @Observable
@@ -60,14 +53,6 @@ public final class InviteSheetModel {
     public var rooms: [Room]
     public var roles: [String: InviteRole]
     public var ticked: [String]
-    /// Host projects switched on (the old Sharing flow's "Rooms").
-    public var projectsTicked: [String] = []
-    public var name = ""
-    /// The "To" field: an email or a phone, optional.
-    public var address = ""
-    /// The optional note shown to the invitee in the invite preview.
-    public var note = ""
-    public static let noteLimit = 280
     /// Nil is a new person.
     public var personId: String?
     public private(set) var created: CreatedInvite?
@@ -109,23 +94,22 @@ public final class InviteSheetModel {
 
     /// A person who has joined gets access directly; a pending one gets a fresh link.
     public var joined: Bool { personId.flatMap { people.person($0)?.joined } ?? false }
-    /// The host projects the sheet can offer.
-    public var projects: [String] { people.projects.map(\.id) }
 
-    public var typedAddress: String? {
-        let t = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty || joined ? nil : t
-    }
-    public var typedNote: String? {
-        let t = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.noteLimit))
-        return t.isEmpty || joined ? nil : t
-    }
-    public var typedName: String { name.trimmingCharacters(in: .whitespaces) }
-    public var who: String { personId.flatMap { people.person($0)?.name } ?? typedName }
+    /// A new person has no name until they join, so the sheet calls them Someone new.
+    public var who: String { personId.flatMap { people.person($0)?.name } ?? "Someone new" }
 
-    /// Ticked rooms whose agents are all on.
-    public var followed: [String] {
-        RoomPeopleLogic.followAgents(ticked: ticked, rooms: rooms.map { ($0.id, $0.agents) }, roles: roles)
+    /// The rooms the invite adds the person to. Never trimmed behind the owner's back: a room whose agent is off
+    /// blocks Create instead (`roomBlock`).
+    public var followed: [String] { ticked }
+
+    /// "Studio needs Writer" when an agent a ticked room needs is switched off; nil when every room is covered.
+    public var roomBlock: String? {
+        for id in ticked {
+            guard let room = rooms.first(where: { $0.id == id }) else { continue }
+            let needs = RoomPeopleLogic.roomNeeds(room.agents, roles: roles)
+            if !needs.isEmpty { return "\(room.name) needs \(RoomPeopleLogic.joined(needs.map(\.name)))" }
+        }
+        return nil
     }
 
     public func setAgent(_ agent: String, on: Bool) {
@@ -134,7 +118,6 @@ public final class InviteSheetModel {
         } else if !isHeld(agent) {
             roles[agent] = nil
         }
-        ticked = followed
     }
 
     public func setRoom(_ id: String, on: Bool) {
@@ -142,18 +125,13 @@ public final class InviteSheetModel {
         if on { ticked.append(id) }
     }
 
-    public func setProject(_ id: String, on: Bool) {
-        projectsTicked.removeAll { $0 == id }
-        if on { projectsTicked.append(id) }
-    }
-
     public var canCreate: Bool {
-        online && created == nil && updated == nil && !people.busy && !roles.isEmpty && (personId != nil || !typedName.isEmpty)
+        online && created == nil && updated == nil && !people.busy && !roles.isEmpty && roomBlock == nil
     }
 
-    /// What Create sends: a name for a new person, an id for an existing one, never both.
+    /// What Create sends: an id for a person already invited, nothing to name a new one.
     public var request: InviteRequest {
-        InviteRequest(name: personId == nil ? typedName : nil, personId: personId, agents: roles, rooms: followed, projects: projectsTicked, address: typedAddress, note: typedNote)
+        InviteRequest(personId: personId, agents: roles, rooms: followed)
     }
 
     /// The first tap wins: a second while the call runs, or after it made the invite, does nothing.
@@ -164,41 +142,28 @@ public final class InviteSheetModel {
             await addDirectly(asked, to: person)
             return
         }
-        guard let made = await people.createInvite(name: asked.name, personId: asked.personId, agents: asked.agents, rooms: asked.rooms, address: asked.address, note: asked.note) else { return }
+        guard let made = await people.createInvite(name: nil, personId: asked.personId, agents: asked.agents, rooms: asked.rooms) else { return }
         created = made
         createdRooms = asked.rooms.compactMap { id in rooms.first { $0.id == id }?.name }
-        // Projects are access, not part of the invite, so they follow it. The invite stays (its link is good); a failure
-        // to add them is shown, never swallowed.
-        guard !asked.projects.isEmpty else { return }
-        if let id = made.personId, let person = people.person(id) {
-            if await !people.setAccess(id, agents: person.agents.merging(asked.agents) { _, new in new },
-                                       projects: SharingMap.projectsAfterSharing(asked.projects, to: person)) {
-                people.error = "The invite is ready, but the rooms weren't added: \(people.error ?? "the computer refused")"
-            }
-        } else {
-            people.error = "The invite is ready, but the rooms can't be added until \(who) joins."
-        }
     }
 
     /// Someone who has joined: the access goes on them now, the way Sharing always did it.
     private func addDirectly(_ asked: InviteRequest, to person: HostPerson) async {
         let agents = person.agents.merging(asked.agents) { _, new in new }
-        let done: Bool
-        if asked.projects.isEmpty {
-            done = await people.writeAccess(personId: person.personId, agents: agents)
-        } else {
-            done = await people.setAccess(person.personId, agents: agents, projects: SharingMap.projectsAfterSharing(asked.projects, to: person))
-        }
-        guard done else { return }
+        guard await people.writeAccess(personId: person.personId, agents: agents) else { return }
         if !asked.rooms.isEmpty, await !people.addToRooms(person.personId, rooms: asked.rooms) {
+            // Not "Added": the person isn't in the room, and the sheet stays open to try again.
             people.error = "Access was added, but the group rooms weren't: \(people.error ?? "the computer refused")"
+            return
         }
         updated = person.personId
     }
 
-    /// "Mia joins Studio when Mia accepts."
+    /// "Mia joins Studio when Mia accepts." A person with no name yet: "Studio gets a new person when the link is used."
     public var joinsLine: String? {
-        let made = created?.personId.flatMap { people.person($0)?.name } ?? who
-        return RoomPeopleLogic.inviteJoinsLine(name: made, rooms: createdRooms)
+        guard let name = created?.personId.flatMap({ people.person($0)?.name }) ?? personId.flatMap({ people.person($0)?.name }) else {
+            return createdRooms.isEmpty ? nil : "\(RoomPeopleLogic.joined(createdRooms)) gets a new person when the link is used."
+        }
+        return RoomPeopleLogic.inviteJoinsLine(name: name, rooms: createdRooms)
     }
 }

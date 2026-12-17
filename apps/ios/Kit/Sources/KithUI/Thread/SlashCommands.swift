@@ -17,7 +17,6 @@ struct SlashCommand: Identifiable, Equatable {
 
 /// The composer's `/` commands, listed while the draft is just `/partial`: a skill fills in `/<id> `, and the host turns
 /// that message into "read this skill first" (`host/src/market/skills.rs` `expand_command`).
-/// docs/features/marketplace.md, "Commands".
 enum SlashCommands {
     /// The command name being typed after a leading `/`, before any space.
     static func query(_ draft: String) -> String? {

@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d'
+export const CONTRACT_SHA256 = 'd753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -170,6 +170,12 @@ export type SectionState = (typeof SectionStateValues)[number]
 /** How a consumer reads a SectionState word: one this version doesn't know is 'empty'. */
 export const decodeSectionState = (raw: unknown): SectionState => known(SectionStateValues, raw, 'empty')
 
+/** Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again. */
+export const OwnAccountStateValues = ['connected', 'connecting', 'signedOut', 'failed'] as const
+export type OwnAccountState = (typeof OwnAccountStateValues)[number]
+/** How a consumer reads a OwnAccountState word: one this version doesn't know is 'failed'. */
+export const decodeOwnAccountState = (raw: unknown): OwnAccountState => known(OwnAccountStateValues, raw, 'failed')
+
 function known<T extends string, U extends string>(values: readonly T[], raw: unknown, otherwise: U): T | U {
   return (values as readonly unknown[]).includes(raw) ? (raw as T) : otherwise
 }
@@ -200,7 +206,7 @@ export interface GrantedAgent {
   role: AgentRole
 }
 
-/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. */
+/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. */
 export interface Hello {
   hostId: string
   computerId: string
@@ -224,6 +230,7 @@ export interface Hello {
   cli?: unknown | null
   nativeBots?: number | null
   wakeRunner?: boolean | null
+  memberLeave?: boolean | null
 }
 
 /** An agent's card as a member sees it: only what it says about itself. */
@@ -976,7 +983,7 @@ export interface PostSource {
   entry?: string | null
 }
 
-/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost). */
+/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta}, {type:link,url} and {type:blocks,blocks,twin} (a stack of blocks, held to the Feed place of the blocks contract; twin is its plain text); file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost). */
 export interface Post {
   id: string
   rev: number
@@ -1127,7 +1134,7 @@ export interface FeedRoute {
   others: string[]
 }
 
-/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. */
+/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped. */
 export interface PersonChatMessage {
   msgId: string
   contactId: string
@@ -1141,6 +1148,7 @@ export interface PersonChatMessage {
   receivedAt: number
   author?: PersonChatAuthor | null
   system?: PersonChatSystem | null
+  share?: ShareSystemEvent | null
 }
 
 /** Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender. */
@@ -1214,7 +1222,13 @@ export interface PersonChatDevice {
   addedAt: number
 }
 
-/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. */
+/** A person who ended their own membership on this computer (Leave): when (ms, the cloud's time) and the names of the agents they held. This computer forgot them whole; the contact and its chat stay. */
+export interface PersonChatLeft {
+  at: number
+  agents: string[]
+}
+
+/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. left is set while the account has no live binding here and its newest membership ended by the person's own leave; a new binding hides it. Absent from a computer that predates Leave. */
 export interface PersonChatContact {
   contactId: string
   userId: string
@@ -1226,6 +1240,7 @@ export interface PersonChatContact {
   lastMessage?: PersonChatMessage | null
   unread: number
   devicesAdded: PersonChatDevice[]
+  left?: PersonChatLeft | null
 }
 
 export interface PersonChats {
@@ -1298,6 +1313,58 @@ export interface PersonLimit {
 /** The invited people on this computer. */
 export interface ListedPeople {
   people: ListedPerson[]
+}
+
+/** One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now. */
+export interface OwnAccount {
+  connector: string
+  name: string
+  state: OwnAccountState
+  email?: string | null
+  usedBy: string[]
+}
+
+/** An agent shared with the guest where the owner allows their own accounts (allowed), or where the guest still has an account and the owner turned it off (allowed false: shown as "turned off"). */
+export interface OwnAccountAgent {
+  agent: string
+  allowed: boolean
+}
+
+/** A guest's own accounts and the agents that may use them. Both lists are empty until the owner allows own accounts on a share. */
+export interface MyAccounts {
+  accounts: OwnAccount[]
+  agents: OwnAccountAgent[]
+}
+
+/** The sign-in page to open for a guest's own account. The connection is read as the app asks myAccounts again. */
+export interface MyAccountLink {
+  connector: string
+  url: string
+}
+
+/** A guest's own-account change done. */
+export interface MyAccountDone {
+  ok: boolean
+}
+
+/** One share and the owner's switch for it. services are the apps the guest chose for this agent: never the guest's email. */
+export interface GuestShare {
+  agent: string
+  person: string
+  ownAccounts: boolean
+  services: string[]
+}
+
+/** The owner's view of which shares let a guest use their own accounts. */
+export interface GuestAccounts {
+  shares: GuestShare[]
+}
+
+/** The switch after the change. Turning it off also took the guest's rows for this agent away (dropped). */
+export interface GuestAccountsSet {
+  person: string
+  ownAccounts: boolean
+  dropped: number
 }
 
 /** What `hello` takes. */
@@ -1838,6 +1905,39 @@ export interface PersonLimitParams {
   personId: string
 }
 
+/** What `myAccounts` takes. */
+export type MyAccountsParams = Record<string, never>
+
+/** What `myAccountConnect` takes. */
+export interface MyAccountConnectParams {
+  connector: string
+}
+
+/** What `myAccountUse` takes. */
+export interface MyAccountUseParams {
+  agent: string
+  connector: string
+  on: boolean
+}
+
+/** What `myAccountDisconnect` takes. */
+export interface MyAccountDisconnectParams {
+  connector: string
+}
+
+/** What `guestAccounts` takes. */
+export interface GuestAccountsParams {
+  agent?: string | null
+  person?: string | null
+}
+
+/** What `setGuestAccounts` takes. */
+export interface SetGuestAccountsParams {
+  agent: string
+  person: string
+  on: boolean
+}
+
 export interface Types {
   Empty: Empty
   SendFrom: SendFrom
@@ -1959,6 +2059,7 @@ export interface Types {
   PersonChatAgent: PersonChatAgent
   PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
+  PersonChatLeft: PersonChatLeft
   PersonChatContact: PersonChatContact
   PersonChats: PersonChats
   PersonChatPage: PersonChatPage
@@ -1969,6 +2070,14 @@ export interface Types {
   ListedPerson: ListedPerson
   PersonLimit: PersonLimit
   ListedPeople: ListedPeople
+  OwnAccount: OwnAccount
+  OwnAccountAgent: OwnAccountAgent
+  MyAccounts: MyAccounts
+  MyAccountLink: MyAccountLink
+  MyAccountDone: MyAccountDone
+  GuestShare: GuestShare
+  GuestAccounts: GuestAccounts
+  GuestAccountsSet: GuestAccountsSet
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
   StartChatParams: StartChatParams
@@ -2059,6 +2168,12 @@ export interface Types {
   PeopleParams: PeopleParams
   SetPersonLimitParams: SetPersonLimitParams
   PersonLimitParams: PersonLimitParams
+  MyAccountsParams: MyAccountsParams
+  MyAccountConnectParams: MyAccountConnectParams
+  MyAccountUseParams: MyAccountUseParams
+  MyAccountDisconnectParams: MyAccountDisconnectParams
+  GuestAccountsParams: GuestAccountsParams
+  SetGuestAccountsParams: SetGuestAccountsParams
 }
 export type TypeName = keyof Types
 
@@ -2173,6 +2288,12 @@ export const METHODS = {
   people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
   setPersonLimit: { who: ['owner'], params: 'SetPersonLimitParams', result: 'PersonLimit' },
   personLimit: { who: ['owner'], params: 'PersonLimitParams', result: 'PersonLimit' },
+  myAccounts: { who: ['member'], params: 'MyAccountsParams', result: 'MyAccounts' },
+  myAccountConnect: { who: ['member'], params: 'MyAccountConnectParams', result: 'MyAccountLink' },
+  myAccountUse: { who: ['member'], params: 'MyAccountUseParams', result: 'MyAccountDone' },
+  myAccountDisconnect: { who: ['member'], params: 'MyAccountDisconnectParams', result: 'MyAccountDone' },
+  guestAccounts: { who: ['owner'], params: 'GuestAccountsParams', result: 'GuestAccounts' },
+  setGuestAccounts: { who: ['owner'], params: 'SetGuestAccountsParams', result: 'GuestAccountsSet' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -2268,6 +2389,12 @@ export interface Params {
   people: PeopleParams
   setPersonLimit: SetPersonLimitParams
   personLimit: PersonLimitParams
+  myAccounts: MyAccountsParams
+  myAccountConnect: MyAccountConnectParams
+  myAccountUse: MyAccountUseParams
+  myAccountDisconnect: MyAccountDisconnectParams
+  guestAccounts: GuestAccountsParams
+  setGuestAccounts: SetGuestAccountsParams
 }
 
 /** What each method answers with. */
@@ -2362,13 +2489,19 @@ export interface Results {
   people: ListedPeople
   setPersonLimit: PersonLimit
   personLimit: PersonLimit
+  myAccounts: MyAccounts
+  myAccountConnect: MyAccountLink
+  myAccountUse: MyAccountDone
+  myAccountDisconnect: MyAccountDone
+  guestAccounts: GuestAccounts
+  setGuestAccounts: GuestAccountsSet
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2424,13 +2557,14 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotErrorCode: { values: BotErrorCodeValues, unknown: 'unknown' },
     SectionSource: { values: SectionSourceValues, unknown: 'unknown' },
     SectionState: { values: SectionStateValues, unknown: 'empty' },
+    OwnAccountState: { values: OwnAccountStateValues, unknown: 'failed' },
   },
   types: {
     Empty: { fields: {} },
     SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
-    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
+    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?', memberLeave: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner', 'memberLeave'] },
     KithCard: { fields: { name: 'string?', description: 'string?', avatar: 'json?' }, mayOmit: ['name', 'description', 'avatar'] },
     KithInfo: { fields: { info: 'KithCard?', fetchedAt: 'int', error: 'string?' }, mayOmit: ['error'] },
     WorkingLane: { fields: { chat: 'string', thread: 'string?' } },
@@ -2536,7 +2670,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
-    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?', share: 'ShareSystemEvent?' }, mayOmit: ['author', 'system', 'share'] },
     PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
     PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
     ShareEventAgent: { fields: { agent: 'string', name: 'string', level: 'ShareLevel', line: 'string?' } },
@@ -2546,7 +2680,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
     PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
-    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
+    PersonChatLeft: { fields: { at: 'int', agents: '[string]' } },
+    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]', left: 'PersonChatLeft?' }, mayOmit: ['left'] },
     PersonChats: { fields: { contacts: '[PersonChatContact]' } },
     PersonChatPage: { fields: { messages: '[PersonChatMessage]', more: 'bool' } },
     PersonChatSent: { fields: { msgId: 'string', status: 'string', sentAt: 'int' } },
@@ -2556,6 +2691,14 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?' }, mayOmit: ['contact'] },
     PersonLimit: { fields: { budget: 'json', spent: 'json', month: 'string?' }, mayOmit: ['month'] },
     ListedPeople: { fields: { people: '[ListedPerson]' } },
+    OwnAccount: { fields: { connector: 'string', name: 'string', state: 'OwnAccountState', email: 'string?', usedBy: '[string]' }, mayOmit: ['email'] },
+    OwnAccountAgent: { fields: { agent: 'string', allowed: 'bool' } },
+    MyAccounts: { fields: { accounts: '[OwnAccount]', agents: '[OwnAccountAgent]' } },
+    MyAccountLink: { fields: { connector: 'string', url: 'string' } },
+    MyAccountDone: { fields: { ok: 'bool' } },
+    GuestShare: { fields: { agent: 'string', person: 'string', ownAccounts: 'bool', services: '[string]' } },
+    GuestAccounts: { fields: { shares: '[GuestShare]' } },
+    GuestAccountsSet: { fields: { person: 'string', ownAccounts: 'bool', dropped: 'int' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
@@ -2646,6 +2789,12 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PeopleParams: { fields: {} },
     SetPersonLimitParams: { fields: { personId: 'string', budget: 'json' } },
     PersonLimitParams: { fields: { personId: 'string' } },
+    MyAccountsParams: { fields: {} },
+    MyAccountConnectParams: { fields: { connector: 'string' } },
+    MyAccountUseParams: { fields: { agent: 'string', connector: 'string', on: 'bool' } },
+    MyAccountDisconnectParams: { fields: { connector: 'string' } },
+    GuestAccountsParams: { fields: { agent: 'string?', person: 'string?' } },
+    SetGuestAccountsParams: { fields: { agent: 'string', person: 'string', on: 'bool' } },
   },
 }
 

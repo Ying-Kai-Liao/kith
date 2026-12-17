@@ -31,7 +31,7 @@
 #   kernel/tests/kith-sessions-core-check     a few seconds; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sc.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sc.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 SLEEPERS=()
 trap 'kill "${SLEEPERS[@]}" 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_STATE=$T/state KITH_MACHINE=$T/state FAKE_DIR=$T/fake KITH_CLAIM_WAIT=0

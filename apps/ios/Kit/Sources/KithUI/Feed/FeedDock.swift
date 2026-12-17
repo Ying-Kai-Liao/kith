@@ -31,7 +31,7 @@ public struct FeedAttach {
 struct FeedDock: View {
     let composer: FeedComposer
     let feed: FeedStore
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
     let attach: FeedAttach?
     @State private var dictation = HomeDictation()
 
@@ -73,7 +73,7 @@ struct FeedDock: View {
             if let sent = composer.sent {
                 HStack {
                     Text("Sent to \(composer.name(of: sent.agent))").font(KithText.secondary.font).foregroundStyle(Palette.muted)
-                    Button("Open") { onOpenChat(sent.chat, nil) }.font(KithText.secondary.font).foregroundStyle(Palette.muted)
+                    Button("Open") { onOpenChat(sent.chat, nil, nil, nil) }.font(KithText.secondary.font).foregroundStyle(Palette.muted)
                 }
             }
             if let error = composer.error { Text(error).font(KithText.secondary.font).foregroundStyle(Palette.negative) }

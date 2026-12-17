@@ -87,6 +87,8 @@ mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
 #[cfg(test)]
 mod invite_proof_tests;
+#[cfg(test)]
+mod leave_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
@@ -116,6 +118,10 @@ mod member_reads_tests;
 mod member_work;
 #[cfg(test)]
 mod member_work_tests;
+mod my_accounts;
+#[cfg(test)]
+#[cfg(unix)]
+mod my_accounts_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod roles_props;
@@ -414,11 +420,19 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match crate::team::api::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match room_member::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
     let b = match member_reads::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match my_accounts::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
@@ -509,6 +523,8 @@ async fn member_call(
     let mut shaped = roles::shape(hub, person, method, outcome?);
     if method == "hello" && shaped.is_object() {
         shaped["grantedAgents"] = roles::granted_agents(hub, person).await.into();
+        // The member's app asks this computer whether Leave works here: a flag, no access (`shape` keeps names and keys only).
+        shaped["memberLeave"] = true.into();
     }
     #[cfg(test)]
     answers_as_the_contract_says(if proven { "member" } else { "unproven" }, method, &shaped);

@@ -2,9 +2,15 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e'
+export const CONTRACT_SHA256 = 'afc70c4a50e3f627d1d6f5891bfefe00194fa7be64f8948a954c211dd7af85f7'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
+
+/** What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback. */
+export const SkyValues = ['sun', 'partSun', 'cloud', 'drizzle', 'rain', 'storm', 'wind', 'fog', 'snow'] as const
+export type Sky = (typeof SkyValues)[number]
+/** How a consumer reads a Sky word: one this version doesn't know is 'unknown'. */
+export const decodeSky = (raw: unknown): Sky | 'unknown' => known(SkyValues, raw, 'unknown')
 
 /** Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral. */
 export const ToneValues = ['neutral', 'good', 'bad', 'waiting'] as const
@@ -18,8 +24,8 @@ export type LeadKind = (typeof LeadKindValues)[number]
 /** How a consumer reads a LeadKind word: one this version doesn't know is 'none'. */
 export const decodeLeadKind = (raw: unknown): LeadKind => known(LeadKindValues, raw, 'none')
 
-/** The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead. */
-export const IconValues = ['doc', 'topic', 'check', 'alert', 'calendar', 'clock', 'person', 'people', 'place', 'flight', 'train', 'car', 'cart', 'money', 'chart', 'code', 'bug', 'package', 'mail', 'phone', 'photo', 'video', 'link', 'flag'] as const
+/** The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead. */
+export const IconValues = ['doc', 'topic', 'check', 'alert', 'calendar', 'clock', 'person', 'people', 'place', 'flight', 'train', 'car', 'cart', 'money', 'chart', 'code', 'bug', 'package', 'mail', 'phone', 'photo', 'video', 'link', 'flag', 'open'] as const
 export type Icon = (typeof IconValues)[number]
 /** How a consumer reads a Icon word: one this version doesn't know is 'unknown'. */
 export const decodeIcon = (raw: unknown): Icon | 'unknown' => known(IconValues, raw, 'unknown')
@@ -54,8 +60,8 @@ export type LinkTo = (typeof LinkToValues)[number]
 /** How a consumer reads a LinkTo word: one this version doesn't know is 'unknown'. */
 export const decodeLinkTo = (raw: unknown): LinkTo | 'unknown' => known(LinkToValues, raw, 'unknown')
 
-/** Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page). */
-export const PlaceValues = ['glance', 'page', 'ask'] as const
+/** Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page), or a post in the Feed (a stack the agent pushes on its own). */
+export const PlaceValues = ['glance', 'page', 'ask', 'feed'] as const
 export type Place = (typeof PlaceValues)[number]
 /** How a consumer reads a Place word: one this version doesn't know is 'unknown'. */
 export const decodePlace = (raw: unknown): Place | 'unknown' => known(PlaceValues, raw, 'unknown')
@@ -90,6 +96,14 @@ export interface Row {
   trail?: string | null
   tone?: Tone | null
   open?: Target | null
+  group?: string | null
+  at?: number | null
+}
+
+/** A line quoted above a reply: what the person said, and when (ms). */
+export interface Quote {
+  text: string
+  at: number
 }
 
 export interface Fact {
@@ -133,6 +147,23 @@ export interface Field {
   value?: string | null
   options?: ChoiceOption[] | null
   required?: boolean | null
+}
+
+/** One day of a forecast: `day` is a short label (Wed 9), `hi` and `lo` whole degrees, `rain` the chance of rain in percent. */
+export interface WeatherDay {
+  day: string
+  sky: Sky
+  hi: number
+  lo: number
+  rain?: number | null
+}
+
+/** One line of a checklist. `id` is unique in the block; `done` is false when absent. */
+export interface ChecklistItem {
+  id: string
+  label: string
+  sub?: string | null
+  done?: boolean | null
 }
 
 /** How an ask was answered, written by the host only. */
@@ -207,6 +238,29 @@ export interface ProgressBlock {
   unit?: string | null
 }
 
+/** A short forecast for one place, one to five days. */
+export interface WeatherBlock {
+  place: string
+  days: WeatherDay[]
+}
+
+/** Things to do or bring, each with a tick. */
+export interface ChecklistBlock {
+  title?: string | null
+  items: ChecklistItem[]
+}
+
+/** A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read. */
+export interface MessageBlock {
+  from: string
+  role?: string | null
+  service?: string | null
+  at: number
+  yours?: Quote | null
+  text: string
+  open?: Target | null
+}
+
 /** A link to something Kith holds, or an https address. `ref` names a target that is not a url. */
 export interface LinkBlock {
   to: LinkTo
@@ -220,12 +274,15 @@ export interface Types {
   Lead: Lead
   Target: Target
   Row: Row
+  Quote: Quote
   Fact: Fact
   Metric: Metric
   Point: Point
   Series: Series
   ChoiceOption: ChoiceOption
   Field: Field
+  WeatherDay: WeatherDay
+  ChecklistItem: ChecklistItem
   Answer: Answer
   TextBlock: TextBlock
   RowsBlock: RowsBlock
@@ -236,13 +293,16 @@ export interface Types {
   ChoiceBlock: ChoiceBlock
   FormBlock: FormBlock
   ProgressBlock: ProgressBlock
+  WeatherBlock: WeatherBlock
+  ChecklistBlock: ChecklistBlock
+  MessageBlock: MessageBlock
   LinkBlock: LinkBlock
 }
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': Icon, ChartKind, FieldKind, LinkTo, Place. */
-type IsOpen<T> = Same<T, Icon> | Same<T, ChartKind> | Same<T, FieldKind> | Same<T, LinkTo> | Same<T, Place>
+/** true for an enum whose unknown values are 'unknown': Sky, Icon, ChartKind, FieldKind, LinkTo, Place. */
+type IsOpen<T> = Same<T, Sky> | Same<T, Icon> | Same<T, ChartKind> | Same<T, FieldKind> | Same<T, LinkTo> | Same<T, Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -270,7 +330,7 @@ export interface BlockShared {
 }
 
 /** A Block as a consumer reads it (decodeBlock): one it can't read is 'unknown', with `fallback` to draw. */
-export type Block = BlockShared & (({ type: 'text' } & TextBlock) | ({ type: 'rows' } & RowsBlock) | ({ type: 'facts' } & FactsBlock) | ({ type: 'metric' } & MetricBlock) | ({ type: 'chart' } & ChartBlock) | ({ type: 'image' } & ImageBlock) | ({ type: 'choice' } & ChoiceBlock) | ({ type: 'form' } & FormBlock) | ({ type: 'progress' } & ProgressBlock) | ({ type: 'link' } & LinkBlock) | { type: 'unknown'; sentType: string; raw: unknown })
+export type Block = BlockShared & (({ type: 'text' } & TextBlock) | ({ type: 'rows' } & RowsBlock) | ({ type: 'facts' } & FactsBlock) | ({ type: 'metric' } & MetricBlock) | ({ type: 'chart' } & ChartBlock) | ({ type: 'image' } & ImageBlock) | ({ type: 'choice' } & ChoiceBlock) | ({ type: 'form' } & FormBlock) | ({ type: 'progress' } & ProgressBlock) | ({ type: 'link' } & LinkBlock) | ({ type: 'weather' } & WeatherBlock) | ({ type: 'checklist' } & ChecklistBlock) | ({ type: 'message' } & MessageBlock) | { type: 'unknown'; sentType: string; raw: unknown })
 
 interface UnionSchema {
   tag: string
@@ -281,11 +341,11 @@ interface UnionSchema {
 }
 
 export const UNIONS: Record<string, UnionSchema> = {
-  Block: { tag: 'type', shared: { id: 'string', fallback: 'string', agent: 'string?', topic: 'string?', updated: 'int?', answered: 'Answer?' }, hostOnly: ['agent', 'topic', 'updated', 'answered'], variants: { text: 'TextBlock', rows: 'RowsBlock', facts: 'FactsBlock', metric: 'MetricBlock', chart: 'ChartBlock', image: 'ImageBlock', choice: 'ChoiceBlock', form: 'FormBlock', progress: 'ProgressBlock', link: 'LinkBlock' }, unknown: 'fallback' },
+  Block: { tag: 'type', shared: { id: 'string', fallback: 'string', agent: 'string?', topic: 'string?', updated: 'int?', answered: 'Answer?' }, hostOnly: ['agent', 'topic', 'updated', 'answered'], variants: { text: 'TextBlock', rows: 'RowsBlock', facts: 'FactsBlock', metric: 'MetricBlock', chart: 'ChartBlock', image: 'ImageBlock', choice: 'ChoiceBlock', form: 'FormBlock', progress: 'ProgressBlock', link: 'LinkBlock', weather: 'WeatherBlock', checklist: 'ChecklistBlock', message: 'MessageBlock' }, unknown: 'fallback' },
 }
 
 /** A block holding one of these enums' unknown value draws its fallback instead. */
-const WHOLE_BLOCK: readonly string[] = ['ChartKind', 'FieldKind']
+const WHOLE_BLOCK: readonly string[] = ['Sky', 'ChartKind', 'FieldKind']
 
 /** The limits the validator holds blocks to. A renderer reads only foldAt; the places' shown and perPage. */
 export const LIMITS = {
@@ -310,6 +370,13 @@ export const LIMITS = {
   },
   "Row.trail": {
     "maxChars": 24
+  },
+  "Row.group": {
+    "maxChars": 24
+  },
+  "Row.at": {
+    "min": 0,
+    "max": 9007199254740991
   },
   "Lead[kind=time].text": {
     "maxChars": 10
@@ -443,6 +510,10 @@ export const LIMITS = {
     "min": 1,
     "max": 1000000
   },
+  "ChoiceBlock.until": {
+    "min": 0,
+    "max": 9007199254740991
+  },
   "ProgressBlock.label": {
     "minChars": 1,
     "maxChars": 60
@@ -464,6 +535,71 @@ export const LIMITS = {
   },
   "Target.href": {
     "maxChars": 2048
+  },
+  "WeatherBlock.place": {
+    "minChars": 1,
+    "maxChars": 40
+  },
+  "WeatherBlock.days": {
+    "min": 1,
+    "max": 5
+  },
+  "WeatherDay.day": {
+    "minChars": 1,
+    "maxChars": 12
+  },
+  "WeatherDay.hi": {
+    "absMax": 90
+  },
+  "WeatherDay.lo": {
+    "absMax": 90
+  },
+  "WeatherDay.rain": {
+    "min": 0,
+    "max": 100
+  },
+  "ChecklistBlock.title": {
+    "maxChars": 60
+  },
+  "ChecklistBlock.items": {
+    "min": 1,
+    "max": 20
+  },
+  "ChecklistItem.id": {
+    "maxChars": 40
+  },
+  "ChecklistItem.label": {
+    "minChars": 1,
+    "maxChars": 80
+  },
+  "ChecklistItem.sub": {
+    "maxChars": 120
+  },
+  "MessageBlock.from": {
+    "minChars": 1,
+    "maxChars": 60
+  },
+  "MessageBlock.role": {
+    "maxChars": 40
+  },
+  "MessageBlock.service": {
+    "maxChars": 40
+  },
+  "MessageBlock.text": {
+    "minChars": 1,
+    "maxChars": 280
+  },
+  "MessageBlock.at": {
+    "min": 0,
+    "max": 9007199254740991
+  },
+  "Quote.text": {
+    "minChars": 1,
+    "maxChars": 140
+  },
+  "Quote.at": {
+    "min": 0,
+    "max": 9007199254740991
   },
   "FileRef": {
     "minChars": 8,
@@ -511,6 +647,23 @@ export const PLACES = {
       "choice",
       "form"
     ]
+  },
+  "feed": {
+    "maxBlocks": 8,
+    "types": [
+      "text",
+      "rows",
+      "metric",
+      "link",
+      "image",
+      "weather",
+      "checklist",
+      "message"
+    ],
+    "shown": {
+      "rows": 3,
+      "checklist": 4
+    }
   }
 } as const
 
@@ -529,6 +682,7 @@ interface EnumSchema {
 
 export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, TypeSchema> } = {
   enums: {
+    Sky: { values: SkyValues, unknown: 'unknown' },
     Tone: { values: ToneValues, unknown: 'neutral' },
     LeadKind: { values: LeadKindValues, unknown: 'none' },
     Icon: { values: IconValues, unknown: 'unknown' },
@@ -542,13 +696,16 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   types: {
     Lead: { fields: { kind: 'LeadKind', icon: 'Icon?', agent: 'string?', service: 'string?', file: 'string?', text: 'string?' }, mayOmit: ['icon', 'agent', 'service', 'file', 'text'] },
     Target: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?' }, mayOmit: ['ref', 'href'] },
-    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?' }, mayOmit: ['lead', 'sub', 'trail', 'tone', 'open'] },
+    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?', group: 'string?', at: 'int?' }, mayOmit: ['lead', 'sub', 'trail', 'tone', 'open', 'group', 'at'] },
+    Quote: { fields: { text: 'string', at: 'int' }, mayOmit: [] },
     Fact: { fields: { label: 'string', value: 'string', tone: 'Tone?' }, mayOmit: ['tone'] },
     Metric: { fields: { label: 'string', value: 'string', unit: 'string?', delta: 'string?', tone: 'Tone?', spark: '[int]?' }, mayOmit: ['unit', 'delta', 'tone', 'spark'] },
     Point: { fields: { x: 'string', y: 'int' }, mayOmit: [] },
     Series: { fields: { name: 'string?', points: '[Point]' }, mayOmit: ['name'] },
     ChoiceOption: { fields: { id: 'string', label: 'string', line: 'string?' }, mayOmit: ['line'] },
     Field: { fields: { id: 'string', label: 'string', kind: 'FieldKind', value: 'string?', options: '[ChoiceOption]?', required: 'bool?' }, mayOmit: ['value', 'options', 'required'] },
+    WeatherDay: { fields: { day: 'string', sky: 'Sky', hi: 'int', lo: 'int', rain: 'int?' }, mayOmit: ['rain'] },
+    ChecklistItem: { fields: { id: 'string', label: 'string', sub: 'string?', done: 'bool?' }, mayOmit: ['sub', 'done'] },
     Answer: { fields: { picked: '[string]?', values: '{string}?', by: 'string?', at: 'int' }, mayOmit: ['picked', 'values', 'by'] },
     TextBlock: { fields: { md: 'string', style: 'TextStyle?' }, mayOmit: ['style'] },
     RowsBlock: { fields: { items: '[Row]' }, mayOmit: [] },
@@ -559,6 +716,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ChoiceBlock: { fields: { ask: 'string?', options: '[ChoiceOption]', multi: 'bool?', until: 'int?' }, mayOmit: ['ask', 'multi', 'until'] },
     FormBlock: { fields: { title: 'string?', fields: '[Field]', submit: 'string' }, mayOmit: ['title'] },
     ProgressBlock: { fields: { label: 'string', done: 'int', total: 'int', unit: 'string?' }, mayOmit: ['unit'] },
+    WeatherBlock: { fields: { place: 'string', days: '[WeatherDay]' }, mayOmit: [] },
+    ChecklistBlock: { fields: { title: 'string?', items: '[ChecklistItem]' }, mayOmit: ['title'] },
+    MessageBlock: { fields: { from: 'string', role: 'string?', service: 'string?', at: 'int', yours: 'Quote?', text: 'string', open: 'Target?' }, mayOmit: ['role', 'service', 'yours', 'open'] },
     LinkBlock: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?', label: 'string?', thumb: 'string?' }, mayOmit: ['ref', 'href', 'label', 'thumb'] },
     BlockShared: { fields: { id: 'string', fallback: 'string', agent: 'string?', topic: 'string?', updated: 'int?', answered: 'Answer?' }, mayOmit: ['agent', 'topic', 'updated', 'answered'] },
   },

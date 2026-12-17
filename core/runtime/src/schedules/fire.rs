@@ -1,5 +1,4 @@
-//! The schedule fire transaction (M4-3; the protocol is `verification/schedule-fire/Fire.tla`, the skill
-//! `.claude/skills/schedule-fire`). A fire is ONE `BEGIN IMMEDIATE` transaction ([`Core::claim_tx`]); inside it, in this
+//! The schedule fire transaction (M4-3; the protocol is `verification/schedule-fire/Fire.tla`). A fire is ONE `BEGIN IMMEDIATE` transaction ([`Core::claim_tx`]); inside it, in this
 //! order:
 //!
 //! 1. read the watermark, the job's index row (after comparing the `jobs.json` hash with the index's and re-indexing when

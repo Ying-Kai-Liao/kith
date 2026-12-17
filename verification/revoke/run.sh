@@ -11,8 +11,7 @@
 #   verification/revoke/run.sh --shard-check N          no TLC: fails unless the N shards together hold every row exactly once
 #   KITH_TLC_HEAP=6g                                    TLC's Java heap (default 512m; the heap does not change what TLC explores)
 #
-# Exit 0 only when every row came out as checks.tsv expects. A row that changes exits 1: read the skill
-# (.claude/skills/revoke-access/SKILL.md), don't edit the table to match.
+# Exit 0 only when every row came out as checks.tsv expects. A row that changes exits 1: read checks.tsv and the model, don't edit the table to match.
 set -euo pipefail
 
 # --shard I/N and --shard-check N are taken off the arguments first, so the rest (--smoke, --show V P, --list) read as before.

@@ -19,7 +19,7 @@
 (* one action here; a check followed later by the act it guards is TWO     *)
 (* actions, so another writer can act in between.                          *)
 (*                                                                         *)
-(* Code (sync refs in .claude/skills/thread-writers/SKILL.md):             *)
+(* Code (covered files and SYNC: verification/threads/drift.sh):           *)
 (*   K = kernel/bin/kith-sessions, kernel/bin/kith                         *)
 (*   R = serve/host/src/terminal/registry.rs                               *)
 (*   S = serve/host/src/terminal/sync.rs                                   *)
@@ -68,6 +68,16 @@ CONSTANTS
     FailoverReclaims,      \* writer_turn: a move to the next account begins a NEW core turn (a new claim and lock)
     AbandonKeepsLock,      \* TRUE in the code: an abandon keeps the stub's lock until the stub dies with the kill (FALSE: the old order)
     AbandonSettlesEarly,   \* FALSE in the code: stop leaves the claim `ending` until the group is gone (settle_gone)
+    PromptFollowsClaim,    \* TRUE in the code: a step-7 reload that ends on another session gives the claim up (writer_turn.rs
+                           \* reload_under_claim); FALSE (broken): the prompt goes to that session, the claim names the old one
+    ReloadFresh,           \* W reload_under_claim: the load under the claim may end on a session no turn has prompted (the claimed one has no
+                           \* transcript, a restart made a new process): the lane moves to that session. FALSE in the rows that do not look at it
+    LostStop,              \* W abandon / End::Room: the stop may not reach the core (core down, a refusal) and the host forgets the
+                           \* turn before its resend lands: FALSE in the rows that do not look at that gap (state space)
+    CoreReaps,             \* X claims.rs end_gone (the daemon's tick): a running host turn claim whose process and group are gone
+                           \* for a grace period is ended (end_reason gone); FALSE: no reaper (the claim waits for the host)
+    ReapChecksGroup,       \* TRUE in the code: the reaper's judgement is the recorded process AND its group (`recorded_gone`);
+                           \* FALSE (broken): the stub alone, an engine that outlived its stub loses its claim
     RestartKeepsClaim,     \* W adopt: an old instance's claim is not "ours": it stays until its process is gone
     ExternalChecksWarm,    \* X external.rs blocked_in: claim.external refuses (and marks the kill) while a warm process
                            \* has the conversation loaded
@@ -112,7 +122,8 @@ VARIABLES
     hp,        \* its phase: "none" "gated" (start_gate passed, no claim yet) "running" (claimed, prompt sent);
                \* CoreWriter also: "begun" (gate read ok) "claimed" (claim_next gave a claim) "locked" (the stub's
                \* take answered locked) "released" (lock given back, end not reported) "ending" (abandoned: lock
-               \* given back, claim `ending` until the group is gone)
+               \* given back, claim `ending` until the group is gone) "endingLost" (the same, but the stop never reached the core:
+               \* its claim is still `running`, which the core's end_gone does not end)
     hcl,       \* the session id the running host turn claimed (0: none)
     taking,    \* the thread is in Terminal.taking
     to,        \* take-over progress: "none" "wrote" "rechecked" "signalled" (not "none": its .takeover.claim is held)
@@ -204,14 +215,14 @@ TypeOK ==
     /\ sidOf \in [Terminals -> {0} \cup Sids] /\ cl \in [Sids -> Terminals \cup {"none", "app", "bot"}]
     /\ regPid \in Terminals \cup {"none"} /\ infoPid \in Terminals \cup {"none"}
     /\ hr \in {"none", "app", "bot"}
-    /\ hp \in {"none", "gated", "begun", "claimed", "locked", "running", "released", "ending"} /\ hcl \in {0} \cup Sids
+    /\ hp \in {"none", "gated", "begun", "claimed", "locked", "running", "released", "ending", "endingLost"} /\ hcl \in {0} \cup Sids
     /\ to \in {"none", "wrote", "rechecked", "signalled"}
     /\ lw \in {"none", "terminal", "app", "bot"} /\ sig \in {"none", "own", "foreign"}
     /\ Len(gs) + Len(hq) <= MaxSends /\ n <= MaxSends
     /\ lk \in [Sids -> Terminals \cup {"none", "host"}] /\ eng \in {0} \cup Sids /\ ld \in {0, 1, 2, 3, 4}
     /\ ot \in BOOLEAN /\ na \subseteq Terminals /\ gate \in {"ok", "held"} /\ again \in BOOLEAN /\ pend \in BOOLEAN
     /\ ev \subseteq {"held", "busy", "settled", "deadrefused", "died", "killed", "failover", "restart", "restartlocked",
-                     "offturn", "lockout", "lockalone", "lost", "abandoned", "cleared"}
+                     "offturn", "lockout", "lockalone", "lost", "abandoned", "cleared", "stoplost", "reaped", "reloaded"}
 
 -----------------------------------------------------------------------------
 Init ==
@@ -393,6 +404,44 @@ HostRedeem ==
     /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to,
                    lw, sig, n, C, lk, na, gate, again, pend, ev, ld>>
 
+\* W writer_turn.rs step 7 (reload_under_claim): the session loads again under the claim, and a load that could not load it (a
+\* session no turn has prompted has no transcript) starts another. In the code the turn gives the claim up (Rel::Left: the lock
+\* back, the claim ended) and begins again on the new session: that is HostGiveUp, from here. PromptFollowsClaim = FALSE
+\* (broken: what the code did before): the prompt goes to the new session while the claim names the old one, the engine
+\* writes under a claim that is not its own.
+HostPromptsOther ==
+    /\ CoreWriter /\ ~ReloadFresh /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ hp' = "running" /\ ot' = FALSE
+    /\ \E s \in Sids \ {hcl} : eng' = s
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to,
+                   lw, sig, n, C, lk, na, gate, again, pend, ev, ld>>
+
+\* W reload_under_claim with ReloadFresh (design 2026-12-13 step 3, 3a): the load under the claim ends on a session the claim does not
+\* name, which the lane moves to (thread_sessions) and the process has loaded; the thread continues on it (`cur`: a terminal resumes it, the empty session before is not one). The turn gives its claim up (Rel::Left: the lock
+\* back, the claim ended) and begins again as a new turn on that session: hp gated, a claim and a lock of its own, then the prompt.
+\* Once per run of the model. The claim the turn begins again on is `claim_next`'s as any: a terminal on the fresh session, or its
+\* claim, refuses it (held), which is OneWriter's to check here.
+HostReloadFresh ==
+    /\ CoreWriter /\ ReloadFresh /\ PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {hcl} : lane' = s /\ ld' = s /\ cur' = s
+    /\ cl' = RelOwn(cl)
+    /\ lk' = (IF lk[hcl] = "host" THEN [lk EXCEPT ![hcl] = "none"] ELSE lk)
+    /\ hp' = "gated" /\ hcl' = 0 /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, taking, to, lw, sig, n, C, eng,
+                   ot, na, gate, again, pend>>
+
+\* PromptFollowsClaim = FALSE (broken: what the code did before PR 2001): the prompt goes to the session the load ended on, while the
+\* claim and the lock name the old one. The engine writes under a claim that is not its own, and the conversation the core knows is
+\* not the session that has the transcript (a room's second turn is then refused as a second conversation of the epoch: R-g).
+HostPromptsFresh ==
+    /\ CoreWriter /\ ReloadFresh /\ ~PromptFollowsClaim /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {hcl} : lane' = s /\ eng' = s /\ ld' = s /\ cur' = s
+    /\ hp' = "running" /\ ot' = FALSE /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, hcl, taking, to, lw, sig, n, C,
+                   lk, na, gate, again, pend>>
+
 \* W finish End::Done / OutOfUsage / Left: the lock is given back first (`release`), the engine is not writing; the end
 \* is reported next (HostReport). again: OutOfUsage / Left move on to the next account / session as a NEW core turn.
 HostFinish ==
@@ -435,18 +484,21 @@ HostGiveUp ==
 \* the engine is gone.
 \* AbandonKeepsLock = FALSE (broken: the old order): the lock is given back first, the engine is held by its claim alone.
 \* AbandonSettlesEarly = TRUE (broken): the claim ends at the stop.
+\* LostStop: the stop may not reach the core (hp "endingLost"): the host's resend, on its slow tick, is the liveness gap; the claim
+\* stays `running` at the core, so the settle (end_gone) never ends it.
 HostAbandon ==
     /\ CoreWriter /\ hp = "running" /\ eng = hcl
     /\ lk' = (IF ~AbandonKeepsLock /\ lk[hcl] = "host" THEN [lk EXCEPT ![hcl] = "none"] ELSE lk)
-    /\ hp' = "ending"
+    /\ \E lost \in (IF LostStop THEN BOOLEAN ELSE {FALSE}) :
+          /\ hp' = (IF lost THEN "endingLost" ELSE "ending")
+          /\ ev' = ev \cup {"abandoned"} \cup (IF lost THEN {"stoplost"} ELSE {})
     /\ cl' = (IF AbandonSettlesEarly THEN RelOwn(cl) ELSE cl)
-    /\ ev' = ev \cup {"abandoned"}
     /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, hcl, taking, to, lw,
                    sig, n, C, eng, ot, na, gate, again, pend, ld>>
 
 \* stub.kill_group() (SIGKILL on the process group): the engine is gone.
 HostKill ==
-    /\ CoreWriter /\ hp = "ending" /\ eng = hcl
+    /\ CoreWriter /\ hp \in {"ending", "endingLost"} /\ eng = hcl
     /\ eng' = 0 /\ ld' = 0
     /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, H, taking, to, lw,
                    sig, n, C, lk, ot, na, gate, again, pend, ev>>
@@ -459,6 +511,43 @@ HostSettle ==
     /\ hr' = "none" /\ hp' = "none" /\ hcl' = 0
     /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, lane, gs, hq, taking, to, lw, sig, n, C,
                    lk, eng, ot, na, gate, again, pend, ev, ld>>
+
+\* The same wait, and the end the core did not take: the group and the stub are gone, the host's settle asks the core to end the
+\* claim and the core finds it `running`, not `ending` (end_gone skips a running host turn claim), so nothing ends it. The host's
+\* resend (End::Room / End::Abandoned on the slow tick) would, until the host drops the turn (its actor retires, the core did not
+\* answer in time): the claim row is left, with no process: a leak (C7) that held the room's conversation for ever.
+HostSettleLost ==
+    /\ CoreWriter /\ hp = "endingLost" /\ eng /= hcl /\ lk[hcl] /= "host"
+    /\ HostWrites
+    /\ hr' = "none" /\ hp' = "none" /\ hcl' = 0
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, lane, gs, hq, taking, to, lw, sig, n, C,
+                   lk, eng, ot, na, gate, again, pend, ev, ld>>
+
+\* The stub dies and its engine does not (on macOS nothing kills the engine with its stub): the lock goes with the stub, the
+\* process the claim named is gone, and the group it led is not. Only after an abandon (until the kill reaches the group).
+StubDiesAlone ==
+    /\ CoreWriter /\ LostStop /\ hp = "endingLost" /\ eng = hcl /\ lk[hcl] = "host"
+    /\ lk' = [lk EXCEPT ![hcl] = "none"] /\ ld' = 0
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, H, taking, to, lw,
+                   sig, n, C, eng, ot, na, gate, again, pend, ev>>
+
+\* X claims.rs end_gone, the daemon's tick (kill_resend settle): a `running` turn claim of the host's whose recorded process
+\* (the stub) and the group it led are gone, for longer than a grace that the host's resend fits in, is ended (end_reason gone).
+\* It is a CAS on the claim's pid and start, so a claim made after the probe (another process) is never the one it ends; here
+\* the probe and the CAS are one step, for that reason. The claim has a recorded process only once it is redeemed (not hp
+\* "claimed"); the stub is alive while it holds the lock, or while it is the warm process (ld). The turn is not touched (a late
+\* done / exit still settles it, the backstop fails it); the model has no turn row.
+\* ReapChecksGroup = FALSE (broken): the stub alone is judged, an engine that outlived it loses its claim.
+Reapable(s) ==
+    /\ HostKind(cl[s]) /\ ~(hp = "claimed" /\ hcl = s)
+    /\ lk[s] /= "host" /\ ~Loaded(s)
+    /\ (ReapChecksGroup => eng /= s)
+
+CoreReap(s) ==
+    /\ CoreWriter /\ CoreReaps /\ Reapable(s)
+    /\ cl' = [cl EXCEPT ![s] = "none"] /\ ev' = ev \cup {"reaped"}
+    /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, H, taking, to, lw,
+                   sig, n, C, lk, eng, ot, na, gate, again, pend, ld>>
 
 \* W finish End::Killed (the 15 s kill, mod.rs): the end is reported at once (`exit`), so the core ends the claim, and
 \* the group gets SIGKILL: dying, not writing, but the stub keeps its lock until it exits (StubExit). The end is NOT
@@ -802,9 +891,10 @@ Scan ==
 
 Next ==
     \/ AppGate \/ BotGate_ \/ Enqueue \/ HostStart \/ HostWake \/ HostClaim \/ HostEnd \/ HostRestart
-    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostFinish \/ HostReport
-    \/ HostGiveUp \/ HostAbandon \/ HostKill \/ HostSettle \/ HostKilled \/ EngineDied \/ HostDied
+    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostReloadFresh \/ HostPromptsFresh \/ HostFinish \/ HostReport
+    \/ HostGiveUp \/ HostAbandon \/ HostKill \/ HostSettle \/ HostSettleLost \/ StubDiesAlone \/ HostKilled \/ EngineDied \/ HostDied
     \/ WarmKilled \/ StubExit \/ OffTurnWrite \/ OffTurnKilled \/ HostRestartCore \/ HostAdopt \/ OrphanGone \/ GateFlip
+    \/ \E s \in Sids : CoreReap(s)
     \/ \E t \in Terminals :
           TermClaim(t) \/ TermResolve(t) \/ TermLaunch(t) \/ TermUp(t) \/ TermHook(t) \/ TermPrompt(t) \/ TermDone(t)
           \/ TermExit(t) \/ TermWrapperDies(t) \/ TermHandBack(t) \/ TermOpen(t)
@@ -891,8 +981,23 @@ NoBeginWhileHeld == [][(hp = "gated" /\ hp' = "begun") => gate = "ok"]_vars
 
 \* C7. A turn's end (reported, settled or died) leaves none of its own claim rows behind. A restart leaves some on
 \* purpose (the old instance's, settled by adopt, a begin's settle or the core), so the check stops there.
+\* With the reaper (CoreReaps) a left row is not a leak while the core would end it (Reapable): the host's own end may lose to it.
+Leaked(s) == HostKind(cl[s]) /\ hp = "none" /\ eng /= s
 NoLeakedClaim ==
-    "restart" \notin ev => \A s \in Sids : ~(HostKind(cl[s]) /\ hp = "none" /\ eng /= s)
+    "restart" \notin ev => \A s \in Sids : ~(Leaked(s) /\ ~(CoreReaps /\ Reapable(s)))
+
+\* C7c. Every leak is a claim whose process and group are gone, so the reaper has grounds to end it: it is never left with a live
+\* engine (that would be C2) or before it is redeemed. (Holds whether or not the reaper runs: the rows say which.)
+LeakIsReapable ==
+    "restart" \notin ev => \A s \in Sids : Leaked(s) => Reapable(s)
+
+\* C7b. A turn never prompts a session its claim does not name (writer_turn.rs: a reload that ends on another session gives
+\* the claim up; turn.rs checks the claim's session before the prompt). A room's conversation is the session, so a prompt
+\* on another one left the room with a conversation no later turn could join (R-g). With ReloadFresh the load under the claim does
+\* end on another session: the turn gives the claim up and begins again on it (HostReloadFresh), so what is prompted is what the new
+\* claim names; the broken form prompts it under the old claim (HostPromptsFresh, variant broken-prompt-new-session). That the core
+\* conversation names that session too (the third name) is verification/rooms/RoomBind.tla, RG3: this model's conversation is its session.
+PromptedIsClaimed == hp = "running" => eng \in {0, hcl}
 
 \* C8. A begin never stays queued behind a claim of its own that has no process any more.
 NeverRefusedByDeadOwnClaim == "deadrefused" \notin ev
@@ -910,6 +1015,10 @@ NeverHostRefusedByClaim == ~(hp = "gated" /\ ~Free(lane))
 \* CoreWriter
 NeverLockBusy == "busy" \notin ev
 NeverAbandonEnding == hp /= "ending"
+NeverStopLost == "stoplost" \notin ev
+NeverReaped == "reaped" \notin ev
+NeverReloaded == "reloaded" \notin ev
+NeverRunsAfterReload == ~(hp = "running" /\ "reloaded" \in ev)
 NeverDied == "died" \notin ev
 NeverKilled == "killed" \notin ev
 NeverFailover == "failover" \notin ev

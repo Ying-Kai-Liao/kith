@@ -38,16 +38,31 @@ struct PersonChatComposer: View {
     /// The + menu's one item, "Share an agent with Ben"; nil (the invited person) shows no +.
     var shareTitle: String?
     var onShare: () -> Void = {}
+    /// The message being replied to: its author and line, with the way to drop it.
+    var quote: Quote?
     let send: () -> Void
 
+    struct Quote {
+        var name: String
+        var line: String
+        var mine: Bool
+        var cancel: () -> Void
+    }
+
     private var suggestions: [PersonChatAgentChoice] { PersonChatMentions.suggestions(for: text, among: agents) }
-    private var remaining: Int { PersonChatStore.characterLimit - text.count }
+    /// The quote goes out in the same message, so it counts against the limit too.
+    private var remaining: Int { PersonChatStore.characterLimit - ReplyQuote.compose(quote: quote?.line, text: text).count }
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var canSend: Bool { !blank && remaining >= 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !suggestions.isEmpty { suggestionStrip }
+            if let quote {
+                ReplyQuoteCard(quote: quote.line, name: quote.name, mine: quote.mine, cancel: quote.cancel)
+                    .padding(.horizontal, KithSpacing.gutter)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             box
         }
     }

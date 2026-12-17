@@ -1,4 +1,4 @@
-//! The device side of the relay (docs/reference/remote-relay.md, section 5.10 of the bot-guests design): the signed
+//! The device side of the relay (docs/kith-bot-guests.md section 5.10): the signed
 //! WebSocket upgrade, the hello/welcome handshake pinned to the computer's key, and the encrypted frame stream that
 //! carries inner requests `{id, m, b}` and answers `{id, ok}` / `{id, err}` / `{id, ev}`.
 //! Reference implementation: apps/desktop/src/main/relay/{crypto,link}.ts. The cryptography is `kith-wire`.

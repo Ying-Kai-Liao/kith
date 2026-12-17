@@ -136,8 +136,7 @@ still has the trigger and task the row set (an agent that edits its jobs.json tu
 until `until`) or `{"kind": "silent", "countToday": N}` (over a cap: the post landed without sound, "Posted without sound · N
 today already"). Follow-ups the owner asked for, and ones a routine the owner made set, are always `sent`. The post lands
 either way; only its notification is gated. A call for a follow-up the agent set itself answers `callPerson` with status
-`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before, and the 10 minute and
-6 a day limits apply to every call. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
+`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
 `agentCap`, `dueSoonMin`), defaults 22, 7, 9, 2, 4, 180.
 
 `setBy` is decided by the host (an owner's app message, an interactive terminal, a routine the owner made, or the agent's own

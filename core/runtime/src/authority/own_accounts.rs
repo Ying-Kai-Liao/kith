@@ -122,6 +122,23 @@ fn switch_off(auth: &mut Value, agent: &str, canon: &str) -> usize {
     drop_own_rows(auth, agent, canon)
 }
 
+/// After a rename merged two agents' rows: a row of someone's own accounts on `agent` stays only while the kept share row
+/// has the switch on (G5). The merge keeps the new name's membership row whole, so a guest's own-account rows that came
+/// from the old name's can sit beside a row with the switch off.
+pub(super) fn settle_merged(auth: &mut Value, agent: &str) {
+    let prefix = format!("{agent}@");
+    let who: Vec<String> = peek(auth, "grants")
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, _)| k.strip_prefix(&prefix).map(str::to_owned))
+        .collect();
+    for w in who {
+        if !switch_on(auth, agent, &w) {
+            drop_own_rows(auth, agent, &w);
+        }
+    }
+}
+
 /// An unshare: X is no longer shared with P, so no row of P's own accounts stays on X. Called with the id as the caller
 /// named it; a person who went by another id has their rows under the one they have now.
 pub(super) fn unshare(auth: &mut Value, agent: &str, pid: &str) {

@@ -15,7 +15,7 @@ if [ -z "$BIN" ]; then
   if [ -n "${CI:-}" ]; then echo "FAIL no Rust kith program under CI (build serve/host or set KITH_BIN)"; exit 1; fi
   echo "skip: no Rust kith program (build serve/host or set KITH_BIN)"; exit 0
 fi
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-engine-run-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-engine-run-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap '[ -n "${KEEP:-}" ] || rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_AUTH=$T/auth.json KITH_BIN=$BIN KITH_CORE=rust

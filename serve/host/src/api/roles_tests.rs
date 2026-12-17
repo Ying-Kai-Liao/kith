@@ -120,6 +120,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("feed.rs"),
         include_str!("work.rs"),
         include_str!("person_chats.rs"),
+        include_str!("my_accounts.rs"),
     ];
     let mut out = BTreeSet::new();
     for src in sources {
@@ -276,9 +277,11 @@ async fn an_invitee_sees_and_touches_only_their_own_chats() {
     assert!(sam_view[0]["usage"].is_null() && sam_view[0]["screen"].is_null(), "hello is trimmed");
     assert!(sam_view.iter().all(|e| e["type"] != "usage"));
 
-    // Hello hides this computer's paths and addresses.
+    // Hello hides this computer's paths and addresses, but keeps the relay URL: a guest's phone reaches this Mac by it.
     let hello = call(&r, &sam, "hello", json!({})).await.unwrap();
     assert!(hello["home"].is_null() && hello["urls"].is_null() && hello["hostId"].is_string());
+    let cloud = cloud::url(&r.hub.store).expect("the rig points the host at a fake cloud");
+    assert_eq!(hello["cloud"], json!(cloud), "a guest's hello carries the relay base URL");
     // Only the agents they hold, with their role; `money` is set up here but not theirs.
     assert_eq!(hello["grantedAgents"], json!([{"agent": "house", "name": "house", "role": "member"}]));
     r.auth(&["member", "money", "sam", "preset=guest"]);
@@ -1199,6 +1202,10 @@ fn update_connector_is_the_owners_not_a_members_or_a_bots() {
     }
 }
 
+/// One monthly limit per person: `setPersonLimit` is the owner's alone and is no field of `setPersonAccess`. A person a share,
+/// an invite or a join makes gets the default `person-cap 20 --if-unset` (a number or the owner's explicit `off` stays), so no
+/// person is made without a finite cap. Only the kernel reads the cap (for the person, their bots and a room author) and stops
+/// a turn that reaches it; a cap that cannot be read stops a non-owner, never the owner.
 #[test]
 fn a_persons_monthly_limit_is_the_owners_not_a_members_or_a_bots() {
     for m in ["setPersonLimit", "personLimit"] {

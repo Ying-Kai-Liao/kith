@@ -1,4 +1,4 @@
-//! One prose summary per thread ([design](../../../../../docs/memory-context.md), "Summary"): written by Kith, on the
+//! One prose summary per thread (docs/memory-context.md, "Summary"): written by Kith, on the
 //! bot's own harness, when a thread ends and when its context is compacted; the second write replaces the first.
 //! Searchable through `kith recall` (tier 2), never loaded. The rules and the table are `kith_mem::summary`.
 //!

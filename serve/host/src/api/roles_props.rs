@@ -1,7 +1,7 @@
 //! Property tests for `roles`: whatever the method, body, store and kith-auth answer, an invited person never gets
 //! more than they were granted. The real `roles` functions run against a real store and a stand-in `kith-auth`
 //! (a shell script answering from a table written per case), so the subprocess path is the product's own.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test roles_props`.
+//! Run only these: `cargo test roles_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -554,6 +554,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("feed.rs"),
         include_str!("work.rs"),
         include_str!("person_chats.rs"),
+        include_str!("my_accounts.rs"),
     ];
     let mut out = std::collections::BTreeSet::new();
     for src in sources {
@@ -701,6 +702,11 @@ fn nothing_to_check(m: &str) -> bool {
             | "agentCard"
             | "myUsage"
             | "memberWork"
+            // A guest's own accounts: the caller is the person, and the core judges the share, switch and profile.
+            | "myAccounts"
+            | "myAccountConnect"
+            | "myAccountUse"
+            | "myAccountDisconnect"
     )
 }
 
@@ -1448,6 +1454,7 @@ fn what_a_person_is_shown_has_no_paths_folders_or_error_text() {
                 "computerId",
                 "signKey",
                 "boxKey",
+                "cloud",
                 "name",
                 "version",
                 "protocol",
@@ -1562,6 +1569,7 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "provideSecret",
         "listKeys",
         "revokeKey",
+        "grantKey",
         "allowedRules",
         "removeAllowedRule",
         "removeSessionGrant",
@@ -1685,6 +1693,7 @@ fn the_key_methods_are_on_no_guest_list() {
         "provideSecret",
         "listKeys",
         "revokeKey",
+        "grantKey",
         "sendSecret",
         "withdrawSecret",
         "roomSecrets",

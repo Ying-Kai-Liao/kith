@@ -5,7 +5,7 @@
 #   kernel/tests/kith-load-check     a few seconds; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-load-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-load-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_STATE=$T/dot KITH_AUTH=$T/dot/auth.json
@@ -77,9 +77,12 @@ check "start files: none without a project, or for another project" \
 SFS=$(env KITH_PERSON=sam "$K" echo -p alpha --print 2>&1)
 check "start files, invitee: their own session file, never the owner's" \
   "grep -q 'alpha sam session' <<<\"\$SFS\" && ! grep -q 'alpha owner session' <<<\"\$SFS\" && grep -q 'alpha codebase map' <<<\"\$SFS\""
-SFG=$(env KITH_ROOM=grp1 "$K" echo -p alpha --print 2>&1)
-check "start files, group room: no session file; the shared project files still load" \
+SFG=$(env KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam KITH_ROOM_PROJECTS=alpha "$K" echo -p alpha --print 2>&1)
+check "start files, group room: no session file; the project files load when every person has the project" \
   "! grep -q 'alpha owner session' <<<\"\$SFG\" && grep -q 'alpha codebase map' <<<\"\$SFG\" && grep -q 'decision 40 ' <<<\"\$SFG\""
+SFN=$(env KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam "$K" echo -p alpha --print 2>&1)
+check "start files, group room: a person without the project gets neither map nor decisions" \
+  "! grep -q 'alpha codebase map' <<<\"\$SFN\" && ! grep -q 'decision 40 ' <<<\"\$SFN\""
 check "start files, owner-only group: the owner's session file loads" \
   "env KITH_ROOM=grp1 KITH_ROOM_OWNER_ONLY=1 \"$K\" echo -p alpha --print 2>&1 | grep -q 'alpha owner session'"
 

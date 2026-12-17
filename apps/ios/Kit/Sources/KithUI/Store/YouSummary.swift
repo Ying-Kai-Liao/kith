@@ -66,7 +66,8 @@ public final class YouSummary {
         if let client = store.client {
             routines = {
                 let listing = try await client.kithSchedules(refresh: false)
-                return (listing.schedules.count, Set(listing.schedules.map { $0.botId ?? $0.agent ?? $0.id }).count)
+                let plain = KithFollowUps.plain(listing.schedules)
+                return (plain.count, Set(plain.map { $0.botId ?? $0.agent ?? $0.id }).count)
             }
             spend = { try await client.usageReport(.month).total }
         }

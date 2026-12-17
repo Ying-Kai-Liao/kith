@@ -63,16 +63,26 @@ export function parseAvailable(raw: unknown): AvailableConnector[] {
   return rows(raw).map((c) => ({ name: str(c.name), display: str(c.display) || null, auth: str(c.auth) || null, connected: strs(c.connected) })).filter((c) => c.name)
 }
 
-/** The words for a connector's status on an agent's list. */
-export function connectorStatusText(c: Pick<KithConnector, 'status' | 'missing'>): string {
+/** The words for a connector's status on an agent's list: the same four as the iPhone (Ready, Signed out, Needs a key, Gone). */
+export function connectorStatusText(c: Pick<KithConnector, 'status'>): string {
   switch (c.status) {
     case 'ok': return 'Ready'
-    case 'signed out': return 'Sign in to use it'
-    case 'missing secrets': return `Needs ${c.missing.join(', ') || 'a key'}`
+    case 'signed out': return 'Signed out'
+    case 'missing secrets': return 'Needs a key'
+    case 'unknown service': case 'no such profile': return 'Gone'
+    case 'not granted': return 'Not connected'
+    default: return c.status.slice(0, 1).toUpperCase() + c.status.slice(1)
+  }
+}
+
+/** What a row's tooltip adds to its status word: which key is missing, or why it is gone. */
+export function connectorStatusDetail(c: Pick<KithConnector, 'status' | 'missing'>): string | null {
+  switch (c.status) {
+    case 'missing secrets': return c.missing.length ? `Needs ${c.missing.join(', ')}` : null
     case 'unknown service': return 'Not installed on this Mac any more'
     case 'no such profile': return 'Its saved login is gone'
-    case 'not granted': return 'Not connected'
-    default: return c.status
+    case 'signed out': return 'Sign in to use it'
+    default: return null
   }
 }
 

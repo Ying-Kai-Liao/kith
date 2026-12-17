@@ -10,7 +10,7 @@ set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 [ "${KITH_REAL_SANDBOX:-}" = 1 ] && TMPDIR=/tmp   # unix socket paths are short
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-guest-sandbox-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-guest-sandbox-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_HOME=$HOME
@@ -363,7 +363,7 @@ expect "owner: no ask_helper tool, nothing new" "$OWNER_ALLOWED" False
 
 # Claude Code's temp folder, with a machine folder short enough for it: <machine>/run/t/<id> (an 8-hex hash for a long id),
 # 0700 and theirs alone; a revoke, a removal or --clear-temp deletes it, and one recorded as someone else's is emptied first.
-ST=$(mktemp -d /tmp/kXXX); ST=$(cd "$ST" && pwd -P)
+ST=$(mktemp -d /tmp/kXXX) || exit 1; ST=$(cd "$ST" && pwd -P)
 trap 'rm -rf "$T" "$ST"' EXIT
 LONG=someone-with-a-long-id
 for p in "$LONG" gone; do "$AUTH" person $p name=P >/dev/null 2>&1; "$AUTH" member echo $p mode=default >/dev/null 2>&1; done

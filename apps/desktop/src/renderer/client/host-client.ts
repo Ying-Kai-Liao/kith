@@ -22,7 +22,7 @@ import { threadWriterCode, threadWriterMessage, type TakeOverResult, type Thread
 import type { QuickEngine } from '@shared/quick-chat'
 import { parseKernelStatus, parseNewAgentResult, type KernelStatus, type NewAgentResult } from '@shared/new-agent'
 import type { PlaceFolder, PlaceSelection, ProjectInfo, RecentFolder, StartingFolder } from '@shared/place-folders'
-import { METHODS, receive, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
+import { METHODS, receive, type FeedParams, type HidePostParams, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
 import {
   asEntry,
   normalizeBot,
@@ -334,6 +334,16 @@ export class HostClient {
     return this.callHost('workItems', {})
   }
 
+  /** A page of the owner's Feed, newest first; `before` is the previous page's `next`. Owner only; a host from before it answers "unknown method". */
+  feed(params: FeedParams = {}) {
+    return this.callHost('feed', params)
+  }
+
+  /** Hides a post from the Feed (or brings it back with `hidden: false`). Owner only. */
+  hidePost(params: HidePostParams) {
+    return this.callHost('hidePost', params)
+  }
+
   /** A project's page, drawn from sections of blocks (owner only; a host from before it answers "unknown method"). */
   projectPage(project: string) {
     return this.callHost('projectPage', { project })
@@ -640,6 +650,33 @@ export class HostClient {
   /** Shares agents with a contact's account (owner only). The same `requestId` is the same share, so a retry sends the card once. */
   shareAgent(params: ShareAgentParams) {
     return this.callHost('shareAgent', params, 60_000)
+  }
+
+  /** A guest's own accounts (member): what is connected, which shared agents may use them, and where the owner's switch stands. Also finishes a completed sign-in. */
+  myAccounts() {
+    return this.callHost('myAccounts', {}, 30_000)
+  }
+
+  /** The Google sign-in page for one app; a second call replaces the open sign-in. */
+  myAccountConnect(connector: string) {
+    return this.callHost('myAccountConnect', { connector }, 30_000)
+  }
+
+  myAccountUse(agent: string, connector: string, on: boolean) {
+    return this.callHost('myAccountUse', { agent, connector, on }, 30_000)
+  }
+
+  myAccountDisconnect(connector: string) {
+    return this.callHost('myAccountDisconnect', { connector }, 30_000)
+  }
+
+  /** The owner's switches: each share and the apps the guest chose for it (never the guest's email). */
+  guestAccounts(agent?: string, person?: string) {
+    return this.callHost('guestAccounts', { agent: agent ?? null, person: person ?? null })
+  }
+
+  setGuestAccounts(agent: string, person: string, on: boolean) {
+    return this.callHost('setGuestAccounts', { agent, person, on }, 30_000)
   }
 
   /** Lifts the removal of a contact who is live again, by the account: the share's way back. `unrevokePerson` by person id is the old call. */

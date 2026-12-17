@@ -22,7 +22,7 @@ runs and the call becomes a note.
    memory, end your turn. The answer wakes you once (also after a restart).
 3. Not a bug: `kith-chain close SIG --why "..."`. Otherwise `kith-chain ask SIG coder -- "<cause, proposed fix>"`, end your turn.
 4. Woken with coder's answer: `kith-chain done SIG -- "<its answer>"`. A PR link in it is kept and the person is called
-   once with the bug and the link. A call that does not ring (declined, missed, busy, rate-limited, no key) leaves the
+   once with the bug and the link. A call that does not ring (declined, missed, busy, no key) leaves the
    result in your chat with them. No link: one note, no call.
 5. Any step refused or failing: `kith-chain fail SIG --why "..."`. The hop and cost caps of `kith ask` end the chain the
    same way: failed, with one note saying which bug and why it stopped.

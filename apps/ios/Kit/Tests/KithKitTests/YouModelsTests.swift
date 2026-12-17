@@ -87,3 +87,10 @@ private func harness(_ json: String) throws -> [HarnessAccount] {
     #expect(PlanMeters.readLabel(now.addingTimeInterval(-300), now: now) == "5m ago")
     #expect(PlanMeters.readLabel(now.addingTimeInterval(-7200), now: now) == "2h ago")
 }
+
+@Test func shortWindowLabelsNameTheWindowsForTightRows() {
+    // Usage hands in the plan label, One Mac Plans the host id: both read the same.
+    #expect(PlanMeters.shortWindowLabel("Weekly") == "week" && PlanMeters.shortWindowLabel("seven_day") == "week")
+    #expect(PlanMeters.shortWindowLabel("5-hour") == "session" && PlanMeters.shortWindowLabel("five_hour") == "session")
+    #expect(PlanMeters.shortWindowLabel("Opus") == "Opus")
+}

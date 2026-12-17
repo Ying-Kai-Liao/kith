@@ -1,8 +1,11 @@
-//! Where a run came from, as the host knows it (design sections 2 and 5). Everything here is read from the token's session,
-//! the host's own chat store and the owner's own marks: nothing from the request, and nothing an agent's flag can change.
+//! Where a run came from, as the host knows it (design sections 2 and 5). Everything here is read from the token (what the host or the kernel
+//! fixed when it was issued), the host's own chat store and the owner's own marks: nothing from the request.
 //!
 //! The owner asked when the run is (a) a turn of an app chat of the owner's, answering a message the owner wrote there, (b) an
-//! interactive terminal session (`interactive` on the token, set by the kernel only for a tty launch), or (c) a run of a job
+//! interactive terminal session (`interactive` on the token, set by the kernel only for a tty launch), (c) the owner's own
+//! one-to-one chat in a Telegram, Slack or Discord channel (`owner_channel` on the token, set by the channels only for the
+//! owner's private thread and a batch that holds a line the owner sent; a person's or bot guest's run holds a guest token and
+//! never has it), or (d) a run of a job
 //! the owner made themselves (their save left a mark of agent + job + task hash, and the task is still that one). Anything
 //! else is the agent's own doing, and the agent saying "the owner asked" changes nothing.
 
@@ -12,7 +15,7 @@ use super::jobs::Jobs;
 use crate::store::{EntryKind, Store, is_person_message};
 
 pub struct Origin {
-    /// `owner_app`, `terminal`, `routine` or `agent`.
+    /// `owner_app`, `owner_channel`, `terminal`, `routine` or `agent`.
     pub kind: &'static str,
     pub owner_requested: bool,
     pub chat: Option<String>,
@@ -46,6 +49,10 @@ pub fn origin(store: &Store, jobs: &dyn Jobs, who: &Who<'_>) -> Result<Origin, R
     if let Some(rest) = who.schedule.or_else(|| session.strip_prefix("schedule:")) {
         return Ok(scheduled(store, jobs, who, rest));
     }
+    // The channels said so when they issued the token: the owner's one-to-one thread, answering a line the owner sent.
+    if who.owner_channel {
+        return Ok(Origin { kind: "owner_channel", owner_requested: true, ..Origin::agent() });
+    }
     if who.interactive {
         return Ok(Origin { kind: "terminal", owner_requested: true, ..Origin::agent() });
     }
@@ -78,7 +85,8 @@ fn app_chat(store: &Store, chat: &str, thread: Option<&str>) -> Result<Origin, R
 }
 
 /// How long after the owner's line a turn may still be answering it. A card resume or a wake shares the chat's session and
-/// can run hours later; the turn is only the owner's ask when it follows the line closely.
+/// speaks under the line's own turn number, so the turn number cannot tell it from the answer; the turn is only the owner's
+/// ask when it follows the line closely.
 const ANSWER_WINDOW_MS: i64 = 30 * 60_000;
 
 /// The owner's line this turn answers, or none when the session cannot tell. The lane's newest user line must be the owner's

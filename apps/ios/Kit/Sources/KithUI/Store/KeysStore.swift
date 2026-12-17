@@ -1,6 +1,8 @@
+import AuthenticationServices
 import Foundation
 import KithKit
 import Observation
+import SwiftUI
 
 /// You › Keys and accounts: the owner's saved keys on one computer, kith-auth keys grouped by service plus one row
 /// per installed connector that has keys, with who holds each. Only names, agents and dates ever arrive here; there
@@ -23,11 +25,15 @@ public final class KeysStore {
     public internal(set) var onePassword: Bool?
     /// The Claude and Codex accounts agents run on (the host's `accounts` method); nil until read or on a host without it.
     public internal(set) var modelAccounts: [HarnessAccount]?
+    /// Whether a turn may move to the other harness when its account is full (the host's `accounts` method); nil until read.
+    public internal(set) var crossHarness: Bool?
     /// The Composio key's state (held by Kith itself); nil until read.
     public internal(set) var composio: ComposioStatus?
     /// Connector changes on their way ("<id>/<agent>" for a disconnect, "<id>:<key>" for a delete), so a double tap does nothing.
     public private(set) var busy: Set<String> = []
     public var changeError: String?
+    /// The connector whose sign-in is open; a second tap while it runs does nothing.
+    public private(set) var signingIn: String?
     let store: BotStore
 
     public init(store: BotStore) { self.store = store }
@@ -38,6 +44,39 @@ public final class KeysStore {
     public var connectorRows: [InstalledConnector] {
         store.installedConnectors.filter { $0.kind != "composio" && (!$0.keyList.isEmpty || $0.needsSignIn) }
             .sorted { $0.needsSignIn && !$1.needsSignIn }
+    }
+
+    /// One key held in the Keychain, by name only: a kith-auth key (its service and account) or a connector's own key.
+    public struct KeychainEntry: Identifiable {
+        public let id: String
+        public let title: String
+        public let subtitle: String
+        public let route: KeysRoute
+    }
+
+    /// Every key the Keychain holds, in the order Services lists them. A key that comes from 1Password counts there,
+    /// not here, and Composio's key lives in the host's own store, not the keystore, so it is not one.
+    public var keychainEntries: [KeychainEntry] {
+        var rows: [KeychainEntry] = []
+        for c in connectorRows {
+            for k in c.keyList where k.set && !k.op {
+                rows.append(KeychainEntry(id: c.id + ":" + k.name, title: c.name, subtitle: Self.keyLabel(k.name, connector: c.name), route: .connector(c.id)))
+            }
+        }
+        for group in groups {
+            for k in group.keys {
+                rows.append(KeychainEntry(id: k.profile, title: Self.serviceName(group.service), subtitle: k.account, route: .service(group.service)))
+            }
+        }
+        return rows
+    }
+
+    /// A key's variable name as plain words: "NOTION_TOKEN" on Notion reads "Token".
+    static func keyLabel(_ name: String, connector: String) -> String {
+        var words = name.lowercased().split(separator: "_").map(String.init)
+        if words.count > 1, words.first == connector.lowercased() { words.removeFirst() }
+        let text = words.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     public func connector(_ id: String) -> InstalledConnector? { store.installedConnectors.first { $0.id == id } }
@@ -65,8 +104,7 @@ public final class KeysStore {
 
     /// The row's sub-line: the agents connected, or "Not in use".
     public func line(for connector: String) -> String {
-        guard let who = available?.holders(of: connector) else { return "Connector" }
-        // v52 writes the agents' own ids, comma separated.
+        guard let who = holders(of: connector) else { return "Connector" }
         return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
     }
 
@@ -83,6 +121,7 @@ public final class KeysStore {
                     onePassword = true
                     composio = ConnectorsDemo.composio
                     modelAccounts = ConnectorsDemo.modelAccounts
+                    crossHarness = false
                 }
             }
             loaded = true
@@ -106,16 +145,24 @@ public final class KeysStore {
             if let rows = try? await client.kithConnectorsAvailable() { available = rows }
             if let status = try? await client.credentialStatus() { onePassword = status.onePasswordConnected }
             if let status = try? await client.composioStatus() { composio = status }
-            if let rows = try? await client.accounts() { modelAccounts = rows.accounts }
+            if let rows = try? await client.accounts() {
+                modelAccounts = rows.accounts
+                crossHarness = rows.crossHarness
+            }
         }
         await plugins
     }
 
-    /// Runs `op`, giving up with `KeysTimeout` when it takes longer than `limit`.
-    static func withTimeout<T: Sendable>(_ limit: Duration, _ op: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+    /// Runs `op`, giving up with `KeysTimeout` when it takes longer than `limit`. The timer is injectable for tests
+    /// (`sleep`), so a test can make it fire at once or never, without racing real time against main-actor work.
+    static func withTimeout<T: Sendable>(
+        _ limit: Duration,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        _ op: @escaping @MainActor @Sendable () async throws -> T
+    ) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await op() }
-            group.addTask { try await Task.sleep(for: limit); throw KeysTimeout() }
+            group.addTask { try await sleep(limit); throw KeysTimeout() }
             defer { group.cancelAll() }
             return try await group.next()!
         }
@@ -169,6 +216,69 @@ public final class KeysStore {
             available = try await client.kithConnectorsAvailable()
         } catch {
             changeError = error.localizedDescription
+        }
+    }
+
+    /// Signs in to a connector; the list is read again after, never patched.
+    func signIn(_ id: String, webAuthenticationSession: WebAuthenticationSession, openURL: OpenURLAction) async {
+        guard signingIn == nil else { return }
+        signingIn = id
+        changeError = nil
+        defer { signingIn = nil }
+        do {
+            try await ConnectorSignInFlow(model: store, webAuthenticationSession: webAuthenticationSession, openURL: openURL).signIn(id)
+            await load()
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
+    /// "When it's full": let a turn move to the other harness (on), or wait for the account to reset (off).
+    public func setCrossHarness(_ on: Bool) async {
+        let token = "cross-harness"
+        guard !busy.contains(token), crossHarness != on else { return }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            crossHarness = on
+            return
+        }
+        #endif
+        do {
+            let rows = try await store.ready().accountCrossHarness(value: on ? "on" : "off")
+            crossHarness = rows.crossHarness
+            modelAccounts = rows.accounts
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
+    /// Signs the computer out of a model account: its login is removed there and it leaves every list.
+    /// True when it went, so the page can close.
+    public func signOut(model account: String) async -> Bool {
+        let token = "model:" + account
+        guard !busy.contains(token) else { return false }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            modelAccounts = modelAccounts?.filter { $0.id != account }
+            return true
+        }
+        #endif
+        do {
+            let rows = try await store.ready().accountRemove(id: account)
+            modelAccounts = rows.accounts
+            crossHarness = rows.crossHarness
+            return true
+        } catch {
+            changeError = error.localizedDescription
+            return false
         }
     }
 

@@ -1,0 +1,16 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "checklist",
+      "items": [
+        {
+          "id": "a",
+          "label": "A"
+        }
+      ],
+      "fallback": "[ ] A"
+    }
+  ]
+}

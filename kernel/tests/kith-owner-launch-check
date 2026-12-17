@@ -10,7 +10,7 @@ set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 BASE=${1:-}
-T0=$(mktemp -d "${TMPDIR:-/tmp}/kith-owner-launch-check.XXXXXX"); T0=$(cd "$T0" && pwd -P)
+T0=$(mktemp -d "${TMPDIR:-/tmp}/kith-owner-launch-check.XXXXXX") || exit 1; T0=$(cd "$T0" && pwd -P)
 trap 'rm -rf "$T0"' EXIT
 fails=0
 expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fails=$((fails + 1)); fi; }
@@ -18,7 +18,7 @@ expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, 
 # launch KERNEL OUT [PROGRAM]: one owner run, normalised log in OUT; with a kith program, the one-shot is the program's.
 launch() {
   local kernel=$1 out=$2 ON_BIN=${3:-} T
-  T=$(mktemp -d "$T0/run.XXXXXX"); T=$(cd "$T" && pwd -P)
+  T=$(mktemp -d "$T0/run.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
   mkdir -p "$T/home" "$T/bin"
   (
     export HOME=$T/home KITH_HOME="$T/root" KITH_AUTH=$T/auth.json KITH_STATE=$T/state

@@ -5,12 +5,12 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated Secrets.tla / run.sh if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/secret-cards/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was last confirmed to describe the files below (origin/main, 2026-10-28; first at
-# ed2ceb63, after the secret cards and the limit cards were merged).
-SYNC=f5b92e19daddcfdfc92162abfc38be2b63dd3e4d
+# The commit at which the model was last confirmed to describe the files below (re-read 2026-12-10: every change since
+# 2026-10-28 is outside the model or an existing action; the rename closer in store/agent_rename.rs is a Known gap).
+SYNC=d00476f449e072288fd883a8dc1e2bca4330b9a8
 
 FILES=(
   serve/host/src/cards/secret.rs    # provide, respond, deny, grant, Slot, write_key, open_card, list_keys, revoke_key
@@ -25,6 +25,7 @@ FILES=(
   core/runtime/src/secrets/mod.rs   # the envelope the secret path writes through (put, get, list)
   core/runtime/src/authority/secret_writes.rs  # S-b: the core half of `kith-auth set` on the tombstone (the names, never a value)
   core/api/src/table/cards.rs       # the cards.provide row (owner only, values by the client)
+  serve/host/src/store/agent_rename.rs  # rekey_open_rows: a rename withdraws open cards, secret ones too (a Known gap in checks.tsv)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
@@ -35,7 +36,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
   echo "no covered file differs from $SYNC: the model still describes them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'When you change covered code'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   echo
   echo "commits touching them since:"

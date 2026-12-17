@@ -12,7 +12,7 @@ KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$KERNEL/.." && pwd)"
 REAL=${KITH_DIFFTEST_BIN:-}
 if [ -z "$REAL" ] || [ ! -x "$REAL" ]; then echo "skip: no Rust program (KITH_DIFFTEST_BIN)"; exit 0; fi
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-requires-switched-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-requires-switched-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/home/.kith TZ=UTC

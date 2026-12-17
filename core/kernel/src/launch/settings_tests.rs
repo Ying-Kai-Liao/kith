@@ -739,7 +739,7 @@ fn broad_bash_rules_are_stripped_for_untrusted_guests_only() {
 }
 
 #[test]
-fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_only() {
+fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_and_their_own() {
     let t = Tree::new();
     let kernel = t.root.join("kernel");
     let pkg = t.root.join("kith/agents/echo/role");
@@ -767,7 +767,16 @@ fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_on
         &pkg,
     )
     .unwrap();
-    assert_eq!(g["mcpServers"].as_object().unwrap().len(), 1);
+    // the guest's own connectors (what `mcp-config` made for them) next to the permit server; never the package file
+    let mut names: Vec<&str> = g["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["both", "kithpermit", "svc"]);
+    assert_eq!(g["mcpServers"]["both"]["command"], json!("granted"));
     assert_eq!(
         g["mcpServers"]["kithpermit"],
         json!({"command": "/usr/local/bin/kith", "args": ["kernel", "permit", "--kernel", kernel.display().to_string()]})
@@ -1168,4 +1177,25 @@ fn a_run_outbox_that_is_a_symlink_out_of_the_outbox_is_not_added() {
     t.run_outbox = Some(link.to_string_lossy().into_owned());
     let out = t.codex("kith/agents/echo", &[]).unwrap();
     assert_eq!(out.add_dirs, [real(&t, "kith/agents/echo")]);
+}
+
+/// The run-network rule a one-shot (`KITH_RUN_NETWORK`) and a chat lane (the launch json's `run_network`) share: the owner's,
+/// unless a reader's role did not say `network: open`. A guest never has it.
+#[test]
+fn the_run_network_rule_is_the_owners_unless_a_reader_is_not_open() {
+    assert!(
+        settings::run_network(true, false, false),
+        "an owner who reads no one else's text"
+    );
+    assert!(
+        !settings::run_network(true, true, false),
+        "a reader without network: open"
+    );
+    assert!(
+        settings::run_network(true, true, true),
+        "a reader with network: open"
+    );
+    for (reads, open) in [(false, false), (true, false), (true, true), (false, true)] {
+        assert!(!settings::run_network(false, reads, open), "a guest never");
+    }
 }

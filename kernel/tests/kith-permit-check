@@ -9,7 +9,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-permit-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-permit-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 PIDS=()
 trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
@@ -276,7 +276,7 @@ is "non-owner run with both: only the run token left" "$(stub ASK)/$(stub RUN)" 
 
 # --- escape grants (F11 step 2b): a yes-once widens the next launch only ------------------------------------------------------
 # A fake run socket answers consumeAccess from a file it deletes when it hands it out, like the host's compare-and-set.
-GD=$(mktemp -d /tmp/kpg.XXXXXX)
+GD=$(mktemp -d /tmp/kpg.XXXXXX) || exit 1
 cat > "$T/grants.py" <<'PY'
 import json, os, socket, sys
 sock, src, log = sys.argv[1:4]

@@ -6,7 +6,7 @@
 //! peer-descends-from-run check is the table's own injectable `ancestry` (a pid window instead of `ps`). Nothing here
 //! models the code: every property calls it. The line used is `consumeAccess`, the one guest method that needs no
 //! fields; recall, memory search and project-id are refused here (P5).
-//! Method: `.claude/skills/run-tokens/SKILL.md`. Run only these: `cargo test --bin kith runauth_props`.
+//! Run only these: `cargo test --bin kith runauth_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -76,6 +76,8 @@ fn build(specs: &[(usize, usize, usize)], bind: bool) -> (Arc<TokenTable>, Vec<L
                 trigger: None,
                 interactive: false,
                 schedule: None,
+                owner_channel: false,
+                team: None,
             };
             let grant = RunGrant::issue(&table, identity.clone()).unwrap();
             let pid = BASE + u32::try_from(i).unwrap() * SPACING;

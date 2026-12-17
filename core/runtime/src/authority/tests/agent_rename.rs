@@ -794,3 +794,46 @@ fn subcommands_are_the_scripts() {
     theirs.sort_unstable();
     assert_eq!(ours, theirs);
 }
+
+#[test]
+fn a_hand_moved_merge_deletes_own_account_rows_whose_kept_share_has_the_switch_off() {
+    // G5: the new name's membership row wins whole, so tommy's own-account rows carried from the old name's share go
+    // with the switch the kept row does not have; a person whose kept row has it on keeps theirs.
+    let mut rig = Rig::new(&world());
+    switched(&rig);
+    folder(&rig, NEW);
+    set_tables(
+        &mut rig,
+        &json!({
+            "members": {
+                OLD: {
+                    "tommy": {"preset": "member", "own_accounts": true},
+                    "veralyn": {"preset": "member", "own_accounts": true},
+                },
+                NEW: {"tommy": {"preset": "member"}, "veralyn": {"preset": "member", "own_accounts": true}},
+            },
+            "profiles": {
+                "googledrive/t-1": {"person": "tommy", "by_person": true},
+                "googledrive/v-1": {"person": "veralyn", "by_person": true},
+            },
+            "grants": {
+                "ask-kai@tommy": {"googledrive": "googledrive/t-1"},
+                "ask-kai@veralyn": {"googledrive": "googledrive/v-1"},
+            },
+        }),
+    );
+    let said = rename(&mut rig, OLD, NEW).unwrap();
+    assert_eq!(said["state"], "moving", "{said}");
+    let t = rig.tables();
+    assert!(
+        t["grants"].get("whos-kai@tommy").is_none(),
+        "{}",
+        t["grants"]
+    );
+    assert_eq!(
+        t["grants"]["whos-kai@veralyn"]["googledrive"],
+        "googledrive/v-1"
+    );
+    // the account itself is the person's, kept for their other agents
+    assert!(t["profiles"].get("googledrive/t-1").is_some());
+}

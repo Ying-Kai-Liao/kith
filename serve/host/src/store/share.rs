@@ -7,6 +7,9 @@ use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
+/// kv prefix: a person being forgotten whole (`<prefix><person>`), from the forget's start until the core removed them.
+const FORGETTING: &str = "forget.pending.";
+
 /// The bound part of an invite.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bound {
@@ -125,9 +128,10 @@ impl Store {
         Ok(())
     }
 
-    /// People of an earlier start of their account's contact: made under a base, or bound under an epoch (live or set
-    /// aside), below the base of the contact as it is live now. A fresh start forgets them whole (C2).
-    pub fn people_below_base(&self) -> Result<Vec<String>> {
+    /// People a forget is owed for: those of an earlier start of their account's contact (made under a base, or bound
+    /// under an epoch, live or set aside, below the base of the contact as it is live now; a fresh start forgets them
+    /// whole, C2), and those marked as being forgotten whose forget has not finished (their rows may already be gone).
+    pub fn people_to_forget(&self) -> Result<Vec<String>> {
         let c = self.db.locked();
         let mut st = c.prepare(
             "SELECT p.person_id FROM people p JOIN pc_contacts c ON c.user_id = p.for_user
@@ -137,11 +141,48 @@ impl Store {
               WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base
              UNION
              SELECT m.person_id FROM suspended_memberships m JOIN pc_contacts c ON c.user_id = m.user_id
-              WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base",
+              WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base
+             UNION
+             SELECT substr(k, length(?1) + 1) FROM kv WHERE substr(k, 1, length(?1)) = ?1",
+        )?;
+        let mut out: Vec<String> = st.query_map([FORGETTING], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        out.sort();
+        Ok(out)
+    }
+
+    /// Every person who has a membership here, live or set aside.
+    pub fn membership_people(&self) -> Result<std::collections::HashSet<String>> {
+        let c = self.db.locked();
+        let mut st =
+            c.prepare("SELECT person_id FROM memberships UNION SELECT person_id FROM suspended_memberships")?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// People whose account's contact has ended (a Remove, a leave from either side, a cloud removal), by their own row or a
+    /// membership of theirs (live or set aside). A paused person's contact is live, so they are not listed.
+    pub fn ended_people(&self) -> Result<Vec<String>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(
+            "SELECT p.person_id FROM people p JOIN pc_contacts c ON c.user_id = p.for_user WHERE c.live = 0
+             UNION
+             SELECT m.person_id FROM memberships m JOIN pc_contacts c ON c.user_id = m.user_id WHERE c.live = 0
+             UNION
+             SELECT m.person_id FROM suspended_memberships m JOIN pc_contacts c ON c.user_id = m.user_id WHERE c.live = 0",
         )?;
         let mut out: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         out.sort();
         Ok(out)
+    }
+
+    /// Marks `person` as being forgotten, before any of their rows go: the mark outlives a forget that fails or crashes
+    /// part-way, so the next pull finishes it.
+    pub fn mark_forgetting(&self, person: &str) -> Result<()> {
+        self.kv_set(&format!("{FORGETTING}{person}"), "1")
+    }
+
+    /// Clears the mark, once the core no longer names the person.
+    pub fn clear_forgetting(&self, person: &str) -> Result<()> {
+        self.kv_delete(&format!("{FORGETTING}{person}"))
     }
 
     /// Removes a person's own row and every invite, membership and set-aside row they have: what a forget keeps nothing of.
@@ -170,6 +211,25 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }
         tx.execute("DELETE FROM people WHERE person_id = ?1", [person])?;
+        // A guest's open sign-ins (their own accounts). Each one's account at Composio is owed a delete before the row goes,
+        // so nothing is forgotten while it still holds a token; one that finishes after this lands nowhere, because the
+        // finish re-reads its row under the lock this runs under (`market::own_accounts::finish`).
+        let pending = format!("{}{person}@", crate::market::composio::guest::PENDING);
+        let rows: Vec<String> = {
+            let mut st = tx.prepare("SELECT v FROM kv WHERE substr(k, 1, length(?1)) = ?1")?;
+            st.query_map([&pending], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in rows {
+            let Some(v) = serde_json::from_str::<serde_json::Value>(&raw).ok() else { continue };
+            if let Some(account) = v["accountId"].as_str() {
+                let owed = format!("{}{account}", crate::market::composio::guest::OWED);
+                let row = serde_json::json!({"accountId": account, "keyFp": v["keyFp"].as_str().unwrap_or_default()});
+                tx.execute("INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2)", [&owed, &row.to_string()])?;
+            }
+        }
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;
+        let rate = format!("{}{person}@", crate::market::composio::guest::RATE);
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [rate])?;
         tx.commit()?;
         Ok(open)
     }

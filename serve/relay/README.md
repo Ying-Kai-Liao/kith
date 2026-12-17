@@ -52,8 +52,6 @@ npm run typecheck
 
 ## Notifications and Live Activities
 
-See the [notification design](../docs/design/push-and-live-activity.md) for event
-copy, encrypted content, ActivityKit payloads, configuration and device acceptance.
 The Worker handles alerts and updates/ends for activities started on the phone.
 Dynamic Island shares the ActivityKit update stream. This Worker does not start
 activities remotely or refresh Home Screen widgets.

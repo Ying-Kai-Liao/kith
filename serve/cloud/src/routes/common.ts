@@ -187,7 +187,7 @@ export async function memberComputer(c: Ctx, id: string, userId: string): Promis
 
 // ---- shared pieces ----
 
-export function computerView(r: ComputerRow & { access?: ComputerAccess | null; role?: ComputerRole }): CloudComputer {
+export function computerView(r: ComputerRow & { access?: ComputerAccess | null; role?: ComputerRole; membership_id?: string | null }): CloudComputer {
   return {
     role: r.role ?? "owner",
     computerId: r.id,
@@ -201,6 +201,8 @@ export function computerView(r: ComputerRow & { access?: ComputerAccess | null; 
     lastSeenAt: r.last_seen_at,
     claimedAt: r.claimed_at,
     access: r.access ?? null,
+    // The membership a member holds, so the app names it when leaving.
+    ...(r.membership_id ? { membershipId: r.membership_id } : {}),
   };
 }
 

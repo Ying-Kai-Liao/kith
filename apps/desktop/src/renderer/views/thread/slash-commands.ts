@@ -1,5 +1,5 @@
 // The composer's `/` commands, listed while the draft is just `/partial`: a skill fills in `/<id> `, and the host turns that message into "read this skill first"
-// (host/src/market/skills.rs `expand_command`). docs/features/marketplace.md, "Commands".
+// (host/src/market/skills.rs `expand_command`).
 import type { Bot } from '../../../shared/models.ts'
 
 // Fast mode was the one built-in: a kith agent has none (the CLI has no such setting), so only skills remain.

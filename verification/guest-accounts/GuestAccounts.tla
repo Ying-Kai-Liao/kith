@@ -15,7 +15,12 @@
      AllowInTx      the grant write re-reads the owner's switch and the person's state in its own transaction
      NoFallback     a guest run's connector comes only from agent@person, never the agent's own (owner) row
      PerCall        every call re-checks: person live, the row still names the account, the profile is the caller's
-     GoneDeletes    remove/leave delete the person's own accounts (tokens), not only their grants
+     (Not modelled: a guest who ends a contact they created stays live in the core, so a late sign-in can still make an
+     account. It lasts until the next host pass, which ends it, and it can't be used: the switch is off, so no row
+     names it.)
+     GoneDeletes    the core's removal (forget_whole, a fresh start of a contact) deletes the person's own accounts
+     EndDeletes     an End (Remove, a leave from either side, a cloud removal, a forget) deletes them whatever the core
+                    keeps of the person: the host sweep reads every ended contact, on every pass (own_accounts.rs end_marks)
      RenameTogether a rename moves the profile's person and the agent@person key in the same write
      FinishCanon    a finish files the profile under canonical(id it carries), not the id as carried
      GrantCanon     myAccountUse writes agent@canonical(id), not agent@<the id the device sent>
@@ -26,7 +31,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS NP, MaxE, MaxInc, MaxRuns, MaxRen,
-          FinishFence, AllowInTx, NoFallback, PerCall, GoneDeletes,
+          FinishFence, AllowInTx, NoFallback, PerCall, GoneDeletes, EndDeletes,
           RenameTogether, FinishCanon, GrantCanon, LookupCanon, NoReuse, CutTurnsOff
 
 P    == 1..NP
@@ -34,7 +39,7 @@ Ids  == 1..(NP + MaxRen)
 Incs == 1..MaxInc
 OA   == MaxInc + 1            \* the agent's own row: the owner's account, always live
 
-VARIABLES status,   \* [P -> {"live","susp","gone"}]
+VARIABLES status,   \* [P -> {"live","susp","ended","gone"}]; ended = suspended and the contact ended (no undo)
           epoch,    \* [P -> 0..MaxE] the person's start: bumped on remove/leave
           cur,      \* [P -> Ids] the person's id now
           was,      \* [P -> SUBSET Ids] the ids they had (people.was)
@@ -130,17 +135,27 @@ Disconnect(p) ==          \* the guest takes an account back from their own list
        /\ grant' = [i \in Ids |-> IF grant[i] = inc THEN 0 ELSE grant[i]]
   /\ UNCHANGED <<status, epoch, cur, was, nextId, real, nextInc, pending, allow, reqs, moves, runs, bad, cutG>>
 
-Gone(p) ==                \* the owner's remove, or the guest's leave
-  /\ status[p] \in {"live", "susp"}
+Gone(p) ==                \* the core's removal (person_remove: forget_whole, or a fresh start of the contact)
+  /\ status[p] \in {"live", "susp", "ended"}
   /\ epoch[p] < MaxE
   /\ status' = [status EXCEPT ![p] = "gone"]
   /\ epoch' = [epoch EXCEPT ![p] = @ + 1]
-  /\ grant' = [grant EXCEPT ![cur[p]] = 0]                 \* forget(): agent@<id now> only (write.rs:293, revoke.rs:686)
+  /\ grant' = [i \in Ids |-> IF i \in Held(p) THEN 0 ELSE grant[i]]   \* forget() under every id they went by (revoke.rs person_remove)
   /\ allow' = [allow EXCEPT ![p] = FALSE]
   /\ prof' = IF GoneDeletes                                \* P4: every id they went by
                THEN [i \in Incs |-> IF prof[i] \in Held(p) THEN 0 ELSE prof[i]]
                ELSE prof
   /\ UNCHANGED <<cur, was, nextId, real, nextInc, pending, reqs, moves, runs, bad, cutG>>
+
+End(p) ==                 \* the owner's Remove, a leave from either side, a cloud removal: the contact ends, the core keeps the person
+  /\ status[p] \in {"live", "susp"}
+  /\ status' = [status EXCEPT ![p] = "ended"]
+  /\ grant' = IF EndDeletes THEN [i \in Ids |-> IF i \in Held(p) THEN 0 ELSE grant[i]] ELSE grant
+  /\ allow' = IF EndDeletes THEN [allow EXCEPT ![p] = FALSE] ELSE allow
+  /\ prof' = IF EndDeletes                                \* every id they went by; no undo brings one back
+               THEN [i \in Incs |-> IF prof[i] \in Held(p) THEN 0 ELSE prof[i]]
+               ELSE prof
+  /\ UNCHANGED <<epoch, cur, was, nextId, real, nextInc, pending, reqs, moves, runs, bad, cutG>>
 
 \* ---- the owner's side
 AllowOn(p) ==
@@ -175,7 +190,7 @@ Undo(p) ==
   /\ UNCHANGED <<epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
 Readd(p) ==               \* a fresh invite after a remove/leave: a new start, nothing carried over
-  /\ status[p] = "gone"
+  /\ status[p] \in {"gone", "ended"}
   /\ status' = [status EXCEPT ![p] = "live"]
   /\ UNCHANGED <<epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
@@ -239,7 +254,7 @@ EndRun(r) ==
 
 Next ==
   \/ \E p \in P : \/ Disconnect(p) \/ Gone(p) \/ AllowOn(p) \/ AllowOff(p) \/ OwnerCut(p)
-                  \/ Suspend(p) \/ Undo(p) \/ Readd(p) \/ Rename(p)
+                  \/ End(p) \/ Suspend(p) \/ Undo(p) \/ Readd(p) \/ Rename(p)
                   \/ \E d \in Held(p) : StartSignIn(p, d) \/ RequestGrant(p, d) \/ StartRun(p, d)
   \/ \E s \in pending : FinishSignIn(s)
   \/ \E r \in reqs : WriteGrant(r)
@@ -250,7 +265,7 @@ Spec == Init /\ [][Next]_vars
 
 \* ---- properties
 TypeOK ==
-  /\ status \in [P -> {"live", "susp", "gone"}]
+  /\ status \in [P -> {"live", "susp", "ended", "gone"}]
   /\ cur \in [P -> Ids]
   /\ prof \in [Incs -> 0..(NP + MaxRen)]
   /\ grant \in [Ids -> 0..MaxInc]
@@ -262,11 +277,11 @@ NoCallAfterCut == "after-cut" \notin bad
 \* G3 every call is covered by the person's agent@person row as it is now
 CallGranted == "no-grant" \notin bad
 \* G4 a removed or departed guest has no account on the host, and no late finish makes one
-NoAccountWhenGone == \A p \in P : status[p] = "gone" => \A i \in Incs : real[i] = p => prof[i] = 0
+NoAccountWhenGone == \A p \in P : status[p] \in {"gone", "ended"} => \A i \in Incs : real[i] = p => prof[i] = 0
 \* G5 a row exists only while the owner's switch is on for its person, who is not gone, and names their live account
 GrantNeedsAllow == \A i \in Ids : grant[i] # 0 =>
                      LET q == Canon(i) IN
-                       /\ q # 0 /\ allow[q] /\ status[q] # "gone"
+                       /\ q # 0 /\ allow[q] /\ status[q] \notin {"gone", "ended"}
                        /\ prof[grant[i]] # 0 /\ real[grant[i]] = q
 \* G7 a rename keeps them together: every row is keyed by a person's id now and names a profile filed under that id;
 \*    every live profile is filed under the id now of the person who consented (so their list shows it)

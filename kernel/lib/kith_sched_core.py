@@ -125,6 +125,9 @@ def runs_of(agent=None, jid=None, timeout=60, **kw):
         run = {'agent': v['agent'], 'id': v['id'], 'at': v.get('at'), 'why': v.get('why'), 'pid': v.get('pid'),
                'log': v.get('log') or (None if v.get('state') in ('queued', 'cancelled') else log_of(v['agent'], v['id'], v.get('at'))),
                'running': bool(v.get('running')), '_state': v.get('state')}
+        for k in ('startedAt', 'finishedAt'):   # ms; a run still going, or an old row, has no finish
+            if v.get(k) is not None:
+                run[k] = v[k]
         if v.get('state') == 'failed':
             run['error'] = v.get('outcome') or 'failed'
         out[(v['agent'], v['id'])] = run

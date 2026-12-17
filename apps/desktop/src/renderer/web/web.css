@@ -257,11 +257,44 @@
 .web-notice.signIn {
   color: var(--text);
 }
-.web-shared { margin: 4px 8px 8px; font-size: var(--text-footnote); }
-.web-shared summary { cursor: pointer; }
-.web-shared ul { list-style: none; margin: 4px 0; padding: 0; }
-.web-shared li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .web-level { opacity: 0.7; }
+.web-shared-row { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 2px 0 6px; font-size: var(--text-footnote); }
+
+/* ---- "Shared with you" as a page, and the guest's own accounts (designer's guest-accounts spec) ---- */
+.web-page { height: 100%; overflow-y: auto; padding: 12px 20px 32px; max-width: 560px; display: flex; flex-direction: column; gap: 18px; }
+.web-page-back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; border: 0; background: none; color: var(--secondary); font: inherit; cursor: pointer; padding: 4px 0; }
+@media (min-width: 720px) { .web-main .web-page-back { display: inline-flex; } }
+.web-page-title { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 600; text-wrap: balance; }
+.web-page-section { display: flex; flex-direction: column; gap: 6px; }
+.web-page-head { margin: 0; font-size: var(--text-footnote); font-weight: 600; color: var(--secondary); }
+.web-page-line { margin: 0; }
+.web-page-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.web-page-list > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--kith-line, var(--border)); }
+.web-page-list > li:last-child { border-bottom: 0; }
+.web-page-note { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; padding: 12px; border-radius: 12px; background: var(--bubble-user); font-size: var(--text-callout); }
+.web-page-note a { color: var(--secondary); }
+.web-fine.warn, .web-acct-sub.warn { color: var(--warning, #b7791f); }
+.web-acct-list > li { padding: 4px 0; }
+.web-acct-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 0; cursor: pointer; }
+.web-acct-main:disabled { cursor: default; }
+.web-acct-logo { flex: none; border-radius: 10px; }
+.web-acct-text { display: flex; flex-direction: column; min-width: 0; }
+.web-acct-name { font-weight: 600; }
+.web-acct-sub { font-size: var(--text-footnote); color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web-acct-pill { flex: none; border: 1px solid var(--kith-line, var(--border)); background: none; color: inherit; font: inherit; font-weight: 600; font-size: var(--text-footnote); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+.web-acct-page { display: flex; flex-direction: column; gap: 18px; }
+.web-acct-head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.web-kept a { color: inherit; }
+button.web-danger.web-danger { color: var(--danger); }
+button.web-ink.web-ink { background: var(--kith-ink, #14161b); color: var(--kith-ground, #fff); }
+button.web-ink.web-ink:disabled { opacity: 0.4; }
+.web-link { border: 0; background: none; color: var(--secondary); font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+.web-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 999px; background: var(--kith-ink, #14161b); color: var(--kith-ground, #fff); font-size: var(--text-callout); }
+.web-connect { padding: 24px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.web-connect-wait { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.web-connect-wait p { margin: 0; }
+/* Switches here are ink, not the accent purple. */
+.switch.ink .switch-track.on { background: var(--kith-ink, #14161b); }
 
 /* ---- People and the person chat (designer's person-chat-4a spec) ---- */
 .web-face {
@@ -562,3 +595,20 @@
   font-size: var(--text-footnote);
   color: var(--secondary);
 }
+.web-acct-use .switch { width: auto; flex: none; }
+.web-page-head-owner { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding-top: 4px; }
+.web-page-list > .web-agent-row, .web-page-list > .web-acct-use, .web-page-list.web-kept > li, .web-page-list.web-connect-lines > li { justify-content: flex-start; }
+.web-grow { flex: 1; min-width: 0; }
+.web-state-line { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-footnote); color: var(--secondary); }
+.web-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tertiary); }
+.web-dot.ok { background: var(--success, #2f9e5f); }
+.web-dot.warn { background: var(--warning, #b7791f); }
+.web-ext { color: inherit; text-decoration: none; }
+.web-buttons.web-buttons-end { flex-direction: row; justify-content: flex-end; gap: 8px; }
+.web-page-list.web-connect-lines > li { align-items: flex-start; flex-direction: row; }
+.web-connect-lines .web-acct-text { gap: 2px; }
+
+/* Buttons in the connect sheet's result phases sit in the same right-aligned row as the form's, not centred like the text above. */
+.web-connect-wait .web-buttons { align-self: stretch; }
+/* The Shared-with-you column is centred on wide web. */
+.web-page[data-screen="shared-with-you"] { width: 100%; max-width: 520px; margin-inline: auto; }

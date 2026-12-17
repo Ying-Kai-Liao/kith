@@ -2,7 +2,7 @@
 //! host's people mirror or from the core's authority (`people.list` over the owner socket). People, grants and
 //! suspensions are generated and loaded into both; events are generated; `event_for_with` is run with each answer.
 //! A core that does not answer drops what an invitee would get (fail closed) and leaves the owner's events alone.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test authority_props`.
+//! Run only these: `cargo test authority_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

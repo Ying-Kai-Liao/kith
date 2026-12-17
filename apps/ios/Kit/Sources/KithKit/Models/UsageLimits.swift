@@ -167,7 +167,7 @@ public struct BotsCap: Codable, Hashable, Sendable {
     public var cap: Double?
     public var spent: Double
 
-    /// "$3.00 of $50", or what they spent when there is no cap.
+    /// "$3 of $50", or what they spent when there is no cap.
     public var line: String {
         cap.map { Spend.of(spent, $0, cents: true) } ?? "\(Spend.money(spent, cents: true)) this month"
     }
@@ -243,7 +243,7 @@ public enum Spend {
     /// The rows Usage shows before "N more".
     public static let shownAgents = 6
 
-    /// "$6,667" from $10 up, "$2.92" below, or with `cents` always ("$289.01").
+    /// "$6,667" from $10 up, "$2.92" below, or with `cents` always ("$289.01"); a whole-dollar amount never shows ".00".
     public static func money(_ x: Double, cents: Bool = false) -> String {
         let f = NumberFormatter()
         f.locale = Locale(identifier: "en_US")
@@ -252,7 +252,7 @@ public enum Spend {
             f.maximumFractionDigits = 0
             return "$" + (f.string(from: NSNumber(value: x.rounded())) ?? "\(Int(x.rounded()))")
         }
-        f.minimumFractionDigits = 2
+        f.minimumFractionDigits = (x * 100).rounded().truncatingRemainder(dividingBy: 100) == 0 ? 0 : 2
         f.maximumFractionDigits = 2
         return "$" + (f.string(from: NSNumber(value: x)) ?? String(format: "%.2f", x))
     }

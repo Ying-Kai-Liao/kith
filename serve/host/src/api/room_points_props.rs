@@ -3,7 +3,7 @@
 //! event fan-out `event_for_bot` for every stored entry, as a catch-up would send them). The oracle is the newest `seq`
 //! that existed just before each add call, kept outside the host. After any history, no door returns an entry at or
 //! below the latest add point, none from a gap while the bot was out, and an edit of an old entry (a new `rev`) does
-//! not bring it back. Method: `.claude/skills/invitee-access/SKILL.md`. Run only this: `cargo test room_points_props`.
+//! not bring it back. Run only this: `cargo test room_points_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -9,7 +9,7 @@ public struct FeedView: View {
     let composer: FeedComposer?
     /// Computers this account was invited to: their `memberFeed` posts merge in by time.
     let members: [FeedMemberSource]
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
     let attach: FeedAttach?
     /// "Your turn": the open asks of every owned computer, and where a key row opens.
     let asks: [FeedAskSource]
@@ -20,7 +20,7 @@ public struct FeedView: View {
 
     public init(feed: FeedStore?, composer: FeedComposer?, members: [FeedMemberSource] = [], attach: FeedAttach? = nil, asks: [FeedAskSource] = [],
                 onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void = { _, _, _ in },
-                onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
+                onOpenChat: @escaping FeedOpenChat) {
         self.feed = feed
         self.composer = composer
         self.members = members
@@ -34,7 +34,7 @@ public struct FeedView: View {
     public init(store: BotStore?, stores: [BotStore], members: [FeedMemberSource] = [], attach: FeedAttach? = nil,
                 memberAsks: [FeedAskSource] = [],
                 onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void,
-                onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
+                onOpenChat: @escaping FeedOpenChat) {
         self.init(feed: store?.feed, composer: store?.feedComposer, members: members, attach: attach,
                   asks: stores.map { FeedAskSource(store: $0) } + memberAsks,
                   onOpenAsk: onOpenAsk, onOpenChat: onOpenChat)
@@ -49,9 +49,9 @@ public struct FeedView: View {
             .askSheet($askSheet, sources: asks)
             .fullScreenCover(item: $page) { route in
                 if let feed {
-                    FeedPageReader(route: route, feed: feed) { chat, entry in
+                    FeedPageReader(route: route, feed: feed) { chat, entry, thread, factAt in
                         page = nil
-                        onOpenChat(chat, entry)
+                        onOpenChat(chat, entry, thread, factAt)
                     }
                 }
             }

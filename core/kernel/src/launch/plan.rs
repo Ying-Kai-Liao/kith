@@ -213,6 +213,9 @@ pub fn plan_in(
     let a = parse_args(argv);
     let mut env = env0;
     sync_env(&mut env);
+    // What an enclosing launch exported for its own agent goes before this launch sets anything (the mark is the caller's,
+    // so it may only take out inherited values); this launch's own exports are set further down.
+    secrets::scrub_service_env(&mut env);
     // Windows: a process has `USERPROFILE`, and `HOME` only under Git Bash, which spells it `/c/Users/x` (no drive: not a
     // path here). Every rule below reads the home as `HOME`, so it is the profile folder unless it is already a Windows path.
     #[cfg(not(unix))]
@@ -1239,7 +1242,7 @@ pub fn plan_in(
             env: &envf,
         })
     };
-    let out = match out {
+    let mut out = match out {
         Ok(o) => o,
         Err(r) => {
             say(&r.message);
@@ -1316,7 +1319,17 @@ pub fn plan_in(
     // ---- the MCP servers
     // The granted shared services, in process (P1-15). Only the owner's run gets them (`mcp::merged`), so a guest's launch
     // neither reads the keys nor needs the core for them.
-    let granted: Option<Value> = if p_owner {
+    // A guest's Claude run also gets their own connectors (guest-own-connectors I2): never in a room, a helper or nested run
+    // (`nested`), on another engine, or for a bot guest (`mcp_config` leaves bots out itself). `mcp_config` reads the person's
+    // row alone, so what the guest holds is what the host's per-call check lets through.
+    let guest_connectors = guest_gets_connectors(
+        p_owner,
+        claude,
+        nested,
+        &person,
+        get(&env, "KITH_ROOM_MEMBERS"),
+    );
+    let granted: Option<Value> = if p_owner || guest_connectors {
         let mut sctx = secrets::Ctx::from_process(kernel);
         sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
         let starter = secrets::exec_program(
@@ -1341,14 +1354,17 @@ pub fn plan_in(
         None
     };
     // The non-secret env of the services this agent opted into (`env_from`), for an engine whose sandbox can't ask the core.
-    // Owner runs only; a name already set stays as it is.
-    if p_owner {
+    // Owner runs only; a name already set stays as it is. What an enclosing launch exported was taken out at the top.
+    let service_vars = if p_owner {
         let mut sctx = secrets::Ctx::from_process(kernel);
         sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
         let made = secrets::service_env(&sctx, &env, agent);
         made.notes.iter().for_each(|n| say(n));
-        secrets::apply_service_env(&mut env, made.vars);
-    }
+        made.vars
+    } else {
+        Vec::new()
+    };
+    secrets::apply_service_env(&mut env, service_vars);
     let merged = mcp::merged(
         p_owner,
         permit_bin.as_deref(),
@@ -1362,6 +1378,9 @@ pub fn plan_in(
     })?;
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut mcp_servers = merged["mcpServers"].clone();
+    if guest_connectors {
+        allow_guest_servers(&mcp_servers, &mut out.allowed_tools, settings_val.as_mut());
+    }
     // The step broker (design 2026-12-07-sandboxed-service-steps, B2): a codex run of an agent whose pinned package declares
     // `steps:` or `calls:` reaches those services' secrets only through this server, which codex starts outside its box. The
     // owner's own top-level run alone (S5): never a guest's, a bot guest's, a room's or a helper's (a nested launch).
@@ -1379,7 +1398,7 @@ pub fn plan_in(
         servers.insert(name.clone(), entry.clone());
         broker = Some((name, entry));
     }
-    let mcp_arg = if p_owner {
+    let mcp_arg = if p_owner || mcp_servers.as_object().is_some_and(|s| s.len() > 1) {
         pyjson::dumps(&json!({"mcpServers": mcp_servers}))
     } else {
         guest_mcp_arg(permit_bin.as_deref(), kernel)
@@ -1422,6 +1441,120 @@ pub fn plan_in(
         permit_mcp: guest_mcp_arg(permit_bin.as_deref(), kernel),
         granted: with_broker(granted, broker),
     })
+}
+
+/// Whether a guest's launch asks `mcp_config` for the guest's own connectors: a top-level Claude run for a person, not a
+/// room's (its person id or `KITH_ROOM_MEMBERS`), not a helper's or any nested one. Bot guests are left out by `mcp_config`.
+fn guest_gets_connectors(
+    owner: bool,
+    claude: bool,
+    nested: bool,
+    person: &str,
+    room_members: &str,
+) -> bool {
+    !owner
+        && claude
+        && !nested
+        && !person.is_empty()
+        && !super::room::is_room_person(person)
+        && room_members.is_empty()
+}
+
+/// A guest's Claude run is allowed the tools of exactly the servers in its config, `mcp__<server>` each (never `mcp__*`, never the
+/// permit server, which has its own rules), so the connectors work without a prompt for the person who owns them and the
+/// session's allowed tools change with the set (the host reloads a loaded session on that).
+fn allow_guest_servers(servers: &Value, allowed: &mut Vec<String>, settings: Option<&mut Value>) {
+    let rules: Vec<String> = servers
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.keys())
+        .filter(|k| *k != "kithpermit")
+        // how Claude Code names a server in a tool: anything outside [A-Za-z0-9_-] becomes `_`
+        .map(|k| {
+            let n: String = k
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            format!("mcp__{n}")
+        })
+        .collect();
+    if rules.is_empty() {
+        return;
+    }
+    let add = |list: &mut Vec<String>| {
+        for r in &rules {
+            if !list.contains(r) {
+                list.push(r.clone());
+            }
+        }
+    };
+    add(allowed);
+    if let Some(Value::Array(a)) = settings
+        .and_then(|s| s.get_mut("permissions"))
+        .and_then(|p| p.get_mut("allow"))
+    {
+        let mut have: Vec<String> = a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        add(&mut have);
+        *a = have.into_iter().map(Value::from).collect();
+    }
+}
+
+#[cfg(test)]
+mod guest_connector_tests {
+    use super::{allow_guest_servers, guest_gets_connectors};
+    use serde_json::json;
+
+    #[test]
+    fn a_guest_is_allowed_exactly_the_servers_of_its_config() {
+        let servers = json!({"kithpermit": {}, "gmail": {}, "my.drive": {}});
+        let mut allowed = vec!["Bash(x)".to_owned()];
+        let mut settings = json!({"permissions": {"allow": ["Bash(x)"]}});
+        allow_guest_servers(&servers, &mut allowed, Some(&mut settings));
+        assert_eq!(allowed, ["Bash(x)", "mcp__gmail", "mcp__my_drive"]);
+        assert_eq!(settings["permissions"]["allow"], json!(allowed));
+        // permit alone adds nothing
+        let mut none = vec![];
+        allow_guest_servers(&json!({"kithpermit": {}}), &mut none, None);
+        assert_eq!(none, Vec::<String>::new());
+    }
+
+    #[test]
+    fn only_a_top_level_claude_run_for_a_person_asks_for_their_connectors() {
+        assert!(guest_gets_connectors(false, true, false, "sam", ""));
+        assert!(
+            !guest_gets_connectors(false, false, false, "sam", ""),
+            "another engine"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, true, "sam", ""),
+            "a helper or nested run"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "room-7", ""),
+            "a room person"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "sam", "sam,pat"),
+            "a room's members"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "", ""),
+            "no person"
+        );
+        assert!(
+            !guest_gets_connectors(true, true, false, "kai", ""),
+            "the owner has its own path"
+        );
+    }
 }
 
 /// What stops a run for anyone but the owner on Windows (WI6, fail closed): an invited person, a bot guest or a room's people

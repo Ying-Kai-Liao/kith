@@ -10,7 +10,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-guest-door-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-guest-door-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'pkill -9 -f "$T/" 2>/dev/null; rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME="$T/kith" KITH_STATE=$T/state KITH_AUTH=$T/auth.json

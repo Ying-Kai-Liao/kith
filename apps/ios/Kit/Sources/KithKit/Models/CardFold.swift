@@ -6,6 +6,11 @@ public struct CardFold: Equatable, Sendable {
     public var ok: Bool
     public var text: String
 
+    public init(ok: Bool, text: String) {
+        self.ok = ok
+        self.text = text
+    }
+
     /// Nil while the card is pending, or while an old run still holds the session an approval resumes in (that card
     /// keeps its held row, so it stays whole).
     public static func of(_ entry: Entry) -> CardFold? {

@@ -21,7 +21,7 @@ ROOT="$(cd "$TESTS/../.." && pwd)"
 G=/usr/bin/grep; [ -x $G ] || G=grep
 
 if [ "${1:-}" = "--selftest" ]; then
-  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-keys-check.XXXXXX")
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-keys-check.XXXXXX") || exit 1
   trap 'rm -rf "$T"' EXIT
   copy() {   # copy NAME -> a fresh copy of what this check reads, at $T/NAME
     mkdir -p "$T/$1/.github/workflows"
@@ -156,7 +156,7 @@ for s in "$V"/*/smoke.txt; do
 done
 
 # 4. The key itself, on a throwaway git copy of verification/.
-K=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-keys.XXXXXX")
+K=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-keys.XXXXXX") || exit 1
 cp -R "$V" "$K/verification"
 g() { git -C "$K" -c user.name=check -c user.email=check@invalid "$@" >/dev/null; }
 g init -q; g add -A; g commit -qm base

@@ -505,6 +505,7 @@ async fn rotation_replaces_the_key_in_one_step() {
 /// Every method name the router has an arm for, as the member walk reads them from the sources.
 fn router_methods() -> BTreeSet<String> {
     let sources = [
+        include_str!("my_accounts.rs"),
         include_str!("bots.rs"),
         include_str!("calls.rs"),
         include_str!("cards.rs"),

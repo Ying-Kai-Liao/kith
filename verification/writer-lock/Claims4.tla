@@ -34,7 +34,7 @@
 (* never revoked. The lock is "a process of another claim is writing".      *)
 (*                                                                          *)
 (* Source: origin/rust-rebuild 1720d27e (M3-12 re-sync; the one sha for     *)
-(* this module and the skill's table; the code of cf308ebc plus M3-10c to   *)
+(* this module; the code of cf308ebc plus M3-10c to                         *)
 (* M3-10f, M2-23, K2 and the kill re-send, read change by change), re-read  *)
 (* at f9b5e509 (2026-11-17: the M3 core writer, the claims step, rule K,    *)
 (* L-clear; results4.md): no action changed, rule K is CoreRestart.         *)

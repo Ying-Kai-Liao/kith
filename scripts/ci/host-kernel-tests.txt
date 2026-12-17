@@ -51,6 +51,7 @@ src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
 src/api/share_tests.rs	api::share_tests::
+src/api/leave_tests.rs	api::leave_tests::
 src/api/contract_tests.rs	api::contract_tests::
 src/remote/peers.rs	remote::peers::tests::
 src/api/room_secrets_props.rs	api::room_secrets_props::
@@ -75,3 +76,6 @@ src/detached/core_ask_launch_tests.rs	detached::core_ask_launch_tests::
 src/market/mirror.rs	market::mirror::tests::
 src/market/migrate_tests.rs	market::migrate::tests::
 src/api/migrate_core_tests.rs	api::migrate_core_tests::
+src/api/my_accounts_tests.rs	api::my_accounts_tests::
+src/agent/bot/writer_source_tests.rs	agent::bot::writer_turn::source_tests::
+src/runauth/ask_agent.rs	runauth::ask_agent::tests::

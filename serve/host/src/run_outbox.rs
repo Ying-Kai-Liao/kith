@@ -345,12 +345,7 @@ fn post(
             snapshots.iter_mut().for_each(files::Snapshot::commit);
             // Told every time, not only when added: a restart between the entry and the mark must still leave the row its reply.
             if let Some(f) = &meta.follow_up {
-                crate::followups::sweep::mark_fired(
-                    &hub.store,
-                    &f.job,
-                    Some((chat, &entry.id)),
-                    crate::store::now_ms(),
-                );
+                crate::followups::sweep::mark_fired(&hub.store, &f.id, Some((chat, &entry.id)), crate::store::now_ms());
             }
             if added {
                 if meta.via == "schedule" {
@@ -389,6 +384,7 @@ fn feed_posts(
     if meta.via == "schedule"
         && let Some(job) = &meta.job
     {
+        let mut news_lead = None;
         let (file, kind) = match snapshots.first().map(|s| crate::feed::host::routine_file(&s.meta)) {
             Some((attachment, kind)) => {
                 // An html file is the routine's own page card: it gets no second one.
@@ -396,6 +392,11 @@ fn feed_posts(
                     shared.remove(0);
                 }
                 (Some(attachment), kind)
+            }
+            None if data["richCard"]["type"] == "news" => {
+                let (stack, lead) = crate::feed::host::news_feed(&data["richCard"]);
+                news_lead = Some(lead).filter(|l| !l.is_empty());
+                (stack, "news")
             }
             None if data.get("richCard").is_some() => (None, "news"),
             None => (None, "plain"),
@@ -409,7 +410,7 @@ fn feed_posts(
                 entry: Some(&entry.id),
                 key: format!("job:{job}"),
                 name: &rich_card::job_name(job),
-                text,
+                text: news_lead.as_deref().unwrap_or(text),
                 ok: true,
                 attachment: file,
                 kind: Some(kind),

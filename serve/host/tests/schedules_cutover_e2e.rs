@@ -596,6 +596,13 @@ async fn a_rollback_while_a_detached_run_goes_on_leaves_kith_sched_skipping_that
         .query_row("SELECT pid FROM claims WHERE state = 'running' AND kind = 'external'", [], |r| r.get(0))
         .ok();
     assert_eq!(claim_pid, Some(i64::from(pid)), "the run attached its own pid to its claim");
+    // The core's job listing (what the host's follow-ups sweep reads) shows the fire as the job's last run.
+    let ls =
+        lab.kith(&["kernel", "core-call", "schedule.jobs", "--params-stdin"]).stdin(Stdio::null()).output().unwrap();
+    let jobs: Value = serde_json::from_slice(&ls.stdout).unwrap_or_else(|_| panic!("{}", text(&ls)));
+    let last = &jobs["jobs"].as_array().unwrap().iter().find(|j| j["id"] == "hourly").unwrap()["last"];
+    assert_eq!(last["slot"], lab.fires()[0].2.as_str(), "{jobs}");
+    assert_eq!(last["running"], true, "{jobs}");
 
     // Neither the host nor the core daemon is up, and the run goes on.
     lab.stop_host(host);

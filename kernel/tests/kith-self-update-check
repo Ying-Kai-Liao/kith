@@ -10,7 +10,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-self-update-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-self-update-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME="$T/kith home"   # a space in the path, as on /Volumes/Macos 1TB

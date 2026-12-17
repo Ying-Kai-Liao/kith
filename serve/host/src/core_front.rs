@@ -504,6 +504,8 @@ pub fn resolve_run_in(paths: &Paths, token: &str, pid: u32) -> Option<crate::run
         trigger: text("trigger"),
         interactive: false,
         schedule: None,
+        owner_channel: false,
+        team: None,
         members: a
             .get("members")
             .and_then(Value::as_array)

@@ -26,6 +26,18 @@ public extension HostClient {
         let _: Empty = try await call("revokeKey", Body(agent: agent, service: service, profile: profile), timeout: 30)
     }
 
+    /// Lets one agent use a key already saved. Names only; no value passes. Owner only.
+    func grantKey(agent: String, service: String, profile: String) async throws {
+        struct Body: Encodable { var agent: String; var service: String; var profile: String }
+        let _: Empty = try await call("grantKey", Body(agent: agent, service: service, profile: profile), timeout: 30)
+    }
+
+    /// Opens a Key card for `grant` in the owner's chat (`kith keys add`); the value is typed into that card, never here.
+    func openKeyCard(service: String, profile: String, grant: String) async throws {
+        struct Body: Encodable { var service: String; var profile: String; var grant: String }
+        let _: Empty = try await call("openKeyCard", Body(service: service, profile: profile, grant: grant), timeout: 30)
+    }
+
     /// What "Always allow" remembered for an agent in auto mode (serve/host/src/cards/autoallow.rs). Owner only.
     func allowedRules(agent: String) async throws -> AllowedList {
         struct Body: Encodable { var agent: String }

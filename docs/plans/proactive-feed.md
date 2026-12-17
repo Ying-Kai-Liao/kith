@@ -201,18 +201,15 @@ token. No new key scheme. The agent picks the slug (`trip-taipei-2026-12`), and 
 1. **Content hash.** The row stores `content_hash` = hash of (kind, title, line, normalized attachment without person
    marks). A topic write whose hash equals the row's is a no-op: no rev, no event, no bump, answer "Already on the
    Feed: nothing changed." This is the no-spam rule; it also fixes today's identical re-post bump.
-2. **Per-topic update cap.** At most 6 content changes per topic per local day (`feed/agent.rs`, next to `DAILY_CAP`).
-   Over it the write is refused with an answer the agent reads ("topic updated 6 times today: next update tomorrow").
-   New cards keep the existing 12/day.
-3. **Newest wins** as today (`fact_at` >= the row's), plus an optional `basis` (the topic's content rev the run read):
+2. **Newest wins** as today (`fact_at` >= the row's), plus an optional `basis` (the topic's content rev the run read):
    a write whose `basis` is older than the row's current content rev is refused ("the topic changed since you read
    it: read again"). Without `basis` it is today's last-writer-wins. Needed when two runs of one agent (the morning job
    and a chat) touch the same topic.
-4. **End.** `kith feed end --topic X` (`feedEnd` on the run socket), or `until` on a write (the host ends it then, on
+3. **End.** `kith feed end --topic X` (`feedEnd` on the run socket), or `until` on a write (the host ends it then, on
    the next read or write of the row, no timer). An ended topic stays in the Feed's history, takes no ticks, and is
    not listed as open. A write to an ended topic starts a new life: `life` + 1 on the same row, old person marks no
    longer apply (they are keyed by life).
-5. **Hidden.** Today `replaced` un-hides on every content change. For a topic that is spam: a hidden topic stays
+4. **Hidden.** Today `replaced` un-hides on every content change. For a topic that is spam: a hidden topic stays
    hidden through its updates and comes back only on a new life. (Product call for Kai, section 7.)
 
 Rows: `posts` gains `content_hash`, `content_rev`, `life`, `ended_at`, `until_at` (migration in `serve/host/src/store`).

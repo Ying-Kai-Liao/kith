@@ -37,14 +37,14 @@ private func health(state: HostContract.HostState? = .ok, holding: Bool? = nil, 
     #expect(MachineHealth.rowStatus(health(state: .lowDisk)) == .init(text: "Low on space", warning: true))
 }
 
-@Test func theDataVolumeReadsAsMacintoshHDAndTagsPickTheNote() {
+@Test func theDataVolumeReadsAsMacintoshHDAndEveryDiskSaysOnlyItsSpace() {
     let rows = MachineHealth.rows(health(disks: [disk(), disk("/Volumes/Work", name: "Work", free: 900_000_000_000, kith: ["agents"]),
                                                   disk("/Volumes/Both", name: "Both", kith: ["machine", "agents"]), disk("/Volumes/X", name: "X", kith: nil)]))
     let disks = rows.filter { $0.title != "Agents" && $0.title != "Memory" }
     #expect(disks.map(\.title) == ["Macintosh HD", "Work", "Both"])
-    #expect(disks[0].value == "42 GB free of 500 GB · Kith runs here")
-    #expect(disks[1].value.hasSuffix("· your agents' work"))
-    #expect(disks[2].value.hasSuffix("· Kith and your agents' work live here"))
+    #expect(disks[0].value == "42 GB free of 500 GB")
+    #expect(disks[1].value.hasSuffix(" GB") && !disks[1].value.contains("·"))
+    #expect(disks[2].value.hasSuffix(" GB") && !disks[2].value.contains("·"))
 }
 
 @Test func agentsMemoryAndCpuRows() {
@@ -68,4 +68,27 @@ private func health(state: HostContract.HostState? = .ok, holding: Bool? = nil, 
     #expect(!MachineHealth.isUnknown(health(state: .ok)))
     #expect(MachineHealth.updated(2) == "Updated just now")
     #expect(MachineHealth.updated(12) == "Updated 12 s ago")
+}
+
+@Test func nowRowsSplitTheValueFromTheFigures() {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(98), "cores": .int(10), "load1": .double(104)])
+    let busy = MachineHealth.nowRows(health(state: .busy, holding: true, waiting: 3, pressure: .warn,
+                                           disks: [disk(kith: ["machine", "agents"])], cpu: cpu))
+    #expect(busy.map(\.title) == ["Agents", "CPU", "Claude processes", "Memory", "Macintosh HD"])
+    #expect(busy[0].value == "3 running of 4 · 3 waiting")
+    #expect(busy[1].detail == "Load 104 on 10 cores" && busy[1].strained)
+    #expect(busy[2].value == "62" && busy[2].fraction == nil)
+    #expect(busy[3].value == "Tight" && busy[3].detail == "12 of 16 GB · swap 3 GB" && busy[3].strained)
+    #expect(busy[4].value == "42 GB free" && busy[4].detail == "of 500 GB")
+
+    let calm = MachineHealth.nowRows(health(state: .ok, disks: [disk(kith: ["machine"])], cpu: cpu))
+    #expect(!calm.map(\.title).contains("Claude processes"))
+    #expect(calm.first { $0.title == "CPU" }?.detail == nil)
+    #expect(calm.first { $0.title == "Memory" }?.detail == "12 of 16 GB")
+}
+
+@Test func theSectionsAgoWords() {
+    #expect(MachineHealth.ago(2) == "Just now")
+    #expect(MachineHealth.ago(12) == "12 s ago")
+    #expect(MachineHealth.ago(130) == "2 min ago")
 }

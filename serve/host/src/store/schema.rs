@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 30;
+pub(super) const SCHEMA: i64 = 36;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -104,12 +104,129 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_27(c)?;
     migrate_28(c, version)?;
     migrate_29(c)?;
-    migrate_30(c)
+    migrate_30(c)?;
+    migrate_31(c)?;
+    migrate_32(c, version)?;
+    migrate_33(c)?;
+    migrate_34(c)?;
+    migrate_35(c)?;
+    migrate_36(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 36: members who left (designs/2026-12-07-leave): one row per membership the cloud listed as left that this Mac has
+/// forgotten the person of (`people_left`, the membership id is the key so a second pull inserts nothing), with the name and
+/// the agents as they were before the forget removed them, when the cloud says they left, and whether the Feed line was written.
+fn migrate_36(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS people_left(
+            membership_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, agents_json TEXT NOT NULL,
+            left_at INTEGER NOT NULL, noticed INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS people_left_user ON people_left(user_id, left_at);
+         INSERT INTO kv(k, v) VALUES('schema', '36') ON CONFLICT(k) DO UPDATE SET v = '36';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 35: Feed topics (a tool post's fold slug is its topic). `content_rev` counts the writes that changed what the card shows
+/// (the `basis` a write is checked against), `life` how many times the topic was started (a write to an ended topic starts
+/// a new one on the same row), `ended_at` when its agent ended it and `until_at` when a write said it ends by itself. A row
+/// from before is life 1, `content_rev` 0, not ended.
+fn migrate_35(c: &Connection) -> Result<()> {
+    add_column(c, "posts", "content_rev", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(c, "posts", "life", "INTEGER NOT NULL DEFAULT 1")?;
+    add_column(c, "posts", "ended_at", "INTEGER")?;
+    add_column(c, "posts", "until_at", "INTEGER")?;
+    c.execute_batch(
+        "BEGIN;
+         INSERT INTO kv(k, v) VALUES('schema', '35') ON CONFLICT(k) DO UPDATE SET v = '35';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 34: what a Feed post shows, as a hash (`posts.content_hash`: kind, title, line, attachment), so a tool write of what the
+/// card already shows is a no-op. NULL on a row from before: its first write sets it.
+fn migrate_34(c: &Connection) -> Result<()> {
+    add_column(c, "posts", "content_hash", "TEXT")?;
+    c.execute_batch(
+        "BEGIN;
+         INSERT INTO kv(k, v) VALUES('schema', '34') ON CONFLICT(k) DO UPDATE SET v = '34';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 33: team agents P2 (PR items): what the sweep needs of a tracked PR beyond its ref, head and state: the checks as last read
+/// (`pr_checks`), when the PR was last read (`pr_checked_at`, so a restart does not read again at once), when its head or checks
+/// last changed (`pr_changed_at`, the stall clock) and when a read first found it missing (`pr_missing_since`, T6.2) and why the last read failed (`pr_error`).
+fn migrate_33(c: &Connection) -> Result<()> {
+    add_column(c, "team_items", "pr_checks", "TEXT")?;
+    add_column(c, "team_items", "pr_checked_at", "INTEGER")?;
+    add_column(c, "team_items", "pr_changed_at", "INTEGER")?;
+    add_column(c, "team_items", "pr_missing_since", "INTEGER")?;
+    add_column(c, "team_items", "pr_error", "TEXT")?;
+    c.execute_batch(
+        "BEGIN;
+         INSERT INTO kv(k, v) VALUES('schema', '33') ON CONFLICT(k) DO UPDATE SET v = '33';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 32: team agents P1 (the sweep): the newest seq of the goal thread when the lead's last turn started (`lead_seen_seq`: a
+/// notice or a line of Kai's above it is unseen, T5), why a goal is stuck (`stuck_reason`, NULL for the quiet bound) and when
+/// the churn count starts again (`churn_from`, G4). A goal that exists now counts what its thread holds as seen, so an
+/// upgrade kicks no lead for what it was told before.
+fn migrate_32(c: &Connection, version: i64) -> Result<()> {
+    add_column(c, "team_goals", "lead_seen_seq", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(c, "team_goals", "stuck_reason", "TEXT")?;
+    add_column(c, "team_goals", "churn_from", "INTEGER NOT NULL DEFAULT 0")?;
+    // Only when this store is below 32: the steps run again on a store that is already at 32 or 33 (a 32 store never got
+    // 33's columns), and a goal's `lead_seen_seq` there is the lead's real mark; resetting it would hide unseen lines and
+    // drop a pending kick.
+    if version < 32 {
+        c.execute_batch(
+            "UPDATE team_goals SET lead_seen_seq = COALESCE(
+                (SELECT MAX(seq) FROM entries WHERE entries.bot_id = team_goals.room AND entries.thread_id = team_goals.thread), 0);",
+        )?;
+    }
+    c.execute_batch("INSERT INTO kv(k, v) VALUES('schema', '32') ON CONFLICT(k) DO UPDATE SET v = '32';")?;
+    Ok(())
+}
+
+/// 31: team agents (designs/2026-12-08-team-agents T2-T5): the goals a lead works in a room's thread (`team_goals`), the
+/// items it handed to members (`team_items`, each pointing at ordinary `kith ask` ids; an item's state is derived, never
+/// stored) and the delivered marks (`team_deliveries`, one row per result, written in the transaction that posts its notice).
+fn migrate_31(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS team_goals(
+            id TEXT PRIMARY KEY, room TEXT NOT NULL, thread TEXT NOT NULL, topic TEXT, lead TEXT NOT NULL,
+            title TEXT NOT NULL, project TEXT, state TEXT NOT NULL, progress_seq INTEGER NOT NULL DEFAULT 0,
+            quiet_n INTEGER NOT NULL DEFAULT 0, waiting_on_kai INTEGER NOT NULL DEFAULT 0, asked_seq INTEGER NOT NULL DEFAULT 0,
+            outcome TEXT,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+         CREATE UNIQUE INDEX IF NOT EXISTS team_goals_thread ON team_goals(room, thread)
+            WHERE state IN ('open', 'stuck', 'paused');
+         CREATE TABLE IF NOT EXISTS team_items(
+            id TEXT PRIMARY KEY, goal TEXT NOT NULL, member TEXT NOT NULL, title TEXT NOT NULL,
+            brief_hash TEXT NOT NULL, ask_ids TEXT NOT NULL DEFAULT '[]', result TEXT,
+            pr_ref TEXT, pr_head TEXT, pr_state TEXT, created_at INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS team_items_goal ON team_items(goal);
+         CREATE TABLE IF NOT EXISTS team_deliveries(
+            item TEXT NOT NULL, ask TEXT NOT NULL, kind TEXT NOT NULL, head TEXT NOT NULL DEFAULT '',
+            at INTEGER NOT NULL, PRIMARY KEY(item, ask, kind, head));
+         INSERT INTO kv(k, v) VALUES('schema', '31') ON CONFLICT(k) DO UPDATE SET v = '31';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 30: agent follow-ups (designs/2026-12-08-follow-ups 1): the host's row for each one-time job an agent set for itself,
 /// which alone holds what the job may do (who set it, owner-requested, source, expiry), and the marks of the jobs the owner
@@ -712,7 +829,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -733,7 +850,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -756,7 +873,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -776,7 +893,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -805,13 +922,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -846,7 +963,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
@@ -867,7 +984,7 @@ mod tests {
             c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         drop(s);
         let c = Connection::open(&db).unwrap();
         let tables: i64 = c
@@ -910,7 +1027,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
         assert!(s.membership_seated("ben", "i3"), "a member with no device is still a member");
         drop(s);
@@ -923,7 +1040,7 @@ mod tests {
         // The step run again (the version set back) keeps what it set: seated_at is the join day, not now.
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("30"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
         assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
         assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
     }
@@ -947,5 +1064,84 @@ mod tests {
         // A host restart opens the store again: the membership no device has proven stays unseated.
         let s = Store::open(&db).unwrap();
         assert!(!s.membership_seated("sam", "i1"));
+    }
+
+    #[test]
+    fn schema_thirty_two_keeps_a_goals_seen_mark_on_a_store_already_at_33() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let s = Store::open(&db).unwrap();
+        s.exec_for_test(
+            "INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at)
+             VALUES('e1', 'room', 'th', 1, 'user', 1, '{}', 1, 1), ('e2', 'room', 'th', 1, 'user', 1, '{}', 1, 1);
+             INSERT INTO team_goals(id, room, thread, lead, title, state, lead_seen_seq, created_at, updated_at)
+             VALUES('g1', 'room', 'th', 'lead', 'Goal', 'open', 1, 1, 1);
+             UPDATE kv SET v = '33' WHERE k = 'schema';",
+        );
+        drop(s);
+        let seen = |db: &Path| -> i64 {
+            Connection::open(db).unwrap().query_row("SELECT lead_seen_seq FROM team_goals", [], |r| r.get(0)).unwrap()
+        };
+        // A store at 33 only needs 34: the lead has not seen the second line, and still has not.
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        assert_eq!(seen(&db), 1);
+        drop(s);
+        // A store from before 32 counts what its goals hold as seen.
+        Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '31' WHERE k = 'schema';").unwrap();
+        let _ = Store::open(&db).unwrap();
+        assert_eq!(seen(&db), 2);
+    }
+
+    #[test]
+    fn schema_thirty_five_gives_an_old_post_content_rev_zero_and_life_one_and_not_ended() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let s = Store::open(&db).unwrap();
+        // A store as it was at 34: the posts table without the four columns of 35.
+        s.exec_for_test(
+            "ALTER TABLE posts DROP COLUMN content_rev; ALTER TABLE posts DROP COLUMN life;
+             ALTER TABLE posts DROP COLUMN ended_at; ALTER TABLE posts DROP COLUMN until_at;
+             INSERT INTO posts(id, rev, fold_key, agent, kind, title, fact_at, fact_id, source_chat, \"by\", created_at, updated_at)
+             VALUES('p1', 1, 'tool:ops:trip', 'ops', 'note', 'Trip', 1, 'f', 'c', 'agent', 1, 1);
+             UPDATE kv SET v = '34' WHERE k = 'schema';",
+        );
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        let row: (i64, i64, Option<i64>, Option<i64>) = Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT content_rev, life, ended_at, until_at FROM posts WHERE id = 'p1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!(row, (0, 1, None, None));
+    }
+
+    #[test]
+    fn schema_thirty_six_makes_an_empty_people_left_and_a_second_insert_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let s = Store::open(&db).unwrap();
+        // A store as it was at 35: no people_left.
+        s.exec_for_test("DROP TABLE people_left; UPDATE kv SET v = '35' WHERE k = 'schema';");
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        assert_eq!(s.people_left_unnoticed().unwrap().len(), 0);
+        let row = crate::store::PeopleLeft {
+            membership_id: "mem_a".into(),
+            user_id: "user_a".into(),
+            name: "Ben".into(),
+            agents: vec![crate::store::LeftAgent { agent: "house".into(), name: "House".into() }],
+            left_at: 7,
+            noticed: false,
+        };
+        assert!(s.put_people_left(&row).unwrap());
+        assert!(!s.put_people_left(&crate::store::PeopleLeft { name: "Other".into(), ..row.clone() }).unwrap());
+        assert_eq!(s.left_of_user("user_a").unwrap(), row);
     }
 }

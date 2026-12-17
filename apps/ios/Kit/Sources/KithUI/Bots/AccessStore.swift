@@ -25,6 +25,10 @@ final class AccessStore {
     /// Remove calls on their way: "key/<profile>" or "grant/<key>"; their rows are disabled.
     private(set) var removing: Set<String> = []
     private(set) var removeError: String?
+    /// The allowed rule whose removal failed, so its page says which and offers Try again; cleared by the next removal.
+    /// The key whose removal failed, for the same reason.
+    private(set) var failedKey: KeyRecord?
+    private(set) var failedRule: (id: String, label: String)?
 
     init(agent: String, client: @escaping () async throws -> HostClient) {
         self.agent = agent
@@ -35,6 +39,11 @@ final class AccessStore {
     var available: Bool {
         if case .hidden = keys, case .hidden = ledger { return false }
         return true
+    }
+
+    var keysHidden: Bool {
+        if case .hidden = keys { return true }
+        return false
     }
 
     var held: [KeyRecord] {
@@ -71,12 +80,13 @@ final class AccessStore {
         }
     }
 
-    func remove(_ rule: AllowedRule) async { await remove(ruleId: rule.id) }
+    func remove(_ rule: AllowedRule) async { await remove(ruleId: rule.id, label: rule.text()) }
 
-    func remove(ruleId: String) async {
+    func remove(ruleId: String, label: String? = nil) async {
         let token = "allowed/" + ruleId
         guard removing.insert(token).inserted else { return }
         removeError = nil
+        failedRule = nil
         defer { removing.remove(token) }
         do {
             try await client().removeAllowedRule(agent: agent, id: ruleId)
@@ -84,6 +94,7 @@ final class AccessStore {
             // A second tap, or already gone: the refreshed list is what is true now.
         } catch {
             removeError = error.localizedDescription
+            failedRule = (ruleId, label ?? ruleId)
         }
         await loadAllowed()
         await loadRules()
@@ -116,12 +127,63 @@ final class AccessStore {
         let token = "key/" + key.profile
         guard removing.insert(token).inserted else { return }
         removeError = nil
+        failedKey = nil
         defer { removing.remove(token) }
         do {
             try await client().revokeKey(agent: agent, service: key.service, profile: key.profile)
             await loadKeys()
         } catch {
             removeError = error.localizedDescription
+            failedKey = key
+        }
+    }
+
+    /// Saved keys this agent doesn't hold yet: what "Give it a key" offers.
+    var giveable: [KeyRecord] {
+        guard case .loaded(let all) = keys else { return [] }
+        let mine = Set(held.map(\.profile))
+        return all.filter { !mine.contains($0.profile) }
+    }
+
+    /// "Not given: ..." for the Keys page; cleared when a grant starts.
+    private(set) var giveError: String?
+
+    func clearGiveError() { giveError = nil }
+
+    /// Gives this agent a saved key, then reloads so the list and the Access tab are fresh. Returns whether it worked.
+    func give(_ key: KeyRecord) async -> Bool {
+        let token = "give/" + key.profile
+        guard removing.insert(token).inserted else { return false }
+        giveError = nil
+        defer { removing.remove(token) }
+        #if DEBUG
+        if DemoAccess.active(agent) { return true }
+        #endif
+        do {
+            try await client().grantKey(agent: agent, service: key.service, profile: key.profile)
+            await loadKeys()
+            return true
+        } catch {
+            giveError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Opens a Key card for this agent in its chat. Only names go; the key is typed into the card.
+    func openKeyCard(service: String, account: String) async -> Bool {
+        let token = "give/new"
+        guard removing.insert(token).inserted else { return false }
+        giveError = nil
+        defer { removing.remove(token) }
+        #if DEBUG
+        if DemoAccess.active(agent) { return true }
+        #endif
+        do {
+            try await client().openKeyCard(service: service, profile: service + "/" + account, grant: agent)
+            return true
+        } catch {
+            giveError = error.localizedDescription
+            return false
         }
     }
 
@@ -147,6 +209,9 @@ enum DemoAccess {
         KeyRecord(profile: "github/work", service: "github", account: "work", vars: ["GITHUB_TOKEN"], agents: ["coder"],
                   lastUsed: ISO8601DateFormatter().string(from: .now.addingTimeInterval(-3 * 3600))),
         KeyRecord(profile: "notion/sam", service: "notion", account: "sam", vars: ["NOTION_TOKEN"], agents: ["coder", "designer"], lastUsed: nil),
+        // Saved but not this agent's: what "Give it a key" offers.
+        KeyRecord(profile: "github/home", service: "github", account: "home", vars: ["GITHUB_TOKEN"], agents: ["designer"], lastUsed: nil),
+        KeyRecord(profile: "stripe/shop", service: "stripe", account: "shop", vars: ["STRIPE_KEY"], agents: [], lastUsed: nil),
     ]
     static let grants = [
         AccessGrant(key: "g1", kind: "read", agent: "coder", person: "sam", name: "Sam", target: "~/docs", since: 1_760_000_000_000),

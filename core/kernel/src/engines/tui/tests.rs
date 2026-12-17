@@ -330,7 +330,7 @@ fn codex_gets_each_granted_connector_as_a_stdio_mcp_server_line() {
 }
 
 /// Pins today's truth: `hermes chat` takes no MCP servers per run in the terminal, so connectors are left off with a note.
-/// The day this passes servers (a config file, or `hermes acp`), this fails and docs/plans/connectors-engine-mcp.md changes.
+/// The day this passes servers (a config file, or `hermes acp`), this fails and the note changes with it.
 #[test]
 fn hermes_takes_no_connectors_in_the_terminal_and_says_so() {
     let t = tui_argv("hermes", &run(&["/w"], &connectors(), "", "", true, false)).unwrap();

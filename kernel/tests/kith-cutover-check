@@ -7,7 +7,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-cutover-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-cutover-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export PYTHONPYCACHEPREFIX=$T/pycache PYTHONDONTWRITEBYTECODE=1
 fails=0

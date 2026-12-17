@@ -5,12 +5,12 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated WriterLock4.tla / Holder.tla if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/writer-lock/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # Confirmed at f9b5e509 (2026-11-17, the re-sync before the claims step): every covered change since the last pin (1720d27e)
 # was read against the models (verification/writer-lock/results4.md, "Added by the re-sync before the claims step"). Move SYNC
-# only after the next re-read (skill, "When you change covered code").
+# only after the next re-read (CLAUDE.md, TLA+ models).
 SYNC=f9b5e509f476bb88f6203a125ae863369ba03aa9
 
 FILES=(
@@ -45,7 +45,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
   echo "no covered file differs from $SYNC: the models still describe them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'When you change covered code'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   echo
   echo "commits touching them since:"

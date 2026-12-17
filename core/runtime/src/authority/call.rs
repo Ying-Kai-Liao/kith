@@ -1235,6 +1235,7 @@ pub(super) fn write_in(
                     known_only: switch(params, "knownOnly"),
                     if_have: params.get("ifHave").and_then(Value::as_object),
                     if_rev: params.get("ifRev").and_then(Value::as_object),
+                    add: switch(params, "add"),
                 },
             )
         }

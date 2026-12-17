@@ -29,8 +29,10 @@ struct ChatRow: View {
     /// (one at a time, closed by scrolling), so the row only gets whether it is this one.
     var showsContext = false
     var toggleContext: () -> Void = {}
-    /// A late reply: the first line of the message it answers, when that is known.
-    var lateQuote: String?
+    /// A late reply: the message it answers, when that is known.
+    var lateQuote: ReplyOrigin?
+    /// A reply of one's own: where its quote came from (see `BotStore.replyOrigin`).
+    var quoteOrigin: ReplyOrigin?
     /// The chat folds long replies to their gist; `gistOpened` is this reply opened on its own, `toggleGist` flips that.
     var gistMode = false
     var gistOpened = false
@@ -59,16 +61,18 @@ struct ChatRow: View {
                 .padding(.top, groupStart ? 12 : 4)
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
-                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction,
-                           fold: gistMode ? OwnGist.folded(entry.data.text ?? "") : nil, opened: gistOpened, toggleFold: toggleGist)
+                // The fold counts what was typed, not the quote above it.
+                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction, origin: quoteOrigin,
+                           fold: gistMode ? OwnGist.folded(ReplyQuote.split(entry.data.text ?? "").body) : nil, opened: gistOpened, toggleFold: toggleGist)
                 ReactionsRow(entry: entry)
+                FollowUpChips(entry: entry)
                 if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
             }
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
             .padding(.top, groupStart ? 12 : 4)
         case "agent" where RoomInviteLogic.isOutcomeLine(entry):
             // The owner's answer to a proposal to let someone in, said by the host: a centred note, not a message.
-            GroupNoteLine(lead: entry.data.text ?? "").padding(.top, 8)
+            GroupNoteLine(lead: RoomInviteLogic.outcomeText(entry)).padding(.top, 8)
         case "agent" where entry.data.unanswered == true:
             UnansweredLine(entry: entry).padding(.top, 8)
         case "agent":
@@ -81,6 +85,7 @@ struct ChatRow: View {
                         AuthorLabel(botId: entry.data.author ?? chat?.id, late: entry.data.isLate)
                     }
                 }
+                FollowUpReplyLine(entry: entry)
                 if let card = entry.data.richCard, card.drawsInChat, !(card.type == "result" && resultAsText) {
                     if card.type == "news" {
                         NewsCard(entry: entry, card: card)
@@ -111,6 +116,7 @@ struct ChatRow: View {
                             .transition(.opacity)
                     }
                     ReactionsRow(entry: entry)
+                    FollowUpChips(entry: entry)
                     if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
                 }
                 .padding(.leading, chat?.isGroup == true ? 34 : 0)
@@ -147,9 +153,12 @@ struct ChatRow: View {
                 PersonLine(entry: entry).padding(.top, 10)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
                 MemberPointerRow(entry: entry).padding(.top, 8)
-            } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry) {
-                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
-            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
+            } else if model.isOwner, RoomInviteLogic.isInvitePointer(entry) {
+                // No note while the card beside it waits (the card says it); never the host's own text as a notice.
+                if let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
+                    GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+                }
+            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }, agentName: entry.data.agent.flatMap { model.bots[$0]?.name }) {
                 // A question that waits on a person in the room, or a hold that waits on the owner.
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
@@ -223,9 +232,11 @@ struct ChatRow: View {
 /// A chat's time separator: Today 3:27 AM.
 struct TimeSeparator: View {
     let date: Date
+    /// The divider holds a whole day (the room's), so it names the day and no time.
+    var dayOnly = false
 
     var body: some View {
-        Text(RelativeTime.separator(date))
+        Text(dayOnly ? RelativeTime.day(date) : RelativeTime.separator(date))
             .kithText(.secondary)
             .foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity)
@@ -258,6 +269,8 @@ struct UserBubble: View {
     let botWorking: Bool
     var reply: (() -> Void)?
     var makeTopic: (() -> Void)?
+    /// Where the quote above the words came from, when the message is a reply and the original is known.
+    var origin: ReplyOrigin?
     /// Set while the chat is in Gist mode and the message is long (see `OwnGist`): the gist unless `opened`.
     var fold: (gist: String, lines: Int)?
     var opened = false
@@ -278,34 +291,42 @@ struct UserBubble: View {
     }
 
     private var text: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if OwnGist.isTerminal(entry) {
-                Text(OwnGist.terminalTag).font(.caption2.italic()).foregroundStyle(Palette.muted)
+        let parts = ReplyQuote.split(entry.data.text ?? "")
+        return VStack(alignment: .leading, spacing: 6) {
+            if let quote = parts.quote {
+                let jump: (() -> Void)? = origin?.entry.map { id in { model.focusEntry = BotStore.FocusEntry(chat: entry.botId, entry: id) } }
+                ReplyQuoteBlock(quote: quote, author: origin?.author, jump: jump)
             }
-            if let fold, !opened {
-                Text(fold.gist).kithText(.body).foregroundStyle(Palette.ink).transition(.opacity)
-                GistToggle(title: OwnGist.moreTitle(lines: fold.lines), hint: "Shows the whole message", action: toggleFold)
-            } else {
-                Text(entry.data.text ?? "").kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled).transition(.opacity)
-                if fold != nil { GistToggle(title: "less", hint: "Shows only the first sentence", action: toggleFold) }
+            VStack(alignment: .leading, spacing: 4) {
+                if OwnGist.isTerminal(entry) {
+                    Text(OwnGist.terminalTag).font(.caption2.italic()).foregroundStyle(Palette.muted)
+                }
+                if let fold, !opened {
+                    Text(fold.gist).kithText(.body).foregroundStyle(Palette.ink).transition(.opacity)
+                    GistToggle(title: OwnGist.moreTitle(lines: fold.lines), hint: "Shows the whole message", action: toggleFold)
+                } else {
+                    Text(parts.body).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled).transition(.opacity)
+                    if fold != nil { GistToggle(title: "less", hint: "Shows only the first sentence", action: toggleFold) }
+                }
             }
         }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Palette.bubbleUser, in: RoundedRectangle(cornerRadius: KithRadius.card + 4, style: .continuous))
                 .contextActions(reactions: model.reactionPick(entry)) {
+                    // Copy and Select Text leave the quote out: it is the other message's words.
                     var items = [
-                        MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(entry.data.text) },
+                        MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(parts.body) },
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
-                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
+                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
                     if entry.data.status == "queued" {
-                        items.append(MenuItem("Unsend", icon: "arrow.uturn.backward") { model.unsend(entry) })
+                        items.append(MenuItem("Unsend", icon: "arrow.uturn.backward", divider: true) { model.unsend(entry) })
                     }
                     return items
                 }
-                .kithSheet(isPresented: $selecting) { SelectTextSheet(text: entry.data.text ?? "") }
+                .kithSheet(isPresented: $selecting) { SelectTextSheet(text: parts.body) }
     }
 
     @ViewBuilder private var status: some View {
@@ -355,7 +376,7 @@ struct AgentBubble: View {
     var makeTopic: (() -> Void)?
     /// A late reply: outlined, with the line it answers when that is known.
     var late = false
-    var lateQuote: String?
+    var lateQuote: ReplyOrigin?
     /// Set while the chat is in Gist mode and this reply is long: it shows only its first sentence unless `opened`.
     var fold: FoldReason?
     var opened = false
@@ -386,7 +407,7 @@ struct AgentBubble: View {
                 } else if let page, page.text.isEmpty, !page.links.isEmpty {
                     EmptyView()
                 } else if late {
-                    LateBubble(quote: lateQuote) {
+                    LateBubble(quote: lateQuote, chat: entry.botId) {
                         MarkdownText(text, cached: entry.data.status != "streaming").equatable().fixedSize(horizontal: false, vertical: true)
                     }
                 } else if case let .gist(gist)? = fold, !opened {
@@ -410,7 +431,7 @@ struct AgentBubble: View {
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
-                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
+                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
                     return items
                 }
                 .kithSheet(isPresented: $selecting) { SelectTextSheet(text: MarkdownText.plain(entry.data.text ?? "")) }
@@ -426,14 +447,14 @@ struct AgentBubble: View {
 struct RoomBotRow: View {
     let entry: Entry
     let groupStart: Bool
-    var lateQuote: String?
+    var lateQuote: ReplyOrigin?
 
     var body: some View {
         let late = entry.data.isLate
         VStack(alignment: .leading, spacing: 4) {
             if let sender = entry.data.roomBot, groupStart || late { RoomBotLabel(sender: sender, late: late) }
             if late {
-                LateBubble(quote: lateQuote) { text }
+                LateBubble(quote: lateQuote, chat: entry.botId) { text }
                 LateReasonLine(reason: entry.data.lateReason)
             } else {
                 text
@@ -688,7 +709,7 @@ extension ChatRow: @MainActor Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.entry == b.entry && a.groupStart == b.groupStart && a.chat?.isGroup == b.chat?.isGroup
             && a.chat?.isWorking == b.chat?.isWorking && (a.onReply == nil) == (b.onReply == nil)
-            && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote
+            && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote && a.quoteOrigin == b.quoteOrigin
             && (a.onMakeTopic == nil) == (b.onMakeTopic == nil)
             && a.gistMode == b.gistMode && a.gistOpened == b.gistOpened
     }

@@ -27,9 +27,10 @@ struct MemberInviteSheet: View {
         let who = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return CardForm {
             CardSection(footer: "\(owner) decides. The group shows when \(owner) answers.") {
-                Label(sent == .alreadyAsked ? "You already asked \(owner) to let \(who) in." : "Asked \(owner) to let \(who) in.",
-                      systemImage: "checkmark.circle")
-                    .foregroundStyle(Palette.text).frame(minHeight: 44, alignment: .leading)
+                Label {
+                    Text(sent == .alreadyAsked ? "You already asked \(owner) to let \(who) in." : "Asked \(owner) to let \(who) in.").foregroundStyle(Palette.text)
+                } icon: { DoneMark() }
+                    .frame(minHeight: 44, alignment: .leading)
             }
             Button { dismiss() } label: {
                 Text("Done").font(.body.weight(.semibold)).foregroundStyle(Palette.accent).frame(maxWidth: .infinity, minHeight: 44)

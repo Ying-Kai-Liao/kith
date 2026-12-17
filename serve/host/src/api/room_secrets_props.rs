@@ -1,4 +1,4 @@
-//! Property test for room secrets (designs/2026-10-31-room-secrets, invitee-access skill): random histories of two bots
+//! Property test for room secrets (designs/2026-10-31-room-secrets): random histories of two bots
 //! joining and leaving a room, the owner handing each a secret, fetches by the right bot, the wrong bot and after the
 //! end, the clock running out, and the minute's sweep, all through the real handlers (`sendSecret`, `botSecretFetch`,
 //! `botRoomRead`, `event_for_bot`) on a real kith-auth with a stand-in Keychain. The oracle is a small model kept outside

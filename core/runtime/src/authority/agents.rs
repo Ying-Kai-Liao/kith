@@ -498,6 +498,8 @@ fn rekey_tables(auth: &mut Value, e: &mut Edit) {
     if let Some(t) = top(auth, "agent_groups") {
         rekey(t, &old, &new, 0, "agent groups", e);
     }
+    // a merged hand-moved folder can leave own-account rows beside a share row with the switch off (G5)
+    super::own_accounts::settle_merged(auth, &new);
     // an empty table is no table (rooms.rs `tidy`)
     for key in ["room_grants", "agent_groups"] {
         if auth

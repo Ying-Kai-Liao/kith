@@ -15,6 +15,7 @@
 //! Posting is one step with the check (`Hub::commit_room_post`). A new post opens a conversation (`group::start`), which
 //! runs the room-person turns of the agents it @-mentions (`room_turn`).
 
+use super::room_access;
 use super::room_people::{self, Seat, live_seat, live_seat_held};
 use super::room_pointer;
 use crate::api::authority::Authority;
@@ -67,8 +68,9 @@ pub fn seat_now(access: &dyn Authority, store: &Store, person: &str, ids: &[Stri
     }
     let (_, seat) = store.room_open_stay(room, ids)?;
     let agents = room_people::room_agents(store, room).ok()?;
-    let any = agents.iter().any(|agent| access.granted(person, agent));
-    room_people::seated(store, ids, room, any).then_some(seat)
+    // An allow counts as the last live check found it in the core, for an agent in the room now.
+    let any = agents.iter().any(|agent| access.granted(person, agent)) || room_access::allowed_now(ids, room, &agents);
+    room_people::seated(store, ids, any).then_some(seat)
 }
 
 /// An entry's `data` cut to what a person is shown.

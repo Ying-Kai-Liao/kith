@@ -13,7 +13,7 @@ CI="$TESTS/../../.github/workflows/ci.yml"
 EXEMPT="$TESTS/ci-exempt.txt"
 
 if [ "${1:-}" = "--selftest" ]; then
-  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-ci-names-check.XXXXXX")
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-ci-names-check.XXXXXX") || exit 1
   trap 'rm -rf "$T"' EXIT
   grep -v 'kernel/tests/kith-footguns-check' "$CI" > "$T/ci.yml"
   out=$("$0" --ci "$T/ci.yml" 2>&1)

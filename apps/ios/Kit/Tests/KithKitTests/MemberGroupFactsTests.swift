@@ -132,7 +132,7 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 
 @Test func theOwnerReadsAQuestionOnAPersonAsHerDecisionAndAHoldAsWaitingOnHim() {
     let asked = MemberGroupLogic.ownerNote(for: pointer(agent: "video", on: "jasmine", reason: "ask"), person: "Jasmine")
-    #expect(asked?.lead == "video asked Jasmine \u{00B7} Jasmine decides")
+    #expect(asked?.lead == "video asked Jasmine")
     #expect(asked?.waiting == "waiting on Jasmine")
     #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "video", on: "jasmine", reason: "ask"), person: nil) == nil)
     let hold = MemberGroupLogic.ownerNote(for: pointer(reason: "hold"), person: nil)

@@ -23,6 +23,11 @@ public struct PersonChatView: View {
     @State private var confirmDelete = false
     @State private var agentSheet: AgentTarget?
     @State private var showShare = false
+    /// A tapped quote: the message the chat scrolls to and washes once (the look of `UIView.flash()`).
+    @State private var jumpTo: String?
+    @State private var flashing: String?
+    @State private var flashOn = false
+    @Environment(\.colorScheme) private var colorScheme
 
     /// An agent whose face or name was tapped.
     private struct AgentTarget: Identifiable {
@@ -48,6 +53,11 @@ public struct PersonChatView: View {
     private var name: String { contact.map(PersonChatNames.display) ?? "" }
     private var items: [PersonChatItem] { store.items(contactId) }
     private var iAmInviter: Bool { contact?.role == .inviter }
+    /// The message the box replies to, while it is still in the chat.
+    private var replying: PersonChatItem? { store.replyTo[contactId].flatMap { id in items.first { $0.id == id } } }
+    private var canReply: Bool { contact.map { PersonChatFooter.of($0) == .composer } == true }
+    /// Who wrote a message, for the quote card: "You" for the phone's own words.
+    private func quoteName(_ item: PersonChatItem) -> String { item.author?.name ?? (item.kind == .mine ? "You" : name) }
     /// Labels over bubbles only matter once an agent has spoken: a plain chat of two reads as it always did.
     private var hasAgents: Bool { items.contains { $0.author != nil || $0.join != nil } }
 
@@ -146,6 +156,10 @@ public struct PersonChatView: View {
                                 .padding(.vertical, 10)
                         }
                         row(item, previous: previous, next: next)
+                            .background(alignment: .center) {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(flashColor).padding(.horizontal, -8)
+                                    .opacity(flashing == item.id && flashOn ? 1 : 0)
+                            }
                             .id(item.id)
                     }
                     ForEach(store.outbox(contactId)) { row in
@@ -167,7 +181,36 @@ public struct PersonChatView: View {
                 if items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: store.outbox(contactId).count) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: jumpTo) { _, id in
+                guard let id else { return }
+                jumpTo = nil
+                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                Task { await flash(id) }
+            }
         }
+    }
+
+    /// Ink at 8% in light, white at 14% in dark; never the tint (the same wash as a jump in a bot chat).
+    private var flashColor: Color { colorScheme == .dark ? .white.opacity(0.14) : Palette.ink.opacity(0.08) }
+
+    /// Shows at once, holds 0.3 s, fades over 1.4 s.
+    private func flash(_ id: String) async {
+        flashing = id
+        flashOn = true
+        try? await Task.sleep(for: .seconds(0.3))
+        withAnimation(.easeOut(duration: 1.4)) { flashOn = false }
+        try? await Task.sleep(for: .seconds(1.4))
+        if flashing == id, !flashOn { flashing = nil }
+    }
+
+    /// The message a quote came from: the newest earlier one that quotes as the same line.
+    private func original(of item: PersonChatItem, quote: String) -> String? {
+        let end = items.firstIndex { $0.id == item.id } ?? items.endIndex
+        let want = quote.hasSuffix("…") ? String(quote.dropLast()) : quote
+        return items[..<end].last { other in
+            guard other.kind == .mine || other.kind == .theirs, let line = ReplyQuote.line(ofText: other.text) else { return false }
+            return (line.hasSuffix("…") ? String(line.dropLast()) : line) == want
+        }?.id
     }
 
     private var empty: some View {
@@ -311,15 +354,26 @@ public struct PersonChatView: View {
                         Color.clear.frame(width: 28, height: 28)
                     }
                 }
-                Text(item.text)
-                    .kithText(.body)
-                    .foregroundStyle(Palette.ink)
+                let parts = ReplyQuote.split(item.text)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let quote = parts.quote {
+                        let origin = original(of: item, quote: quote)
+                        ReplyQuoteBlock(quote: quote, jump: origin.map { id in { jumpTo = id } })
+                    }
+                    Text(parts.body).kithText(.body).foregroundStyle(Palette.ink)
+                }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(mine ? Palette.bubbleUser : Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .opacity(item.delivery == .sending || item.delivery == .waiting ? 0.55 : 1)
                     .contextMenu {
                         Section("\(mine ? "Sent" : "Received") \(PersonChatTime.dayLabel(for: item.at)) · \(PersonChatTime.rowLabel(for: item.at))") {
-                            Button("Copy", systemImage: "square.on.square") { Pasteboard.copy(item.text) }
+                            if canReply, ReplyQuote.line(ofText: item.text) != nil {
+                                Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                                    store.replyTo[contactId] = item.id
+                                    focused = true
+                                }
+                            }
+                            Button("Copy", systemImage: "square.on.square") { Pasteboard.copy(parts.body) }
                         }
                     }
                     .onTapGesture { if broken { failed = item } }
@@ -371,8 +425,16 @@ public struct PersonChatView: View {
                 }
                 PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
                                    agents: iAmInviter ? store.mentionable : [],
-                                   shareTitle: iAmInviter ? "Share an agent with \(name)" : nil, onShare: { showShare = true }) {
-                    let text = draft
+                                   shareTitle: iAmInviter ? "Share an agent with \(name)" : nil, onShare: { showShare = true },
+                                   quote: replying.flatMap { item in
+                                       ReplyQuote.line(ofText: item.text).map { line in
+                                           PersonChatComposer.Quote(name: quoteName(item), line: line, mine: item.kind == .mine && item.author == nil) {
+                                               withAnimation(Motion.layout) { store.replyTo[contactId] = nil }
+                                           }
+                                       }
+                                   }) {
+                    let text = ReplyQuote.compose(quote: replying.flatMap { ReplyQuote.line(ofText: $0.text) }, text: draft)
+                    store.replyTo[contactId] = nil
                     draft = ""
                     Task { await store.send(text, to: contactId) }
                 }

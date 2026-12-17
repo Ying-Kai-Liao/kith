@@ -462,7 +462,7 @@ public struct BotsWidgetCard: View {
         } else if bot.isWorking {
             WidgetHopDots()
         } else if bot.isDoneToday {
-            Text("Done").font(WidgetStyle.label(11, .semibold)).foregroundStyle(Palette.positive)
+            Text("Done").font(WidgetStyle.label(11, .semibold)).foregroundStyle(Palette.muted)
         } else {
             Text("asleep").font(WidgetStyle.label(11)).foregroundStyle(Palette.muted)
         }
@@ -471,12 +471,12 @@ public struct BotsWidgetCard: View {
 
 public extension Bot {
     /// The state word the widgets and the control show, and its colour: ink when it needs you; red
-    /// (failed) and green (done) only ever stand beside the word.
+    /// (failed) and grey (done) only ever stand beside the word.
     var widgetState: (label: String, tint: Color) {
         if needsInput { return ("Needs you", Palette.ink) }
         if status == "error" { return ("Failed", Palette.negative) }
         if isWorking { return ("Working", Palette.ink) }
-        if isDoneToday { return ("Done", Palette.positive) }
+        if isDoneToday { return ("Done", Palette.muted) }
         return ("Ready", Palette.muted)
     }
 }

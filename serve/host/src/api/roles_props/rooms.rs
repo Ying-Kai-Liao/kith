@@ -9,7 +9,7 @@
 //!
 //! The broken variants of the design model (`split-post-w`: check and append apart; `notag`: a "member now" filter that
 //! shows what the person could see today rather than from their stay on) fail this property: see the PR's verification.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test --bin kith -- roles_props`.
+//! Run only these: `cargo test --bin kith -- roles_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

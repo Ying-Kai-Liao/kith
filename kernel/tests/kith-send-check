@@ -8,7 +8,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 send="$here/../bin/kith-send"
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 unset KITH_DISCORD_WEBHOOK_URL KITH_DISCORD_THREAD_ID KITH_BRIDGE_OUTBOX KITH_TELEGRAM_BOT_TOKEN KITH_TELEGRAM_CHAT_ID \
   KITH_RUN_OUTBOX HQ_RUN_OUTBOX HQ_TELEGRAM_BOT_TOKEN HQ_TELEGRAM_CHAT_ID KITH_HOME HQ_HOME HQ_STATE
 export KITH_VIA=serve KITH_TELEGRAM_ENV_FILE=/nonexistent HOME=$tmp/home KITH_STATE=$tmp/state KITH_AGENT=echo
@@ -23,6 +23,13 @@ out=$("$send" "hello" 2>&1) && fail "went somewhere without a Telegram bot"
 mkdir "$tmp/box"
 KITH_BRIDGE_OUTBOX="$tmp/box" "$send" "to a channel" >/dev/null || fail "a channel's outbox stopped working"
 ls "$tmp/box"/*.json >/dev/null || fail "nothing in the outbox"
+# `--help` is usage, not a message: nothing reaches the run's outbox or a bot.
+hb=$tmp/state/outbox/help; mkdir -p "$hb"
+for h in --help -h; do
+  out=$(KITH_RUN_OUTBOX=$hb "$send" $h 2>&1) || fail "$h exited non-zero: $out"
+  [[ $out == usage:* ]] || fail "$h did not print usage: $out"
+done
+[[ -z $(ls "$hb") ]] || fail "--help left a message in the outbox"
 echo "ok: kith-send hints in an app chat, still reaches Telegram and channel outboxes"
 
 # The run's outbox. item N: the Nth item's JSON, oldest first.

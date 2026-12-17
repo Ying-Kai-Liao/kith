@@ -9,10 +9,12 @@ struct AgentGlance: View {
     let usageEnabled: Bool
     let people: [AccessTab.Person]?
     let peopleEnabled: Bool
-    let info: KithInfo?
+    let topics: AgentTopics?
+    let topicsFailed: Bool
+    let topicsEnabled: Bool
     let openUsage: () -> Void
     let openPeople: () -> Void
-    let openMemory: () -> Void
+    let openTopics: () -> Void
 
     var body: some View {
         GlanceCards {
@@ -22,10 +24,10 @@ struct AgentGlance: View {
             .disabled(!usageEnabled)
             GlanceCard(title: "People", status: peopleStatus, action: openPeople) { faces }
                 .disabled(!peopleEnabled)
-            // Topics per agent aren't on the page's data yet (they live in Work); Memory stands in.
-            GlanceCard(title: "Memory", status: memoryStatus, action: openMemory) {
-                Image(systemName: "brain").font(.title2).foregroundStyle(Palette.text).frame(height: 40)
+            GlanceCard(title: "Topics", status: topicsStatus, action: openTopics) {
+                big(topics.map { String($0.count) } ?? (topicsFailed ? "–" : "…"))
             }
+            .disabled(!topicsEnabled)
         }
     }
 
@@ -35,7 +37,7 @@ struct AgentGlance: View {
 
     private var spendStatus: String {
         guard let usage else { return usageFailed ? "Unavailable" : "…" }
-        return usage.monthLabel
+        return usage.limit.map { "of " + Spend.money($0) } ?? usage.monthLabel
     }
 
     @ViewBuilder private var faces: some View {
@@ -57,12 +59,14 @@ struct AgentGlance: View {
 
     private var peopleStatus: String {
         guard let people else { return "…" }
-        return people.isEmpty ? "Only you" : people.count == 1 ? "1 person" : "\(people.count) people"
+        if people.isEmpty { return "Only you" }
+        let names = people.prefix(2).map(\.name).joined(separator: ", ")
+        return people.count > 2 ? "\(names) +\(people.count - 2)" : names
     }
 
-    private var memoryStatus: String {
-        guard let count = info?.memory?.files.count, count > 0 else { return "What it knows" }
-        return count == 1 ? "1 note" : "\(count) notes"
+    private var topicsStatus: String {
+        guard let topics else { return topicsFailed ? "Unavailable" : "…" }
+        return topics.status
     }
 }
 
@@ -76,13 +80,14 @@ struct AgentRoutinesSection: View {
             if let info = kith?.info {
                 if info.errors["schedules"] != nil {
                     PageEmptyLine("Couldn't read the routines from Kith.")
-                } else if info.schedules.isEmpty {
+                } else if KithFollowUps.plain(info.schedules).isEmpty {
                     PageEmptyLine("No routines yet. Ask it in chat to do something on a schedule.")
                 } else {
                     PageGrid {
-                        ForEach(info.schedules) { schedule in
-                            PageRow(title: schedule.title, subtitle: subtitle(schedule), shorter: shorter(schedule),
-                                    trailing: .text(Self.statusWord(schedule)), open: open) { TileIcon(systemName: "clock") }
+                        ForEach(KithFollowUps.plain(info.schedules)) { schedule in
+                            let line = schedule.rowLine()
+                            PageRow(title: schedule.title, subtitle: line.text, shorter: line.shorter, trailing: .chevron,
+                                    warning: line.warning, dimmed: line.dimmed, open: open) { RoutineTile(job: schedule) }
                         }
                     }
                 }
@@ -92,22 +97,6 @@ struct AgentRoutinesSection: View {
                 PageEmptyLine("Routines show here once Kith answers.")
             }
         }
-    }
-
-    static func statusWord(_ schedule: KithSchedule) -> String {
-        if schedule.isRunning { return "Running" }
-        if schedule.paused { return "Paused" }
-        return schedule.lastRun == nil ? "Never run" : "Done"
-    }
-
-    /// The schedule with when it last ran; the row falls back to the schedule alone when that does not fit, never "…".
-    private func subtitle(_ schedule: KithSchedule) -> String {
-        guard let last = schedule.lastRun else { return schedule.plainCron }
-        return schedule.plainCron + " · " + kithAgo(last.date)
-    }
-
-    private func shorter(_ schedule: KithSchedule) -> [String] {
-        schedule.lastRun == nil ? [] : [schedule.plainCron]
     }
 }
 
@@ -123,12 +112,7 @@ struct AgentExtensionsSection: View {
     private let cap = 6
 
     var body: some View {
-        PageSection("Connectors & skills", accessory: {
-            HStack(spacing: 14) {
-                if case .loaded = tools.load { Button("Add", action: add).font(.subheadline.weight(.semibold)).disabled(offline) }
-                PageSeeAll(action: seeAll)
-            }
-        }) {
+        PageSection("Connectors and skills", accessory: { PageSeeAll(action: seeAll) }) {
             let skills = info.map { $0.errors["skills"] == nil ? $0.skills : [] } ?? []
             switch tools.load {
             case .loading:
@@ -143,6 +127,9 @@ struct AgentExtensionsSection: View {
                     PageEmptyLine("No connectors or skills yet. Add one here, or install more from Extensions.")
                 } else {
                     PageGrid {
+                        PageRow(title: "Add a connector", subtitle: "From the ones installed", trailing: .chevron, dimmed: offline, open: offline ? nil : add) {
+                            TileIcon(systemName: "plus")
+                        }
                         ForEach(tools.connectors.prefix(cap)) { c in
                             let line = (c.isReady ? c.description : c.statusText).oneLineCandidates()
                             PageRow(title: tools.title(of: c), subtitle: line.first ?? "", shorter: Array(line.dropFirst()),
@@ -178,27 +165,66 @@ struct AddConnectorSheet: View {
             ModalHeader("Add to \(agentName)") {
                 IconButton("Done", systemImage: "checkmark") { dismiss() }
             }
-            CardForm {
-                CardSection("Installed", footer: "Only your own chats use it.") {
+            PageScroll {
+                PageSection("Installed") {
                     if tools.addable.isEmpty {
-                        SheetNote(text: tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
-                        Button("Browse Extensions") { dismiss(); browse() }.buttonStyle(.secondary)
-                    }
-                    ForEach(tools.addable) { c in
-                        Button { Task { await tools.connect(c.name, model) } } label: {
-                            SheetRow(icon: "plus.circle", title: c.title, detail: c.auth, accent: true) {
-                                if tools.busy.contains(c.name) { Spinner() }
+                        PageEmptyLine(tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
+                        PageGrid {
+                            PageRow(title: "Browse Extensions", subtitle: "Install more", trailing: .chevron, open: { dismiss(); browse() }) {
+                                TileIcon(systemName: "puzzlepiece.extension")
                             }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(model.isOffline || tools.busy.contains(c.name))
+                    } else {
+                        PageGrid {
+                            ForEach(tools.addable) { c in
+                                PageRow(title: c.title, subtitle: c.auth ?? "",
+                                        trailing: tools.busy.contains(c.name) ? .busy : .pill("Add", action: { Task { await tools.connect(c.name, model) } }),
+                                        dimmed: model.isOffline) {
+                                    ServiceLogo(website: nil, name: c.name)
+                                }
+                            }
+                        }
                     }
+                    PageFooter("Only your own chats use it.")
                 }
                 if let error = tools.changeError {
-                    CardSection { Text(error).foregroundStyle(Palette.danger) }
+                    PageErrorLine(error)
                 }
             }
         }
         .background(Palette.background)
+    }
+}
+
+/// The agent's newest topics, read-only: what the Topics card counts. Work has the whole list.
+struct AgentTopicsPage: View {
+    let name: String
+    let topics: AgentTopics?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let topics, !topics.newest.isEmpty {
+                ForEach(topics.newest) { topic in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(topic.title.isEmpty ? "Untitled" : topic.title)
+                            .font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Text(subtitle(topic)).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if topics.count > topics.newest.count {
+                    PageEmptyLine("The rest are in Work.")
+                }
+            } else {
+                PageEmptyLine("\(name) has no topics yet.")
+            }
+        }
+    }
+
+    private func subtitle(_ topic: WorkTopic) -> String {
+        if let ask = topic.ask { return "Waiting on you: \(ask.text)" }
+        return topic.lastLine.isEmpty ? "No messages yet" : topic.lastLine
     }
 }

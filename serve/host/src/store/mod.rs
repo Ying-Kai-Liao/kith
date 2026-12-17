@@ -17,6 +17,7 @@ mod conversations;
 mod devices;
 mod entries;
 mod followups;
+mod left;
 mod member_topics;
 mod memory;
 mod model;
@@ -33,6 +34,7 @@ mod schema;
 mod session_grants;
 mod share;
 mod suspended;
+mod team;
 mod threads;
 
 #[cfg(test)]
@@ -56,6 +58,7 @@ pub use conversations::RoomQueue;
 pub use conversations::{Charge, ConvState, Conversation, EndedWhy};
 pub use devices::{Device, DeviceSource, PushTicket, Scope};
 pub use followups::FollowUp;
+pub use left::{LeftAgent, PeopleLeft};
 #[cfg(test)]
 pub use model::{AgentName, Permission};
 pub use model::{BotConfig, BotKind, BotRow, Entry, EntryKind, Lane, ReadScope, is_person_message, lane_key};
@@ -64,7 +67,7 @@ pub use pc_agents::{ASK as PC_ASK, PcAgent, PcRun, WORK as PC_WORK};
 pub use peers::{PeerIn, PeerOut};
 pub use people::{Invite, Membership, PersonRow};
 pub use person_chats::{BAD as PC_BAD, OK as PC_OK, PcMessage};
-pub use posts::Post;
+pub use posts::{Ended, Post, topic_of};
 pub use room_bots::RoomPoint;
 pub use room_people::Stay;
 pub use room_secrets::{RoomSecret, SecretTo};
@@ -72,6 +75,7 @@ pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
 #[cfg(test)]
 pub use suspended::Moved;
+pub use team::{Delivery, NOSTART_REASON, PrSeen, Snapshot, TeamGoal, TeamItem, Wake};
 pub use topic_names::agent_title;
 
 use crate::LockExt;
@@ -133,6 +137,11 @@ impl Store {
     pub fn kv_delete(&self, k: &str) -> Result<()> {
         self.db.locked().execute("DELETE FROM kv WHERE k = ?1", [k])?;
         Ok(())
+    }
+
+    /// Deletes `k` only while it still holds exactly `v` (one statement): false when it holds another value or none.
+    pub fn kv_delete_if(&self, k: &str, v: &str) -> Result<bool> {
+        Ok(self.db.locked().execute("DELETE FROM kv WHERE k = ?1 AND v = ?2", params![k, v])? > 0)
     }
 
     /// Keys whose value starts with `prefix` (the old vault's records). A failed read is an error, not "none": the caller

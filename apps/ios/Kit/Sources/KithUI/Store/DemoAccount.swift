@@ -29,8 +29,8 @@ public enum DemoScreens {
             BotGuest(botId: "bg_act", name: "Rex Sr", state: .active, ownerPerson: "sam", ownerName: "Sam", agents: ["ada", "remy"],
                      limits: BotGuestLimits(ratePerHour: 60, concurrent: 2), connected: true, createdAt: now - 80 * hour,
                      joinedAt: now - 79 * hour, decidedAt: now - 78 * hour, decidedBy: "kai", lastSeenAt: now - 600_000, personId: "bot-1",
-                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestChatId : nil,
-                                                          threadRoot: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestRoot : nil,
+                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestChatId : nil,
+                                                          threadRoot: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestRoot : nil,
                                                           originLabel: "Dinner plans", lastAt: now - hour)]),
             BotGuest(botId: "bg_inv", name: "Nova Bot", state: .invited, agents: ["pip"], createdAt: now - hour),
             BotGuest(botId: "bg_join", name: "Joiner", state: .joining, agents: ["pip"], createdAt: now - hour),
@@ -41,15 +41,21 @@ public enum DemoScreens {
 
     /// The `botguest-*` demos: Rex (Sam's Grok bot) asked "personal"; its chat row and one conversation, shaped like a real host's.
     public static let botGuestChatId = "personal"
+    /// The demos where a bot's page has a chat to open (its Message pill): the `botguest-*` shots and the bot pages.
+    static var seedsBotGuestChat: Bool { name?.hasPrefix("botguest") == true || name == "bots-detail" || name == "bots-page" }
     public static let botGuestRoot = "bg-root"
+    /// The entry the `feed-open-message` demo's post points at (a Feed post's `source.entry`).
+    public static let feedTargetEntry = "feed-target"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
     public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : isTask ? "video" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers || isComputerPage }
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
+    /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
+    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true || name == "you-computer" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
@@ -69,7 +75,21 @@ public enum DemoScreens {
         return (try? JSONDecoder().decode([HarnessAccount].self, from: Data(json.utf8)))
     }
 
-    /// Routines of the demo agents: one running, one paused, one never run, one done, one agent whose routines can't be read.
+    /// The `usage` demo's month: a total, agents (one with a limit near its end) and your own sessions.
+    public static var usageReport: UsageReport? {
+        guard active else { return nil }
+        let json = """
+        {"period":"month","label":"December","total":42,"agents":36,"own":6,"rows":[
+          {"agent":"ada","cost":18,"runs":60,"perRun":0.3,"limit":20,"at":"ask","month":18},
+          {"agent":"remy","cost":9,"runs":22,"perRun":0.41},
+          {"agent":"pip","cost":6,"runs":31,"perRun":0.19},
+          {"agent":"zed","cost":3,"runs":8,"perRun":0.38}]}
+        """
+        return try? JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
+    }
+
+    /// Routines of the demo agents: one running, one paused, one never run, one done, one failed, one an app's link starts,
+    /// one agent whose routines can't be read.
     public static var routines: KithScheduleListing? {
         guard active else { return nil }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -83,24 +103,78 @@ public enum DemoScreens {
             return r
         }
         let hour: Int64 = 3_600_000
+        // The last and next time a "M H * * *" or "M H * * D" cron fires, so the tile, "Next" and the runs agree.
+        func fires(_ cron: String) -> (last: Int64, next: Int64) {
+            let f = cron.split(separator: " ").map(String.init)
+            let cal = Calendar.current, date = Date(timeIntervalSince1970: Double(now) / 1000)
+            var parts = DateComponents(hour: Int(f[1]), minute: Int(f[0]))
+            if f[4] != "*" { parts.weekday = (Int(f[4]) ?? 0) + 1 }
+            let next = cal.nextDate(after: date, matching: parts, matchingPolicy: .nextTime) ?? date
+            let step = f[4] == "*" ? 1 : 7
+            let last = cal.date(byAdding: .day, value: -step, to: next) ?? date
+            return (Int64(last.timeIntervalSince1970 * 1000), Int64(next.timeIntervalSince1970 * 1000))
+        }
+        let brief = fires("0 7 * * *"), review = fires("0 16 * * 5")
         let json: [String: Any] = [
             "schedules": [
-                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: now - 3 * hour, status: "done", next: now + 21 * hour),
-                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: now - 4 * 86_400_000, status: "done"),
+                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: brief.last, status: "done", next: brief.next),
+                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: review.last, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
                 job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
                     trigger: ["type": "interval", "every": 7_200]),
                 job("send-invoice", "pip", "", "Send the March invoice.", next: now + 3 * 86_400_000,
                     trigger: ["type": "once", "at": now + 3 * 86_400_000]),
+                job("backup-check", "pip", "30 3 * * *", "Check last night's Time Machine backup finished and the drive has room for a week more.",
+                    last: now - 7 * hour, status: "failed", next: now + 20 * hour),
+                job("deploy-check", "remy", "", "Look at the deploy and tell me if it broke.", last: now - 26 * hour, status: "done",
+                    trigger: ["type": "webhook"]),
             ],
             "errors": ["zed": "kith didn't answer"],
             "fetchedAt": now,
         ]
         return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(KithScheduleListing.self, from: $0) }
     }
+
+    /// The routine screens' demo (`-kithDemoScreens routines -kithRoutine <job id | new | when>`): which part to open over the list.
+    static var routineDemo: String? { UserDefaults.standard.string(forKey: "kithRoutine") }
+
+    /// The run log of a demo routine: a run a day for two weeks with two quiet days, the latest failed when the routine's last
+    /// run did, with durations on the finished ones (and a skipped and a still-running run where the board shows them).
+    static func routineRuns(for job: KithSchedule, now: Date = .now) -> [KithScheduleRun] {
+        let iso = ISO8601DateFormatter()
+        let minutes: [Int64] = [2, 3, 1, 2, 80, 7, 0, 2, 0, 1, 0, 120, 2, 3]
+        // A cron routine's runs sit on its clock time (an every-day 7:00 at 7:00, a weekly one a week apart); the rest keep
+        // an hour before now.
+        let cron = (job.cron ?? "").split(separator: " ").map(String.init)
+        let clock = cron.count == 5 && cron[2] == "*" && cron[3] == "*" && cron[0].allSatisfy(\.isNumber) && cron[1].allSatisfy(\.isNumber)
+        let step = clock && cron[4] != "*" ? 7 : 1
+        let cal = Calendar.current
+        let latest: Date = {
+            guard clock, let h = Int(cron[1]), let m = Int(cron[0]) else { return now.addingTimeInterval(-3_600) }
+            var parts = DateComponents(hour: h, minute: m)
+            if cron[4] != "*" { parts.weekday = (Int(cron[4]) ?? 0) + 1 }
+            return cal.nextDate(after: now, matching: parts, matchingPolicy: .nextTime, direction: .backward) ?? now
+        }()
+        return (0..<14).compactMap { day in
+            if day == 5 || day == 9 { return nil }
+            if step > 1, day >= 14 / step { return nil }
+            let start = cal.date(byAdding: .day, value: -day * step, to: latest) ?? latest
+            let at = iso.string(from: start)
+            let begin = Int64(start.timeIntervalSince1970 * 1000)
+            if day == 0, job.lastRunFailed {
+                return KithScheduleRun(at: at, state: "failed", why: "The backup drive wasn't mounted, so nothing was checked.")
+            }
+            if day == 1, job.lastRunFailed { return KithScheduleRun(at: at, state: "skipped") }
+            if day == 0, job.isRunning { return KithScheduleRun(at: at, state: "running", startedAt: begin) }
+            // Day 10 is 40 s, the run line's seconds shape.
+            let seconds: Int64 = day == 10 ? 40 : minutes[day] * 60
+            return KithScheduleRun(at: at, state: "done", startedAt: begin, finishedAt: begin + seconds * 1000)
+        }
+    }
     #else
     public static var meterAccounts: [HarnessAccount]? { nil }
+    public static var usageReport: UsageReport? { nil }
     public static func open(_ what: String) -> String? { nil }
     public static var active: Bool { false }
     public static let chatBotId = "coder"
@@ -148,7 +222,18 @@ extension AccountStore {
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
-        if DemoScreens.name == "machine" { store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000) }
+        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" || DemoScreens.name == "computers" {
+            store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000)
+        } else if DemoScreens.isComputerPage {
+            store.machineHealth = demoHealth(state: .ok, holding: false, free: 188_000_000_000, cpu: 12)
+        }
+        // The Show screen pill needs a screen helper on the Mac.
+        if DemoScreens.isComputerPage {
+            var screen = ScreenState()
+            screen.enabled = true
+            screen.connected = true
+            store.screen = screen
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if DemoScreens.isInvitee {
             seedInvitee(accounts, store, now: now)
@@ -187,15 +272,17 @@ extension AccountStore {
             DemoTopics.seed(store, now: now)
         } else if DemoScreens.isTask {
             seedTaskChat(store, now: now, asked: false)
+        } else if DemoScreens.isReply {
+            seedReply(store, now: now)
         } else {
             seedChat(store, now: now)
         }
         seedBoard(store, now: now)
         seedRoom(store, now: now)
-        if DemoScreens.name?.hasPrefix("bots-") == true || DemoScreens.name?.hasPrefix("botguest") == true {
+        if (DemoScreens.name?.hasPrefix("bots-") == true && DemoScreens.name != "bots-empty") || DemoScreens.name?.hasPrefix("botguest") == true {
             store.botGuests.seedDemo(DemoScreens.demoBots(now: now))
         }
-        if DemoScreens.name?.hasPrefix("botguest") == true { seedBotGuestChat(store, now: now) }
+        if DemoScreens.seedsBotGuestChat { seedBotGuestChat(store, now: now) }
         store.connection = .online
         store.caughtUp = true
         return accounts
@@ -462,6 +549,16 @@ extension AccountStore {
             list = [entry("agent", ago: 1, data: ["text": "Morning brief: five items.", "final": true, "richCard": card])].compactMap { $0 }
             threads = [:]
         }
+        if DemoScreens.name == "feed-open-message" || DemoScreens.name == "feed-message-gone" {
+            // The chat a Feed post opens: older lines above the post's message, a few after it, nothing earlier on the host.
+            let older = (1...14).compactMap { reply(nil, ago: Int64(30 - $0), "Line \($0): the quick brown fox jumps over the lazy dog while the build runs.") }
+            let target: Entry? = decode(["id": DemoScreens.feedTargetEntry, "seq": 1000, "botId": id, "rev": 1000, "kind": "agent", "turn": 1000,
+                                         "data": ["text": "Nightly backup is done: 214 files, 3.1 GB, no errors.", "final": true],
+                                         "createdAt": now - 12 * minute, "updatedAt": now - 12 * minute])
+            let newer = (1...5).compactMap { reply(nil, ago: Int64(10 - $0), "Later line \($0): nothing else to report.") }
+            list += older + [target].compactMap { $0 } + newer
+            store.historyComplete.insert(id)
+        }
         store.entries[id] = list
         store.threadFolders.merge(threads) { $1 }
     }
@@ -509,8 +606,8 @@ private struct DemoPeopleHost: PeopleHost {
 }
 
 /// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.
-@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64) -> HostContract.HostHealth {
-    let cpu: HostContract.JSONValue = .object(["percent": .double(92), "cores": .int(10), "load1": .double(104)])
+@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64, cpu percent: Double = 92) -> HostContract.HostHealth {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(percent), "cores": .int(10), "load1": .double(percent > 50 ? 104 : 1.4)])
     return HostContract.HostHealth(
         at: Int64(Date().timeIntervalSince1970 * 1000), cpu: cpu,
         memory: HostContract.HostMemory(pressure: holding ? .warn : .normal, usedBytes: 13_000_000_000, totalBytes: 16_000_000_000,

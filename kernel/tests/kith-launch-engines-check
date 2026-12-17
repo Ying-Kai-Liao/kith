@@ -11,7 +11,7 @@ set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 FIX=$KERNEL/tests/fixtures
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-launch-engines-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-launch-engines-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_AUTH=$T/auth.json

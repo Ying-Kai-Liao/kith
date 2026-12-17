@@ -10,8 +10,11 @@ public struct PersonChatAgentFace: View {
     var isGroup = false
     /// The agent's own avatar source (`Bot.avatarSource`); nil falls back to a face made from its id and name.
     var source: String?
+    /// The agent's own `avatarColor` (a group room shows it as Feed and Work do); empty is the default.
+    var color = ""
 
-    public init(agent: String, name: String = "", size: CGFloat = 28, isGroup: Bool = false, source: String? = nil) {
+    public init(agent: String, name: String = "", size: CGFloat = 28, isGroup: Bool = false, source: String? = nil, color: String = "") {
+        self.color = color
         self.agent = agent
         self.name = name
         self.size = size
@@ -20,7 +23,7 @@ public struct PersonChatAgentFace: View {
     }
 
     public var body: some View {
-        BotAvatar(portrait: CrewAvatar.asset(source: source, id: agent, name: name, isGroup: isGroup), id: agent, size: size, showsBadge: false)
+        BotAvatar(portrait: CrewAvatar.asset(source: source, id: agent, name: name, isGroup: isGroup), color: color, id: agent, size: size, showsBadge: false)
     }
 }
 

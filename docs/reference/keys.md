@@ -35,7 +35,7 @@ Profiles are `<service>/<account>` (`^[a-z0-9][a-z0-9._-]{0,39}$`), granted per 
   chat agent (answering resumes it with the usual names-only note), else (`serve`) in the owner's first chat by name, with
   no resume. Resource `secret:<profile>><grant>`: a repeat joins the same card, and it never joins an agent's `secret:<service>` card.
   Refusals (400, fixed text): bad service/account/agent name, undeclared service or one with no secrets.
-- `listKeys {}` -> `{keys:[...]}`; `revokeKey {agent, service, profile}` -> `{ok:true}`.
+- `listKeys {}` -> `{keys:[...]}`; `revokeKey {agent, service, profile}` -> `{ok:true}`; `grantKey {agent, service, profile}` -> `{ok:true}` (an existing key to one more agent; owner only; one atomic `kith-auth grant <agent> <service> <profile> --add --json`, which joins what the agent holds and refuses a profile that does not exist).
 - Run socket `requestSecret {token, service, purpose}` -> `{ok, carded, message}` (owner token only). A service the agent
   doesn't declare (no `kernel/services/<service>.json` or role `services/<service>.json`) gets no card; its `message` names
   the file builder adds and says to ask again after.

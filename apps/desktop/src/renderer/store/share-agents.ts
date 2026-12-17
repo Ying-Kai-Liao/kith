@@ -11,6 +11,8 @@ export interface ShareDeps {
   contacts(): Promise<Contact[]>
   /** Undo of an end the owner made. */
   undoEnd(contactId: string, epoch: number): Promise<unknown>
+  /** The owner's switch for the guest's own accounts; absent on a host or screen that has no such switch. */
+  setGuestAccounts?(agent: string, person: string, on: boolean): Promise<unknown>
   newRequestId?: () => string
 }
 
@@ -18,7 +20,7 @@ export type SharePhase =
   | { kind: 'idle' }
   | { kind: 'sending' }
   /** Done. `sent` is false while the card waits for the cloud; a retry with the same request sends it once. */
-  | { kind: 'shared'; result: ShareAgentResult }
+  | { kind: 'shared'; result: ShareAgentResult; /** The share went through but the accounts switch didn't; it can be set again from the person's page. */ accountsFailed?: boolean }
   /** The owner removed this person. Not an error: the way back is "Add <name> back", then the same share goes again. */
   | { kind: 'removed'; canAddBack: boolean; working: boolean }
   /** A plain line for anything else (the host's own words when it has them). */
@@ -34,6 +36,8 @@ export class ShareModel extends Observable {
   phase: SharePhase = { kind: 'idle' }
   agents: string[]
   level: ShareLevel = 'ask'
+  /** "Can use <name>'s accounts": off by default, applied to each shared agent once the share has gone through. */
+  ownAccounts = false
   /** One id per share, kept for a retry (a double press, a failure, an add back) and renewed when what is shared changes. */
   private requestId: string
   private attempted = false
@@ -74,6 +78,16 @@ export class ShareModel extends Observable {
     this.edited()
   }
 
+  get canOwnAccounts() {
+    return !!this.d.setGuestAccounts
+  }
+
+  setOwnAccounts(on: boolean) {
+    if (on === this.ownAccounts) return
+    this.ownAccounts = on
+    this.edited()
+  }
+
   setLevel(level: ShareLevel) {
     if (level === this.level) return
     this.level = level
@@ -88,11 +102,23 @@ export class ShareModel extends Observable {
     this.changed()
     try {
       const result = await this.d.shareAgent({ userId: this.userId, agents: this.agents.map((agent) => ({ agent, level: this.level })), requestId: this.requestId })
-      this.phase = { kind: 'shared', result }
+      this.phase = (await this.applyAccounts(result.personId)) ? { kind: 'shared', result, accountsFailed: true } : { kind: 'shared', result }
     } catch (e) {
       this.phase = removedRefusal(e) ? { kind: 'removed', canAddBack: true, working: false } : { kind: 'failed', text: messageOf(e) }
     }
     this.changed()
+  }
+
+  /** The switch goes on after the share, for the person the host named. True when it didn't take. */
+  private async applyAccounts(person: string): Promise<boolean> {
+    const set = this.d.setGuestAccounts
+    if (!this.ownAccounts || !set) return false
+    try {
+      for (const agent of this.agents) await set.call(this.d, agent, person, true)
+      return false
+    } catch {
+      return true
+    }
   }
 
   /**

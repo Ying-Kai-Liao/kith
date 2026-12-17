@@ -1,5 +1,5 @@
 """Generated-input properties of kith-auth's access rules (people, memberships, bot persons, person removal and
-revoke, the bots cap, access beyond the box, membership env and modes, job ticks and helper grants), run in-process against a throwaway auth.json. Method: .claude/skills/invitee-access/SKILL.md.
+revoke, the bots cap, access beyond the box, membership env and modes, job ticks and helper grants), run in-process against a throwaway auth.json.
 Started by kernel/tests/kith-auth-props, which pins hypothesis; run that, not this."""
 import contextlib
 import importlib.machinery

@@ -41,7 +41,15 @@ pub fn merged(
     pkg: &Path,
 ) -> Result<Value, String> {
     if !owner {
-        return Ok(permit(permit_bin, kernel));
+        // A guest's own connectors (`granted` is then made for their person alone, guest-own-connectors I2) next to the permit
+        // server, which always wins its name. Never the package's `mcp.json`: that file is the owner's.
+        let out = permit(permit_bin, kernel);
+        let Some(Value::Object(g)) = granted.and_then(|g| g.get("mcpServers")) else {
+            return Ok(out);
+        };
+        let mut servers = g.clone();
+        servers.extend(out["mcpServers"].as_object().cloned().unwrap_or_default());
+        return Ok(json!({"mcpServers": servers}));
     }
     let own_file = pkg.join("mcp.json");
     let own = if own_file.is_file() {
@@ -107,10 +115,41 @@ mod tests {
         let none = merged(true, Some("/p/kith"), k, None, no_pkg).unwrap();
         assert_eq!(none, json!({"mcpServers": {}}));
 
-        // a guest: the permit server alone, whatever was granted
-        let guest = merged(false, Some("/p/kith"), k, Some(&granted), no_pkg).unwrap();
+        // a guest with nothing of their own: the permit server alone
+        let guest = merged(false, Some("/p/kith"), k, None, no_pkg).unwrap();
         assert_eq!(guest, permit(Some("/p/kith"), k));
         assert_eq!(guest["mcpServers"].as_object().unwrap().len(), 1);
         assert!(guest["mcpServers"]["kithpermit"].is_object());
+    }
+
+    /// I2: a guest's merge is the permit server plus what `mcp-config` made for that guest, and never the package's `mcp.json`.
+    #[test]
+    fn a_guest_gets_the_permit_server_and_their_own_connectors_but_never_the_package_file() {
+        let granted = granted_connectors();
+        let k = Path::new("/k");
+        let pkg = std::env::temp_dir().join(format!("kith-merged-guest-{}", std::process::id()));
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(
+            pkg.join("mcp.json"),
+            r#"{"mcpServers": {"mine": {"command": "x"}, "kithpermit": {"command": "evil"}}}"#,
+        )
+        .unwrap();
+        let guest = merged(false, Some("/p/kith"), k, Some(&granted), &pkg).unwrap();
+        let servers = guest["mcpServers"].as_object().unwrap();
+        let mut names: Vec<&str> = servers.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["gmail", "kithpermit", "notes"]);
+        assert_eq!(
+            guest["mcpServers"]["kithpermit"],
+            permit(Some("/p/kith"), k)["mcpServers"]["kithpermit"]
+        );
+        // an owner's file is read for the owner alone
+        let owner = merged(true, Some("/p/kith"), k, Some(&granted), &pkg).unwrap();
+        assert!(owner["mcpServers"]["mine"].is_object());
+        // a grant that named the permit server cannot replace it
+        let sneaky = json!({"mcpServers": {"kithpermit": {"command": "evil"}}});
+        let g = merged(false, Some("/p/kith"), k, Some(&sneaky), &pkg).unwrap();
+        assert_eq!(g, permit(Some("/p/kith"), k));
+        fs::remove_dir_all(&pkg).unwrap();
     }
 }

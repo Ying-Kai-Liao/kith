@@ -6,7 +6,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-project-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-project-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)   # no double slash from TMPDIR, no /var -> /private/var symlink: kith prints normalized paths
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith
@@ -69,6 +69,22 @@ OUT=$(KITH_AGENT=echo KITH_PERSON=bot-ab12 "$KITH" project notes alpha 2>&1)
 check "notes: a guest with no parent gets nothing" "[ -z \"\$OUT\" ]"
 OUT=$(KITH_AGENT=echo KITH_ROOM=grp1 "$KITH" project notes alpha 2>&1)
 check "notes: a group room gets none, owner included" "[ -z \"\$OUT\" ]"
+# a project's own files (codebase map, decisions) reach a room with people only when every one of them has it shared
+mkdir -p "$KITH_HOME/state/projects/alpha"
+echo 'ALPHA-MAP' > "$KITH_HOME/state/projects/alpha/codebase.md"
+"$KITH" auth person sam >/dev/null; "$KITH" auth member echo sam >/dev/null   # through kith: the folders it reads
+OUT=$(KITH_AGENT=echo KITH_ROOM=1:1:echo:owner "$KITH" project notes alpha 2>&1)
+check "notes: the owner's 1:1 gets the project's map" "echo \"\$OUT\" | grep -q ALPHA-MAP"
+OUT=$(KITH_AGENT=echo KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam "$KITH" project notes alpha 2>&1)
+check "notes: a room with a person who lacks the project gets no map" "! echo \"\$OUT\" | grep -q ALPHA-MAP"
+OUT=$(KITH_AGENT=echo KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam KITH_ROOM_PROJECTS=alpha "$KITH" project notes alpha 2>&1)
+check "notes: a room whose people all have the project gets the map" "echo \"\$OUT\" | grep -q ALPHA-MAP"
+launch -p alpha
+check "launch-json: the owner's run has the project's map" "is \"'ALPHA-MAP' in d['system_prompt']\" True"
+OUT=$(KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam "$KITH" echo --launch-json -p alpha 2>/dev/null)
+check "launch-json: a room with a person who lacks the project has no map" "is \"'ALPHA-MAP' in d['system_prompt']\" False"
+OUT=$(KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam KITH_ROOM_PROJECTS=alpha "$KITH" echo --launch-json -p alpha 2>/dev/null)
+check "launch-json: a room whose people all have the project has the map" "is \"'ALPHA-MAP' in d['system_prompt']\" True"
 check "notes: no caller, no notes" "[ -z \"\$(env -u KITH_AGENT \"$KITH\" project notes alpha 2>&1)\" ]"
 
 echo

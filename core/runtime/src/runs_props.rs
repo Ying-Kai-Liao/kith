@@ -3,7 +3,7 @@
 //! argument allow-lists run on generated token tables, request lines and peers; the peer-descends-from-run check is
 //! the table's own injectable `ancestry` (a pid window instead of `ps`). The real thing (sockets, real child
 //! processes, `ps`) is in `runsock_tests.rs`. Nothing here models the code: every property calls it.
-//! Method: `.claude/skills/run-tokens/SKILL.md`. Run only these: `cargo test -p kith-core runs_props`.
+//! Run only these: `cargo test -p kith-core runs_props`.
 
 #![allow(
     clippy::unwrap_used,

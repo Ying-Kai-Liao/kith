@@ -3,7 +3,7 @@
 //! The helper is a separate process (never inside this one, so a crash in the model code can't take the
 //! channels down). It starts with the first request, answers JSON lines on stdio and is stopped after five
 //! idle minutes. The model files are downloaded on first use from pinned Hugging Face revisions, checked
-//! against SHA-256 constants and only then moved into place; see `docs/local-voice.md`.
+//! against SHA-256 constants and only then moved into place; see `serve/docs/local-voice.md`.
 
 use crate::LockExt;
 use anyhow::{Context, Result, anyhow, bail};

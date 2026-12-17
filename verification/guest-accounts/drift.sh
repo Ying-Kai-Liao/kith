@@ -5,11 +5,17 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated GuestAccounts.tla / the cfgs if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/guest-accounts/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below (origin/main when the model was added; the design is docs/plans/guest-own-connectors.md).
-SYNC=1cc6a39204c4efa4cd14e27ad9feae679b041bd8
+# The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md):
+# origin/main at #1913, the re-read of 2026-12-13. Since 9761b01b5: the guest launch (#1877: a guest's run starts only
+# servers from agent@canonical(person), own_only, the allow list per server) is the model's Run with NoFallback and
+# LookupCanon; #1900 scrubs the service env (no account choice); #1917 marks a forget before it starts and clears the mark
+# after the core's removal, so a forget that failed part-way is retried by the next pull (Gone stays one step: the model
+# has no partial forget, and the retry only finishes what Gone does). Model unchanged, every row as before. Not modelled:
+# G6, an owner run refusing a profile that is a guest's (grants.rs; the model's runs are guest runs).
+SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
@@ -18,7 +24,17 @@ FILES=(
   core/kernel/src/launch/plan.rs      # the guest branch of mcp_config
   serve/host/src/market/access.rs     # decide: the host's per-call check
   serve/host/src/market/composio.rs   # per-person user ids, composioCall's use of the held profile
+  serve/host/src/market/composio/guest.rs  # the guest slot, read-only config, guest call
+  serve/host/src/market/own_accounts.rs    # finish, disconnect and the closing sweep
   core/runtime/src/authority/revoke.rs  # remove/leave delete a guest's own profiles
+  core/runtime/src/authority/own_accounts.rs  # the own-account writes, close_all_of
+  core/runtime/src/authority/write.rs   # forget, member --rm by the current id
+  core/runtime/src/authority/agents.rs  # the rename merge keeps G5 (settle_merged)
+  serve/host/src/remote/forget.rs       # forget_whole: the End first, then the host's rows, the core's removal last
+  serve/host/src/store/share.rs         # forget_person_rows, ended_people
+  serve/host/src/remote/members.rs      # end_access: the last membership gone ends their accounts
+  serve/host/src/api/people.rs          # revoke_person: a Remove ends their accounts
+  kernel/bin/kith-auth                  # exec's core read at start (AccountGrants s2a), set, revoke of the agent@person row
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

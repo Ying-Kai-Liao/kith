@@ -14,6 +14,7 @@ pub fn start(hub: &Arc<Hub>) {
     tokio::spawn(registry::refresh_loop());
     tokio::spawn(market::refresh_first_page());
     tokio::spawn(market::automatic_loop(hub.clone()));
+    tokio::spawn(market::own_accounts::sweep_loop(hub.clone()));
     tokio::spawn(voice::refresh_loop(hub.clone()));
     tokio::spawn(backends::refresh_sign_in());
     tokio::spawn(usage::poll(hub.clone()));

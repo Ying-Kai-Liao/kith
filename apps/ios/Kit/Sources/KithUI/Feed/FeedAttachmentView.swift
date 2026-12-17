@@ -18,7 +18,8 @@ struct FeedAttachmentView: View {
             case let .page(file, shot, _): page(file: file, shot: shot)
             case let .file(file): row("doc", file.name, Self.size(file.size))
             case let .video(file): row("play.rectangle", file.name, Self.size(file.size))
-            case let .link(url): row("link", url.host ?? url.absoluteString, nil)
+            case let .link(url): linkCard(url)
+            case let .blocks(blocks, twin): blocksCard(blocks, twin)
             case .unknown, nil: EmptyView()
             }
         }
@@ -37,10 +38,55 @@ struct FeedAttachmentView: View {
             }
             if all.count > shown.count {
                 Button("+\(all.count - shown.count) more") { withAnimation(Motion.layout) { showAllMerges = true } }
-                    .font(KithText.secondary.font).foregroundStyle(Palette.accent)
+                    .font(KithText.secondary.font).fontWeight(.semibold).foregroundStyle(Palette.muted).buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A link: the flat page card, one button that follows the link rule.
+    private func linkCard(_ url: URL) -> some View {
+        Button { FeedLinkOpener.open(url) } label: {
+            PageCardShell {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: FeedLinks.isClaude(url) ? "doc.text" : "link").font(.system(size: 18)).foregroundStyle(Palette.muted)
+                        .frame(width: 34, height: 40)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Text(FeedLinks.caption(url)).font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right").font(.system(size: 11)).foregroundStyle(Palette.faint)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+        .accessibilityLabel(FeedLinks.caption(url))
+        .accessibilityHint("Opens the link")
+    }
+
+    /// A block stack in the page card's frame. Only a block's own link rows take taps (https only, the host's rule);
+    /// everything else lets the tap through to the card, which opens the chat. No readable blocks: the twin as text.
+    @ViewBuilder
+    private func blocksCard(_ blocks: [Blocks.Block], _ twin: String) -> some View {
+        if blocks.isEmpty {
+            Text(twin).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+        } else {
+            let context = BlockContext(now: Date(), onOpen: { target in
+                guard target.to == .url, let href = target.href, let url = URL(string: href), url.scheme == "https" else { return }
+                FeedLinkOpener.open(url)
+            })
+            PageCardShell {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(blocks) { BlockView(block: $0, place: .feed, context: context) }
+                }
+                .padding(.horizontal, 12)
+            }
+            .padding(.top, 10)
+        }
     }
 
     private func number(_ value: Double, _ unit: String?, _ delta: Double?) -> some View {

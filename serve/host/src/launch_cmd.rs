@@ -286,6 +286,8 @@ pub fn print_mcp(a: &Args) -> Result<()> {
     let process_env: kith_kernel::launch::assemble::Env = std::env::vars_os()
         .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
         .collect();
+    // Deliberately fail-closed (guest-own-connectors I2): this command prints the owner's servers; a guest's launch asks
+    // `mcp_config` itself in `launch::plan` (`guest_gets_connectors`), so here a guest gets the permit server alone.
     let granted: Option<Value> = if c.member.owner {
         if let Some(f) = &a.granted {
             Some(serde_json::from_str(&std::fs::read_to_string(f)?)?)

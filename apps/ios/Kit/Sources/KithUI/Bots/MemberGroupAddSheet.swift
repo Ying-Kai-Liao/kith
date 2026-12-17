@@ -38,12 +38,12 @@ struct MemberGroupAddSheet: View {
             }
             CardSection("Agents shared with you", footer: MemberGroupLogic.addFooter(owner: owner)) {
                 ForEach(shared) { row in
-                    GroupSheetRow(title: row.name, detail: row.line) { PersonChatAgentFace(agent: row.id, name: row.name, size: 28) } trailing: {
+                    GroupSheetRow(title: row.name, detail: row.line) { PersonChatAgentFace(agent: row.id, name: row.name, size: 28, color: model.bots[row.id]?.avatarColor ?? "") } trailing: {
                         trailing(row)
                     }
                 }
                 ForEach(theirs) { row in
-                    GroupSheetRow(title: row.name, detail: row.line) { PersonChatAgentFace(agent: row.id, name: row.name, size: 28) } trailing: { EmptyView() }
+                    GroupSheetRow(title: row.name, detail: row.line) { PersonChatAgentFace(agent: row.id, name: row.name, size: 28, color: model.bots[row.id]?.avatarColor ?? "") } trailing: { EmptyView() }
                 }
             }
             CardSection("Who pays") {

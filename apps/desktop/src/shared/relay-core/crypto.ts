@@ -4,7 +4,7 @@ import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js'
 
 /**
- * The relay protocol's device-side cryptography (docs/reference/remote-relay.md §5, §6), shared by the desktop main
+ * The relay protocol's device-side cryptography (test vectors: serve/docs/reference/fixtures/remote-relay-vectors.json), shared by the desktop main
  * process and the web client. Pure JS (@noble) over Uint8Array: no node:crypto and no Buffer, so a browser bundles it.
  * The device identity is the one key kept outside this file, behind the async `Signer`, because a WebCrypto key can
  * only sign through a Promise. It speaks the `kith` label family and nothing older, and is checked byte for byte

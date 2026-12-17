@@ -26,6 +26,7 @@ struct KithApp: App {
                 .environment(app)
                 .environment(app.accounts)
                 .environment(app.account)
+                .environment(\.agentShareSheet, AgentShareSheet { store, agent, name in AnyView(ShareAgentSheet(store: store, agent: agent, name: name)) })
                 .tint(Palette.accent)
                 .appTextSize()
                 .appAppearance()
@@ -118,11 +119,11 @@ private struct DebugHooks: ViewModifier {
     @State private var agentScreen: String?
     /// The share sheet demo shots (`share-sheet`, `share-link`).
     @State private var shareScreen: String?
-    /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
-    @State private var inviteScreen: String?
+    /// The share extension's composer over the app (`share-ext-<opening>-<content>`, see ShareDemo).
+    @State private var shareExtScreen: String?
     /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
     @State private var inviteeJoinScreen: String?
-    /// The bot guest demo shots (`bots-people`, `bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
+    /// The bot guest demo shots (`bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
     @State private var personScreen: String?
@@ -132,6 +133,8 @@ private struct DebugHooks: ViewModifier {
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
+    /// The invited person's contact sheet (`contact-sheet`, `contact-sheet-long`).
+    @State private var contactSheet: Contact?
     /// The connector demo shots (`keys-accounts`, `keys-connector`, `extensions`, `installed`, `who-can-use`).
     @State private var connectorScreen: String?
     /// The topic room demo shots (`topic-routine`, `topic-agents`, `topic-ask`).
@@ -153,20 +156,38 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { shareScreen != nil }, set: { if !$0 { shareScreen = nil } })) {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
-                                created: screen == "share-link" ? DemoScreens.demoInvite : nil)
+                                created: screen == "share-link" ? DemoScreens.demoInvite : nil, guest: DemoScreens.guestAccounts,
+                                picked: screen.hasPrefix("share-accounts-") ? DemoScreens.peopleShareContactId : nil,
+                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm", confirming: screen == "share-accounts-confirm", failed: screen == "share-accounts-failed")
                     .personChats(app.personChats)
+            }
+        }
+        .sheet(isPresented: Binding(get: { shareExtScreen != nil }, set: { if !$0 { shareExtScreen = nil } })) {
+            if let name = shareExtScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id),
+               let shot = ShareDemo.shot(name) {
+                let chats = store.bots.values.filter { !$0.hidden }.sorted { $0.lastAt > $1.lastAt }.map { BotSnapshot(computerId: computer.id, bot: $0) }
+                let macs = shot.twoMacs ? [computer.id: computer.name, "demo-second": "Studio"] : [computer.id: computer.name]
+                ShareComposeView(content: shot.content, chats: chats, accountId: nil, macNames: macs, lastTarget: nil,
+                                 preselected: shot.preselect ? BotReference(accountId: nil, computerId: computer.id, botId: "ada") : nil,
+                                 queue: { _ in }, finish: { shareExtScreen = nil }, cancel: { shareExtScreen = nil })
             }
         }
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
             NavigationStack {
                 switch youScreen {
                 case "you-display": DisplayPage()
+                case "you-voice", "you-voice-live":
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        VoiceChatSettingsView(pushed: true).environment(store)
+                    }
                 case "you-privacy": PrivacyPage()
-                case "you-hidden": HiddenAgentsPage()
+                case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
+                case "you-notifications", "you-notifications-off": NotificationsSettingsView()
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
                 case "you-bots": YouView(opening: .bots)
+                case "you-extensions": YouView(opening: .extensions)
                 default: YouView()
                 }
             }
@@ -181,11 +202,8 @@ private struct DebugHooks: ViewModifier {
                     .environment(app.account)
             }
         }
-        .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
-            if let screen = inviteScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                InviteSheet(store: store, people: PeopleStore.demo(), prefill: screen == "invite-agent" ? .agent("ada") : InvitePrefill(),
-                            created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
-            }
+        .kithSheet(isPresented: Binding(get: { contactSheet != nil }, set: { if !$0 { contactSheet = nil } })) {
+            if let contactSheet { ContactSheet(contact: contactSheet) }
         }
         .kithSheet(isPresented: $peopleShareSheet) {
             if let chats = app.personChats {
@@ -194,11 +212,13 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                if screen == "people-share-person" {
+                if screen == "people-share-person" || screen == "person-accounts" {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
+                } else if screen.hasPrefix("person-memory") {
+                    DemoPersonMemory(empty: screen == "person-memory-empty")
                 } else {
-                    DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed", pushed: screen == "person-pushed").environment(app.accounts)
                 }
             }
         }
@@ -210,7 +230,7 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { connectorScreen != nil }, set: { if !$0 { connectorScreen = nil } })) {
             if let screen = connectorScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 switch screen {
-                case "keys-accounts", "keys-connector", "keys-connector-signedout": DemoKeysScreen(store: store, screen: screen)
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service": DemoKeysScreen(store: store, screen: screen)
                 case "who-can-use": DemoWhoCanUseScreen(store: store)
                 case "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout":
                     DemoComposioScreen(store: store, screen: screen)
@@ -241,11 +261,23 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-thing" { InnerPageGallery(.thing) }
             if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
+            if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
+            if DemoScreens.name == "done-marks" { DoneMarksGallery() }
+            if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                FollowUpChipDemo(store: store)
+            }
             if DemoScreens.name == "people-menu" { DemoComposeMenu() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
             if DemoScreens.name == "notif-preprompt" {
                 NotificationsPrePromptView(owner: "Kai", agent: "Ada", turnOn: {}, notNow: {}).background(Palette.background)
+            }
+            // Add a Mac, as the sheet over Computers: `add-mac`, `add-mac-paste`, `add-mac-error`, `add-mac-success`.
+            if DemoScreens.name?.hasPrefix("add-mac") == true {
+                AddMacSheet()
+                    .environment(app)
+                    .environment(app.account)
+                    .background(Palette.background)
             }
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
                 Group {
@@ -276,12 +308,20 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": youScreen = "you"
-                case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices", "machine",
+                     "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
-                case "widgets": youScreen = "you-widgets"
+                case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
+                    }
+                case "feed-open-message", "feed-message-gone":
+                    // The tap on the post, driven here at launch (the chat opens on the post's message). No wait: the wash and the
+                    // capsule are held for the shot (`FocusJump.holdsForShots`), so the shot never races a clock.
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        store.jump(chat: DemoScreens.chatBotId, entry: screen == "feed-message-gone" ? "removed-entry" : DemoScreens.feedTargetEntry)
+                        app.openBot(BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId))
                     }
                 case "botguest-chat", "botguest-thread", "botguest-chat-other", "botguest-thread-other":
                     if let computer = app.accounts.computers.first {
@@ -295,8 +335,13 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "keys-list", "keys-empty", "keys-error": youScreen = "you-keys"
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
+                case "keys-list", "keys-empty", "keys-error":
+                    // You finds the owned computer through the selection; without one the pushed page never gets a store.
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
+                    }
+                    youScreen = "you-keys"
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
                     if let computer = app.accounts.computers.first {
@@ -307,15 +352,22 @@ private struct DebugHooks: ViewModifier {
                         roomScreen = screen
                     }
                 case "topic-routine", "topic-agents", "topic-ask": topicScreen = screen
+                case "feed-open-room":
+                    // A Feed post from a topic room: the room opens with the post's message centred.
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        store.jump(chat: DemoTopics.agents, entry: DemoTopics.feedTargetEntry)
+                        topicScreen = screen
+                    }
                 case "share-chat":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
-                case "person", "person-paused", "people-share-person": personScreen = screen
-                case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
+                case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
+                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts": personScreen = screen
+                case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
+                case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
                     if screen == "people-share-sheet" || screen == "people-share-removed" {
                         try? await Task.sleep(for: .seconds(1))
@@ -328,11 +380,25 @@ private struct DebugHooks: ViewModifier {
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
+                case "reply-agent-composer", "reply-agent-sent", "reply-agent-sent-long", "reply-group-composer", "reply-group-sent",
+                     "reply-member-group-composer", "reply-member-group-sent":
+                    let chat = screen.hasPrefix("reply-member-group") ? DemoScreens.inviteeGroupId
+                        : screen.hasPrefix("reply-group") ? DemoScreens.replyGroupId : DemoScreens.chatBotId
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: chat)
+                    }
+                case "reply-person-sent", "reply-person-composer": app.accounts.selection = PersonChatRoute.ref("ben")
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
+                case "you-voice", "you-voice-live":
+                    // The live shot shows the provider's cards; the other keeps the on-device engine.
+                    UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
+                    youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
+                case "invitee-accounts-you": youScreen = screen
+                case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
@@ -345,10 +411,19 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
+                case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
-                case "bots-settings": youScreen = "you-bots"
-                case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm", "call", "incoming-call": agentScreen = screen
+                case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
+                case "contact-sheet", "contact-sheet-long":
+                    contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
+                case "room-info-bot":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                    roomScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
@@ -360,6 +435,22 @@ private struct DebugHooks: ViewModifier {
         }
     }
 }
+
+extension DebugHooks {
+    /// Jasmine, who invited the person, with an iPhone, a Mac and a computer sealed to (the invitee's view).
+    static func demoContact(long: Bool) -> Contact {
+        let day: Int64 = 86_400_000
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func device(_ platform: String, _ name: String, ago: Int64) -> DirectoryDevice {
+            DirectoryDevice(userId: "jasmine", key: "k", boxKey: "b", boxSig: "s", platform: platform, name: name, addedAt: now - ago * day)
+        }
+        let name = long ? "Alexandria Montgomery-Featherstonehaugh" : "Jasmine"
+        return Contact(contactId: "jasmine", other: ContactPerson(userId: "jasmine", name: name), role: .inviter, epoch: 1, base: 0, live: true,
+                       directory: ContactDirectory(devices: [device("ios", "Phone", ago: 40), device("macos", "Mac", ago: 12)],
+                                                   computers: [DirectoryComputer(userId: "jasmine", computerId: "c", signKey: "k", boxKey: "b")]))
+    }
+}
+
 #endif
 
 /// One `AccountStore` per account context: switching accounts retires the old one so
@@ -387,6 +478,8 @@ final class AppStore {
     var crewFilter = DemoScreens.name == "crew-people" ? CrewFilter.people : CrewFilter.all
     /// The usage limits sheet (profile menu, `kith://usage`).
     var showUsage = false
+    /// Set by the You page's People card: the Chat list switches to its People chip, then clears it.
+    var showPeopleChat = false
     /// The computer whose marketplace is open.
     var marketplace: ComputerID?
     /// A guest's permission request opened from its push, shown as a sheet on the computer it belongs to.
@@ -444,6 +537,9 @@ final class AppStore {
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
+            if DemoScreens.name == "crew-people" { personChats = DemoScreens.crewPeopleStore() }
+            if DemoScreens.name == "reply-person-sent" { personChats = DemoScreens.replyPersonStore() }
+            if DemoScreens.name == "reply-person-composer" { personChats = DemoScreens.replyPersonStore(composer: true) }
             return
         }
         #endif
@@ -625,20 +721,27 @@ final class AppStore {
     /// a computer this account no longer has can't go anywhere and is dropped with the expired ones.
     func deliverShares() {
         let context = storage
+        let shareFiles = ShareFiles.appGroup
         var done = Set<String>()
         var last: BotReference?
         for share in context.pendingShares {
             if share.isExpired(at: .now) || share.target.accountId != context.accountID {
                 done.insert(share.id)
             } else if let store = accounts.store(for: share.target.computerId) {
-                store.send(share.text, to: share.target.botId)
+                // Mapped, not read: a video is not held in memory until it is uploaded. A file that is gone is left out.
+                let files = share.files.compactMap { file in
+                    shareFiles.url(for: file).flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+                        .map { OutgoingFile(name: file.name, data: $0) }
+                }
+                if !share.text.isEmpty || !files.isEmpty { store.send(share.text, to: share.target.botId, files: files) }
                 done.insert(share.id)
                 last = share.target
             } else if !accounts.computers.contains(where: { $0.id == share.target.computerId }) {
                 done.insert(share.id)
             }
         }
-        context.clearShares(ids: done)
+        context.clearShares(ids: done, files: shareFiles)
+        shareFiles.removeStale()
         if let last { openBot(last) }
     }
 
@@ -779,6 +882,25 @@ final class AppStore {
             accounts.lastError = error.localizedDescription
         }
     }
+}
+
+extension AppStore {
+    /// Ends this account's own membership on each of a sharer's computers (see `MemberLeave`). Unlike `revokeAccess`,
+    /// which only takes back this iPhone's grant, this ends the person's membership for all their devices.
+    func leave(_ targets: [MemberLeave.Target], owner: String) async -> MemberLeave.Outcome {
+        guard let cloud else { return .failed(MemberLeaveWords.refused(owner: owner)) }
+        return await MemberLeave.leave(targets, owner: owner, deps: AppLeaveDeps(cloud: cloud, accounts: accounts))
+    }
+}
+
+@MainActor
+private struct AppLeaveDeps: MemberLeaveDeps {
+    let cloud: CloudClient
+    let accounts: AccountStore
+
+    func leave(_ computer: ComputerID, membershipId: String) async throws { try await cloud.leaveComputer(computer, membershipId: membershipId) }
+    func forget(_ computer: ComputerID) { accounts.forget(computer) }
+    func refresh() async { await accounts.refreshCloud() }
 }
 
 /// A call answered in the system call UI, for the in-app voice call that follows.

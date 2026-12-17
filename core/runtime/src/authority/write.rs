@@ -388,6 +388,14 @@ pub(crate) fn member(
             ));
         }
     }
+    // An unshare names the person as they are now: their own-account rows and switch are under that id, not an old one.
+    let canon_pid;
+    let pid = if rm && pid != EVERYONE {
+        canon_pid = secrets::canonical(auth, pid);
+        canon_pid.as_str()
+    } else {
+        pid
+    };
     let mut out = Vec::new();
     for agent in wanted {
         // taking access away needs no folder: a row must not wait for one to come back

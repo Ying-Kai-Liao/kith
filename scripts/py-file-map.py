@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Who uses each Python file of the kernel (docs/plans/retire-python.md, section 1.3a). Re-run it in every retirement step PR.
+"""Who uses each Python file of the kernel (docs/plans/retire-python.md). Re-run it in every retirement step PR.
 
     python3 -I scripts/py-file-map.py [--json]
 

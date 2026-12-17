@@ -1,0 +1,18 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "message",
+      "from": "Sam",
+      "at": 9007199254740992,
+      "text": "Hi"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "at",
+      "code": "BadNumber"
+    }
+  ]
+}

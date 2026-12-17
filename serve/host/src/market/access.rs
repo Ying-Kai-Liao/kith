@@ -41,6 +41,11 @@ pub struct Held {
     pub profile: Option<String>,
     /// That profile's incarnation (`profile_incs`), when it has one: the host slot of the account names it.
     pub inc: Option<String>,
+    /// The call is a guest's: the account is that person's own (guest-own-connectors), so it never falls back to anything
+    /// of the owner's (the connector row's environment, the computer's one Composio user).
+    pub guest: bool,
+    /// For a guest: the id the tables know them by now, so a sign-in made under their first id is theirs through a rename.
+    pub person: String,
 }
 
 impl Held {
@@ -73,7 +78,7 @@ fn grants_of(row: &Value, id: &str) -> Vec<String> {
 }
 
 /// Whether `person` or the person a bot of theirs answers to is revoked or suspended (`kith-auth cut_off`).
-fn cut_off(view: &Value, person: &str) -> bool {
+pub(crate) fn cut_off(view: &Value, person: &str) -> bool {
     let mut seen = vec![person.to_owned()];
     let mut at = person.to_owned();
     loop {
@@ -92,7 +97,7 @@ fn cut_off(view: &Value, person: &str) -> bool {
 }
 
 /// The person's id now, for an id that may be an old one (`kith-auth canonical`).
-fn canonical(view: &Value, pid: &str) -> String {
+pub(crate) fn canonical(view: &Value, pid: &str) -> String {
     if !view["people"][pid].is_null() {
         return pid.to_owned();
     }
@@ -116,17 +121,20 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
     if !word(&who.agent) || (!who.person.is_empty() && !word(&who.person)) {
         return Err("this call's agent or person isn't a name Kith knows".to_owned());
     }
-    let owner_run = who.person.is_empty() || view["people"][who.person.as_str()]["owner"].as_bool() == Some(true);
+    // The host launches a guest under their first id, so a renamed person arrives under an id the tables no longer key.
+    // Everything below (the owner test, the row key, the cut-off) reads the id they have now.
+    let person = if who.person.is_empty() { String::new() } else { canonical(view, &who.person) };
+    let owner_run = person.is_empty() || view["people"][person.as_str()]["owner"].as_bool() == Some(true);
     let row = if owner_run {
         who.agent.clone()
     } else {
-        if view["people"][who.person.as_str()].is_null() {
+        if view["people"][person.as_str()].is_null() {
             return Err(format!("{} isn't a person Kith knows, so {} can't use {id} for them", who.person, who.agent));
         }
-        if cut_off(view, &who.person) {
+        if cut_off(view, &person) {
             return Err(format!("{}'s access was removed, so {} can't use {id} for them", who.person, who.agent));
         }
-        format!("{}@{}", who.agent, who.person)
+        format!("{}@{person}", who.agent)
     };
     let held = grants_of(&view["grants"][row.as_str()], id);
     // A connector being removed: its grants are going, and nothing new may start on it.
@@ -166,14 +174,14 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
     } else if matches!(profile.strip_prefix(&format!("{id}/")), Some("host" | "default")) {
         // the connector's own slot falls back to the connector row's own tokens, which are the owner's sign-in
         return Err(format!("the account {profile} is the owner's own sign-in, so {who_for} can't use {id} with it"));
-    } else if belongs.is_empty() || canonical(view, belongs) != canonical(view, &who.person) {
+    } else if belongs.is_empty() || canonical(view, belongs) != person {
         return Err(format!("the account {profile} is not {}'s own, so {who_for} can't use {id} with it", who.person));
     }
     if view["closing_profiles"].get(profile.as_str()).is_some() {
         return Err(format!("the account {profile} is being deleted"));
     }
     let inc = view["profile_incs"][profile.as_str()].as_str().filter(|i| !i.is_empty() && *i != "0").map(str::to_owned);
-    Ok(Held { profile: Some(profile), inc })
+    Ok(Held { profile: Some(profile), inc, guest: !owner_run, person: if owner_run { String::new() } else { person } })
 }
 
 /// Checks one call. `Err` carries a sentence for the agent to read and has been logged (connector, agent, person; never a
@@ -202,7 +210,7 @@ pub async fn check(id: &str, who: &Who) -> Result<Held> {
 /// `default` are the connector's own slot and need no profile.
 pub async fn account(id: &str, account: &str) -> Result<Held> {
     if matches!(account, "host" | "default") {
-        return Ok(Held { profile: Some(format!("{id}/{account}")), inc: None });
+        return Ok(Held { profile: Some(format!("{id}/{account}")), inc: None, ..Held::default() });
     }
     let view = authority::secrets_view()
         .await
@@ -215,7 +223,7 @@ pub async fn account(id: &str, account: &str) -> Result<Held> {
         return Err(anyhow!("the account {account} of {id} is being deleted"));
     }
     let inc = view["profile_incs"][profile.as_str()].as_str().filter(|i| !i.is_empty() && *i != "0").map(str::to_owned);
-    Ok(Held { profile: Some(profile), inc })
+    Ok(Held { profile: Some(profile), inc, ..Held::default() })
 }
 
 #[cfg(test)]
@@ -397,8 +405,34 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_renamed_since_the_host_launched_them_is_still_held_under_their_current_id() {
+        // The host launches a guest under their first id (`sammy`); the core now knows them as `sam`, the grant row and the
+        // profile's person were moved with the rename.
+        let mut v = view();
+        v["people"]["sam"] = json!({"was": ["sammy"]});
+        let held = decide(&v, "linear", &who("scout", "sammy", "")).unwrap();
+        assert_eq!(held.profile.as_deref(), Some("linear/sam"));
+        assert!(held.guest, "a guest's call says so");
+        assert!(!decide(&view(), "linear", &who("scout", "", "")).unwrap().guest, "an owner's does not");
+        // the cut-off follows the person, not the id
+        v["people"]["sam"]["revoked"] = json!(true);
+        assert!(decide(&v, "linear", &who("scout", "sammy", "")).unwrap_err().contains("access was removed"));
+        // a former id of the owner is the owner's run
+        let mut v = view();
+        v["people"]["kai"] = json!({"owner": true, "was": ["kay"]});
+        assert!(!decide(&v, "linear", &who("scout", "kay", "")).unwrap().guest);
+    }
+
+    #[test]
+    fn a_guest_account_being_closed_is_refused_and_an_owner_run_never_holds_it() {
+        let mut v = view();
+        v["closing_profiles"] = json!({"linear/sam": "ab12"});
+        assert!(decide(&v, "linear", &who("scout", "sam", "")).unwrap_err().contains("being deleted"));
+    }
+
+    #[test]
     fn the_old_single_slot_is_the_host_account() {
-        let held = Held { profile: Some("linear/host".into()), inc: None };
+        let held = Held { profile: Some("linear/host".into()), ..Held::default() };
         assert!(held.is_host());
         assert!(Held::default().is_host());
     }

@@ -261,6 +261,7 @@ impl Hub {
         hq::start(self);
         crate::feed::like::start(self);
         crate::followups::start(self);
+        crate::team::start(self);
         crate::feed::shot::backfill(self);
         crate::terminal::start(self);
         Ok(())
@@ -362,6 +363,8 @@ impl Hub {
         cfg.person.clone_from(&row.config.person);
         // A bot an agent rename folded into another stays folded and out of sight (see `BotRow::is_hq_live`).
         cfg.merged_into.clone_from(&row.config.merged_into);
+        // A room's lead is the owner's to set (`setRoomLead`); an edit of the room keeps it, unless that lead left the room.
+        cfg.lead.clone_from(&row.config.lead);
         cfg.hidden |= cfg.merged_into.is_some();
         if cfg.is_hq() {
             refuse_cli_owned(&row.config, &cfg)?;
@@ -388,6 +391,7 @@ impl Hub {
         }
         if cfg.is_group() {
             cfg.members = crate::chat::group::valid_members(&self.store, &cfg.id, &cfg.members)?;
+            crate::team::lead_stays(&self.store, &mut cfg)?;
         }
         cfg.clean_avatar_source();
         cfg.clean_project();
@@ -412,6 +416,10 @@ impl Hub {
             self.reset_inheriting_stored(&cfg);
         }
         if cfg.is_group() {
+            if row.config.members.iter().any(|m| !cfg.members.contains(m)) {
+                // An agent left: the sweep ends its open items (team agents T8 Revoke).
+                crate::team::poke();
+            }
             crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
             crate::chat::group::members_changed(self, &id, &row.config.members, &cfg.members);
             self.close_group_places(&id, &cfg.members);

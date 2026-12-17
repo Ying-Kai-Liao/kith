@@ -34,7 +34,7 @@ test('kithSchedules reads every routine and the agents that failed', async () =>
   const listing = await new HostClient(transport).kithSchedules(true)
   assert.deepEqual(sent, [['kithSchedules', { refresh: true }, 60_000]])
   assert.equal(listing.routines.length, 1)
-  assert.deepEqual(listing.routines[0], { id: 'daily-news', botId: 'b1', agent: 'sam', name: null, task: 'Read the news', cron: '0 9 * * *', trigger: null, tz: null, timeout: null, paused: false, lastRun: 5, lastStatus: 'done', nextRun: 9, source: null })
+  assert.deepEqual(listing.routines[0], { id: 'daily-news', botId: 'b1', agent: 'sam', name: null, task: 'Read the news', cron: '0 9 * * *', trigger: null, tz: null, timeout: null, paused: false, lastRun: 5, lastStatus: 'done', nextRun: 9, source: null, followUp: null })
   assert.deepEqual(listing.errors, { b2: 'kith is down' })
 })
 

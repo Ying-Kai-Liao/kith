@@ -27,6 +27,17 @@ use tokio::io::AsyncReadExt as _;
 /// While a run waits for the gate, its working line says why this often.
 const WAITING_EVERY: Duration = Duration::from_secs(3);
 
+/// Whether a turn answers the owner's own message in a one-to-one channel thread (`RunIdentity::owner_channel`, what lets
+/// a follow-up the agent sets count as the owner's request). All of: the thread has a person and they are the owner (an
+/// invited person's or a bot guest's thread never), the thread is marked private (a group room, or no mark, never), and the
+/// batch holds a line (not blank) that is not a wake's note (a card's resume or an ask's answer is the host's, however late).
+fn owner_channel(person: &str, owner: bool, private: Option<bool>, batch: &[String]) -> bool {
+    !person.is_empty()
+        && owner
+        && private == Some(true)
+        && batch.iter().any(|m| !m.trim().is_empty() && !m.trim_start().starts_with("[kith wake "))
+}
+
 /// What a run inherits of the host's environment: the plain login basics and hq's own settings. Nothing else
 /// (API keys, tokens, `KITH_*`): the bridge's runs had launchd's PATH and HOME and HQ_*, no more (KITH_* is the same settings under their new names).
 /// The room a channel run is for, as `KITH_ROOM`: a DM is the 1:1 of the agent and the person (the owner when `None`);
@@ -233,6 +244,15 @@ impl Core {
             i.st.threads.get(key).and_then(|t| t.get("person")).and_then(Value::as_str).unwrap_or("").to_owned()
         });
         let owner = if person.is_empty() { true } else { hq::resolve(&self.paths, &person, agent).await.owner };
+        // The owner asked when this is the owner's own one-to-one thread and the batch holds a line they sent: a batch of
+        // wake notes alone (a card's resume, an ask's answer) is the host's, however late (`followups`' `owner_channel`).
+        let (private_flag, batch) = self.with(|i| {
+            (
+                i.st.threads.get(key).and_then(|t| t.get("private")).and_then(Value::as_bool),
+                i.busy.get(wk).map(|b| b.batch.clone()).unwrap_or_default(),
+            )
+        });
+        let owner_channel = owner_channel(&person, owner, private_flag, &batch);
         let still = Recheck {
             paths: self.paths.clone(),
             person: (!owner).then(|| person.clone()),
@@ -323,7 +343,20 @@ impl Core {
                 w.set_sid(session.as_deref());
             }
             let attempt = match self
-                .attempt(ad, agent, wk, task, conv, outbox, &still, run_env, account.as_deref(), fresh_backup, carry)
+                .attempt(
+                    ad,
+                    agent,
+                    wk,
+                    task,
+                    conv,
+                    outbox,
+                    &still,
+                    run_env,
+                    account.as_deref(),
+                    fresh_backup,
+                    owner_channel,
+                    carry,
+                )
                 .await?
             {
                 Attempt::Stopped(ended) => return Ok(ended),
@@ -399,11 +432,26 @@ impl Core {
         env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         account: Option<&str>,
         fresh_backup: bool,
+        owner_channel: bool,
         wake: Option<&Arc<ChannelWake>>,
     ) -> Result<Attempt> {
         let mut seen = Seen::default();
         let ran = self
-            .attempt_run(ad, agent, wk, task, conv, outbox, still, env, account, fresh_backup, wake, &mut seen)
+            .attempt_run(
+                ad,
+                agent,
+                wk,
+                task,
+                conv,
+                outbox,
+                still,
+                env,
+                account,
+                fresh_backup,
+                owner_channel,
+                wake,
+                &mut seen,
+            )
             .await;
         // Whatever the attempt came to (a refusal before the spawn included), the claim is read for what the launch did with it.
         if let (Some(w), Some(hub)) = (wake, crate::runauth::hub()) {
@@ -425,11 +473,12 @@ impl Core {
         mut env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         account: Option<&str>,
         fresh_backup: bool,
+        owner_channel: bool,
         wake: Option<&Arc<ChannelWake>>,
         seen: &mut Seen,
     ) -> Result<Attempt> {
         // A person's run (the env names one) gets a token of its own, revoked when this attempt ends.
-        let grant = crate::runauth::grant_for_env_async(&mut env, agent, wk, None).await;
+        let grant = crate::runauth::grant_for_env_async_with(&mut env, agent, wk, None, owner_channel).await;
         if let Some(ended) = self.with(|i| i.busy.get(wk).and_then(|b| b.ended)) {
             self.wake_not_run(task, false);
             return Ok(Attempt::Stopped(ended)); // stopped before the process existed
@@ -733,6 +782,23 @@ fn run_args(agent: &str, backup: Option<&str>, prompt: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::owner_channel;
+
+    #[test]
+    fn only_the_owners_private_thread_with_a_line_of_theirs_is_the_owners_ask() {
+        let line = || vec!["remind me tomorrow".to_owned()];
+        let wake = || "[kith wake run-9] the box is ready".to_owned();
+        assert!(owner_channel("kai", true, Some(true), &line()));
+        assert!(!owner_channel("kai", true, Some(true), &[wake()]), "a wake-only batch");
+        assert!(owner_channel("kai", true, Some(true), &[wake(), "and then?".to_owned()]), "a wake beside a line");
+        assert!(!owner_channel("", true, Some(true), &line()), "no person on the thread");
+        assert!(!owner_channel("ann", false, Some(true), &line()), "an invited person or a bot guest");
+        assert!(!owner_channel("kai", true, Some(false), &line()), "a group room");
+        assert!(!owner_channel("kai", true, None, &line()), "no private mark");
+        assert!(!owner_channel("kai", true, Some(true), &[]), "an empty batch");
+        assert!(!owner_channel("kai", true, Some(true), &[String::new(), "   ".to_owned()]), "only blank lines");
+    }
+
     use super::{depleted, inherited, run_args, run_room};
     use serde_json::json;
 

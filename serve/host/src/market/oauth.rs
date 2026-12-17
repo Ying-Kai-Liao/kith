@@ -652,7 +652,7 @@ mod tests {
     }
 
     fn held(profile: &str, inc: Option<&str>) -> market::access::Held {
-        market::access::Held { profile: Some(profile.to_owned()), inc: inc.map(str::to_owned) }
+        market::access::Held { profile: Some(profile.to_owned()), inc: inc.map(str::to_owned), ..Default::default() }
     }
 
     #[tokio::test]

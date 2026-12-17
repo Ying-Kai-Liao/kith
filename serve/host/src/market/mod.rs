@@ -26,6 +26,7 @@ pub mod logins;
 pub mod migrate;
 pub mod mirror;
 pub mod oauth;
+pub mod own_accounts;
 pub mod passwords;
 pub mod removal;
 pub mod requests;
