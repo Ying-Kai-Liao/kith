@@ -19,6 +19,7 @@ FILES=(
   serve/host/src/cards/mod.rs       # sweep (expiry), start (recovery of a claimed connect card), close_entry, withdraw closers
   serve/host/src/store/cards.rs     # card_claim, card_saved, card_withdraw, cards_sweep (skips a row marked granting)
   serve/host/src/store/connect_cards.rs  # the card's own row: connect_claim (g0), connect_release, connect_granting, connect_done
+  serve/host/src/store/agent_rename.rs  # rekey_open_rows: a rename's withdraw skips a row marked granting
   serve/host/src/api/bots.rs        # respondPermission: a connect card's Not now / old-app Give access
   serve/host/src/market/removal.rs  # mark_owed (bumps the app's generation), owed, generation, release_all, settle, clear_owed, remove_composio
   serve/host/src/market/composio.rs # connect (the pending account id), connection (its status), disconnect

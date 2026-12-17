@@ -1,7 +1,8 @@
 # Known gaps (what the model leaves out; architect 2026-12-18, a design model, read against cards/connect/settle.rs by the
 # connect-card host PR the same day; bounds MaxTries 2, MaxRetries 1, one restart; every row under 1,000 distinct states):
-# - one card, one Composio app, one asking agent; the settle-all of a completion (every other open signin card of the app, each
-#   under its own claim and its own run of these steps, settle.rs `settle`) is the same steps again, not a new interleaving
+# - one card, one Composio app, one asking agent; the settle-all of a completion (the same agent's other open signin cards of
+#   the app, each under its own claim and its own run of these steps, settle.rs `settle`) is the same steps again, not a new
+#   interleaving. Another agent's open signin card is its own consent: it becomes a grant card and waits for its own tap
 # - the take-back of a voided card (`kith-auth disconnect`) is a subprocess and runs outside the lock, after the post-check
 #   decided; the row stays marked granting until it worked, so a restart takes it back again (SResume). The model takes it back
 #   in the same step as the decision
@@ -11,6 +12,10 @@
 # - native (MCP OAuth) connectors: their ids are tombstoned and the core's close refuses a late connect
 #   (market/removal.rs remove, verification/guest-accounts AccountGrants.tla), so only the claim rows apply to them; the code
 #   takes the same steps with no generation (always 0) and treats "gone from the catalog" as owed
+# - closers outside the model (withdraw by person, rename or `card_withdraw`) skip a row marked granting in SQL, and settle
+#   closes one only through connect_save / connect_void (card closed and marks cleared in one transaction); a marked row whose
+#   card closed some other way anyway is taken back by recover_orphan. A grant that keeps failing without a removal is voided
+#   once the card's own deadline has passed (the model has no clock for a failing grant)
 # - a restart during the removal itself (its owed mark and settle_owed are guest-accounts' and removal.rs's)
 # - an owner reconnect after the removal: NoOrphanGrant's generation check stands for "the grant would reach the next account"
 # - the agent-page connect (composioConnect then kithConnect from the app) has no card and is not this model

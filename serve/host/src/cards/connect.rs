@@ -254,6 +254,30 @@ fn replan(hub: &Hub, card: &Card, target: &Target, plan: &str) {
     }
 }
 
+/// Another agent's `signin` card for an app the owner just connected for someone else: it is its own consent, so it becomes
+/// a `grant` card naming the account and waits for its own tap.
+pub(super) fn flip_to_grant(hub: &Hub, card: &Card, row: &ConnectRow) {
+    if row.g0.is_some() || row.plan == "grant" || hub.store.connect_set_plan(&card.id, "grant").is_err() {
+        return;
+    }
+    let account = composio::connections(&hub.store).ok().and_then(|all| {
+        composio::preferred(&all, row.service.strip_prefix(composio::PREFIX).unwrap_or(&row.service))
+            .and_then(|c| c.label.clone())
+    });
+    let Some(id) = &card.entry_id else { return };
+    let Some(mut e) = hub.store.entry(id) else { return };
+    let (agent, title) = (
+        e.data["agent"].as_str().unwrap_or(&card.agent).to_owned(),
+        e.data["connect"]["title"].as_str().unwrap_or("the app").to_owned(),
+    );
+    e.data["connect"]["plan"] = "grant".into();
+    e.data["connect"]["account"] = account.into();
+    e.data["options"] = options_of("grant");
+    e.data["title"] = format!("{agent} wants to use {title}").into();
+    e.data["detail"] = format!("{title} is already connected. Give {agent} access to it.").into();
+    hub.set_entry(id, &e.data);
+}
+
 fn title_of(agent: &str, target: &Target, plan: &str) -> String {
     if plan == "grant" {
         format!("{agent} wants to use {}", target.title)
@@ -506,6 +530,14 @@ pub fn start(hub: &Arc<Hub>) {
         let hub = hub.clone();
         tokio::spawn(async move { settle::recover(&hub, &Live, row, slot).await });
     }
+    for row in hub.store.connect_rows_orphaned() {
+        let Some(slot) = Slot::take(&row.card_id) else { continue };
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            settle::recover_orphan(&hub, &Live, &row).await;
+        });
+    }
 }
 
 /// Every sweep: finishes what a stopped settle left, and looks at the cards waiting on a sign-in (one cached read of the
@@ -515,6 +547,11 @@ pub async fn sweep(hub: &Arc<Hub>) {
 }
 
 pub(crate) async fn sweep_with(hub: &Arc<Hub>, ports: &impl Ports) {
+    for row in hub.store.connect_rows_orphaned() {
+        if let Some(_slot) = Slot::take(&row.card_id) {
+            settle::recover_orphan(hub, ports, &row).await;
+        }
+    }
     for row in hub.store.connect_rows_open(None) {
         if row.g0.is_some() {
             if let Some(slot) = Slot::take(&row.card_id) {

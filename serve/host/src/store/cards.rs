@@ -637,7 +637,8 @@ impl Store {
     /// An open card is withdrawn (the asker cancelled, the person's access ended). Returns whether it was open.
     pub fn card_withdraw(&self, id: &str) -> Result<bool> {
         Ok(self.db.locked().execute(
-            "UPDATE cards SET state = 'withdrawn' WHERE id = ?1 AND state IN ('pending','live','parked')",
+            "UPDATE cards SET state = 'withdrawn' WHERE id = ?1 AND state IN ('pending','live','parked')
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)",
             [id],
         )? == 1)
     }
@@ -673,10 +674,13 @@ impl Store {
     fn withdraw_person_cards(&self, person: &str, agent: Option<&str>, keep_tasks: bool) -> Result<Vec<Card>> {
         ensure!(!person.is_empty(), "the owner's cards are never withdrawn");
         let c = self.db.locked();
+        // A connect card marked `granting` ends saved or voided, whoever closes (verification/connect-settle rule 8).
         let states = if keep_tasks {
-            "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))"
+            "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)"
         } else {
-            "state IN ('pending','live','parked','approved')"
+            "state IN ('pending','live','parked','approved')
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)"
         };
         match agent {
             Some(a) => move_where(

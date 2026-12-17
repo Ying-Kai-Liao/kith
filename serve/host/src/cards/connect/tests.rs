@@ -492,10 +492,10 @@ async fn not_now_and_the_clock_leave_a_card_marked_granting_alone() {
     assert!(w.card(&card).state.open());
 }
 
-// ---- one sign-in, every card of the app
+// ---- one sign-in, the cards of the app
 
 #[tokio::test]
-async fn one_finished_sign_in_settles_every_open_signin_card_of_the_app_each_under_its_own_claim() {
+async fn one_finished_sign_in_gives_the_asker_the_app_and_turns_another_agents_signin_card_into_its_own_grant() {
     let w = World::new().await;
     let f = Fake::default();
     w.ask(&f, "house", SESSION, false).await;
@@ -505,9 +505,16 @@ async fn one_finished_sign_in_settles_every_open_signin_card_of_the_app_each_und
     w.hub().store.connect_set_pending(&a.id, "ca_new", Some("https://link")).unwrap();
     f.ready.store(true, Ordering::SeqCst);
     assert_eq!(settle(w.hub(), &f, &a.id, Via::Direct).await, Settled::Saved);
-    assert_eq!(f.log(), [format!("grant house {APP}"), format!("grant money {APP}")]);
-    assert_eq!((w.card(&a).state, w.card(&b).state), (CardState::Used, CardState::Used));
-    assert_eq!(w.hub().store.connect_row(&b.id).unwrap().pending.as_deref(), Some("ca_new"), "the same account");
+    assert_eq!(f.log(), [format!("grant house {APP}")], "money gave no consent");
+    assert_eq!((w.card(&a).state, w.card(&b).state), (CardState::Used, CardState::Live));
+    assert_eq!(w.hub().store.connect_row(&b.id).unwrap().plan, "grant");
+    let data = w.entry(&b);
+    assert_eq!(data["connect"]["plan"], "grant");
+    assert_eq!(data["options"][0]["name"], "Give access");
+    // Its own tap gives it.
+    assert_eq!(w.tap(&f, &b).await.unwrap(), json!({}));
+    assert_eq!(f.log().len(), 2);
+    assert_eq!(w.card(&b).state, CardState::Used);
 }
 
 #[tokio::test]
@@ -552,4 +559,78 @@ async fn the_owner_alone_answers_and_the_three_methods_are_on_no_member_or_bot_l
         assert!(!roles::member_may(method) && !roles::bot_may(method), "{method}");
         assert!(!roles::UNPROVEN_METHODS.contains(&method), "{method}");
     }
+}
+
+// ---- a marked card is closed by nobody else
+
+#[tokio::test]
+async fn no_other_closer_takes_a_card_marked_granting() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    stopped_while_granting(&w, &card, 0);
+    assert!(!w.hub().store.card_withdraw(&card.id).unwrap(), "withdraw skips it");
+    assert!(w.hub().store.cards_withdraw_person("sam", None).unwrap().is_empty());
+    assert!(w.card(&card).state.open());
+    // Settle's own close clears the marks with it.
+    w.hub().store.connect_void(&card.id).unwrap();
+    assert_eq!(w.card(&card).state, CardState::Withdrawn);
+    assert!(!w.hub().store.connect_row(&card.id).unwrap().granting);
+}
+
+#[tokio::test]
+async fn a_card_closed_before_the_mark_takes_no_mark_and_nothing_is_given() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    let now = now_ms();
+    w.hub().store.connect_claim(&card.id, now, now + CLAIM_MS, 0).unwrap().unwrap();
+    w.hub().store.card_withdraw(&card.id).unwrap();
+    assert!(!w.hub().store.connect_granting(&card.id).unwrap());
+}
+
+#[tokio::test]
+async fn a_marked_row_whose_card_closed_anyway_is_taken_back_and_cleared() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    f.held.lock().unwrap().push("house".into());
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    stopped_while_granting(&w, &card, 0);
+    // A closer from an older build.
+    rusqlite::Connection::open(w.r.dir.join("t.db"))
+        .unwrap()
+        .execute("UPDATE cards SET state = 'withdrawn' WHERE id = ?1", [&card.id])
+        .unwrap();
+    sweep_with(w.hub(), &f).await;
+    assert_eq!(f.log(), [format!("take house {APP}")]);
+    assert!(f.held.lock().unwrap().is_empty());
+    assert!(!w.hub().store.connect_row(&card.id).unwrap().granting);
+}
+
+#[tokio::test]
+async fn a_grant_that_fails_for_ever_is_voided_once_the_cards_own_time_is_up() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    f.grant_fails.store(true, Ordering::SeqCst);
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    assert_eq!(settle(w.hub(), &f, &card.id, Via::Direct).await, Settled::Retry);
+    sweep_with(w.hub(), &f).await;
+    assert!(w.card(&card).state.open(), "before its time it is tried again");
+    // The card's own deadline passes (the claim's was pushed; its own is on the row).
+    rusqlite::Connection::open(w.r.dir.join("t.db"))
+        .unwrap()
+        .execute(
+            "UPDATE card_connect SET claim_deadline = ?2 WHERE card_id = ?1",
+            rusqlite::params![card.id, now_ms() - 1],
+        )
+        .unwrap();
+    sweep_with(w.hub(), &f).await;
+    assert_eq!(w.card(&card).state, CardState::Withdrawn);
+    assert_eq!(w.entry(&card)["connect"]["state"], "voided");
+    assert!(f.log().last().unwrap().starts_with("take house"), "the take-back is made before it closes");
+    assert!(!w.hub().store.connect_row(&card.id).unwrap().granting);
 }

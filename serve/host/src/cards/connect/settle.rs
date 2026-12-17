@@ -16,7 +16,14 @@
 //! 7. a row marked `granting` ends only saved or voided, never released: also when the grant was refused, and at the host's
 //!    start, where `g0` is read from the row again;
 //! 8. Not now and the clock skip such a row;
-//! 9. at completion every other open `signin` card for the app is settled, each under its own claim.
+//! 9. at completion the same agent's other open `signin` cards for the app are settled, each under its own claim. Another
+//!    agent's open `signin` card is its own consent: it turns into a `grant` card naming the new account and waits for its
+//!    own tap.
+//!
+//! Every closer that is not this module skips a row marked `granting` (`card_withdraw`, the person and rename withdraws, the
+//! clock), and this module closes one only through `connect_save` and `connect_void`, which clear the marks in the same
+//! transaction. A grant that keeps failing for a reason other than a removal is voided once the card's own deadline has
+//! passed. A marked row whose card is closed and not saved is taken back and cleared ([`recover_orphan`]).
 //!
 //! The connector lock is a `std` mutex: nothing is awaited under it. A native connector's id is tombstoned when it is removed
 //! and the core refuses a late connect (AccountGrants.tla), so for it only the claim, the `granting` mark and the sweep
@@ -66,15 +73,22 @@ fn release(store: &Store, card_id: &str) {
     }
 }
 
-/// Settles one card, then every other open `signin` card of the app that this sign-in also finished (rule 9).
+/// Settles one card, then the same agent's other open `signin` cards of the app (rule 9); another agent's become `grant`
+/// cards for their own tap.
 pub async fn settle(hub: &Arc<Hub>, ports: &impl Ports, card_id: &str, via: Via) -> Settled {
     let done = hub.store.connect_row(card_id);
     let result = settle_one(hub, ports, card_id, via).await;
     if result == Settled::Saved
         && let Some(done) = done
     {
+        let agent = hub.store.card(&done.card_id).map(|c| c.agent);
         for row in hub.store.connect_rows_open(Some(&done.service)) {
             if row.plan != "signin" || row.card_id == done.card_id {
+                continue;
+            }
+            let Some(other) = hub.store.card(&row.card_id) else { continue };
+            if Some(&other.agent) != agent.as_ref() {
+                super::flip_to_grant(hub, &other, &row);
                 continue;
             }
             // Composio: the account that finished is the one this card waits for too.
@@ -176,24 +190,24 @@ async fn finish(hub: &Arc<Hub>, ports: &impl Ports, card: &Card, row: &ConnectRo
             Verdict::Void
         } else if granted {
             let now = now_ms();
-            match store.card_saved(&card.id, "owner", now, now + RESUME_KEEP_MS) {
+            match store.connect_save(&card.id, "owner", now, now + RESUME_KEEP_MS) {
                 Ok(Some(saved)) => Verdict::Save(Box::new(saved)),
                 other => {
-                    // Nothing else can close a card under this claim, so this is a store failure after the grant: the
-                    // row stays marked and the next sweep tries again.
+                    // Every other closer skips a marked row, so this is a store failure after the grant: the row stays
+                    // marked and the next sweep tries again.
                     tracing::error!(card = %card.id, ok = other.is_ok(), "an agent was given a connector but its card couldn't be saved");
                     Verdict::Wait
                 }
             }
+        } else if row.claim_deadline.is_some_and(|d| now_ms() > d) {
+            // The grant keeps failing for a reason that is no removal and the card's own time is up: nothing stays granted.
+            Verdict::Void
         } else {
             Verdict::Wait
         }
     };
     match verdict {
         Verdict::Save(saved) => {
-            if let Err(error) = store.connect_done(&card.id) {
-                tracing::warn!(card = %card.id, error = format!("{error:#}"), "couldn't clear a connect card's marks");
-            }
             entry_end(hub, &saved, "answered", "connected", Some("connect"));
             follow_up(hub, &saved);
             Settled::Saved
@@ -206,8 +220,10 @@ async fn finish(hub: &Arc<Hub>, ports: &impl Ports, card: &Card, row: &ConnectRo
                 tracing::warn!(card = %card.id, error = format!("{error:#}"), "couldn't take a connector back from an agent");
                 return Settled::Retry;
             }
-            let _ = store.card_withdraw(&card.id);
-            let _ = store.connect_done(&card.id);
+            if let Err(error) = store.connect_void(&card.id) {
+                tracing::warn!(card = %card.id, error = format!("{error:#}"), "couldn't void a connect card");
+                return Settled::Retry;
+            }
             entry_end(hub, card, "cancelled", "voided", None);
             Settled::Voided
         }
@@ -218,8 +234,7 @@ async fn finish(hub: &Arc<Hub>, ports: &impl Ports, card: &Card, row: &ConnectRo
 /// settle left (`granting`: saved or voided; a claim that gave nothing: released).
 pub(super) async fn recover(hub: &Arc<Hub>, ports: &impl Ports, row: ConnectRow, _slot: Slot) {
     let Some(card) = hub.store.card(&row.card_id).filter(|c| c.state.open()) else {
-        // The card closed some other way (it can't while granting): the marks have nothing left to hold.
-        let _ = hub.store.connect_done(&row.card_id);
+        recover_orphan(hub, ports, &row).await;
         return;
     };
     if row.granting {
@@ -227,4 +242,22 @@ pub(super) async fn recover(hub: &Arc<Hub>, ports: &impl Ports, row: ConnectRow,
     } else {
         release(&hub.store, &row.card_id);
     }
+}
+
+/// A row marked `granting` whose card was closed some other way and not saved: the grant may stand with nothing behind it,
+/// so it is taken back (retried by the next sweep until it works) and only then are the marks cleared.
+pub(super) async fn recover_orphan(hub: &Arc<Hub>, ports: &impl Ports, row: &ConnectRow) {
+    let Some(card) = hub.store.card(&row.card_id) else {
+        let _ = hub.store.connect_done(&row.card_id);
+        return;
+    };
+    if !row.granting {
+        let _ = hub.store.connect_done(&row.card_id);
+        return;
+    }
+    if let Err(error) = ports.take_back(&card.agent, &row.service).await {
+        tracing::warn!(card = %card.id, error = format!("{error:#}"), "couldn't take a connector back from an agent");
+        return;
+    }
+    let _ = hub.store.connect_done(&row.card_id);
 }

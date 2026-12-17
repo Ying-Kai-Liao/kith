@@ -373,6 +373,7 @@ jobs:
               - 'serve/host/src/cards/mod.rs'
               - 'serve/host/src/store/cards.rs'
               - 'serve/host/src/store/connect_cards.rs'
+              - 'serve/host/src/store/agent_rename.rs'
               - 'serve/host/src/api/bots.rs'
               - 'serve/host/src/market/removal.rs'
               - 'serve/host/src/market/composio.rs'

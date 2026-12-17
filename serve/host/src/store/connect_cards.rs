@@ -154,13 +154,64 @@ impl Store {
         Ok(true)
     }
 
-    /// Marks the claim `granting`, durably, before the grant is made. Only a claimed row takes it.
+    /// Marks the claim `granting`, durably, before the grant is made. Only a claimed row of a card that is still open takes
+    /// it, in the same statement: a card closed in between gets no mark and nothing is given.
     pub fn connect_granting(&self, card_id: &str) -> Result<bool> {
-        Ok(self
-            .db
-            .locked()
-            .execute("UPDATE card_connect SET granting = 1 WHERE card_id = ?1 AND g0 IS NOT NULL", [card_id])?
-            == 1)
+        Ok(self.db.locked().execute(
+            "UPDATE card_connect SET granting = 1 WHERE card_id = ?1 AND g0 IS NOT NULL
+                AND card_id IN (SELECT id FROM cards WHERE state IN ('pending','live','parked'))",
+            [card_id],
+        )? == 1)
+    }
+
+    /// The grant stands: the card is saved (`card_saved`) and the marks go, in one transaction, so a stop between the two
+    /// can't leave a saved card with a row still marked.
+    pub fn connect_save(&self, card_id: &str, by: &str, now: i64, keep_until: i64) -> Result<Option<Card>> {
+        let c = self.db.locked();
+        let tx = c.unchecked_transaction()?;
+        let done = tx.execute(
+            "UPDATE cards SET state = 'used', used_by_ask = 1, answer = 'saved', allowed = 1, answered_by = ?2,
+                              answered_at = ?3, answered_parked = 1, granted_at = ?3, deadline = MAX(deadline, ?4)
+              WHERE id = ?1 AND state IN ('pending','live','parked')",
+            params![card_id, by, now, keep_until],
+        )?;
+        let card = if done == 1 { get(&tx, card_id)? } else { None };
+        tx.execute(
+            "UPDATE card_connect SET g0 = NULL, claim_deadline = NULL, granting = 0 WHERE card_id = ?1",
+            [card_id],
+        )?;
+        tx.commit()?;
+        Ok(card)
+    }
+
+    /// Nothing is left granted: the card is withdrawn and the marks go, in one transaction. The only close of a row marked
+    /// `granting` (every other closer skips it).
+    pub fn connect_void(&self, card_id: &str) -> Result<()> {
+        let c = self.db.locked();
+        let tx = c.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE cards SET state = 'withdrawn' WHERE id = ?1 AND state IN ('pending','live','parked')",
+            [card_id],
+        )?;
+        tx.execute(
+            "UPDATE card_connect SET g0 = NULL, claim_deadline = NULL, granting = 0 WHERE card_id = ?1",
+            [card_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Rows marked `granting` whose card is closed and was not saved (a closer outside this module, a bug or a stop in an
+    /// older build): the grant may stand with nothing behind it.
+    pub fn connect_rows_orphaned(&self) -> Vec<ConnectRow> {
+        let c = self.db.locked();
+        let sql = format!(
+            "SELECT {} FROM card_connect k JOIN cards c ON c.id = k.card_id
+              WHERE k.granting = 1 AND c.state NOT IN ('pending','live','parked') AND NOT (c.state = 'used' AND c.answer = 'saved')",
+            COLS.split(", ").map(|f| format!("k.{f}")).collect::<Vec<_>>().join(", ")
+        );
+        let rows = c.prepare(&sql).and_then(|mut q| q.query_map([], row)?.collect::<rusqlite::Result<Vec<_>>>());
+        super::logged("orphaned connect rows", rows).unwrap_or_default()
     }
 
     /// The card ended (saved or voided): the marks go.
