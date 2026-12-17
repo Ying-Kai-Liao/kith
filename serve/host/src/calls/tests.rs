@@ -200,6 +200,9 @@ async fn the_ring_history_survives_a_restart() {
     let again = Calls::open(Some(path), RING_MS);
     assert_eq!(again.inner.locked().rung["sams-chat"].len(), 1);
     assert!(Calls::open(None, RING_MS).inner.locked().rung.is_empty());
+    // A corrupt file starts the floor empty rather than stopping the host.
+    std::fs::write(dir.join("call-floor.json"), b"{not json").unwrap();
+    assert!(Calls::open(Some(dir.join("call-floor.json")), RING_MS).inner.locked().rung.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
