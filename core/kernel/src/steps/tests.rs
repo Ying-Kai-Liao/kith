@@ -34,34 +34,7 @@ impl Lab {
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(dir).unwrap();
         let lab = Lab {
-            ctx: Ctx {
-                pkg: pkg::Ctx {
-                    kernel: dir.join("kernel"),
-                    agents: dir.join("agents"),
-                    state: dir.join("state"),
-                    store: dir.join("store"),
-                    github: String::new(),
-                },
-                secrets: secrets::Ctx {
-                    auth: dir.join("secrets/auth.json"),
-                    agents: dir.join("agents"),
-                    kernel: dir.join("kernel"),
-                    person: None,
-                    now_ms: 1_800_000_000_000.0,
-                    sandbox: Sandbox::Fixed(false),
-                    serve: ServeDir::Fixed(dir.join("serve")),
-                    packages: Packages::Disk,
-                },
-                home: dir.join("home"),
-                env: HashMap::from([
-                    ("HOME".to_owned(), path(&dir.join("home"))),
-                    ("KITH_STATE".to_owned(), path(&dir.join("state"))),
-                    ("KITH_AGENTS".to_owned(), path(&dir.join("agents"))),
-                    ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-                ]),
-                user: "tester".to_owned(),
-                lang: "C".to_owned(),
-            },
+            ctx: lab_ctx(&dir),
             dir,
         };
         lab.write(
@@ -181,6 +154,38 @@ impl Drop for Lab {
             os::signal_group(r.pgid, os::SIGKILL);
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The context of the throwaway Kith in `dir` (a test's broker process opens the parent's lab with it).
+fn lab_ctx(dir: &Path) -> Ctx {
+    Ctx {
+        pkg: pkg::Ctx {
+            kernel: dir.join("kernel"),
+            agents: dir.join("agents"),
+            state: dir.join("state"),
+            store: dir.join("store"),
+            github: String::new(),
+        },
+        secrets: secrets::Ctx {
+            auth: dir.join("secrets/auth.json"),
+            agents: dir.join("agents"),
+            kernel: dir.join("kernel"),
+            person: None,
+            now_ms: 1_800_000_000_000.0,
+            sandbox: Sandbox::Fixed(false),
+            serve: ServeDir::Fixed(dir.join("serve")),
+            packages: Packages::Disk,
+        },
+        home: dir.join("home"),
+        env: HashMap::from([
+            ("HOME".to_owned(), path(&dir.join("home"))),
+            ("KITH_STATE".to_owned(), path(&dir.join("state"))),
+            ("KITH_AGENTS".to_owned(), path(&dir.join("agents"))),
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ]),
+        user: "tester".to_owned(),
+        lang: "C".to_owned(),
     }
 }
 
@@ -471,7 +476,7 @@ fn a_verb_killed_between_the_fork_and_the_go_byte_leaves_no_running_child() {
     let opts = lab.fast();
     let snap = lab.dir.join("store/echo@v1");
     let lock = run::take_lock(&lab.state(), "echo").unwrap().unwrap();
-    let started = run::spawn_parked(&job(&lab, &snap, "touch", &opts), &lock).unwrap();
+    let started = run::spawn_parked(&job(&lab, &snap, "touch", &opts), &lock, false).unwrap();
     // recorded before the child may start
     let r =
         status::read_running(&lab.state(), "echo").expect("run.json is written before the go byte");
@@ -501,7 +506,7 @@ fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_d
     let opts = lab.fast();
     let snap = lab.dir.join("store/echo@v1");
     let lock = run::take_lock(&lab.state(), "echo").unwrap().unwrap();
-    let started = run::spawn_parked(&job(&lab, &snap, "sleeper", &opts), &lock).unwrap();
+    let started = run::spawn_parked(&job(&lab, &snap, "sleeper", &opts), &lock, false).unwrap();
     proc::write_byte(started.parked.go, b'1');
     proc::close(started.parked.go);
     let said = proc::read_to_end(started.parked.err);
@@ -531,9 +536,7 @@ fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_d
         Outcome::Busy,
         "this pass skips too, after killing"
     );
-    wait_until("the group to be killed", || {
-        !os::pid_probe(-pgid) || group_is_zombies(pgid)
-    });
+    wait_until("the group to be killed", || !group_has_live_member(pgid));
     // and the next pass runs
     proc::reap(started.parked.pid, None, true);
     wait_until("the lock to be free", || {
@@ -541,14 +544,18 @@ fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_d
     });
 }
 
-fn group_is_zombies(pgid: i64) -> bool {
+// a member of the group that is not a zombie; lists every process and filters on the group, since `ps -g` selects a
+// process group on macOS but a session or group name on Linux
+fn group_has_live_member(pgid: i64) -> bool {
     let out = std::process::Command::new("/bin/ps")
-        .args(["-o", "stat=", "-g", &pgid.to_string()])
+        .args(["-A", "-o", "pgid=,stat="])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .all(|l| l.trim().starts_with('Z'))
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+        let mut cols = l.split_whitespace();
+        cols.next().and_then(|g| g.parse::<i64>().ok()) == Some(pgid)
+            && cols.next().is_some_and(|s| !s.starts_with('Z'))
+    })
 }
 
 #[test]
@@ -659,12 +666,16 @@ fn an_agent_with_no_steps_is_not_in_a_pass_and_a_recent_step_waits() {
         rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
         [Outcome::Recent]
     );
-    // a named step runs whatever its last start
+    // a named step waits the same gap; with none it runs whatever its last start
     wait_until("the lock to be free", || {
         run::take_lock(&lab.state(), "echo").unwrap().is_some()
     });
     assert_eq!(
         run::step_now(&lab.ctx, "echo", "svca", &gap).outcome,
+        Outcome::Recent
+    );
+    assert_eq!(
+        run::step_now(&lab.ctx, "echo", "svca", &lab.fast()).outcome,
         Outcome::Ok
     );
     // nothing declared: no row at all
@@ -913,9 +924,108 @@ fn a_step_asked_while_the_lock_is_held_answers_the_last_status() {
     assert_eq!(got["outcome"], "busy");
     assert_eq!(got["last"]["outcome"], "ok");
     assert!(!lab.ran(), "nothing ran while the lock was held");
-    // a call does not take the step lock
-    assert!(!say(&mut b, &["x"]).0);
+    // a call takes the same lock: it is busy too, and runs once the lock is free
+    let (bad, got) = say(&mut b, &["x"]);
+    assert!(bad && got["outcome"] == "busy", "{got}");
     drop(held);
+    assert!(!say(&mut b, &["x"]).0);
+}
+
+#[test]
+fn a_run_that_loops_on_a_step_runs_it_once_a_gap_and_each_ask_is_a_call() {
+    let lab = broker_lab("serve-loop", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let (bad, ran) = ask(&mut b, "step_svca", &json!({}));
+    assert!(!bad && ran["outcome"] == "ok", "{ran}");
+    assert!(lab.ran());
+    let _ = std::fs::remove_file(lab.dir.join("agents/echo/ran"));
+    // the run asks again and again: no second push inside the gap, each answer says what the last one did
+    for n in 2..=serve::MAX_CALLS {
+        let (bad, got) = ask(&mut b, "step_svca", &json!({}));
+        assert!(!bad, "recent is an answer, not an error: {got}");
+        assert_eq!(got["outcome"], "recent", "ask {n}");
+        assert_eq!(got["last"]["outcome"], "ok");
+    }
+    assert!(!lab.ran(), "the step ran once");
+    // and every ask counted: the next tool call of either kind is refused
+    let (bad, why) = ask(&mut b, "step_svca", &json!({}));
+    assert!(bad && why.as_str().unwrap().contains("40 calls"), "{why}");
+    let (bad, why) = say(&mut b, &["ok"]);
+    assert!(bad && why.as_str().unwrap().contains("40 calls"), "{why}");
+    // the gap is the step's own, not the session's: another session inside it answers recent too
+    let mut again = Broker::open(&lab.ctx, "echo").unwrap();
+    assert_eq!(
+        ask(&mut again, "step_svca", &json!({})).1["outcome"],
+        "recent"
+    );
+    // once the last start is older than the gap, the step runs again
+    let mut r = status::last_row(&lab.state(), "echo", "svca").unwrap();
+    r["started"] = json!(status::now() - serve::STEP_GAP.as_secs_f64() - 1.0);
+    std::fs::write(
+        status::agent_dir(&lab.state(), "echo").join("svca.json"),
+        format!("{r}\n"),
+    )
+    .unwrap();
+    let (bad, ran) = ask(&mut again, "step_svca", &json!({}));
+    assert!(!bad && ran["outcome"] == "ok", "{ran}");
+    assert!(lab.ran());
+}
+
+const BROKER_LAB: &str = "KITH_STEPS_TEST_BROKER_LAB";
+
+/// Not a test of its own: with [`BROKER_LAB`] set, the broker of that lab making one call (it does nothing otherwise).
+#[test]
+fn broker_process_of_a_test() {
+    let Some(dir) = std::env::var_os(BROKER_LAB) else {
+        return;
+    };
+    let ctx = lab_ctx(Path::new(&dir));
+    let mut b = Broker::open(&ctx, "echo").unwrap();
+    let _ = say(&mut b, &[]);
+}
+
+#[test]
+fn a_broker_killed_mid_call_leaves_a_recorded_group_the_next_pass_kills_after_its_deadline() {
+    let lab = broker_lab("serve-die", "slow");
+    // the broker serves in another process (this test binary, running `broker_process_of_a_test` alone); the test kills it
+    // mid-call as a crashed codex would
+    let mut broker = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "steps::tests::broker_process_of_a_test",
+            "--test-threads=1",
+        ])
+        .env(BROKER_LAB, &lab.dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = i32::try_from(broker.id()).unwrap();
+    let mut rec = None;
+    wait_until("the call to be recorded and started", || {
+        rec = status::read_running(&lab.state(), "echo").filter(|r| group_has_live_member(r.pgid));
+        rec.is_some()
+    });
+    let rec = rec.unwrap();
+    assert_eq!(rec.service, "svca");
+    assert_ne!(rec.pgid, i64::from(pid), "the call leads its own group");
+    broker.kill().unwrap();
+    broker.wait().unwrap();
+    // the broker is gone; its call is not, and it holds the lock
+    assert!(os::pid_probe(-rec.pgid));
+    assert_eq!(lab.pass(&lab.fast())[0].outcome, Outcome::Busy);
+    assert!(os::pid_probe(-rec.pgid), "before its deadline it stays");
+    // past its deadline, the next pass kills the whole group
+    let mut r = status::read_running(&lab.state(), "echo").unwrap();
+    r.deadline = status::now() - 1.0;
+    status::write_running(&lab.state(), &r).unwrap();
+    assert_eq!(lab.pass(&lab.fast())[0].outcome, Outcome::Busy);
+    wait_until("the group to be killed", || {
+        !group_has_live_member(rec.pgid)
+    });
+    wait_until("the lock to be free", || {
+        run::take_lock(&lab.state(), "echo").unwrap().is_some()
+    });
 }
 
 #[test]

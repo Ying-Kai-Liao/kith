@@ -132,7 +132,7 @@ pub(super) struct Built {
     pub log: PathBuf,
     /// The outbox made for this run: removed by [`remove_outbox`] when the launch never starts.
     pub outbox: Option<PathBuf>,
-    /// The follow-up this run is the fire of: told when the run ends, so its row is marked fired.
+    /// The follow-up row this run is the fire of: told when the run ends, so that row is marked fired.
     pub fired: Option<(Arc<Hub>, String)>,
 }
 
@@ -153,7 +153,8 @@ pub(crate) static TEST_BAD_CWD: std::sync::atomic::AtomicBool = std::sync::atomi
 pub(crate) static SPAWNED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 /// Marks a follow-up's row fired when the run is over (the guard is dropped by the waiter once the end is reported). With no
-/// reply known: the outbox's reply, if the run made one, attaches to the fired row when it is drained.
+/// reply known: the outbox's reply, if the run made one, attaches to the fired row when it is drained. Holds the row id, not the
+/// job id: the run may have set the same key again, and the new row on that job id is not the one this run fired for.
 struct Fired(Arc<Hub>, String);
 
 impl Drop for Fired {
@@ -173,7 +174,7 @@ pub(super) fn note_pid(fired: Option<(Arc<Hub>, String)>) -> Option<super::run_d
         #[cfg(not(test))]
         let _ = pid;
         match fired {
-            Some((hub, job)) => Box::new(Fired(hub, job)),
+            Some((hub, row)) => Box::new(Fired(hub, row)),
             None => Box::new(()),
         }
     }))
@@ -258,7 +259,7 @@ pub(super) fn build_with(
     if TEST_BAD_CWD.load(std::sync::atomic::Ordering::SeqCst) {
         cmd.current_dir("/nonexistent-kith-test-folder");
     }
-    let fired = follow.and(hub.shared()).map(|hub| (hub, w.job.to_owned()));
+    let fired = follow.zip(hub.shared()).map(|(row, hub)| (hub, row.id));
     Ok(Built { cmd, spec, log: log_path, outbox, fired })
 }
 

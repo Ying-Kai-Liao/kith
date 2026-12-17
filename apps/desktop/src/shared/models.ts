@@ -320,6 +320,8 @@ export interface EntryData {
   waitsFor?: string
   title?: string
   toolKind?: string
+  /** permission: the engine's own name for the tool (`AskUserQuestion` is an agent's question to the person, not an approval); absent from an older host. */
+  toolName?: string
   output?: string
   diffs?: FileDiff[]
   locations?: { path: string; line?: number }[]

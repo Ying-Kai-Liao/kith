@@ -16,7 +16,7 @@ mod create;
 pub mod fire;
 pub mod jobs;
 mod listing;
-mod source;
+pub mod source;
 pub mod sweep;
 #[cfg(test)]
 mod tests;

@@ -57,7 +57,7 @@ public struct PageMeterRow<Picture: View>: View {
 }
 
 /// A routine's time as a tile: a big time over a small day or unit ("8:00" over "WEEKDAYS"). 46 pt in rows, 64 pt
-/// as a page picture. `dimmed` (a paused routine) takes both lines to tertiary.
+/// as a page picture. `dimmed` (a paused routine) takes both lines to `dimmedText`; the fill stays.
 public struct TimeTile: View {
     let big: String
     let top: String
@@ -76,12 +76,12 @@ public struct TimeTile: View {
             // Room at the sides so a long day ("MON-FRI") shrinks instead of touching the tile's edge. Only the top
             // line scales: the times stay one size, "17:00" no smaller than "8:00".
             Text(top).font(.system(size: size * 0.22, weight: .semibold)).textCase(.uppercase).tracking(size * 0.22 * 0.04)
-                .foregroundStyle(dimmed ? Palette.tertiary : Palette.secondary)
+                .foregroundStyle(dimmed ? Palette.dimmedText : Palette.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.horizontal, size * 0.1)
             Text(big).font(.system(size: size * 0.31, weight: .semibold).monospacedDigit())
-                .foregroundStyle(dimmed ? Palette.tertiary : Palette.text)
+                .foregroundStyle(dimmed ? Palette.dimmedText : Palette.text)
                 .lineLimit(1)
         }
         .frame(width: size, height: size)

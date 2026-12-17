@@ -8,12 +8,34 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below: origin/main after #1173 (R3a, `kith kernel
-# launch-exec`, shipped off), the re-sync of 2026-11-25: every change to the files below since f9b5e509 (#1015-#1017) re-read,
-# the claim files as before (#324) and the core writer (CoreWriter in Threads.tla: the claim is a core row, the stub's lock the
-# second layer); the Rust takers (R5) and the one-shot in one process (R3a) are the same steps. What that read did not cover is
-# in the commit that moved SYNC here.
-SYNC=b7a965f99ab55841bba314ea714f80fe5edfbfe7
+# The commit at which the model was confirmed to describe the files below: origin/main at #1922, the re-sync of 2026-12-11:
+# every change to the files below since b7a965f99 (#1224) re-read (routines/ renamed detached/, the Windows takers W12-4, the
+# work-key claim.attach of channel runs and channel wakes, team goal turns, launch-exec switched on). The model is unchanged:
+# each new caller takes an existing step. What it leaves out is in the Known gaps note at the top of checks.tsv.
+# Re-read 2026-12-13 at origin/main #1913: since dd3de6c5c only launch/exec.rs (codex's permit tool list gains
+# feed_topics/feed_end), lifecycle/proc.rs (parked_to takes separate stdout and stderr pipes) and bin/kith (`kith feed
+# topics|end` dispatch) changed; none touches a claim, a take or a release. Model unchanged.
+# Re-read 2026-12-13 at b4faf65b4 (the host's turn sources, writer_turn.rs source_of): a turn's source is a label the model has no
+# variable for (no step reads it for a conversation that is not a detached run's); the scripted cores' tests and core_writer.rs's
+# doc comment changed, no step. Model unchanged; run.sh: every row as expected.
+# Re-read 2026-12-13 at c0405c3b0 (a room turn's second turn, writer_turn.rs / turn.rs / core_writer.rs / writer.rs): a session this
+# process made is not reloaded (newer_claim); a reload that ends on another session gives the claim up (Rel::Left, the HostGiveUp step)
+# and the turn begins again, and turn.rs refuses a prompt on a session the claim does not name (new: HostPromptsOther, the broken
+# form, and PromptedIsClaimed, variant core-prompt-unclaimed); a room end is the stop whichever path reaches it (the abandon's
+# order, HostAbandon / HostKill / HostSettle) and the settle of the last end comes before the next start asks for a stub.
+# The lost stop's resend is the liveness gap in checks.tsv. run.sh: every row as expected.
+# Re-read 2026-12-14 at f8b7427af (the core's reaper, I3, and a room end's outcome): claims.rs gains reap_gone_turns (a running host
+# turn claim whose stub and group stayed gone past a grace is ended, end_reason gone, a CAS on its pid and start), run by
+# kill_resend settle on the daemon tick (kill_resend.rs joins FILES); stop_as takes the turn's outcome (hostclaim.stop's `outcome:
+# done`, a finished room turn is done, not cancelled); report settles a late done / exit on a reaped claim; revoke_person cancels a
+# turn left running under one. New in the model: the lost stop (hp endingLost, HostSettleLost, StubDiesAlone), CoreReap (judges the
+# stub AND its group, ReapChecksGroup), Leaked / LeakIsReapable; rows core-lost-stop, core-reaper, broken-reap-stub-only. The turn's
+# settle (late report, backstop) has no variable here: the model has no turn row. run.sh: every row as expected.
+# Model change 2026-12-14, no covered file touched (SYNC stays): ReloadFresh and HostReloadFresh / HostPromptsFresh, the load under the claim that
+# ends on a session the claim does not name (writer_turn.rs reload_under_claim, read at 6e3829a24): the claim is given up and the turn begins
+# again on it; rows core-reload-fresh and broken-prompt-new-session. The binding of a room's conversation to that session is
+# verification/rooms/RoomBind.tla.
+SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -59,13 +81,16 @@ FILES=(
   core/stub/src/main.rs               # the one-shot take, then --lock-alone's clear before the engine
   core/stub/src/clear.rs              # L-clear: stale markers, a stub holding another key's lock (75), killpg + wait gone
   core/stub/src/loaded.rs             # the <key>.loaded/<stubpid>-<start> markers
-  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, the one live row per conversation
+  core/runtime/src/conversations/claims.rs   # claim_next, end_gone, reap_gone_turns (I3: a running host turn claim whose process and group stayed gone), stop_as (a room end's outcome), the one live row per conversation
+  core/runtime/src/kill_resend.rs     # I3: the daemon's tick runs the reaper (settle: end_gone, reap_gone_turns) beside the kill re-send
   core/runtime/src/conversations/external.rs # claim.external / claim_terminal: blocked_in (warm process), takeover
   core/runtime/src/conversations/warm.rs     # warm_procs: kill_at, adopt
   core/runtime/src/conversations/reconcile.rs # steps 5 and 7: rule K (a core restart keeps the host's live claims), not modelled here (Claims4)
   core/runtime/src/cutover/modules/claims.rs # the claims step: the takers' tombstone, then the files re-read, then the marker and Switched (the switch moment)
   serve/host/src/terminal/core_holders.rs # Writer mode readers: writer_folders, terminal_claim (the take-over's claim), Stop by claim id
   serve/host/src/terminal/core_claims.rs  # take_over / live_settled: the Writer-mode take-over through the core row
+  serve/host/src/detached/core_ask.rs  # the run door's ask kind: a --bg callee begun on a fresh session (outside the thread), its claim attached before the engine
+  serve/host/src/cards/resume/channel_wake.rs # WK4c: a channel wake: the launch's writer claim on the thread's session (TermLaunch), then claim.attach on the work key
   serve/host/src/detached/core_runs.rs # the host runner: the core's queued turns begun by id on a fresh session (outside the thread)
   core/runtime/src/terminal.rs        # terminal.open: the --held claim and the stub's lock
   kernel/lib/kith_claims.py           # the kernel takers' route to the core claims
@@ -74,7 +99,7 @@ FILES=(
   core/kernel/src/launch/start.rs     # R3a: the claim for this pid (claim_start, oneshot) before the engine, the guest's grants after it (I3), execve keeps the pid (I2); Windows spawns and waits
   core/kernel/src/launch/plan.rs      # R3a: the --resume claim's place in the order (the plan's sync hold, resolve, the account walk)
   core/kernel/src/launch/session.rs   # R3a: the session id (--session-id / --resume / a new uuid), the stub's lock key and --lock-alone
-  core/runtime/src/conversations/sched_run.rs # claim.attach: the check-and-set a launch's claim makes first when handed KITH_TURN_CLAIM (no thread caller yet)
+  core/runtime/src/conversations/sched_run.rs # claim.attach: the check-and-set a launch's claim makes first when handed KITH_TURN_CLAIM; its thread callers (the run door's wake on its own session; a channel run or wake on its work key) take the session's claim first, refused without it (:166)
   core/runtime/src/conversations/detached.rs  # a report never ends a detached run's claim while its group lives (wakeRun: a host claim on a thread's session)
   core/kernel/src/launch/terminal.rs  # R3b: the terminal's claim (kind terminal) for this pid, not for a resumed session, then `threads run` in process: claude is this pid's child under the stub (I2)
   core/kernel/src/launch/held.rs      # R3b: `kith_held_launch` in Rust: the resumed claim is given back, then terminal.open (I7); busy 75; exit 5 never repeated; the claim again on the direct fallback

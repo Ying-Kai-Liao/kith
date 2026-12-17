@@ -16,3 +16,5 @@ itself (bundled, offline, themed light and dark), and gives bare HTML and .md it
 - A plain .md page is fine: it gets the same look.
 
 Put it on the owner's Feed with the `feed_post` tool (`file` = the page) or `kith feed post --kind page --file PATH`.
+In a session kith did not start (a helper inside a plain Claude Code session), name yourself:
+`KITH_AGENT=<your agent name> kith feed post --kind page --file PATH`.

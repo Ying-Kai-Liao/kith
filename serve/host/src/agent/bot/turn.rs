@@ -10,7 +10,7 @@ use crate::chat::tasks::TaskState;
 use crate::hub::BotStatus;
 use crate::remote::push::{self, AlertKind};
 use crate::store::{EntryKind, Lane, now_ms};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -196,6 +196,17 @@ impl Actor {
             crate::hqmem::summary::resume(&self.hub, &lane);
         }
         self.turn = Some(turn);
+        let source = if self.active_routine.is_some() {
+            "routine"
+        } else if self.active_group.is_some() {
+            "room"
+        } else if hidden {
+            "hidden"
+        } else {
+            "message"
+        };
+        // A parked start that runs again goes on with its run (`writer_resume` sets `waited` around the call).
+        self.run_begin(source, self.writer.waited.is_some());
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
         // A routine run has no prompt entry; it is aside all the same (no Done push for it).
@@ -257,6 +268,8 @@ impl Actor {
         done_tx: &mpsc::UnboundedSender<Done>,
     ) -> Result<()> {
         let slot = self.slot(lane);
+        // The last turn's end first: a room turn's end stops its process, and the session set up below must be the new process's.
+        self.writer_settle_end().await;
         if let Some(deadline) = self.routine_deadline {
             tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), self.ensure_session(slot.as_deref()))
                 .await
@@ -279,6 +292,7 @@ impl Actor {
                 Some("The agent could not reload this run's saved session; inspect before retrying".into()),
                 None,
             );
+            self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
             self.release_turn_claim();
             self.turn = None;
             self.end_turn_topic();
@@ -311,6 +325,10 @@ impl Actor {
         self.claim_for_turn(&sid, lane).await?;
         // Writer mode: a thread a terminal forked moves the turn to the session the lane follows now (step 7).
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
+        // Never a session the claim does not name: a claim and a prompt that part ways are what left a room's conversation wedged.
+        if let Some(run) = self.writer.run.as_ref().filter(|r| r.conversation != sid) {
+            bail!("the turn's claim names session {} but {sid} would be prompted", run.conversation);
+        }
         let prompt = self.compose(text).await?;
         self.hub.set_runtime(&self.rt, |r| r.activity = "Thinking…".into());
         let acp = self.conn.as_ref().ok_or_else(|| anyhow!("agent not running"))?.acp.clone();
@@ -695,6 +713,13 @@ impl Actor {
         let started = self.hub.runtime(&self.rt).started_at.unwrap_or_else(now_ms);
         let ms = now_ms() - started;
         analytics::turn_finished(&self.hub, &self.cfg.backend, outcome, stop_reason, failure, source, ms);
+        let said = match outcome {
+            TurnOutcome::Done => "done",
+            TurnOutcome::Stopped => "stopped",
+            TurnOutcome::Failed => "failed",
+            TurnOutcome::Incomplete => "incomplete",
+        };
+        self.run_end(said, stop_reason, failure.map(|e| format!("{e:#}")).as_deref());
     }
 }
 

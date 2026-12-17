@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type WheelEvent, type ReactNode, type RefObject } from 'react'
-import { boardWaiting, buildBoard, type BoardTarget } from '@shared/board'
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { asksWaiting } from '@shared/asks'
 import { resultList, searchCrew, type CrewHit, type CrewSearchSource } from '@shared/crew-search'
 import { goesTo, type GoesToAgent } from '@shared/goes-to'
 import { isGroup } from '@shared/models'
@@ -7,21 +7,20 @@ import { hasLabel, labelsInUse } from '@shared/room-labels'
 import { isTask, taskLastAt, taskTitle } from '@shared/tasks'
 import { IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
-import { CrewBoardSwitch, NewChatButton, SkyPatch, type CrewBoard } from '../../components/kith'
+import { NewChatButton, SkyPatch } from '../../components/kith'
 import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { START_CALL_EVENT } from '../../lib/call-event'
 import { callBlockedReason } from '../call/call-availability'
 import { useAccount } from '../../store/account'
-import { refKey, type BotRef, type RosterItem } from '../../store/app-model'
+import { refKey, type BotRef, type Home, type RosterItem } from '../../store/app-model'
 import { useApp } from '../../store/context'
-import { botGuestsFor } from '../../store/bot-guests-store'
+import { asksOf } from '../../store/asks-of'
 import type { useComputerRoster } from '../../store/computer-roster'
 import { BotRoster } from '../BotRoster'
 import { useDictation } from '../thread/dictation'
 import { UpdateBadge } from '../UpdateButton'
-import { swipeTracker } from '../../lib/sidebar-swipe'
-import { BoardList } from './BoardList'
+import { HomeRail, HomeRows, useHomeLines } from './HomeRows'
 import { SearchResults } from './SearchResults'
 import { GoesToPill } from './GoesToPill'
 import '../sidebar-footer.css'
@@ -29,7 +28,7 @@ import './crew-sidebar.css'
 
 const isMac = window.kith.platform === 'darwin'
 
-/** The sidebar of the main window: Crew or Board, the search dock, and the narrow rail. */
+/** The sidebar of the main window: Feed and Work above the chats, the search dock, and the narrow rail. */
 export function CrewSidebar({ compact, roster, items, listRef, onListKey, onContext, searchRef, newItems, onNewRoom, canCreate, accountOpen, onAccount, onExtensions, filter, emptyNote }: {
   compact: boolean
   roster: ReturnType<typeof useComputerRoster>
@@ -52,7 +51,6 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
   emptyNote: ReactNode
 }) {
   const app = useApp()
-  const [mode, setMode] = useState<CrewBoard>('crew')
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [newMenu, setNewMenu] = useState(false)
@@ -63,46 +61,12 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
   const searching = query.trim().length > 0
 
   // The stores change in place and re-render the window on every change, so these are built on each render.
-  const board = buildBoard(roster.sections.map(({ computer, store }) => ({
-    id: computer.id,
-    hostName: store.hostName,
-    trouble: store.isOffline ? 'unreachable' : store.shownConnection.kind === 'connecting' ? 'catchingUp' : null,
-    bots: store.roster,
-    entries: store.entries,
-    guestPrompts: store.guestPrompts,
-    botRequests: botGuestsFor(store).pending,
-  })))
-
-  // ⌥⌘1 / ⌥⌘2 (Ctrl+Alt elsewhere) switch between Crew and Board.
-  useEffect(() => {
-    if (compact) return
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!e.altKey || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey) return
-      const next = e.code === 'Digit1' ? 'crew' : e.code === 'Digit2' ? 'board' : null
-      if (!next) return
-      e.preventDefault()
-      setMode(next)
-    }
-    window.addEventListener('keydown', onKey)
-    // The View menu's Crew / Board (Electron swallows the keys for its accelerators). Both set the mode rather
-    // than toggle it, so a press that reaches both paths still switches once.
-    const off = window.kith.app.onCommand((c) => c.kind === 'sidebarMode' && setMode(c.mode))
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      off()
-    }
-  }, [compact])
-
-  // A two-finger sideways swipe on the list switches Crew <-> Board; vertical scrolling is left alone.
-  const swipe = useRef(swipeTracker())
-  const onWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (searching) return
-    const next = swipe.current(e.deltaX, e.deltaY, e.timeStamp)
-    if (next) setMode(next)
-  }
+  const stores = roster.sections.map((s) => s.store)
+  const lines = useHomeLines(stores, asksWaiting(asksOf(stores)))
+  const openHome = (h: Home) => app.openHome(h)
 
   const byKey = useMemo(() => new Map(items.map((i) => [refKey(i.ref), i])), [items])
-  const botOf = (t: BoardTarget) => byKey.get(refKey(t))?.bot
+  const botOf = (t: BotRef) => byKey.get(refKey(t))?.bot
   const openRef = (ref: BotRef) => {
     if (byKey.has(refKey(ref))) app.select(ref)
   }
@@ -207,6 +171,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
             <div ref={newButton}>
               <NewChatButton onClick={() => canCreate && setNewMenu(true)} />
             </div>
+            <HomeRail asks={lines.asks} home={app.home} open={openHome} />
           </div>
           {newMenuNode}
         </div>
@@ -224,10 +189,9 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
 
   const body = searching && results ? (
     <SearchResults results={results} query={query} active={active} bots={(hit) => botOf(hit.ref)} onActive={setActive} open={openHit} />
-  ) : mode === 'board' ? (
-    <BoardList board={board} selected={app.selection} bots={botOf} stores={roster.sections.map((s) => s.store)} open={openRef} />
   ) : (
     <>
+      <HomeRows lines={lines} home={app.home} open={openHome} />
       {filter ? <div className="cs-filter no-drag">{filter}</div> : null}
       <div className="cs-labels no-drag" role="group" aria-label="Room labels">
         {labels.map((l) => (
@@ -253,14 +217,13 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
       <div className="cs-top drag">
         <div className="cs-top-inner no-drag">
           {profile}
-          <CrewBoardSwitch value={mode} onChange={setMode} boardCount={boardWaiting(board)} />
           <div ref={newButton}>
             <NewChatButton onClick={() => canCreate && setNewMenu(true)} />
           </div>
         </div>
         {newMenuNode}
       </div>
-      <div className="roster" ref={listRef} tabIndex={0} onKeyDown={mode === 'crew' && !searching ? onListKey : undefined} onWheel={onWheel}>
+      <div className="roster" ref={listRef} tabIndex={0} onKeyDown={searching ? undefined : onListKey}>
         {body}
       </div>
       <div className="cs-dock">

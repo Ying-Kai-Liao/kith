@@ -34,6 +34,8 @@ const CHUNK: usize = 3000;
 const FOOTER: &str = "\n\n(From Telegram: your final answer is posted here automatically; Markdown shows as formatting. send images and files with kith-send; files the user sent are listed as paths. Helpers you call post status with `kith-send --as <their name>`.)";
 /// How often the agents are looked at again for the / menu.
 const MENU_REFRESH: Duration = Duration::from_secs(60);
+/// Telegram's limit on the commands of one menu (`setMyCommands`: "at most 100").
+const MAX_COMMANDS: usize = 100;
 
 /// How long to wait after a failed poll.
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +78,9 @@ pub struct Telegram {
     me: Mutex<Me>,
     /// The / menu as last set.
     menu: Mutex<Value>,
+    /// What Telegram last refused the menu with. The refusal is warned about once; the same one again waits quietly
+    /// for the next refresh, and a menu that is set clears it, so the next refusal is told again.
+    menu_refused: Mutex<Option<String>>,
     /// Working lines already edited to "stopped". The run ending and the Stop press race; "stopping…" must never
     /// land after "stopped" and leave the line saying "stopping…" for good. Held across the edit to order them.
     stopped_lines: tokio::sync::Mutex<std::collections::HashSet<String>>,
@@ -107,6 +112,7 @@ impl Telegram {
             alive: Alive::default(),
             me: Mutex::new(Me::default()),
             menu: Mutex::new(Value::Null),
+            menu_refused: Mutex::new(None),
             stopped_lines: tokio::sync::Mutex::new(std::collections::HashSet::new()),
             pace: Pace::default(),
             quiet: Duration::from_secs(300),
@@ -164,27 +170,35 @@ impl Telegram {
 
     // ---- the connection ----
 
-    /// The / menu: one command per agent, plus hq's own.
+    /// The / menu: one command per agent, plus hq's own. At most [`MAX_COMMANDS`]: hq's own four always stay, and the
+    /// agents fill the rest in name order (the agent list is sorted), so a long list loses the same agents every
+    /// time and the menu does not change between refreshes.
     fn menu_now(&self) -> Value {
         let valid = |name: &str| {
             (1..=32).contains(&name.len()) && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
         };
+        let own = [
+            json!({"command": "agents", "description": "the agents you can use"}),
+            json!({"command": "default", "description": "which agent answers messages without @agent here"}),
+            json!({"command": "stop", "description": "stop the agent working on this (reply to its message)"}),
+            json!({"command": "whoami", "description": "who you are in kith"}),
+        ];
         let mut commands: Vec<Value> = self
             .core
             .agents()
             .iter()
             .map(|a| (Core::cmd_name(a), first_chars(&self.core.description(a), 250).to_owned()))
             .filter(|(name, description)| valid(name) && !description.is_empty())
-            .take(90)
+            .take(MAX_COMMANDS - own.len())
             .map(|(command, description)| json!({"command": command, "description": description}))
             .collect();
-        commands.extend([
-            json!({"command": "agents", "description": "the agents you can use"}),
-            json!({"command": "default", "description": "which agent answers messages without @agent here"}),
-            json!({"command": "stop", "description": "stop the agent working on this (reply to its message)"}),
-            json!({"command": "whoami", "description": "who you are in kith"}),
-        ]);
+        commands.extend(own);
         Value::Array(commands)
+    }
+
+    /// Whether `why` is a refusal of the menu not told yet: the first one, or one that differs from the last.
+    fn first_refusal(&self, why: &str) -> bool {
+        self.menu_refused.locked().replace(why.to_owned()).as_deref() != Some(why)
     }
 
     async fn set_menu(&self) {
@@ -194,8 +208,29 @@ impl Telegram {
         }
         // The menu is a convenience: a failure is tried again with the next refresh.
         match self.tg("setMyCommands", json!({"commands": menu})).await {
-            Ok(_) => *self.menu.locked() = menu,
-            Err(e) => tracing::warn!("{}: commands not set: {e}", self.conn),
+            Ok(_) => {
+                *self.menu.locked() = menu;
+                *self.menu_refused.locked() = None;
+            }
+            Err(e) => {
+                let why = e.to_string();
+                if self.first_refusal(&why) {
+                    let commands = menu.as_array().map_or(0, Vec::len);
+                    let text_bytes: usize = menu
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|c| {
+                            c["command"].as_str().map_or(0, str::len) + c["description"].as_str().map_or(0, str::len)
+                        })
+                        .sum();
+                    tracing::warn!(
+                        "{}: commands not set: {why} (sent {commands} commands, {text_bytes} bytes; Telegram allows {MAX_COMMANDS}; \
+                         this is not told again until the menu is set or the answer changes)",
+                        self.conn
+                    );
+                }
+            }
         }
     }
 
