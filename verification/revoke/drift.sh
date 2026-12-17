@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below.
-SYNC=c445a86befb401e59262aaf7653e739cb1151920
+SYNC=7930904f8cf5e06906845db22cf947f2c831de7d
 
 FILES=(
   kernel/bin/kith-auth                    # may(), bot_may, cmd_person (--revoke/--unrevoke, --local), who and resolve (revoked, held)

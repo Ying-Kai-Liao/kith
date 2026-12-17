@@ -1,4 +1,4 @@
-# Known gaps (what the model leaves out; re-read at c445a86be, 2026-12-18):
+# Known gaps (what the model leaves out; re-read at 7930904f8, 2026-12-18):
 # - the sync lease: the model reads the cloud atomically; a Mac whose link died keeps serving up to LEASE (120 s)
 # - a launch's in-sync read and its claim are two steps; a revoke not yet pulled can land between them
 # - GrantWrite unswitched: kernel/bin/kith-auth do_grant checks only need_person (the core's secret_grant also refuses a
@@ -8,7 +8,6 @@
 # - task grants: one, on m1, given before any revoke; the 24 h expiry and the guest token check are not modelled
 # - guest connector calls (market/access.rs check) read the revoked fact but take no sync hold: a Helper with no
 #   HelperGate, the shape broken-helper-no-sync fails (a bug, open, not fixed here)
-# - agent_rename (store/agent_rename.rs) withdraws secret cards without secret::claimed (a bug, open, not fixed here)
 # - the claim reaper (claims.rs reap_gone_turns, with revoke_person's cancel of a turn it left running): it ends only a running
 #   host turn claim whose process and group are gone, so the kill the sweep owes it is empty (ClaimEnding has nothing to
 #   signal); the model has no turns table, so a late exit requeuing a revoked person's turn (what the cancel stops) is not a row
