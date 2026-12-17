@@ -1,0 +1,53 @@
+/* The Connect card: one app, one tap. The fields form of a key app borrows the Key card's inputs (secret-card.css). */
+.connect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--bubble-agent);
+  border-radius: var(--radius-xl);
+}
+.connect-card-title {
+  overflow-wrap: anywhere;
+}
+.connect-card-actions,
+.connect-card-wait {
+  align-items: center;
+}
+.connect-card-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--background);
+  font-weight: 600;
+}
+.connect-card-primary:disabled {
+  opacity: 0.55;
+}
+.connect-card-quiet {
+  color: var(--secondary);
+  font-size: 14px;
+}
+.connect-card-quiet:disabled {
+  opacity: 0.55;
+}
+.connect-card-failure {
+  color: var(--danger);
+}
+/* Settled: one row, logo, app, state. */
+.connect-card-done {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+}
+.connect-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}

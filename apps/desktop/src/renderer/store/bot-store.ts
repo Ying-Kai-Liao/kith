@@ -394,6 +394,33 @@ export class BotStore extends BotSync {
     return this.withLink((c) => c.provideSecret(entry.id, account, values))
   }
 
+  /** A Connect card's sign-in begun. Not replayed: a repeat would start a second sign-in. A settled card comes back as the entry's update. */
+  async connectStart(entry: Entry) {
+    const res = await this.withLink((c) => c.callHost('connectStart', { entryId: entry.id }, 30_000))
+    this.takeConnectEntry(res.entry)
+    return res
+  }
+
+  /** The fields a key app takes, sent once and kept nowhere. */
+  async connectFields(entry: Entry, mode: string, fields: Record<string, string>) {
+    const res = await this.withLink((c) => c.callHost('connectFields', { entryId: entry.id, mode, fields }, 30_000))
+    this.takeConnectEntry(res.entry)
+    return res.entry ? asEntry(res.entry) : null
+  }
+
+  /** Reads the sign-in's state back and settles the card when it is done; safe to repeat. */
+  async connectCheck(entry: Entry) {
+    const res = await this.withLink((c) => c.callHost('connectCheck', { entryId: entry.id }), true)
+    this.takeConnectEntry(res.entry)
+    return res.entry ? asEntry(res.entry) : null
+  }
+
+  private takeConnectEntry(entry: unknown) {
+    if (!entry) return
+    this.upsert(asEntry(entry as Entry))
+    this.changed()
+  }
+
   listKeys() {
     return this.withLink((c) => c.listKeys())
   }
