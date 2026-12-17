@@ -142,7 +142,7 @@ extension RoomPeopleStore {
     /// The people store the editor reads: the demo shot gets a fixed one, nothing talks to a host.
     @MainActor static func forEditor(room: String, store: BotStore) -> RoomPeopleStore {
         #if DEBUG
-        if DemoScreens.name == "group-editor-people" { return .demoEditor(room: room, agents: store.bots[room]?.members ?? []) }
+        if DemoScreens.name == "room-editor-people" { return .demoEditor(room: room, agents: store.bots[room]?.members ?? []) }
         #endif
         return RoomPeopleStore(room: room, store: store)
     }

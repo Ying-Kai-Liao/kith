@@ -605,7 +605,7 @@ private struct DemoPeopleHost: PeopleHost {
     func projectList() async throws -> [HQProject] { [] }
 }
 
-/// The `group-editor-people` demo: Jasmine in the room, Lee invited and not yet joined. Jasmine holds every room agent, so
+/// The `room-editor-people` demo: Jasmine in the room, Lee invited and not yet joined. Jasmine holds every room agent, so
 /// she is a plain row and not a needs-you one.
 private struct DemoEditorPeopleHost: PeopleHost, RoomPeopleHost {
     let agents: [String]
