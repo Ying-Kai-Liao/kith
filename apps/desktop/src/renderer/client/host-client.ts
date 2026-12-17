@@ -22,7 +22,7 @@ import { threadWriterCode, threadWriterMessage, type TakeOverResult, type Thread
 import type { QuickEngine } from '@shared/quick-chat'
 import { parseKernelStatus, parseNewAgentResult, type KernelStatus, type NewAgentResult } from '@shared/new-agent'
 import type { PlaceFolder, PlaceSelection, ProjectInfo, RecentFolder, StartingFolder } from '@shared/place-folders'
-import { METHODS, receive, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
+import { METHODS, receive, type FeedParams, type HidePostParams, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
 import {
   asEntry,
   normalizeBot,
@@ -332,6 +332,16 @@ export class HostClient {
   /** The owner's Work: every topic with its title, agents and PRs. Here it names topics and fills a room's strip. */
   workItems() {
     return this.callHost('workItems', {})
+  }
+
+  /** A page of the owner's Feed, newest first; `before` is the previous page's `next`. Owner only; a host from before it answers "unknown method". */
+  feed(params: FeedParams = {}) {
+    return this.callHost('feed', params)
+  }
+
+  /** Hides a post from the Feed (or brings it back with `hidden: false`). Owner only. */
+  hidePost(params: HidePostParams) {
+    return this.callHost('hidePost', params)
   }
 
   /** A project's page, drawn from sections of blocks (owner only; a host from before it answers "unknown method"). */

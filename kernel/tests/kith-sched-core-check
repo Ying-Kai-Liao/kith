@@ -172,6 +172,10 @@ K log --json >"$T/out" 2>&1
 check "log --json: agent, id, runs" "[[ \"\$(jq_ \"list(d)\")\" == \"['agent', 'id', 'runs']\" && \"\$(jq_ \"d['runs'][0]['id']\")\" == a ]]"
 K log house/a 1 --json >"$T/out" 2>&1
 check "log AGENT/ID N" "[[ \"\$(jq_ \"(d['agent'], d['id'], len(d['runs']))\")\" == \"('house', 'a', 1)\" ]]"
+printf '[{"id": "a", "at": "2026-11-04T02:00", "why": "due 02:00", "pid": null, "log": null, "running": false, "state": "done", "startedAt": 1000, "finishedAt": 5000}, {"id": "b", "at": "2026-11-04T02:00", "why": "due 02:00", "pid": null, "log": null, "running": true, "state": "running", "startedAt": 1000, "finishedAt": null}]\n' > "$T/runs.json"
+K log --json >"$T/out" 2>&1
+check "log --json: startedAt and finishedAt pass through, no finish while running" "[[ \"\$(jq_ \"(d['runs'][0]['startedAt'], d['runs'][0]['finishedAt'], 'finishedAt' in d['runs'][1])\")\" == '(1000, 5000, False)' ]]"
+printf '[{"id": "a", "at": "2026-11-04T02:00", "why": "due 02:00", "pid": null, "log": "/l/a.log", "running": false}]\n' > "$T/runs.json"
 K log house a 0 --json >"$T/out" 2>&1; rc=$?
 check "log with n 0 is refused" "[[ \$rc == 1 ]] && grep -q 'positive number' '$T/out'"
 

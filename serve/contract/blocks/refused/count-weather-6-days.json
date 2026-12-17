@@ -1,0 +1,54 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "weather",
+      "place": "Hobart",
+      "days": [
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "days",
+      "code": "TooMany"
+    }
+  ]
+}

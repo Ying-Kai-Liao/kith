@@ -23,6 +23,8 @@ import { CrewSidebar, RosterEmpty } from './crew/CrewSidebar'
 import { ComputerFilterHeader, computerSelection } from './ComputerFilterHeader'
 import { ThreadView } from './thread/ThreadView'
 import { ProjectView } from './project/ProjectView'
+import { FeedPane } from './feed/FeedPane'
+import { WorkView } from './work/WorkView'
 import { AddPeopleSheet } from './people/AddPeopleSheet'
 import { canShareAgent, ShareAgentSheet } from './ShareAgentSheet'
 import { peopleFor } from '../store/people-store'
@@ -248,8 +250,8 @@ function ChatSplitView() {
   }
 
   useEffect(() => {
-    if (app.selection) setComposing(false)
-  }, [app.selection])
+    if (app.selection || app.home) setComposing(false)
+  }, [app.selection, app.home])
 
   useEffect(
     () =>
@@ -261,8 +263,24 @@ function ChatSplitView() {
           else searchRef.current?.select()
         }
         if (c.kind === 'toggleSidebar') setCompact(!prefs.sidebarCompact.get())
+        // The View menu's Feed / Work. Set, not toggle: a press that reaches both this and the key handler below still opens once.
+        if (c.kind === 'openHome') app.openHome(c.view)
       }),
   )
+
+  // ⌥⌘1 Feed, ⌥⌘2 Work (Ctrl+Alt elsewhere), for when the menu accelerator doesn't take the key.
+  useEffect(() => {
+    const mac = window.kith.platform === 'darwin'
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || !(mac ? e.metaKey : e.ctrlKey) || e.shiftKey) return
+      const view = e.code === 'Digit1' ? 'feed' : e.code === 'Digit2' ? 'work' : null
+      if (!view) return
+      e.preventDefault()
+      app.openHome(view)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [app])
 
   // Screenshot/UI checks (development builds): open a screen at launch.
   const debugOpened = useRef(false)
@@ -377,6 +395,8 @@ function ChatSplitView() {
         </StoreContext.Provider>
       </div>
     )
+  } else if (app.home && !selected) {
+    detail = app.home === 'feed' ? <FeedPane /> : <WorkView onReview={() => app.openHome('feed')} />
   } else if (app.project && !selected) {
     detail = <ProjectView key={app.project.id} project={app.project} />
   } else if (selected && selectedStore && selectedBot) {

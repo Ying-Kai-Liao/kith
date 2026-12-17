@@ -101,11 +101,15 @@ test('every fixture draws in every place without throwing', () => {
   }
 })
 
+// Desktop has no Feed tab, so it draws these by their fallback on purpose; P4 draws them in iOS.
+const FALLBACK_ONLY = new Set(['weather', 'checklist', 'message'])
+
 test("a block draws in the place its fixture names, and a known one draws more than its fallback's words", () => {
   for (const { f, place, body } of fixtures('')) {
     for (const raw of body) {
       const out = kit.html(raw, { place })
       assert.match(out, /class="blk /, f)
+      if (FALLBACK_ONLY.has((raw as { type?: string }).type ?? '')) continue
       assert.doesNotMatch(out, /blk-fallback/, `${f}: a block this app knows is not its fallback`)
     }
   }

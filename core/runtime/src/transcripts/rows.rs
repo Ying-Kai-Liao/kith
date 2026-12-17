@@ -118,6 +118,158 @@ pub(crate) fn start(
     Ok(s)
 }
 
+/// What [`bind`] does when the row for (conversation, account) is not the session offered. `Keep` is the older host's: the row
+/// that is there stays, the session offered is ignored ([`start`]). `Strict` is the bind protocol (`hostclaim.turn` with
+/// `rebind`): the session offered is the one to prompt, and the row follows it only as [`bind`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bind {
+    Keep,
+    Strict { rebind: bool },
+}
+
+/// What [`bind`] came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Bound {
+    /// The conversation had no session on this account: the row is new, bound to the session offered.
+    Inserted(EngineSession),
+    /// The row already held the session offered (or, under [`Bind::Keep`], whatever session it held).
+    Same(EngineSession),
+    /// The row held another session and the turn rebound it to the session offered, which no row held.
+    Rebound(EngineSession),
+    /// Nothing written. `have` is the session the conversation's row holds (the host loads that one), `None` when the
+    /// conversation has none and the session offered is another conversation's (the host makes a session of its own).
+    Refused { have: Option<String>, why: String },
+}
+
+/// Whether a row other than (`conversation`, `account`) holds `session` (an engine's session is one conversation's, ever).
+pub(crate) fn held_elsewhere(
+    conn: &Connection,
+    conversation: &str,
+    account: &str,
+    session: &str,
+) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM engine_sessions WHERE engine = ?1 AND session_id = ?2
+                        AND NOT (conversation = ?3 AND account = ?4))",
+        params![super::engine_of(account), session, conversation, account],
+        |r| r.get(0),
+    )?)
+}
+
+/// The conversation whose session `id` is, when `id` is not that conversation's own id: a conversation is never named by
+/// another one's session, or the next bind of a session would find two of them holding it.
+pub(crate) fn session_of_another(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT conversation FROM engine_sessions WHERE session_id = ?1 AND conversation <> ?1 LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// The refusal for a new conversation named by another conversation's session (`hostclaim.ensure`, `hostclaim.enqueue`): the
+/// caller must ask for the conversation that holds the session. A conversation that exists is never refused here (it was
+/// named before the session was bound).
+pub(crate) fn refuse_session_name(conn: &Connection, id: &str) -> Result<()> {
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)",
+        [id],
+        |r| r.get(0),
+    )?;
+    if known {
+        return Ok(());
+    }
+    match session_of_another(conn, id)? {
+        Some(owner) => Err(Error::Refused(format!(
+            "kith-core: {id} is a session of conversation {owner}: a conversation is never named by another one's session"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Binds `session` to the conversation's row on `account`, in the caller's transaction (the claim's). Under `Strict`:
+/// - no row: inserts it, unless another row holds the session;
+/// - the row holds `session`: accepts it, writes nothing;
+/// - the row holds another session: refused with that session (`have`), unless the turn rebinds, and then only to a session
+///   no other row holds.
+///
+/// The caller has already passed the claim's checks (revoke, R-a, R-g), so a refusal here rolls the claim back with
+/// everything else.
+#[allow(clippy::too_many_arguments, reason = "the row's own columns")]
+pub(crate) fn bind(
+    conn: &Connection,
+    how: Bind,
+    conversation: &str,
+    account: &str,
+    cwd: &str,
+    session: &str,
+    pointer: &str,
+    now: i64,
+) -> Result<Bound> {
+    let Bind::Strict { rebind } = how else {
+        let had = get(conn, conversation, account)?.is_some();
+        let row = start(conn, conversation, account, cwd, session, pointer, now)?;
+        return Ok(if had {
+            Bound::Same(row)
+        } else {
+            Bound::Inserted(row)
+        });
+    };
+    let have = get(conn, conversation, account)?;
+    if let Some(row) = &have
+        && row.session_id == session
+    {
+        return Ok(Bound::Same(row.clone()));
+    }
+    if held_elsewhere(conn, conversation, account, session)? {
+        return Ok(Bound::Refused {
+            have: have.map(|r| r.session_id),
+            why: format!(
+                "kith-core: session {session} belongs to another conversation: a session is one conversation's, ever"
+            ),
+        });
+    }
+    match have {
+        None => {
+            let row = EngineSession {
+                conversation: conversation.to_owned(),
+                account: account.to_owned(),
+                engine: super::engine_of(account).to_owned(),
+                session_id: session.to_owned(),
+                pointer: pointer.to_owned(),
+                cwd: cwd.to_owned(),
+                hash: None,
+                size: None,
+                last_read_at: None,
+            };
+            put(conn, &row, now)?;
+            Ok(Bound::Inserted(row))
+        }
+        Some(row) if rebind => {
+            // The engine's files are another session's: nothing read of the old one describes this one.
+            let row = EngineSession {
+                session_id: session.to_owned(),
+                pointer: pointer.to_owned(),
+                cwd: cwd.to_owned(),
+                hash: None,
+                size: None,
+                last_read_at: None,
+                ..row
+            };
+            put(conn, &row, now)?;
+            Ok(Bound::Rebound(row))
+        }
+        Some(row) => Ok(Bound::Refused {
+            why: format!(
+                "kith-core: conversation {conversation} is bound to session {} on {account}, not {session}",
+                row.session_id
+            ),
+            have: Some(row.session_id),
+        }),
+    }
+}
+
 impl Core {
     /// `conversation.transcript`: the conversation's engine sessions as stored, with what the engine's copy is now
     /// (`present`, `changed` since the stored hash). Reads the files, writes nothing.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { allowedBy, alwaysLabel, askList, botGuestsMode, botLine, cardHeading, cardOutcome, cardQuestion, inTime, parseBotGuests, parseBotRequest, pendingBots, type BotGuest } from './bot-guests.ts'
-import { boardWaiting, buildBoard } from './board.ts'
+import { asksWaiting, buildAsks } from './asks.ts'
 
 const NOW = Date.parse('2026-10-25T12:00:00')
 const row = (extra: Record<string, unknown> = {}) => ({
@@ -73,10 +73,10 @@ test('a botRequest event is always pending', () => {
   assert.equal(parseBotRequest({ botId: '' }), null)
 })
 
-test('waiting bots count toward the Board', () => {
+test('waiting bots count toward the asks', () => {
   const waiting = pendingBots([bot(), bot({ botId: 'b2', state: 'active' })])
   assert.equal(waiting.length, 1)
-  const board = buildBoard([{ id: 'mac', hostName: 'Mac', bots: [], entries: new Map(), botRequests: waiting }], NOW)
-  assert.equal(boardWaiting(board), 1)
-  assert.equal(board.needsYou[0]!.guest, true)
+  const asks = buildAsks([{ id: 'mac', hostName: 'Mac', bots: [], entries: new Map(), botRequests: waiting }])
+  assert.equal(asksWaiting(asks), 1)
+  assert.equal(asks.needsYou[0]!.guest, true)
 })

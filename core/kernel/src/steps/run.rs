@@ -12,6 +12,8 @@
 //!    result written to `<state>/steps/<agent>/<service>.json`.
 //!
 //! A verb killed in the middle leaves the group and the lock; the next pass kills the group once it is past its deadline.
+//! The broker's `call_<service>` children start the same way (`spawn_parked`, `go_and_wait`, serve.rs), into the same
+//! lock and record, so a broker killed mid-call leaves a group the next pass ends the same way.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -131,13 +133,9 @@ pub fn run_all(ctx: &Ctx, opts: &Opts) -> Vec<Row> {
 }
 
 /// One step of one agent now, under the same lock as the timer's pass (the broker's `step_<service>`): a pass that holds the
-/// lock answers `busy`, and nothing waits.
+/// lock answers `busy`, and nothing waits. `opts.min_gap` coalesces: a step that started less than that ago answers `recent`.
 pub fn step_now(ctx: &Ctx, agent: &str, service: &str, opts: &Opts) -> Row {
-    let opts = Opts {
-        min_gap: None,
-        ..*opts
-    };
-    run_agent(ctx, agent, Some(service), &opts)
+    run_agent(ctx, agent, Some(service), opts)
         .pop()
         .unwrap_or_else(|| Row::refused(agent, service, Outcome::Failed, "", "no result"))
 }
@@ -402,7 +400,7 @@ fn run_step(
         secrets: grant.secrets,
         opts,
     };
-    match spawn_parked(&job, lock) {
+    match spawn_parked(&job, lock, false) {
         Ok(started) => finish(&job, &started),
         Err(why) => failed(agent, svc, version, &why),
     }
@@ -411,18 +409,43 @@ fn run_step(
 /// A step forked and recorded, not yet allowed to exec.
 pub(super) struct Started {
     pub(super) parked: proc::Parked,
+    /// The read end of the child's standard output, and of its standard error unless `err_fd` is its own.
     pub(super) capture_fd: i32,
+    /// The read end of the child's standard error, when `split` gave it a pipe of its own (the broker's calls answer each).
+    pub(super) err_fd: Option<i32>,
     pub(super) record: Running,
 }
 
 /// Record-then-run, the first half (TLC P4): the child is forked parked in a process group of its own, holding the lock, and its
 /// group is on disk in `run.json` before anything lets it exec. A verb that dies here closes the go pipe; the child exits.
-pub(super) fn spawn_parked(job: &Job, lock: &File) -> Result<Started, String> {
+/// `split`: standard error on a pipe of its own, else on the output's.
+pub(super) fn spawn_parked(job: &Job, lock: &File, split: bool) -> Result<Started, String> {
     // one parked child at a time in this process: a second fork would hold the first one's go pipe open
     let _one = proc::exclusive();
-    let (cap_r, cap_w) = proc::pipe()
-        .map(|(r, w)| (proc::high(r), proc::high(w)))
-        .map_err(|e| format!("the output pipe: {e}"))?;
+    let pipe = || {
+        proc::pipe()
+            .map(|(r, w)| (proc::high(r), proc::high(w)))
+            .map_err(|e| format!("the output pipe: {e}"))
+    };
+    let (cap_r, cap_w) = pipe()?;
+    let err = if split {
+        match pipe() {
+            Ok(p) => Some(p),
+            Err(e) => {
+                proc::close(cap_r);
+                proc::close(cap_w);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+    let close_reads = || {
+        proc::close(cap_r);
+        if let Some((r, _)) = err {
+            proc::close(r);
+        }
+    };
     let started = status::now();
     // The lock goes to the child as its descriptor 9 (`keep`), made in the child alone: it holds the lock for as long as any step
     // code runs (everything it starts inherits it), and nothing else this process starts ever has it.
@@ -432,13 +455,16 @@ pub(super) fn spawn_parked(job: &Job, lock: &File) -> Result<Started, String> {
         &job.env,
         true,
         Some(lock.as_raw_fd()),
-        Some(cap_w),
+        Some((cap_w, err.map_or(cap_w, |(_, w)| w))),
     );
     proc::close(cap_w);
+    if let Some((_, w)) = err {
+        proc::close(w);
+    }
     let p = match parked {
         Ok(p) => p,
         Err(e) => {
-            proc::close(cap_r);
+            close_reads();
             return Err(format!("could not start: {e}"));
         }
     };
@@ -446,7 +472,7 @@ pub(super) fn spawn_parked(job: &Job, lock: &File) -> Result<Started, String> {
         // the child exits without running anything
         proc::close(p.go);
         proc::close(p.err);
-        proc::close(cap_r);
+        close_reads();
         proc::reap(p.pid, None, true);
         why
     };
@@ -471,40 +497,19 @@ pub(super) fn spawn_parked(job: &Job, lock: &File) -> Result<Started, String> {
     Ok(Started {
         parked: p,
         capture_fd: cap_r,
+        err_fd: err.map(|(r, _)| r),
         record,
     })
 }
 
 /// The second half: the go byte, then the wait with its deadline, the output and the result.
 pub(super) fn finish(job: &Job, s: &Started) -> Row {
-    let state = job.ctx.state();
-    let (p, pgid) = (&s.parked, s.record.pgid);
-    proc::write_byte(p.go, b'1');
-    proc::close(p.go);
-    let said = proc::read_to_end(p.err);
-    proc::close(p.err);
-    if !said.is_empty() {
-        // the exec failed: the child is gone
-        let why = p.why(&said);
-        proc::reap(p.pid, None, true);
-        proc::close(s.capture_fd);
-        status::clear_running(state, job.agent);
-        return failed(
-            job.agent,
-            job.service,
-            job.version,
-            &format!("could not start: {why}"),
-        );
-    }
     let (buf, done) = capture(s.capture_fd);
-    let end = Instant::now() + job.opts.deadline;
-    let (exit, timed_out) = wait_for(p.pid, pgid, end, job.opts.grace);
-    // anything the step left behind goes with it: the lock is free when this returns
-    if group_runs(pgid) {
-        os::signal_group(pgid, os::SIGKILL);
-    }
+    let (exit, timed_out) = match go_and_wait(job, s) {
+        Ok(w) => w,
+        Err(why) => return failed(job.agent, job.service, job.version, &why),
+    };
     let _ = done.recv_timeout(Duration::from_secs(2));
-    status::clear_running(state, job.agent);
     let text = {
         let b = buf
             .lock()
@@ -526,6 +531,32 @@ pub(super) fn finish(job: &Job, s: &Started) -> Row {
         exit,
         tail: status::tail_of(&status::redact(&text, &job.secrets)),
     }
+}
+
+/// The go byte, then the wait with its deadline: the leader's exit code and whether the deadline killed it, or why it could not
+/// start. Its output pipes are the caller's to read. When this returns, nothing of the group runs and `run.json` is cleared.
+pub(super) fn go_and_wait(job: &Job, s: &Started) -> Result<(Option<i32>, bool), String> {
+    let state = job.ctx.state();
+    let (p, pgid) = (&s.parked, s.record.pgid);
+    proc::write_byte(p.go, b'1');
+    proc::close(p.go);
+    let said = proc::read_to_end(p.err);
+    proc::close(p.err);
+    if !said.is_empty() {
+        // the exec failed: the child is gone
+        let why = p.why(&said);
+        proc::reap(p.pid, None, true);
+        status::clear_running(state, job.agent);
+        return Err(format!("could not start: {why}"));
+    }
+    let end = Instant::now() + job.opts.deadline;
+    let (exit, timed_out) = wait_for(p.pid, pgid, end, job.opts.grace);
+    // anything the step left behind goes with it: the lock is free when this returns
+    if group_runs(pgid) {
+        os::signal_group(pgid, os::SIGKILL);
+    }
+    status::clear_running(state, job.agent);
+    Ok((exit, timed_out))
 }
 
 /// Reads the capture pipe on a thread, keeping the last [`CAPTURE`] bytes; the receiver hears when it reached the end.
