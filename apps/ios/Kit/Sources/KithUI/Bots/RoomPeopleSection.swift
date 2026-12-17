@@ -27,7 +27,7 @@ struct RoomPeopleSection: View {
     }
 
     // Off hides the section, unless someone still has an open stay: the owner can still remove them.
-    private var enabled: Bool { (store.enabled == true || store.stays.contains { $0.leftGen == nil }) && !store.people.unsupported }
+    private var enabled: Bool { store.showsPeople }
 
     var body: some View {
         let agents = parts.agents
@@ -71,7 +71,7 @@ struct RoomPeopleSection: View {
                 }
             }
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                PageFooter("People see only what's said after joining. Every card comes to you.")
+                PageFooter(RoomPeopleStore.joiningNote)
             }
             if let error = store.error { PageErrorLine(error) }
         }
@@ -113,12 +113,41 @@ struct RoomPeopleSection: View {
         }
     }
 
-    private func seen(_ person: HostPerson) -> String {
-        if person.devices.contains(where: { $0.connected == true }) { return "Active now" }
-        guard let last = person.lastSeen else { return "" }
+    private func seen(_ person: HostPerson) -> String { person.seenLine }
+}
+
+extension HostPerson {
+    /// "Active now", or how long ago they were last seen; empty when never.
+    var seenLine: String {
+        if devices.contains(where: { $0.connected == true }) { return "Active now" }
+        guard let last = lastSeen else { return "" }
         let hours = max(1, Int(Date.now.timeIntervalSince(last) / 3600))
         return hours >= 48 ? "Seen \(hours / 24) d ago" : "Seen \(hours) h ago"
     }
+}
+
+extension RoomPeopleStore {
+    /// Shown while the host's `rooms.people` setting is on, or someone still has an open stay (the owner can still remove them).
+    var showsPeople: Bool { (enabled == true || stays.contains { $0.leftGen == nil }) && !people.unsupported }
+
+    /// Whether people can be added now: only with the setting on.
+    var canAddPeople: Bool { enabled == true && !people.unsupported }
+
+    /// The room's answer rule, said once: it changes when a person joins (an invite alone doesn't).
+    static func answerRule(_ store: RoomPeopleStore?) -> String {
+        let joined = store?.stays.contains { $0.leftGen == nil } == true
+        return joined ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
+    }
+
+    /// The people store the editor reads: the demo shot gets a fixed one, nothing talks to a host.
+    @MainActor static func forEditor(room: String, store: BotStore) -> RoomPeopleStore {
+        #if DEBUG
+        if DemoScreens.name == "group-editor-people" { return .demoEditor(room: room, agents: store.bots[room]?.members ?? []) }
+        #endif
+        return RoomPeopleStore(room: room, store: store)
+    }
+
+    static let joiningNote = "People see only what's said after joining. Every card comes to you."
 }
 
 /// Room info > People > Add (SPEC §2): invited people split into "Can join" and "Needs access", the join card and the
