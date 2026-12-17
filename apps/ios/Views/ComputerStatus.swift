@@ -66,7 +66,7 @@ struct ComputerTile: View {
 
 /// One Mac's page (board v5, "One Mac"): the thing header and its state, the two pills, any problem as an alert,
 /// then what the Mac is doing right now (or who is waiting while it is off) and this iPhone's settings for it.
-/// Reconnect, Move up and down and Remove sit in the ••• menu; the red end button revokes this iPhone's access.
+/// Reconnect, Rename (owner, with a cloud record), Move up and down and Remove sit in the ••• menu; the red end button revokes this iPhone's access.
 struct ComputerPage: View {
     let store: BotStore
     /// Set when this iPhone's access to the computer can be revoked.
@@ -81,6 +81,12 @@ struct ComputerPage: View {
     @State private var voice = false
     @State private var confirmRemove = false
     @State private var pairing = false
+    @State private var renaming = false
+    @State private var newName = ""
+    /// Why the last rename failed; shown in the alert when it reopens.
+    @State private var renameError: String?
+    /// One call per Save: the alert closes on tap, and a second tap on a reopened one waits for this to end.
+    @State private var renameBusy = false
     /// Whether the first read of the Mac's health has finished: until then "Right now" is a skeleton.
     @State private var polled = false
 
@@ -112,6 +118,12 @@ struct ComputerPage: View {
                 if DemoScreens.name == "computer-one-bottom" {
                     try? await Task.sleep(for: .seconds(1.5))
                     proxy.scrollTo("revoke", anchor: .bottom)
+                }
+                // Menus can't be opened by a launch argument, so this shot opens the Rename alert itself.
+                if DemoScreens.name == "computer-rename" {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    newName = store.hostName
+                    renaming = true
                 }
             }
         }
@@ -182,6 +194,13 @@ struct ComputerPage: View {
                 if owned { await store.refreshMachineHealth() }
                 polled = true
             }
+            .alert("Rename \(store.hostName)", isPresented: $renaming) {
+                TextField("Name", text: $newName)
+                Button("Save") { save() }.disabled(!canSave)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if let renameError { Text("Couldn't rename: \(renameError)") }
+            }
             .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true, back: store.hostName).environment(store) }
             .kithSheet(isPresented: $pairing) { AddMacSheet() }
             .kithDialog("Remove \(store.hostName)?", isPresented: $confirmRemove,
@@ -206,6 +225,9 @@ struct ComputerPage: View {
 
     @ViewBuilder private var menuItems: some View {
         if !stale { Button("Reconnect", systemImage: "arrow.clockwise") { store.restartStream() } }
+        if canRename {
+            Button("Rename", systemImage: "pencil") { renameError = nil; newName = store.hostName; renaming = true }
+        }
         if let index, accounts.computers.count > 1 {
             if index > 0 {
                 Button("Move up", systemImage: "chevron.up") {
@@ -219,6 +241,35 @@ struct ComputerPage: View {
             }
         }
         Button(stale ? "Remove this older copy" : "Remove", systemImage: "trash", role: .destructive) { confirmRemove = true }
+    }
+
+    /// Only the owner may (the cloud refuses anyone else), and only a computer the cloud holds: one paired by QR alone
+    /// has nothing there to rename. The cloud call needs no live Mac, so offline is fine.
+    private var canRename: Bool {
+        guard owned, !stale else { return false }
+        #if DEBUG
+        if DemoScreens.isComputerPage { return true }
+        #endif
+        return accounts.cloudComputers.contains { $0.computerId == id }
+    }
+
+    private var trimmedName: String { newName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !trimmedName.isEmpty && trimmedName != store.hostName && !renameBusy }
+
+    private func save() {
+        guard canSave else { return }
+        let name = trimmedName
+        renameBusy = true
+        Task {
+            let failure = await accounts.rename(id, to: name)
+            renameBusy = false
+            if let failure {
+                // Reopened with the typed name and the reason, so nothing has to be typed again.
+                renameError = failure
+                newName = name
+                renaming = true
+            }
+        }
     }
 
     // MARK: sections

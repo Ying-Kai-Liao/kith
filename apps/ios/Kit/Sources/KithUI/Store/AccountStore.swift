@@ -25,7 +25,9 @@ public final class AccountStore {
     public private(set) var computers: [Computer] = []
     public private(set) var stores: [ComputerID: BotStore] = [:]
     /// Everything in the account, including computers this device isn't authorized on yet.
-    public private(set) var cloudComputers: [CloudComputer] = []
+    public private(set) var cloudComputers: [CloudComputer] = [] {
+        didSet { applyCloudNames() }
+    }
     /// Access requests waiting for approval on the computer, with the SAS to show.
     public private(set) var pendingAccess: [ComputerID: AccessTicket] = [:]
     /// Computers this account joined by an invite, not owns. Learned from the cloud's `role`, and from the invite token
@@ -272,6 +274,25 @@ public final class AccountStore {
         Motion.animate { pendingAccess[id] = ticket }
     }
 
+    private func applyCloudNames() {
+        for (id, store) in stores { store.cloudName = cloudComputers.first { $0.computerId == id }?.name }
+    }
+
+    /// Renames the computer in the cloud (owner only; works while it is off). The new name shows on the page and in the
+    /// lists at once. Returns the reason in words when it didn't work, so the alert can stay open with it.
+    public func rename(_ id: ComputerID, to name: String) async -> String? {
+        guard let cloud else { return "Sign in to rename." }
+        do {
+            let renamed = try await cloud.renameComputer(id, name: name)
+            if let i = cloudComputers.firstIndex(where: { $0.computerId == id }) {
+                Motion.animate { cloudComputers[i] = renamed }
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Takes a computer out of the account (its grants and pending requests go with it).
     public func removeFromAccount(_ id: ComputerID) async {
         guard let cloud else { return }
@@ -463,6 +484,7 @@ public final class AccountStore {
         if inviteTokens.stored(for: id) != nil { memberComputers.insert(id) }
         store.inviteTokens = inviteTokens
         stores[id] = store
+        store.cloudName = cloudComputers.first { $0.computerId == id }?.name
         if isActive { store.setActive(true) }
     }
 
