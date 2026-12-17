@@ -44,6 +44,8 @@ final class ProjectRouteModel {
 struct ProjectRouteView: View {
     let projectId: String
     let sources: [WorkSource]
+    /// The previous page's name for Back.
+    var back = "Work"
     var onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)?
     @State private var model = ProjectRouteModel()
 
@@ -57,17 +59,17 @@ struct ProjectRouteView: View {
             case let .bound(computer, page):
                 ProjectPageView(projectId: projectId, sources: sources, page: page, computerId: computer,
                                 offline: answers.first { $0.computer == computer }?.offline ?? false,
-                                kindTitle: page.kind.title, refresh: refresh, onOpenChat: onOpenChat)
+                                kindTitle: page.kind.title, refresh: refresh, back: back, onOpenChat: onOpenChat)
             case .unbound:
                 if model.loading, let hint {
                     ProjectPageView(projectId: projectId, sources: sources, page: nil, computerId: nil, offline: false,
-                                    kindTitle: hint.kind.title, refresh: refresh, onOpenChat: onOpenChat)
+                                    kindTitle: hint.kind.title, refresh: refresh, back: back, onOpenChat: onOpenChat)
                 } else if let hint, let down = model.unreachable(sources) {
                     // Work says it is bound but no computer can be read and nothing is held: keep the frame, say so.
                     ProjectPageView(projectId: projectId, sources: sources, page: nil, computerId: nil, offline: false,
-                                    kindTitle: hint.kind.title, unreachable: down, refresh: refresh, onOpenChat: onOpenChat)
+                                    kindTitle: hint.kind.title, unreachable: down, refresh: refresh, back: back, onOpenChat: onOpenChat)
                 } else {
-                    WorkProjectView(projectId: projectId, sources: sources)
+                    WorkProjectView(projectId: projectId, sources: sources, back: back)
                 }
             }
         }

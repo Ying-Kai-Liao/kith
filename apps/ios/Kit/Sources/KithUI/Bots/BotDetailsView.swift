@@ -68,6 +68,7 @@ struct LegacyBotDetailsView: View {
     @Environment(\.dismissModal) private var dismiss
     @State private var draft: BotDraft?
     @State private var saveError: String?
+    @State private var showMemory = false
     @State private var saving: Task<Void, Never>?
     /// A kith bot's details (serve/docs/bot-info.md); nil for any other bot. Kept while `bot` events arrive.
     @State private var kith: KithInfoStore?
@@ -221,10 +222,10 @@ struct LegacyBotDetailsView: View {
         .padding(.top, 64)
     }
 
-    /// The Details page: About, Cost, Schedules & routines, then what the package brings (kith bots).
+    /// The Details page: About, Schedules & routines, then what the package brings (kith bots).
     @ViewBuilder private var detailsPage: some View {
-        if let kith, let bot {
-            KithDetailsSections(store: kith, tint: AgentTint.resolve(bot.avatarColor)) {
+        if let kith {
+            KithDetailsSections(store: kith) {
                 about
             } routines: { schedules, unreadable in
                 routines(schedules, unreadable)
@@ -277,9 +278,13 @@ struct LegacyBotDetailsView: View {
                 // An hq agent's memory is its files; nothing is drawn until the bot is loaded, so the tab doesn't flip.
                 if let bot {
                     if let agent = bot.hqAgent, !agent.isEmpty, !bot.isGroup {
-                        HqMemoryCard(botId: botId, kith: kith)
+                        Button { showMemory = true } label: { SheetRow(icon: "brain", title: "Memory", chevron: true) }
+                            .buttonStyle(.plain)
                     }
                 }
+            }
+            .kithSheet(isPresented: $showMemory) {
+                HqMemoryPage(botId: botId, kith: kith)
             }
         case .access:
             if let access, showsAccess { AccessTabView(store: access, kith: kith) } else { detailsPage }

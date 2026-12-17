@@ -347,3 +347,34 @@ async fn a_share_event_is_in_share_and_never_in_system_so_every_answer_conforms_
     assert_eq!(by("pm_6")["share"]["event"], "shareOpened");
     assert_eq!(chats["contacts"][0]["lastMessage"]["share"]["event"], "shareOpened");
 }
+
+/// Every `ShareEvent` the contract has reaches `share`: a new event added to the contract is not dropped by the Mac.
+#[tokio::test]
+async fn every_share_event_in_the_contract_reaches_share() {
+    let (r, _phone) = with_a_contact(&[]).await;
+    let names = kith_wire::rpc::SCHEMA.enum_schema("ShareEvent").unwrap().values;
+    assert_ne!(names.len(), 0);
+    let rows: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            // The wire enum reads each name as itself, not as unknown.
+            let parsed: kith_wire::rpc::ShareEvent = serde_json::from_value(json!(name)).unwrap();
+            assert_eq!(parsed.as_str(), *name);
+            let system = json!({"event": name, "ofUser": "user_owner"});
+            stored(
+                &format!("pm_{i}"),
+                i64::try_from(i).unwrap(),
+                "user_owner",
+                &json!({"v": 1, "text": name, "system": system}),
+            )
+        })
+        .collect();
+    r.hub.store.store_collected(&rows).unwrap();
+    let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
+    let msgs = page["messages"].as_array().unwrap();
+    for name in names {
+        let m = msgs.iter().find(|m| m["text"] == *name).unwrap();
+        assert_eq!(m["share"]["event"], *name, "{m}");
+    }
+}

@@ -55,7 +55,7 @@ public enum DemoScreens {
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
     /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
-    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true }
+    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true || name == "you-computer" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
@@ -88,7 +88,8 @@ public enum DemoScreens {
         return try? JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
     }
 
-    /// Routines of the demo agents: one running, one paused, one never run, one done, one agent whose routines can't be read.
+    /// Routines of the demo agents: one running, one paused, one never run, one done, one failed, one an app's link starts,
+    /// one agent whose routines can't be read.
     public static var routines: KithScheduleListing? {
         guard active else { return nil }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -102,21 +103,74 @@ public enum DemoScreens {
             return r
         }
         let hour: Int64 = 3_600_000
+        // The last and next time a "M H * * *" or "M H * * D" cron fires, so the tile, "Next" and the runs agree.
+        func fires(_ cron: String) -> (last: Int64, next: Int64) {
+            let f = cron.split(separator: " ").map(String.init)
+            let cal = Calendar.current, date = Date(timeIntervalSince1970: Double(now) / 1000)
+            var parts = DateComponents(hour: Int(f[1]), minute: Int(f[0]))
+            if f[4] != "*" { parts.weekday = (Int(f[4]) ?? 0) + 1 }
+            let next = cal.nextDate(after: date, matching: parts, matchingPolicy: .nextTime) ?? date
+            let step = f[4] == "*" ? 1 : 7
+            let last = cal.date(byAdding: .day, value: -step, to: next) ?? date
+            return (Int64(last.timeIntervalSince1970 * 1000), Int64(next.timeIntervalSince1970 * 1000))
+        }
+        let brief = fires("0 7 * * *"), review = fires("0 16 * * 5")
         let json: [String: Any] = [
             "schedules": [
-                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: now - 3 * hour, status: "done", next: now + 21 * hour),
-                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: now - 4 * 86_400_000, status: "done"),
+                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: brief.last, status: "done", next: brief.next),
+                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: review.last, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
                 job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
                     trigger: ["type": "interval", "every": 7_200]),
                 job("send-invoice", "pip", "", "Send the March invoice.", next: now + 3 * 86_400_000,
                     trigger: ["type": "once", "at": now + 3 * 86_400_000]),
+                job("backup-check", "pip", "30 3 * * *", "Check last night's Time Machine backup finished and the drive has room for a week more.",
+                    last: now - 7 * hour, status: "failed", next: now + 20 * hour),
+                job("deploy-check", "remy", "", "Look at the deploy and tell me if it broke.", last: now - 26 * hour, status: "done",
+                    trigger: ["type": "webhook"]),
             ],
             "errors": ["zed": "kith didn't answer"],
             "fetchedAt": now,
         ]
         return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(KithScheduleListing.self, from: $0) }
+    }
+
+    /// The routine screens' demo (`-kithDemoScreens routines -kithRoutine <job id | new | when>`): which part to open over the list.
+    static var routineDemo: String? { UserDefaults.standard.string(forKey: "kithRoutine") }
+
+    /// The run log of a demo routine: a run a day for two weeks with two quiet days, the latest failed when the routine's last
+    /// run did, with durations on the finished ones (and a skipped and a still-running run where the board shows them).
+    static func routineRuns(for job: KithSchedule, now: Date = .now) -> [KithScheduleRun] {
+        let iso = ISO8601DateFormatter()
+        let minutes: [Int64] = [2, 3, 1, 2, 80, 7, 0, 2, 0, 1, 0, 120, 2, 3]
+        // A cron routine's runs sit on its clock time (an every-day 7:00 at 7:00, a weekly one a week apart); the rest keep
+        // an hour before now.
+        let cron = (job.cron ?? "").split(separator: " ").map(String.init)
+        let clock = cron.count == 5 && cron[2] == "*" && cron[3] == "*" && cron[0].allSatisfy(\.isNumber) && cron[1].allSatisfy(\.isNumber)
+        let step = clock && cron[4] != "*" ? 7 : 1
+        let cal = Calendar.current
+        let latest: Date = {
+            guard clock, let h = Int(cron[1]), let m = Int(cron[0]) else { return now.addingTimeInterval(-3_600) }
+            var parts = DateComponents(hour: h, minute: m)
+            if cron[4] != "*" { parts.weekday = (Int(cron[4]) ?? 0) + 1 }
+            return cal.nextDate(after: now, matching: parts, matchingPolicy: .nextTime, direction: .backward) ?? now
+        }()
+        return (0..<14).compactMap { day in
+            if day == 5 || day == 9 { return nil }
+            if step > 1, day >= 14 / step { return nil }
+            let start = cal.date(byAdding: .day, value: -day * step, to: latest) ?? latest
+            let at = iso.string(from: start)
+            let begin = Int64(start.timeIntervalSince1970 * 1000)
+            if day == 0, job.lastRunFailed {
+                return KithScheduleRun(at: at, state: "failed", why: "The backup drive wasn't mounted, so nothing was checked.")
+            }
+            if day == 1, job.lastRunFailed { return KithScheduleRun(at: at, state: "skipped") }
+            if day == 0, job.isRunning { return KithScheduleRun(at: at, state: "running", startedAt: begin) }
+            // Day 10 is 40 s, the run line's seconds shape.
+            let seconds: Int64 = day == 10 ? 40 : minutes[day] * 60
+            return KithScheduleRun(at: at, state: "done", startedAt: begin, finishedAt: begin + seconds * 1000)
+        }
     }
     #else
     public static var meterAccounts: [HarnessAccount]? { nil }
@@ -168,7 +222,7 @@ extension AccountStore {
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
-        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" {
+        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" || DemoScreens.name == "computers" {
             store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000)
         } else if DemoScreens.isComputerPage {
             store.machineHealth = demoHealth(state: .ok, holding: false, free: 188_000_000_000, cpu: 12)

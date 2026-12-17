@@ -92,6 +92,7 @@ pub fn spawn_tidier(hub: Arc<Hub>, bot_id: String) -> mpsc::UnboundedSender<Tidy
         let idle = tokio::time::sleep(quiet_time());
         tokio::pin!(idle);
         let mut failures = 0u32;
+        let mut last_error: Option<String> = None;
         let mut retry_at: Option<Instant> = None;
         let quiet_until = |retry_at: Option<Instant>| {
             let after = Instant::now() + quiet_time();
@@ -121,6 +122,7 @@ pub fn spawn_tidier(hub: Arc<Hub>, bot_id: String) -> mpsc::UnboundedSender<Tidy
             let next = match self::run(&hub, &bot_id).await {
                 Ok(Ran::Done { more }) => {
                     failures = 0;
+                    last_error = None;
                     retry_at = None;
                     waiting = if more { waiting.max(1) } else { self::waiting(&hub.store, &bot_id) };
                     if more { Instant::now() } else { quiet_until(None) }
@@ -128,8 +130,16 @@ pub fn spawn_tidier(hub: Arc<Hub>, bot_id: String) -> mpsc::UnboundedSender<Tidy
                 Ok(Ran::Later) => quiet_until(retry_at),
                 Err(e) => {
                     failures += 1;
-                    retry_at = Some(Instant::now() + quiet_time() * 2u32.pow(failures.min(5)));
-                    tracing::warn!(bot = %bot_id, failures, error = format!("{e:#}"), "tidying failed; it retries later");
+                    let wait = quiet_time() * 2u32.pow(failures.min(5));
+                    retry_at = Some(Instant::now() + wait);
+                    let error = format!("{e:#}");
+                    let retry_min = wait.as_secs() / 60;
+                    if tell_failure(failures, last_error.as_deref(), &error) {
+                        tracing::warn!(bot = %bot_id, failures, retry_min, error, "tidying failed; it retries later");
+                    } else {
+                        tracing::debug!(bot = %bot_id, failures, retry_min, error, "tidying failed again; it retries later");
+                    }
+                    last_error = Some(error);
                     quiet_until(retry_at)
                 }
             };
@@ -137,6 +147,13 @@ pub fn spawn_tidier(hub: Arc<Hub>, bot_id: String) -> mpsc::UnboundedSender<Tidy
         }
     });
     tx
+}
+
+/// Whether a failed run is told at WARN: the first of a streak, a failure that differs from the one before it, and then
+/// each time the count doubles (the retries stretch to hours, so that is a few lines a day, not one per retry). The
+/// others are DEBUG lines.
+fn tell_failure(failures: u32, last: Option<&str>, error: &str) -> bool {
+    last != Some(error) || failures.is_power_of_two()
 }
 
 /// The bot guest an agent chat belongs to (the chat's person is the bot's), if it is one.
@@ -314,7 +331,7 @@ fn typed(data: &serde_json::Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dated, message, one_check, waiting};
+    use super::{dated, message, one_check, tell_failure, waiting};
     use crate::store::Store;
     use crate::store::{EntryKind, Lane};
     use serde_json::json;
@@ -465,5 +482,12 @@ mod tests {
         });
         assert_eq!(answers, (true, true));
         assert_eq!(ran.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_repeated_failure_is_told_on_the_first_and_each_doubling_only() {
+        let told: Vec<u32> = (1..=20).filter(|&n| tell_failure(n, (n > 1).then_some("same"), "same")).collect();
+        assert_eq!(told, [1, 2, 4, 8, 16]);
+        assert!(tell_failure(3, Some("one thing"), "another"), "a different failure is always told");
     }
 }

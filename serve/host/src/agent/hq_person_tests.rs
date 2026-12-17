@@ -84,6 +84,7 @@ impl Kernel {
             person,
             "1:1:house:owner",
             &hq::Members::Unknown,
+            None,
             access,
             None,
         )

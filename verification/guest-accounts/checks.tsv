@@ -1,3 +1,7 @@
+# Known gaps (what the model leaves out; from the guest-accounts skill deleted in b5cba622a and the 12-10 re-read): rooms;
+#   bots; the Leave and undo stamp rules; helpers and nested runs (they get no guest connector); owner runs (they never
+#   hold a guest's account); the owner's own grant or grant --add writing an agent@person row; a revoke the cloud has and
+#   this Mac has not pulled yet (market/access.rs takes no sync hold).
 # cfg	expected	(what it shows; the properties are in the cfg)
 # the design: every property holds (design-ren2 is the slow row: 7.25M states, about 12 minutes)
 design	pass
