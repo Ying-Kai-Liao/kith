@@ -452,7 +452,7 @@ struct AgentPageView: View {
     private var connectionAlert: PageAlert? {
         guard let c = ConnectionLine.firstProblem(tools.connectors) else { return nil }
         let title = tools.title(of: c)
-        return PageAlert(title: "\(title) is signed out", detail: "\(name) can't use it until you sign in.",
+        return PageAlert(title: "\(title) is signed out", detail: "\(name) can't use it until it's signed in again.",
                          action: .init("Reconnect") { fix(c) })
     }
 
