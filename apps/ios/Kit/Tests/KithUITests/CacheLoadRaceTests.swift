@@ -42,6 +42,10 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     defer { store.retire(); Task { await fake.releaseSends() } }
     // This store is never connected, so the send waits for a link under the store's patience (20 s of wall clock).
     // On a stalled runner that ran out: the message turned "failed" and the file got a sixth entry. Waiting, not giving up.
+    // That was the one cause found for the flake (#1511): no CI log of a failing run of this test was ever kept, and none of
+    // the 116 failed ci.yml runs of 6-17 Dec 2026 (all after this wait went in) fails it. Nothing else here races: the
+    // cache read applies on the main actor, which this test holds from `send` to `cacheReady`, and the file, context
+    // and computer are unique per test.
     store.actionPatienceDuration = .seconds(600)
     // The file is not in yet.
     #expect(!store.cacheLoaded)
