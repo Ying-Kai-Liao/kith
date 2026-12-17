@@ -92,7 +92,7 @@ private struct ConnectionRow: View {
         switch attempt {
         case .connecting: "Connecting…"
         case .failed: "Couldn't connect \(title). Nothing changed."
-        case nil: ConnectionLine.text(connector, agent: agentName)
+        case nil: ConnectionLine.rowText(connector, agent: agentName)
         }
     }
 
@@ -119,6 +119,12 @@ enum ConnectionLine {
         case .other: return detail
         default: return "\(c.connectionState.word) · \(detail)"
         }
+    }
+
+    /// A row's line: the pill and colour already say the state, so only what is true of it.
+    static func rowText(_ c: KithAgentConnector, agent: String) -> String {
+        let detail = c.connectionDetail(agent: agent)
+        return detail.isEmpty && c.connectionState == .connected ? "Connected" : detail
     }
 
     /// The banner's first problem: signed out, in the agent's own words.
