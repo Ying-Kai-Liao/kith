@@ -90,6 +90,17 @@ OUT=$("$KITH" echo set permission '' --json)
 check "set permission '' --json: forgotten" "[ \"\$(jv '(d[\"value\"],d[\"previous\"])')\" = \"(None, 'plan')\" ]"
 OUT=$("$KITH" echo set call-model haiku --json)
 check "set call-model --json" "[ \"\$(jv '(d[\"setting\"],d[\"value\"])')\" = \"('call-model', 'haiku')\" ]"
+OUT=$("$KITH" echo set guest-harness claude-code --json)
+check "set guest-harness --json: stored as the engine's id" "[ \"\$(jv '(d[\"setting\"],d[\"value\"],d[\"previous\"])')\" = \"('guest-harness', 'claude', None)\" ]"
+OUT=$("$KITH" echo set guest-model 'claude-opus-4-5[1m]' --json)
+check "set guest-model --json" "[ \"\$(jv '(d[\"setting\"],d[\"value\"])')\" = \"('guest-model', 'claude-opus-4-5[1m]')\" ]"
+check "the settings file has both under agents.echo" "python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))[\"agents\"][\"echo\"]; sys.exit(not (a[\"guest_harness\"]==\"claude\" and a[\"guest_model\"]==\"claude-opus-4-5[1m]\"))' '$KITH_STATE/settings.json'"
+OUT=$("$KITH" echo set guest-harness codex --json 2>"$T/err"); rc=$?
+check "set guest-harness codex refused (it can't serve guests): error object, non-zero" "[ $rc != 0 ] && jv '(d.get(\"ok\"), len(d))' | grep -q '(False, 2)' && [ ! -s '$T/err' ]"
+OUT=$("$KITH" echo set guest-model 'x y' --json 2>"$T/err"); rc=$?
+check "set guest-model with a space refused" "[ $rc != 0 ] && jv 'd.get(\"ok\")' | grep -q False"
+"$KITH" echo set guest-harness default >/dev/null && "$KITH" echo set guest-model default >/dev/null
+check "default forgets both" "python3 -c 'import json,sys; sys.exit(\"guest_harness\" in json.load(open(sys.argv[1])).get(\"agents\",{}).get(\"echo\",{}))' '$KITH_STATE/settings.json'"
 OUT=$("$KITH" echo set limit 20 --json)
 check "set limit --json" "[ \"\$(jv '(d[\"setting\"],d[\"value\"],d[\"previous\"])')\" = \"('limit', 20, None)\" ]"
 OUT=$("$KITH" echo set limit none --json)
