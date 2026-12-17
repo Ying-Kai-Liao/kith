@@ -309,7 +309,7 @@ private struct DebugHooks: ViewModifier {
                 switch screen {
                 case "settings": youScreen = "you"
                 case "computers", "computers-bottom", "account", "account-devices", "machine",
-                     "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
+                     "computer-one", "computer-one-bottom", "computer-rename", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
