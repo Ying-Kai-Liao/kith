@@ -65,6 +65,8 @@ const pages = [
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // The agent Access tab's Give it a key sheet: saved keys by service, none left, a failed grant, and Add a new key.
+  { name: 'give-key', path: '/give-key.html', widths: { wide: 1100 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
