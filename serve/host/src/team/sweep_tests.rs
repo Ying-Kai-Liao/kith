@@ -71,9 +71,11 @@ async fn an_open_ask_whose_run_is_gone_is_ended_and_delivered_as_lost() {
     *asks.dead.lock().unwrap() = vec![4001, 4003];
     round(&hub, &asks, &goal.id).await;
     assert_eq!(*asks.ended.lock().unwrap(), ["ask1"], "only the run that is gone is ended");
+    // Hands in one ms share `created_at` and then sort by their random ids: an item is found by its ask, not its place.
     let items = hub.store.team_items(&goal.id).unwrap();
-    assert!(hub.store.team_ask_done(&items[0].id, "ask1"));
-    assert!(!hub.store.team_ask_done(&items[1].id, "ask2") && !hub.store.team_ask_done(&items[2].id, "ask3"));
+    let done = |ask: &str| hub.store.team_ask_done(&items.iter().find(|i| i.asks == [ask]).unwrap().id, ask);
+    assert!(done("ask1"));
+    assert!(!done("ask2") && !done("ask3"));
     let told = hub.store.thread(ROOM, &goal.thread, 50).unwrap();
     let lost = told.iter().find(|e| e.data["team"]["cause"] == "lost").expect("the lead is told");
     assert!(lost.data["text"].as_str().unwrap().contains("coder lost Fix login"), "{}", lost.data);

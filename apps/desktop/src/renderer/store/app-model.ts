@@ -133,6 +133,7 @@ export class AppModel extends Observable {
       this.changed()
     }
     store.onRosterChanged = () => this.changed()
+    store.setCloudName(this.cloud.nameOf(computer.id))
     const guests = botGuestsFor(store)
     guests.onChange = () => this.changed()
     store.onBotGuests = () => void guests.load()
