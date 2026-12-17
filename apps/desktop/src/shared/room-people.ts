@@ -81,6 +81,10 @@ export function needsKai(stays: readonly RoomPerson[], people: readonly Person[]
   return rows
 }
 
+/** The room's answer rule, said once: it changes when a person has joined (an invite alone doesn't). Same words as iOS Room info. */
+export const answerRule = (stays: readonly RoomPerson[]): string =>
+  stays.some((s) => (s.leftGen ?? null) === null) ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
+
 /** People with an open stay who can open the room (not in `needsKai`). */
 export function inTheRoom(stays: readonly RoomPerson[], people: readonly Person[], agents: readonly RoomAgent[]): Person[] {
   const stuck = new Set(needsKai(stays, people, agents).map((r) => r.personId))

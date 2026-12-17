@@ -74,6 +74,8 @@ const pages = [
   // The Mac chat while an agent works on a long shell command (the real app on the demo host, `?chat`): the transcript
   // scrolled so a bubble sits under the header, the running bar, the sidebar's working row; then the hover toolbar.
   { name: 'chat', path: '/chat.html?chat&system', widths: { wide: 1280 }, height: 900, prepare: scrollChat, extra: hoverChat },
+  // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
+  { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
 ]
 
