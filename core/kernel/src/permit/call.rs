@@ -28,7 +28,7 @@ pub fn has_pair(env: &Env) -> bool {
     pair(env).is_some()
 }
 
-/// The text the agent is told for one `call_person` call: the host's `status`.
+/// The text the agent is told for one `call_person` call: the host's `status` (and when to retry a rate-limited one).
 pub fn call_person(a: &Map<String, Value>, env: &Env, kernel: &Path) -> String {
     let Some((chat, key)) = pair(env) else {
         return NO_PAIR.to_owned();
@@ -76,7 +76,10 @@ pub fn call_person(a: &Map<String, Value>, env: &Env, kernel: &Path) -> String {
         Ok(r) => {
             let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
             let status = v["status"].as_str().unwrap_or("unknown");
-            status.to_owned()
+            match v["retryAfterSeconds"].as_u64() {
+                Some(s) if status == "rate-limited" => format!("{status} (try again in {s} s)"),
+                _ => status.to_owned(),
+            }
         }
     }
 }

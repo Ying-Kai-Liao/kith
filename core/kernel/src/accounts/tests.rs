@@ -1501,6 +1501,31 @@ fn a_run_on_another_harness_takes_the_sets_accounts_of_that_family() {
 }
 
 #[test]
+fn a_guests_run_of_a_codex_agent_takes_a_claude_account_not_the_codex_pin() {
+    // the planner's guest switch asks for `harness: Some("claude")` without the state pick (a guest's run takes the static main)
+    let h = Home::new("guest-switch");
+    let md = h.agent("personal", "codex");
+    let main = h.account("claude", "main");
+    h.settings(
+        r#"{"accounts": ["claude:main", "codex:x"], "agents": {"personal": {"accounts": ["codex:x"], "pin": {"id": "codex:x", "only": true}}}}"#,
+    );
+    let s = read(&h);
+    let l = layout(&s, "personal", "claude");
+    assert_eq!(l.own, ["claude:main"]);
+    assert!(l.pin.is_none(), "the codex pin is dropped for Claude");
+    let fake = Fake::new();
+    let ctx = h.ctx(&fake);
+    let opts = MainOpts {
+        harness: Some("claude"),
+        ..MainOpts::default()
+    };
+    let out = main_env(&ctx, "personal", &md, opts).unwrap();
+    assert!(out.starts_with("main_id=claude:main "), "{out}");
+    assert!(out.contains(&q(&main)), "{out}");
+    assert!(!out.contains("codex"), "{out}");
+}
+
+#[test]
 fn the_default_login_serves_only_when_the_set_has_none_of_the_family() {
     let h = Home::new("cross-run-bare");
     let md = h.agent("personal", "codex");

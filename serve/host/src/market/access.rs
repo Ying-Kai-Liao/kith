@@ -77,37 +77,11 @@ fn grants_of(row: &Value, id: &str) -> Vec<String> {
     }
 }
 
-/// Whether `person` or the person a bot of theirs answers to is revoked or suspended (`kith-auth cut_off`).
-pub(crate) fn cut_off(view: &Value, person: &str) -> bool {
-    let mut seen = vec![person.to_owned()];
-    let mut at = person.to_owned();
-    loop {
-        let row = &view["people"][at.as_str()];
-        if row["revoked"].as_bool() == Some(true) {
-            return true;
-        }
-        match row["bot_of"].as_str().filter(|p| !p.is_empty()) {
-            Some(parent) if !seen.iter().any(|s| s == parent) => {
-                seen.push(parent.to_owned());
-                parent.clone_into(&mut at);
-            }
-            _ => return false,
-        }
-    }
-}
-
-/// The person's id now, for an id that may be an old one (`kith-auth canonical`).
-pub(crate) fn canonical(view: &Value, pid: &str) -> String {
-    if !view["people"][pid].is_null() {
-        return pid.to_owned();
-    }
-    view["people"]
-        .as_object()
-        .and_then(|o| {
-            o.iter().find(|(_, v)| v["was"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str() == Some(pid))))
-        })
-        .map_or_else(|| pid.to_owned(), |(p, _)| p.clone())
-}
+/// Whether `person`, or the person a bot of theirs answers to (through a rename of that person), is revoked or suspended,
+/// and the person's id now for an id that may be an old one: the kernel's rules (`kith-auth cut_off`, `canonical`), one
+/// copy for the core, kith-auth and this check. A revoke is stored as `{"at": ..}` (or `true`), so "revoked" is any truthy
+/// value, not only `true`.
+pub(crate) use kith_kernel::access::{canonical, cut_off};
 
 /// The decision over the tables. Pure: `Err` is the sentence the caller reads.
 pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
@@ -363,6 +337,29 @@ mod tests {
         assert!(e.contains("access was removed"), "{e}");
         assert!(decide(&view(), "linear", &who("scout", "samsbot", "")).unwrap_err().contains("access was removed"));
         assert!(decide(&view(), "linear", &who("scout", "stranger", "")).unwrap_err().contains("isn't a person"));
+    }
+
+    #[test]
+    fn a_person_revoked_or_suspended_as_the_core_stores_it_and_a_bot_of_a_renamed_one_are_refused() {
+        // The core's view writes a revoke or a suspend with its time as `{"at": <when>}` (`true` only when it has none).
+        let mut v = view();
+        v["people"]["sam"]["revoked"] = json!({"at": 1_765_000_000});
+        let e = decide(&v, "linear", &who("scout", "sam", "linear/sam")).unwrap_err();
+        assert!(e.contains("access was removed"), "{e}");
+        // A bot whose bot_of still names its person's first id: the person was renamed, then revoked.
+        let mut v = view();
+        v["people"]["gina"] = json!({"was": ["gin"], "revoked": {"at": 1_765_000_000}});
+        v["people"]["ginbot"] = json!({"bot_of": "gin"});
+        v["profiles"]["linear/ginbot"] = json!({"person": "ginbot"});
+        v["grants"]["scout@ginbot"] = json!({"linear": "linear/ginbot"});
+        let e = decide(&v, "linear", &who("scout", "ginbot", "")).unwrap_err();
+        assert!(e.contains("access was removed"), "{e}");
+        // And the same bot while its renamed person is live holds its own account.
+        v["people"]["gina"].as_object_mut().unwrap().remove("revoked");
+        assert_eq!(
+            decide(&v, "linear", &who("scout", "ginbot", "")).unwrap().profile.as_deref(),
+            Some("linear/ginbot")
+        );
     }
 
     #[test]
