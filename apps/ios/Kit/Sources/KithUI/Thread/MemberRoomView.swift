@@ -66,7 +66,7 @@ struct MemberRoomInfoView: View {
             }
         }
         .background(Palette.background)
-        .kithDialog("Leave \(name)?", isPresented: $leaving, message: "You stop seeing \(name). \(MemberRoomLogic.capitalized(MemberRoomLogic.ownerName(room))) can add you again.") {
+        .kithDialog(MemberRoomLogic.leaveTitle(room: name), isPresented: $leaving, message: MemberRoomLogic.leaveMessage(room: name, owner: MemberRoomLogic.ownerName(room))) {
             [DialogAction("Leave", destructive: true) {
                 Task { await model.leaveRoom(roomId); dismiss() }
             }]

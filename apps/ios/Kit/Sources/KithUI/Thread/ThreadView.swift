@@ -29,6 +29,7 @@ public struct ThreadView: View {
     @State var details: DetailsRequest?
     @State var confirmNewSession = false
     @State var confirmDelete: Bot?
+    @State var confirmLeave = false
     @State var calling = false
     /// The chat stays on the newest message until the reader scrolls away.
     @State var following = true
@@ -168,7 +169,13 @@ public struct ThreadView: View {
                 [DialogAction("New session") { model.newSession(botId) }]
             }
             .deleteBotConfirmation($confirmDelete) { dismiss() }
+            .kithDialog(MemberRoomLogic.leaveTitle(room: leaveName), isPresented: $confirmLeave,
+                        message: MemberRoomLogic.leaveMessage(room: leaveName, owner: MemberRoomLogic.ownerName(model.myRooms[botId]))) {
+                [DialogAction("Leave", destructive: true) { Task { await model.leaveRoom(botId); dismiss() } }]
+            }
     }
+
+    private var leaveName: String { model.myRooms[botId]?.name ?? bot?.name ?? "Room" }
 
     // MARK: rows
 
@@ -375,8 +382,15 @@ public struct ThreadView: View {
 
     var menuItems: [MenuItem] {
         var items: [MenuItem] = []
-        // Read-only: no settings, routines, new session or delete on a bot from outside's chat.
-        if bot?.isReadOnly == true { return items }
+        // Not the owner's computer: only what the host lets a member do (see `ChatMenu`). A bot from outside's chat is
+        // read-only: no settings, routines, new session or delete, for owner and member alike.
+        switch ChatMenu.thread(isOwner: model.isOwner, isReadOnly: bot?.isReadOnly == true, isGroup: bot?.isGroup == true,
+                               isMyRoom: model.myRooms[botId] != nil) {
+        case .none: return items
+        case .leave: return [MenuItem("Leave", icon: "rectangle.portrait.and.arrow.right", destructive: true) { confirmLeave = true }]
+        case .newSession: return [MenuItem("New session", icon: "arrow.counterclockwise") { confirmNewSession = true }]
+        case .owner: break
+        }
         if let bot, bot.isGroup {
             items.append(MenuItem("Edit group", icon: "person.2") { editingGroup = true })
             items.append(MenuItem(bot.pinned ? "Unpin" : "Pin", icon: "pin") { model.setPinned(bot, !bot.pinned) })
