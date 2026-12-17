@@ -386,6 +386,8 @@ if [[ ${1:-} == set ]]; then
   if [[ $# -eq 3 ]]; then
     case ${2:-} in
       call-model) settings_verb=call_model ;;
+      guest-harness) settings_verb=guest_harness ;;
+      guest-model) settings_verb=guest_model ;;
       limit) settings_verb=limit ;;
       at-limit) settings_verb=at_limit ;;
       permission) settings_verb=permission_mode ;;

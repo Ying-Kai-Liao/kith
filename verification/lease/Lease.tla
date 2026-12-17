@@ -1,8 +1,9 @@
 ---- MODULE Lease ----
 \* The holder lease (docs/plans/runtime-design.md section 10; invariant I18): a hand that cannot reach its brain for a
-\* lease period kills its guest runs itself and never touches an owner run. Code today: core/holder/src/holder.rs
-\* (Lease, expire_lease, the RENEW arm of the frame loop, the LEASE_LOST answer in spawn), core/holder/src/proto.rs
-\* (RENEW, LEASE_LOST), core/runtime/src/holder_link.rs (start_renewing: RENEW right after welcome, then every lease/3).
+\* lease period kills its guest runs itself and never touches an owner run. Code: core/holder/src/holder.rs
+\* (Lease, expire_lease, watch_lease, the PING and RENEW arms of the frame loop, spawn_refusal's LEASE_LOST), core/holder/src/proto.rs (PING, PONG, RENEW, LEASE_LOST), core/holder/src/client.rs
+\* (the reader thread answers a PONG with RENEW(seq)), core/runtime/src/holder_link.rs (start_renewing: a PING right
+\* after welcome, then every lease/3). The code is the `fixed` variant.
 \*
 \* Time. `t` is real time (the model's god clock, one tick = one unit of the lease period L / 3 in the real code).
 \* The brain ("core") and the hand ("hand") can each sleep: asleep a side runs nothing, reads nothing, and its guest
@@ -18,10 +19,10 @@
 \* the send time + L, and from then on no guest run may still be alive on an awake hand (GuestsWithinBelief). The
 \* hand's deadline must never outlive that: messages can be delayed, lost and reordered, and either side can sleep.
 \*
-\* Anchors (the switch `Anchor` is the whole difference between today and the fix):
-\*   "read"   today: the deadline is clk at the moment the hand reads the RENEW, + the period (holder.rs ~484).
+\* Anchors (the switch `Anchor` is the whole difference between the code before M3-0c and the fix):
+\*   "read"   before M3-0c: the deadline is clk at the moment the hand reads the RENEW, + the period (holder.rs ~484).
 \*            A delayed RENEW therefore extends the deadline past the core's belief.
-\*   "ping"   the fix: the core sends PING(seq); the hand answers PONG(seq) and remembers its clock at that moment;
+\*   "ping"   the fix (the code): the core sends PING(seq); the hand answers PONG(seq) and remembers its clock at that moment;
 \*            the core answers a PONG with RENEW(seq); the hand's deadline is its remembered clock for seq + the
 \*            period. The anchor is a hand event before the core's send, so the deadline cannot outlive the belief.
 \*   "latest" ping without the echo: RENEW carries no seq, the hand anchors at its latest PONG (a RENEW for an old
@@ -203,7 +204,7 @@ HandRenew(m) ==
   /\ UNCHANGED <<t, awake, sleeps, clk, guest, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, killedGuest>>
 
-\* holder.rs spawn: a tagged spawn needs an armed lease, else LEASE_LOST and nothing starts.
+\* holder.rs spawn_refusal: a tagged spawn needs an armed lease, else LEASE_LOST and nothing starts.
 HandSpawn(m) ==
   /\ m \in msgs /\ m.k = "SPAWN" /\ awake.hand /\ ~ExpiryDue
   /\ IF lease.st = "until"

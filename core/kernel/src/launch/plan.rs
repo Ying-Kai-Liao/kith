@@ -21,12 +21,12 @@ use serde_json::{Value, json};
 
 use super::assemble::{
     AGENT_ACCESS_TIMEOUT, Env, Sys, assignments, call_model, claude_version, cost_core,
-    cost_hook_bin, field, get, guest_mcp_arg, guest_tmp_ready, in_guest_sandbox, knows_module,
-    knows_readfence, ledger_hook_bin, lists_module, parse_args, permit_hook_bin, pj_indent1,
-    plain_number, pyrepr, pystr, random_hex, s, sync_env, threads_hook_bin, truthy,
+    cost_hook_bin, field, get, guest_mcp_arg, guest_setting, guest_tmp_ready, in_guest_sandbox,
+    knows_module, knows_readfence, ledger_hook_bin, lists_module, parse_args, permit_hook_bin,
+    pj_indent1, plain_number, pyrepr, pystr, random_hex, s, sync_env, threads_hook_bin, truthy,
     usable_kith_bin, which_in,
 };
-use super::{mcp, prompt, runenv, settings};
+use super::{guest_engine, mcp, prompt, runenv, settings};
 use crate::secrets::pyjson;
 use crate::{accounts, engines, paths, secrets};
 
@@ -823,6 +823,28 @@ pub fn plan_in(
     } else {
         &kith_harness
     });
+    // A non-owner's run of an agent whose engine can't serve guests runs on the agent's guest engine instead (Claude unless this
+    // Mac set another), with none of the caller's or the agent's model: they are the other engine's. Decided here, before the
+    // account pick, so everything after sees an ordinary guest run on Claude; the owner's run is never switched.
+    let mut switched: Option<String> = None;
+    match guest_engine::switch(
+        p_owner,
+        &harness,
+        &guest_setting(&p.machine, agent, "guest_harness"),
+    ) {
+        Ok(Some(to)) => {
+            say(&guest_engine::notice(agent, &person, &harness, &to));
+            harness.clone_from(&to);
+            kith_model.clear();
+            env.remove("HQ_MODEL");
+            switched = Some(to);
+        }
+        Ok(None) => {}
+        Err(why) => {
+            say(&format!("kith: {agent} for {person}: {why}"));
+            return Err(if a.backup.is_empty() { 3 } else { 4 });
+        }
+    }
     if matches!(
         get(&env, "KITH_ACCOUNT_VAR"),
         "CLAUDE_CONFIG_DIR" | "CODEX_HOME"
@@ -880,6 +902,13 @@ pub fn plan_in(
             accounts::session_account(&p.machine, sid).unwrap_or_default()
         }
     };
+    if guest_engine::account_refused(p_owner, &a.backup) && !a.backup.is_empty() {
+        say(&format!(
+            "kith: {agent} for {person}: runs for anyone but the owner need Claude Code, not {}",
+            a.backup
+        ));
+        return Err(4);
+    }
     if !a.backup.is_empty() {
         use_account(&a.backup, &mut be)?;
         harness = bget(&be, "backup_harness");
@@ -961,6 +990,15 @@ pub fn plan_in(
             env.remove("HQ_RESUME");
         }
     }
+    // A switched run stays on the guest engine: an account of another engine (the pick's, a resumed session's) never moves it.
+    if let Some(on) = &switched
+        && harness != *on
+    {
+        say(&format!(
+            "kith: {agent} for {person}: its run is on {on}, but the account it was given runs on {harness}; guests run on {on} only"
+        ));
+        return Err(if a.backup.is_empty() { 3 } else { 4 });
+    }
     if !a.backup.is_empty() && harness != own {
         kith_model.clear();
         env.remove("HQ_MODEL");
@@ -968,6 +1006,11 @@ pub fn plan_in(
     if !a.backup.is_empty() && !bget(&be, "backup_model").is_empty() {
         kith_model = bget(&be, "backup_model");
         env.remove("HQ_MODEL");
+    }
+    // On a switched run: a backup entry's model (above), then this Mac's guest model for the agent, then Claude Code's default.
+    // The agent's own model is its own engine's and is never passed on.
+    if switched.is_some() && kith_model.is_empty() {
+        kith_model = guest_setting(&p.machine, agent, "guest_model");
     }
     let cfg_var = bget(&be, "backup_cfg_var");
     if !cfg_var.is_empty() {
@@ -977,8 +1020,17 @@ pub fn plan_in(
     env.insert("KITH_PROVIDER".to_owned(), harness.clone());
     env.insert("KITH_ACCOUNT".to_owned(), acct);
     env.insert("KITH_ACCOUNT_ID".to_owned(), account_id);
-    if harness == own && kith_model.is_empty() {
+    if harness == own && kith_model.is_empty() && (switched.is_none() || guest_engine::serves(&own))
+    {
         kith_model = field(&agent_md, "model");
+    }
+    // A membership model still wins on a switched run, unless it is the other engine's (the guard below does the same for a
+    // run that landed on another engine without a switch).
+    if !guest_engine::keeps_member_model(switched.is_some(), &p_model) {
+        say(&format!(
+            "kith: {p_model} is not a Claude model; {agent} for {person} runs on {harness}'s default model"
+        ));
+        p_model.clear();
     }
     if !p_model.is_empty() {
         kith_model.clone_from(&p_model);
