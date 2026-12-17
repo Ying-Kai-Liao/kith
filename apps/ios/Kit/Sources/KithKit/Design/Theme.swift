@@ -36,6 +36,8 @@ public enum Palette {
     public static let text = Color(light: 0x14161B, dark: 0xFFFFFF)
     public static let secondary = Color(light: 0x6B7280, dark: 0xB4BAC4)
     public static let tertiary = Color(light: 0x6B7280, dark: 0xB4BAC4)
+    /// A paused item's time and day text on its tile (routines board `.tt.dim`): lighter than secondary in light, darker in dark.
+    public static let dimmedText = Color(light: 0xA0A5B0, dark: 0x6B717D)
     /// Ink used for fills (primary buttons, the send button, unread badges).
     public static let accentFill = Color(light: 0x6A45F2, dark: 0xB49CFF)
     /// Ink readable as text and tint on the background.
@@ -43,6 +45,8 @@ public enum Palette {
     public static let onAccent = Color(light: 0xFFFFFF, dark: 0x14161B)
     public static let accentDim = Color(light: 0xE7E8EE, dark: 0x2C303A)
     public static let danger = Color(light: 0xC93450, dark: 0xFF7A8E)
+    /// Text on a `danger` fill (the shared dialog's destructive pill): white on the light red, ink on the dark pink.
+    public static let onDanger = Color(light: 0xFFFFFF, dark: 0x14161B)
     public static let warning = Color(hex: 0xF0A030)
     /// A bot that needs you, in widgets and Live Activities: readable amber in both modes.
     public static let attention = Color(light: 0x936000, dark: 0xECAF52)

@@ -1,0 +1,21 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "A",
+          "at": -1
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].at",
+      "code": "BadNumber"
+    }
+  ]
+}

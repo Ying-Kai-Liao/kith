@@ -8,10 +8,14 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the models were confirmed to describe the files below: origin/rust-rebuild after M4-5 packages A1
-# (#1033), B (#1042), E (#1043) and C (#1044), with the model headers checked. The commit
-# is #1052's last code commit (the architect-review fixes); its later commits only moved this line and merged rust-rebuild.
-SYNC=fa89dc2f512d4867203fbed82903ddeeec8b7492
+# The commit at which the models were confirmed to describe the files below: main dd3de6c5c (2026-12-11 re-sync from
+# fa89dc2f5: the unmounted agents folder, the rename refusal at enqueue, the cron turn's timeout and stop_group, read
+# against Fire.tla and HostRuns.tla; no action changed, the headers and checks.tsv's Known gaps say what is left out).
+# Re-read 2026-12-13 at b4faf65b4: since 7777e06 the runs listing gained startedAt/finishedAt (schedules/call.rs, a read of the
+# turn's own times: Fire.tla does not describe the listing) and the host's own routine run names its turn `schedule` at enqueue
+# (writer_turn.rs source_of; it is keyed, so hostclaim.queued never lists it, and it has no fire row, so the pause fence does not
+# read it): no step of Fire.tla or HostRuns.tla changed. Models unchanged; run.sh: every row as expected.
+SYNC=b4faf65b467d9adb8a75aa3d22fa15aee37ba4b3
 
 FILES=(
   core/runtime/src/conversations/warm.rs  # adopt: the host's claims after a host restart (HostAdopt; package C changes it)

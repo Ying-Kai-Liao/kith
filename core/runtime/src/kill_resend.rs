@@ -24,6 +24,8 @@
 //! - A `running` detached `external` claim (R3b) whose recorded leader is gone and whose orphan group from this boot is
 //!   still alive is signalled too: a host restart lost its `done` / `exit` report, so it never reached `ending`, and
 //!   `end_gone` would wait for that group for ever. With the leader alive, or the group empty, nothing is sent.
+//! - Not a kill: the same tick ends a `running` host turn claim whose process and group have stayed gone past a grace
+//!   (`claims::reap_gone_turns`, I3): the end the host never sent. `settle` runs it.
 //! - A `warm_procs` row with `kill_at` set (a revoke or a host change decided it must die) is signalled the same way, under
 //!   the negative of its pid as its claim id; the row goes when `hostclaim.settle` finds the process gone.
 //! - What is signalled: [`procstart::claim_victims`], the same set the host's `end_claimed` uses: descendants first, the
@@ -60,6 +62,8 @@ pub(crate) struct Resend {
     told: HashSet<i64>,
     /// Claims already logged as having survived the KILL.
     survived: HashSet<i64>,
+    /// When each running host turn claim's process was first seen gone (the reaper's grace, `claims::reap_gone_turns`).
+    gone: crate::conversations::claims::GoneSeen,
 }
 
 struct Sent {
@@ -80,8 +84,25 @@ pub(crate) fn connected_instance(shared: &Shared) -> Option<String> {
 /// `hostclaim.settle`, and a parked app send calls neither, so it would wait for ever.
 pub(crate) fn settle(shared: &Shared) {
     let now = crate::holder_link::now_ms();
+    let mut guard = shared
+        .resend
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Err(e) = shared.with_core(|c| {
         crate::conversations::claims::end_gone(c, &crate::gate::System, now)?;
+        // I3: a running host turn claim whose process and group stayed gone is ended here, the host's own end never came.
+        let reaped = crate::conversations::claims::reap_gone_turns(
+            c,
+            &crate::gate::System,
+            now,
+            &mut guard.gone,
+        )?;
+        for r in &reaped.ended {
+            log::note(&shared.logs, &r.line());
+        }
+        for f in &reaped.failed {
+            log::note(&shared.logs, &f.line());
+        }
         crate::conversations::warm::settle(c, &crate::gate::System)?;
         Ok(())
     }) {

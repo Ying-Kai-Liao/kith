@@ -492,6 +492,17 @@ impl Store {
         logged("pending_room_invites", found).unwrap_or_default()
     }
 
+    /// The open "keeps failing" cards of one service step (`data.steps`, `steps.rs`), oldest first.
+    pub fn pending_step_cards(&self, agent: &str, service: &str) -> Vec<Entry> {
+        let c = self.db.locked();
+        let rows = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE kind = 'permission' AND json_extract(data, '$.status') = 'pending'
+               AND json_extract(data, '$.steps.agent') = ?1 AND json_extract(data, '$.steps.service') = ?2 ORDER BY seq"
+        ));
+        let found = rows.and_then(|mut st| st.query_map([agent, service], row_entry)?.collect::<rusqlite::Result<_>>());
+        logged("pending_step_cards", found).unwrap_or_default()
+    }
+
     /// Cards still waiting for the user to sign in to agent `backend`, oldest first.
     // ponytail: scans notices without an index; sign-ins are rare, add one if it shows up in profiles.
     pub fn pending_sign_ins(&self, backend: &str) -> Result<Vec<Entry>> {

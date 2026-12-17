@@ -28,6 +28,7 @@ struct FeedPageReader: View {
             fromChat: removed ? nil : PageFromChat(
                 name: feed.chat(post.source.chat)?.name ?? agentName,
                 open: { onOpenChat(post.source.chat, post.source.entry, post.source.thread, FeedOpen.factDate(post)) }),
+            back: "Feed",
             canAsk: !removed
         ) { closeBar, _ in
             FeedReplyBar(post: post, feed: feed, onClose: closeBar)
@@ -60,6 +61,9 @@ struct PageFromChat {
 struct PageReader<AskBar: View>: View {
     let source: PageReaderSource
     var fromChat: PageFromChat?
+    /// The previous page's name: with it the reader wears the v5 inner-page bar (Back, one ••• menu, no title);
+    /// without it the older bar with the title block.
+    var back: String?
     var canAsk = true
     @ViewBuilder let askBar: (_ closeBar: @escaping () -> Void, _ closeReader: @escaping () -> Void) -> AskBar
     @Environment(\.dismiss) private var dismiss
@@ -79,7 +83,10 @@ struct PageReader<AskBar: View>: View {
         NavigationStack {
             pageBody.background(Palette.background)
             .safeAreaInset(edge: .bottom, spacing: 0) { if canAsk { dock } }
+            .safeAreaInset(edge: .top, spacing: 0) { if let back { v5Bar(back) } }
+            .toolbar(back == nil ? .visible : .hidden, for: .navigationBar)
             .toolbar {
+                if back == nil {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
                 }
@@ -91,12 +98,29 @@ struct PageReader<AskBar: View>: View {
                         .disabled(shareURL == nil)
                         .accessibilityLabel("More")
                 }
+                }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(item: $diagram) { PageDiagramViewer(diagram: $0) }
         .sheet(item: $link) { SafariView(url: $0.url).ignoresSafeArea() }
         .task(id: source.id) { await load() }
+    }
+
+    /// The v5 bar: Back named for the previous page and one ••• menu holding Share and the way to the message.
+    private func v5Bar(_ back: String) -> some View {
+        ScreenHeader {
+            BackButton(label: back) { dismiss() }
+        } title: {
+            EmptyView()
+        } trailing: {
+            Menu {
+                if let shareURL { ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") } }
+                if let fromChat { Button("Open the message", systemImage: "bubble.left", action: fromChat.open) }
+            } label: { BarButtonLabel(systemImage: "ellipsis") }
+                .disabled(shareURL == nil && fromChat == nil)
+                .accessibilityLabel("More")
+        }
     }
 
     private var titleBlock: some View {
@@ -131,7 +155,7 @@ struct PageReader<AskBar: View>: View {
         case .failed:
             VStack(spacing: 10) {
                 Text("This page didn't load.").font(KithText.secondary.font).foregroundStyle(Palette.muted)
-                Button("Retry") { Task { await load() } }.font(KithText.secondary.font).foregroundStyle(Palette.ink)
+                Button("Try again") { Task { await load() } }.font(KithText.secondary.font).foregroundStyle(Palette.ink)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .loaded(page):
@@ -181,3 +205,22 @@ struct PageReader<AskBar: View>: View {
         }
     }
 }
+
+#if DEBUG
+/// The `-kithDemoScreens feed-page-reader` shot: the Feed's reader (v5 bar, Back "Feed", ••• menu) on a small page.
+public struct FeedPageReaderDemo: View {
+    public init() {}
+
+    public var body: some View {
+        PageReader(
+            source: PageReaderSource(
+                id: "feed-page-demo", title: "Photo Sync: Plan Review", fileName: "plan.html", agentBot: nil, agent: "architect",
+                subtitle: "architect · page · 2h",
+                load: { Data("<html><body style='font-family:-apple-system;padding:20px'><h2>Photo Sync: Plan Review</h2><p>Three steps, one open question.</p></body></html>".utf8) }),
+            fromChat: PageFromChat(name: "architect", open: {}),
+            back: "Feed"
+        ) { _, _ in EmptyView() }
+            .background(Palette.background)
+    }
+}
+#endif

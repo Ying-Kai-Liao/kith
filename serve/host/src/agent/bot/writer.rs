@@ -406,6 +406,9 @@ pub(crate) struct Proc {
     /// Per session, the claim this process last ran a turn under (step 7): a claim of someone else above it means the session was
     /// written beside this process, and the next turn loads it again (see `CoreWriter::claim_since`).
     pub(super) ran: HashMap<String, i64>,
+    /// Sessions this process created (`session/new`): nobody else has written them, so a first turn on one has nothing to load again
+    /// (a session no turn has prompted has no transcript to load either).
+    pub(super) made: HashSet<String>,
 }
 
 impl Proc {
@@ -431,6 +434,7 @@ impl Proc {
             ctl,
             closed: HashSet::new(),
             ran: HashMap::new(),
+            made: HashSet::new(),
         }
     }
 }
@@ -713,6 +717,7 @@ pub(super) struct OwnedTurn {
     pub id: Option<i64>,
     pub conversation: String,
     pub session: Option<String>,
+    pub rebind: Option<bool>,
     pub agent: String,
     pub engine: String,
     pub source: &'static str,
@@ -730,6 +735,7 @@ impl OwnedTurn {
             id: self.id,
             conversation: &self.conversation,
             session: self.session.as_deref(),
+            rebind: self.rebind,
             agent: &self.agent,
             engine: &self.engine,
             source: self.source,
@@ -822,6 +828,7 @@ pub(super) fn orphaned(core: &CoreWriter, begin: &Begin, stub: &mut dyn WarmStub
         | Begin::Retry { turn, .. }
         | Begin::Parked { turn, .. }
         | Begin::Dropped { turn: Some(turn), .. }
+        | Begin::Have { turn, .. }
         | Begin::Failed { turn: Some(turn), .. } => {
             core.cancel_turn(*turn, "start stopped");
         }
@@ -833,7 +840,9 @@ pub(super) fn orphaned(core: &CoreWriter, begin: &Begin, stub: &mut dyn WarmStub
 pub(super) fn turn_of(b: &Begin) -> Option<i64> {
     match b {
         Begin::Running(r) => Some(r.turn),
-        Begin::Queued { turn } | Begin::Retry { turn, .. } | Begin::Parked { turn, .. } => Some(*turn),
+        Begin::Queued { turn } | Begin::Retry { turn, .. } | Begin::Parked { turn, .. } | Begin::Have { turn, .. } => {
+            Some(*turn)
+        }
         Begin::NotWriter { turn, .. }
         | Begin::Dropped { turn, .. }
         | Begin::CoreDown { turn, .. }

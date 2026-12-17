@@ -1,3 +1,5 @@
+# Known gaps (what the model leaves out; from the lease skill deleted in b5cba622a): clock drift; the 10 ms watcher; a
+#   holder stalled while awake.
 # variant	kind	property	expected
 # --- the fix: ping-anchored deadline, a clock that counts sleep -----------------
 fixed	INVARIANT	TypeOK	pass

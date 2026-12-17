@@ -196,6 +196,7 @@ core daemon and the real `kith-sched` as processes (host-build runs it).
 | A new placeholder | `bin/kith` `fill()`, `register.tsx` `fill`, `kith-pkg` `PLACEHOLDERS` |
 | What a run always asks for (or refuses) whatever allows it, and what Always allow may remember | `lib/kith_guard.py` must-ask section (one list for the fill, `kith_allowed` and `kith-pkg` check); `kernel/tests/kith-must-ask-check` |
 | Services, grants, secrets | `kernel/services/`, `kernel/bin/kith-auth` |
+| The host's log for programs (`host.jsonl` beside `host.log`: one typed JSON event per line, the ids `person`, `room`, `bot`, `run`, `goal`, `device`, size rotation) | `serve/host/src/jsonlog.rs`, read by `kith logs` (`serve/host/src/logs_cmd.rs`); a bot turn's `bot run started` / `ended` / `failed` events in `serve/host/src/agent/bot/run_events.rs` |
 | Chat behaviour (Discord, Telegram, Slack) | `serve/host/src/channels/`; delivery in `bin/kith-send` |
 | How memory is searched (what's indexed, ranking) | `bin/kith-memory` |
 | Scheduled jobs (cron syntax, catch-up, how a job runs) | `bin/kith-sched` |

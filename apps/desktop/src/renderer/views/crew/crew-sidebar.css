@@ -1,14 +1,12 @@
-/* The Mac sidebar in the designer's mock (app-style/mac-main): top row, Crew rows, Board, search results, dock, rail.
+/* The Mac sidebar in the designer's mock (app-style/mac-main): top row, Feed and Work rows, Crew rows, search results, dock, rail.
    Colours are the Kith tokens (styles/tokens.css); the selected-row fill is the mock's #EEEFF3 (dark #262A33). */
 :root {
   --cs-select: #eeeff3;
-  --cs-seg-on: #ffffff;
   --cs-mark: rgba(255, 214, 102, 0.45);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --cs-select: #262a33;
-    --cs-seg-on: #3a3f4b;
     --cs-mark: rgba(255, 214, 102, 0.3);
   }
 }
@@ -53,20 +51,6 @@ html:not([data-platform='darwin']) .cs-profile {
   height: 30px;
   object-fit: cover;
   border-radius: 50%;
-}
-.cs-top .kc-switch {
-  padding: 3px;
-}
-.cs-top .kc-switch-item {
-  height: 26px;
-  padding: 0 12px;
-  gap: 5px;
-  font: 500 calc(12.5px * var(--scale)) / normal var(--font-ui);
-}
-.cs-top .kc-switch-item.selected {
-  background: var(--cs-seg-on);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(20, 22, 27, 0.1);
 }
 .cs-top .kc-glass-button {
   width: 32px;
@@ -167,12 +151,59 @@ html:not([data-platform='darwin']) .cs-profile {
   padding: 4px 0;
 }
 
+/* ---- Feed and Work: the first two rows, then a hairline above the chats ---- */
+.cs-home-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--kith-line);
+}
+.roster-row.cs-home {
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 7px 8px;
+  text-align: left;
+}
+.cs-home:hover:not(.selected) {
+  background: color-mix(in srgb, var(--cs-select) 60%, transparent);
+}
+.cs-home-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--kith-ground);
+  box-shadow: 0 0 0 1px var(--kith-line);
+  color: var(--kith-ink);
+}
+/* The rail's Feed and Work buttons: the selected one sits on the same fill as a selected row, the badge on its corner. */
+.cs-rail-home {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.cs-rail-home.selected {
+  background: var(--cs-select);
+}
+.cs-rail-badge {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  pointer-events: none;
+}
+
 /* ---- the computer filter, when there is anything to filter ---- */
 .cs-filter {
   padding: 0 8px 4px;
 }
 
-/* ---- Board and search results ---- */
+/* ---- Feed and Work rows, search results ---- */
 .cs-section-title {
   display: flex;
   justify-content: space-between;
@@ -256,7 +287,7 @@ html:not([data-platform='darwin']) .cs-profile {
   color: var(--kith-muted);
   font-size: calc(11px * var(--scale));
 }
-.cs-board-empty {
+.cs-empty {
   padding: 24px 12px;
   color: var(--kith-muted);
   font-size: calc(13px * var(--scale));

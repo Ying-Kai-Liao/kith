@@ -1,0 +1,29 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "checklist",
+      "id": "list0",
+      "title": "Bring",
+      "items": [
+        {
+          "id": "rain-jacket",
+          "label": "Rain jacket",
+          "done": true
+        },
+        {
+          "id": "rain-jacket",
+          "label": "Phone charger",
+          "sub": "The long cable"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[1].id",
+      "code": "DuplicateId"
+    }
+  ]
+}

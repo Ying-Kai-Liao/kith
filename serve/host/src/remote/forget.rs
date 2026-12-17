@@ -11,7 +11,9 @@
 //!    cloud), task grants, asks, claims, room stays and owed cuts.
 //! 4. It is idempotent: a second run, or a rerun after a crash part-way, finishes without error. The host's rows go
 //!    first and the core's removal last, so a crash leaves the core still naming the person and the rerun can read
-//!    their ids again.
+//!    their ids again. The rerun comes by itself: the person is marked as being forgotten before anything changes
+//!    and the mark is cleared only once the core's removal succeeded; the pull reads the marks (`people_to_forget`),
+//!    so a failed or crashed `--rm` is retried even though the rows that first called for the forget are gone.
 //! 5. It only narrows: it never un-revokes or restores anything.
 
 use super::{cloud, core_revokes, members};
@@ -29,9 +31,10 @@ pub(crate) async fn forget_whole(hub: &Hub, bin: &Path, person: &str) -> Result<
         .await
         .with_context(|| format!("couldn't read the ids {person} is held under, so nothing was changed"))?;
     tracing::info!(person, ids = held.ids.len(), "a person is forgotten whole");
+    hub.store.mark_forgetting(person).with_context(|| format!("couldn't mark {person} as being forgotten"))?;
     // First, while the core still names them: their own accounts are marked closing and their rows dropped (the sweep then
-    // deletes the tokens). A failure refuses the forget with nothing changed, so a retry finds the person (the rows the
-    // pull reads to retry are still there); done last, a crash would leave live accounts nobody is owed.
+    // deletes the tokens). A failure refuses the forget with nothing changed but the mark, so the next pull retries it;
+    // done last, a crash would leave live accounts nobody is owed.
     for id in &held.ids {
         crate::market::own_accounts::end_marks(&crate::market::own_accounts::RealCore, id)
             .await
@@ -78,16 +81,18 @@ pub(crate) async fn forget_whole(hub: &Hub, bin: &Path, person: &str) -> Result<
                 .with_context(|| format!("couldn't remove {id} from the Kith core"))?;
         }
     }
+    hub.store.clear_forgetting(person)?;
     hub.auth_changed();
     Ok(())
 }
 
-/// Forgets every person of an earlier start of their account's contact (C2). The caller holds `AUTH_WRITES`: the pull
-/// takes it for this, and `shareAgent` runs it again under its own hold, because the base can move between the pull's
-/// write of the contacts and the share's lock (model B7). A failure is the caller's to handle: the person stays.
+/// Forgets every person of an earlier start of their account's contact (C2), and finishes every forget still marked.
+/// The caller holds `AUTH_WRITES`: the pull takes it for this, and `shareAgent` runs it again under its own hold,
+/// because the base can move between the pull's write of the contacts and the share's lock (model B7). A failure is
+/// the caller's to handle: the person stays, marked, and the next pull tries again.
 pub(crate) async fn forget_stale_held(hub: &Hub, bin: &Path) -> Result<()> {
-    for person in hub.store.people_below_base()? {
-        tracing::info!(person, "a fresh start of the contact: the person of the earlier start is forgotten whole");
+    for person in hub.store.people_to_forget()? {
+        tracing::info!(person, "a person of an earlier start, or a forget left unfinished, is forgotten whole");
         forget_whole(hub, bin, &person)
             .await
             .with_context(|| format!("couldn't forget {person}, a lend of an earlier start"))?;

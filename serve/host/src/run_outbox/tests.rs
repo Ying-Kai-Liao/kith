@@ -319,15 +319,15 @@ fn a_reply_after_the_runs_end_was_marked_still_attaches_and_a_repeat_changes_not
     let r = rig();
     fired_box(&r, "sched-echo-fu-d-1", &follow_row("fu-d", None));
     // The waiter saw the run end first, with no reply known.
-    mark_fired(&r.hub.store, "fu-d", None, 5);
+    mark_fired(&r.hub.store, "f1", None, 5);
     assert!(r.hub.store.fu_get("f1").unwrap().reply_entry.is_none());
     drain(&r.hub, &r.root, &no_jobs);
     let first = r.hub.store.fu_get("f1").unwrap();
     assert_eq!(first.ended_kind.as_deref(), Some("fired"));
     assert!(first.reply_entry.is_some());
     // A restart repeats both: the first reply stays.
-    mark_fired(&r.hub.store, "fu-d", None, 9);
-    mark_fired(&r.hub.store, "fu-d", Some(("own", "other")), 9);
+    mark_fired(&r.hub.store, "f1", None, 9);
+    mark_fired(&r.hub.store, "f1", Some(("own", "other")), 9);
     assert_eq!(r.hub.store.fu_get("f1").unwrap().reply_entry, first.reply_entry);
 }
 
@@ -335,4 +335,32 @@ fn a_reply_after_the_runs_end_was_marked_still_attaches_and_a_repeat_changes_not
 fn a_plain_schedule_meta_has_no_follow_up_keys() {
     let m = schedule_meta("echo", &json!({"id": "news"}), None, None, 1);
     assert!(m.get("thread").is_none() && m.get("followUp").is_none());
+}
+
+#[test]
+fn a_scheduled_briefs_feed_post_carries_its_rows_as_a_blocks_stack() {
+    let r = rig();
+    let run = "sched-echo-daily-news-1";
+    std::fs::create_dir_all(r.root.join(run)).unwrap();
+    std::fs::write(
+        r.root.join(format!("{run}.json")),
+        json!({"agent": "echo", "via": "schedule", "job": "daily-news", "cron": "0 7 * * *"}).to_string(),
+    )
+    .unwrap();
+    let brief = "Your morning:\n- **Rain by noon** — take a coat (BOM, https://bom.gov.au/nsw)\n- [Kith 2.0 ships](http://github.com/k/kith) — cards in chat\n";
+    item(&r.root.join(run), "1", &json!({"as": "echo", "text": brief}));
+    drain(&r.hub, &r.root, &no_jobs);
+
+    let posts = r.hub.store.posts_page(None, 10).unwrap();
+    assert_eq!(posts.len(), 1);
+    let p = &posts[0];
+    assert_eq!((p.kind.as_str(), p.line.as_str()), ("news", "Your morning:"));
+    assert_eq!(p.source_chat, "own");
+    let a = p.attachment.as_ref().unwrap();
+    assert_eq!(a["type"], "blocks");
+    assert_eq!(a["blocks"].as_array().unwrap().len(), 1);
+    let items = &a["blocks"][0]["items"];
+    assert_eq!(items[0]["open"]["href"], "https://bom.gov.au/nsw");
+    assert!(items[1].get("open").is_none(), "http: no open");
+    assert_eq!(texts(&r, "own").len(), 1, "still one chat message, no second");
 }

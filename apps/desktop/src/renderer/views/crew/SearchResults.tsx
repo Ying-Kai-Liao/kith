@@ -36,7 +36,7 @@ export function SearchResults({ results, query, active, bots, onActive, open }: 
   ]
   let index = 0
   const total = results.agents.length + results.groups.length + results.threads.length
-  if (!total) return <div className="cs-board-empty">No matches for “{query.trim()}”.</div>
+  if (!total) return <div className="cs-empty">No matches for “{query.trim()}”.</div>
   return (
     <div className="cs-results" role="listbox" aria-label="Search results">
       {sections.map(([label, hits]) =>
