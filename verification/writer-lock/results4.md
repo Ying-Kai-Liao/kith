@@ -210,3 +210,23 @@ changed in `Claims4.tla`, `Holder.tla` or `WriterLock4.tla`; only `Claims4.tla`'
 | Stub on Windows (job objects kill-on-close, `--ctl-pipe` owner check, `--lock-alone` taken as the plain lock), `procstart` `own_commands`, `holder_link` refactor, `terminal.rs` scrubbed env | none | Platform and plumbing; the lock is the same lock. No change. |
 
 `WriterLock4.tla` models the design and nothing above moved its assumptions.
+
+## Added by the re-sync of 2026-12-18
+
+Every covered change from dd3de6c5c to main e901fe63b (12 files, +1521 -83, mostly tests) was read against the three modules. No action changed
+in `Claims4.tla`, `Holder.tla` or `WriterLock4.tla`. Each change:
+
+| Change in the code | Model | Verdict |
+|---|---|---|
+| The reaper (`claims.rs` `reap_gone_turns`, `REAP_GRACE_MS`, run by `kill_resend::settle`): a `running` turn claim of the serve host whose recorded process and group stayed gone 30 s is ended (`end_reason` gone) by a CAS on the pid and start stamp it probed | `Report` (done ends a `running` claim) and `EndGone` (the same "confirmed gone" test, `recorded_gone`) | It ends a claim only when no process of it is alive, so `WriterHasClaim` and `OneLive` are untouched: a writing process's claim is never ended (`c4-pidonly` and `c4-endearly` stay the rows for a gone test that is too weak; the reaper uses the K2 test, so a stub gone with its group alive is not gone). It ends only, never requeues. No change. |
+| A turn left `running` under a reaped claim: a late `done`/`exit` settles it (`reaped_report`), `revoke_person` cancels it, a backstop fails it after 10 min | none (the model settles a turn with its claim) | Turn bookkeeping after the claim is already ended; neither the claim's state nor the writer is involved, and a revoke still cancels. Added to the Known gaps. |
+| `hostclaim.stop` with `outcome: done` (`stop_as`, `Outcome::Done`): a finished room turn ends `done`, not cancelled | `AfterStop` (the claim's end is unchanged) | Only the turn's final label differs; the claim goes `ending`/`ended` as before, and `CancelledStays` is about a cancelled turn. No change. |
+| `core_writer.rs`: a room turn's end is the stop also when the process is already gone, and a stop the core did not take is sent again (`stop_room_turn`, `Finished::ReportLost`); `bound` puts a claim back (requeue stop) when the core bound another session | `Stop`, `SendKill`, `AfterStop` | A repeated stop is answered for an ended claim, as `SendKill` re-sends. The put-back is a requeue stop of a claim just made. No change. |
+| The core binds the session a turn prompts (`hostclaim.turn` `rebind`, `Started::Session`, `Begin::Have`, `rows::refuse_session_name`; `hostclaim.ensure` answers the epoch's own conversation; `basis.rs` `ensure_room`) | `Claim`'s refusal | A refusal that rolls the claim back and leaves the turn queued, like the stopped fence. Which session a conversation holds is `verification/rooms/RoomBind.tla`'s, not the writer lock's. No change. |
+| Host `bot/writer.rs`: `Proc::made` (sessions this process created), `OwnedTurn::rebind`, `Begin::Have` cancels the waiting turn in `orphaned` | `AskStop` | Host-side load bookkeeping and the cancel of a turn that never started. No change. |
+| Tests: `reaper_tests.rs`, `hostclaim_tests.rs`, `core_writer_tests.rs`, `core_claims_tests.rs`, `basis_tests.rs` | none | Tests only. |
+
+`WriterLock4.tla` models the design and nothing above moved its assumptions.
+
+**Rows:** no row's expected result changed; nothing is drift or a bug. The full fast rows run in CI's writer-lock job on this head
+(its files are under `verification/writer-lock/`); its result is in the PR's Verification section.

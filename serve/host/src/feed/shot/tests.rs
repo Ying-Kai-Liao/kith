@@ -72,6 +72,8 @@ impl Fixture {
             by: By::Host,
             fact_at,
             fact_id: version.into(),
+            basis: None,
+            until: None,
         };
         put_post(&self.hub, &w).unwrap().unwrap()
     }
@@ -145,6 +147,8 @@ fn post_named(fx: &Fixture, name: &str, attachment: Value, fold: Fold) -> Post {
         by: By::Host,
         fact_at: 1,
         fact_id: "v1".into(),
+        basis: None,
+        until: None,
     };
     put_post(&fx.hub, &w).unwrap().unwrap()
 }

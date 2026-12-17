@@ -335,11 +335,14 @@ pub fn shape(hub: &Hub, person: &str, method: &str, mut v: Value) -> Value {
     match method {
         "hello" => {
             // Names and keys the apps need to talk to this computer; none of its paths, addresses or screens.
+            // `cloud` is only the public relay base URL, not an address of this Mac, and it is the one route a
+            // guest's phone has to this computer: an app that reads a hello without it forgets the relay it joined by.
             let keep = [
                 "hostId",
                 "computerId",
                 "signKey",
                 "boxKey",
+                "cloud",
                 "name",
                 "version",
                 "protocol",

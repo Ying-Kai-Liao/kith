@@ -41,7 +41,7 @@ pub struct RequestArgs {
     pub until_card: Option<String>,
 }
 
-fn time(v: &Value) -> Option<i64> {
+pub(super) fn time(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_i64(),
         Value::String(s) => {

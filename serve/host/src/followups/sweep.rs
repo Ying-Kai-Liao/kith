@@ -19,9 +19,16 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How long after its time a follow-up's finished run counts as it having fired.
 const FIRED_AFTER_MS: i64 = 5 * 60_000;
 
-/// Whether the core ran the job and the run is over (`schedule.jobs` shows the job's last run).
-fn ran(def: &serde_json::Value) -> bool {
-    def["last"].is_object() && def["last"]["running"] != true
+/// Whether the core ran the job at the row's time and that run is done (`schedule.jobs` shows the job's newest fire as
+/// `last`). The core keeps runs by agent and job id, so after a replace the last run may be the replaced row's: it counts
+/// only when its slot is this row's time, rounded up to the minute the core fires on.
+/// Only `state == "done"` counts: `running: false` alone also covers a turn still queued or parked and a claimed one whose
+/// process is gone, which have not run. A failed or cancelled turn does not count either: the launch that started it marks
+/// the row fired when it ends, and a run no launch started leaves the row to expire as missed.
+fn ran(row: &FollowUp, def: &serde_json::Value) -> bool {
+    let last = &def["last"];
+    let slot = last["slot"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    last["state"] == "done" && slot.is_some_and(|t| (row.at_ms..row.at_ms + 60_000).contains(&t.timestamp_millis()))
 }
 
 /// How far back ended rows are looked at for a job they left behind.
@@ -58,18 +65,20 @@ pub fn cancelled_by_owner(store: &Store, agent: &str, job_id: &str, now: i64) {
     }
 }
 
-/// The launch ran (P3): the row ends as fired, with the reply the run made when it is known. The run's end (no reply yet) and
-/// the outbox's reply come in either order, and a restart may repeat either: a row already fired takes a reply it has none of.
-pub fn mark_fired(store: &Store, job_id: &str, reply: Option<(&str, &str)>, now: i64) {
+/// The launch of row `row_id` ran (P3): the row ends as fired if still live, and takes the reply the run made when it is
+/// known. The run's end (no reply yet) and the outbox's reply come in either order, and a restart may repeat either: a row
+/// keeps its first reply. By the row, never by job id: a run that set the same key again made a new row on the same job id,
+/// which is live and must stay so (it ended this one `replaced`, which still takes this run's reply).
+pub fn mark_fired(store: &Store, row_id: &str, reply: Option<(&str, &str)>, now: i64) {
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let row = store.fu_set_for_job(job_id).or_else(|| {
-        store.fu_last_for_job(job_id).filter(|r| r.ended_kind.as_deref() == Some("fired") && r.reply_entry.is_none())
-    });
-    if let Some(row) = row {
+    let Some(row) = store.fu_get(row_id) else { return };
+    if row.state == "set" {
         let _ = store.fu_end(&row.id, "fired", "fired", now);
-        if let Some((chat, entry)) = reply {
-            let _ = store.fu_reply(&row.id, chat, entry);
-        }
+    }
+    if let Some((chat, entry)) = reply
+        && row.reply_entry.is_none()
+    {
+        let _ = store.fu_reply(&row.id, chat, entry);
     }
 }
 
@@ -154,9 +163,9 @@ pub fn sweep_once(store: &Store, jobs: &dyn Jobs, now: i64) -> usize {
         let ended = match def {
             None => store.fu_end(&row.id, "expired", "its job is gone", now).is_ok(),
             Some(d) if !matches(row, d) => store.fu_end(&row.id, "expired", "its job was edited", now).is_ok(),
-            // The core ran the job (its last run is there and over): fired, whether or not the launch marked it. Given a few
-            // minutes past the time, so the launch's own check, which follows the core's claim, is never ended under.
-            Some(d) if ran(d) && now >= row.at_ms + FIRED_AFTER_MS => {
+            // The core ran the job at this row's time and the run is done: fired, whether or not the launch marked it. Given a
+            // few minutes past the time, so the launch's own check, which follows the core's claim, is never ended under.
+            Some(d) if ran(row, d) && now >= row.at_ms + FIRED_AFTER_MS => {
                 // The job stays an hour more (its run may still be using its conversation); the ended-row pass below drops it.
                 store.fu_end(&row.id, "fired", "fired", now).is_ok()
             }

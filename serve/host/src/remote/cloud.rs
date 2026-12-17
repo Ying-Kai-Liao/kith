@@ -560,6 +560,9 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     };
     let held = change.is_some();
     let owner_uid = owner.as_ref().map(|o| o.user_id.clone());
+    // First of all, and also while an owner change is held (it only narrows): a member who left is forgotten whole, in one
+    // locked step, before anyone is un-revoked, or a paused person's lends would come back first (model `leave`, L1).
+    super::left::apply(hub, bin.as_deref(), state.left.as_deref()).await?;
     // Before the memberships: a membership the revoke cut then ends on a person already revoked (R6). A failure fails
     // the pull, so this host stays out of sync instead of serving on access it couldn't apply.
     // The contacts go with it: an ended contact is a revoke too, applied here, before the pull returns and the sync

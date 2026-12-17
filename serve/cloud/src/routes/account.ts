@@ -294,7 +294,8 @@ export async function listComputers(c: Ctx): Promise<Responses["listComputers"]>
     deviceId = d?.id ?? null;
   }
   const { results } = await c.env.DB.prepare(
-    `SELECT c.*, CASE WHEN c.owner_user_id = ?2 THEN 'owner' ELSE 'member' END AS role, CASE
+    `SELECT c.*, CASE WHEN c.owner_user_id = ?2 THEN 'owner' ELSE 'member' END AS role,
+       (SELECT m.membership_id FROM memberships m WHERE m.computer_id = c.id AND m.user_id = ?2 AND m.revoked_at IS NULL) AS membership_id, CASE
        WHEN ?1 IS NULL THEN NULL
        WHEN EXISTS(SELECT 1 FROM grants g WHERE g.computer_id = c.id AND g.device_id = ?1 AND g.status = 'active') THEN 'granted'
        WHEN EXISTS(SELECT 1 FROM access_requests r WHERE r.computer_id = c.id AND r.device_id = ?1
@@ -305,7 +306,7 @@ export async function listComputers(c: Ctx): Promise<Responses["listComputers"]>
      ORDER BY c.claimed_at`,
   )
     .bind(deviceId, u.userId, c.now)
-    .all<ComputerRow & { access: ComputerAccess | null; role: ComputerRole }>();
+    .all<ComputerRow & { access: ComputerAccess | null; role: ComputerRole; membership_id: string | null }>();
   return { computers: results.map(computerView) };
 }
 
