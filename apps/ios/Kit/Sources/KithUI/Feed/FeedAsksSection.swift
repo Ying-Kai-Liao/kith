@@ -19,13 +19,16 @@ public struct FeedAskSource: Identifiable {
     let entries: (String) -> [Entry]
     /// Sends a key (`BotStore.provideSecret`); the demo's does nothing.
     let provide: (Entry, String?, [String: String]) async throws -> Void
+    /// What a Connect card calls (`BotStore.connectActions`); the demo's does nothing.
+    let connect: (Entry) -> ConnectActions
 
     public init(id: ComputerID, hostName: String, feed: FeedStore, bots: @escaping () -> [String: Bot] = { [:] },
                 requests: @escaping () -> [BotGuest] = { [] }, answering: @escaping (String) -> String? = { _ in nil },
                 deciding: @escaping (String) -> String? = { _ in nil }, respond: @escaping (Entry, String?) -> Void,
                 decide: @escaping (BotGuest, String) -> Void = { _, _ in }, isOwner: Bool = true,
                 entries: @escaping (String) -> [Entry] = { _ in [] },
-                provide: @escaping (Entry, String?, [String: String]) async throws -> Void = { _, _, _ in }) {
+                provide: @escaping (Entry, String?, [String: String]) async throws -> Void = { _, _, _ in },
+                connect: @escaping (Entry) -> ConnectActions = { _ in .inert }) {
         self.id = id
         self.hostName = hostName
         self.feed = feed
@@ -38,6 +41,7 @@ public struct FeedAskSource: Identifiable {
         self.isOwner = isOwner
         self.entries = entries
         self.provide = provide
+        self.connect = connect
     }
 
     public init(store: BotStore) {
@@ -47,7 +51,8 @@ public struct FeedAskSource: Identifiable {
                   respond: { store.respond($0, option: $1, fromFeed: true) },
                   decide: { bot, option in Task { await store.botGuests.decide(bot, option: option) } },
                   isOwner: store.isOwner, entries: { store.allEntries($0) },
-                  provide: { try await store.provideSecret($0, account: $1, values: $2) })
+                  provide: { try await store.provideSecret($0, account: $1, values: $2) },
+                  connect: store.connectActions)
     }
 
     var computer: FeedAskComputer {

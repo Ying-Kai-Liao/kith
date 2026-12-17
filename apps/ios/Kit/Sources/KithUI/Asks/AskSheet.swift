@@ -215,7 +215,9 @@ struct AskSheet: View {
             let bot = source.bots()[card.chat]
             let agent = bot?.name ?? entry.data.agent ?? "The agent"
             let answering = source.answering(entry.id)
-            if entry.data.isSecretCard, entry.data.card == "key" {
+            if entry.data.isConnectCard {
+                ConnectCardView(entry: entry, agentName: agent, answering: answering, actions: connectActions(card, source, entry))
+            } else if entry.data.isSecretCard, entry.data.card == "key" {
                 KeyCard(entry: entry, agentName: agent, hostName: source.hostName, tint: tint, answering: answering,
                         save: { account, values in
                             try await source.provide(entry, account, values)
@@ -239,6 +241,14 @@ struct AskSheet: View {
                                respond: { option in answer(card, source, entry, option: option) })
             }
         }
+    }
+
+    /// The Connect card in Your turn: the grant and Not now go through the sheet's own answer, so the card folds with it.
+    private func connectActions(_ card: FeedAskCard, _ source: FeedAskSource, _ entry: Entry) -> ConnectActions {
+        var actions = source.connect(entry)
+        actions.grant = { answer(card, source, entry, option: ConnectWords.connectOption) }
+        actions.deny = { answer(card, source, entry, option: ConnectWords.denyOption) }
+        return actions
     }
 
     private func answer(_ card: FeedAskCard, _ source: FeedAskSource, _ entry: Entry, option: String?) {

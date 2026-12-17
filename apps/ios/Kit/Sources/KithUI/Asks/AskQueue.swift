@@ -48,6 +48,7 @@ enum AskQueue {
 
     static func kind(_ entry: Entry?) -> AskKind {
         guard let entry else { return AskKind(label: "Approval", symbol: "checkmark.shield") }
+        if entry.data.isConnectCard { return AskKind(label: "Connect", symbol: "link") }
         if entry.data.isSecretCard {
             return entry.data.card == "key" ? AskKind(label: "Key", symbol: "key") : AskKind(label: "Access", symbol: "person.badge.key")
         }
@@ -64,6 +65,7 @@ enum AskQueue {
 
     /// What the ask is about in a few words: the command, the file, the service.
     static func subject(_ card: FeedAskCard) -> String {
+        if let connect = card.entry?.data.connect { return connect.title }
         if let secret = card.entry?.data.secret { return secret.service.prefix(1).uppercased() + secret.service.dropFirst() }
         if let bar = card.entry?.data.barTitle, !bar.isEmpty { return bar }
         if let title = card.entry?.data.title, !title.isEmpty { return title }
@@ -80,6 +82,10 @@ enum AskQueue {
     static func outcome(_ card: FeedAskCard, option: String?) -> String {
         guard let entry = card.entry else { return "Answered" }
         let what = subject(card)
+        if entry.data.isConnectCard {
+            // Settled by signing in leaves no answer of ours; only Not now is a refusal.
+            return option == ConnectWords.denyOption ? "Not now \u{00B7} \(what)" : "Connected \u{00B7} \(what)"
+        }
         if entry.data.isSecretCard {
             if option == "saved" { return "Saved \u{00B7} \(what) key" }
             return option == "deny" ? "Not now \u{00B7} \(what)" : "Allowed \u{00B7} \(what)"

@@ -98,3 +98,27 @@ public extension EntryData {
     /// permission card.
     var isConnectCard: Bool { card == "connect" && connect != nil }
 }
+
+/// What `connectStart` asks the phone to do next.
+public enum ConnectStep: Sendable {
+    /// Open the app's sign-in page; the card settles once the owner is signed in.
+    case signIn(URL)
+    /// A key app: show these fields, then send them with `mode`.
+    case fields(mode: String, [ComposioConnect.Field])
+    /// Nothing to do: the card settled (read it with `connectCheck`).
+    case done
+
+    public init(_ started: HostContract.ConnectStarted) {
+        switch started.status {
+        case .redirect:
+            if let url = started.url.flatMap(URL.init(string:)) { self = .signIn(url) } else { self = .done }
+        case .needsFields:
+            // The fields travel as JSON values; the same shape the Apps page reads.
+            let data = started.fields.flatMap { try? JSONEncoder().encode($0) }
+            let fields = data.flatMap { try? JSONDecoder().decode([ComposioConnect.Field].self, from: $0) } ?? []
+            self = .fields(mode: started.mode ?? "", fields)
+        default:
+            self = .done
+        }
+    }
+}
