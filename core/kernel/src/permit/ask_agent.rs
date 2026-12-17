@@ -11,8 +11,10 @@ use super::host::call_host_ask;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-/// The longest the host may hold this call: a card's live window (at most ten minutes) and then a wait for the answer.
-const CALL_S: u64 = 900;
+/// How long this call waits for the host: longer than the host's longest hold (a card's live window of at most ten
+/// minutes, the start of `kith ask --bg`, then the `wait` for the answer; the host's test checks this against its own
+/// limits), so a slow answer never reads as "not asked" here and makes the agent ask twice.
+pub const CALL_S: u64 = 1080;
 const TASK_MAX: usize = 4000;
 
 pub const TOOLS: [&str; 1] = ["ask_agent"];
