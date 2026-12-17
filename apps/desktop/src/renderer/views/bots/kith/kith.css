@@ -54,3 +54,7 @@
 .kith-truncated { margin: 0; }
 .kith-stale { opacity: 0.55; transition: opacity 0.15s; }
 .kith-stale > .kith-file { pointer-events: none; }
+/* Connections: a logo, the text, then at most a pill and the trash. The Add row is a plain button with a + tile. */
+.kith-tool .market-logo, .kith-tool .market-tile { flex: none; }
+.kith-tool-add { width: 100%; padding: 0; background: none; border: 0; text-align: left; color: inherit; cursor: pointer; }
+.kith-see-all { align-self: flex-start; }
