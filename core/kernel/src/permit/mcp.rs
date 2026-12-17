@@ -1,9 +1,9 @@
 //! The stdio MCP server (`kith-permit` with no verb): one JSON-RPC message per line in, one reply per line out. It is the
 //! permission prompt tool of every `claude -p` run kith starts, and offers `approve`, `request_access`, `report_bug` and, to a run
-//! with a host to ask, `request_secret`; to a guest's run, `ask_helper` and `run_door`; to an owner's run with no `KITH_PERSON`, `feed_post` and the follow-up tools.
+//! with a host to ask, `request_secret`; to an owner's run with no `KITH_PERSON`, `request_connection`; to a guest's run, `ask_helper` and `run_door`; to an owner's run with no `KITH_PERSON`, `feed_post` and the follow-up tools.
 
 use super::Env;
-use super::access::{request_access, request_secret};
+use super::access::{connection_offered, request_access, request_connection, request_secret};
 use super::ask_agent;
 #[cfg(unix)]
 use super::bug::report_bug;
@@ -87,6 +87,22 @@ fn secret_def() -> Value {
         json!({"service": {"type": "string", "description": "service name, e.g. github"},
                "purpose": {"type": "string", "description": "what you need it for"}}),
         &["service", "purpose"],
+    )
+}
+
+fn connection_def() -> Value {
+    tool(
+        "request_connection",
+        "Ask the owner to connect an app or service for you, as a card with a Connect button. Call it right away when a connector or \
+         app call fails because it is not connected, signed out, or missing a permission or scope (\"missing permissions or scopes\", \
+         \"please reconnect\", an auth error): never tell the person in plain text to reconnect. Prefer Kith's own connector for the \
+         app (service `googlecalendar` for Google Calendar, `gmail`, `github`, ...) over a built-in app of your harness. `service` \
+         is a connector id from Kith's catalog, `composio-<toolkit>`, or a bare toolkit name. The card is the person's to answer; \
+         the answer comes at your next turn: after this call, end your turn and say what you are waiting for. `kith ask builder` is \
+         only for package changes (declaring a new service on an agent, adding a skill), not for connecting.",
+        json!({"service": {"type": "string", "description": "connector id, `composio-<toolkit>` or a toolkit name, e.g. googlecalendar"},
+               "why": {"type": "string", "description": "one line: what you need it for"}}),
+        &["service", "why"],
     )
 }
 
@@ -201,6 +217,10 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             if credentials(env).is_some() {
                 tools.push(secret_def());
             }
+            // a connect card is the owner's, like the Feed: an owner pair and no person; the host judges the token again
+            if connection_offered(env) {
+                tools.push(connection_def());
+            }
             // the Feed is the owner's: only a run with an owner token (and no person) is offered the tool. A convenience;
             // the host refuses any other token whatever the listing says
             // or a room person's run (a turn of a group room with people), which holds a guest token and posts as the room
@@ -276,6 +296,7 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
     match name {
         Some("request_access") => args(|m, e, _| request_access(m, e)),
         Some("request_secret") => args(|m, e, _| request_secret(m, e)),
+        Some("request_connection") => args(|m, e, _| request_connection(m, e)),
         Some("feed_post") => args(|m, e, _| feed_post(m, e)),
         Some("feed_topics") if followup::offered(env) => {
             args(|m, e, _| feed_topics::feed_topics(m, e))
