@@ -201,10 +201,12 @@ const bridge: KithBridge = {
     },
   },
   account: {
-    state: async (): Promise<AccountState> => (await ready, support ? { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false } : account.state),
+    state: async (): Promise<AccountState> => (await ready, support ? { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false, accounts: [], multiple: false } : account.state),
     onChange: (cb) => account.onChange(cb),
     signIn: (provider) => account.signIn(provider),
     signOut,
+    // The website holds one Clerk session; switching accounts is a desktop and iPhone feature.
+    switchTo: async () => {},
     setProfileImage: (source) => account.setProfileImage(source),
     token: () => account.token(),
   },

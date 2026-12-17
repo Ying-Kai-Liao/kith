@@ -20,6 +20,7 @@ import { AccountDevices } from './ComputersView'
 import { SkyPatch } from '../../components/kith'
 import { MyBotsPage } from './BotGuestsView'
 import { ProfileImagePicker } from './ProfileImagePicker'
+import { SwitchAccountCard } from './SwitchAccountCard'
 import { KeysView } from './KeysView'
 import { AccountsView } from './AccountsView'
 import { LinkChatRow, ReplyCardsRow, ScheduleMessagesRow } from './LinkChatRow'
@@ -197,6 +198,16 @@ function AccountSettings() {
         )}
       </div>
       {account.errorMessage ? <Text as="div" size="caption" tone="attention">{account.errorMessage}</Text> : null}
+      {account.switchOffered ? (
+        <SwitchAccountCard
+          accounts={account.accounts}
+          canAdd={account.multiple}
+          appleSignIn={account.appleSignIn}
+          busy={account.isBusy}
+          onSwitch={(id) => void account.switchTo(id)}
+          onAdd={(provider) => void account.signIn(provider)}
+        />
+      ) : null}
       <AccountDevices owner={role === 'owner'} />
       <Sheet className="settings-sheet" open={picking && account.isSignedIn} onClose={() => setPicking(false)} width={420} dismissOnDim>
         <ProfileImagePicker onClose={() => setPicking(false)} />

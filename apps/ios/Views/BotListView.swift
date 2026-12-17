@@ -581,7 +581,12 @@ struct BotListView: View {
         if room.item.bot.isReadOnly {
             readOnlyMenu(room.item, store: room.store)
         } else {
-            fullMenu(room)
+            // On someone else's computer a member gets only what the host allows (see `ChatMenu`), like the Mac's right-click.
+            switch ChatMenu.row(isOwner: accounts.role(for: room.item.ref.computerId) == .owner, isGroup: room.item.bot.isGroup) {
+            case .owner: fullMenu(room)
+            case .markRead: Button("Mark as read", systemImage: "checkmark.message") { room.store.markAllRead(room.item.bot.id) }
+            case .none: EmptyView()
+            }
         }
     }
 

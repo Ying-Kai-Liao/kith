@@ -17,7 +17,7 @@ struct ComputerCounts: Equatable {
 }
 
 /// Computers › Macs, and Phones and browsers: every computer this iPhone can use or ask for (paired here and in the
-/// account, merged by computer ID), the way to add one, and the devices signed in to the account. It owns the
+/// account, merged by computer ID), the way to add one, and the devices signed in to the account, each with Revoke but this iPhone. It owns the
 /// computer page, the quick actions' destinations and the forget, revoke and remove-copy dialogs.
 struct YourDevicesSection: View {
     /// Whether the account is signed in; local pairing shows only Macs.
@@ -44,6 +44,10 @@ struct YourDevicesSection: View {
     @State private var computerPage: ComputerID?
     @State private var voicePage: ComputerID?
     @State private var devices: [CloudDevice] = []
+    @State private var confirmRevokeDevice: CloudDevice?
+    /// Devices whose revoke is in flight, so a second tap sends nothing.
+    @State private var revokingDevices: Set<String> = []
+    @State private var revokeFailed = false
 
     /// What the pages pushed from here name in their Back: You's section is titled "Computers", the Computers page's is "Macs".
     private var parent: String { title == "Macs" ? "Computers" : "You" }
@@ -80,12 +84,18 @@ struct YourDevicesSection: View {
                     }
                 }
             }
-            if showsPhones, signedIn, !devices.isEmpty {
+            // Hidden when only this iPhone is listed: it has nothing to revoke.
+            if showsPhones, signedIn, devices.contains(where: { !isThisPhone($0) }) {
                 PageSection("Phones and browsers") {
                     PageGrid {
                         ForEach(devices, id: \.deviceId) { device in
-                            PageRow(title: device.name, subtitle: deviceLine(device)) { TileIcon(systemName: Self.icon(device)) }
+                            let mine = isThisPhone(device)
+                            PageRow(title: deviceName(device), subtitle: deviceLine(device),
+                                    trailing: mine ? .none : .pill("Revoke") { confirmRevokeDevice = device }) { TileIcon(systemName: Self.icon(device)) }
                         }
+                    }
+                    if revokeFailed {
+                        Text("Couldn't revoke. Try again").font(.footnote).foregroundStyle(Palette.warning).padding(.horizontal, 4)
                     }
                 }
             }
@@ -142,6 +152,13 @@ struct YourDevicesSection: View {
                 if let c = confirmForget { accounts.forget(c.id) }
             }]
         }
+        .kithDialog("Revoke \(confirmRevokeDevice.map(deviceName) ?? "this device")?",
+                      isPresented: Binding(get: { confirmRevokeDevice != nil }, set: { if !$0 { confirmRevokeDevice = nil } }),
+                      message: "It loses access to all your Macs right away and has to sign in again.") {
+            [DialogAction("Revoke", destructive: true) {
+                if let d = confirmRevokeDevice { Task { await revokeDevice(d) } }
+            }]
+        }
         .kithDialog("Revoke this iPhone's access to \(confirmRevoke?.name ?? "the computer")?",
                       isPresented: Binding(get: { confirmRevoke != nil }, set: { if !$0 { confirmRevoke = nil } }),
                       message: "You can ask for access again; the computer will show a new code to confirm.") {
@@ -162,6 +179,34 @@ struct YourDevicesSection: View {
         if let list = try? await cloud.devices() { devices = list.filter { $0.revoked != true } }
     }
 
+    /// Ends the device's access on every computer and drops it from the list; one call per device however often Revoke is tapped.
+    private func revokeDevice(_ device: CloudDevice) async {
+        guard !isThisPhone(device), revokingDevices.insert(device.deviceId).inserted else { return }
+        defer { revokingDevices.remove(device.deviceId) }
+        revokeFailed = false
+        #if DEBUG
+        if DemoScreens.isComputers { devices.removeAll { $0.deviceId == device.deviceId }; return }
+        #endif
+        guard let cloud = app.cloud else { revokeFailed = true; return }
+        do {
+            try await cloud.revokeDevice(device.deviceId)
+            devices.removeAll { $0.deviceId == device.deviceId }
+        } catch { revokeFailed = true }
+    }
+
+    /// A device with no name reads "Phone" (or "Browser" for a web one).
+    private func deviceName(_ device: CloudDevice) -> String {
+        let name = device.name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? (device.platform == "web" ? "Browser" : "Phone") : name
+    }
+
+    private func isThisPhone(_ device: CloudDevice) -> Bool {
+        #if DEBUG
+        if DemoScreens.isComputers { return device.deviceId == "d1" }
+        #endif
+        return (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
+    }
+
     #if DEBUG
     private static var demoDevices: [CloudDevice] {
         // d1 reads "This iPhone · Now"; the others are days back, so light and dark shots match.
@@ -175,12 +220,8 @@ struct YourDevicesSection: View {
     #endif
 
     private func deviceLine(_ device: CloudDevice) -> String {
-        var mine = (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
-        #if DEBUG
-        if DemoScreens.isComputers { mine = device.deviceId == "d1" }
-        #endif
-        if mine { return "This iPhone · Now" }
-        return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)).replacing("Yesterday", with: "yesterday"))" } ?? "Signed in"
+        if isThisPhone(device) { return "This iPhone · Now" }
+        return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)).replacing("Yesterday", with: "yesterday"))" } ?? ""
     }
 
     private static func icon(_ device: CloudDevice) -> String {

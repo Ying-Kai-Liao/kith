@@ -67,7 +67,7 @@ struct AccountSwitcherView: View {
         } context: {
             EmptyView()
         } content: {
-            YourDevicesSection(signedIn: signedIn, counts: .constant(ComputerCounts()), showsPhones: false,
+            YourDevicesSection(signedIn: signedIn, counts: .constant(ComputerCounts()),
                                addTrigger: isPushed ? $adding : nil)
                 .id("computersEnd")
         }

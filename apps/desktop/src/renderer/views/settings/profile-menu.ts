@@ -24,6 +24,7 @@ export async function openProfileMenu(app: AppModel, { onExtensions }: { onExten
     signedIn: user !== null,
     busy: isBusy,
     approvals: app.approvals.length,
+    accounts: account.switchOffered ? account.accounts : null,
   })
   switch (choice) {
     case 'computers':
@@ -46,5 +47,8 @@ export async function openProfileMenu(app: AppModel, { onExtensions }: { onExten
       return void account.signIn(choice)
     case null:
       return
+    default:
+      // `switch:<sessionId>`: one of the accounts in the Switch account submenu.
+      return void account.switchTo(choice.slice('switch:'.length))
   }
 }

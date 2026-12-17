@@ -1,5 +1,11 @@
-# Known gaps (what the model leaves out; from the lease skill deleted in b5cba622a): clock drift; the 10 ms watcher; a
-#   holder stalled while awake.
+# Known gaps (what the model leaves out; from the lease skill deleted in b5cba622a, re-read at the SYNC in drift.sh):
+#   clock drift; the 10 ms watcher; a holder stalled while awake; the PONG ring (8 pings, MaxSeq is 2: a RENEW whose
+#   ping fell out of the ring arms nothing, the safe side); the core's one outstanding re-ping after LEASE_LOST
+#   (client.rs ping_after_lost: pings here are free, so this is a subset); one core (a hello clears the ring and
+#   leaves the lease as it is); the Windows stub wait in holder.rs spawn (the process runs untracked while the holder
+#   waits for the stub pipe, so expire_lease cannot kill it; #1936 modelled it and found GuestsWithinBelief fails,
+#   latent): not modelled because Windows is dropped, re-model if Windows returns. Nothing is spawned
+#   kill_on_lease_loss yet (holder_link.rs).
 # variant	kind	property	expected
 # --- the fix: ping-anchored deadline, a clock that counts sleep -----------------
 fixed	INVARIANT	TypeOK	pass
@@ -7,7 +13,7 @@ fixed	INVARIANT	GuestsWithinBelief	pass
 fixed	INVARIANT	OwnerNeverKilled	pass
 fixed	PROPERTY	NoSilentResurrection	pass
 fixed	PROPERTY	RevokedThenDead	pass
-# --- the code today (holder.rs): anchored at read time, Instant stops in sleep: FAILS ---
+# --- the code before M3-0c: anchored at read time, Instant stops in sleep: FAILS ---
 today	INVARIANT	GuestsWithinBelief	fail
 today	PROPERTY	NoSilentResurrection	fail
 today	INVARIANT	OwnerNeverKilled	pass
