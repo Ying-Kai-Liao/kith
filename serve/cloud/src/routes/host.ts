@@ -42,10 +42,14 @@ export async function hostRegister(c: Ctx): Promise<Responses["hostRegister"]> {
     const ip = c.req.headers.get("CF-Connecting-IP") ?? "unknown";
     if (!(await c.env.REGISTER_LIMITER.limit({ key: ip })).success) throw new ApiError("rateLimited");
   }
+  // A claimed computer keeps the name its owner gave it (renameComputer); the host's name
+  // applies only until someone claims it, since nobody else can rename an unclaimed computer.
   await c.env.DB.prepare(
     `INSERT INTO computers(id, sign_pub, box_pub, name, platform, device, version, created_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-     ON CONFLICT(id) DO UPDATE SET name = excluded.name, device = excluded.device, version = excluded.version,
+     ON CONFLICT(id) DO UPDATE SET
+       name = CASE WHEN computers.owner_user_id IS NULL THEN excluded.name ELSE computers.name END,
+       device = excluded.device, version = excluded.version,
        box_pub = excluded.box_pub, updated_at = excluded.updated_at`,
   )
     .bind(id, s.kid, boxKey, name, platform, device, version, c.now)
