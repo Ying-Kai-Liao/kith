@@ -20,7 +20,7 @@ export function LimitCard({ entry, pair, answering, respond, leading, time, wait
   time?: string
   waiting?: string | null
   personName?: string
-  /** Shown on Board, away from its chat. */
+  /** Shown in the Feed, away from its chat. */
   board?: boolean
 }) {
   const m = limitCardModel(entry, personName, board)

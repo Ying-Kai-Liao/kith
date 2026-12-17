@@ -72,7 +72,7 @@ pub fn defs() -> Vec<Value> {
 }
 
 /// A time as epoch milliseconds: a number, digits in text, or an ISO-8601 time with an offset.
-fn time(v: &Value, name: &str) -> Result<i64, String> {
+pub(super) fn time(v: &Value, name: &str) -> Result<i64, String> {
     let bad = || {
         format!(
             "{name} is epoch milliseconds, or an ISO-8601 time with an offset like 2026-12-09T09:00:00+11:00."

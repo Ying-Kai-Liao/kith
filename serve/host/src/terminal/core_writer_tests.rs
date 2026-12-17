@@ -68,6 +68,22 @@ pub(crate) struct World {
     pub fired: Vec<Value>,
     /// `hostclaim.adopt` answers as a core that is down, this many times (the gate and every other call still answer).
     pub adopt_down: u32,
+    /// (person, agent, conversation): a room person has one conversation per agent, as the core's R-g holds one per room, agent and
+    /// join epoch (the epoch is not modelled: a test's room has one).
+    pub room_convs: Vec<(String, String, String)>,
+    /// (conversation, account, session): the core's `engine_sessions`. `hostclaim.turn` binds as the real core does for a host
+    /// that sends `rebind` (`transcripts/rows.rs` `bind`): a new row takes the session, the same session is accepted, another is
+    /// refused with `have` unless `rebind` and no other conversation holds the offered one, and a session another conversation holds
+    /// is refused whatever `rebind` says. A turn that sends no `rebind` (an older host, a pulled wake) binds as `Bind::Keep`: a row
+    /// that is there stays and is the session answered, none takes the session offered. A row is a conversation's on an account, so
+    /// a backup account's row is another.
+    pub bound: Vec<(String, String, String)>,
+    /// `hostclaim.turn` answers a session other than the one it was sent, as a core that binds by its own rule would.
+    pub answer_session: Option<&'static str>,
+    /// (agent, room, join epoch, conversation): the one conversation of a room's epoch that `hostclaim.ensure` answers.
+    pub epochs: Vec<(String, String, i64, String)>,
+    /// `hostclaim.stop` answers as a core that is down, this many times (the stop is not applied).
+    pub stop_lost: u32,
 }
 
 /// An ended claim of `conv` as the core would list it.
@@ -93,6 +109,16 @@ fn refused(kind: &str) -> Answer {
 }
 
 impl World {
+    /// Binds `session` to `conv` on the world's own account, as an earlier turn would have.
+    pub(crate) fn bind(&mut self, conv: &str, session: &str) {
+        self.bound.push((conv.into(), self.account.clone(), session.into()));
+    }
+
+    /// The session `conv` is bound to on the world's own account.
+    pub(crate) fn bound_of(&self, conv: &str) -> Option<String> {
+        self.bound.iter().find(|b| b.0 == conv && b.1 == self.account).map(|b| b.2.clone())
+    }
+
     fn live(&self, conv: &str) -> Option<usize> {
         self.claims.iter().position(|c| c.conv == conv && LIVE.contains(&c.state.as_str()))
     }
@@ -120,6 +146,21 @@ impl World {
                 data(json!({"ok": self.switched.unwrap_or(false)}))
             }
             "hostclaim.epoch" => data(json!({"epoch": 0})),
+            "hostclaim.ensure" => {
+                let key = (
+                    p["agent"].as_str().unwrap_or_default().to_owned(),
+                    p["room"].as_str().unwrap_or_default().to_owned(),
+                    p["joinEpoch"].as_i64().unwrap_or_default(),
+                );
+                let known =
+                    self.epochs.iter().find(|e| (&e.0, &e.1, e.2) == (&key.0, &key.1, key.2)).map(|e| e.3.clone());
+                let id = known.unwrap_or_else(|| {
+                    let id = format!("epoch-{}", self.epochs.len() + 1);
+                    self.epochs.push((key.0, key.1, key.2, id.clone()));
+                    id
+                });
+                data(json!({"conversation": id}))
+            }
             "hostclaim.queued" => {
                 let waits =
                     |id: i64| self.turns.iter().any(|t| t.0 == id && ["queued", "parked"].contains(&t.1.as_str()));
@@ -135,6 +176,20 @@ impl World {
                 }
                 if self.revoke_enqueue {
                     return refused("revoked");
+                }
+                // R-g (`conversations::basis`): a second conversation of the same room and agent is refused.
+                let (who, agent) = (p["person"].as_str().unwrap_or_default(), p["agent"].as_str().unwrap_or_default());
+                if who.starts_with("room-") {
+                    match self.room_convs.iter().find(|c| c.0 == who && c.1 == agent) {
+                        Some(c) if c.2 != conv => {
+                            return Answer::Refused(format!(
+                                "kith-core: room {who} already has conversation {} for {agent} at join epoch 0; a second one is refused",
+                                c.2
+                            ));
+                        }
+                        Some(_) => {}
+                        None => self.room_convs.push((who.to_owned(), agent.to_owned(), conv.clone())),
+                    }
                 }
                 let key = p["key"].as_str().expect("every enqueue carries a key").to_owned();
                 let seen = self.keys.iter().find(|k| k.0 == conv && k.1 == key).map(|k| k.2);
@@ -167,6 +222,32 @@ impl World {
                 if self.live(&conv).is_some() {
                     return refused("held");
                 }
+                let mut session = p["sessionId"].as_str().unwrap_or_default().to_owned();
+                let account = self.account.clone();
+                let at = |b: &&(String, String, String)| b.0 == conv && b.1 == account;
+                let have = self.bound.iter().find(at).map(|b| b.2.clone());
+                if let Some(rebind) = p["rebind"].as_bool() {
+                    let elsewhere = self.bound.iter().any(|b| !(b.0 == conv && b.1 == account) && b.2 == session);
+                    let sorry = |have: Option<String>| {
+                        data(json!({"refused": "session", "have": have, "why": format!("not {session}")}))
+                    };
+                    match (&have, elsewhere, rebind) {
+                        (Some(h), ..) if *h == session => {}
+                        (have, true, _) => return sorry(have.clone()),
+                        (None, false, _) => self.bound.push((conv.clone(), account, session.clone())),
+                        (Some(_), false, true) => {
+                            for b in self.bound.iter_mut().filter(|b| b.0 == conv && b.1 == account) {
+                                b.2.clone_from(&session);
+                            }
+                        }
+                        (Some(h), false, false) => return sorry(Some(h.clone())),
+                    }
+                } else {
+                    match have {
+                        Some(h) => session = h,
+                        None => self.bound.push((conv.clone(), account, session.clone())),
+                    }
+                }
                 if self.kill_procs_on_turn > 0 {
                     self.kill_procs_on_turn -= 1;
                     for pid in self.procs.iter().filter_map(|p| i32::try_from(*p).ok()) {
@@ -189,8 +270,10 @@ impl World {
                 if let Some(t) = self.turn(turn) {
                     t.1 = "claimed".into();
                 }
+                let session = self.answer_session.map_or(session, str::to_owned);
                 data(
-                    json!({"status": "claimed", "claimId": n, "generation": 1, "account": self.account, "fresh": false}),
+                    json!({"status": "claimed", "claimId": n, "generation": 1, "account": self.account, "fresh": false,
+                           "session": session}),
                 )
             }
             // A cron run's claim (`kind: scheduleRun`, the core's `sched_run::claim_run`): a claim of kind `turn` with no process,
@@ -278,6 +361,10 @@ impl World {
                 data(json!({"stored": true, "applied": kind}))
             }
             "hostclaim.stop" => {
+                if self.stop_lost > 0 {
+                    self.stop_lost -= 1;
+                    return Answer::Down { why: "the stop got no answer".into(), lost: false };
+                }
                 let requeue = p["requeue"] == true;
                 let Some(c) = self.claims.iter_mut().find(|c| c.id == id && LIVE.contains(&c.state.as_str())) else {
                     return data(json!({"kill": null}));
@@ -290,12 +377,18 @@ impl World {
                     }
                 } else {
                     c.state = "ending".into();
-                    // As the core's `stop`: the claim's turn is put back, or cancelled.
+                    // As the core's `stop`: the claim's turn is put back, cancelled, or (`outcome: done`) recorded done.
                     let turn = c.turn;
                     if let Some(t) =
                         turn.and_then(|t| self.turn(t)).filter(|t| ["claimed", "running"].contains(&t.1.as_str()))
                     {
-                        t.1 = if requeue { "queued".into() } else { "cancelled".into() };
+                        t.1 = if p["outcome"] == "done" {
+                            "done".into()
+                        } else if requeue {
+                            "queued".into()
+                        } else {
+                            "cancelled".into()
+                        };
                     }
                 }
                 data(json!({"kill": null}))
@@ -493,6 +586,7 @@ impl Rig {
             id,
             conversation: conv,
             session: None,
+            rebind: Some(false),
             agent: "builder",
             engine: "claude",
             source: "app",
@@ -747,6 +841,144 @@ async fn claimed_takes_the_lock_redeems_on_the_stubs_pid_and_a_normal_end_releas
     assert!(r.lock_free("s1"), "released first");
     assert_eq!((r.claim_state(1).as_str(), r.turn_state(1).0.as_str()), ("ended", "done"));
     assert_eq!(&r.log()[r.log().len() - 1], "hostclaim.report");
+}
+
+// --- the bind protocol (room-turn design step 3c) ----------------------------------------------------------------------
+
+/// A claim says it speaks the bind protocol: `rebind` is sent, true or false, and the session it names is the lock key (a room turn's
+/// conversation is the core's id, not a session's). A pulled wake's sends none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_claim_sends_rebind_and_the_session_it_will_prompt() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let plain = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    r.writer.finish(&plain, "s1", &mut stub, End::Done);
+    let mut room = r.turn("epoch-conv", None);
+    (room.session, room.rebind) = (Some("s2"), Some(true));
+    running(r.writer.begin(&room, &mut stub));
+    let asked: Vec<Value> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p.clone()).collect();
+    assert_eq!(
+        (asked[0]["conversation"].as_str(), asked[0]["sessionId"].as_str(), asked[0]["rebind"].as_bool()),
+        (Some("s1"), Some("s1"), Some(false))
+    );
+    assert_eq!(
+        (asked[1]["conversation"].as_str(), asked[1]["sessionId"].as_str(), asked[1]["rebind"].as_bool()),
+        (Some("epoch-conv"), Some("s2"), Some(true))
+    );
+}
+
+/// A session the core would not bind is not claimed and not prompted: `Have` names the conversation's own (or none), the turn
+/// stays queued with nothing written, and the same turn begins again on the session the core named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_the_core_would_not_bind_is_refused_with_have_and_the_same_turn_begins_on_the_session_it_names() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bind("epoch-conv", "s-bound");
+    r.w().bind("other-conv", "s-theirs");
+    let mut t = r.turn("epoch-conv", None);
+    t.session = Some("s-mine");
+    let b = r.writer.begin(&t, &mut stub);
+    assert_eq!(b, Begin::Have { turn: 1, have: Some("s-bound".into()), why: "not s-mine".into() });
+    assert_eq!(r.turn_state(1).0, "queued", "the turn waits as it was");
+    assert!(r.w().claims.is_empty(), "nothing was claimed");
+    assert!(r.lock_free("s-mine") && r.lock_free("s-bound"), "no lock was taken");
+    assert_eq!(r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(), 1);
+    // Another conversation's session, whatever rebind says: no session of this conversation's is named.
+    for rebind in [false, true] {
+        t.session = Some("s-theirs");
+        t.rebind = Some(rebind);
+        t.id = Some(1);
+        let b = r.writer.begin(&t, &mut stub);
+        assert!(matches!(&b, Begin::Have { turn: 1, have: Some(h), .. } if h == "s-bound"), "rebind {rebind}: {b:?}");
+    }
+    let mut fresh = r.turn("new-conv", None);
+    fresh.session = Some("s-theirs");
+    assert!(
+        matches!(r.writer.begin(&fresh, &mut stub), Begin::Have { have: None, .. }),
+        "a conversation with none gets no `have`"
+    );
+    // The session it was told: the same turn id, no second enqueue.
+    let enqueued = r.log().iter().filter(|m| *m == "hostclaim.enqueue").count();
+    t.session = Some("s-bound");
+    t.rebind = Some(false);
+    let run = running(r.writer.begin(&t, &mut stub));
+    assert_eq!(run.turn, 1);
+    assert_eq!(
+        r.log().iter().filter(|m| *m == "hostclaim.enqueue").count(),
+        enqueued,
+        "the turn was not enqueued again"
+    );
+}
+
+/// A host that made its own session after the refusal sends `rebind` and the core moves the conversation onto it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_made_after_a_refusal_goes_with_rebind_and_the_conversation_follows_it() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bind("epoch-conv", "s-bound");
+    let mut t = r.turn("epoch-conv", None);
+    t.session = Some("s-made");
+    assert!(matches!(r.writer.begin(&t, &mut stub), Begin::Have { have: Some(_), .. }));
+    t.rebind = Some(true);
+    t.id = Some(1);
+    running(r.writer.begin(&t, &mut stub));
+    assert_eq!(r.w().bound_of("epoch-conv").as_deref(), Some("s-made"));
+}
+
+/// A pulled wake (no `rebind`) asks for no bind: the core keeps the wake conversation's row (here the lane's first wake's session) and
+/// names it in the claim, and the wake runs on the session it offered, the lane's current one. The row is not moved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_sends_no_rebind_and_runs_on_its_own_session_whatever_the_row_holds() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().bind("acp:a:", "s-first-wake");
+    r.w().bind("s-lane", "s-lane");
+    let mut t = r.turn("acp:a:", None);
+    (t.session, t.rebind) = (Some("s-lane"), None);
+    let run = running(r.writer.begin(&t, &mut stub));
+    assert!(!r.lock_free("s-lane"), "the lane's session is the one locked");
+    r.writer.finish(&run, "s-lane", &mut stub, End::Done);
+    let asked: Vec<Value> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p.clone()).collect();
+    assert_eq!(asked[0].get("rebind"), None, "no rebind sent: {}", asked[0]);
+    assert_eq!(r.w().bound_of("acp:a:").as_deref(), Some("s-first-wake"), "the wake conversation's row is kept");
+    assert_eq!(r.w().bound_of("s-lane").as_deref(), Some("s-lane"), "the lane's own row is untouched");
+}
+
+/// A core that names another session than the one offered in its claim (a core that binds by a rule of its own) has the claim put
+/// back: a session the claim does not name is never prompted. A core that names none (an older one) is run as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claim_that_names_another_session_is_put_back_and_never_runs() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    r.w().answer_session = Some("s-other");
+    let b = r.writer.begin(&r.turn("s1", None), &mut stub);
+    assert!(matches!(&b, Begin::Failed { turn: Some(1), why } if why.contains("s-other")), "{b:?}");
+    assert_eq!(r.turn_state(1).0, "queued", "put back, not run");
+    assert_eq!(r.claim_state(1), "ended");
+    assert!(r.lock_free("s1"), "no lock was taken");
+}
+
+/// `hostclaim.ensure` with a room: the core's conversation of the epoch, asked with the room's key and `bind` and no id offered,
+/// answered the same one again (a host that lost it gets it back) and another for the next epoch; silence is not a refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ensure_room_asks_the_core_for_the_epochs_conversation_and_tells_a_refusal_from_silence() {
+    let r = Rig::new();
+    let first = r.writer.ensure_room("designer", "claude", "r1", 3);
+    assert_eq!(first, Ensured::Conversation("epoch-1".into()));
+    assert_eq!(r.writer.ensure_room("designer", "claude", "r1", 3), first, "asked again, answered the same");
+    assert_eq!(
+        r.writer.ensure_room("designer", "claude", "r1", 4),
+        Ensured::Conversation("epoch-2".into()),
+        "a rejoin is a new conversation"
+    );
+    let ask = r.w().asked.iter().find(|(m, _)| m == "hostclaim.ensure").unwrap().1.clone();
+    assert_eq!(
+        ask,
+        json!({"agent": "designer", "engine": "claude", "room": "r1", "joinEpoch": 3, "bind": true}),
+        "no id is offered"
+    );
+    r.w().down = true;
+    assert!(matches!(r.writer.ensure_room("designer", "claude", "r1", 3), Ensured::Down(_)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1117,6 +1349,8 @@ async fn a_usage_limit_move_of_a_pulled_run_begins_the_same_turn_on_the_backups_
     assert_eq!(r.writer.finish(&run, "s1", &mut stub, End::OutOfUsage), Finished::Reported);
     assert_eq!(r.turn_state(run.turn).0, "queued", "exit requeued it");
     let mut backup = r.stub("backup");
+    // The core picks the backup for the move: its row for the conversation is the backup account's own.
+    r.w().account = "backup".into();
     let again = Turn { session: Some("s1-backup"), ..r.turn(conv, Some(run.turn)) };
     let next = running(r.writer.begin(&again, &mut backup));
     assert_eq!(next.turn, run.turn, "the same turn");
@@ -1136,6 +1370,36 @@ async fn a_room_level_turn_ends_with_a_stop_a_kill_and_the_process_forgotten() {
     assert!(stub.killed.get());
     assert!(r.w().procs.is_empty(), "forgotten once gone");
     assert_eq!(r.claim_state(1), "ended", "end_gone ended it");
+}
+
+/// A room end that does not go through `finish` (the stub died, the end is sent again on the slow tick) is still the stop: a claim
+/// that is only reported on stays `running` with a dead pid and holds the conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_room_end_of_a_gone_stub_still_stops_the_claim() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let run = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    stub.kill_now();
+    assert_eq!(r.writer.retry_end(&run, End::Room), Finished::RoomEnded { gone: true });
+    let stops: Vec<_> = r.w().asked.iter().filter(|(m, _)| m == "hostclaim.stop").map(|(_, p)| p.clone()).collect();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0]["reason"], "room-turn-end");
+    assert_eq!(stops[0]["outcome"], "done", "the turn finished: the core records it done, not cancelled");
+    assert_eq!(r.claim_state(run.claim), "ended", "the stop, then the settle of a gone process");
+}
+
+/// The stop the core did not answer is lost, and sent again: the end of a room turn is not taken until the core has the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_room_end_the_core_did_not_take_is_lost_and_sent_again() {
+    let r = Rig::new();
+    let mut stub = r.stub("main");
+    let run = running(r.writer.begin(&r.turn("s1", None), &mut stub));
+    stub.kill_now();
+    r.w().down = true;
+    assert!(matches!(r.writer.retry_end(&run, End::Room), Finished::ReportLost(_)));
+    r.w().down = false;
+    assert_eq!(r.writer.retry_end(&run, End::Room), Finished::RoomEnded { gone: true });
+    assert_eq!(r.claim_state(run.claim), "ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

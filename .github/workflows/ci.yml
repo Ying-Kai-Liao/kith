@@ -250,6 +250,7 @@ jobs:
               - 'kernel/lib/kith_claims.py'
               - 'kernel/lib/kith_registry.py'
               - 'core/runtime/src/conversations/**'
+              - 'core/runtime/src/kill_resend.rs'
               - 'core/runtime/src/terminal.rs'
               - 'core/runtime/src/cutover/modules/claims.rs'
               - 'serve/host/src/detached/core_runs.rs'
@@ -385,6 +386,14 @@ jobs:
               # RoomSeat.tla: the host's seat by a room allow (live_seat, seat_now, the record of what the core allowed)
               - 'serve/host/src/chat/room_access.rs'
               - 'serve/host/src/chat/room_post.rs'
+              # RoomBind.tla: a room turn's conversation, the session it is bound to and the session the turn prompts
+              - 'serve/host/src/agent/bot/writer_turn.rs'
+              - 'serve/host/src/terminal/core_writer.rs'
+              - 'core/runtime/src/hostclaim.rs'
+              - 'core/runtime/src/conversations/basis.rs'
+              - 'core/runtime/src/conversations/claims.rs'
+              - 'core/runtime/src/accounts/failover.rs'
+              - 'core/runtime/src/transcripts/rows.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
@@ -658,9 +667,9 @@ jobs:
           echo "shards=[${miss:-\"smoke\"}]" >> "$GITHUB_OUTPUT"
           echo "revoke shards to run: [${miss:-smoke}]"
   # Writes nothing. When a change touches code a model covers, says which model to re-read (verification/<m>/drift.sh:
-  # covered code changed since its SYNC). On a pull request that touched a covered file and left SYNC where its base
-  # had it, it fails unless the PR body or a commit says "model unchanged" (verification/model-keys.sh drift). A
-  # drift.sh that cannot run is an error here.
+  # covered code changed since its SYNC). On a pull request that touched a covered file which differs from SYNC at HEAD
+  # (SYNC moved or not), it fails unless a line of the PR body or a commit starts "model unchanged: <model>"
+  # (verification/model-keys.sh drift; kernel/tests/kith-model-drift-check). A drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.leave == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true' || needs.changes.outputs.steps == 'true' || needs.changes.outputs.follow_ups == 'true') }}
@@ -759,6 +768,7 @@ jobs:
               Test tmp self-test (an unguarded mktemp fails it)|kernel/tests/kith-test-tmp-check --selftest
               Model pass keys (each model run.sh reads only its key's inputs; every model job saves a pass)|kernel/tests/kith-model-keys-check
               Model pass keys self-test (a run.sh reading outside its key fails it)|kernel/tests/kith-model-keys-check --selftest
+              Model drift gate check (a covered edit SYNC does not hold fails unless a line starts "model unchanged: <model>")|kernel/tests/kith-model-drift-check
               Install drain check|kernel/tests/kith-install-drain-check
               Install gate check (install.sh asks the new release for cutover status --require before cli/current moves)|kernel/tests/kith-install-gate-check
               Agent dirs check|kernel/tests/kith-agent-dirs-check

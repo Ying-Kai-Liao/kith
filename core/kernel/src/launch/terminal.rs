@@ -67,12 +67,18 @@ fn has_denied_hook(settings: &str) -> bool {
     })
 }
 
-/// The `kithpermit` server's config limited to the follow-up tools (`KITH_PERMIT_TOOLS`); the token comes from the run's own
+/// The `kithpermit` server's config limited to the follow-up and routine tools (`KITH_PERMIT_TOOLS`); the token comes from the run's own
 /// environment, as for a `claude -p` run. `None` when the program is unknown (no config to extend).
 fn followup_mcp(permit_mcp: &str) -> Option<String> {
     let mut doc: serde_json::Value = serde_json::from_str(permit_mcp).ok()?;
     let entry = doc["mcpServers"]["kithpermit"].as_object_mut()?;
-    let tools = crate::permit::FOLLOW_UP_TOOLS.join(",");
+    let tools = [
+        crate::permit::FOLLOW_UP_TOOLS.as_slice(),
+        crate::permit::ROUTINE_TOOLS.as_slice(),
+        crate::permit::ASK_AGENT_TOOLS.as_slice(),
+    ]
+    .concat()
+    .join(",");
     entry.insert(
         "env".to_owned(),
         serde_json::json!({"KITH_PERMIT_TOOLS": tools}),
@@ -337,7 +343,7 @@ mod tests {
         assert_eq!(e["command"], "/b/kith");
         assert_eq!(
             e["env"]["KITH_PERMIT_TOOLS"],
-            "follow_up,follow_ups,follow_up_cancel"
+            "follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent"
         );
         assert!(followup_mcp("").is_none() && followup_mcp("{}").is_none());
     }

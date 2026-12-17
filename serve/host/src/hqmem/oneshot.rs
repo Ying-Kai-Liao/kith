@@ -153,9 +153,13 @@ async fn run(
 /// account and the command that signs it in again (the error stays an `RpcError` underneath).
 fn explain_refusal(account: &str, error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref::<RpcError>().is_some_and(|r| r.code == AUTH_REQUIRED) {
+        let fix = match account.strip_prefix("claude-api:") {
+            Some(profile) => format!("set its key again with `kith auth set anthropic/{profile} ANTHROPIC_API_KEY`"),
+            None => format!("sign it in with `kith account login {account}`"),
+        };
         return error.context(format!(
             "the background Claude run was refused as signed out on account {account} (tidying and thread summaries \
-             use it; sign it in with `kith account login {account}`)"
+             use it; {fix})"
         ));
     }
     error
@@ -199,6 +203,18 @@ mod tests {
         let said = format!("{:#}", explain_refusal("claude:main", refused));
         assert!(said.contains("kith account login claude:main"), "{said}");
         assert!(said.ends_with("Authentication required"), "{said}");
+        let api = anyhow::Error::new(RpcError {
+            code: AUTH_REQUIRED,
+            message: "Authentication required".into(),
+            kind: None,
+            resets_at: None,
+            rejected: false,
+        });
+        let said = format!("{:#}", explain_refusal("claude-api:work", api));
+        assert!(
+            said.contains("kith auth set anthropic/work ANTHROPIC_API_KEY") && !said.contains("account login"),
+            "{said}"
+        );
         let other = anyhow!("the background job timed out");
         assert_eq!(format!("{:#}", explain_refusal("claude:main", other)), "the background job timed out");
     }

@@ -17116,12 +17116,12 @@
     },
     {
       "name": "hostclaim.ensure",
-      "summary": "The conversation row for a session, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`.",
+      "summary": "The conversation row, made when it is missing (the host's terminal and turns name sessions the core may not have imported yet). Answers `{conversation}`. With `bind` (the host speaks the bind protocol) a new conversation named by another conversation's session is refused (`{refused: session}`); an older host sends none and is answered as before. With `room` the conversation is the one of (agent, room, joinEpoch): it is answered whatever id is offered, so a caller that lost it gets it again; with no `conversation` the core makes the id; an id that names a conversation of another agent, room or epoch is refused.",
       "params": [
         {
           "name": "conversation",
-          "summary": "The session id.",
-          "required": true,
+          "summary": "The session id (an older host's conversation id). Required without `room`; with `room` it is the id to give a new conversation, and may be left out.",
+          "required": false,
           "schema": {
             "type": "string"
           }
@@ -17144,7 +17144,7 @@
         },
         {
           "name": "room",
-          "summary": "A room conversation: the conversation of (agent, room, joinEpoch), made when missing. A second one for the same key is refused.",
+          "summary": "A room conversation: the conversation of (agent, room, joinEpoch), made when missing. A second one for the same key is never made.",
           "required": false,
           "schema": {
             "type": "string"
@@ -17156,6 +17156,14 @@
           "required": false,
           "schema": {
             "type": "integer"
+          }
+        },
+        {
+          "name": "bind",
+          "summary": "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],
@@ -17187,6 +17195,9 @@
             "kind": "caller"
           },
           "joinEpoch": {
+            "kind": "caller"
+          },
+          "bind": {
             "kind": "caller"
           }
         },
@@ -17342,7 +17353,7 @@
     },
     {
       "name": "hostclaim.enqueue",
-      "summary": "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
+      "summary": "Queues a turn for a conversation (created when missing). Refused when the person was revoked after `revokeSeen`, or, for a room turn, when a `basis` person was revoked after their `epochs` entry (`revoked`), the turn has no basis, a bot's post opens a chain, or the conversation belongs to another join epoch (`other`), or the chain's turn budget is spent (`budget`), or, with `bind`, the conversation is new and named by another conversation's session (`session`). A room turn's basis, room, gen, level, author and budget are fixed here and never change. `key` makes a retry after a lost reply answer the same turn without spending the budget again. Answers `{turn}`.",
       "params": [
         {
           "name": "conversation",
@@ -17487,6 +17498,14 @@
           }
         },
         {
+          "name": "bind",
+          "summary": "True: the host speaks the bind protocol, and a new conversation named by another conversation's session is refused.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
           "name": "key",
           "summary": "The caller's id for this enqueue, so a retry is not counted twice.",
           "required": false,
@@ -17559,6 +17578,9 @@
             "kind": "caller"
           },
           "budgetFrom": {
+            "kind": "caller"
+          },
+          "bind": {
             "kind": "caller"
           },
           "key": {
@@ -17763,7 +17785,7 @@
     },
     {
       "name": "hostclaim.turn",
-      "summary": "The claim for a queued or parked turn, through `claim_next` (it starts the session row on the account: the core picks it once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. Answers `{status: claimed, claimId, generation, account, fresh}` or `{status: exhausted, text}`.",
+      "summary": "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account: the core picks the account once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
       "params": [
         {
           "name": "conversation",
@@ -17807,10 +17829,18 @@
         },
         {
           "name": "sessionId",
-          "summary": "The id for a NEW engine session row.",
+          "summary": "The session to prompt (an older host, which sends no `rebind`: the id for a NEW engine session row).",
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "name": "rebind",
+          "summary": "Send it, true or false, to speak the bind protocol. True: move a conversation bound to another session onto `sessionId`, if no conversation holds that one.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         },
         {
@@ -17888,6 +17918,9 @@
             "kind": "caller"
           },
           "sessionId": {
+            "kind": "caller"
+          },
+          "rebind": {
             "kind": "caller"
           },
           "holderInstance": {
@@ -18061,6 +18094,14 @@
           "schema": {
             "type": "boolean"
           }
+        },
+        {
+          "name": "outcome",
+          "summary": "`done`: the host ended a turn that finished (a room turn's end), so its turn is recorded done, not cancelled. Not with requeue.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -18085,6 +18126,9 @@
             "kind": "caller"
           },
           "requeue": {
+            "kind": "caller"
+          },
+          "outcome": {
             "kind": "caller"
           }
         },
