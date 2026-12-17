@@ -61,7 +61,8 @@ public struct KithAgentConnector: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// What `kithTools` answers: the connectors of the agent. A half that couldn't be read comes with its own error.
+/// What `kithTools` answers: the connectors of the agent, plus the ones its package declares and it was never given
+/// (status "not granted", `declared`), which the page offers to connect. A half that couldn't be read comes with its own error.
 public struct KithAgentTools: Decodable, Equatable, Sendable {
     public var connectors: [KithAgentConnector]
     public var connectorsError: String?
@@ -74,7 +75,7 @@ public struct KithAgentTools: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        connectors = ((try? c.decode([KithAgentConnector].self, forKey: .connectors)) ?? []).filter { !$0.name.isEmpty && $0.isGranted }
+        connectors = ((try? c.decode([KithAgentConnector].self, forKey: .connectors)) ?? []).filter { !$0.name.isEmpty && ($0.isGranted || $0.declared) }
         let e = try? c.decode(String.self, forKey: .connectorsError)
         connectorsError = e?.isEmpty == false ? e : nil
     }
