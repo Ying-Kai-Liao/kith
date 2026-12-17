@@ -51,7 +51,7 @@
   background: var(--kith-panel);
 }
 /* The end button is red, like the iPhone's. */
-.styled-button.shared-leave {
+.shared-page .styled-button.shared-leave {
   align-self: stretch;
   color: var(--danger);
 }
