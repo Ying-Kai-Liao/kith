@@ -381,7 +381,7 @@ private struct DebugHooks: ViewModifier {
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
                 case "reply-agent-composer", "reply-agent-sent", "reply-agent-sent-long", "reply-group-composer", "reply-group-sent",
-                     "reply-member-group-composer", "reply-member-group-sent":
+                     "reply-member-group-composer", "reply-member-group-sent", "reply-group-new-session":
                     let chat = screen.hasPrefix("reply-member-group") ? DemoScreens.inviteeGroupId
                         : screen.hasPrefix("reply-group") ? DemoScreens.replyGroupId : DemoScreens.chatBotId
                     if let computer = app.accounts.computers.first {

@@ -108,6 +108,7 @@ modes=(
   "demo-routine-bottom|-kithDemoScreens routines -kithRoutine backup-check -kithRoutineScroll end"
   "demo-routine-new|-kithDemoScreens routines -kithRoutine new"
   "demo-routine-when|-kithDemoScreens routines -kithRoutine when"
+  "demo-reply-group-new-session|-kithDemoScreens reply-group-new-session"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
   "demo-feed|-kithDemoScreens feed"

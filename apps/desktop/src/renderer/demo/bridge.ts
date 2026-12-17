@@ -16,7 +16,7 @@ const snapshot: HostSnapshot = {
   dev: false,
   logPath: '',
 }
-const account: AccountState = { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false }
+const account: AccountState = { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false, accounts: [], multiple: false }
 const updates: UpdateState = {
   supported: false, checking: false, availableVersion: null, downloadPercent: null, staged: false, installing: false,
   autoCheck: false, autoDownload: false, lastCheck: null, error: null, waitingForApp: null,
@@ -55,6 +55,7 @@ const bridge: KithBridge = {
     onChange: none,
     signIn: unavailable,
     signOut: async () => {},
+    switchTo: async () => {},
     setProfileImage: async () => 'Changing your photo is unavailable in the demo.',
     token: unavailable,
   },

@@ -3,11 +3,16 @@ import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
 import { IconButton, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
-import { Dialog, ModalHeader, SheetPage, useDismiss } from '../../components/Overlay'
+import { Dialog, ModalHeader, Sheet, SheetPage, useDismiss } from '../../components/Overlay'
 import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { parseLabels } from '@shared/room-labels'
+import { answerRule, inTheRoom, invitedRows } from '@shared/room-people'
+import { AddPersonSheet } from '../thread/AddPersonSheet'
+import { seenLine } from '../thread/RoomPeople'
+import { useRoomFacts } from '../thread/room-facts'
+import '../thread/room-people.css'
 import { errorText } from './drafts'
 import { AutoTextArea } from './parts'
 import './bots.css'
@@ -77,8 +82,9 @@ export function GroupEditorView({ group, members: initialMembers = [] }: { group
             <input className="field-box" value={labels} placeholder="launch, q4 plan" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />
             <Text as="div" size="caption" tone="tertiary" className="group-note">Up to 5, separated by commas. They filter the room list.</Text>
           </VStack>
+          {current && store.isOwner ? <PeopleSection group={current} /> : null}
           <VStack>
-            <div className="group-section-title">Members</div>
+            <div className="group-section-title">Agents and bots</div>
             {picked.map((bot) => (
               <div key={bot.id} className="member-row fade-in">
                 <BotAvatar bot={bot} size={32} animated={false} />
@@ -92,7 +98,7 @@ export function GroupEditorView({ group, members: initialMembers = [] }: { group
                   className="field-box fade-in group-search"
                   autoFocus
                   value={query}
-                  placeholder="Search bots"
+                  placeholder="Search agents and bots"
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && candidates[0]) toggle(candidates[0].id)
@@ -112,10 +118,10 @@ export function GroupEditorView({ group, members: initialMembers = [] }: { group
                 <span className="member-add-icon">
                   <Icon name="plus" size={16} color="var(--secondary)" />
                 </span>
-                <Text tone="secondary" className="member-name">Add Member</Text>
+                <Text tone="secondary" className="member-name">Add Agent or Bot</Text>
               </button>
             ) : null}
-            <Text as="div" size="caption" tone="tertiary" className="group-note">Everyone answers in turn unless you @mention someone.</Text>
+            <Text as="div" size="caption" tone="tertiary" className="group-note">{current && store.isOwner ? <RoomRule group={current} /> : 'Agents answer in turn, or only the ones you @.'}</Text>
           </VStack>
           {error ? <Text size="footnote" tone="danger" className="fade-in">{error}</Text> : null}
           {current ? (
@@ -127,6 +133,72 @@ export function GroupEditorView({ group, members: initialMembers = [] }: { group
       </div>
       <DeleteBotDialog bot={confirmDelete} onClose={() => setConfirmDelete(null)} onDeleted={dismiss} />
     </SheetPage>
+  )
+}
+
+/** Caption under the agents: the rule Room info says, which depends on whether someone has joined. */
+function RoomRule({ group }: { group: Bot }) {
+  const f = useRoomFacts(group)
+  return <>{answerRule(f.model.stays)}</>
+}
+
+/**
+ * Who is in the room, owner only. Rows carry no controls: removing, cancelling and giving agents stay in Room info.
+ * Add Person opens the same sheet as Room info, owned here so the unsaved name, labels and agents stay while it is open.
+ */
+function PeopleSection({ group }: { group: Bot }) {
+  const f = useRoomFacts(group)
+  const [adding, setAdding] = useState(false)
+  const members = inTheRoom(f.model.stays, f.people.people, f.agents)
+  const invited = invitedRows(f.people.invites, f.people.people, group.id, f.agents, Date.now())
+  // Loading, off or unsupported hides the section. Someone with an open stay keeps their row, but nobody can be added.
+  if (!f.enabled) return null
+  const canAdd = f.model.enabled === true
+  const close = () => {
+    setAdding(false)
+    void f.model.load()
+    void f.people.load()
+  }
+  const pic = (name: 'person.crop.circle' | 'person.crop.circle.badge.plus') => (
+    <span className="room-person-pic"><Icon name={name} size={32} color="var(--secondary)" /></span>
+  )
+  return (
+    <VStack>
+      <div className="group-section-title">People</div>
+      <div className="member-row">
+        {pic('person.crop.circle')}
+        <span className="member-name">You</span>
+        <Text size="subheadline" tone="secondary">Owner</Text>
+      </div>
+      {members.map((person) => (
+        <div key={person.personId} className="member-row">
+          {pic('person.crop.circle')}
+          <span className="member-name">{person.name}</span>
+          <Text size="subheadline" tone="secondary">{seenLine(person) ?? ''}</Text>
+        </div>
+      ))}
+      {invited.map((row) => (
+        <div key={row.invite.inviteId} className="member-row">
+          {pic('person.crop.circle.badge.plus')}
+          <span className="member-name">{row.name}</span>
+          <Text size="subheadline" tone="secondary">{row.state === 'ranOut' ? 'Invite ran out' : 'Invited'}</Text>
+        </div>
+      ))}
+      {canAdd ? (
+        <button className="member-row press" onClick={() => setAdding(true)}>
+          <span className="member-add-icon">
+            <Icon name="plus" size={16} color="var(--secondary)" />
+          </span>
+          <Text tone="secondary" className="member-name">Add Person</Text>
+        </button>
+      ) : null}
+      {members.length + invited.length ? (
+        <Text as="div" size="caption" tone="tertiary" className="group-note">People see only what's said after joining. Every card comes to you.</Text>
+      ) : null}
+      <Sheet open={adding} onClose={close} width={420} height={620}>
+        <AddPersonSheet group={group} preset={null} />
+      </Sheet>
+    </VStack>
   )
 }
 
