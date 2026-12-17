@@ -73,9 +73,7 @@ struct PageWebView: UIViewRepresentable {
             guard !started else { return }
             started = true
             Task { @MainActor [weak view, page] in
-                let began = Date()
                 if let rules = await PageHostRules.list() { view?.configuration.userContentController.add(rules) }
-                NSLog("kith page host: rule list ready after %.2fs", Date().timeIntervalSince(began))
                 view?.load(URLRequest(url: page.url))
             }
         }
