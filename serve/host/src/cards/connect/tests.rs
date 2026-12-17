@@ -194,7 +194,7 @@ async fn an_agent_that_already_holds_the_app_is_told_so_and_gets_no_card() {
     assert_eq!(got, json!({"ok": true, "carded": false, "message": format!("already yours: use {APP}")}));
     assert!(w.hub().store.connect_card_open_for("house", APP).is_none());
     // Another agent's holding says nothing about this one.
-    let got = w.ask(&f, "money", SESSION, true).await;
+    let got = w.ask(&f, "money", "8d2c2c1e-2a1d-4b38-9f55-0c1d6f9e0c44", true).await;
     assert_eq!(got["carded"], true);
 }
 
@@ -212,7 +212,7 @@ async fn two_runs_of_one_agent_asking_share_one_card_and_two_agents_get_one_each
     let mine =
         |agent: &str| w.hub().store.cards_open(None).into_iter().filter(|c| c.tool == TOOL && c.agent == agent).count();
     assert_eq!(mine("house"), 1);
-    w.ask(&f, "money", SESSION, false).await;
+    w.ask(&f, "money", "8d2c2c1e-2a1d-4b38-9f55-0c1d6f9e0c44", false).await;
     assert_eq!((mine("house"), mine("money")), (1, 1));
 }
 
@@ -419,8 +419,8 @@ async fn a_granting_row_at_start_grants_again_and_saves_when_no_removal_came() {
 async fn a_granting_row_at_start_takes_the_grant_back_and_voids_when_a_removal_came_since() {
     let w = World::new().await;
     let f = Fake::ready();
-    f.held.lock().unwrap().push("house".into());
     w.ask(&f, "house", SESSION, true).await;
+    f.held.lock().unwrap().push("house".into());
     let (card, _) = w.open("house");
     // The grant landed, the host stopped, then the app was removed and its release finished (the mark is gone, the
     // generation is not).
@@ -499,7 +499,7 @@ async fn one_finished_sign_in_gives_the_asker_the_app_and_turns_another_agents_s
     let w = World::new().await;
     let f = Fake::default();
     w.ask(&f, "house", SESSION, false).await;
-    w.ask(&f, "money", SESSION, false).await;
+    w.ask(&f, "money", "8d2c2c1e-2a1d-4b38-9f55-0c1d6f9e0c44", false).await;
     let (a, _) = w.open("house");
     let (b, _) = w.open("money");
     w.hub().store.connect_set_pending(&a.id, "ca_new", Some("https://link")).unwrap();
@@ -595,8 +595,8 @@ async fn a_card_closed_before_the_mark_takes_no_mark_and_nothing_is_given() {
 async fn a_marked_row_whose_card_closed_anyway_is_taken_back_and_cleared() {
     let w = World::new().await;
     let f = Fake::ready();
-    f.held.lock().unwrap().push("house".into());
     w.ask(&f, "house", SESSION, true).await;
+    f.held.lock().unwrap().push("house".into());
     let (card, _) = w.open("house");
     stopped_while_granting(&w, &card, 0);
     // A closer from an older build.
