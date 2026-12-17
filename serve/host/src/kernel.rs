@@ -68,8 +68,9 @@ pub fn route(args: &[OsString]) -> Route {
         Some("memory") if rest.get(1).and_then(|a| a.to_str()).is_some_and(|v| MEMORY_VERBS.contains(&v)) => {
             Route::Host(host_args(&[], rest))
         }
-        // `kith paths` and `kith kernel ...`: answered here by the kith-kernel crate.
-        Some("paths" | "kernel") => Route::Host(host_args(&[], rest)),
+        // `kith paths` and `kith kernel ...`: answered here by the kith-kernel crate. `kith logs` reads the host's JSON
+        // log (read-only), so it works with the host down.
+        Some("paths" | "kernel" | "logs") => Route::Host(host_args(&[], rest)),
         Some(s) if HOST_INTERNAL.contains(&s) => Route::Host(host_args(&[], rest)),
         _ => kernel(rest),
     }
@@ -424,6 +425,10 @@ mod tests {
         assert_eq!(route(&v(&["kith", "memory", "log", "f"])), Route::Host(v(&["kith serve", "memory", "log", "f"])));
         assert_eq!(route(&v(&["kith", "paths", "--json"])), Route::Host(v(&["kith serve", "paths", "--json"])));
         assert_eq!(route(&v(&["kith", "kernel", "version"])), Route::Host(v(&["kith serve", "kernel", "version"])));
+        assert_eq!(
+            route(&v(&["kith", "logs", "--since", "10m"])),
+            Route::Host(v(&["kith serve", "logs", "--since", "10m"]))
+        );
     }
 
     #[cfg(unix)]

@@ -120,6 +120,7 @@
     "Field.value": { "maxChars": 200 },
     "Field.options": { "min": 2, "max": 12 },
     "ProgressBlock.total": { "min": 1, "max": 1000000 },
+    "ChoiceBlock.until": { "min": 0, "max": 9007199254740991 },
     "ProgressBlock.label": { "minChars": 1, "maxChars": 60 },
     "ProgressBlock.unit": { "maxChars": 16 },
     "LinkBlock.label": { "maxChars": 80 },

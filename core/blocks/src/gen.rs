@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "f15f939a44014c1c9e6bc88a9b4ededfd954b375e52f6e42c191c8dca97c7b7b";
+pub const CONTRACT_SHA256: &str = "afc70c4a50e3f627d1d6f5891bfefe00194fa7be64f8948a954c211dd7af85f7";
 
 /// What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1002,6 +1002,10 @@ pub const FIELD_OPTIONS_MAX: usize = 12;
 pub const PROGRESS_BLOCK_TOTAL_MIN: usize = 1;
 /// `ProgressBlock.total` max.
 pub const PROGRESS_BLOCK_TOTAL_MAX: usize = 1_000_000;
+/// `ChoiceBlock.until` min.
+pub const CHOICE_BLOCK_UNTIL_MIN: usize = 0;
+/// `ChoiceBlock.until` max.
+pub const CHOICE_BLOCK_UNTIL_MAX: usize = 9_007_199_254_740_991;
 /// `ProgressBlock.label` minChars.
 pub const PROGRESS_BLOCK_LABEL_MIN_CHARS: usize = 1;
 /// `ProgressBlock.label` maxChars.

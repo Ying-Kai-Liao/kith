@@ -60,7 +60,7 @@ res=$(mktemp "${TMPDIR:-/tmp}/kith-verify-team-res.XXXXXX")
 start=$(date +%s)
 grep -v '^#' "$HERE/checks.tsv" | grep -v '^$' \
   | tr '\t\n' '\0\0' \
-  | xargs -0 -n 4 -P "$jobs" "${BASH_SOURCE[0]}" --one >"$res" 2>&1 || true
+  | xargs -0 -n 4 -P "$jobs" "${BASH_SOURCE[0]}" --one 2>&1 | tee "$res" || true   # tee: each row shows as it finishes
 
 bad=0
 printf '%-28s %-24s %-6s %-6s %s\n' VARIANT PROPERTY WANT GOT STATES

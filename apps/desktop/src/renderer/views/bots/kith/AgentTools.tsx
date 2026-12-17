@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
-import { IconButton, Spinner } from '../../../components/Controls'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../../../store/context'
-import { connectorStatusText, removableSkill, type KithTools } from '@shared/kith-tools'
+import type { KithTools } from '@shared/kith-tools'
 import type { HostClient } from '../../../client/host-client'
+import { AgentToolsView, connectorKey, skillKey } from './AgentToolsView'
 
 /**
  * The connectors and skills a kith agent holds, as `kith <agent> connectors|skills --json` says, each with Remove.
@@ -13,71 +13,62 @@ export function AgentTools({ botId }: { botId: string }) {
   const [tools, setTools] = useState<KithTools | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  // The newest read wins: a slow answer for the agent shown before must not replace this one's.
+  const reads = useRef(0)
 
   const load = async () => {
+    const mine = ++reads.current
     try {
-      setTools(await (await store.ready()).kithTools(botId))
+      const got = await (await store.ready()).kithTools(botId)
+      if (mine !== reads.current) return
+      setTools(got)
       setError(null)
     } catch (e) {
+      if (mine !== reads.current) return
+      // The page says "couldn't load"; why goes to the log.
+      console.warn(`kithTools ${botId}:`, e)
       setError(e instanceof Error ? e.message : String(e))
     }
   }
   useEffect(() => {
+    setTools(null)
+    setError(null)
+    setConfirming(null)
     void load()
+    return () => {
+      reads.current++
+    }
   }, [botId])
 
   const remove = async (key: string, op: (c: HostClient) => Promise<unknown>) => {
     if (busy) return
+    setConfirming(null)
     setBusy(key)
     setError(null)
+    let why: string | null = null
     try {
       await op(await store.ready())
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      why = e instanceof Error ? e.message : String(e)
     }
+    // Read again either way; a successful read clears the error, so the failed Remove's reason goes back after it.
     await load()
+    if (why) setError(why)
     setBusy(null)
   }
 
-  const failed = (what: string, why: string | null) => (why ? <p className="kith-muted kith-failed" role="alert">Couldn't read {what}: {why}</p> : null)
-  const connectors = tools?.connectors.filter((c) => c.status !== 'not granted') ?? []
   return (
-    <section className="details-section">
-      <span className="details-section-title">Connectors and skills</span>
-      <div className="outlined-card kith-card">
-        {!tools && !error ? <p className="kith-muted kith-loading" role="status"><Spinner size={12} /> Reading…</p> : null}
-        {error ? <p className="kith-muted kith-failed" role="alert">{error}</p> : null}
-        {tools ? (
-          <>
-            {failed('connectors', tools.connectorsError)}
-            {failed('skills', tools.skillsError)}
-            {connectors.map((c) => (
-              <div key={`c:${c.name}`} className="kith-item" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <strong className="kith-ellipsis">{c.name}</strong>
-                  <p className="kith-muted kith-ellipsis">{connectorStatusText(c)}{c.declared ? ' · part of its package' : ''}</p>
-                </div>
-                {busy === `c:${c.name}` ? <Spinner size={12} /> : (
-                  <IconButton title={`Remove ${c.name}`} icon="trash" onClick={() => void remove(`c:${c.name}`, (client) => client.kithDisconnect(botId, c.name))} />
-                )}
-              </div>
-            ))}
-            {tools.skills.map((s) => (
-              <div key={`s:${s.name}`} className="kith-item" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <strong className="kith-ellipsis">{s.name}</strong>
-                  <p className="kith-muted kith-ellipsis" title={s.description}>{s.kind === 'linked' ? 'From GitHub' : s.kind === 'learned' ? 'Learned' : 'Its own'}{s.description ? ` · ${s.description}` : ''}</p>
-                </div>
-                {!removableSkill(s) ? null : busy === `s:${s.name}` ? <Spinner size={12} /> : (
-                  <IconButton title={`Remove ${s.name}`} icon="trash" onClick={() => void remove(`s:${s.name}`, (client) => client.kithSkillRemove(botId, s.name))} />
-                )}
-              </div>
-            ))}
-            {!connectors.length && !tools.skills.length && !tools.connectorsError && !tools.skillsError
-              ? <p className="kith-muted">None yet. Add some from Extensions.</p> : null}
-          </>
-        ) : null}
-      </div>
-    </section>
+    <AgentToolsView
+      tools={tools}
+      error={error}
+      busy={busy}
+      confirming={confirming}
+      retry={() => { setError(null); void load() }}
+      ask={setConfirming}
+      cancel={() => setConfirming(null)}
+      removeConnector={(c) => void remove(connectorKey(c), (client) => client.kithDisconnect(botId, c.name))}
+      removeSkill={(s) => void remove(skillKey(s), (client) => client.kithSkillRemove(botId, s.name))}
+    />
   )
 }

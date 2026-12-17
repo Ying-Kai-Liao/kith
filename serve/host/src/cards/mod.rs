@@ -32,6 +32,8 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 const WINDOW_KEY: &str = "cards.live_window_s";
+/// The longest live window `cards.live_window_s` may set.
+pub(crate) const WINDOW_MAX_S: u64 = 600;
 const EXPIRY_KEY: &str = "cards.expiry_hours";
 const RESUME_KEY: &str = "cards.resume";
 const DEFAULT_WINDOW: Duration = Duration::from_secs(90);
@@ -51,7 +53,7 @@ pub struct Settings {
 pub fn settings(store: &Store) -> Settings {
     let num = |k: &str| store.kv_get(k).and_then(|v| v.trim().parse::<u64>().ok());
     Settings {
-        window: num(WINDOW_KEY).map_or(DEFAULT_WINDOW, |s| Duration::from_secs(s.min(600))),
+        window: num(WINDOW_KEY).map_or(DEFAULT_WINDOW, |s| Duration::from_secs(s.min(WINDOW_MAX_S))),
         expiry_ms: num(EXPIRY_KEY)
             .map_or(DEFAULT_EXPIRY_MS, |h| i64::try_from(h.clamp(1, 24 * 30) * 3_600_000).unwrap_or(DEFAULT_EXPIRY_MS)),
         resume: !matches!(store.kv_get(RESUME_KEY).as_deref(), Some("off" | "false" | "0")),

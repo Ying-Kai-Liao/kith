@@ -1,0 +1,170 @@
+/* The Feed in the main pane (the designer's Mac Feed: asks first, then what happened): a 720 column like the project
+   page, posts as flat rows between hairlines, the asks above in their own cards. */
+.fd-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+.fd-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.fd-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 36px 44px 64px;
+  box-sizing: content-box;
+  display: flex;
+  flex-direction: column;
+}
+.fd-asks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+
+/* "2 more asks · ... Review" */
+.fd-more-asks {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 10px;
+  border-radius: 14px;
+  background: var(--kith-panel);
+}
+.fd-more-faces { display: inline-flex; flex: none; }
+.fd-more-faces > * + * { margin-left: -8px; }
+.fd-more-text { flex: 1; min-width: 0; font: 400 calc(13.5px * var(--scale)) / 1.35 var(--font-ui); color: var(--kith-muted); }
+.fd-more-text b { font-weight: 600; color: var(--kith-ink); }
+.fd-review {
+  flex: none;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 17px;
+  background: var(--kith-ink);
+  color: var(--background);
+  font: 600 calc(13.5px * var(--scale)) / 1 var(--font-ui);
+}
+.fd-review:hover { opacity: 0.88; }
+
+/* A post */
+.fd-card {
+  display: flex;
+  gap: 14px;
+  padding: 20px 4px;
+  border-top: 1px solid var(--kith-line);
+  cursor: default;
+  border-radius: 4px;
+  outline: none;
+}
+.fd-asks + .fd-card, .fd-card:first-child { border-top: 0; }
+.fd-card:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.fd-face { flex: none; width: 36px; }
+.fd-face-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--kith-panel);
+  color: var(--kith-muted);
+  font: 600 calc(13px * var(--scale)) / 1 var(--font-ui);
+}
+.fd-face > .fd-face-letter { width: 36px; height: 36px; }
+.fd-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fd-head { display: flex; align-items: baseline; gap: 6px; font: 400 calc(14px * var(--scale)) / 1.3 var(--font-ui); color: var(--kith-muted); }
+.fd-head b { font-weight: 600; color: var(--kith-ink); }
+.fd-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-tag {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--kith-panel);
+  font: 500 calc(12px * var(--scale)) / 1.3 var(--font-ui);
+}
+.fd-title { margin: 0; font: 600 calc(17px * var(--scale)) / 1.3 var(--font-ui); color: var(--kith-ink); }
+.fd-line { margin: 0; font: 400 calc(15px * var(--scale)) / 1.4 var(--font-ui); color: var(--kith-ink); }
+
+/* Attachments: one per post */
+.fd-merges { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.fd-merge { display: flex; gap: 12px; font: 400 calc(14px * var(--scale)) / 1.4 var(--font-ui); color: var(--kith-ink); }
+.fd-merge code { font: 400 calc(13px * var(--scale)) / 1.4 var(--mono); color: var(--kith-muted); }
+.fd-more { align-self: flex-start; font: 600 calc(13px * var(--scale)) / 1.4 var(--font-ui); color: var(--kith-muted); }
+.fd-runs { display: flex; gap: 4px; margin-top: 10px; }
+.fd-runs span { width: 8px; height: 8px; border-radius: 50%; background: var(--added); }
+.fd-runs span.bad { background: var(--danger); }
+.fd-number { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; color: var(--kith-ink); }
+.fd-number b { font: 700 calc(28px * var(--scale)) / 1.1 var(--font-ui); font-variant-numeric: tabular-nums; }
+.fd-number span { color: var(--kith-muted); font: 400 calc(14px * var(--scale)) / 1.2 var(--font-ui); }
+.fd-number em { font: 500 calc(13px * var(--scale)) / 1.2 var(--font-ui); font-style: normal; }
+.fd-number em { color: var(--kith-muted); }
+.fd-number em.good { color: var(--added); }
+.fd-number em.bad { color: var(--danger); }
+.fd-pagecard, .fd-row, .fd-blocks { margin-top: 10px; }
+.fd-pagecard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: none;
+  padding: 8px 12px 8px 8px;
+  border: 1px solid var(--kith-line);
+  border-radius: 12px;
+  background: var(--background);
+  text-align: left;
+  cursor: pointer;
+}
+.fd-pagecard:hover { background: var(--kith-panel); }
+.fd-shot { display: block; flex: none; width: 72px; height: 54px; border-radius: 8px; object-fit: cover; box-shadow: 0 0 0 1px var(--kith-line); }
+.fd-shot-wait { background: var(--kith-panel); }
+/* A page post with no picture: the page symbol, not a blank square. */
+.fd-shot-icon { display: grid; place-items: center; background: var(--kith-panel); }
+.fd-pagecard-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fd-pagecard-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(14px * var(--scale)) / 1.3 var(--font-ui); color: var(--kith-ink); }
+.fd-pagecard-text small { font: 400 calc(13px * var(--scale)) / 1.3 var(--font-ui); color: var(--kith-muted); }
+.fd-pagecard-text small.bad { color: var(--danger); }
+.fd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--kith-line);
+  border-radius: 12px;
+  text-align: left;
+  font: 400 calc(13px * var(--scale)) / 1.3 var(--font-ui);
+  color: var(--kith-ink);
+}
+button.fd-row { cursor: pointer; }
+button.fd-row:hover { background: var(--kith-panel); }
+.fd-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-row-meta { color: var(--kith-muted); }
+.fd-blocks { border: 1px solid var(--kith-line); border-radius: 12px; padding: 0 12px; }
+
+.fd-empty { padding: 64px 12px; text-align: center; color: var(--kith-muted); font: 400 calc(14px * var(--scale)) / 1.4 var(--font-ui); }
+.fd-earlier {
+  align-self: center;
+  margin-top: 16px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 17px;
+  background: var(--kith-panel);
+  color: var(--kith-ink);
+  font: 600 calc(13px * var(--scale)) / 1 var(--font-ui);
+}
+.fd-earlier:disabled { opacity: 0.5; }
+
+/* The question post's answers: the first filled, the rest quiet. */
+.fd-answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.fd-answer {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 19px;
+  background: var(--kith-panel);
+  color: var(--kith-ink);
+  font: 600 calc(14.5px * var(--scale)) / 1 var(--font-ui);
+}
+.fd-answer.primary { background: var(--kith-ink); color: var(--background); }
+.fd-answer:hover { opacity: 0.88; }
+.fd-answer:disabled { opacity: 0.5; }
+.fd-question { padding-top: 8px; }
+.fd-asks .fd-card { border-top: 0; }
+
+/* The limit card above, at the Feed's sizes (the chat keeps its own): header 14, headline 16. */
+.fd-asks .lc-heading { font-size: calc(14px * var(--scale)); }
+.fd-asks .lc-title { font-size: calc(16px * var(--scale)); }
+.fd-asks .lc-line { font-size: calc(14px * var(--scale)); }

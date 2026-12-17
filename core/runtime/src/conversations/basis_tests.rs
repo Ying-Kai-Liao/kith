@@ -337,22 +337,44 @@ fn claim_turn_again(c: &mut Core, t: i64) -> i64 {
 }
 
 #[test]
-fn a_second_conversation_for_one_agent_room_and_epoch_refuses() {
+fn a_second_conversation_for_one_agent_room_and_epoch_is_never_made() {
     let (_t, mut c) = open();
-    basis::ensure_room(&mut c, "c1", "echo", "claude", "r1", 1, 10).expect("first");
+    let first =
+        basis::ensure_room(&mut c, Some("c1"), "echo", "claude", "r1", 1, true, 10).expect("first");
+    assert_eq!(first, "c1");
     // The same id again is the same conversation.
-    basis::ensure_room(&mut c, "c1", "echo", "claude", "r1", 1, 11).expect("again");
-    let e = basis::ensure_room(&mut c, "c2", "echo", "claude", "r1", 1, 12).expect_err("second");
-    assert!(e.to_string().contains("a second one is refused"), "{e}");
-    // Another epoch, another room, another agent: each its own.
-    basis::ensure_room(&mut c, "c3", "echo", "claude", "r1", 2, 13).expect("next epoch");
-    basis::ensure_room(&mut c, "c4", "echo", "claude", "r2", 1, 14).expect("other room");
-    basis::ensure_room(&mut c, "c5", "other", "claude", "r1", 1, 15).expect("other agent");
-    // An id that names another epoch's conversation is refused.
-    let e =
-        basis::ensure_room(&mut c, "c1", "echo", "claude", "r1", 2, 16).expect_err("wrong epoch");
+    let again =
+        basis::ensure_room(&mut c, Some("c1"), "echo", "claude", "r1", 1, true, 11).expect("again");
+    assert_eq!(again, "c1");
+    // Another id for the epoch is answered the epoch's own conversation (a caller that lost it gets it back); none is made.
+    let lost =
+        basis::ensure_room(&mut c, Some("c2"), "echo", "claude", "r1", 1, true, 12).expect("lost");
+    assert_eq!(lost, "c1");
+    let none =
+        basis::ensure_room(&mut c, None, "echo", "claude", "r1", 1, true, 12).expect("no id");
+    assert_eq!(none, "c1");
+    assert_eq!(count(&c, "SELECT count(*) FROM conversations"), 1);
+    // Another epoch, another room, another agent: each its own; with no id the core makes one.
+    basis::ensure_room(&mut c, Some("c3"), "echo", "claude", "r1", 2, true, 13)
+        .expect("next epoch");
+    basis::ensure_room(&mut c, Some("c4"), "echo", "claude", "r2", 1, true, 14)
+        .expect("other room");
+    basis::ensure_room(&mut c, Some("c5"), "other", "claude", "r1", 1, true, 15)
+        .expect("other agent");
+    let made = basis::ensure_room(&mut c, None, "echo", "claude", "r1", 3, true, 15)
+        .expect("core's own id");
+    assert_eq!(made.len(), 32, "{made}");
+    let again =
+        basis::ensure_room(&mut c, None, "echo", "claude", "r1", 3, true, 16).expect("same");
+    assert_eq!(again, made);
+    // An id that names another epoch's conversation is refused, and so is one of another agent in the same room and epoch.
+    let e = basis::ensure_room(&mut c, Some("c1"), "echo", "claude", "r1", 2, true, 16)
+        .expect_err("wrong epoch");
     assert!(e.to_string().contains("is not the conversation"), "{e}");
-    // An enqueue for a new id under a taken key is refused too, and wrote no turn.
+    let e = basis::ensure_room(&mut c, Some("c5"), "echo", "claude", "r1", 1, true, 16)
+        .expect_err("another agent's");
+    assert!(e.to_string().contains("is not the conversation"), "{e}");
+    // An enqueue for a new id under a taken key is refused (R-g), and wrote no turn.
     let e = refused(basis::enqueue(
         &mut c,
         &new_turn("c9", "room-r1"),
@@ -366,7 +388,7 @@ fn a_second_conversation_for_one_agent_room_and_epoch_refuses() {
 #[test]
 fn an_older_epoch_conversation_takes_the_owners_turns_only() {
     let (_t, mut c) = open();
-    basis::ensure_room(&mut c, "old", "echo", "claude", "r1", 1, 10).expect("epoch 1");
+    basis::ensure_room(&mut c, Some("old"), "echo", "claude", "r1", 1, true, 10).expect("epoch 1");
     // The room is at epoch 2 now: a room turn names it and goes to its own conversation, not the old one.
     let mut b = room_basis(&["ann"], "ann", Chain::Root(1));
     b.join_epoch = Some(2);
@@ -532,7 +554,8 @@ fn the_room_rules_hold_for_a_turn_that_names_no_room_field() {
     let e = refused(enqueue_turn(&mut c, &new_turn("c1", "room-r1"), 10));
     assert!(e.contains("room principal"), "{e}");
     // A room conversation takes the owner's plain turn and nobody else's.
-    basis::ensure_room(&mut c, "rc", "echo", "claude", "r1", 1, 10).expect("room conversation");
+    basis::ensure_room(&mut c, Some("rc"), "echo", "claude", "r1", 1, true, 10)
+        .expect("room conversation");
     let e = refused(enqueue_turn(&mut c, &new_turn("rc", "ann"), 11));
     assert!(e.contains("room conversation"), "{e}");
     enqueue_turn(&mut c, &new_turn("rc", OWNER), 12).expect("the owner's");

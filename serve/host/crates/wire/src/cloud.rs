@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "d4d82a1042c8a459158b18a25cb987dfd4a01ae447675e93dd83668e74e1accb";
+pub const CONTRACT_SHA256: &str = "023e38f44402aee1453b86f9eba9e8ac512edc575c2fb1bcf860b2a230414edf";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -566,6 +566,8 @@ pub struct CloudComputer {
     pub access: Option<ComputerAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<ComputerRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -728,6 +730,29 @@ pub struct Membership {
     pub name: Option<String>,
 }
 
+/// A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HostLeft {
+    pub membership_id: String,
+    pub user_id: String,
+    pub invite_id: String,
+    pub left_at: i64,
+}
+
+/// Body of a leave: the membership the caller holds on that computer (a late copy naming an older one changes nothing).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaveComputer {
+    pub membership_id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftAck {
+    pub membership_ids: Vec<String>,
+}
+
 /// An active bot device of this computer.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -761,6 +786,8 @@ pub struct HostState {
     pub peers: Option<Vec<HostPeer>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contacts: Option<Vec<HostContact>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<Vec<HostLeft>>,
 }
 
 /// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner made the contact (invited or added the other account) and absent from a cloud that predates it: a host then takes it as true; it stays for old hosts, which only end a contact they made. ender says who ended it (null while live; absent from a cloud that predates codes, a host then reads it from endedBy). base is the contact's fresh start: a re-live after an end raises it, and a person made at an older base is forgotten whole. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
@@ -1271,6 +1298,10 @@ pub mod path {
     pub fn host_revoke_invite(invite_id: &str) -> String {
         format!("/v1/host/invites/{invite_id}/revoke")
     }
+    pub fn leave_computer(computer_id: &str) -> String {
+        format!("/v1/computers/{computer_id}/leave")
+    }
+    pub const HOST_LEFT_ACK: &str = "/v1/host/left/ack";
     pub fn host_revoke_membership(membership_id: &str) -> String {
         format!("/v1/host/memberships/{membership_id}/revoke")
     }
@@ -1502,6 +1533,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "HostGrant" => serde_json::from_value::<HostGrant>(value).map(drop),
         "HostAccessRequest" => serde_json::from_value::<HostAccessRequest>(value).map(drop),
         "Membership" => serde_json::from_value::<Membership>(value).map(drop),
+        "HostLeft" => serde_json::from_value::<HostLeft>(value).map(drop),
+        "LeaveComputer" => serde_json::from_value::<LeaveComputer>(value).map(drop),
+        "LeftAck" => serde_json::from_value::<LeftAck>(value).map(drop),
         "BotDevice" => serde_json::from_value::<BotDevice>(value).map(drop),
         "HostState" => serde_json::from_value::<HostState>(value).map(drop),
         "HostContact" => serde_json::from_value::<HostContact>(value).map(drop),
