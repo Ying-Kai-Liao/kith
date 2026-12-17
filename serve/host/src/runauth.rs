@@ -24,7 +24,7 @@
 //! `requestSecret` (`{"token", "method": "requestSecret", "service", "purpose"}`) is the owner run's way to ask for a
 //! service's key (`cards::secret`): it makes a card in the owner's chat and answers at once `{"ok": true, "carded":
 //! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized", but a room's run is told why
-//! ([`ROOM_SECRET_REFUSAL`]).
+//! ([`room_secret_refusal`]).
 //!
 //! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"? | "blocks"?, "fold"?, "pr"?}`)
 //! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
@@ -926,8 +926,15 @@ pub fn authorize(table: &TokenTable, line: &[u8], peer: PeerInfo) -> Result<Auth
 }
 
 /// What a room's run is told when it asks for a key: its token holds the room's people, so a key given to it would work
-/// for them as well.
-pub const ROOM_SECRET_REFUSAL: &str = "Keys can't be asked for in a room with guests: the key would work for them too. Don't ask again or try another way. Say in the room that this step needs Kai, and that Kai can give you the key in your own chat with Kai.";
+/// for them as well. `authorize_with` is sync and says "the owner"; `handle_request` puts the owner's name in.
+/// The owner as a refusal names them when the host has no name for them.
+const OWNER_FALLBACK: &str = "the owner";
+
+pub fn room_secret_refusal(owner: &str) -> String {
+    format!(
+        "Keys can't be asked for in a room with guests: the key would work for them too. Don't ask again or try another way. Say in the room that this step needs {owner}, and that {owner} can give you the key in your own chat with {owner}."
+    )
+}
 
 /// Checks a request line without running anything. Every token failure reads the same to the caller, so a probe
 /// learns nothing about which tokens exist. `guest` is asked for a token the host's own table does not hold: the
@@ -1005,7 +1012,7 @@ pub fn authorize_with(
             if identity.scope != TokenScope::OwnerAsk {
                 // A room's run is told why (no card is opened): a key asked for there would work for the guests too.
                 if !identity.members.is_empty() {
-                    return Err(Response::refused(ROOM_SECRET_REFUSAL));
+                    return Err(Response::refused(&room_secret_refusal(OWNER_FALLBACK)));
                 }
                 return Err(Response::refused("not authorized"));
             }
@@ -1145,6 +1152,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
         }
         _ => None,
     };
+    let guest_agent = guest.as_ref().map(|g| g.agent.clone());
     match authorize_with(table, line, peer, |_| guest) {
         Ok(Authorized { identity, ask: Some(ask), .. }) => match hub() {
             Some(hub) => {
@@ -1225,6 +1233,14 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
         },
         // `authorize_with` makes no other kind of job: a method either asks for a card or makes an access call.
         Ok(Authorized { ask: None, access: None, .. }) => Response::refused("unknown method"),
+        // A room's refused key ask names the owner as the owner record has them (the sync refusal said "the owner").
+        Err(refused) if refused == Response::refused(&room_secret_refusal(OWNER_FALLBACK)) => {
+            let owner = match &guest_agent {
+                Some(agent) => crate::api::roles::owner_name(agent).await,
+                None => None,
+            };
+            Response::refused(&room_secret_refusal(owner.as_deref().unwrap_or(OWNER_FALLBACK)))
+        }
         Err(refused) => refused,
     }
 }
@@ -1971,9 +1987,12 @@ mod tests {
         let line = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
         assert_eq!(
             authorize(&t, line.to_string().as_bytes(), peer(6)),
-            Err(Response::refused(ROOM_SECRET_REFUSAL)),
+            Err(Response::refused(&room_secret_refusal("the owner"))),
             "no card, and a reason the agent can pass on"
         );
+        let said = room_secret_refusal("Ann");
+        assert!(said.contains("needs Ann, and that Ann can give you the key in your own chat with Ann"), "{said}");
+        assert!(!said.contains("Kai"), "the owner is named from the record, never a literal");
         let mut plain = room_run("sam", &[]);
         plain.run_id = "r-plain".into();
         let g = RunGrant::issue(&t, plain).unwrap();
@@ -2218,7 +2237,10 @@ mod tests {
         g.bind_local(8);
         // The one other refusal with its own words (I6): a key can't be asked for in a room with guests.
         let secret = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
-        assert_eq!(authorize(&t, secret.to_string().as_bytes(), peer(8)), Err(Response::refused(ROOM_SECRET_REFUSAL)));
+        assert_eq!(
+            authorize(&t, secret.to_string().as_bytes(), peer(8)),
+            Err(Response::refused(&room_secret_refusal("the owner")))
+        );
         for line in [
             json!({"token": g.token, "method": "consumeOnce", "tool": "Bash", "input": {}}),
             json!({"token": g.token, "method": "cardsHistory"}),
