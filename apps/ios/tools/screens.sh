@@ -210,6 +210,7 @@ modes=(
   "demo-room-add|-kithDemoScreens room-add"
   "demo-room-grok|-kithDemoScreens room-grok"
   "demo-room-info|-kithDemoScreens room-info"
+  "demo-group-editor-people|-kithDemoScreens room-editor-people"
   "demo-call|-kithDemoScreens call"
   "demo-incoming-call|-kithDemoScreens incoming-call"
   "demo-people-menu|-kithDemoScreens people-menu"

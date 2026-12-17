@@ -82,8 +82,7 @@ public struct RoomInfoView: View {
 
     /// The room's rule, said once: it changes when a person joins (an invite alone doesn't).
     private var answerRule: String {
-        let joined = roomPeople?.stays.contains { $0.leftGen == nil } == true
-        return joined ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
+        RoomPeopleStore.answerRule(roomPeople)
     }
 
     @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
