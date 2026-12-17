@@ -6593,6 +6593,130 @@
   ]
  },
  {
+  "name": "settings-set-guest-engine-and-model",
+  "command": "settings",
+  "needs": "rust",
+  "program": {
+   "old": [
+    "python3",
+    "{KERNEL}/lib/kith_settings.py"
+   ],
+   "new": [
+    "{BIN}",
+    "kernel",
+    "settings",
+    "--kernel",
+    "{KERNEL}"
+   ]
+  },
+  "env": {
+   "KITH_STATE": "{HOME}/.kith",
+   "KITH_AUTH": "{HOME}/auth.json",
+   "TZ": "UTC",
+   "KITH_ASK_ID": null,
+   "KITH_AGENT": null,
+   "CLAUDE_CODE_SESSION_ID": null
+  },
+  "setup": [
+   {
+    "write": "home/.kith/settings.json",
+    "text": "{\"plugins\": [\"a@b\"], \"agents\": {\"a\": {\"permission_mode\": \"plan\", \"limit\": 4}}, \"delegation\": {\"chain_cost_cap_usd\": 9}}"
+   }
+  ],
+  "run": [
+   [
+    "set",
+    "guest_harness",
+    "a",
+    "claude-code",
+    "--json"
+   ],
+   [
+    "set",
+    "guest_harness",
+    "a",
+    "claude"
+   ],
+   [
+    "set",
+    "guest_model",
+    "a",
+    "claude-opus-4-5[1m]",
+    "--json"
+   ],
+   [
+    "guest_harness",
+    "a"
+   ],
+   [
+    "guest_model",
+    "a"
+   ],
+   [
+    "guest_model",
+    "b"
+   ],
+   [
+    "set",
+    "guest_harness",
+    "a",
+    "codex",
+    "--json"
+   ],
+   [
+    "set",
+    "guest_harness",
+    "a",
+    "nope"
+   ],
+   [
+    "set",
+    "guest_model",
+    "a",
+    "gpt 6",
+    "--json"
+   ],
+   [
+    "set",
+    "guest_model",
+    "a",
+    "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+   ],
+   [
+    "set",
+    "guest_model",
+    "a",
+    "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+   ],
+   [
+    "set",
+    "guest_model",
+    "b"
+   ],
+   [
+    "set",
+    "guest_harness",
+    "a",
+    "default",
+    "--json"
+   ],
+   [
+    "set",
+    "guest_model",
+    "a",
+    "default"
+   ],
+   [
+    "guest_harness",
+    "a"
+   ]
+  ],
+  "normalize": [],
+  "ignore": [
+   "/\\.claude/"
+  ]
+ },
+ {
   "name": "settings-set-at-limit-ask",
   "command": "settings",
   "needs": "rust",

@@ -285,6 +285,35 @@
   margin-bottom: 14px;
 }
 
+/* Account pane: the Switch account card's rows. */
+.switch-account-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+}
+.switch-account-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-s, 8px);
+}
+.switch-account-face {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.switch-account-row .kc-sky {
+  flex: none;
+  border-radius: 50%;
+}
+.switch-account-add {
+  min-height: 36px;
+}
+
 /* Account pane: identity, problem cards, device buttons. */
 .settings-identity {
   display: flex;

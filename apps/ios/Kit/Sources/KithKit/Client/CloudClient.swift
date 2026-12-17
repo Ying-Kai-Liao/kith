@@ -73,6 +73,11 @@ public struct CloudClient: Sendable {
         return res.devices
     }
 
+    /// Ends one of the account's devices on every computer; the cloud takes only the caller's own devices.
+    public func revokeDevice(_ deviceId: String) async throws {
+        try await send("DELETE", CloudPath.revokeDevice(deviceId))
+    }
+
     // MARK: computers
 
     /// With a device identity, each computer says whether this device has access.

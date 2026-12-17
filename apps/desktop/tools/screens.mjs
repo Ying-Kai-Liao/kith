@@ -63,6 +63,8 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
+  { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
@@ -74,6 +76,8 @@ const pages = [
   // The Mac chat while an agent works on a long shell command (the real app on the demo host, `?chat`): the transcript
   // scrolled so a bubble sits under the header, the running bar, the sidebar's working row; then the hover toolbar.
   { name: 'chat', path: '/chat.html?chat&system', widths: { wide: 1280 }, height: 900, prepare: scrollChat, extra: hoverChat },
+  // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
+  { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
 ]
 

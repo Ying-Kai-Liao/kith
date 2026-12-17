@@ -8,10 +8,10 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# Confirmed at f9b5e509 (2026-11-17, the re-sync before the claims step): every covered change since the last pin (1720d27e)
-# was read against the models (verification/writer-lock/results4.md, "Added by the re-sync before the claims step"). Move SYNC
+# Confirmed at e901fe63b (2026-12-18, the re-sync after the reaper): every covered change since the last pin (dd3de6c5c)
+# was read against the models (verification/writer-lock/results4.md, "Added by the re-sync of 2026-12-18"). Move SYNC
 # only after the next re-read (CLAUDE.md, TLA+ models).
-SYNC=f9b5e509f476bb88f6203a125ae863369ba03aa9
+SYNC=e901fe63b2c9e4871f7d3483bc518886be51ae7f
 
 FILES=(
   core/stub                           # the start stub: the writer lock (fd CLOEXEC, kept to the engine's exit), redeem, the engine as its child

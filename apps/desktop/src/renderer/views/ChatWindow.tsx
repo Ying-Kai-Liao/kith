@@ -489,7 +489,9 @@ function ChatSplitView() {
       <Dialog
         open={newSessionBot !== null}
         title="Start a new session?"
-        message="The conversation stays here, but the agent starts with a fresh context."
+        message={newSessionBot && isGroup(newSessionBot.bot)
+          ? 'The conversation stays here, but every agent in it starts with a fresh context.'
+          : 'The conversation stays here, but the agent starts with a fresh context.'}
         actions={newSessionBot ? [{ title: 'New session', action: () => newSessionBot.store.newSession(newSessionBot.bot.id) }] : []}
         onClose={() => setNewSessionBot(null)}
       />

@@ -695,6 +695,19 @@ pub(super) fn call_model(machine: &Path, agent: &str) -> String {
     }
 }
 
+/// `agents.<agent>.guest_harness` / `guest_model` of this Mac's settings: the engine (and model) a non-owner's run of an
+/// agent whose own engine can't serve guests runs on. `""` when unset (Claude, Claude Code's default model). A value that
+/// isn't a string reads as unset.
+pub(crate) fn guest_setting(machine: &Path, agent: &str, key: &str) -> String {
+    machine::read(machine)
+        .get("agents")
+        .and_then(|a| a.get(agent))
+        .and_then(|a| a.get(key))
+        .and_then(Value::as_str)
+        .map(|v| v.trim().to_owned())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
