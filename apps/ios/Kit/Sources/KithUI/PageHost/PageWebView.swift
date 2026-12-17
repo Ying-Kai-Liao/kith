@@ -27,9 +27,12 @@ struct PageWebView: UIViewRepresentable {
         view.scrollView.minimumZoomScale = 1
         view.scrollView.maximumZoomScale = 5
         view.scrollView.bouncesZoom = true
-        // Opaque on the app's ground until the page says its own (`ready`): no white flash, no band in dark mode.
+        // Opaque on the app's ground until the page says its own (`ready`): no band in dark mode. Hidden until the page
+        // has run (`ready`) or finished (didFinish / a failure): an opaque web view is white until its first paint, which
+        // a slow first load (a cold simulator) can leave on screen, and the app ground behind it shows meanwhile.
         let ground = UIColor(Palette.background)
         view.isOpaque = true
+        view.alpha = 0
         view.backgroundColor = ground
         view.scrollView.backgroundColor = ground
         view.underPageBackgroundColor = ground
@@ -56,6 +59,7 @@ struct PageWebView: UIViewRepresentable {
         var onOpenDiagram: (PageDiagram) -> Void
         weak var view: WKWebView?
         private var started = false
+        private var revealed = false
 
         init(page: PageHostPage, onOpenLink: @escaping (URL) -> Void, onOpenDiagram: @escaping (PageDiagram) -> Void) {
             self.page = page
@@ -69,9 +73,18 @@ struct PageWebView: UIViewRepresentable {
             guard !started else { return }
             started = true
             Task { @MainActor [weak view, page] in
+                let began = Date()
                 if let rules = await PageHostRules.list() { view?.configuration.userContentController.add(rules) }
+                NSLog("kith page host: rule list ready after %.2fs", Date().timeIntervalSince(began))
                 view?.load(URLRequest(url: page.url))
             }
+        }
+
+        /// Shows the web view, once; later calls (a second `ready`, didFinish after it) do nothing.
+        private func reveal() {
+            guard !revealed, let view else { return }
+            revealed = true
+            UIView.animate(withDuration: 0.12) { view.alpha = 1 }
         }
 
         // MARK: bridge
@@ -85,14 +98,27 @@ struct PageWebView: UIViewRepresentable {
                 view.backgroundColor = color
                 view.scrollView.backgroundColor = color
                 view.underPageBackgroundColor = color
+                reveal()
             case let .openDiagram(diagram):
                 onOpenDiagram(diagram)
             }
         }
 
+        /// The fallback for a page whose script never says `ready`, and for a load that fails: show the view anyway.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            reveal()
+            #if DEBUG
+            openDemoDiagram(in: webView)
+            #endif
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { reveal() }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { reveal() }
+
         #if DEBUG
         /// The Screens demo opens the first diagram once it has drawn, so the viewer can be shot.
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        private func openDemoDiagram(in webView: WKWebView) {
             guard PageHostDemo.opensDiagram else { return }
             Task { @MainActor [weak webView] in
                 _ = try? await webView?.callAsyncJavaScript("""
@@ -158,15 +184,22 @@ enum PageHostRules {
         return (try? JSONSerialization.data(withJSONObject: rules)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
-    private static var compiled: WKContentRuleList?
+    private static var compiling: Task<WKContentRuleList?, Never>?
 
+    /// One compile for the whole app; `prewarm` starts it at launch so a first page does not wait for a cold compile.
     static func list() async -> WKContentRuleList? {
-        if let compiled { return compiled }
-        let list = try? await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "kith-page-host-net-v1", encodedContentRuleList: json)
-        compiled = list
+        if compiling == nil {
+            compiling = Task { @MainActor in
+                try? await WKContentRuleListStore.default().compileContentRuleList(
+                    forIdentifier: "kith-page-host-net-v1", encodedContentRuleList: json)
+            }
+        }
+        let list = await compiling?.value
+        if list == nil { compiling = nil }  // a failed compile is tried again by the next page
         return list
     }
+
+    static func prewarm() { Task { _ = await list() } }
 }
 
 /// Safari for a tapped http(s) link: the page's web view never leaves the page.
@@ -175,4 +208,9 @@ struct SafariView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+/// Called once at app start: the rule list compiles while the person is still on the home screen.
+public enum PageHostStartup {
+    @MainActor public static func prewarm() { PageHostRules.prewarm() }
 }
