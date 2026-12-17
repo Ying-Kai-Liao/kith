@@ -15,6 +15,8 @@ export interface HiddenRow {
   computerName: string | null
   /** False while the host can't be reached: Unhide would only roll back. */
   canUnhide: boolean
+  /** The computer's store this agent lives on (two computers can each have an agent with the same id); absent in the dev gallery. */
+  host?: BotStore
 }
 
 function rowsOf(hosts: BotStore[]): HiddenRow[] {
@@ -25,6 +27,7 @@ function rowsOf(hosts: BotStore[]): HiddenRow[] {
       computer: many ? host.computer : null,
       computerName: many ? host.hostName : null,
       canUnhide: host.connection.kind === 'online',
+      host,
     })),
   )
 }
@@ -51,12 +54,11 @@ export function useHiddenAgents(): { count: number; hosts: BotStore[] } | null {
 /** The sheet body: every hidden agent on the owned computers, each with one Unhide (the same host field the iPhone sets). */
 export function HiddenAgents({ hosts }: { hosts: BotStore[] }) {
   useModels(hosts)
-  const unhide = (bot: Bot) => hosts.find((h) => h.hiddenBots.some((b) => b.id === bot.id))?.setHidden(bot, false)
-  return <HiddenAgentsList rows={rowsOf(hosts)} onUnhide={unhide} />
+  return <HiddenAgentsList rows={rowsOf(hosts)} onUnhide={(row) => row.host?.setHidden(row.bot, false)} />
 }
 
 /** The list alone (the dev gallery draws it from fixed rows). Unhide puts the agent back in the sidebar at once and the row goes. */
-export function HiddenAgentsList({ rows, onUnhide }: { rows: HiddenRow[]; onUnhide: (bot: Bot) => void }) {
+export function HiddenAgentsList({ rows, onUnhide }: { rows: HiddenRow[]; onUnhide: (row: HiddenRow) => void }) {
   if (rows.length === 0) {
     return (
       <VStack gap={4} className="settings-stack">
@@ -79,7 +81,7 @@ export function HiddenAgentsList({ rows, onUnhide }: { rows: HiddenRow[]; onUnhi
               </HStack>
             ) : null}
           </VStack>
-          <Button kind="secondary" disabled={!row.canUnhide} title={row.canUnhide ? undefined : 'This computer is not reachable'} onClick={() => onUnhide(row.bot)}>Unhide</Button>
+          <Button kind="secondary" disabled={!row.canUnhide} title={row.canUnhide ? undefined : 'This computer is not reachable'} onClick={() => onUnhide(row)}>Unhide</Button>
         </HStack>
       ))}
     </VStack>
