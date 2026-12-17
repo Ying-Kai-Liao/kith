@@ -9,6 +9,7 @@ private final class Cloud: PersonChatCloud, @unchecked Sendable {
     var sent: [PcSend] = []
     init(contacts: [Contact]) { self.contacts = contacts }
     func listContacts() async throws -> [Contact] { contacts }
+    func setContactMute(_ contactId: String, muted: Bool) async throws -> Contact { contacts.first { $0.contactId == contactId }! }
     func sendPersonChat(_ contactId: String, _ message: PcSend) async throws -> PcSent {
         sent.append(message)
         return PcSent(status: sent.filter { $0.msgId == message.msgId }.count > 1 ? .duplicate : .ok, msgId: message.msgId)

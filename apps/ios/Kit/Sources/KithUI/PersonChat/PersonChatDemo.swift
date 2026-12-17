@@ -12,7 +12,7 @@ extension DemoScreens {
 extension DemoScreens {
     /// The `people-share-*` shots, and the agent page's `share-sheet` and `share-link`, which list the people added.
     public static var isPeopleShare: Bool {
-        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name == "person-accounts" || name == "share-sheet" || name == "share-link"
+        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name == "person-accounts" || name == "person-mute" || name == "person-muted" || name == "share-sheet" || name == "share-link"
     }
     public static let peopleShareContactId = "ben"
     /// The two shots seen from the other account: Kai's chat with the share card to open, and the stopped one.
@@ -32,6 +32,11 @@ private struct DemoCloud: PersonChatCloud {
     func pcAck(_ msgIds: [String]) async throws {}
     func endContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged { throw URLError(.notConnectedToInternet) }
     func undoEndContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged { throw URLError(.notConnectedToInternet) }
+    func setContactMute(_ contactId: String, muted: Bool) async throws -> Contact {
+        guard var contact = contacts.first(where: { $0.contactId == contactId }) else { throw URLError(.badServerResponse) }
+        contact.muted = muted
+        return contact
+    }
 }
 
 private struct DemoSealer: PersonChatSealer {
@@ -182,6 +187,7 @@ extension DemoScreens {
         }
         var contacts = receiver ? [contact(id, "Kai")]
             : [contact(id, "Ben", email: "ben.r@icloud.com"), contact("jasmine", "Jasmine"), contact("maya", "Maya")]
+        if name == "person-muted" { contacts[0].muted = true }
         if name == "people-share-removed" {
             // Kai removed Ben: the sheet says so and offers Add back.
             contacts[0].live = false
