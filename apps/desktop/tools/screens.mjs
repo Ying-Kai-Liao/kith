@@ -63,6 +63,8 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // Settings › Chat's Hidden agents row, and its sheet on one Mac, on two (one offline) and empty.
+  { name: 'hidden', path: '/hidden.html', widths: { wide: 640 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
