@@ -838,6 +838,11 @@ export class HostClient {
     return this.call<{ folder: PlaceFolder }>('setPlaceFolder', { botId, ...(place.threadId ? { threadId: place.threadId } : {}), ...(place.chat ? { chat: place.chat } : {}), ...selection }, 30_000)
   }
 
+  /** A room's project (`{ project }`), or `{ clear: true }` for each agent's own folder; owner only. Answers the room's `project` (null: none picked). */
+  setRoomProject(room: string, selection: { project: string } | { clear: true }) {
+    return this.call<{ room: string; project: string | null }>('setRoomProject', { room, ...selection }, 30_000)
+  }
+
   /** Bytes per `upload` call: base64 of it stays well under the channel's 1 MiB message. */
   static uploadChunk = 384 * 1024
 
