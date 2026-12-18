@@ -246,6 +246,43 @@ fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>
     }
 }
 
+/// The folder of the `inbox:` file the role declares in capabilities.yaml (`~/` is the user's home), as written and
+/// resolved, once each: an owner's run writes it so it can clear the inbox once it has read it (personal's iCloud
+/// `hq/inbox.txt`). Nothing when there is no such line, the folder does not exist, or it is the home folder, holds it, or
+/// holds anything a box keeps read-only (`roots`: the kernel, `~/.kith`, the agents, the store).
+fn inbox_dirs(caps: &str, user_home: &Path, roots: &[&str]) -> Vec<String> {
+    let Some(file) = caps.lines().find_map(|l| l.strip_prefix("inbox:")) else {
+        return vec![];
+    };
+    let file = file
+        .split(" #")
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['"', '\'']);
+    let file = match file.strip_prefix("~/") {
+        Some(rest) => user_home.join(rest),
+        None => Path::new(file).to_path_buf(),
+    };
+    let Some(dir) = file.parent().filter(|d| d.is_absolute() && d.is_dir()) else {
+        return vec![];
+    };
+    let real = realpath(dir);
+    let holds = |x: &Path| x.starts_with(&real);
+    if holds(&realpath(user_home))
+        || roots
+            .iter()
+            .any(|r| !r.is_empty() && holds(&realpath(Path::new(r))))
+    {
+        return vec![];
+    }
+    let mut v = vec![s(dir)];
+    if real != dir {
+        v.push(s(&real));
+    }
+    v
+}
+
 // ---- the folders of a run
 
 /// Where the run's own folders are.
@@ -678,6 +715,29 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
+    let caps = fs::read(i.pkg.join("capabilities.yaml"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    // The folder of the role's `inbox:` file: the owner's run clears the inbox it reads (a codex box included, below).
+    // Anyone else's run never gets it.
+    let inbox = if owner {
+        let store = s(&p.store);
+        inbox_dirs(
+            &caps,
+            i.user_home,
+            &[
+                &kernel,
+                &s(&realpath(i.kernel)),
+                &state,
+                &agents,
+                &store,
+                &machine,
+            ],
+        )
+    } else {
+        vec![]
+    };
+    writable.extend(inbox.iter().cloned());
     let writable_all: Vec<String> = writable
         .iter()
         .chain(&learned)
@@ -717,6 +777,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 && !dirs.contains(&d)
             {
                 dirs.push(d);
+            }
+        }
+        for d in &inbox {
+            if !dirs.contains(d) {
+                dirs.push(d.clone());
             }
         }
     } else {
@@ -794,9 +859,6 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     }
 
     // Skills load lazily for the owner's runs between agents; off for a guest, a shared room, or a role that says so.
-    let caps = fs::read(i.pkg.join("capabilities.yaml"))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
     let global_skills = |v: &str| {
         caps.lines().any(|l| {
             l.strip_prefix("global_skills:")
@@ -827,6 +889,10 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             let ob = run_outbox_dir(p, &machine, &env);
             if !ob.is_empty() && !dirs.contains(&ob) {
                 dirs.push(ob);
+            }
+            // And the folder of its role's `inbox:` file, so it can clear what it read (the box takes real paths).
+            if let Some(d) = inbox.last().filter(|d| !dirs.contains(d)) {
+                dirs.push(d.clone());
             }
             if let Some(c) = b.cwd {
                 warnings.push(format!(
