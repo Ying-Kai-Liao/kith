@@ -1196,7 +1196,7 @@ async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
 
 #[test]
 fn update_connector_is_the_owners_not_a_members_or_a_bots() {
-    for m in ["updateConnector", "removeConnector", "rollbackConnector"] {
+    for m in ["updateConnector", "removeConnector", "rollbackConnector", "connectorSignOut"] {
         assert!(!roles::member_may(m), "{m} is the owner's");
         assert!(!roles::bot_may(m), "{m} is not for bot guests");
     }

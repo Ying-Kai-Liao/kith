@@ -454,6 +454,25 @@ fn sign_out(store: &Store, id: &str) -> Result<Connector> {
     })
 }
 
+/// The owner's "Sign out" of connector `id` (`connectorSignOut`): forgets the host account's tokens and keeps the
+/// registration, so signing in works again. Other accounts' slots (a guest's or a person's own sign-in) are left alone.
+/// Signing out twice is fine.
+pub fn sign_out_host(store: &Store, id: &str) -> Result<Connector> {
+    let c = market::connectors(store)?
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| anyhow!("That connector is gone."))?;
+    if c.oauth.is_none() {
+        bail!("{} doesn't use a sign-in, so there is nothing to sign out of.", c.name);
+    }
+    // The host account's tokens are the row's, and a slot of its own once it has one (`place_of`): forget both.
+    let slot = slot_name(id, "host", None);
+    if market::vault::exists(store, &slot)? {
+        clear(store, id, &Place::Slot { slot, account: "host".into() })?;
+    }
+    sign_out(store, id)
+}
+
 /// What the `remote` MCP proxy sends to connector `id`: its URL and headers, with a fresh token.
 /// `stale`: the server just said 401, so refresh even if the token looks valid. `held`: the account the caller's grant
 /// names (the caller has been checked, see `market::access`); the owner's terminal has none and gets the host account.
@@ -705,6 +724,49 @@ mod tests {
         market::vault::write(&store, &slot_name("linear", "host", None), &signed_out).unwrap();
         let said = target(&store, "linear", false, &held("linear/host", None)).await.unwrap_err();
         assert_eq!(said.to_string(), "Sign in to Linear in Extensions first.");
+    }
+
+    #[tokio::test]
+    async fn the_owner_signs_out_of_the_host_account_only_and_the_registration_stays() {
+        let store = signed_in_store();
+        let own = Tokens { access_token: "WORKTOKEN".into(), expires_at: Some(now() + 3600), ..Tokens::default() };
+        let work = slot_name("linear", "work", Some("ab12"));
+        market::vault::write(&store, &work, &serde_json::to_string(&own).unwrap()).unwrap();
+        let c = sign_out_host(&store, "linear").unwrap();
+        assert_eq!(c.public()["auth"], "signedOut");
+        let kept = c.oauth.unwrap();
+        assert_eq!((kept.client_id.as_str(), kept.token_endpoint.as_str()), ("c", "https://auth.example/token"));
+        let said = target(&store, "linear", false, &held("linear/host", None)).await.unwrap_err();
+        assert_eq!(said.to_string(), "Sign in to Linear in Extensions first.");
+        // Twice is fine, and another account's sign-in is not touched.
+        assert_eq!(sign_out_host(&store, "linear").unwrap().public()["auth"], "signedOut");
+        let work_target = target(&store, "linear", false, &held("linear/work", Some("ab12"))).await.unwrap();
+        assert_eq!(bearer(&work_target), "Bearer WORKTOKEN");
+    }
+
+    #[tokio::test]
+    async fn signing_out_clears_a_host_slot_too() {
+        let store = signed_in_store();
+        let slot = slot_name("linear", "host", None);
+        let tokens = Tokens { access_token: "SLOT".into(), expires_at: Some(now() + 3600), ..Tokens::default() };
+        market::vault::write(&store, &slot, &serde_json::to_string(&tokens).unwrap()).unwrap();
+        sign_out_host(&store, "linear").unwrap();
+        let said = target(&store, "linear", false, &held("linear/host", None)).await.unwrap_err();
+        assert_eq!(said.to_string(), "Sign in to Linear in Extensions first.");
+    }
+
+    #[test]
+    fn sign_out_refuses_a_connector_with_no_sign_in_and_one_that_is_gone() {
+        let store = signed_in_store();
+        let mut all = market::connectors(&store).unwrap();
+        let mut keyed = all[0].clone();
+        keyed.id = "keyed".into();
+        keyed.oauth = None;
+        all.push(keyed);
+        market::save_connectors(&store, &all).unwrap();
+        let said = sign_out_host(&store, "keyed").unwrap_err();
+        assert_eq!(said.to_string(), "Linear doesn't use a sign-in, so there is nothing to sign out of.");
+        assert_eq!(sign_out_host(&store, "nope").unwrap_err().to_string(), "That connector is gone.");
     }
 
     #[test]
