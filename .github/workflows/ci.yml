@@ -132,7 +132,7 @@ jobs:
       leave_key: ${{ steps.keys.outputs.leave_key }}
       secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' && steps.keys.outputs.secrets_main != 'true' }}
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
-      connect_settle_full: ${{ steps.f.outputs.connect_settle == 'true' && steps.pass_connect_settle.outputs.cache-hit != 'true' }}
+      connect_settle_full: ${{ steps.f.outputs.connect_settle == 'true' && steps.pass_connect_settle.outputs.cache-hit != 'true' && steps.keys.outputs.connect_settle_main != 'true' }}
       connect_settle_key: ${{ steps.keys.outputs.connect_settle_key }}
       procstart: ${{ steps.f.outputs.procstart }}
       ios: ${{ steps.h.outputs.ios }}
@@ -704,7 +704,7 @@ jobs:
   # written only when it succeeded and ran the full rows; revoke's only when every shard leg it ran succeeded. Not in
   # the `ci` gate: a failed save costs a later full run, never a wrong result. The only job here with contents: write.
   model-pass-refs:
-    needs: [changes, revoke-access, writer-lock, thread-writers, thread-writers-slow, schedule-fire, holder-lease, secret-cards, holder-idle, guest-accounts, leave, team-agents, follow-ups, steps-model]
+    needs: [changes, revoke-access, writer-lock, thread-writers, thread-writers-slow, schedule-fire, holder-lease, secret-cards, connect-settle, holder-idle, guest-accounts, leave, team-agents, follow-ups, steps-model]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -723,6 +723,7 @@ jobs:
             ${{ needs.schedule-fire.result }} ${{ needs.changes.outputs.schedule_fire_full }} ${{ needs.changes.outputs.schedule_fire_key }}
             ${{ needs.holder-lease.result }} ${{ needs.changes.outputs.lease_full }} ${{ needs.changes.outputs.lease_key }}
             ${{ needs.secret-cards.result }} ${{ needs.changes.outputs.secrets_full }} ${{ needs.changes.outputs.secrets_key }}
+            ${{ needs.connect-settle.result }} ${{ needs.changes.outputs.connect_settle_full }} ${{ needs.changes.outputs.connect_settle_key }}
             ${{ needs.holder-idle.result }} ${{ needs.changes.outputs.holder_idle_full }} ${{ needs.changes.outputs.holder_idle_key }}
             ${{ needs.guest-accounts.result }} ${{ needs.changes.outputs.guest_accounts_full }} ${{ needs.changes.outputs.guest_accounts_key }}
             ${{ needs.leave.result }} ${{ needs.changes.outputs.leave_full }} ${{ needs.changes.outputs.leave_key }}
