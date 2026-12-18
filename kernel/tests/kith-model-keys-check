@@ -5,6 +5,7 @@
 #   - a model's run.sh reads a repo path outside its inputs (../…, verification/<other>/…, the repo root), or its drift.sh;
 #   - a model job in .github/workflows/ci.yml has no pass key, decides full rows by something else, or saves its marker
 #     without success() (or with always() / continue-on-error), or a job runs a model that has no row in model-keys.tsv;
+#   - job model-pass-refs (main's passes as refs/model-pass/<key>) leaves a model job out;
 #   - a smoke.txt names a row that is not in its checks.tsv (run.sh checks this only after fetching the tools);
 #   - the key does not behave: a drift.sh edit changes it, an input edit does not, or an edit reaches a model it is not
 #     an input of (checked on a throwaway git copy of verification/).
@@ -49,6 +50,9 @@ if [ "${1:-}" = "--selftest" ]; then
   copy always; sed 's/if: success() \&\& needs.changes.outputs.secrets_full/if: always() \&\& needs.changes.outputs.secrets_full/' \
     "$ROOT/.github/workflows/ci.yml" > "$T/always/.github/workflows/ci.yml"
   expect always 'secret-cards: always()' 'a save under always()'
+  copy noref; sed 's/ \${{ needs.leave.result }} / ${{ needs.leaveX.result }} /' \
+    "$ROOT/.github/workflows/ci.yml" > "$T/noref/.github/workflows/ci.yml"
+  expect noref 'leave: model-pass-refs does not save' 'a model job model-pass-refs leaves out'
   copy smoke; printf 'no-such-variant Nothing\n' >> "$T/smoke/verification/revoke/smoke.txt"
   expect smoke "revoke: smoke.txt names 'no-such-variant Nothing'" 'a smoke row not in checks.tsv'
   copy nokey; awk -F'\t' -v OFS='\t' '$1 == "holder-lease" || $1 == "lease" { next } { print }' \
@@ -126,6 +130,10 @@ while IFS=$'\t' read -r m job _; do
   fi
   printf '%s\n' "$b" | $G -q '^[^#]*always()' && { fail "$job: always() in a model job; a failed or cancelled run must save no pass"; ok=0; }
   printf '%s\n' "$b" | $G -q '^[^#]*continue-on-error' && { fail "$job: continue-on-error in a model job; a failed row would still save a pass"; ok=0; }
+  refs=$(job_block model-pass-refs)
+  if ! printf '%s\n' "$refs" | $G -qE "^    needs: \[.*[[ ]${job}[],]" || ! printf '%s\n' "$refs" | $G -qF "needs.${job}.result"; then
+    fail "$job: model-pass-refs does not save its pass as a ref (needs: and needs.${job}.result)"; ok=0
+  fi
   saves=$(printf '%s\n' "$b" | awk 'f { print; f = 0 } /uses: actions\/cache\/save@/ { f = 1 }')
   printf '%s\n' "$saves" | $G -v 'if: success() && ' | $G -q . && { fail "$job: a save whose if does not start with success() &&"; ok=0; }
   [ "$ok" = 1 ] && echo "ok   $job: full rows by its pass key ($m), marker saved only after they pass"
