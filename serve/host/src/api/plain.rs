@@ -3,9 +3,9 @@
 //! terminals; the app shows one plain sentence. Text written for the person (`UserError` and the other user-facing
 //! errors) never comes here.
 
-/// Pieces of text that only a program, a crate or the core's method list says.
+/// Pieces of text that only a program or a crate says (the passthrough always carries "core-call:"). A setting's own refusal, "x is not one of a, b", is written for the person and stays.
 /// Narrow on purpose: other texts that name kith-auth are written for an agent or a terminal and are matched by their words.
-const INTERNAL: &[&str] = &["kith-auth:", "core-call", "authority moved", "is not one of"];
+const INTERNAL: &[&str] = &["kith-auth:", "core-call:", "authority moved"];
 
 /// The sentence a person reads, put on an error as its outermost context: the original error stays under it, so
 /// `downcast` and `is::<CoreDown>()` still see it and refusals stay refusals. Only the shown text changes.
@@ -56,6 +56,7 @@ mod tests {
         let said = "kith-auth: authority moved to the core, and it gave no answer: core-call: people.secretClose is not one of terminal.open";
         assert!(leaks(said));
         assert!(!leaks("Couldn't connect Linear. Nothing changed."));
+        assert!(!leaks("effort `max` is not one of low, medium, high"), "a setting's own refusal is for the person");
     }
 
     #[test]
