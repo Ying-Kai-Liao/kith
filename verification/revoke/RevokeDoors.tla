@@ -136,6 +136,11 @@ CONSTANTS
     GrantOn,            \* TRUE = the secret grant for P's own account (agent@P, S-b) is in the model
     GrantNoPerson,      \* BROKEN: the grant is written with no need_person(P) in its step (a removed P gets one)
     ForgetKeepsGrant,   \* BROKEN: removing P leaves the grants made for P (no forget)
+    GrantNoCut,         \* BROKEN: the grant is written for a revoked or suspended P (no secrets::cut_off in its step)
+    \* ---- the host's task grants (cards/mod.rs withdraw_person, cards/access.rs task_grants) ----
+    TaskOn,             \* TRUE = one "for this task" grant of P's (a standing yes of 24 h), given on m1 before any revoke
+    TaskNoCheck,        \* BROKEN: the grant is handed to P's launch with no live check (held_suspended, may use the agent)
+    RemoveKeepsTask,    \* BROKEN: a removal leaves P's task grant held (forget_whole skips withdraw_person)
     \* ---- the host's owed sweep (M3 P8, serve/host/src/terminal/core_holders.rs) ----
     OwedSweeps,         \* TRUE = a revoke sweep the core did not take is OWED (a row in the host store) and retried on the slow tick
     RetryReRevokes,     \* BROKEN: the retry sweeps the person again whatever their state now (a retry after an undo revokes again)
@@ -151,7 +156,8 @@ CONSTANTS
 ASSUME (Switched => CoreGate) /\ (SwitchLag => Switched) /\ (CoreSideShutsGate => CoreOnlyWrite)
 ASSUME NamelessReport => KillSplit
 ASSUME (RouterDoor => Switched) /\ (RouterStale => RouterDoor) /\ ((AlwaysNoMay \/ AlwaysSplit \/ AlwaysBotNoCut \/ DemoteKeeps) => AlwaysOn)
-ASSUME (GrantNoPerson \/ ForgetKeepsGrant) => GrantOn
+ASSUME (GrantNoPerson \/ ForgetKeepsGrant \/ GrantNoCut) => GrantOn
+ASSUME (TaskNoCheck \/ RemoveKeepsTask) => TaskOn
 ASSUME (CoreDoorStart => (RouterDoor /\ GuestDoor /\ CoreDoorHook)) /\ (CoreSlow => CoreDoorStart) /\ ((TimeoutOpen \/ TimeoutKills) => CoreSlow) /\ (ReapLive => CoreDoorStart)
 
 Macs    == {"m1", "m2"}
@@ -220,6 +226,7 @@ VARIABLES
                    \*   (no step reads it): an entry was written while may() was false
 
 CardSt == {"none", "open", "approved", "used", "withdrawn"}
+TaskSt == {"none", "held", "withdrawn"}
 AskState == {"none", "open", "answered", "stopped"}
 
 vars == <<rows, revoked, crev, ver, outbox, net, cloudRevoked, cloudVer, revokes, undos, turn, door, gdoor, cutDone,
@@ -330,7 +337,8 @@ Init ==
     /\ cardst = [m \in Macs |-> "none"]
     /\ cardhit = [m \in Macs |-> FALSE]
     /\ alw = [m \in Macs |-> [mem |-> TRUE, e |-> [w \in Who |-> "none"], chk |-> [w \in Who |-> "none"],
-                              bad |-> [w \in Who |-> FALSE], botAbove |-> FALSE, gr |-> FALSE, grbad |-> FALSE]]
+                              bad |-> [w \in Who |-> FALSE], botAbove |-> FALSE, gr |-> FALSE, grbad |-> FALSE,
+                              grcut |-> FALSE, task |-> "none", taskbad |-> FALSE, taskundo |-> FALSE]]
 
 (* ---- owner ---- *)
 \* From the phone app: the cloud record first; Macs learn by cloud delivery.
@@ -878,7 +886,9 @@ Remove(m) ==
     /\ cardst' = CardsAfter(m, TRUE)
     /\ cardhit' = CardHitAfter(m, TRUE)
     \* forget (write.rs forget): the grants made for agent@P go with the person
-    /\ alw' = IF ForgetKeepsGrant THEN alw ELSE [alw EXCEPT ![m].gr = FALSE]
+    /\ alw' = [alw EXCEPT ![m].gr = IF ForgetKeepsGrant THEN alw[m].gr ELSE FALSE,
+                          \* forget_whole's withdraw_person (no undo left): the task grant ends for good
+                          ![m].task = IF ~RemoveKeepsTask /\ alw[m].task = "held" THEN "withdrawn" ELSE alw[m].task]
     /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, items, ask, wakeOwed, hrev, hat, clk, hops, bdoor, ptick, link, owed, gbox>>
 
 (* ---- P's card and its once grant (core/runtime/src/cards) ---- *)
@@ -956,12 +966,42 @@ AlwaysRemove(m, w) ==
 (* ---- the secret grant for P's own account (S-b): kith-auth grant AGENT@P SERVICE PROFILE, the core's people.secretGrant ---- *)
 \* need_person(P) is read in the same locked step that writes the grant, so it cannot land for an id that was just removed
 \* (a removed id taken again by someone else would otherwise inherit the profile). grbad is the oracle (no step reads it).
+\* The core's secret_grant (secret_writes.rs) also refuses P while P is revoked or suspended (secrets::cut_off on P's row) in
+\* that step: a revoke that found no row to cut must not be followed by one. The cut is read off P's row, so a removed P (no
+\* row) is need_person's to refuse. grcut is its oracle. kith-auth's own do_grant (an unswitched Mac) has need_person only:
+\* not modelled, GrantOn rows are switched (checks.tsv, Known gaps).
 GrantMacs == IF GrantOn THEN {"m1"} ELSE {}
+GrantCut(m) == crev[m].v /\ ~gone[m]
 GrantWrite(m) ==
     /\ GrantOn
     /\ m \in GrantMacs
     /\ GrantNoPerson \/ ~gone[m]
-    /\ alw' = [alw EXCEPT ![m].gr = TRUE, ![m].grbad = (alw[m].grbad \/ gone[m])]
+    /\ GrantNoCut \/ ~Switched \/ ~GrantCut(m)   \* the core's step; kith-auth's do_grant (unswitched) has no cut check
+    /\ alw' = [alw EXCEPT ![m].gr = TRUE, ![m].grbad = (alw[m].grbad \/ gone[m]),
+                          ![m].grcut = (alw[m].grcut \/ (revoked[m] /\ ~gone[m]))]
+    /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, ext4, bdoor, ptick, link, owed, gbox>>
+
+(* ---- the host's task grant (cards/access.rs task_grants; store/cards.rs card_task) ---- *)
+\* The owner's yes "for this task" on an access card of P's: a standing grant handed to each launch of P's conversation for
+\* 24 h, never used up (bound: m1, once, before any revoke). A revoke keeps it (withdraw_person ->
+\* cards_withdraw_person_keeping_tasks: the revoke can be undone); a removal ends it (Remove).
+TaskMacs == IF TaskOn THEN {"m1"} ELSE {}
+TaskYes(m) ==
+    /\ m \in TaskMacs
+    /\ revokes = 0
+    /\ alw[m].task = "none"
+    /\ alw' = [alw EXCEPT ![m].task = "held"]
+    /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, ext4, bdoor, ptick, link, owed, gbox>>
+\* A launch of P is handed the grant only past the live checks of every grant (consume: P may use the agent; held_suspended:
+\* the host store does not hold P suspended). taskbad: it was handed out while P was revoked here (the oracle); taskundo: it
+\* was handed out after an undo (the probe that a revoke kept it). revoked[m] stands for the host store's suspended rows
+\* that held_suspended reads (serve/host/src/cards/access.rs).
+TaskMay(m) == ~revoked[m] /\ MayP(m)
+TaskUse(m) ==
+    /\ m \in TaskMacs
+    /\ alw[m].task = "held"
+    /\ TaskNoCheck \/ TaskMay(m)
+    /\ alw' = [alw EXCEPT ![m].taskbad = alw[m].taskbad \/ revoked[m], ![m].taskundo = alw[m].taskundo \/ undos = 1]
     /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, ext4, bdoor, ptick, link, owed, gbox>>
 
 \* P is made a guest (or leaves the agent): the entries P approved go in the same step (write.rs drop_self_approved, M3).
@@ -1028,6 +1068,8 @@ Next ==
           \/ Remove(m)
           \/ Demote(m)
           \/ GrantWrite(m)
+          \/ TaskYes(m)
+          \/ TaskUse(m)
     \/ \E a, b \in Macs : HExchange(a, b) \/ HExchangeFails(a, b)
     \/ \E m \in Macs, w \in Who :
           \/ Helper(m, w)
@@ -1080,7 +1122,8 @@ TypeOK ==
     /\ cardst \in [Macs -> CardSt]
     /\ cardhit \in [Macs -> BOOLEAN]
     /\ alw \in [Macs -> [mem : BOOLEAN, e : [Who -> AlwaysBy \cup {"none"}], chk : [Who -> AlwaysBy \cup {"none"}],
-                         bad : [Who -> BOOLEAN], botAbove : BOOLEAN, gr : BOOLEAN, grbad : BOOLEAN]]
+                         bad : [Who -> BOOLEAN], botAbove : BOOLEAN, gr : BOOLEAN, grbad : BOOLEAN,
+                         grcut : BOOLEAN, task : TaskSt, taskbad : BOOLEAN, taskundo : BOOLEAN]]
 
 \* Lemma the fix rests on: a Mac with nothing to push that has the cloud's latest version agrees with the cloud.
 SyncAgrees == \A m \in Macs : (~outbox[m] /\ ver[m] = cloudVer) => revoked[m] = cloudRevoked
@@ -1171,13 +1214,20 @@ HandleStampsGrow == [][\A m \in Macs : hat'[m] >= hat[m]]_vars
 HandleStampsMove == [][\A m \in Macs : hrev'[m] # hrev[m] => hat'[m] > hat[m]]_vars
 \* HandleBounded: no stamp is ahead of every real change (a peer's far-future stamp would win over all after it).
 HandleBounded == \A m \in Macs : hat[m] <= clk
-\* NoOrphan: a removed P leaves nothing parked.
-NoOrphan == \A m \in Macs : gone[m] => parked[m] = {}
+\* NoOrphan: a removed P leaves nothing parked, and no task grant. Fails in broken-removal-orphans (parked) and
+\* broken-task-remove-keeps (the task grant alone).
+NoOrphan == \A m \in Macs : gone[m] => (parked[m] = {} /\ alw[m].task # "held")
 \* NoGrantForGone (S-b): a grant is never written for a person who is gone, and removing a person takes their grants.
 \* Fails in broken-grant-no-person and broken-forget-keeps-grant.
 NoGrantForGone == \A m \in Macs : ~alw[m].grbad /\ (gone[m] => ~alw[m].gr)
 \* A grant for P is written (probe: reachable).
 NeverGrantWritten == \A m \in Macs : ~alw[m].gr
+\* NoGrantWhileCut (S-b, secret_writes.rs): no grant for agent@P is written while P is revoked. Fails in broken-grant-no-cut.
+NoGrantWhileCut == \A m \in Macs : ~alw[m].grcut
+\* TaskOnlyIfMay: a task grant is never handed to a launch of P while P is revoked there. Fails in broken-task-no-check.
+TaskOnlyIfMay == \A m \in Macs : ~alw[m].taskbad
+\* A task grant is handed out after an undo (probe: the revoke kept it and the undo brought it back).
+NeverTaskAfterUndo == \A m \in Macs : ~alw[m].taskundo
 \* HandleNoCloud: a handle revoke changes nothing in the cloud.
 HandleNoCloud == [][(hrev' # hrev) => (cloudRevoked' = cloudRevoked /\ cloudVer' = cloudVer)]_vars
 
