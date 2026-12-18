@@ -156,8 +156,12 @@ fn codex(run: &RunInputs) -> Tui {
         argv.push("--dangerously-bypass-approvals-and-sandbox".to_owned());
     }
     if !run.global_skills {
-        argv.extend(["--disable", "plugins", "--disable", "apps"].map(str::to_owned));
+        argv.extend(["--disable", "plugins"].map(str::to_owned));
     }
+    // Codex's built-in apps (Google Calendar and the like) never come with a Kith run, even with global skills: the agent
+    // uses Kith's own connectors, and a failed built-in app would only tell the person to reconnect in plain text.
+    // `features.apps` (config reference, https://learn.chatgpt.com/docs/config-file/config-reference).
+    argv.extend(["--disable", "apps"].map(str::to_owned));
     for d in &run.dirs {
         argv.extend(["--add-dir".to_owned(), d.clone()]);
     }
