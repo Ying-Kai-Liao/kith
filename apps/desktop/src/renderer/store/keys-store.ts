@@ -23,7 +23,7 @@ export class KeysStore extends Observable {
   error: string | null = null
   /** Why the last change failed. */
   changeError: string | null = null
-  /** "<profile>/<agent>" (a removal), "<id>/<agent>" (a disconnect), "<id>:<key>" (a delete) in flight. */
+  /** "<profile>/<agent>" (a removal), "<id>/<agent>" (a disconnect), "<id>:<key>" (a delete), "<id>:remove" (a connector removal) in flight. */
   busy = new Set<string>()
   private request = 0
 
@@ -90,6 +90,11 @@ export class KeysStore extends Observable {
   /** Takes the connector off one agent (`kithDisconnect`). */
   disconnect(botId: string, agent: string, connector: string) {
     return this.change(`${connector}/${agent}`, (c) => c.kithDisconnect(botId, connector))
+  }
+
+  /** Removes the connector from this computer: its keys or sign-in and every agent's hold on it (`removeConnector`). */
+  removeConnector(connector: string) {
+    return this.change(`${connector}:remove`, (c) => c.call('removeConnector', { id: connector }))
   }
 
   /** Clears one key of a connector: `credentialUpdateConnector` with an empty value. The value was never here. */

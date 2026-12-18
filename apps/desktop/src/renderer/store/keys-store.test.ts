@@ -32,18 +32,61 @@ test('rows: signed out first, names spelled properly, subtitle = holders', () =>
   )
   assert.deepEqual(rows.map((r) => [r.title, r.subtitle, r.signedOut]), [
     ['Notion', 'Signed out', true],
-    ['GitHub', 'Coder, designer', false],
-    ['Linear', 'Coder', false],
-    ['Stripe', 'Not in use', false],
+    ['GitHub', 'Key · Coder, designer', false],
+    ['Linear', 'Key · Coder', false],
+    ['Stripe', 'Key · Not in use', false],
   ])
   assert.equal(rows[1].site, 'github.com')
 })
 
-test('rows: several accounts list the accounts; holders unread shows Connector', () => {
+test('rows: several accounts list the accounts; holders unread shows just the how', () => {
   const rows = keyRows([key('github', 'work', ['a']), key('github', 'home', [])], [{ id: 'x', name: 'X', kind: 'local', keys: ['K'] }], null)
-  assert.equal(rows.find((r) => r.title === 'GitHub')?.subtitle, 'home, work')
-  assert.equal(rows.find((r) => r.title === 'X')?.subtitle, 'Connector')
+  assert.equal(rows.find((r) => r.title === 'GitHub')?.subtitle, 'Keys · home, work')
+  assert.equal(rows.find((r) => r.title === 'X')?.subtitle, 'Key')
   assert.deepEqual(keyRows([], [], null), [])
+})
+
+test('rows: a signed-in sign-in connector with no keys is listed; Composio and keyless local ones are not', () => {
+  const rows = keyRows(
+    [key('notion', 'library', ['scout'])],
+    [
+      { id: 'notion-2', name: 'Notion', kind: 'remote', keys: [], auth: 'signedIn' },
+      { id: 'idle', name: 'Idle', kind: 'remote', keys: [], auth: 'signedIn' },
+      { id: 'out', name: 'Out', kind: 'remote', keys: [], auth: 'signedOut' },
+      { id: 'out2', name: 'Out2', kind: 'remote', keys: [], auth: 'signedOut' },
+      { id: 'c', name: 'Cx', kind: 'composio', keys: [], auth: 'signedIn' },
+      { id: 'l', name: 'Local', kind: 'local', keys: [], auth: 'none' },
+      { id: 'k', name: 'Kx', kind: 'local', keys: ['A'], keyStatus: [{ name: 'A', set: false, op: false }] },
+      { id: 'k2', name: 'Ky', kind: 'local', keys: ['A'] },
+    ],
+    [{ name: 'notion-2', connected: ['ada', 'scout'] }, { name: 'idle', connected: [] }, { name: 'out', connected: ['ada'] }, { name: 'out2', connected: [] }, { name: 'k', connected: ['ada'] }, { name: 'k2', connected: [] }],
+    (a) => a[0].toUpperCase() + a.slice(1),
+  )
+  assert.deepEqual(rows.map((r) => [r.title, r.subtitle]), [
+    ['Out', 'Signed out · Ada'],
+    ['Out2', 'Signed out'],
+    ['Idle', 'Signed in · Not in use'],
+    ['Kx', 'Key not set · Ada'],
+    ['Ky', 'Key · Not in use'],
+    // Same title: the sign-in row sits above the key row.
+    ['Notion', 'Signed in · Ada, Scout'],
+    ['Notion', 'Key · Scout'],
+  ])
+  const unread = keyRows([], [{ id: 'n', name: 'N', kind: 'remote', keys: [], auth: 'signedIn' }, { id: 'o', name: 'O', kind: 'remote', keys: [], auth: 'signedOut' }], null)
+  assert.deepEqual(unread.map((r) => r.subtitle), ['Signed out', 'Signed in'])
+})
+
+test('removeConnector calls removeConnector once, then reads again', async () => {
+  const calls: string[] = []
+  const client = {
+    listKeys: async () => [],
+    kithConnectorsAvailable: async () => [],
+    call: async (method: string, args?: { id?: string }) => { calls.push(`${method}:${args?.id ?? ''}`); return method === 'connectors' ? { items: [] } : {} },
+  } as unknown as HostClient
+  const store = new KeysStore(async () => client)
+  await Promise.all([store.removeConnector('notion-2'), store.removeConnector('notion-2')])
+  assert.equal(calls.filter((c) => c === 'removeConnector:notion-2').length, 1)
+  assert.ok(calls.includes('connectors:'))
 })
 
 test('1Password line counts the keys that come from it', () => {

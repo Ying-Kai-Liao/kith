@@ -1,4 +1,5 @@
 // Settings › Keys and accounts: the page's rows, from the host's key list, installed connectors and holders
+// (keys, sign-ins that wait, and sign-ins that are in place)
 // (the desktop twin of iOS KeysStore). Names, agents and dates only; a key's value never reaches the renderer.
 
 import { keysByService, type KeyRow } from './secret-card.ts'
@@ -59,10 +60,19 @@ export const holdersLine = (agents: string[]) => (agents.length === 0 ? 'Not in 
 /** Composio apps have no key of their own: Composio's key is the one row for them all. */
 export const hasKeys = (c: ConnectorInfo) => c.kind !== 'composio' && keyList(c).length > 0
 export const isSignedOut = (c: ConnectorInfo) => c.kind !== 'composio' && c.auth === 'signedOut'
+/** A sign-in (OAuth) connector that is signed in; with no keys it is only listed because of this. */
+export const isSignedIn = (c: ConnectorInfo) => c.kind !== 'composio' && c.auth === 'signedIn'
+
+/** `<how> · <who>`; just `<how>` when the holders could not be read. */
+const withWho = (how: string, who: string[] | null | undefined, display: (agent: string) => string, none: string | null = 'Not in use') =>
+  !who ? how : who.length === 0 ? (none === null ? how : `${how} · ${none}`) : `${how} · ${who.map(display).join(', ')}`
 
 /**
- * The Services rows: kith-auth services (one row however many accounts), then connectors that have keys or wait for
- * sign-in. Signed out ones come first, then by name. `display` turns an agent's id into the name the owner knows.
+ * The Services rows: kith-auth services (one row however many accounts), then connectors that have keys, wait for
+ * sign-in or are signed in (a sign-in connector has no keys, so it would otherwise never show). Signed out ones come
+ * first, then by name; on a name tie the sign-in row sits above the key row. The subtitle says how the agents get in
+ * (`Key`, `Signed in`) and who holds it, so a Notion key and a Notion sign-in read differently. `display` turns an
+ * agent's id into the name the owner knows.
  */
 export function keyRows(keys: KeyRow[], connectors: ConnectorInfo[], available: Holders[] | null, display: (agent: string) => string = (a) => a): KeyListRow[] {
   const services = keysByService(keys).map((group): KeyListRow => {
@@ -71,26 +81,35 @@ export function keyRows(keys: KeyRow[], connectors: ConnectorInfo[], available: 
       id: `service:${group.service}`,
       kind: 'service',
       title: serviceName(group.service),
-      subtitle: only ? holdersLine(only.agents.map(display)) : group.keys.map((k) => k.account).join(', '),
+      subtitle: only ? withWho('Key', only.agents, display) : `Keys · ${group.keys.map((k) => k.account).join(', ')}`,
       site: serviceSite(group.service),
       registryName: null,
       signedOut: false,
     }
   })
-  const apps = connectors.filter((c) => hasKeys(c) || isSignedOut(c)).map((c): KeyListRow => {
+  const apps = connectors.filter((c) => hasKeys(c) || isSignedOut(c) || isSignedIn(c)).map((c) => {
     const signedOut = isSignedOut(c)
+    const oauth = !hasKeys(c)
     const who = available?.find((a) => a.name === c.id)?.connected
-    return {
+    const keyNotSet = keyList(c).some((k) => !k.set)
+    const row: KeyListRow = {
       id: `connector:${c.id}`,
       kind: 'connector',
       title: c.name,
-      subtitle: signedOut ? 'Signed out' : !who ? 'Connector' : holdersLine(who.map(display)),
+      subtitle: signedOut ? withWho('Signed out', who, display, null)
+        : oauth ? withWho('Signed in', who, display)
+        : keyNotSet ? withWho('Key not set', who, display, null)
+        : withWho('Key', who, display),
       site: null,
       registryName: c.registryName ?? null,
       signedOut,
     }
+    return { row, oauth }
   })
-  return [...services, ...apps].sort((a, b) => Number(b.signedOut) - Number(a.signedOut) || a.title.localeCompare(b.title))
+  const all = [...services.map((row) => ({ row, oauth: false })), ...apps]
+  return all
+    .sort((a, b) => Number(b.row.signedOut) - Number(a.row.signedOut) || a.row.title.localeCompare(b.row.title) || Number(b.oauth) - Number(a.oauth))
+    .map((x) => x.row)
 }
 
 /** How many connector keys are 1Password references. */

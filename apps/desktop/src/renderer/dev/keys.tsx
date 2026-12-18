@@ -13,6 +13,7 @@ import '../views/marketplace/credentials.css'
 
 const key = (service: string, account: string): KeyRow => ({ profile: `${service}/${account}`, service, account, owner: null, vars: [], agents: [], lastUsed: null })
 const connectors: ConnectorInfo[] = [
+  { id: 'notion-2', name: 'Notion', kind: 'remote', keys: [], auth: 'signedIn' },
   { id: 'linear', name: 'Linear', kind: 'local', keys: ['API_KEY'], keyStatus: [{ name: 'API_KEY', set: true, op: false }] },
   { id: 'notion', name: 'Notion', kind: 'local', keys: ['TOKEN'], keyStatus: [{ name: 'TOKEN', set: true, op: true }] },
   { id: 'stripe', name: 'Stripe', kind: 'local', keys: ['SECRET'], keyStatus: [{ name: 'SECRET', set: true, op: true }] },
