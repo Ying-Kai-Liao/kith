@@ -12,13 +12,17 @@ phone needs only the Control scope: none of these methods is in `LOCAL_ONLY` (`a
 First match wins:
 
 1. the place's own pick (`setPlaceFolder`, or `project`/`folder` on `send`),
-2. the bot's default project (`BotConfig.project`, set with `createBot` / `updateBot`),
-3. the bot's `cwd`, which is the managed workspace unless the user gave the bot a folder,
+2. for a member's lane in a group, the room's project (`setRoomProject`),
+3. the bot's default project (`BotConfig.project`, set with `createBot` / `updateBot`),
+4. the bot's `cwd`, which is the managed workspace unless the user gave the bot a folder,
 
 so a bot and a place with nothing set work exactly as before.
 
-A group has no folder. A member's lane in a group is a place of that member: it takes the member's own pick for
-the group's lane (`setPlaceFolder` with `botId` = the member and `chat` = the group), else the member's default.
+A group has no folder of its own, but it can have a project (the group's `BotConfig.project`, in its bot payload). A
+member's lane in a group is a place of that member: it takes the member's own pick for the group's lane
+(`setPlaceFolder` with `botId` = the member and `chat` = the group), else the room's project, else the member's
+default. Setting the room's project drops every member's own pick for the room, and an agent that joins a room with
+a project drops its old pick there, so every agent in the room works in the room's project.
 
 ## The `folder` object
 
@@ -90,6 +94,17 @@ bot's other places are untouched. Setting what the place already works in is a n
 at once: the last write wins. The `bot` event fires, and the pick goes to `recentFolders`.
 
 Errors (HTTP 400): unknown bot or thread, unknown project, folder outside the roots or not a folder, kith missing.
+
+### `setRoomProject`
+
+`{ "room", "project"? | "clear"? }` -> `{ "room", "project": <id or null> }`
+
+The owner's only (as `setRoomLead`). `room` is a group's id; `project` a registered kith project id, `clear` forgets
+it (each member works in its own pick or default again). A folder is refused: a room works in a project. Every member
+whose lane in the room changes folder starts a fresh session there, as with `setPlaceFolder`; the room's and each
+member's `bot` event fire. `updateBot` never changes a room's project. CLI: `kith group project <room> <id> | --clear`.
+
+Errors (HTTP 400): not a group, unknown project, a folder.
 
 ### `registerProject`
 

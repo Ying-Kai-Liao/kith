@@ -345,7 +345,7 @@ mod tests {
         }
         assert!(permit(&both, "send").is_ok());
         // The folder pickers of the phone apps: Control scope is enough, as for `updateBot` and `listDirs`.
-        for m in ["projects", "recentFolders", "listDirs", "setPlaceFolder", "registerProject"] {
+        for m in ["projects", "recentFolders", "listDirs", "setPlaceFolder", "setRoomProject", "registerProject"] {
             assert!(permit(&control, m).is_ok(), "{m}");
         }
         assert!(permit(&both, "screenOffer").is_ok());
