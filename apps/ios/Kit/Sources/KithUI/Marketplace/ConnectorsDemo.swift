@@ -6,7 +6,7 @@ import SwiftUI
 /// `who-can-use`, `installed`, `agent-connectors` and the `composio-*` ones (apps, connect, connected, manage,
 /// manage-signedout). Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "you-extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm",
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "you-extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm",
                                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
@@ -21,6 +21,8 @@ enum ConnectorsDemo {
           "keys":["Authorization"],"keyStatus":[{"name":"Authorization","set":true,"op":true}],"auth":"none"},
          {"id":"linear","name":"Linear","description":"Issues and projects","registryName":"app.linear/mcp","kind":"remote",
           "keys":[],"keyStatus":[],"auth":"signedOut"},
+         {"id":"notion-2","name":"Notion","description":"Pages and databases","registryName":"com.notion/mcp","kind":"remote","url":"https://mcp.example.com/mcp",
+          "keys":[],"keyStatus":[],"auth":"signedIn"},
          {"id":"files","name":"Files","description":"Local files","kind":"local","command":"npx",
           "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"},
          {"id":"composio-gmail","name":"Gmail","description":"Send and read email.","kind":"composio","keys":[],"auth":"signedIn",
@@ -34,6 +36,7 @@ enum ConnectorsDemo {
         [KithAvailableConnector(name: "notion", display: "Notion", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "slack", display: "Slack", connected: ["coder"]),
          KithAvailableConnector(name: "linear", display: "Linear", auth: "signedOut", connected: ["designer"]),
+         KithAvailableConnector(name: "notion-2", display: "Notion", auth: "signedIn", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "files", display: "Files", connected: []),
          KithAvailableConnector(name: "composio-gmail", display: "Gmail", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "composio-googlecalendar", display: "Google Calendar", auth: "signedOut", connected: ["designer"])]
@@ -169,6 +172,8 @@ public struct DemoKeysScreen: View {
         case "keys-connector": .connector(ConnectorsDemo.connectorId)
         // The problem state: a signed-out connector's page, alert and Sign in first.
         case "keys-connector-signedout": .connector("linear")
+        // A sign-in with no keys: the page shows only its state and who has it.
+        case "keys-connector-oauth": .connector("notion-2")
         case "keys-keychain": .keychain
         case "keys-onepassword": .onePassword
         case "keys-claude": .model("claude")

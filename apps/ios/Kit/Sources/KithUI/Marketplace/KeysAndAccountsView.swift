@@ -181,12 +181,12 @@ public struct KeysAndAccountsView: View {
                     PageGrid {
                         // A signed-out connector first: it is the one that needs you.
                         ForEach(keys.connectorRows) { c in
-                            PageRow(title: c.name, subtitle: connectorLine(c), trailing: .chevron, warning: c.needsSignIn, open: { route = .connector(c.id) }) {
+                            PageRow(title: c.name, subtitle: keys.line(for: c), trailing: .chevron, warning: c.needsSignIn, open: { route = .connector(c.id) }) {
                                 KeyConnectorLogo(connector: c, size: 46)
                             }
                         }
                         ForEach(keys.groups, id: \.service) { group in
-                            PageRow(title: KeysStore.serviceName(group.service), subtitle: serviceLine(group.keys), trailing: .chevron,
+                            PageRow(title: KeysStore.serviceName(group.service), subtitle: keys.line(forService: group.keys), trailing: .chevron,
                                     open: { route = .service(group.service) }) {
                                 ServiceLogo(website: nil, site: KeysStore.serviceSite(group.service), name: KeysStore.serviceName(group.service))
                             }
@@ -237,12 +237,6 @@ public struct KeysAndAccountsView: View {
         return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key" : "keys")"
     }
 
-    private func connectorLine(_ c: InstalledConnector) -> String {
-        guard c.needsSignIn else { return keys.line(for: c.id) }
-        let who = keys.holders(of: c.id) ?? []
-        return who.isEmpty ? "Signed out" : "Signed out · " + who.joined(separator: ", ")
-    }
-
     /// What the plan is called in the app: Codex is signed in with a ChatGPT plan.
     static func modelName(_ a: HarnessAccount) -> String {
         let base = a.harness == "codex" ? "ChatGPT" : a.harness == "claude" ? "Claude" : a.harness.capitalized
@@ -260,13 +254,6 @@ public struct KeysAndAccountsView: View {
             return "\(Int(week.rounded()))% of this week used"
         }
         return a.harness == "codex" ? "For Codex" : "Ready"
-    }
-
-    private func serviceLine(_ accounts: [KeyRecord]) -> String {
-        // Accounts only: a count and a list overflow one line on a phone.
-        if accounts.count > 1 { return accounts.map(\.account).joined(separator: ", ") }
-        let who = (accounts.first?.agents ?? []).map(keys.displayName)
-        return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
     }
 }
 

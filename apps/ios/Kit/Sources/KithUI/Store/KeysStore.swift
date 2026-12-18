@@ -5,8 +5,8 @@ import Observation
 import SwiftUI
 
 /// You › Keys and accounts: the owner's saved keys on one computer, kith-auth keys grouped by service plus one row
-/// per installed connector that has keys, with who holds each. Only names, agents and dates ever arrive here; there
-/// is no value to show.
+/// per installed connector that has keys or a sign-in (OAuth), with who holds each. Only names, agents and dates ever
+/// arrive here; there is no value to show.
 @MainActor
 @Observable
 public final class KeysStore {
@@ -40,10 +40,20 @@ public final class KeysStore {
 
     public var groups: [(service: String, keys: [KeyRecord])] { KeyRecord.grouped(keys) }
 
-    /// Installed connectors that have keys. A Composio app has none: Composio's own key is the one row for them all.
+    /// Installed connectors that have keys or a sign-in: a keyed one, a signed-out one, or a signed-in one even with
+    /// no keys (OAuth). A Composio app is none of these: Composio's own key is the one row for them all. A keyless
+    /// connector whose auth is "none" or unknown has nothing to show. Signed out first (it needs you), then by name;
+    /// on a name tie the signed-in (OAuth) row sits above the key row.
     public var connectorRows: [InstalledConnector] {
-        store.installedConnectors.filter { $0.kind != "composio" && (!$0.keyList.isEmpty || $0.needsSignIn) }
-            .sorted { $0.needsSignIn && !$1.needsSignIn }
+        store.installedConnectors
+            .filter { $0.kind != "composio" && (!$0.keyList.isEmpty || $0.auth == "signedIn" || $0.needsSignIn) }
+            .sorted { a, b in
+                if a.needsSignIn != b.needsSignIn { return a.needsSignIn }
+                let order = a.name.localizedCaseInsensitiveCompare(b.name)
+                if order != .orderedSame { return order == .orderedAscending }
+                if a.isOAuth != b.isOAuth { return a.isOAuth }
+                return a.id < b.id
+            }
     }
 
     /// One key held in the Keychain, by name only: a kith-auth key (its service and account) or a connector's own key.
@@ -102,10 +112,26 @@ public final class KeysStore {
         ["github": "github.com", "stripe": "stripe.com", "gitlab": "gitlab.com", "openai": "openai.com"][service.lowercased()]
     }
 
-    /// The row's sub-line: the agents connected, or "Not in use".
-    public func line(for connector: String) -> String {
-        guard let who = holders(of: connector) else { return "Connector" }
-        return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
+    /// A connector row's sub-line, "<how> · <who>": how it is held (Signed in, Signed out, Key, Key not set) and the
+    /// agents that have it, or "Not in use". A signed-out or key-not-set row with no agents is the how alone, and so
+    /// is any row while the holders are unread (`available` nil).
+    public func line(for connector: InstalledConnector) -> String {
+        let how: String
+        if connector.needsSignIn { how = "Signed out" }
+        else if connector.isOAuth { how = "Signed in" }
+        else if connector.keyList.contains(where: { !$0.set && !$0.op }) { how = "Key not set" }
+        else { how = "Key" }
+        guard let who = holders(of: connector.id) else { return how }
+        if who.isEmpty { return connector.needsSignIn || how == "Key not set" ? how : how + " · Not in use" }
+        return how + " · " + who.joined(separator: ", ")
+    }
+
+    /// A kith-auth service row's sub-line: several accounts list the accounts ("Keys · library, work"); one shows
+    /// who holds it ("Key · Ada", or "Key · Not in use").
+    public func line(forService accounts: [KeyRecord]) -> String {
+        if accounts.count > 1 { return "Keys · " + accounts.map(\.account).joined(separator: ", ") }
+        let who = (accounts.first?.agents ?? []).map(displayName)
+        return "Key · " + (who.isEmpty ? "Not in use" : who.joined(separator: ", "))
     }
 
     public func load() async {
@@ -320,6 +346,11 @@ public final class KeysStore {
                   lastUsed: "2026-10-23T17:40:00Z"),
     ]
     #endif
+}
+
+extension InstalledConnector {
+    /// A connector held by signing in, not by a key: no keys of its own, signed in or out.
+    var isOAuth: Bool { keyList.isEmpty && (auth == "signedIn" || needsSignIn) }
 }
 
 struct KeysTimeout: LocalizedError {
