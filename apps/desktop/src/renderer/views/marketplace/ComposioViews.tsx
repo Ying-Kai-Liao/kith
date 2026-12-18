@@ -622,7 +622,7 @@ export function ComposioManageSheet({ app: first, changed }: { app: ManagedApp; 
       changed()
       dismiss()
     } catch (e) {
-      // The host's sentence says whether anything changed; "Disconnected, but…" means the app is gone.
+      // The host's sentence says whether anything changed; "Couldn't finish removing…" means part of it is gone.
       if (disconnectedButLeft(errorText(e))) {
         changed()
         setGone(errorText(e))
@@ -638,7 +638,10 @@ export function ComposioManageSheet({ app: first, changed }: { app: ManagedApp; 
       <SheetPage>
         <ModalHeader title={app.name} trailing={<IconButton title="Done" icon="checkmark" onClick={dismiss} />} />
         <CardForm>
-          <CardSection><ErrorText text={gone} /></CardSection>
+          <CardSection>
+            <ErrorText text={gone} />
+            <Button kind="secondary" onClick={() => { setGone(null); void disconnect() }}>Try again</Button>
+          </CardSection>
         </CardForm>
       </SheetPage>
     )

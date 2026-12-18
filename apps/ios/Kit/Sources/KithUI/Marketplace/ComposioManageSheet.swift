@@ -17,7 +17,7 @@ struct ComposioManageSheet: View {
     @State private var giving = false
     @State private var disconnecting = false
     @State private var error: String?
-    /// Set once the app is gone though some grants were left (the host's "Disconnected, but…" sentence).
+    /// Set once the app is gone though some grants were left (the host's "Couldn't finish removing…" sentence).
     @State private var gone: String?
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismissModal
@@ -127,7 +127,7 @@ struct ComposioManageSheet: View {
         } context: {
             if let line = app.description, !line.isEmpty { PageContextLine(line) }
         } content: {
-            PageErrorLine(text)
+            PageErrorLine(text, retry: { Task { await disconnect() } })
         }
     }
 
@@ -167,7 +167,7 @@ struct ComposioManageSheet: View {
             changed()
             dismiss()
         } catch {
-            // The host's sentence says whether anything changed; "Disconnected, but…" means the app is gone.
+            // The host's sentence says whether anything changed; "Couldn't finish removing…" means part of it is gone.
             let message = error.localizedDescription
             if ComposioWords.disconnectedButLeft(message) {
                 changed()

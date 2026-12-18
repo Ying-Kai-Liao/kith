@@ -76,8 +76,8 @@ export function removeKeyMessage(agents: readonly string[], apps: readonly strin
   return `${who} lose ${joinNames(apps)} until you add a key again.`
 }
 
-/** The host's disconnect error is a whole sentence; this one means the app is gone and only grants are left. */
-export const disconnectedButLeft = (message: string) => message.startsWith('Disconnected, but')
+/** The host's remove error is a whole sentence; this one means some of the app was removed, so removing it again finishes it. */
+export const disconnectedButLeft = (message: string) => message.startsWith("Couldn't finish removing")
 
 /** A row of the toolkit list: the screens need the connection and description too. */
 export interface AppRow extends ManagedApp {

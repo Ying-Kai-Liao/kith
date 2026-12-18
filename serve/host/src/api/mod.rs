@@ -22,6 +22,7 @@ mod backups;
 #[cfg(test)]
 #[cfg(unix)]
 mod migrate_core_tests;
+mod plain;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -273,6 +274,12 @@ fn user_facing(e: &anyhow::Error) -> bool {
 /// Owner calls keep the full error text; anyone else gets only what `user_facing` allows.
 fn hide_internals(owner: bool, method: &str, r: Result<Value>) -> Result<Value> {
     match r {
+        // The owner keeps the text of an error, except words of the plumbing (kith-auth, the core's method list): those
+        // go to the log and the app shows one plain sentence.
+        Err(e) if owner && !user_facing(&e) && plain::leaks(&format!("{e:#}")) => {
+            tracing::warn!(method, "call failed: {e:#}");
+            Err(UserError(plain::sentence(method).to_owned()).into())
+        }
         Err(e) if !owner && !user_facing(&e) => {
             let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
             tracing::warn!(%id, method, "call failed for a guest: {e:#}");
