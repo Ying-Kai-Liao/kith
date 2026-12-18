@@ -473,6 +473,9 @@ async fn note_of(hub: &Hub, card: &Card) -> String {
         // A saved key is told by name only (never a value); its note stands on its own.
         return super::secret::note(hub, &who, card);
     }
+    if card.tool == super::connect::TOOL {
+        return super::connect::note(hub, &who, card);
+    }
     let what = super::short(&card.shown, 80);
     if card.state == CardState::Used {
         format!(
@@ -737,7 +740,7 @@ fn stop_cards(hub: &Hub, ids: &[String]) {
 /// An approved card whose turn had not started ends: withdrawn, except a saved key's card, which keeps its record and
 /// is marked as not owed any more (secret cards close only through their own steps).
 fn end_for_stop(hub: &Hub, card: &Card) {
-    if card.tool == super::secret::TOOL {
+    if card.tool == super::secret::TOOL || card.tool == super::connect::TOOL {
         let _ = hub.store.card_resume_stop(&card.id, now_ms());
     } else {
         let _ = hub.store.card_resume_close(&card.id);

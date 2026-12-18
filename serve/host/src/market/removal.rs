@@ -139,8 +139,25 @@ impl Grants for AuthCli {
 /// The host store's key of the Composio apps whose grants are still owed a release: ids `composio-<toolkit>`.
 const OWED: &str = "composio.release_owed";
 
+/// The host store's key of each Composio app's removal generation (`{id: n}`), raised by [`mark_owed`] in the same locked step
+/// as the mark. A connect card's settle (cards/connect.rs) reads it before and after it grants, under the same lock: a moved
+/// generation means a removal ran in between, whose release may already have read the holders (verification/connect-settle).
+const GEN: &str = "composio.generation";
+
+fn generations(store: &Store) -> Result<std::collections::BTreeMap<String, i64>> {
+    match store.kv_read(GEN)? {
+        None => Ok(std::collections::BTreeMap::new()),
+        Some(raw) => serde_json::from_str(&raw).context("the Composio removal generations can't be read"),
+    }
+}
+
+/// How many times `id` has been marked owed. Call it under the connector lock to compare with a check of [`owed`].
+pub(crate) fn generation(store: &Store, id: &str) -> Result<i64> {
+    Ok(generations(store)?.get(id).copied().unwrap_or(0))
+}
+
 /// The apps marked owed. A read that fails is an error: a caller must not clear or hide on a guess.
-pub(super) fn owed(store: &Store) -> Result<Vec<String>> {
+pub(crate) fn owed(store: &Store) -> Result<Vec<String>> {
     match store.kv_read(OWED)? {
         None => Ok(Vec::new()),
         Some(raw) => serde_json::from_str(&raw).context("the list of Composio apps to release can't be read"),
@@ -150,16 +167,20 @@ pub(super) fn owed(store: &Store) -> Result<Vec<String>> {
 /// Marks `ids` owed (under the connector lock) and takes them out of the catalog and the mirror, so nothing can connect
 /// them while their grants are being taken back. Only [`clear_owed`] ends a mark. Returns the ids this call newly marked:
 /// one already marked belongs to an earlier release that is not done, and only that release's settle may end it.
-fn mark_owed(store: &Store, ids: &[String]) -> Result<Vec<String>> {
+pub(crate) fn mark_owed(store: &Store, ids: &[String]) -> Result<Vec<String>> {
     let _guard = store.connector_lock.locked();
     let mut all = owed(store)?;
+    let mut gens = generations(store)?;
     let mut added = Vec::new();
     for id in ids {
+        // Every mark is a removal a settle that started earlier did not see, an app already owed included.
+        *gens.entry(id.clone()).or_default() += 1;
         if !all.contains(id) {
             all.push(id.clone());
             added.push(id.clone());
         }
     }
+    store.kv_set(GEN, &serde_json::to_string(&gens)?)?;
     store.kv_set(OWED, &serde_json::to_string(&all)?)?;
     super::composio::publish_cached(store);
     Ok(added)

@@ -13,6 +13,7 @@
 
 pub mod access;
 pub mod autoallow;
+pub mod connect;
 pub mod edge;
 pub mod history;
 pub mod intent;
@@ -766,6 +767,9 @@ fn close_entry(hub: &Hub, card: &Card, status: &str) {
         if e.data["secret"].is_object() {
             e.data["secret"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
         }
+        if e.data["connect"].is_object() {
+            e.data["connect"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
+        }
         hub.set_entry(id, &e.data);
     }
 }
@@ -881,6 +885,29 @@ pub fn withdraw_room_person(hub: &Hub, person_id: &str) {
     }
 }
 
+/// Somebody left `room` (`ids`: every id of theirs): the open access cards of the room's people that name them are
+/// withdrawn, so the owner isn't asked about people who are gone. Only open cards: an approved grant stays, since a leave
+/// narrows the basis and a yes applies to a subset of the people asked about (`access::covers`). A card of another room,
+/// one with no room, a secret card under a write and any other tool are left. Idempotent, as `card_withdraw` says whether
+/// the card was still open.
+pub fn withdraw_room_cards_on_leave(hub: &Hub, room: &str, ids: &[String]) {
+    for card in hub.store.cards_open_all() {
+        let input: Value = serde_json::from_str(&card.input).unwrap_or_default();
+        if card.tool != access::TOOL
+            || !crate::chat::room_turn::is_room_person(&card.person)
+            || access::room_of(&card).as_deref() != Some(room)
+            || !access::people_of_card(&input).iter().any(|p| ids.contains(p))
+            || secret::claimed(&card.id)
+        {
+            continue;
+        }
+        if hub.store.card_withdraw(&card.id).unwrap_or(false) {
+            deliver(&card.id, &Verdict::Deny("That access was withdrawn.".into()));
+            close_entry(hub, &card, "cancelled");
+        }
+    }
+}
+
 /// A connector is being removed (O5): its open Key and Access cards (an agent asking for a key of it, or for another of its
 /// accounts) are withdrawn first, so none is answered into an account the close is about to refuse. The waiting call is told
 /// so and the entry closes "cancelled". A card whose key is being written is left to its own steps: the core's closing mark
@@ -940,6 +967,8 @@ pub fn start(hub: &Arc<Hub>) {
         follow_up(hub, &card);
     }
     resume::run_taker(hub);
+    // A claim of a connect card that a stopped host left is finished before the clock can touch it.
+    connect::start(hub);
     let weak = Arc::downgrade(hub);
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -948,6 +977,7 @@ pub fn start(hub: &Arc<Hub>) {
             let Some(hub) = weak.upgrade() else { return };
             sweep(&hub);
             room_secret::sweep(&hub).await;
+            connect::sweep(&hub).await;
             crate::access::rederive(&hub).await;
             // An owner token handed out over the API ends with its process or its time.
             let gone = tokio::task::spawn_blocking(|| crate::runauth::table().reap(crate::runauth::pid_alive))

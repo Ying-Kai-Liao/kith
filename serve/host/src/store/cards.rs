@@ -192,7 +192,25 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Card> {
     })
 }
 
-fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Card>> {
+/// The one statement that saves a card (`card_saved`, and a connect card's `connect_save` in its own transaction): answered
+/// and spent, its resume owed. None when the card was not open.
+pub(super) fn save_open(
+    c: &Connection,
+    id: &str,
+    by: &str,
+    now: i64,
+    keep_until: i64,
+) -> rusqlite::Result<Option<Card>> {
+    let done = c.execute(
+        "UPDATE cards SET state = 'used', used_by_ask = 1, answer = 'saved', allowed = 1, answered_by = ?2,
+                          answered_at = ?3, answered_parked = 1, granted_at = ?3, deadline = MAX(deadline, ?4)
+          WHERE id = ?1 AND state IN ('pending','live','parked')",
+        params![id, by, now, keep_until],
+    )?;
+    if done == 1 { get(c, id) } else { Ok(None) }
+}
+
+pub(super) fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Card>> {
     c.query_row(&format!("SELECT {COLS} FROM cards WHERE id = ?1"), [id], row).optional()
 }
 
@@ -405,13 +423,7 @@ impl Store {
     pub fn card_saved(&self, id: &str, by: &str, now: i64, keep_until: i64) -> Result<Option<Card>> {
         let c = self.db.locked();
         let tx = c.unchecked_transaction()?;
-        let done = tx.execute(
-            "UPDATE cards SET state = 'used', used_by_ask = 1, answer = 'saved', allowed = 1, answered_by = ?2,
-                              answered_at = ?3, answered_parked = 1, granted_at = ?3, deadline = MAX(deadline, ?4)
-              WHERE id = ?1 AND state IN ('pending','live','parked')",
-            params![id, by, now, keep_until],
-        )?;
-        let card = if done == 1 { get(&tx, id)? } else { None };
+        let card = save_open(&tx, id, by, now, keep_until)?;
         tx.commit()?;
         Ok(card)
     }
@@ -651,7 +663,8 @@ impl Store {
     /// An open card is withdrawn (the asker cancelled, the person's access ended). Returns whether it was open.
     pub fn card_withdraw(&self, id: &str) -> Result<bool> {
         Ok(self.db.locked().execute(
-            "UPDATE cards SET state = 'withdrawn' WHERE id = ?1 AND state IN ('pending','live','parked')",
+            "UPDATE cards SET state = 'withdrawn' WHERE id = ?1 AND state IN ('pending','live','parked')
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)",
             [id],
         )? == 1)
     }
@@ -687,10 +700,13 @@ impl Store {
     fn withdraw_person_cards(&self, person: &str, agent: Option<&str>, keep_tasks: bool) -> Result<Vec<Card>> {
         ensure!(!person.is_empty(), "the owner's cards are never withdrawn");
         let c = self.db.locked();
+        // A connect card marked `granting` ends saved or voided, whoever closes (verification/connect-settle rule 8).
         let states = if keep_tasks {
-            "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))"
+            "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)"
         } else {
-            "state IN ('pending','live','parked','approved')"
+            "state IN ('pending','live','parked','approved')
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)"
         };
         match agent {
             Some(a) => move_where(
@@ -703,14 +719,16 @@ impl Store {
         }
     }
 
-    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open.
+    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open. A connect
+    /// card marked `granting` is never expired: it ends saved or voided (rule 8, verification/connect-settle).
     pub fn cards_sweep(&self, now: i64) -> Result<Vec<Card>> {
         let c = self.db.locked();
         move_where(
             &c,
             // An approved card whose wake is in the queue stays until a turn carried it: expiring it would lose the yes.
             "deadline < ?1 AND state IN ('pending','live','parked','approved')
-                AND NOT (state = 'approved' AND resumed_at IS NOT NULL AND applied_at IS NULL)",
+                AND NOT (state = 'approved' AND resumed_at IS NOT NULL AND applied_at IS NULL)
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)",
             params![now],
             CardState::Expired,
         )
