@@ -670,17 +670,22 @@ def connectors():
     except ValueError:
         ledger = []
 
-    def has_file(svc):
-        return any((d / f'{svc}.json').is_file() for d in (KITH / 'services', P['KITH_MACHINE'] / 'services'))
+    # Where kith-auth's service_file looks: the kernel's services, this Mac's (the host's connectors), and the granted agent's
+    # own role/services (an agent can carry a service the kernel lacks). Another agent's role/services does not count.
+    def has_file(svc, agent):
+        dirs = [KITH / 'services', P['KITH_MACHINE'] / 'services']
+        if agent:
+            dirs.append(P['KITH_AGENTS'] / agent / 'role' / 'services')
+        return any((d / f'{svc}.json').is_file() for d in dirs)
     for row in rows:
         for svc in row.get('services') or []:
             name = svc.get('service')
-            if svc.get('profile') and name and not has_file(name):
+            if svc.get('profile') and name and not has_file(name, row.get('agent')):
                 gone.append((row.get('agent'), name, f"kith {row.get('agent')} disconnect {name}"))
     for e in ledger if isinstance(ledger, list) else []:
         if e.get('kind') == 'service':
             name = str(e.get('target') or '').split('/', 1)[0]
-            if name and not has_file(name):
+            if name and not has_file(name, e.get('agent')):
                 gone.append((f"{e.get('agent')}@{e.get('person')}", name,
                              f"kith-auth ledger --rm service:{e.get('agent')}:{e.get('person')}:{e.get('target')}"))
     for who, name, fix in gone:
