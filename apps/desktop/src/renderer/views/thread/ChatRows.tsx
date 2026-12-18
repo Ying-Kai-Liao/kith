@@ -22,6 +22,8 @@ import { LimitCard } from './LimitCard'
 import { limitOf } from '@shared/usage-limits'
 import { AccessCard, KeyCard } from './SecretCards'
 import { isSecretCard } from '@shared/secret-card'
+import { isConnectCard } from '@shared/connect-card'
+import { ConnectCard } from './ConnectCard'
 import { confirmMessage, confirmTitle, heldIcon, heldRowOf, stoppedDivider } from '@shared/held-run'
 import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
@@ -246,6 +248,11 @@ export function OpenCard({ entry }: { entry: Entry }) {
     const author = store.bots.get(entry.data.author ?? entry.botId)
     const common = { entry, agent: author?.name ?? entry.data.agent ?? 'The agent', pair: pairOf(author?.avatarColor), answering: store.answering.get(entry.id) ?? null, respond: (o: string) => store.respond(entry, o) }
     return entry.data.card === 'account' ? <AccessCard {...common} /> : <KeyCard {...common} save={(account, values) => store.provideSecret(entry, account, values).then(() => undefined)} />
+  }
+  // An entry whose `data.connect` is missing or unreadable is not this card: it falls through to the approval card.
+  if (isConnectCard(entry)) {
+    const author = store.bots.get(entry.data.author ?? entry.botId)
+    return <ConnectCard entry={entry} store={store} agent={author?.name ?? entry.data.agent ?? 'The agent'} />
   }
   if (limitOf(entry)) {
     const author = store.bots.get(entry.data.author ?? entry.botId)

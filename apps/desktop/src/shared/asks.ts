@@ -1,6 +1,7 @@
 // What is waiting on the owner, derived from the stores the app already has: a question or permission in a chat, a
 // guest's request, a bot from outside asking in. A port of the asks half of apps/ios/Kit/Sources/KithUI/Store/BoardModel.swift;
 // nothing here is fetched or kept, so a changed store changes the asks. The Feed and the sidebar only lay these out.
+import { connectOf } from './connect-card.ts'
 import { cardHeading, cardQuestion, type BotGuest } from './bot-guests.ts'
 import { limitOf, limitQuestion } from './usage-limits.ts'
 import { promptWho, type GuestPrompt } from './mac-role.ts'
@@ -67,6 +68,8 @@ export function decisionQuestion(entry: Entry): string {
   const limit = limitQuestion(entry)
   if (limit) return limit
   if (entry.data.card && entry.data.secret) return `Needs a key for ${entry.data.secret.service}`
+  const connect = connectOf(entry)
+  if (connect) return `Wants you to connect ${connect.title}`
   switch (entry.data.toolKind) {
     case 'execute':
       return 'Wants to run a command'
