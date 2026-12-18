@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'd753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b'
+export const CONTRACT_SHA256 = '720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -13,6 +13,12 @@ export const EntryKindValues = ['user', 'agent', 'thought', 'tool', 'plan', 'per
 export type EntryKind = (typeof EntryKindValues)[number]
 /** How a consumer reads a EntryKind word: one this version doesn't know is 'unknown'. */
 export const decodeEntryKind = (raw: unknown): EntryKind | 'unknown' => known(EntryKindValues, raw, 'unknown')
+
+/** What connectStart came to: redirect (open url, then call connectCheck), needsFields (show fields, then call connectFields), done (the card is settled, see entry). */
+export const ConnectStartStatusValues = ['redirect', 'needsFields', 'done'] as const
+export type ConnectStartStatus = (typeof ConnectStartStatusValues)[number]
+/** How a consumer reads a ConnectStartStatus word: one this version doesn't know is 'unknown'. */
+export const decodeConnectStartStatus = (raw: unknown): ConnectStartStatus | 'unknown' => known(ConnectStartStatusValues, raw, 'unknown')
 
 /** A roster row: an agent bot, or a group chat of bots and the user. */
 export const BotKindValues = ['agent', 'group'] as const
@@ -413,6 +419,15 @@ export interface Uploaded {
 export interface UploadChunk {
   data: string
   size: number
+}
+
+/** A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now. */
+export interface ConnectStarted {
+  status: ConnectStartStatus
+  url?: string | null
+  mode?: string | null
+  fields?: unknown | null
+  entry?: Entry | null
 }
 
 /** closed: the card was already answered or is gone, so this answer changed nothing. */
@@ -1831,6 +1846,23 @@ export interface WorkItemsParams {
   agent?: string | null
 }
 
+/** What `connectStart` takes. */
+export interface ConnectStartParams {
+  entryId: string
+}
+
+/** What `connectFields` takes. */
+export interface ConnectFieldsParams {
+  entryId: string
+  mode: string
+  fields: unknown
+}
+
+/** What `connectCheck` takes. */
+export interface ConnectCheckParams {
+  entryId: string
+}
+
 /** What `projectPage` takes. */
 export interface ProjectPageParams {
   project: string
@@ -1961,6 +1993,7 @@ export interface Types {
   Attachment: Attachment
   Uploaded: Uploaded
   UploadChunk: UploadChunk
+  ConnectStarted: ConnectStarted
   PermissionAnswered: PermissionAnswered
   Project: Project
   Projects: Projects
@@ -2155,6 +2188,9 @@ export interface Types {
   FeedAsksParams: FeedAsksParams
   FeedRouteParams: FeedRouteParams
   WorkItemsParams: WorkItemsParams
+  ConnectStartParams: ConnectStartParams
+  ConnectFieldsParams: ConnectFieldsParams
+  ConnectCheckParams: ConnectCheckParams
   ProjectPageParams: ProjectPageParams
   TopicEntriesParams: TopicEntriesParams
   PersonChatsParams: PersonChatsParams
@@ -2178,8 +2214,8 @@ export interface Types {
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2275,6 +2311,9 @@ export const METHODS = {
   feedAsks: { who: ['owner'], params: 'FeedAsksParams', result: 'FeedAsks' },
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
   workItems: { who: ['owner'], params: 'WorkItemsParams', result: 'WorkAnswer' },
+  connectStart: { who: ['owner'], params: 'ConnectStartParams', result: 'ConnectStarted' },
+  connectFields: { who: ['owner'], params: 'ConnectFieldsParams', result: 'MaybeEntry' },
+  connectCheck: { who: ['owner'], params: 'ConnectCheckParams', result: 'MaybeEntry' },
   projectPage: { who: ['owner'], params: 'ProjectPageParams', result: 'ProjectPage' },
   topicEntries: { who: ['owner'], params: 'TopicEntriesParams', result: 'Entries' },
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
@@ -2376,6 +2415,9 @@ export interface Params {
   feedAsks: FeedAsksParams
   feedRoute: FeedRouteParams
   workItems: WorkItemsParams
+  connectStart: ConnectStartParams
+  connectFields: ConnectFieldsParams
+  connectCheck: ConnectCheckParams
   projectPage: ProjectPageParams
   topicEntries: TopicEntriesParams
   personChats: PersonChatsParams
@@ -2476,6 +2518,9 @@ export interface Results {
   feedAsks: FeedAsks
   feedRoute: FeedRoute
   workItems: WorkAnswer
+  connectStart: ConnectStarted
+  connectFields: MaybeEntry
+  connectCheck: MaybeEntry
   projectPage: ProjectPage
   topicEntries: Entries
   personChats: PersonChats
@@ -2498,7 +2543,7 @@ export interface Results {
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
@@ -2531,6 +2576,7 @@ interface EnumSchema {
 export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, TypeSchema> } = {
   enums: {
     EntryKind: { values: EntryKindValues, unknown: 'unknown' },
+    ConnectStartStatus: { values: ConnectStartStatusValues, unknown: 'unknown' },
     BotKind: { values: BotKindValues, unknown: 'agent' },
     BotStatus: { values: BotStatusValues, unknown: 'idle' },
     Permission: { values: PermissionValues, unknown: 'unknown' },
@@ -2582,6 +2628,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Attachment: { fields: { id: 'string', name: 'string?', size: 'int' } },
     Uploaded: { fields: { attachment: 'Attachment?' } },
     UploadChunk: { fields: { data: 'string', size: 'int' } },
+    ConnectStarted: { fields: { status: 'ConnectStartStatus', url: 'string?', mode: 'string?', fields: 'json?', entry: 'Entry?' }, mayOmit: ['url', 'mode', 'fields', 'entry'] },
     PermissionAnswered: { fields: { closed: 'bool?' }, mayOmit: ['closed'] },
     Project: { fields: { id: 'string', name: 'string?', path: 'string?', paths: '[string]?', parent: 'string?', exists: 'bool?' }, mayOmit: ['name', 'path', 'paths', 'parent', 'exists'] },
     Projects: { fields: { projects: '[Project]', error: 'string?' }, mayOmit: ['error'] },
@@ -2776,6 +2823,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     FeedAsksParams: { fields: {} },
     FeedRouteParams: { fields: { text: 'string' } },
     WorkItemsParams: { fields: { project: 'string?', agent: 'string?' } },
+    ConnectStartParams: { fields: { entryId: 'string' } },
+    ConnectFieldsParams: { fields: { entryId: 'string', mode: 'string', fields: 'json' } },
+    ConnectCheckParams: { fields: { entryId: 'string' } },
     ProjectPageParams: { fields: { project: 'string' } },
     TopicEntriesParams: { fields: { topicId: 'string', before: 'int?', limit: 'int?' } },
     PersonChatsParams: { fields: {} },

@@ -511,7 +511,8 @@ fn rekey_pc_agents(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
 fn open_cards_of(tx: &Connection, agent: &str, at: i64) -> Result<Vec<String>> {
     Ok(tx
         .prepare(
-            "SELECT id FROM cards WHERE agent = ?1 AND created_at < ?2 AND state IN ('pending','live','parked','approved')",
+            "SELECT id FROM cards WHERE agent = ?1 AND created_at < ?2 AND state IN ('pending','live','parked','approved')
+                AND id NOT IN (SELECT card_id FROM card_connect WHERE granting = 1)",
         )?
         .query_map(params![agent, at], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)

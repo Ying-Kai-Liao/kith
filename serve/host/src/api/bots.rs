@@ -457,6 +457,12 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                     crate::cards::secret::respond(hub, entry_id, option_id.as_deref()).await?,
                 ));
             }
+            // A connect card (cards/connect.rs) is the same: no process waits on it, and the owner alone answers.
+            if hub.store.card_by_entry(entry_id).is_some_and(|c| c.tool == crate::cards::connect::TOOL) {
+                return Ok(ControlFlow::Break(
+                    crate::cards::connect::respond(hub, entry_id, option_id.as_deref()).await?,
+                ));
+            }
             // A delegation chain's cap card (delegation.rs) has no process or messages either: raise the cap, or leave it.
             if e.data["delegation"].is_object() {
                 let by = b["asPerson"].as_str().unwrap_or("owner");

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "d753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b";
+pub const CONTRACT_SHA256: &str = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -43,6 +43,32 @@ impl EntryKind {
             Self::Plan => "plan",
             Self::Permission => "permission",
             Self::Notice => "notice",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What connectStart came to: redirect (open url, then call connectCheck), needsFields (show fields, then call connectFields), done (the card is settled, see entry).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ConnectStartStatus {
+    #[serde(rename = "redirect")]
+    Redirect,
+    #[serde(rename = "needsFields")]
+    NeedsFields,
+    #[serde(rename = "done")]
+    Done,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl ConnectStartStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Redirect => "redirect",
+            Self::NeedsFields => "needsFields",
+            Self::Done => "done",
             Self::Unknown => "unknown",
         }
     }
@@ -1088,6 +1114,21 @@ pub struct Uploaded {
 pub struct UploadChunk {
     pub data: String,
     pub size: i64,
+}
+
+/// A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectStarted {
+    pub status: ConnectStartStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Entry>,
 }
 
 /// closed: the card was already answered or is gone, so this answer changed nothing.
@@ -3098,6 +3139,29 @@ pub struct WorkItemsParams {
     pub agent: Option<String>,
 }
 
+/// What `connectStart` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectStartParams {
+    pub entry_id: String,
+}
+
+/// What `connectFields` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectFieldsParams {
+    pub entry_id: String,
+    pub mode: String,
+    pub fields: serde_json::Value,
+}
+
+/// What `connectCheck` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectCheckParams {
+    pub entry_id: String,
+}
+
 /// What `projectPage` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3402,6 +3466,12 @@ pub mod method {
     pub const FEED_ROUTE: &str = "feedRoute";
     /// The owner's Work page: topics the owner wrote in (app or terminal), by project, asks first then newest, with the counts of what is left out. project and agent narrow the list. Invitees' chats are never in it. A `topic` event on the owner's stream says a topic changed or merged ({type, id, merged?: {from, into}}). A host from before the work package refuses it.
     pub const WORK_ITEMS: &str = "workItems";
+    /// Owner: begins what a connect card (data.card connect) needs: a sign-in page to open, the fields a key app takes, or, when the app is ready, the grant itself. A repeat of a started sign-in returns the same page. Refused for a card that is closed.
+    pub const CONNECT_START: &str = "connectStart";
+    /// Owner: sends the form a connect card's connectStart asked for (mode and fields as it returned them). The card settles when the account is active.
+    pub const CONNECT_FIELDS: &str = "connectFields";
+    /// Owner: reads the account a connect card's sign-in started and settles the card (the agent is given the app and woken). Safe to repeat; a closed card answers with its entry as it is.
+    pub const CONNECT_CHECK: &str = "connectCheck";
     /// The owner's page of one project (see ProjectPage). Owner-only until invited people get pages (P4): never a member's or a bot's method. A host from before project pages refuses it; the app then keeps today's page.
     pub const PROJECT_PAGE: &str = "projectPage";
     /// A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.
@@ -3443,7 +3513,7 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
@@ -3464,6 +3534,7 @@ pub const PEER_METHODS: &[&str] = &[method::PEER_AGENTS, method::PEER_REVOKES, m
 pub static SCHEMA: crate::check::Schema = crate::check::Schema {
     enums: &[
         crate::check::EnumSchema { name: "EntryKind", values: &["user", "agent", "thought", "tool", "plan", "permission", "notice"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "ConnectStartStatus", values: &["redirect", "needsFields", "done"], unknown: "unknown" },
         crate::check::EnumSchema { name: "BotKind", values: &["agent", "group"], unknown: "agent" },
         crate::check::EnumSchema { name: "BotStatus", values: &["idle", "working", "needsInput", "error"], unknown: "idle" },
         crate::check::EnumSchema { name: "Permission", values: &["default", "acceptEdits", "plan", "auto", "bypassPermissions"], unknown: "unknown" },
@@ -3515,6 +3586,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Attachment", fields: &[("id", "string"), ("name", "string?"), ("size", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "Uploaded", fields: &[("attachment", "Attachment?")], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadChunk", fields: &[("data", "string"), ("size", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ConnectStarted", fields: &[("status", "ConnectStartStatus"), ("url", "string?"), ("mode", "string?"), ("fields", "json?"), ("entry", "Entry?")], may_omit: &["url", "mode", "fields", "entry"] },
         crate::check::TypeSchema { name: "PermissionAnswered", fields: &[("closed", "bool?")], may_omit: &["closed"] },
         crate::check::TypeSchema { name: "Project", fields: &[("id", "string"), ("name", "string?"), ("path", "string?"), ("paths", "[string]?"), ("parent", "string?"), ("exists", "bool?")], may_omit: &["name", "path", "paths", "parent", "exists"] },
         crate::check::TypeSchema { name: "Projects", fields: &[("projects", "[Project]"), ("error", "string?")], may_omit: &["error"] },
@@ -3709,6 +3781,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "FeedAsksParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRouteParams", fields: &[("text", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkItemsParams", fields: &[("project", "string?"), ("agent", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ConnectStartParams", fields: &[("entryId", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ConnectFieldsParams", fields: &[("entryId", "string"), ("mode", "string"), ("fields", "json")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ConnectCheckParams", fields: &[("entryId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "ProjectPageParams", fields: &[("project", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "TopicEntriesParams", fields: &[("topicId", "string"), ("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatsParams", fields: &[], may_omit: &[] },
@@ -3809,6 +3884,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "feedAsks", who: &["owner"], params: "FeedAsksParams", result: "FeedAsks" },
         crate::check::MethodSchema { name: "feedRoute", who: &["owner"], params: "FeedRouteParams", result: "FeedRoute" },
         crate::check::MethodSchema { name: "workItems", who: &["owner"], params: "WorkItemsParams", result: "WorkAnswer" },
+        crate::check::MethodSchema { name: "connectStart", who: &["owner"], params: "ConnectStartParams", result: "ConnectStarted" },
+        crate::check::MethodSchema { name: "connectFields", who: &["owner"], params: "ConnectFieldsParams", result: "MaybeEntry" },
+        crate::check::MethodSchema { name: "connectCheck", who: &["owner"], params: "ConnectCheckParams", result: "MaybeEntry" },
         crate::check::MethodSchema { name: "projectPage", who: &["owner"], params: "ProjectPageParams", result: "ProjectPage" },
         crate::check::MethodSchema { name: "topicEntries", who: &["owner"], params: "TopicEntriesParams", result: "Entries" },
         crate::check::MethodSchema { name: "personChats", who: &["owner"], params: "PersonChatsParams", result: "PersonChats" },
@@ -3857,6 +3935,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Attachment" => serde_json::from_value::<Attachment>(value).map(drop),
         "Uploaded" => serde_json::from_value::<Uploaded>(value).map(drop),
         "UploadChunk" => serde_json::from_value::<UploadChunk>(value).map(drop),
+        "ConnectStarted" => serde_json::from_value::<ConnectStarted>(value).map(drop),
         "PermissionAnswered" => serde_json::from_value::<PermissionAnswered>(value).map(drop),
         "Project" => serde_json::from_value::<Project>(value).map(drop),
         "Projects" => serde_json::from_value::<Projects>(value).map(drop),
@@ -4051,6 +4130,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "FeedAsksParams" => serde_json::from_value::<FeedAsksParams>(value).map(drop),
         "FeedRouteParams" => serde_json::from_value::<FeedRouteParams>(value).map(drop),
         "WorkItemsParams" => serde_json::from_value::<WorkItemsParams>(value).map(drop),
+        "ConnectStartParams" => serde_json::from_value::<ConnectStartParams>(value).map(drop),
+        "ConnectFieldsParams" => serde_json::from_value::<ConnectFieldsParams>(value).map(drop),
+        "ConnectCheckParams" => serde_json::from_value::<ConnectCheckParams>(value).map(drop),
         "ProjectPageParams" => serde_json::from_value::<ProjectPageParams>(value).map(drop),
         "TopicEntriesParams" => serde_json::from_value::<TopicEntriesParams>(value).map(drop),
         "PersonChatsParams" => serde_json::from_value::<PersonChatsParams>(value).map(drop),

@@ -13,6 +13,7 @@
 
 pub mod access;
 pub mod autoallow;
+pub mod connect;
 pub mod edge;
 pub mod history;
 pub mod intent;
@@ -766,6 +767,9 @@ fn close_entry(hub: &Hub, card: &Card, status: &str) {
         if e.data["secret"].is_object() {
             e.data["secret"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
         }
+        if e.data["connect"].is_object() {
+            e.data["connect"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
+        }
         hub.set_entry(id, &e.data);
     }
 }
@@ -963,6 +967,8 @@ pub fn start(hub: &Arc<Hub>) {
         follow_up(hub, &card);
     }
     resume::run_taker(hub);
+    // A claim of a connect card that a stopped host left is finished before the clock can touch it.
+    connect::start(hub);
     let weak = Arc::downgrade(hub);
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -971,6 +977,7 @@ pub fn start(hub: &Arc<Hub>) {
             let Some(hub) = weak.upgrade() else { return };
             sweep(&hub);
             room_secret::sweep(&hub).await;
+            connect::sweep(&hub).await;
             crate::access::rederive(&hub).await;
             // An owner token handed out over the API ends with its process or its time.
             let gone = tokio::task::spawn_blocking(|| crate::runauth::table().reap(crate::runauth::pid_alive))

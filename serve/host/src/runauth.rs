@@ -26,6 +26,11 @@
 //! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized", but a room's run is told why
 //! ([`room_secret_refusal`]).
 //!
+//! `requestConnection` (`{"token", "method": "requestConnection", "service", "why"}`) is the `request_connection` permit tool: the
+//! owner run asks the owner to connect an app (`cards::connect`), a one-tap card in the owner's chat, and the answer is at
+//! once `{"ok": true, "carded": true|false, "message"}` or `{"ok": false, "error"}`. An owner token only, and not a room's: any
+//! other run is told "ask the owner to connect it" and gets no card.
+//!
 //! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"? | "blocks"?, "fold"?, "pr"?}`)
 //! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
 //! author is the token's agent and the chat comes from its session, neither from the request. On a topic (a post with a
@@ -911,6 +916,8 @@ pub enum AccessCall {
     Consume,
     /// An owner run asks for a service's key (`{"service", "purpose"}`): a card in the owner's chat, `cards::secret`.
     Secret(Value),
+    /// An owner run asks the owner to connect an app (`{"service", "why"}`): a one-tap card in the owner's chat, `cards::connect`.
+    Connect(Value),
     /// An owner run posts to the owner's Feed (`feed_post`): the arguments, only the known ones, each string capped.
     /// `feed::agent_post` judges them; the author and the chat come from the token, never from here.
     Post(Value),
@@ -1052,6 +1059,23 @@ pub fn authorize_with(
                 return Err(Response::refused("bad request"));
             }
             let call = AccessCall::Secret(json!({"service": service, "purpose": purpose}));
+            Ok(Authorized { identity, ask: None, access: Some(call) })
+        }
+        "requestConnection" => {
+            // Only the owner's own run asks the owner for a connection. A guest's, a member's, a room person's or a bot
+            // guest's is told to ask the owner and gets no card: the owner's accounts are not theirs to ask for, and nothing
+            // says here whose run it was. `room` is set for a room turn (an owner channel run's too, once the core says so),
+            // and the owner's own chats never name one.
+            if identity.scope != TokenScope::OwnerAsk || identity.room.is_some() {
+                return Err(Response::refused("ask the owner to connect it"));
+            }
+            let (Some(service), why) = (req["service"].as_str(), req["why"].as_str().unwrap_or_default()) else {
+                return Err(Response::refused("bad request"));
+            };
+            if service.len() > MAX_ARG_LEN || why.len() > MAX_ARG_LEN {
+                return Err(Response::refused("bad request"));
+            }
+            let call = AccessCall::Connect(json!({"service": service, "why": why}));
             Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "feedPost" => {
@@ -1243,6 +1267,15 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
                 let purpose = req["purpose"].as_str().unwrap_or_default();
                 Response::Line(crate::cards::secret::request(&hub, &origin, service, purpose).await)
             }
+            (Some(hub), AccessCall::Connect(req)) => Response::Line(
+                crate::cards::connect::request(
+                    &hub,
+                    &identity,
+                    req["service"].as_str().unwrap_or_default(),
+                    req["why"].as_str().unwrap_or_default(),
+                )
+                .await,
+            ),
             (Some(hub), AccessCall::Post(args)) => {
                 Response::Line(crate::feed::agent_post(&hub, &identity, &args).await)
             }
@@ -1929,6 +1962,37 @@ mod tests {
         g.bind_local(6);
         let guest = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
         assert_eq!(authorize(&t, guest.to_string().as_bytes(), peer(6)), Err(Response::refused("not authorized")));
+    }
+
+    #[test]
+    fn only_an_owner_run_outside_a_room_can_ask_for_a_connection() {
+        let t = open_table();
+        let owner = ask_identity("echo", "s1", None);
+        let token = t.insert_ask(owner.clone(), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "requestConnection", "service": "googlecalendar", "why": "plan"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.identity, owner);
+        assert_eq!(job.access, Some(AccessCall::Connect(json!({"service": "googlecalendar", "why": "plan"}))));
+        let no_service = json!({"token": token, "method": "requestConnection"});
+        assert_eq!(authorize(&t, no_service.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        // An owner channel run in a group carries its room (`owner_env_identity`, as the channels start it): told to ask the
+        // owner, no card.
+        let roomed = owner_env_identity("echo", "s2", None, true, Some("grp1".into()));
+        assert_eq!(roomed.room.as_deref(), Some("grp1"));
+        let token = t.insert_ask(roomed, 7, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "requestConnection", "service": "googlecalendar"});
+        assert_eq!(
+            authorize(&t, line.to_string().as_bytes(), peer(7)),
+            Err(Response::refused("ask the owner to connect it"))
+        );
+        // A guest's run (an invited person's, a member's, a room person's or a bot guest's) gets the same words.
+        let g = RunGrant::issue(&t, id("sam")).unwrap();
+        g.bind_local(6);
+        let guest = json!({"token": g.token, "method": "requestConnection", "service": "googlecalendar"});
+        assert_eq!(
+            authorize(&t, guest.to_string().as_bytes(), peer(6)),
+            Err(Response::refused("ask the owner to connect it"))
+        );
     }
 
     #[test]
