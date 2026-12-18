@@ -4,8 +4,19 @@
 //! errors) never comes here.
 
 /// Pieces of text that only a program, a crate or the core's method list says.
-const INTERNAL: &[&str] =
-    &["kith-auth", "core-call", "kith-core", "authority moved", "is not one of", "core method", "auth.json"];
+/// Narrow on purpose: other texts that name kith-auth are written for an agent or a terminal and are matched by their words.
+const INTERNAL: &[&str] = &["kith-auth:", "core-call", "authority moved", "is not one of"];
+
+/// The sentence a person reads, put on an error as its outermost context: the original error stays under it, so
+/// `downcast` and `is::<CoreDown>()` still see it and refusals stay refusals. Only the shown text changes.
+#[derive(Debug)]
+pub struct Plain(pub &'static str);
+
+impl std::fmt::Display for Plain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
 
 /// Whether `message` carries words of the plumbing.
 pub fn leaks(message: &str) -> bool {

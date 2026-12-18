@@ -210,6 +210,8 @@ pub fn error_status(e: &anyhow::Error) -> (StatusCode, String) {
         (StatusCode::CONFLICT, e.to_string())
     } else if let Some(bot) = e.downcast_ref::<botguests::BotError>() {
         (StatusCode::from_u16(bot.status).unwrap_or(StatusCode::BAD_REQUEST), bot.message.clone())
+    } else if let Some(said) = e.downcast_ref::<plain::Plain>() {
+        (StatusCode::BAD_REQUEST, said.0.to_owned())
     } else {
         // `{:#}` keeps the context chain ("starting `npx …`: No such file or directory").
         (StatusCode::BAD_REQUEST, format!("{e:#}"))
@@ -271,14 +273,15 @@ fn user_facing(e: &anyhow::Error) -> bool {
         || e.is::<crate::agent::backups::NoAccount>()
 }
 
-/// Owner calls keep the full error text; anyone else gets only what `user_facing` allows.
+/// Owner calls keep the full error text except words of the plumbing (`plain::leaks`: kith-auth's passthrough, the core's
+/// method list), which show one plain sentence with the error still under it; anyone else gets only what `user_facing` allows.
 fn hide_internals(owner: bool, method: &str, r: Result<Value>) -> Result<Value> {
     match r {
         // The owner keeps the text of an error, except words of the plumbing (kith-auth, the core's method list): those
         // go to the log and the app shows one plain sentence.
         Err(e) if owner && !user_facing(&e) && plain::leaks(&format!("{e:#}")) => {
             tracing::warn!(method, "call failed: {e:#}");
-            Err(UserError(plain::sentence(method).to_owned()).into())
+            Err(e.context(plain::Plain(plain::sentence(method))))
         }
         Err(e) if !owner && !user_facing(&e) => {
             let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();

@@ -549,7 +549,9 @@ mod tests {
             let id = install(&store, "Notion");
             let grants = Fake { held: Mutex::new(vec![("nova".into(), id.clone())]), ..Fake::failing(step) };
             let e = remove(&store, &id, &grants).await.expect_err("refused");
-            assert!(format!("{e:#}").contains(&format!("the {step} step failed")), "{e:#}");
+            // The step's own words go to the log; the answer says whether removing again finishes it.
+            let said = if step == "close" { "Couldn't remove Notion." } else { "Couldn't finish removing Notion." };
+            assert_eq!(format!("{e:#}"), said, "{step}");
             assert_eq!(connectors(&store).unwrap().len(), 1, "the row stays when {step} failed");
             assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone when {step} failed");
             let after: Vec<String> = ["close", "purge", "drop"]
