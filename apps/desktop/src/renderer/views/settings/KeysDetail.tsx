@@ -15,6 +15,7 @@ type Ask =
   | { kind: 'disconnect'; connector: ConnectorInfo; agent: string }
   | { kind: 'delete'; connector: ConnectorInfo; key: string }
   | { kind: 'removeConnector'; connector: ConnectorInfo }
+  | { kind: 'signOut'; connector: ConnectorInfo }
 
 /**
  * The right-hand pane of Keys and accounts: one service's accounts or one connector's keys, who has each (with Remove),
@@ -38,6 +39,7 @@ export function KeysDetail({ store, selected, display, botFor }: {
     if (!a) return
     if (a.kind === 'remove') void store.remove(a.agent, a.key)
     else if (a.kind === 'removeConnector') void store.removeConnector(a.connector.id)
+    else if (a.kind === 'signOut') void store.signOut(a.connector.id)
     else if (a.kind === 'delete') void store.clear(a.connector.id, a.key)
     else {
       const bot = botFor(a.agent)
@@ -47,15 +49,17 @@ export function KeysDetail({ store, selected, display, botFor }: {
   }
 
   const dialog = ask && {
-    title: ask.kind === 'remove' ? 'Remove access?' : ask.kind === 'disconnect' ? 'Remove from agent?' : ask.kind === 'removeConnector' ? `Remove ${ask.connector.name}?` : `Delete ${ask.key}?`,
+    title: ask.kind === 'remove' ? 'Remove access?' : ask.kind === 'disconnect' ? 'Remove from agent?' : ask.kind === 'removeConnector' ? `Remove ${ask.connector.name}?` : ask.kind === 'signOut' ? `Sign out of ${ask.connector.name}?` : `Delete ${ask.key}?`,
     message: ask.kind === 'remove'
       ? `${display(ask.agent)} can no longer use the ${serviceName(ask.key.service)} key ${ask.key.account}. The key stays on this computer.`
       : ask.kind === 'disconnect'
         ? `${display(ask.agent)} stops using ${ask.connector.name}. It stays installed for your other agents.`
+        : ask.kind === 'signOut'
+          ? `Agents that have it can't use ${ask.connector.name} until you sign in again.`
         : ask.kind === 'removeConnector'
           ? `Agents that have it lose it. The ${keyList(ask.connector).length === 0 ? 'sign-in' : 'keys'} saved for it ${keyList(ask.connector).length === 0 ? 'is' : 'are'} deleted.`
         : `${ask.connector.name} stops working until you add the key again. The agents that hold it keep it, but it has no value.`,
-    action: ask.kind === 'remove' ? 'Remove access' : ask.kind === 'disconnect' || ask.kind === 'removeConnector' ? 'Remove' : 'Delete',
+    action: ask.kind === 'signOut' ? 'Sign out' : ask.kind === 'remove' ? 'Remove access' : ask.kind === 'disconnect' || ask.kind === 'removeConnector' ? 'Remove' : 'Delete',
   }
 
   let body: React.ReactNode
@@ -86,6 +90,9 @@ export function KeysDetail({ store, selected, display, botFor }: {
       const who = store.available?.find((a) => a.name === c.id)?.connected ?? null
       const keyless = keys.length === 0
       const removing = store.busy.has(`${c.id}:remove`)
+      const signingOut = store.busy.has(`${c.id}:signout`)
+      // An OAuth sign-in of the host; Composio apps are disconnected, not signed out.
+      const canSignOut = c.auth === 'signedIn' && c.kind !== 'composio'
       const clearing = keys.some((k) => store.busy.has(`${c.id}:${k.name}`))
       body = (
         <>
@@ -118,6 +125,8 @@ export function KeysDetail({ store, selected, display, botFor }: {
           </CardSection>
           )}
           <CardSection>
+            {signingOut ? <Spinner size={12} /> : null}
+            {canSignOut ? <Button kind="secondary" disabled={signingOut || removing} onClick={() => setAsk({ kind: 'signOut', connector: c })}>Sign out</Button> : null}
             {removing ? <Spinner size={12} /> : null}
             <Button kind="secondary" className="keys-delete" disabled={removing} onClick={() => setAsk({ kind: 'removeConnector', connector: c })}>Remove {c.name}</Button>
           </CardSection>
@@ -134,7 +143,7 @@ export function KeysDetail({ store, selected, display, botFor }: {
         open={ask !== null}
         title={dialog?.title ?? ''}
         message={dialog?.message}
-        actions={[{ title: dialog?.action ?? 'OK', destructive: true, action: confirm }]}
+        actions={[{ title: dialog?.action ?? 'OK', destructive: ask?.kind !== 'signOut', action: confirm }]}
         onClose={() => setAsk(null)}
       />
       <FormSheet open={replacing !== null} onClose={() => { setReplacing(null); void store.load() }}>

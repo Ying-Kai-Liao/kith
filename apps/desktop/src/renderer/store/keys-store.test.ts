@@ -89,6 +89,19 @@ test('removeConnector calls removeConnector once, then reads again', async () =>
   assert.ok(calls.includes('connectors:'))
 })
 
+test('signOut calls connectorSignOut once, then reads again', async () => {
+  const calls: string[] = []
+  const client = {
+    listKeys: async () => [],
+    kithConnectorsAvailable: async () => [],
+    call: async (method: string, args?: { id?: string }) => { calls.push(`${method}:${args?.id ?? ''}`); return method === 'connectors' ? { items: [] } : {} },
+  } as unknown as HostClient
+  const store = new KeysStore(async () => client)
+  await Promise.all([store.signOut('notion-2'), store.signOut('notion-2')])
+  assert.equal(calls.filter((c) => c === 'connectorSignOut:notion-2').length, 1)
+  assert.ok(calls.indexOf('connectors:') > calls.indexOf('connectorSignOut:notion-2'))
+})
+
 test('1Password line counts the keys that come from it', () => {
   const c = [{ id: 'a', name: 'A', kind: 'local', keys: ['K'], keyStatus: [{ name: 'K', set: true, op: true }, { name: 'L', set: true, op: false }] }]
   assert.equal(fromOnePassword(c), 1)

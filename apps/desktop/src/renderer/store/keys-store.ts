@@ -97,6 +97,11 @@ export class KeysStore extends Observable {
     return this.change(`${connector}:remove`, (c) => c.call('removeConnector', { id: connector }))
   }
 
+  /** Forgets this computer's sign-in of an OAuth connector and keeps it installed (`connectorSignOut`). */
+  signOut(connector: string) {
+    return this.change(`${connector}:signout`, (c) => c.call('connectorSignOut', { id: connector }))
+  }
+
   /** Clears one key of a connector: `credentialUpdateConnector` with an empty value. The value was never here. */
   clear(connector: string, key: string) {
     return this.change(`${connector}:${key}`, (c) => c.call('credentialUpdateConnector', { id: connector, fields: { [key]: '' } }, 120_000))
