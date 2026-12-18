@@ -229,6 +229,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     .await?;
             json!({"connector": c.public()})
         }
+        // Owner-only, on no member or bot list: forgets the owner's own sign-in of an OAuth connector, keeps the registration.
+        "connectorSignOut" => {
+            let c = market::oauth::sign_out_host(&hub.store, str_arg(&b, "id")?)?;
+            json!({"connector": c.public()})
+        }
         "connectorTarget" => {
             let id = str_arg(&b, "id")?;
             let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;

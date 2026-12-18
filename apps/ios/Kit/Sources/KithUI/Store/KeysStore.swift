@@ -308,6 +308,33 @@ public final class KeysStore {
         }
     }
 
+    /// Signs the computer out of an OAuth connector: the registration stays, so Sign in works again. The list is read
+    /// again after, never patched.
+    public func signOut(_ connector: String) async {
+        let token = connector + ":signout"
+        guard !busy.contains(token) else { return }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            store.installedConnectors = store.installedConnectors.map { c in
+                guard c.id == connector else { return c }
+                var c = c
+                c.auth = "signedOut"
+                return c
+            }
+            return
+        }
+        #endif
+        do {
+            try await store.connectorSignOut(connector)
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
     /// Clears one field of a connector (`credentialUpdateConnector` with an empty value). The value was never here.
     public func clear(key: String, of connector: String) async {
         let token = connector + ":" + key
@@ -351,6 +378,8 @@ public final class KeysStore {
 extension InstalledConnector {
     /// A connector held by signing in, not by a key: no keys of its own, signed in or out.
     var isOAuth: Bool { keyList.isEmpty && (auth == "signedIn" || needsSignIn) }
+    /// The host can forget this sign-in (`connectorSignOut`): signed in by OAuth, not a Composio app (those are disconnected).
+    var canSignOut: Bool { isOAuth && !needsSignIn && kind != "composio" }
 }
 
 struct KeysTimeout: LocalizedError {

@@ -62,6 +62,11 @@ extension BotStore {
         await refreshPlugins()
     }
 
+    public func connectorSignOut(_ id: String) async throws {
+        try await ready().connectorSignOut(id)
+        await refreshPlugins()
+    }
+
     public func installSkill(source: String) async throws {
         try await ready().installSkill(source: source)
         await refreshPlugins()

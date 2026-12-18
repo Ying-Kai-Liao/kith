@@ -85,6 +85,13 @@ struct KeyConnectorPage: View {
                 }
                 .disabled(keys.busy.contains(c.id + ":" + key.name))
             }
+            if c.canSignOut {
+                PageEndButton("Sign out",
+                              confirm: (title: "Sign out of \(c.name)?", message: "Agents that have it can't use \(c.name) until you sign in again.", action: "Sign out")) {
+                    Task { await keys.signOut(c.id) }
+                }
+                .disabled(keys.busy.contains(c.id + ":signout") || keys.store.isOffline)
+            }
             PageEndButton("Remove \(c.name)", role: .destructive,
                           confirm: (title: "Remove \(c.name)?", message: c.keyList.isEmpty ? "Agents that have it lose it. The sign-in saved for it is deleted."
                                                                  : "Agents that have it lose it. The keys saved for it are deleted.", action: "Remove")) {

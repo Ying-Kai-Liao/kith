@@ -36,6 +36,13 @@ private let tokenMissing = [ConnectorKey(name: "TOKEN", set: false)]
     #expect(keys.keychainEntries.isEmpty)
 }
 
+@Test func signOutIsOfferedOnlyForASignedInOAuthConnector() throws {
+    #expect(try connector("n", "Notion", auth: "signedIn").canSignOut)
+    #expect(try !connector("n", "Notion", auth: "signedOut").canSignOut)
+    #expect(try !connector("g", "GitHub", keys: tokenSet, auth: "none").canSignOut)
+    #expect(try !connector("composio-gmail", "Gmail", kind: "composio", auth: "signedIn").canSignOut)
+}
+
 @MainActor @Test func signedInOAuthWithNoHoldersIsNotInUse() throws {
     let (keys, store) = makeKeys([try connector("n", "Notion", auth: "signedIn")], available: [])
     defer { store.retire() }
