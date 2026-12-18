@@ -94,14 +94,23 @@ pub async fn remove(store: &Store, id: &str, accounts: &impl Accounts) -> Result
     if !connectors(store)?.iter().any(|c| c.id == id) {
         // A remove that crashed after its tombstone leaves only this to clean up: best effort, never an error.
         if removed_ids(store)?.iter().any(|r| r == id)
-            && let Err(e) = take_accounts(accounts, id).await
+            && let Err((_, e)) = take_accounts(accounts, id).await
         {
             tracing::warn!(connector = id, error = format!("{e:#}"), "couldn't clear what a removed connector left");
         }
         return Ok(());
     }
     // 1 to 3: nothing is deleted before the core has closed it, and the row stays while any step is undone.
-    take_accounts(accounts, id).await.map_err(|e| anyhow!("Couldn't remove {id}: {e:#} Remove it again to finish."))?;
+    if let Err((partly, e)) = take_accounts(accounts, id).await {
+        // The detail (the step, kith-auth's words) is for host.log; a person reads the connector's name and nothing else.
+        tracing::warn!(connector = id, partly, error = format!("{e:#}"), "couldn't remove a connector");
+        let name = connectors(store)?.into_iter().find(|c| c.id == id).map(|c| c.name).filter(|n| !n.is_empty());
+        let name = name.unwrap_or_else(|| super::composio::title_case(id));
+        bail!(
+            "{}",
+            if partly { format!("Couldn't finish removing {name}.") } else { format!("Couldn't remove {name}.") }
+        );
+    }
     // 4: the tombstone first, then the row (vault, catalog, mirror).
     update_connectors(store, |all| {
         if all.iter().any(|c| c.id == id) {
@@ -237,7 +246,12 @@ pub async fn settle_owed(store: &Store, grants: &impl Grants, only: Option<&str>
             continue;
         }
         if let Err(e) = settle(store, grants, &id).await {
-            first.get_or_insert_with(|| anyhow!("Couldn't finish disconnecting {}: {e:#}", app_name(store, &id)));
+            tracing::warn!(
+                connector = id,
+                error = format!("{e:#}"),
+                "couldn't finish taking a removed app from its holders"
+            );
+            first.get_or_insert_with(|| anyhow!("Couldn't finish removing {}.", app_name(store, &id)));
         }
     }
     first.map_or(Ok(()), Err)
@@ -256,12 +270,16 @@ pub async fn settle_owed(store: &Store, grants: &impl Grants, only: Option<&str>
 pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants) -> Result<()> {
     let id = format!("{}{toolkit}", super::composio::PREFIX);
     let name = app_name(store, &id);
-    grants
-        .holders(&id)
-        .await
-        .map_err(|e| anyhow!("Couldn't disconnect {name}: couldn't see who uses it: {e:#}. Nothing changed."))?;
-    let ours = mark_owed(store, std::slice::from_ref(&id))
-        .map_err(|e| anyhow!("Couldn't disconnect {name}: {e:#}. Nothing changed."))?;
+    // Every failure's detail goes to host.log; the answer is the app's name and one plain sentence.
+    let plain = |step: &str, e: &anyhow::Error, partly: bool| {
+        tracing::warn!(connector = id, step, partly, error = format!("{e:#}"), "couldn't remove an app");
+        anyhow!(
+            "{}",
+            if partly { format!("Couldn't finish removing {name}.") } else { format!("Couldn't remove {name}.") }
+        )
+    };
+    grants.holders(&id).await.map_err(|e| plain("holders", &e, false))?;
+    let ours = mark_owed(store, std::slice::from_ref(&id)).map_err(|e| plain("mark", &e, false))?;
     if let Err(failed) = super::composio::disconnect(store, toolkit).await {
         let why = failed.error;
         if failed.removed == 0 {
@@ -269,15 +287,11 @@ pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants)
             if !ours.is_empty() {
                 clear_owed(store, &id)?;
             }
-            return Err(anyhow!("Couldn't disconnect {name}: {why:#}. Nothing changed."));
+            return Err(plain("disconnect", &why, false));
         }
-        return Err(anyhow!(
-            "Couldn't disconnect {name}: {why:#}. Some of its accounts were removed; Kith will finish this by itself."
-        ));
+        return Err(plain("disconnect", &why, true));
     }
-    settle(store, grants, &id)
-        .await
-        .map_err(|e| anyhow!("Disconnected {name}, but {e:#}. Kith will finish taking it from agents by itself."))
+    settle(store, grants, &id).await.map_err(|e| plain("release", &e, true))
 }
 
 /// Before the key goes (`setComposioKey("")`): marks every Composio app owed (those the catalog, the cached accounts or an
@@ -363,11 +377,12 @@ pub async fn release_apps(store: &Store, grants: &impl Grants, toolkits: &[Strin
     Ok(())
 }
 
-/// Steps 1 to 3, each only when the one before it went through.
-async fn take_accounts(accounts: &impl Accounts, id: &str) -> Result<()> {
-    accounts.close(id).await.map_err(|e| anyhow!("Kith couldn't close it ({e:#})."))?;
-    accounts.purge(id).await.map_err(|e| anyhow!("its keys couldn't be deleted ({e:#})."))?;
-    accounts.drop_accounts(id).await.map_err(|e| anyhow!("its accounts couldn't be dropped ({e:#})."))
+/// Steps 1 to 3, each only when the one before it went through. The error says whether a step already ran (`true`: the
+/// close went through, so removing again finishes it) next to the step's own words, which are for the log.
+async fn take_accounts(accounts: &impl Accounts, id: &str) -> Result<(), (bool, anyhow::Error)> {
+    accounts.close(id).await.map_err(|e| (false, e.context("the core couldn't close it")))?;
+    accounts.purge(id).await.map_err(|e| (true, e.context("its keys couldn't be deleted")))?;
+    accounts.drop_accounts(id).await.map_err(|e| (true, e.context("its accounts couldn't be dropped")))
 }
 
 #[cfg(test)]
@@ -534,7 +549,9 @@ mod tests {
             let id = install(&store, "Notion");
             let grants = Fake { held: Mutex::new(vec![("nova".into(), id.clone())]), ..Fake::failing(step) };
             let e = remove(&store, &id, &grants).await.expect_err("refused");
-            assert!(format!("{e:#}").contains(&format!("the {step} step failed")), "{e:#}");
+            // The step's own words go to the log; the answer says whether removing again finishes it.
+            let said = if step == "close" { "Couldn't remove Notion." } else { "Couldn't finish removing Notion." };
+            assert_eq!(format!("{e:#}"), said, "{step}");
             assert_eq!(connectors(&store).unwrap().len(), 1, "the row stays when {step} failed");
             assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone when {step} failed");
             let after: Vec<String> = ["close", "purge", "drop"]
@@ -559,10 +576,28 @@ mod tests {
         let id = install(&store, "Notion");
         let grants = Fake::failing("close");
         let e = remove(&store, &id, &grants).await.expect_err("refused");
-        assert!(format!("{e:#}").contains("couldn't close"), "{e:#}");
+        assert_eq!(format!("{e:#}"), "Couldn't remove Notion.", "the display name, one plain sentence");
+        assert_plain(&format!("{e:#}"));
         assert_eq!(grants.calls(), [format!("close {id}")], "nothing was purged or dropped");
         assert_eq!(connectors(&store).unwrap().len(), 1);
         assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone");
+    }
+
+    /// No program, crate, step or method list: the answer is for a person.
+    fn assert_plain(said: &str) {
+        for word in ["kith-auth", "core-call", "authority", "is not one of", "notion"] {
+            assert!(!said.contains(word), "{word} in {said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_after_the_close_says_removing_again_finishes_it() {
+        let store = store();
+        let id = install(&store, "Notion");
+        let grants = Fake::failing("purge");
+        let e = remove(&store, &id, &grants).await.expect_err("partly");
+        assert_eq!(format!("{e:#}"), "Couldn't finish removing Notion.");
+        assert_plain(&format!("{e:#}"));
     }
 
     #[tokio::test]

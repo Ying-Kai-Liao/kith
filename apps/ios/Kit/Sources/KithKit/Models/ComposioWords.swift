@@ -31,8 +31,8 @@ public enum ComposioWords {
         return "\(who) \(join(apps)) until you add a key again."
     }
 
-    /// The host's disconnect error is a whole sentence; this one means the app is gone and only grants are left.
-    public static func disconnectedButLeft(_ message: String) -> Bool { message.hasPrefix("Disconnected, but") }
+    /// The host's remove error is a whole sentence; this one means some of the app was removed, so removing it again finishes it.
+    public static func disconnectedButLeft(_ message: String) -> Bool { message.hasPrefix("Couldn't finish removing") }
 
     /// Composio statuses that will not turn active by waiting.
     public static func finishedBadly(_ status: String) -> Bool { ["failed", "expired", "inactive"].contains(status) }

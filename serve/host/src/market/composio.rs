@@ -1264,8 +1264,7 @@ mod tests {
         let store = store_with(vec![], 0);
         let grants = rows(&[("nova", "composio-gmail")]);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.starts_with("Couldn't disconnect Gmail: "), "{error}");
-        assert!(error.contains("upstream down") && error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(error, "Couldn't remove Gmail.", "the vendor's words go to the log");
         assert!(!error.contains("composio-"), "no id on screen: {error}");
         assert_eq!(grants.held.lock().unwrap().len(), 1);
         assert!(removal::owed(&store).unwrap().is_empty(), "the mark ended: nothing changed");
@@ -1320,8 +1319,7 @@ mod tests {
         let grants = rows(&[("nova@sam", "composio-gmail")]);
         grants.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.starts_with("Disconnected Gmail, but "), "{error}");
-        assert!(error.contains("by itself") && !error.contains("composio-"), "{error}");
+        assert_eq!(error, "Couldn't finish removing Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the mark is durable");
         assert!(app_ids(&store).is_empty(), "no row, so no service file: nothing can connect it");
         // The sweep (host start, a status poll) finishes it once kith-auth answers.
@@ -1342,7 +1340,7 @@ mod tests {
         assert!(removal::release_apps(&store, &grants, &["gmail".to_owned(), "slack".to_owned()]).await.is_err());
         assert_eq!(removal::owed(&store).unwrap().len(), 2);
         let refused = removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap_err().to_string();
-        assert!(refused.starts_with("Couldn't finish disconnecting Gmail: "), "{refused}");
+        assert_eq!(refused, "Couldn't finish removing Gmail.");
         grants.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
         removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap();
         assert_eq!(removal::owed(&store).unwrap(), ["composio-slack"], "only that app was finished");
@@ -1366,7 +1364,7 @@ mod tests {
         let store = store_with(vec![], 0);
         let grants = rows(&[("nova", "composio-gmail")]);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.contains("Some of its accounts were removed") && !error.contains("Nothing changed"), "{error}");
+        assert_eq!(error, "Couldn't finish removing Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"]);
         assert_eq!(fake.count("DELETE", "/connected_accounts/ca1"), 1);
         assert_eq!(grants.held.lock().unwrap().len(), 1, "grants wait for the sweep");
@@ -1430,7 +1428,7 @@ mod tests {
         removal::release_apps(&store, &rows(&[]), &[]).await.unwrap();
         store.kv_set("composio.release_owed", r#"["composio-gmail"]"#).unwrap();
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(error, "Couldn't remove Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the earlier mark stays");
         assert_eq!(grants.held.lock().unwrap().len(), 1);
     }
