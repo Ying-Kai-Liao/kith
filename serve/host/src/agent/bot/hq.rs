@@ -180,6 +180,15 @@ fn owner_may_ask(person: Option<&str>, agent: &str, room: &str, people_in_room: 
     person.is_none() && !people_in_room && room == hq::room_of(agent, None, None)
 }
 
+/// The people a room person's process token is for: the turn's basis, and only a room turn has one. Anything else (no
+/// people, or a room whose people could not be read) mints no token: a room person with none is refused by the core.
+fn room_basis(members: &hq::Members) -> Option<&[String]> {
+    match members {
+        hq::Members::Room { people, .. } if !people.is_empty() => Some(people),
+        _ => None,
+    }
+}
+
 /// Whether this lane is an owner's 1:1 on Claude or Codex: the lanes that get the owner's ask token for the `kithpermit`
 /// entry (`hq_params`). Codex never has it in the process env; Claude has it there already for `kith ask`.
 fn owner_permit_lane(launch: &hq::Launch, person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
@@ -818,7 +827,29 @@ impl Actor {
                 Some(p) => {
                     let room = launch.env.get("KITH_ROOM").map(String::as_str);
                     let project = launch.env.get("KITH_PROJECT").map(String::as_str);
-                    crate::runauth::grant_for_async(p, &agent, room, &conversation, project).await
+                    if crate::chat::room_turn::is_room_person(p) {
+                        // The same token the launch's consumeAccess used, now for the process: a room person's token
+                        // needs the turn's basis (the core refuses it with none), so a room person with no people in
+                        // `members` gets no token, and never the plain person or owner-ask one.
+                        match room_basis(&members) {
+                            Some(people) => {
+                                let trigger = self.room_trigger();
+                                crate::runauth::room::grant_for_room_async(
+                                    p,
+                                    &agent,
+                                    &self.run_room(),
+                                    people,
+                                    trigger.as_deref(),
+                                    &conversation,
+                                    project,
+                                )
+                                .await
+                            }
+                            None => None,
+                        }
+                    } else {
+                        crate::runauth::grant_for_async(p, &agent, room, &conversation, project).await
+                    }
                 }
             };
             // The owner's own 1:1 with the agent can raise approval cards (`card.py`): a cards-only token, under
@@ -1270,6 +1301,21 @@ mod tests {
         // The owner's bot (no person) and an unknown bot add nobody; a person in two bots counts once.
         assert_eq!(group_people(&store, &all).unwrap(), ["bot-1234abcd", "sam"]);
         assert_eq!(group_people(&store, &["m3".to_owned()]), Some(vec![]), "read fine, owner only");
+    }
+
+    // I1: a room person's process token is for the turn's basis, and no other members value gets one.
+    #[test]
+    fn a_room_persons_process_token_needs_the_turns_basis() {
+        use hq::Members::{OwnerOnly, People, Room, Unknown};
+        let room = |people: &[&str]| Room {
+            people: people.iter().map(|p| (*p).to_owned()).collect(),
+            author: "owner".into(),
+            room_gen: 3,
+        };
+        assert_eq!(room_basis(&room(&["ann", "sam"])), Some(&["ann".to_owned(), "sam".to_owned()][..]));
+        for none in [room(&[]), OwnerOnly, Unknown, People(vec!["sam".into()])] {
+            assert_eq!(room_basis(&none), None, "{none:?}");
+        }
     }
 
     #[test]
