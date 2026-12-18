@@ -54,7 +54,7 @@ public enum DemoScreens {
     static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers || isComputerPage }
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
-    /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
+    /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`, `-rename`): the Computers list with that Mac's page pushed.
     public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true || name == "you-computer" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
@@ -603,6 +603,45 @@ private struct DemoPeopleHost: PeopleHost {
     func unrevokePerson(_ personId: String) async throws {}
     func audit(since: Date?, personId: String?) async throws -> [AuditRow] { [] }
     func projectList() async throws -> [HQProject] { [] }
+}
+
+/// The `room-editor-people` demo: Jasmine in the room, Lee invited and not yet joined. Jasmine holds every room agent, so
+/// she is a plain row and not a needs-you one.
+private struct DemoEditorPeopleHost: PeopleHost, RoomPeopleHost {
+    let agents: [String]
+
+    func people() async throws -> [HostPerson] {
+        [HostPerson(personId: "jasmine", name: "Jasmine", agents: Dictionary(uniqueKeysWithValues: agents.map { ($0, InviteRole.member) }), joined: true),
+         HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
+    }
+    func invites() async throws -> [HostInvite] {
+        let soon = Int64((Date().timeIntervalSince1970 + 20 * 3600) * 1000)
+        let json: [String: Any] = ["inviteId": "i1", "personId": "lee", "agents": ["ada": "guest"], "createdAt": 0, "expiresAt": soon,
+                                   "rooms": [["room": DemoScreens.roomId, "done": false]]]
+        return [try JSONDecoder().decode(HostInvite.self, from: JSONSerialization.data(withJSONObject: json))]
+    }
+    func createInvite(name: String?, personId: String?, agents: [String: InviteRole]) async throws -> CreatedInvite {
+        throw URLError(.unsupportedURL)
+    }
+    func revokeInvite(_ inviteId: String) async throws {}
+    func setPersonAccess(personId: String, agents: [String: InviteRole]?, projects: [String]?) async throws {}
+    func revokePerson(_ personId: String) async throws {}
+    func unrevokePerson(_ personId: String) async throws {}
+    func audit(since: Date?, personId: String?) async throws -> [AuditRow] { [] }
+    func projectList() async throws -> [HQProject] { [] }
+    func roomPeople(room: String) async throws -> HostContract.RoomPeople {
+        HostContract.RoomPeople(enabled: true, gen: 1, people: [HostContract.RoomPerson(person: "jasmine", joinedGen: 1)])
+    }
+    func addRoomPerson(room: String, person: String) async throws {}
+    func removeRoomPerson(room: String, person: String) async throws {}
+}
+
+extension RoomPeopleStore {
+    @MainActor
+    static func demoEditor(room: String, agents: [String]) -> RoomPeopleStore {
+        let host = DemoEditorPeopleHost(agents: agents)
+        return RoomPeopleStore(room: room, people: PeopleStore(host: { host }), host: { host })
+    }
 }
 
 /// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.

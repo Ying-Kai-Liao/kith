@@ -166,16 +166,43 @@ struct Undo {
 }
 
 impl Undo {
+    /// Run under `AUTH_WRITES`. The lock was let go for the cloud post, so another invite may have come to rely on what this
+    /// one made: an agent another open, unexpired, unrevoked invite of the person offers stays granted, and a person with
+    /// another open or used invite stays (S7). Nothing else keeps a grant. Not a used invite: its row keeps the agents it
+    /// offered after the owner takes one away. Not the host's mirror either: kith-auth already holds this invite's grant
+    /// during the post, so any refresh in that window copies it into the mirror, and trusting the mirror would keep a grant
+    /// from an invite that never went out. An owner who granted the agent meanwhile grants it again (default-deny).
     async fn run(self, hub: &Hub, bin: &Path) {
         if let Some(i) = &self.invite {
             hub.store.delete_invite(i).ok();
         }
+        let now = now_ms();
+        let others: Vec<Invite> = hub
+            .store
+            .invites()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| self.invite.as_ref() != Some(&i.invite_id))
+            .filter(|i| i.revoked_at.is_none() && (i.used_at.is_some() || i.expires_at > now))
+            .collect();
+        let relied = |person: &str, agent: &str| {
+            others.iter().any(|i| i.used_at.is_none() && i.person_id == person && i.agents.contains_key(agent))
+        };
         for (person, agent) in &self.agents {
-            super::authority::run_auth(bin, &["member", agent, person, "--rm"]).await.ok();
+            if !relied(person, agent) {
+                super::authority::run_auth(bin, &["member", agent, person, "--rm"]).await.ok();
+            }
+        }
+        // What a refresh in the window copied into the mirror is gone from kith-auth now: bring the mirror back in step.
+        if !self.agents.is_empty()
+            && let Ok(auth) = crate::remote::members::auth_people_now(bin).await
+        {
+            crate::remote::members::mirror_agents(&hub.store, &auth);
         }
         // No link went out, so the id isn't retired (--unused, which kith-auth refuses if they have anything). Refused,
         // they stay in both: a retry with the same name finds them again.
         if let Some(p) = &self.person
+            && !others.iter().any(|i| &i.person_id == p)
             && super::authority::run_auth(bin, &["person", p, "--rm", "--unused"]).await.is_ok()
         {
             hub.store.delete_person(p).ok();

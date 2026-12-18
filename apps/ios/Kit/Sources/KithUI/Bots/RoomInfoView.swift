@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A group room's info, on the v5 inner-page shell (a sheet root): the people in it, its agents and the bots someone
 /// brought in, and the way to add more. An agent or bot opens its own page; a bot's page ends with Remove.
-/// Adding a bot is the owner's yes in a sheet, not an alert: the card says what the bot will see.
+/// Adding a bot is the owner's yes in a sheet, not an alert: the card says what the bot will see. The owner also
+/// sets the room's notifications here (the `notify` setting, as an agent's Advanced page does).
 public struct RoomInfoView: View {
     @Environment(BotStore.self) private var model
     let groupId: String
@@ -75,6 +76,7 @@ public struct RoomInfoView: View {
                 }
             }
             if !agents.isEmpty { PageFooter(answerRule) }
+            if model.isOwner, let group { notifications(group) }
         }
         .actions { actions }
         .navigationDestination(item: $opened) { id in
@@ -84,8 +86,7 @@ public struct RoomInfoView: View {
 
     /// The room's rule, said once: it changes when a person joins (an invite alone doesn't).
     private var answerRule: String {
-        let joined = roomPeople?.stays.contains { $0.leftGen == nil } == true
-        return joined ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
+        RoomPeopleStore.answerRule(roomPeople)
     }
 
     @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
@@ -128,6 +129,15 @@ public struct RoomInfoView: View {
                 }
             }
             .roomProjectPicking(groupId: groupId, isPresented: $pickingProject)
+        }
+    }
+
+    /// The room's own notify switch, the same setting an agent's Advanced switch writes. Owner only: a member's
+    /// room shows nothing here.
+    private func notifications(_ group: Bot) -> some View {
+        PageGrid {
+            SettingToggleRow("Notifications", subtitle: "When an agent here answers or needs you", icon: "bell",
+                             isOn: Binding(get: { group.notify ?? true }, set: { model.setNotify(group, $0) }))
         }
     }
 

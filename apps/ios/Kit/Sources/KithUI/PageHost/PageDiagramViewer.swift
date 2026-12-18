@@ -50,6 +50,8 @@ private struct DiagramWebView: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = true
+        // Hidden until the svg has loaded (see PageWebView): no white frame on a slow first paint.
+        view.alpha = 0
         view.backgroundColor = ground
         view.scrollView.backgroundColor = ground
         view.scrollView.minimumZoomScale = 1
@@ -117,8 +119,17 @@ private struct DiagramWebView: UIViewRepresentable {
             action.request.url?.scheme == "about" || action.navigationType == .other ? .allow : .cancel
         }
 
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { show(webView) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { show(webView) }
+
+        private func show(_ webView: WKWebView) {
+            guard webView.alpha < 1 else { return }
+            UIView.animate(withDuration: 0.12) { webView.alpha = 1 }
+        }
+
         /// WebKit has its own double-tap zoom; ours replaces it so the two don't fight.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            show(webView)
             func walk(_ view: UIView) {
                 for case let tap as UITapGestureRecognizer in view.gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 && tap.delegate !== self {
                     tap.isEnabled = false

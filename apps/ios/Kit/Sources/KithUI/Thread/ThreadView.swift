@@ -29,6 +29,7 @@ public struct ThreadView: View {
     @State var details: DetailsRequest?
     @State var confirmNewSession = false
     @State var confirmDelete: Bot?
+    @State var confirmLeave = false
     @State var calling = false
     /// The chat stays on the newest message until the reader scrolls away.
     @State var following = true
@@ -160,15 +161,25 @@ public struct ThreadView: View {
             .fullScreenCover(item: $room) { RoomScreen(store: model, topicId: $0.topicId).background(Palette.background) }
             // The dividers read their titles from Work's list of topics.
             .task { if model.isOwner, model.work.phase == .idle { await model.work.load() } }
+            // The system menu can't be opened for a shot, so the demo shows the dialog its New session row opens.
+            .task { if DemoScreens.name == "reply-group-new-session", bot?.isGroup == true { confirmNewSession = true } }
             .kithSheet(isPresented: $editingGroup) {
                 GroupEditorView(group: bot)
             }
             .kithDialog("Start a new session?", isPresented: $confirmNewSession,
-                          message: "The conversation stays here, but the agent starts with a fresh context.") {
+                          message: bot?.isGroup == true
+                            ? "The conversation stays here, but every agent in it starts with a fresh context."
+                            : "The conversation stays here, but the agent starts with a fresh context.") {
                 [DialogAction("New session") { model.newSession(botId) }]
             }
             .deleteBotConfirmation($confirmDelete) { dismiss() }
+            .kithDialog(MemberRoomLogic.leaveTitle(room: leaveName), isPresented: $confirmLeave,
+                        message: MemberRoomLogic.leaveMessage(room: leaveName, owner: MemberRoomLogic.ownerName(model.myRooms[botId]))) {
+                [DialogAction("Leave", destructive: true) { Task { await model.leaveRoom(botId); dismiss() } }]
+            }
     }
+
+    private var leaveName: String { model.myRooms[botId]?.name ?? bot?.name ?? "Room" }
 
     // MARK: rows
 
@@ -375,11 +386,22 @@ public struct ThreadView: View {
 
     var menuItems: [MenuItem] {
         var items: [MenuItem] = []
-        // Read-only: no settings, routines, new session or delete on a bot from outside's chat.
-        if bot?.isReadOnly == true { return items }
+        // Not the owner's computer: only what the host lets a member do (see `ChatMenu`). A bot from outside's chat is
+        // read-only: no settings, routines, new session or delete, for owner and member alike.
+        switch ChatMenu.thread(isOwner: model.isOwner, isReadOnly: bot?.isReadOnly == true, isGroup: bot?.isGroup == true,
+                               isMyRoom: model.myRooms[botId] != nil) {
+        case .none: return items
+        case .leave: return [MenuItem("Leave", icon: "rectangle.portrait.and.arrow.right", destructive: true) { confirmLeave = true }]
+        case .newSession: return [MenuItem("New session", icon: "arrow.counterclockwise") { confirmNewSession = true }]
+        case .owner: break
+        }
         if let bot, bot.isGroup {
             items.append(MenuItem("Edit group", icon: "person.2") { editingGroup = true })
             items.append(MenuItem(bot.pinned ? "Unpin" : "Pin", icon: "pin") { model.setPinned(bot, !bot.pinned) })
+            // Owner only: a member room lives on someone else's computer, so there is no session of ours to restart.
+            if model.isOwner {
+                items.append(MenuItem("New session", icon: "arrow.counterclockwise") { confirmNewSession = true })
+            }
             items.append(MenuItem("Delete group", icon: "trash", destructive: true, divider: true) { confirmDelete = bot })
             return items
         }

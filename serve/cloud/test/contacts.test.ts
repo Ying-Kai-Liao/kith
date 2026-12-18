@@ -887,3 +887,95 @@ describe("push to recipient phones", () => {
     expect((await call("PUT", "/v1/devices/push-ticket", { token: jas.token, key: jas.dev.key, body: {} })).status).toBe(200);
   });
 });
+
+// A person's own switch for one chat's notifications: self-only, a set (not a toggle), and only the push is silenced.
+describe("muting a person chat", () => {
+  const relayCalls: { body: Json }[] = [];
+  const mute = (u: User, contactId: string, muted: unknown) =>
+    call("POST", `/v1/contacts/${contactId}/mute`, { token: u.token, key: u.dev.key, body: { muted } });
+  const putTicket = (u: User, ticket: string) => call("PUT", "/v1/devices/push-ticket", { token: u.token, key: u.dev.key, body: { ticket } });
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+  const sendOne = async (from: User, contactId: string) =>
+    (await send(from, contactId, seal(contactId, 1, from.dev.key, await directory(from, contactId)))).body.status;
+  const mutedOf = async (u: User, contactId: string) => (await listContacts(u)).body.contacts.find((c: Json) => c.contactId === contactId).muted;
+
+  beforeEach(() => {
+    relayCalls.length = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      relayCalls.push({ body: JSON.parse(String(init?.body)) });
+      return Response.json({ ok: true });
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("stops the muter's pushes only, still delivers, and unmuting restores them", async () => {
+    const { kai, jas, contactId } = await pair();
+    await putTicket(jas, "ticket-jas");
+    await putTicket(kai, "ticket-kai");
+    const m = await mute(jas, contactId, true);
+    expect(m.status).toBe(200);
+    expect(m.body).toMatchObject({ contactId, muted: true });
+    expect(await mutedOf(jas, contactId)).toBe(true);
+    expect(await mutedOf(kai, contactId)).toBeFalsy();
+
+    expect(await sendOne(kai, contactId)).toBe("ok");
+    await settle();
+    expect(relayCalls).toHaveLength(0);
+    // Delivered all the same: the phone collects it on open.
+    expect((await inbox(jas)).body.messages).toHaveLength(1);
+
+    // The other side is not muted: Kai still gets Jas's message pushed.
+    expect(await sendOne(jas, contactId)).toBe("ok");
+    await vi.waitFor(() => expect(relayCalls).toHaveLength(1));
+    expect(relayCalls[0]!.body.ticket).toBe("ticket-kai");
+
+    expect((await mute(jas, contactId, false)).body.muted).toBeFalsy();
+    expect(await sendOne(kai, contactId)).toBe("ok");
+    await vi.waitFor(() => expect(relayCalls).toHaveLength(2));
+    expect(relayCalls[1]!.body.ticket).toBe("ticket-jas");
+  });
+
+  it("sets a value: a repeat changes nothing, and the caller can only write its own row", async () => {
+    const { kai, jas, contactId } = await pair();
+    expect((await mute(jas, contactId, true)).status).toBe(200);
+    expect((await mute(jas, contactId, true)).body.muted).toBe(true);
+    expect(await count("SELECT COUNT(*) AS n FROM contact_mutes WHERE contact_id = ?", contactId)).toBe(1);
+    // Kai muting and unmuting leaves Jas's row alone.
+    expect((await mute(kai, contactId, false)).status).toBe(200);
+    expect(await mutedOf(jas, contactId)).toBe(true);
+    expect((await mute(kai, contactId, true)).status).toBe(200);
+    expect((await mute(kai, contactId, false)).status).toBe(200);
+    expect(await mutedOf(jas, contactId)).toBe(true);
+    expect((await mute(jas, contactId, "yes")).status).toBe(400);
+  });
+
+  it("is a 404 for someone who is not on the contact, and survives remove and add back", async () => {
+    const { kai, jas, contactId } = await pair();
+    const stranger = await newUser("str");
+    expect((await mute(stranger, contactId, true)).status).toBe(404);
+    expect(await count("SELECT COUNT(*) AS n FROM contact_mutes WHERE contact_id = ?", contactId)).toBe(0);
+
+    await mute(jas, contactId, true);
+    expect((await end(kai, contactId, 1)).body.status).toBe("ok");
+    expect(await mutedOf(jas, contactId)).toBe(true);
+    expect((await undo(kai, contactId, 2)).status).toBe(200);
+    expect(await mutedOf(jas, contactId)).toBe(true);
+  });
+
+  it("goes with a deleted account", async () => {
+    const { jas, contactId } = await pair();
+    await mute(jas, contactId, true);
+    const payload = { type: "user.deleted", data: { id: jas.userId } };
+    const id = `msg_${ref.b64url(ref.random(8))}`;
+    const now = new Date();
+    await call("POST", "/v1/webhooks/clerk", {
+      body: payload,
+      headers: {
+        "svix-id": id,
+        "svix-timestamp": String(Math.floor(now.getTime() / 1000)),
+        "svix-signature": new Webhook(env.CLERK_WEBHOOK_SECRET!).sign(id, now, JSON.stringify(payload)),
+      },
+    });
+    expect(await count("SELECT COUNT(*) AS n FROM contact_mutes WHERE user_id = ?", jas.userId)).toBe(0);
+  });
+});

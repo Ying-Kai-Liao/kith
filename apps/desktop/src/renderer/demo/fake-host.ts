@@ -463,6 +463,14 @@ export class FakeHost {
         return { ok: true }
       case 'agentPeople':
         return { agent: str('agent'), month: new Date().toISOString().slice(0, 7), people: { owner: 4.2, mia: 20.1 }, budgets: { mia: 20 } }
+      case 'grantKey': {
+        const key = this.keys.find((k) => k.profile === str('profile') && k.service === str('service'))
+        if (!key) throw fail('That key is gone.')
+        if (!key.agents.includes(str('agent'))) key.agents = [...key.agents, str('agent')]
+        return { ok: true }
+      }
+      case 'openKeyCard':
+        return { ok: true }
       case 'revokeKey': {
         const key = this.keys.find((k) => k.profile === str('profile') && k.service === str('service'))
         if (key) key.agents = key.agents.filter((a) => a !== str('agent'))

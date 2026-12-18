@@ -106,30 +106,30 @@ jobs:
       # revoke match, the shards with no pass; else, or when all six have one, ["smoke"].
       revoke_key: ${{ steps.keys.outputs.revoke_key }}
       revoke_shards: ${{ steps.revoke_shards.outputs.shards }}
-      writer_lock_full: ${{ steps.f.outputs.writer_lock == 'true' && steps.pass_writer_lock.outputs.cache-hit != 'true' }}
+      writer_lock_full: ${{ steps.f.outputs.writer_lock == 'true' && steps.pass_writer_lock.outputs.cache-hit != 'true' && steps.keys.outputs.writer_lock_main != 'true' }}
       writer_lock_key: ${{ steps.keys.outputs.writer_lock_key }}
-      threads_full: ${{ steps.f.outputs.threads == 'true' && steps.pass_threads.outputs.cache-hit != 'true' }}
+      threads_full: ${{ steps.f.outputs.threads == 'true' && steps.pass_threads.outputs.cache-hit != 'true' && steps.keys.outputs.threads_main != 'true' }}
       threads_key: ${{ steps.keys.outputs.threads_key }}
-      threads_slow_full: ${{ steps.f.outputs.threads == 'true' && steps.pass_threads_slow.outputs.cache-hit != 'true' }}
+      threads_slow_full: ${{ steps.f.outputs.threads == 'true' && steps.pass_threads_slow.outputs.cache-hit != 'true' && steps.keys.outputs.threads_slow_main != 'true' }}
       threads_slow_key: ${{ steps.keys.outputs.threads_slow_key }}
-      schedule_fire_full: ${{ steps.f.outputs.schedule_fire == 'true' && steps.pass_schedule_fire.outputs.cache-hit != 'true' }}
+      schedule_fire_full: ${{ steps.f.outputs.schedule_fire == 'true' && steps.pass_schedule_fire.outputs.cache-hit != 'true' && steps.keys.outputs.schedule_fire_main != 'true' }}
       schedule_fire_key: ${{ steps.keys.outputs.schedule_fire_key }}
-      team_full: ${{ steps.f.outputs.team == 'true' && steps.pass_team.outputs.cache-hit != 'true' }}
+      team_full: ${{ steps.f.outputs.team == 'true' && steps.pass_team.outputs.cache-hit != 'true' && steps.keys.outputs.team_main != 'true' }}
       team_key: ${{ steps.keys.outputs.team_key }}
       follow_ups: ${{ steps.f.outputs.follow_ups }}
-      follow_ups_full: ${{ steps.f.outputs.follow_ups == 'true' && steps.pass_follow_ups.outputs.cache-hit != 'true' }}
+      follow_ups_full: ${{ steps.f.outputs.follow_ups == 'true' && steps.pass_follow_ups.outputs.cache-hit != 'true' && steps.keys.outputs.follow_ups_main != 'true' }}
       follow_ups_key: ${{ steps.keys.outputs.follow_ups_key }}
-      lease_full: ${{ steps.f.outputs.lease == 'true' && steps.pass_lease.outputs.cache-hit != 'true' }}
+      lease_full: ${{ steps.f.outputs.lease == 'true' && steps.pass_lease.outputs.cache-hit != 'true' && steps.keys.outputs.lease_main != 'true' }}
       lease_key: ${{ steps.keys.outputs.lease_key }}
-      holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' }}
+      holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' && steps.keys.outputs.holder_idle_main != 'true' }}
       holder_idle_key: ${{ steps.keys.outputs.holder_idle_key }}
-      steps_full: ${{ steps.f.outputs.steps == 'true' && steps.pass_steps.outputs.cache-hit != 'true' }}
+      steps_full: ${{ steps.f.outputs.steps == 'true' && steps.pass_steps.outputs.cache-hit != 'true' && steps.keys.outputs.steps_main != 'true' }}
       steps_key: ${{ steps.keys.outputs.steps_key }}
-      guest_accounts_full: ${{ steps.f.outputs.guest_accounts == 'true' && steps.pass_guest_accounts.outputs.cache-hit != 'true' }}
+      guest_accounts_full: ${{ steps.f.outputs.guest_accounts == 'true' && steps.pass_guest_accounts.outputs.cache-hit != 'true' && steps.keys.outputs.guest_accounts_main != 'true' }}
       guest_accounts_key: ${{ steps.keys.outputs.guest_accounts_key }}
-      leave_full: ${{ steps.f.outputs.leave == 'true' && steps.pass_leave.outputs.cache-hit != 'true' }}
+      leave_full: ${{ steps.f.outputs.leave == 'true' && steps.pass_leave.outputs.cache-hit != 'true' && steps.keys.outputs.leave_main != 'true' }}
       leave_key: ${{ steps.keys.outputs.leave_key }}
-      secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' }}
+      secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' && steps.keys.outputs.secrets_main != 'true' }}
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
       procstart: ${{ steps.f.outputs.procstart }}
       ios: ${{ steps.h.outputs.ios }}
@@ -323,6 +323,7 @@ jobs:
               - 'serve/host/src/cards/mod.rs'
               - 'serve/host/src/api/authority.rs'
               - 'serve/host/src/run_outbox.rs'
+              - 'serve/host/src/market/access.rs'
               - 'core/runtime/src/revoke_order.rs'
               - 'core/runtime/src/import/authority.rs'
               - 'core/kernel/src/secrets/authority.rs'
@@ -587,10 +588,15 @@ jobs:
               - '!**/*.md'
       # Model passes: a full run over the same inputs gives the same verdict, so a key that already has a marker (a
       # full pass saved by an earlier run on this branch or on main) needs no full run. Look-up only, nothing is
-      # downloaded. The inputs per model: verification/model-keys.tsv.
+      # downloaded. The inputs per model: verification/model-keys.tsv. A marker is a cache entry (this branch's or
+      # main's) or, for main's passes, a ref refs/model-pass/<key> (<marker>_main, scripts/ci/model-pass-refs.sh): the
+      # cache evicts entries once the repo's 10 GB fill, a ref stays.
       - name: Model pass keys
         id: keys
-        run: verification/model-keys.sh keys "$MODEL_PASS_SALT-j$MODEL_JAVA" >> "$GITHUB_OUTPUT"
+        run: |
+          verification/model-keys.sh keys "$MODEL_PASS_SALT-j$MODEL_JAVA" > "$RUNNER_TEMP/model-keys"
+          cat "$RUNNER_TEMP/model-keys" >> "$GITHUB_OUTPUT"
+          scripts/ci/model-pass-refs.sh has "$RUNNER_TEMP/model-keys" | tee -a "$GITHUB_OUTPUT"
       - id: pass_threads
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.threads_key }}", lookup-only: true }
@@ -652,12 +658,12 @@ jobs:
         id: revoke_shards
         env:
           MATCH: ${{ steps.f.outputs.revoke }}
-          H1: ${{ steps.pass_revoke_1.outputs.cache-hit }}
-          H2: ${{ steps.pass_revoke_2.outputs.cache-hit }}
-          H3: ${{ steps.pass_revoke_3.outputs.cache-hit }}
-          H4: ${{ steps.pass_revoke_4.outputs.cache-hit }}
-          H5: ${{ steps.pass_revoke_5.outputs.cache-hit }}
-          H6: ${{ steps.pass_revoke_6.outputs.cache-hit }}
+          H1: ${{ steps.pass_revoke_1.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s1of6 == 'true' }}
+          H2: ${{ steps.pass_revoke_2.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s2of6 == 'true' }}
+          H3: ${{ steps.pass_revoke_3.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s3of6 == 'true' }}
+          H4: ${{ steps.pass_revoke_4.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s4of6 == 'true' }}
+          H5: ${{ steps.pass_revoke_5.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s5of6 == 'true' }}
+          H6: ${{ steps.pass_revoke_6.outputs.cache-hit == 'true' || steps.keys.outputs.revoke_main_s6of6 == 'true' }}
         run: |
           miss=""
           for i in 1 2 3 4 5 6; do
@@ -666,6 +672,50 @@ jobs:
           done
           echo "shards=[${miss:-\"smoke\"}]" >> "$GITHUB_OUTPUT"
           echo "revoke shards to run: [${miss:-smoke}]"
+  # Main's full model passes, kept as refs/model-pass/<key> beside the cache markers (scripts/ci/model-pass-refs.sh):
+  # the 10 GB Actions cache evicts the markers along with everything else, a ref is never evicted. A job's pass is
+  # written only when it succeeded and ran the full rows; revoke's only when every shard leg it ran succeeded. Not in
+  # the `ci` gate: a failed save costs a later full run, never a wrong result. The only job here with contents: write.
+  model-pass-refs:
+    needs: [changes, revoke-access, writer-lock, thread-writers, thread-writers-slow, schedule-fire, holder-lease, secret-cards, holder-idle, guest-accounts, leave, team-agents, follow-ups, steps-model]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save the passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # One line per model job: its result, whether it ran the full rows, its key.
+          PASSES: |
+            ${{ needs.writer-lock.result }} ${{ needs.changes.outputs.writer_lock_full }} ${{ needs.changes.outputs.writer_lock_key }}
+            ${{ needs.thread-writers.result }} ${{ needs.changes.outputs.threads_full }} ${{ needs.changes.outputs.threads_key }}
+            ${{ needs.thread-writers-slow.result }} ${{ needs.changes.outputs.threads_slow_full }} ${{ needs.changes.outputs.threads_slow_key }}
+            ${{ needs.schedule-fire.result }} ${{ needs.changes.outputs.schedule_fire_full }} ${{ needs.changes.outputs.schedule_fire_key }}
+            ${{ needs.holder-lease.result }} ${{ needs.changes.outputs.lease_full }} ${{ needs.changes.outputs.lease_key }}
+            ${{ needs.secret-cards.result }} ${{ needs.changes.outputs.secrets_full }} ${{ needs.changes.outputs.secrets_key }}
+            ${{ needs.holder-idle.result }} ${{ needs.changes.outputs.holder_idle_full }} ${{ needs.changes.outputs.holder_idle_key }}
+            ${{ needs.guest-accounts.result }} ${{ needs.changes.outputs.guest_accounts_full }} ${{ needs.changes.outputs.guest_accounts_key }}
+            ${{ needs.leave.result }} ${{ needs.changes.outputs.leave_full }} ${{ needs.changes.outputs.leave_key }}
+            ${{ needs.team-agents.result }} ${{ needs.changes.outputs.team_full }} ${{ needs.changes.outputs.team_key }}
+            ${{ needs.follow-ups.result }} ${{ needs.changes.outputs.follow_ups_full }} ${{ needs.changes.outputs.follow_ups_key }}
+            ${{ needs.steps-model.result }} ${{ needs.changes.outputs.steps_full }} ${{ needs.changes.outputs.steps_key }}
+          REVOKE: ${{ needs.revoke-access.result }} ${{ needs.changes.outputs.revoke_key }}
+          REVOKE_SHARDS: ${{ needs.changes.outputs.revoke_shards }}
+        run: |
+          keys=()
+          while read -r result full key; do
+            [ "$result" = success ] && [ "$full" = true ] && [ -n "$key" ] && keys+=("$key")
+          done <<<"$PASSES"
+          read -r result key <<<"$REVOKE"
+          if [ "$result" = success ] && [ -n "$key" ]; then
+            for n in $(printf '%s' "$REVOKE_SHARDS" | tr -c '0-9' ' '); do keys+=("$key-s${n}of6"); done
+          fi
+          [ "${#keys[@]}" -gt 0 ] || { echo "no full pass to save"; exit 0; }
+          scripts/ci/model-pass-refs.sh save "${keys[@]}"
+
   # Writes nothing. When a change touches code a model covers, says which model to re-read (verification/<m>/drift.sh:
   # covered code changed since its SYNC). On a pull request that touched a covered file which differs from SYNC at HEAD
   # (SYNC moved or not), it fails unless a line of the PR body or a commit starts "model unchanged: <model>"
@@ -1331,7 +1381,7 @@ jobs:
       - name: Format
         run: cargo fmt --manifest-path host/Cargo.toml --all --check
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       # Only main saves the cache: PR and batch refs can't share caches, so their saves just evict main's.
       - uses: Swatinem/rust-cache@v2
         with:
@@ -1400,7 +1450,7 @@ jobs:
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -1445,7 +1495,7 @@ jobs:
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -1579,7 +1629,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: taiki-e/install-action@v2
         if: matrix.archive
         with:
@@ -1639,7 +1689,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.100
@@ -1676,7 +1726,7 @@ jobs:
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -1719,7 +1769,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.100
@@ -1755,7 +1805,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config gnome-keyring libsecret-tools dbus
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config gnome-keyring libsecret-tools dbus
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -1780,7 +1830,7 @@ jobs:
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -2149,7 +2199,7 @@ jobs:
           key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json') }}
           restore-keys: node-cache-${{ runner.os }}-x64-npm-
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - name: Install pinned toolchain
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
@@ -2180,7 +2230,7 @@ jobs:
         with:
           node-version: 24
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - name: Install pinned toolchain
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
@@ -2327,7 +2377,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
@@ -2409,7 +2459,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: $GITHUB_WORKSPACE/.github/scripts/apt-install.sh libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host

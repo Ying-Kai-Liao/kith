@@ -2,6 +2,7 @@
 //! ending the sessions it makes stale.
 
 use super::Hub;
+use crate::LockExt as _;
 use crate::agent::bot::{self, Cmd};
 use crate::agent::folder::{self, Change, Pick};
 use crate::agent::hq::{self, ProjectExt as _};
@@ -98,6 +99,68 @@ impl Hub {
         self.place_folder(bot_id, lane).await
     }
 
+    /// `setRoomProject`: makes `change` (a project, or `clear`) the project of the group room `room_id`, which every
+    /// member's lane in the room works in, an agent that joins later included (see `agent::folder`). Setting one drops
+    /// the members' own picks for the room's lane, so all of them work in it. A member whose folder moved starts afresh
+    /// in every place it has in the room (threads and room people too); one already in it keeps its sessions. The room's project after the change (null: none).
+    pub async fn set_room_project(&self, room_id: &str, change: Change) -> Result<Option<String>> {
+        if matches!(change, Change::Set(Pick::Folder(_))) {
+            bail!("a room works in a project: give `project` or `clear`");
+        }
+        let Some(checked) = self.check_change(change).await? else {
+            bail!("give `project` or `clear`");
+        };
+        let project = match &checked.pick {
+            Some(Pick::Project(id)) => Some(id.clone()),
+            _ => None,
+        };
+        let lane = Lane::main(room_id);
+        let moved = {
+            // Under the membership lock, so a member added at the same moment is either here or reads the new project.
+            let _members = crate::chat::group::membership_lock();
+            let row = self.store.bot(room_id)?.filter(|r| !r.deleted).ok_or_else(|| anyhow!("unknown room"))?;
+            if !row.config.is_group() {
+                bail!("only a group room has a project of its own");
+            }
+            let members: Vec<BotConfig> = (row.config.members.iter())
+                .filter_map(|id| self.store.bot(id).ok().flatten())
+                .filter(|r| !r.deleted && !r.config.is_group())
+                .map(|r| r.config)
+                .collect();
+            let before: Vec<_> = members.iter().map(|m| folder::effective(&self.store, m, &lane).pick).collect();
+            let mut cfg = row.config;
+            cfg.project.clone_from(&project);
+            {
+                let _g = self.emit_lock.locked();
+                self.store.save_bot(&cfg)?;
+            }
+            if project.is_some() {
+                for m in &members {
+                    Pick::save(&self.store, &m.id, &lane, None)?;
+                }
+            }
+            let after = members.iter().map(|m| folder::effective(&self.store, m, &lane).pick);
+            members
+                .iter()
+                .zip(before)
+                .zip(after)
+                .filter(|((_, b), a)| b != a)
+                .map(|((m, _), _)| m.id.clone())
+                .collect::<Vec<_>>()
+        };
+        if let Some(pick) = &checked.pick
+            && let Err(error) = folder::record_recent(&self.store, pick, &checked.path)
+        {
+            tracing::warn!(error = format!("{error:#}"), "couldn't note the recent folder");
+        }
+        for member in &moved {
+            self.reset_room_places(member, room_id);
+            self.emit_bot(member);
+        }
+        self.emit_bot(room_id);
+        Ok(project)
+    }
+
     /// The folder of `bot_id`'s `lane` as clients read it; null for a group.
     pub async fn place_folder(&self, bot_id: &str, lane: &Lane) -> Result<Value> {
         let Some(row) = self.store.bot(bot_id)?.filter(|r| !r.deleted && !r.config.is_group()) else {
@@ -121,6 +184,35 @@ impl Hub {
         }
     }
 
+    /// The room's folder for `bot_id` changed (`folder::room_project`): every place it has in the room `room_id` starts
+    /// afresh, its main lane, its threads there and its room people's places, running or retired. Their stored sessions
+    /// are emptied (as `forget_group_sessions` does), their cut-off turns dropped, and each running actor there reset.
+    pub(crate) fn reset_room_places(&self, bot_id: &str, room_id: &str) {
+        let in_room = |place: &str| place.split_once('/').map_or(place, |(chat, _)| chat) == room_id;
+        let sessions = [format!("lane.session.{bot_id}@"), format!("lane.session.{bot_id}#")];
+        for key in sessions.iter().flat_map(|prefix| self.store.kv_prefix(prefix)) {
+            let Some((_, place)) = key.split_once('@') else { continue };
+            if in_room(place)
+                && self.store.kv_get(&key).is_some_and(|s| !s.is_empty())
+                && let Err(error) = self.store.kv_set(&key, "")
+            {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't forget a room session");
+            }
+        }
+        for key in self.store.kv_prefix(&format!("turn.inflight.{bot_id}|")) {
+            if bot::place_of(key.trim_start_matches("turn.inflight.")).chat == room_id
+                && let Err(error) = self.store.kv_set(&key, "")
+            {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't clear a running-turn record");
+            }
+        }
+        for home in self.homes_in(bot_id, room_id) {
+            if let Err(error) = self.send_cmd(bot_id, Cmd::ResetPlace { lane: home }) {
+                tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't reset a place");
+            }
+        }
+    }
+
     fn forget_stored(&self, bot_id: &str, lane: &Lane) {
         let forgotten = if *lane == Lane::main(bot_id) {
             self.store.set_session(bot_id, None)
@@ -132,11 +224,12 @@ impl Hub {
         }
     }
 
-    /// The bot's default folder changed: the stored sessions of its places without a folder of their own end, so a
-    /// place without a running actor starts afresh too. (Running actors do the rest on `Reconfigure`.)
+    /// The bot's default folder changed: the stored sessions of its places that follow it (no folder of their own, in
+    /// no room with a project) end, so a place without a running actor starts afresh too. (Running actors do the rest
+    /// on `Reconfigure`.)
     pub(super) fn reset_inheriting_stored(&self, cfg: &BotConfig) {
         let bot_id = cfg.id.as_str();
-        let inherits = |lane: &Lane| Pick::load(&self.store, bot_id, lane).is_none();
+        let inherits = |lane: &Lane| folder::follows_default(&self.store, bot_id, lane);
         let main = Lane::main(bot_id);
         if inherits(&main) {
             self.forget_stored(bot_id, &main);

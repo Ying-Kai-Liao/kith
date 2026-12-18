@@ -129,7 +129,7 @@ public struct DemoAgentSheet: View {
 struct DemoAgentScroll: ViewModifier {
     let settled: Bool
     private static let targets: [String: (String, UnitPoint)] = [
-        "agent-connectors": ("connectors-and-skills", .top), "agent-end": ("agent-end", .bottom),
+        "agent-connectors": ("connections", .top), "agent-end": ("agent-end", .bottom),
         "agent-hidden": ("agent-end", .bottom), "agent-delete-confirm": ("agent-end", .bottom),
     ]
 
