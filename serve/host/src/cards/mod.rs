@@ -881,6 +881,29 @@ pub fn withdraw_room_person(hub: &Hub, person_id: &str) {
     }
 }
 
+/// Somebody left `room` (`ids`: every id of theirs): the open access cards of the room's people that name them are
+/// withdrawn, so the owner isn't asked about people who are gone. Only open cards: an approved grant stays, since a leave
+/// narrows the basis and a yes applies to a subset of the people asked about (`access::covers`). A card of another room,
+/// one with no room, a secret card under a write and any other tool are left. Idempotent, as `card_withdraw` says whether
+/// the card was still open.
+pub fn withdraw_room_cards_on_leave(hub: &Hub, room: &str, ids: &[String]) {
+    for card in hub.store.cards_open_all() {
+        let input: Value = serde_json::from_str(&card.input).unwrap_or_default();
+        if card.tool != access::TOOL
+            || !crate::chat::room_turn::is_room_person(&card.person)
+            || access::room_of(&card).as_deref() != Some(room)
+            || !access::people_of_card(&input).iter().any(|p| ids.contains(p))
+            || secret::claimed(&card.id)
+        {
+            continue;
+        }
+        if hub.store.card_withdraw(&card.id).unwrap_or(false) {
+            deliver(&card.id, &Verdict::Deny("That access was withdrawn.".into()));
+            close_entry(hub, &card, "cancelled");
+        }
+    }
+}
+
 /// A connector is being removed (O5): its open Key and Access cards (an agent asking for a key of it, or for another of its
 /// accounts) are withdrawn first, so none is answered into an account the close is about to refuse. The waiting call is told
 /// so and the entry closes "cancelled". A card whose key is being written is left to its own steps: the core's closing mark

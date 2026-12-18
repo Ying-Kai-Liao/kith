@@ -127,7 +127,7 @@ fn once_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> {
 }
 
 /// The people a card was asked for besides its asker: a room run's basis.
-fn people_of_card(input: &Value) -> Vec<String> {
+pub(super) fn people_of_card(input: &Value) -> Vec<String> {
     input["for"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
@@ -457,15 +457,21 @@ pub fn bar_title(card: &Card, name: &str) -> String {
     }
 }
 
+/// The room a card was asked in: `input.room`, else (a card from before it) the chat its session names.
+pub(super) fn room_of(card: &Card) -> Option<String> {
+    let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
+    input["room"].as_str().map(str::to_owned).or_else(|| {
+        let mut it = card.session.splitn(2, ":acp:");
+        it.next()?;
+        it.next()?.split(':').next().map(str::to_owned)
+    })
+}
+
 /// A room card's room title and the names the room's people go by, from the card alone (`input.room`, `input.for`). A card
 /// from before `input.room` is named by the chat its session names, else "this room": never the `room-...` id.
 pub fn room_facts(hub: &Hub, card: &Card) -> (String, Vec<String>) {
     let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
-    let room = input["room"].as_str().map(str::to_owned).or_else(|| {
-        let mut it = card.session.splitn(2, ":acp:");
-        it.next()?;
-        it.next()?.split(':').next().map(str::to_owned)
-    });
+    let room = room_of(card);
     let title = room
         .and_then(|r| hub.store.bot(&r).ok().flatten())
         .map(|b| b.config.name)
