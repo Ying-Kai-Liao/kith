@@ -192,6 +192,8 @@ impl Actor {
             c.acp.kill().await;
         }
         self.set_session(slot.as_deref(), None);
+        // As New session does: the core's conversation (a room's epoch) is bound to the dropped session and moves onto the next one.
+        self.writer.renewed |= had_session;
         self.thread_intro = None;
         if self.is_main() {
             let _ = self.tidier.send(memory::TidyEvent::Flush);
@@ -201,9 +203,9 @@ impl Actor {
         }
     }
 
-    /// The bot's default folder changed: its places without a folder of their own start afresh in the new one.
+    /// The bot's default folder changed: its places that follow it (`folder::follows_default`) start afresh in it.
     pub(super) async fn reset_inheriting(&mut self) {
-        let inherits = |this: &Self, lane: &Lane| folder::Pick::load(&this.hub.store, &this.cfg.id, lane).is_none();
+        let inherits = |this: &Self, lane: &Lane| folder::follows_default(&this.hub.store, &this.cfg.id, lane);
         if inherits(self, &self.home) {
             self.reset_own().await;
         }

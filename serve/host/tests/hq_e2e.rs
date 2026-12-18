@@ -414,6 +414,117 @@ async fn the_bots_default_project_resets_only_the_places_that_follow_it() {
 }
 
 #[tokio::test]
+async fn a_rooms_project_is_where_its_agents_work_and_a_change_starts_them_afresh() {
+    let s = start().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let (alpha, beta) = (s.dir("alpha"), s.dir("beta"));
+    // The agent's own default is beta; the room's project wins over it in the room.
+    s.host.call("updateBot", json!({"id": house, "project": "beta"})).await;
+
+    let set = s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    assert_eq!(set["project"], "alpha");
+    assert_eq!(s.host.roster().await.into_iter().find(|b| b["id"] == group).unwrap()["project"], "alpha");
+    s.host.reply(&group, "work on alpha").await;
+    let launches = s.launches_in(&alpha);
+    assert_eq!(launches.len(), 1, "the member runs in the room's project: {:?}", s.launches());
+    assert_eq!(launches[0]["args"], json!(["house", "--launch-json", "-p", "alpha"]));
+    assert_eq!(requests_in(&alpha, "session/new").len(), 1);
+
+    // An edit of the room through updateBot leaves its project alone.
+    s.host.call("updateBot", json!({"id": group, "name": "Room 2", "project": "beta"})).await;
+    s.host.reply(&group, "still alpha").await;
+    assert_eq!(requests_in(&alpha, "session/new").len(), 1, "same session");
+    assert_eq!(requests_in(&beta, "session/new").len(), 0);
+
+    // Another project: a fresh session there, the old one never loaded.
+    s.host.call("setRoomProject", json!({"room": group, "project": "beta"})).await;
+    s.host.reply(&group, "now beta").await;
+    assert_eq!(s.launches_in(&beta)[0]["args"], json!(["house", "--launch-json", "-p", "beta"]));
+    assert_eq!(requests_in(&beta, "session/new").len(), 1);
+    assert_eq!(requests_in(&beta, "session/load").len() + requests_in(&alpha, "session/load").len(), 0);
+
+    // Cleared: the member works in its own default again, as in a room with no pick.
+    s.host.call("updateBot", json!({"id": house, "project": null})).await;
+    let cleared = s.host.call("setRoomProject", json!({"room": group, "clear": true})).await;
+    assert_eq!(cleared["project"], Value::Null);
+    s.host.reply(&group, "back home").await;
+    assert_eq!(requests_in(&s.home, "session/new").len(), 1, "a new session in the agent's folder");
+    assert_eq!(s.launches().last().unwrap()["args"], json!(["house", "--launch-json"]));
+}
+
+#[tokio::test]
+async fn a_rooms_project_change_starts_its_threads_afresh_too() {
+    let mut s = start().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let (alpha, beta) = (s.dir("alpha"), s.dir("beta"));
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.host.reply(&group, "open a thread").await;
+    let history = s.host.call("history", json!({"botId": group})).await;
+    let root = history["entries"].as_array().unwrap().iter().find(|e| e["kind"] == "user").unwrap()["id"].clone();
+    let root = root.as_str().unwrap().to_owned();
+    s.thread_reply(&group, &root, "in the thread, alpha").await;
+    let alpha_news = requests_in(&alpha, "session/new").len();
+    assert_eq!(alpha_news, 2, "the room's session and the thread's");
+
+    // The thread's actor is running: it starts afresh in the new project, nothing loaded.
+    s.host.call("setRoomProject", json!({"room": group, "project": "beta"})).await;
+    s.thread_reply(&group, &root, "in the thread, beta").await;
+    assert_eq!(s.launches_in(&beta)[0]["args"], json!(["house", "--launch-json", "-p", "beta"]));
+    assert_eq!(requests_in(&beta, "session/new").len(), 1, "a fresh session for the thread");
+    assert_eq!(requests_in(&alpha, "session/new").len(), alpha_news);
+    assert_eq!(requests_in(&beta, "session/load").len() + requests_in(&alpha, "session/load").len(), 0);
+
+    // No actor runs (a restart): the thread's stored session is dropped all the same.
+    s.host.restart(|_| {}).await;
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.thread_reply(&group, &root, "in the thread, alpha again").await;
+    assert_eq!(requests_in(&alpha, "session/new").len(), alpha_news + 1, "a fresh session, not beta's");
+    assert_eq!(requests_in(&beta, "session/load").len() + requests_in(&alpha, "session/load").len(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_added_after_the_rooms_pick_works_in_its_project_on_its_first_turn() {
+    let mut s = start().await;
+    s.register_projects();
+    let other = s.host.native_row("Other").await;
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [other]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+
+    s.host.call("updateBot", json!({"id": group, "members": [house]})).await;
+    s.host.reply(&group, "hello").await;
+    let alpha = s.dir("alpha");
+    let launches = s.launches_in(&alpha);
+    assert_eq!(launches.len(), 1, "the joiner's first turn is in the room's project: {:?}", s.launches());
+    assert_eq!(launches[0]["args"], json!(["house", "--launch-json", "-p", "alpha"]));
+}
+
+#[tokio::test]
+async fn a_rooms_project_is_a_project_set_on_a_group() {
+    let s = start().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let why = s.host.refused("setRoomProject", json!({"room": house, "project": "alpha"})).await;
+    assert!(why.contains("only a group room"), "{why}");
+    let why = s.host.refused("setRoomProject", json!({"room": group, "folder": s.dir("alpha")})).await;
+    assert!(why.contains("works in a project"), "{why}");
+    let why = s.host.refused("setRoomProject", json!({"room": group, "project": "nope"})).await;
+    assert!(why.contains("nope"), "{why}");
+}
+
+#[tokio::test]
 async fn a_project_without_a_folder_here_falls_back_with_a_notice_and_still_passes_p() {
     let s = start().await;
     let gone = s.dir("gone");
@@ -1119,4 +1230,49 @@ async fn a_bot_guests_warm_run_in_a_room_starts_again_when_the_rooms_members_cha
     s.host.reply(&group, "third").await;
     assert_eq!(initialized(&s, 2).await, 2, "a changed room starts the guest's process again");
     assert_eq!(last_room_env(&s), (Some("kim,sam".to_owned()), None));
+}
+
+#[tokio::test]
+async fn a_rooms_project_reaches_the_kernel_as_shared_only_when_every_person_in_the_room_has_it() {
+    let mut s = start_for_a_person().await;
+    s.register_projects();
+    let house = s.house().await["id"].as_str().unwrap().to_owned();
+    let other = s.host.native_row("Other").await;
+    let people = |sam: &str, kim: &str| {
+        let (sam, kim, other) = (sam.to_owned(), kim.to_owned(), other.clone());
+        move |dir: &Path| {
+            let db = rusqlite::Connection::open(dir.join("serve.db")).unwrap();
+            db.execute("UPDATE bots SET config = json_set(config, '$.person', 'kim') WHERE id = ?1", [&other]).unwrap();
+            db.execute("UPDATE bots SET config = json_set(config, '$.person', 'sam') WHERE id != ?1", [&other])
+                .unwrap();
+            for (id, projects) in [("sam", &sam), ("kim", &kim)] {
+                db.execute(
+                    "INSERT INTO people(person_id, name, projects, created_at) VALUES(?1, ?1, ?2, 0)
+                     ON CONFLICT(person_id) DO UPDATE SET projects = ?2",
+                    rusqlite::params![id, projects],
+                )
+                .unwrap();
+            }
+        }
+    };
+    s.host.restart(people(r#"["alpha","beta"]"#, r#"["beta"]"#)).await;
+    s.house().await;
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house, other]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    let last_projects = |s: &Setup| s.launches().pop().expect("a launch")["room_projects"].as_str().map(str::to_owned);
+
+    // The room works in alpha, which kim does not have shared: the member runs there, the kernel is not told to load its files.
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+    s.host.reply(&group, "first").await;
+    let launches = s.launches_in(&s.dir("alpha"));
+    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
+    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
+    assert_eq!(last_projects(&s).as_deref(), Some("beta"), "only what every person has shared, not alpha");
+
+    // Every person has it: now it is listed.
+    s.host.restart(people(r#"["alpha","beta"]"#, r#"["alpha","beta"]"#)).await;
+    s.house().await;
+    s.host.reply(&group, "second").await;
+    assert_eq!(last_projects(&s).as_deref(), Some("alpha,beta"));
 }
