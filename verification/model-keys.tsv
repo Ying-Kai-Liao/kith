@@ -17,3 +17,4 @@ leave	leave	verification/leave
 team	team-agents	verification/team verification/threads/run.sh
 follow-ups	follow-ups	verification/follow-ups verification/threads/run.sh
 steps	steps-model	verification/steps verification/threads/run.sh
+connect-settle	connect-settle	verification/connect-settle verification/threads/run.sh

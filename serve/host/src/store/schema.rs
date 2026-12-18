@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 36;
+pub(super) const SCHEMA: i64 = 37;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -110,12 +110,28 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_33(c)?;
     migrate_34(c)?;
     migrate_35(c)?;
-    migrate_36(c)
+    migrate_36(c)?;
+    migrate_37(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 37: a connect card's own row (`card_connect`, cards/connect.rs): the app and plan it is for, the pending account, and the
+/// settle's durable marks (`g0`, the app's removal generation when the claim was taken, and `granting`), so a restart can finish
+/// or take back a grant (verification/connect-settle).
+fn migrate_37(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS card_connect(
+            card_id TEXT PRIMARY KEY, service TEXT NOT NULL, kind TEXT NOT NULL, plan TEXT NOT NULL,
+            pending TEXT, url TEXT, g0 INTEGER, claim_deadline INTEGER, granting INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO kv(k, v) VALUES('schema', '37') ON CONFLICT(k) DO UPDATE SET v = '37';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 36: members who left (designs/2026-12-07-leave): one row per membership the cloud listed as left that this Mac has
 /// forgotten the person of (`people_left`, the membership id is the key so a second pull inserts nothing), with the name and

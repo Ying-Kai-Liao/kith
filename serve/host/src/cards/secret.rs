@@ -114,7 +114,7 @@ fn var_ok(s: &str) -> bool {
 }
 
 /// An agent name is passed as an argument: no flag, no path, no whitespace.
-fn agent_ok(s: &str) -> bool {
+pub(super) fn agent_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && !s.starts_with('-') && s.bytes().all(|c| c.is_ascii_graphic() && c != b'/')
 }
 
@@ -437,14 +437,15 @@ fn show(
 // ---- one writer per card
 
 /// Cards with an answer in flight. In memory: one host process; a restart loses it and the card's claim deadline
-/// runs out on its own.
+/// runs out on its own. A connect card's settle (`connect.rs`) takes the same slot, so every closer that asks
+/// [`claimed`] leaves a card under its grant alone too.
 static SLOTS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// The right to answer one card, held until it is dropped however the answer ends.
-struct Slot(String);
+pub(super) struct Slot(String);
 
 impl Slot {
-    fn take(card_id: &str) -> Option<Self> {
+    pub(super) fn take(card_id: &str) -> Option<Self> {
         let mut held = SLOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         held.insert(card_id.to_owned()).then(|| Self(card_id.to_owned()))
     }

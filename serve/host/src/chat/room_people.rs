@@ -236,6 +236,7 @@ fn commit(
             super::room_hold::room_changed(hub, room, e.seq);
             if !join {
                 super::room_invite::drop_left(hub, room, &held.ids);
+                crate::cards::withdraw_room_cards_on_leave(hub, room, &held.ids);
             }
             Change { room_gen: e.seq, changed: true }
         }

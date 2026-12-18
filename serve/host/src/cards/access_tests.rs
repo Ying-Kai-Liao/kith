@@ -945,3 +945,64 @@ async fn a_guests_own_card_keeps_its_always() {
     let entry = r.hub.store.entry(card.entry_id.as_ref().unwrap()).unwrap();
     assert!(roles::offered(&entry.data, "always") && roles::offered(&entry.data, "task"));
 }
+
+// ---- a leave withdraws the open room cards that name the leaver (chat/room_people.rs `commit`)
+
+fn leave(r: &Rig, room: &str, ids: &[&str]) {
+    withdraw_room_cards_on_leave(&r.hub, room, &ids.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>());
+}
+
+/// An open card for sam in grp1 is withdrawn and its entry closed when sam leaves grp1; a second leave changes nothing.
+#[tokio::test]
+async fn a_leave_withdraws_the_open_room_card_naming_the_leaver_and_only_that() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    request(&r.hub, &room_run("grp1", 3, &["sam", "ann"], "l1"), &ask_for(&place(&r, "a"))).await;
+    request(&r.hub, &room_run("grp2", 3, &["sam"], "l2"), &ask_for(&place(&r, "b"))).await;
+    let a = open_cards(&r).into_iter().find(|c| c.run_id.as_deref() == Some("l1")).unwrap();
+    // Another room's leave, and a leaver the card doesn't name: both leave it open.
+    leave(&r, "grp3", &["sam"]);
+    leave(&r, "grp1", &["bob"]);
+    assert_eq!(open_cards(&r).len(), 2);
+    // A renamed person: any of their ids matches.
+    leave(&r, "grp1", &["sam-old", "sam"]);
+    assert_eq!(r.hub.store.card(&a.id).unwrap().state, CardState::Withdrawn);
+    assert_eq!(open_cards(&r).len(), 1, "the other room's card is open still");
+    let entry = r.hub.store.entry(a.entry_id.as_ref().unwrap()).unwrap();
+    assert_eq!(entry.data["status"], "cancelled");
+    leave(&r, "grp1", &["sam"]);
+    assert_eq!(open_cards(&r).len(), 1);
+}
+
+/// An approved "For this task" card survives a leave: the narrower basis may still use it.
+#[tokio::test]
+async fn a_leave_keeps_an_approved_room_grant() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    request(&r.hub, &room_run("grp1", 3, &["ann", "sam"], "k1"), &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    leave(&r, "grp1", &["ann"]);
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved);
+    assert_eq!(consume(&r.hub, &room_run("grp1", 3, &["sam"], "k2")).await["grants"]["read"], json!([docs]));
+}
+
+/// A card from before `input.room` is matched by the chat its session names, and by nothing else.
+#[tokio::test]
+async fn an_old_room_card_is_matched_by_its_session_chat() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    request(&r.hub, &room_run("grp1", 3, &["sam"], "o1"), &ask_for(&place(&r, "a"))).await;
+    let mut card = open_cards(&r).pop().unwrap();
+    assert_eq!(access::room_of(&card).as_deref(), Some("grp1"));
+    let mut input: Value = serde_json::from_str(&card.input).unwrap();
+    input.as_object_mut().unwrap().remove("room");
+    card.input = input.to_string();
+    assert_eq!(access::room_of(&card).as_deref(), Some("grp1"));
+    card.session = "run:g:5:x:somewhere".into();
+    assert_eq!(access::room_of(&card), None);
+}

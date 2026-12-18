@@ -133,9 +133,13 @@ async fn oauth_callback(
         return StatusCode::FORBIDDEN.into_response();
     }
     let error = q.error_description.or(q.error);
-    let result =
-        market::oauth::finish(&hub.store, q.state.as_deref().unwrap_or_default(), q.code.as_deref(), error.as_deref())
-            .await;
+    let result = market::oauth::finish_for_cards(
+        &hub,
+        q.state.as_deref().unwrap_or_default(),
+        q.code.as_deref(),
+        error.as_deref(),
+    )
+    .await;
     let (title, detail) = match &result {
         Ok(c) => (format!("{} is connected", c.name), "You can close this tab and go back to Kith.".to_owned()),
         Err(e) => ("Sign-in didn't finish".to_owned(), format!("{e:#}")),

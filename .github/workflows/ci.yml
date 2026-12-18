@@ -92,6 +92,7 @@ jobs:
       writer_lock: ${{ steps.f.outputs.writer_lock }}
       revoke: ${{ steps.f.outputs.revoke }}
       secrets: ${{ steps.f.outputs.secrets }}
+      connect_settle: ${{ steps.f.outputs.connect_settle }}
       rooms: ${{ steps.f.outputs.rooms }}
       lease: ${{ steps.f.outputs.lease }}
       holder_idle: ${{ steps.f.outputs.holder_idle }}
@@ -131,6 +132,8 @@ jobs:
       leave_key: ${{ steps.keys.outputs.leave_key }}
       secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' && steps.keys.outputs.secrets_main != 'true' }}
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
+      connect_settle_full: ${{ steps.f.outputs.connect_settle == 'true' && steps.pass_connect_settle.outputs.cache-hit != 'true' && steps.keys.outputs.connect_settle_main != 'true' }}
+      connect_settle_key: ${{ steps.keys.outputs.connect_settle_key }}
       procstart: ${{ steps.f.outputs.procstart }}
       ios: ${{ steps.h.outputs.ios }}
       ios_kit: ${{ steps.h.outputs.ios_kit }}
@@ -363,6 +366,25 @@ jobs:
               - 'core/runtime/src/authority/secret_writes.rs'
               - 'core/api/src/table/cards.rs'
               - 'serve/host/src/store/agent_rename.rs'
+            # The TLA+ model of a connect card's settle against a disconnect of the app (verification/connect-settle) and the code it
+            # covers (the list in verification/connect-settle/drift.sh).
+            connect_settle:
+              - 'verification/connect-settle/**'
+              - 'verification/threads/run.sh'
+              - 'serve/host/src/cards/connect.rs'
+              - 'serve/host/src/cards/connect/**'
+              - 'serve/host/src/cards/mod.rs'
+              - 'serve/host/src/store/cards.rs'
+              - 'serve/host/src/store/connect_cards.rs'
+              - 'serve/host/src/store/agent_rename.rs'
+              - 'serve/host/src/api/bots.rs'
+              - 'serve/host/src/market/removal.rs'
+              - 'serve/host/src/market/composio.rs'
+              - 'serve/host/src/market/oauth.rs'
+              - 'serve/host/src/market/mod.rs'
+              - 'serve/host/src/api/marketplace.rs'
+              - 'serve/host/src/api/http.rs'
+              - 'serve/host/src/api/kith_tools.rs'
             # The TLA+ models of rooms with people (what a room turn reads, stamps and is reused for; what a revoke ends) and
             # the code they cover (the list in verification/rooms/drift.sh).
             rooms:
@@ -635,6 +657,9 @@ jobs:
       - id: pass_secrets
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.secrets_key }}", lookup-only: true }
+      - id: pass_connect_settle
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.connect_settle_key }}", lookup-only: true }
       # revoke has one marker per shard, so a cancelled or failed shard re-runs alone.
       - id: pass_revoke_1
         uses: actions/cache/restore@v4
@@ -679,7 +704,7 @@ jobs:
   # written only when it succeeded and ran the full rows; revoke's only when every shard leg it ran succeeded. Not in
   # the `ci` gate: a failed save costs a later full run, never a wrong result. The only job here with contents: write.
   model-pass-refs:
-    needs: [changes, revoke-access, writer-lock, thread-writers, thread-writers-slow, schedule-fire, holder-lease, secret-cards, holder-idle, guest-accounts, leave, team-agents, follow-ups, steps-model]
+    needs: [changes, revoke-access, writer-lock, thread-writers, thread-writers-slow, schedule-fire, holder-lease, secret-cards, connect-settle, holder-idle, guest-accounts, leave, team-agents, follow-ups, steps-model]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -698,6 +723,7 @@ jobs:
             ${{ needs.schedule-fire.result }} ${{ needs.changes.outputs.schedule_fire_full }} ${{ needs.changes.outputs.schedule_fire_key }}
             ${{ needs.holder-lease.result }} ${{ needs.changes.outputs.lease_full }} ${{ needs.changes.outputs.lease_key }}
             ${{ needs.secret-cards.result }} ${{ needs.changes.outputs.secrets_full }} ${{ needs.changes.outputs.secrets_key }}
+            ${{ needs.connect-settle.result }} ${{ needs.changes.outputs.connect_settle_full }} ${{ needs.changes.outputs.connect_settle_key }}
             ${{ needs.holder-idle.result }} ${{ needs.changes.outputs.holder_idle_full }} ${{ needs.changes.outputs.holder_idle_key }}
             ${{ needs.guest-accounts.result }} ${{ needs.changes.outputs.guest_accounts_full }} ${{ needs.changes.outputs.guest_accounts_key }}
             ${{ needs.leave.result }} ${{ needs.changes.outputs.leave_full }} ${{ needs.changes.outputs.leave_key }}
@@ -724,7 +750,7 @@ jobs:
   # (verification/model-keys.sh drift; kernel/tests/kith-model-drift-check). A drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.leave == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true' || needs.changes.outputs.steps == 'true' || needs.changes.outputs.follow_ups == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.connect_settle == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.leave == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true' || needs.changes.outputs.steps == 'true' || needs.changes.outputs.follow_ups == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -740,6 +766,7 @@ jobs:
           WRITER_LOCK: ${{ needs.changes.outputs.writer_lock }}
           REVOKE: ${{ needs.changes.outputs.revoke }}
           SECRETS: ${{ needs.changes.outputs.secrets }}
+          CONNECT_SETTLE: ${{ needs.changes.outputs.connect_settle }}
           LEASE: ${{ needs.changes.outputs.lease }}
           HOLDER_IDLE: ${{ needs.changes.outputs.holder_idle }}
           GUEST_ACCOUNTS: ${{ needs.changes.outputs.guest_accounts }}
@@ -756,6 +783,7 @@ jobs:
           [ "$WRITER_LOCK" != true ] || models+=(writer-lock)
           [ "$REVOKE" != true ] || models+=(revoke)
           [ "$SECRETS" != true ] || models+=(secrets)
+          [ "$CONNECT_SETTLE" != true ] || models+=(connect-settle)
           [ "$LEASE" != true ] || models+=(lease)
           [ "$HOLDER_IDLE" != true ] || models+=(holder-idle)
           [ "$GUEST_ACCOUNTS" != true ] || models+=(guest-accounts)
@@ -1105,6 +1133,33 @@ jobs:
         with:
           path: .model-pass
           key: ${{ needs.changes.outputs.secrets_key }}
+
+  # The same for a connect card's settle (claim, the app's removal generation, granting, a no and the clock, a restart):
+  # verification/connect-settle/checks.tsv.
+  connect-settle:
+    needs: changes
+    if: needs.changes.outputs.connect_settle_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
+      - name: TLA+ model check
+        run: verification/connect-settle/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/connect-settle
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.connect_settle_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.connect_settle_key }}
 
   # The same for rooms with people (a room turn's input, stamps and reuse; a revoke ending its turns): verification/rooms/checks.tsv.
   rooms-with-people:
@@ -2323,7 +2378,7 @@ jobs:
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, agent-text, plugin-version, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, leave, registry-step, schedule-fire, team-agents, follow-ups, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, plugin-version, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, steps-model, guest-accounts, leave, registry-step, schedule-fire, team-agents, follow-ups, macos-checks, revoke-access, secret-cards, connect-settle, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

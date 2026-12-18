@@ -205,6 +205,15 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             };
             json!({"connector": c})
         }
+        // Owner-only, on no member or bot list: the one-tap connect card's steps (cards/connect.rs).
+        "connectStart" => {
+            crate::cards::connect::connect_start(hub, str_arg(&b, "entryId")?, matches!(caller, Caller::Local)).await?
+        }
+        "connectFields" => {
+            let fields = b["fields"].as_object().ok_or_else(|| anyhow!("`fields` is required"))?;
+            crate::cards::connect::connect_fields(hub, str_arg(&b, "entryId")?, str_arg(&b, "mode")?, fields).await?
+        }
+        "connectCheck" => crate::cards::connect::connect_check(hub, str_arg(&b, "entryId")?).await?,
         "connectorSignIn" => {
             // The browser can only reach this host's loopback page when it runs on this computer.
             let callback = if matches!(caller, Caller::Local) {
@@ -215,8 +224,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback, b["account"].as_str()).await?
         }
         "connectorSignInFinish" => {
-            let c = market::oauth::finish(&hub.store, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
-                .await?;
+            let c =
+                market::oauth::finish_for_cards(hub, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
+                    .await?;
             json!({"connector": c.public()})
         }
         "connectorTarget" => {

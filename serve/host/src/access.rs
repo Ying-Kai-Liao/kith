@@ -127,7 +127,10 @@ pub fn can_answer(viewer: Option<&str>, card: &Card) -> bool {
 pub async fn rederive(hub: &Arc<Hub>) {
     for card in hub.store.cards_open_all() {
         // A room person's cards are the owner's, and end with their turn (or a revoke of anyone in its basis).
-        if card.tool == crate::cards::secret::TOOL || crate::chat::room_turn::is_room_person(&card.person) {
+        if card.tool == crate::cards::secret::TOOL
+            || card.tool == crate::cards::connect::TOOL
+            || crate::chat::room_turn::is_room_person(&card.person)
+        {
             continue;
         }
         if !card.person.is_empty() && roles::may_use_checked(&card.person, &card.agent).await == Some(false) {

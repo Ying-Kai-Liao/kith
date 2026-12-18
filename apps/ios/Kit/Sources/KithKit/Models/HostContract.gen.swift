@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "d753e244bc35bf3dfce558f41db9b4eb85c8e1b4655834725fa890f96c66326b"
+    public static let sha256 = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a"
 }
 
 extension HostContract {
@@ -18,6 +18,20 @@ extension HostContract {
         case plan
         case permission
         case notice
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// What connectStart came to: redirect (open url, then call connectCheck), needsFields (show fields, then call connectFields), done (the card is settled, see entry).
+    public enum ConnectStartStatus: String, Codable, Hashable, Sendable {
+        case redirect
+        case needsFields
+        case done
         /// A value this version doesn't know.
         case unknown
 
@@ -874,6 +888,23 @@ extension HostContract {
         public init(data: String, size: Int64) {
             self.data = data
             self.size = size
+        }
+    }
+
+    /// A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now.
+    public struct ConnectStarted: Codable, Hashable, Sendable {
+        public var status: ConnectStartStatus
+        public var url: String?
+        public var mode: String?
+        public var fields: JSONValue?
+        public var entry: Entry?
+
+        public init(status: ConnectStartStatus, url: String? = nil, mode: String? = nil, fields: JSONValue? = nil, entry: Entry? = nil) {
+            self.status = status
+            self.url = url
+            self.mode = mode
+            self.fields = fields
+            self.entry = entry
         }
     }
 
@@ -3534,6 +3565,37 @@ extension HostContract {
         }
     }
 
+    /// What `connectStart` takes.
+    public struct ConnectStartParams: Codable, Hashable, Sendable {
+        public var entryId: String
+
+        public init(entryId: String) {
+            self.entryId = entryId
+        }
+    }
+
+    /// What `connectFields` takes.
+    public struct ConnectFieldsParams: Codable, Hashable, Sendable {
+        public var entryId: String
+        public var mode: String
+        public var fields: JSONValue
+
+        public init(entryId: String, mode: String, fields: JSONValue) {
+            self.entryId = entryId
+            self.mode = mode
+            self.fields = fields
+        }
+    }
+
+    /// What `connectCheck` takes.
+    public struct ConnectCheckParams: Codable, Hashable, Sendable {
+        public var entryId: String
+
+        public init(entryId: String) {
+            self.entryId = entryId
+        }
+    }
+
     /// What `projectPage` takes.
     public struct ProjectPageParams: Codable, Hashable, Sendable {
         public var project: String
@@ -3811,6 +3873,9 @@ extension HostContract {
         case feedAsks
         case feedRoute
         case workItems
+        case connectStart
+        case connectFields
+        case connectCheck
         case projectPage
         case topicEntries
         case personChats
@@ -3833,7 +3898,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
@@ -3876,6 +3941,7 @@ extension HostContract {
         case "Attachment": _ = try d.decode(Attachment.self, from: data)
         case "Uploaded": _ = try d.decode(Uploaded.self, from: data)
         case "UploadChunk": _ = try d.decode(UploadChunk.self, from: data)
+        case "ConnectStarted": _ = try d.decode(ConnectStarted.self, from: data)
         case "PermissionAnswered": _ = try d.decode(PermissionAnswered.self, from: data)
         case "Project": _ = try d.decode(Project.self, from: data)
         case "Projects": _ = try d.decode(Projects.self, from: data)
@@ -4070,6 +4136,9 @@ extension HostContract {
         case "FeedAsksParams": _ = try d.decode(FeedAsksParams.self, from: data)
         case "FeedRouteParams": _ = try d.decode(FeedRouteParams.self, from: data)
         case "WorkItemsParams": _ = try d.decode(WorkItemsParams.self, from: data)
+        case "ConnectStartParams": _ = try d.decode(ConnectStartParams.self, from: data)
+        case "ConnectFieldsParams": _ = try d.decode(ConnectFieldsParams.self, from: data)
+        case "ConnectCheckParams": _ = try d.decode(ConnectCheckParams.self, from: data)
         case "ProjectPageParams": _ = try d.decode(ProjectPageParams.self, from: data)
         case "TopicEntriesParams": _ = try d.decode(TopicEntriesParams.self, from: data)
         case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)

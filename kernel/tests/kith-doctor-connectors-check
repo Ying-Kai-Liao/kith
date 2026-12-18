@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # kith-doctor-connectors-check — the Connectors section: a catalog/mirror mismatch, a runtime missing from PATH, a grant on a
-# service whose file is gone (owner and agent@person rows), and the host being down. Doctor runs `kith-auth connectors prune` (faked here) and prints what it took back.
+# service whose file is gone (owner and agent@person rows; a file in the granted agent's own role/services counts, another
+# agent's does not), and the host being down. Doctor runs `kith-auth connectors prune` (faked here) and prints what it took back.
 #
 #   kernel/tests/kith-doctor-connectors-check     a second or two; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-connectors-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
-export KITH_HOME=$T/kith HOME=$T/home
-mkdir -p "$HOME" "$HOME/.config/kith/services" "$T/fakebin"
+export KITH_HOME=$T/kith HOME=$T/home KITH_AGENTS=$T/agents
+mkdir -p "$HOME" "$HOME/.config/kith/services" "$T/fakebin" "$T/agents/house/role/services" "$T/agents/other/role/services"
+echo '{"description": "house brings this one"}' > "$T/agents/house/role/services/carried.json"
+echo '{"description": "only other has this one"}' > "$T/agents/other/role/services/othersown.json"
 echo '{"connector": {"id": "mirrored"}}' > "$HOME/.config/kith/services/mirrored.json"
 echo '{"description": "the owner wrote this"}' > "$HOME/.config/kith/services/ownerfile.json"
 
@@ -20,8 +23,11 @@ doc = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_doct
 sys.argv = ['kith-doctor']
 loader.exec_module(doc)
 ls = {'agents': [{'agent': 'house', 'services': [{'service': 'vanished', 'profile': 'vanished/kai', 'status': 'ok'},
-                                                   {'service': 'mirrored', 'profile': 'mirrored/kai', 'status': 'ok'}]}]}
-ledger = [{'kind': 'service', 'agent': 'house', 'person': 'jo', 'target': 'vanished/jo'}]
+                                                   {'service': 'mirrored', 'profile': 'mirrored/kai', 'status': 'ok'},
+                                                   {'service': 'carried', 'profile': 'carried/kai', 'status': 'ok'},
+                                                   {'service': 'othersown', 'profile': 'othersown/kai', 'status': 'ok'}]}]}
+ledger = [{'kind': 'service', 'agent': 'house', 'person': 'jo', 'target': 'vanished/jo'},
+          {'kind': 'service', 'agent': 'house', 'person': 'jo', 'target': 'carried/jo'}]
 def fake_run(*args, cwd=None, timeout=None):
     if args[-3:] == ('connectors', 'prune', '--json'):
         out = {'pruned': [{'agent': 'oldbot', 'service': 'dropped', 'profiles': ['dropped/host']}], 'skipped': None}
@@ -47,6 +53,8 @@ check "an owner-written file is not the host's" "! out up | grep -q ownerfile"
 check "a stale owner grant is reported with disconnect" "out up | grep -q 'house: vanished is granted but gone: kith house disconnect vanished'"
 check "a stale agent@person grant is reported" "out up | grep -q 'house@jo: vanished is granted but gone'"
 check "a grant on a mirrored service is fine" "! out up | grep -q 'mirrored is granted'"
+check "a grant on a service the agent carries in role/services is fine" "! out up | grep -q 'carried is granted'"
+check "another agent's role/services file does not count" "out up | grep -q 'house: othersown is granted but gone'"
 check "doctor runs prune and prints what it took back" "out up | grep -q 'oldbot: took back dropped'"
 check "nothing was written" "[ ! -e $T/kith/services ]"
 exit $fail
