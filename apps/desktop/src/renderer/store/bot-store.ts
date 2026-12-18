@@ -16,7 +16,7 @@ import {
   type ScreenState,
   type Usage,
 } from '@shared/models'
-import { normalizeFolder, type PlaceFolder, type PlaceSelection, type StartingFolder } from '@shared/place-folders'
+import { normalizeFolder, roomFolderOf, type PlaceFolder, type PlaceSelection, type ProjectInfo, type StartingFolder } from '@shared/place-folders'
 import { partialUpdate } from '@shared/optimistic'
 import { mainChatFloor } from '@shared/mirror-window'
 import { expireCalls, type IncomingCall } from '@shared/incoming-call'
@@ -402,6 +402,14 @@ export class BotStore extends BotSync {
     return this.withLink((c) => c.revokeKey(agent, service, profile))
   }
 
+  grantKey(agent: string, service: string, profile: string) {
+    return this.withLink((c) => c.grantKey(agent, service, profile))
+  }
+
+  openKeyCard(service: string, profile: string, grant: string) {
+    return this.withLink((c) => c.openKeyCard(service, profile, grant))
+  }
+
   allowedRules(agent: string) {
     return this.withLink((c) => c.allowedRules(agent))
   }
@@ -715,7 +723,12 @@ export class BotStore extends BotSync {
   }
 
   async projects(refresh = false) {
-    return (await this.ready()).projects(refresh)
+    const res = await (await this.ready()).projects(refresh)
+    if (!res.error) {
+      this.knownProjects = res.projects
+      this.changed()
+    }
+    return res
   }
 
   async recentFolders() {
@@ -737,6 +750,41 @@ export class BotStore extends BotSync {
     }
     this.changed()
     return folder
+  }
+
+  /** The owner's projects as last loaded, to tell a room whose project has no folder here (null: not loaded yet). */
+  private knownProjects: ProjectInfo[] | null = null
+  private loadingProjects = false
+
+  /**
+   * The room's project chip and row, from the group's own `project`, for the owner of a room on this computer. Null
+   * (nothing shown) for a member or a room someone else owns. Never a member agent's lane.
+   */
+  roomFolder(groupId: string): PlaceFolder | null {
+    const room = this.bots.get(groupId)
+    if (!this.isOwner || this.myRooms.has(groupId) || room?.kind !== 'group') return null
+    if (room.project && this.knownProjects === null) void this.loadKnownProjects()
+    return roomFolderOf(room.project, this.knownProjects)
+  }
+
+  private async loadKnownProjects() {
+    if (this.loadingProjects) return
+    this.loadingProjects = true
+    try {
+      await this.projects()
+    } catch {
+    } finally {
+      this.loadingProjects = false
+    }
+  }
+
+  /** Points every owner agent in the room at a project, or back to its own folder; the host starts them fresh. */
+  async setRoomProject(groupId: string, selection: { project: string } | { clear: true }) {
+    const res = await (await this.ready()).setRoomProject(groupId, selection)
+    const room = this.bots.get(groupId)
+    if (room) this.bots.set(groupId, { ...room, project: res.project ?? null })
+    this.changed()
+    return res.project ?? null
   }
 
   async refreshUsage() {

@@ -86,6 +86,49 @@ export function connectorStatusDetail(c: Pick<KithConnector, 'status' | 'missing
   }
 }
 
+/**
+ * What a row of the agent's Connections says and offers. `other` is a status word this app does not know: it shows
+ * the host's word with Remove only, never a control that might do nothing.
+ */
+export type ConnectionState = 'connected' | 'notConnected' | 'signedOut' | 'needsKey' | 'gone' | 'other'
+
+export function connectionState(c: Pick<KithConnector, 'status'>): ConnectionState {
+  switch (c.status) {
+    case 'ok': return 'connected'
+    case 'not granted': return 'notConnected'
+    case 'signed out': return 'signedOut'
+    case 'missing secrets': return 'needsKey'
+    case 'unknown service': case 'no such profile': return 'gone'
+    default: return 'other'
+  }
+}
+
+/** The state line under a Connections row: the service's own description while connected, else what is wrong and who asks. */
+export function connectionLine(c: Pick<KithConnector, 'status' | 'description'>, agentName: string): string {
+  switch (connectionState(c)) {
+    case 'connected': return c.description
+    case 'notConnected': return `${agentName} asks for it`
+    case 'signedOut': return 'Sign in to use it'
+    case 'needsKey': return 'Needs a key'
+    case 'gone': return 'Not on this Mac any more'
+    default: return connectorStatusText(c)
+  }
+}
+
+/** The pill on the right of a Connections row; none for a connected or gone one (Remove is the trash beside it). */
+export function connectionAction(c: Pick<KithConnector, 'status'>): 'Connect' | 'Reconnect' | 'Add key' | null {
+  switch (connectionState(c)) {
+    case 'notConnected': return 'Connect'
+    case 'signedOut': return 'Reconnect'
+    case 'needsKey': return 'Add key'
+    default: return null
+  }
+}
+
+/** Problem rows first, connected ones after; each group keeps the order the CLI printed. */
+export const problemsFirst = <T extends Pick<KithConnector, 'status'>>(rows: T[]): T[] =>
+  [...rows.filter((c) => connectionState(c) !== 'connected'), ...rows.filter((c) => connectionState(c) === 'connected')]
+
 /** Skills that can come off: only linked ones (the agent's own and learned ones are its package's). */
 export const removableSkill = (s: KithAgentSkill) => s.kind === 'linked'
 

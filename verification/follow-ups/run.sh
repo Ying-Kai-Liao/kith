@@ -12,24 +12,21 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # variant -> "AnyCaller TrustClaim DropFirst LaunchChecks MatchPowers Settle EndedSweep MarkById ChannelRoom LiveHold SlotCheck"
-# `fixed` is the code. ChannelRoom is FALSE there (checks.tsv, Known gaps).
+# `fixed` is the code.
 switches() {
   case $1 in
-    fixed) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE FALSE TRUE TRUE" ;;
-    # the guard the code does not have yet: with it only the owner's own run creates
-    channel-room) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
-    # (ChannelRoom TRUE: without it the property fails whether or not other callers are refused)
+    fixed) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
     any-caller) echo "TRUE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
-    trust-claim) echo "FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE FALSE TRUE TRUE" ;;
+    trust-claim) echo "FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
     # both off: the launch check alone also keeps an edited job's engine from the powers (belt and braces)
-    no-match) echo "FALSE FALSE TRUE FALSE FALSE TRUE TRUE TRUE FALSE TRUE TRUE" ;;
-    end-first) echo "FALSE FALSE FALSE TRUE TRUE TRUE TRUE TRUE FALSE TRUE TRUE" ;;
-    no-launch-check) echo "FALSE FALSE TRUE FALSE TRUE TRUE TRUE TRUE FALSE TRUE TRUE" ;;
-    no-settle) echo "FALSE FALSE TRUE TRUE TRUE FALSE TRUE TRUE FALSE TRUE TRUE" ;;
-    no-ended-sweep) echo "FALSE FALSE TRUE TRUE TRUE TRUE FALSE TRUE FALSE TRUE TRUE" ;;
-    mark-by-job) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE FALSE FALSE TRUE TRUE" ;;
-    no-live-hold) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE FALSE FALSE TRUE" ;;
-    any-slot) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE FALSE TRUE FALSE" ;;
+    no-match) echo "FALSE FALSE TRUE FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
+    end-first) echo "FALSE FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
+    no-launch-check) echo "FALSE FALSE TRUE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE" ;;
+    no-settle) echo "FALSE FALSE TRUE TRUE TRUE FALSE TRUE TRUE TRUE TRUE TRUE" ;;
+    no-ended-sweep) echo "FALSE FALSE TRUE TRUE TRUE TRUE FALSE TRUE TRUE TRUE TRUE" ;;
+    mark-by-job) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE FALSE TRUE TRUE TRUE" ;;
+    no-live-hold) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE FALSE TRUE" ;;
+    any-slot) echo "FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE TRUE FALSE" ;;
     *) echo "run.sh: unknown variant $1" >&2; exit 2 ;;
   esac
 }

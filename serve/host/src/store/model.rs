@@ -153,7 +153,9 @@ pub struct BotConfig {
     /// it; the apps keep it off the roster of ordinary bots.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub builtin: bool,
-    /// The hq project the bot's places work in unless a place picked its own (see `agent::folder`). Beats `cwd`.
+    /// The hq project the bot's places work in unless a place picked its own (see `agent::folder`). Beats `cwd`. On a
+    /// group room: the project every member's lane in the room works in. Only the owner sets that (`setRoomProject`);
+    /// an edit of the room through `updateBot` never changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// The invited person whose chat this is (a kith-auth person id); None is the owner's. Kept in the config JSON

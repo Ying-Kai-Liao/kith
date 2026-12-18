@@ -26,6 +26,11 @@ extension CloudClient {
         try await request("POST", CloudPath.endContact(contactId), body: ContactEpoch(epoch: epoch), signed: true)
     }
 
+    /// Sets (not toggles) this account's own notifications for one person chat; muted stops its pushes on every phone.
+    public func setContactMute(_ contactId: String, muted: Bool) async throws -> Contact {
+        try await request("POST", CloudPath.setContactMute(contactId), body: ContactMute(muted: muted), signed: true)
+    }
+
     /// Brings an ended contact back (Undo): a native device only.
     public func undoEndContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged {
         try await request("POST", CloudPath.undoEndContact(contactId), body: ContactEpoch(epoch: epoch), signed: true)

@@ -1235,6 +1235,25 @@ actor_test! {
     }
 }
 
+actor_test! {
+    /// A place's folder changed (`Hub::reset_place`, as a room's project change does for a warm actor): its next turn starts a fresh
+    /// session and rebinds the conversation onto it, as after New session, instead of being refused or loading the old one back.
+    async fn a_place_reset_rebinds_the_conversation_onto_the_fresh_session(rig) {
+        rig.distinct_sessions("a");
+        rig.send("a", "first").await;
+        rig.until("the first reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+        rig.hub.reset_place("a", &Lane::main("a"));
+        rig.until("the session dropped", |r| r.chat_session("a").is_none()).await;
+        rig.send("a", "second").await;
+        rig.until("the second reply", |r| r.replied("a", "second")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 2).await;
+        assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+        let w = rig.w();
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
+    }
+}
+
 /// New session after a room person's actor has retired (no actor holds the room lane, so only its stored session can be dropped): the
 /// next room turn's actor starts with nothing stored and rebinds the room's epoch conversation onto the session it makes, instead of
 /// being refused (the core still binds the old one) and loading the old session back.

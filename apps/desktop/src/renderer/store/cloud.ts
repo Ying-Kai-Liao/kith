@@ -101,6 +101,7 @@ export class CloudModel extends Observable {
     if (!user) {
       if (this.computers.length) {
         this.computers = []
+        this.applyNames()
         this.changed()
       }
       this.registeredFor = null
@@ -122,11 +123,22 @@ export class CloudModel extends Observable {
     this.autoClaim()
   }
 
+  /** The account's name for a computer, if it is on the account. */
+  nameOf(id: string): string | null {
+    return this.computers.find((c) => c.computerId === id)?.name ?? null
+  }
+
+  /** The cloud's names reach every store, so rows, sheet titles and the sidebar show a rename without a relaunch. */
+  applyNames() {
+    for (const c of this.app.computers) this.app.store(c.id)?.setCloudName(this.nameOf(c.id))
+  }
+
   async refresh() {
     if (!this.userId) return
     try {
       const res = await call('listComputers', [], undefined, true)
       this.computers = res.computers
+      this.applyNames()
       this.changed()
     } catch (error) {
       this.fail(error)
@@ -277,9 +289,16 @@ export class CloudModel extends Observable {
     return call('revokeGrant', [computerId, grantId])
   }
 
+  /** The caller's own membership of a computer someone else shares ends (`POST v1/computers/{id}/leave`); the cloud answers ok again on a repeat. The caller refreshes the list once, after every computer is left. */
+  async leaveComputer(computerId: string, membershipId: string) {
+    await call('leaveComputer', [computerId], { membershipId })
+  }
+
   async renameComputer(computerId: string, name: string) {
     await call('renameComputer', [computerId], { name })
     await this.refresh()
+    // Computers not connected here take their row's name from the relay list.
+    await this.app.relayMacs.refresh()
   }
 }
 

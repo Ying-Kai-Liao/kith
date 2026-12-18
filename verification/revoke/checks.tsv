@@ -1,4 +1,4 @@
-# Known gaps (what the model leaves out; re-read at fc1cd5cde, 2026-12-18):
+# Known gaps (what the model leaves out; re-read at 7930904f8, 2026-12-18):
 # - the sync lease: the model reads the cloud atomically; a Mac whose link died keeps serving up to LEASE (120 s)
 # - a launch's in-sync read and its claim are two steps; a revoke not yet pulled can land between them
 # - GrantWrite unswitched: kernel/bin/kith-auth do_grant checks only need_person (the core's secret_grant also refuses a
@@ -6,6 +6,12 @@
 # - Remove: forget_whole (remote/forget.rs) removes a person who may not be revoked here (the model removes only a revoked
 #   P); person_remove also drops room grants and own accounts (no variable for either)
 # - task grants: one, on m1, given before any revoke; the 24 h expiry and the guest token check are not modelled
+# - the claim reaper (claims.rs reap_gone_turns, with revoke_person's cancel of a turn it left running): it ends only a running
+#   host turn claim whose process and group are gone, so the kill the sweep owes it is empty (ClaimEnding has nothing to
+#   signal); the model has no turns table, so a late exit requeuing a revoked person's turn (what the cancel stops) is not a row
+# - a member who left (remote/left.rs, leaveComputer, `left_at` kept by an undo/resume): not an action here (verification/leave
+#   has it); the model's Undo restores what a revoke parked, a superset of what the cloud now restores. forget_whole's
+#   "being forgotten" mark and its retry (a crash part-way) are not an action: Remove is atomic here
 # - person-chat agent runs (api/person_agents.rs) reach the contact gated by the host store's binding, not may()
 # - peer-link asks (remote/peer_asks, peers.rs) and kill_resend.rs: no action, not in FILES
 # - run_open (revoke_order.rs): an undo between its read and the claim sweep still sweeps once (one stop too many)

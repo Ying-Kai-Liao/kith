@@ -27,6 +27,12 @@ fn parse_bot((id, cfg, rev, deleted, session_id, read_rev): RawBot) -> Option<Bo
 
 const BOT_COLS: &str = "id, config, rev, deleted, session_id, read_rev";
 
+/// The lead of room `room` as stored, on a connection the caller holds; none for a missing or deleted room.
+pub(super) fn stored_lead(c: &rusqlite::Connection, room: &str) -> Result<Option<String>> {
+    let row = c.query_row(&format!("SELECT {BOT_COLS} FROM bots WHERE id = ?1"), [room], row_bot).optional()?;
+    Ok(row.and_then(parse_bot).filter(|b| !b.deleted).and_then(|b| b.config.lead))
+}
+
 /// Every row, read on a connection the caller holds (a transaction of its own).
 pub(super) fn bots_in(c: &rusqlite::Connection) -> Result<Vec<BotRow>> {
     let mut st = c.prepare(&format!("SELECT {BOT_COLS} FROM bots"))?;
@@ -48,8 +54,19 @@ impl Store {
         Ok(row.and_then(parse_bot))
     }
 
+    /// Refuses to change a room's lead while the room has a live goal, checked under the connection lock the write holds:
+    /// `team_goal_add` reads the lead under that lock too, so the two never interleave (S6). The callers' own checks give
+    /// the wording; this one closes the window between their check and the write.
     pub fn save_bot(&self, cfg: &BotConfig) -> Result<i64> {
         let c = self.db.locked();
+        if cfg.is_group() && stored_lead(&c, &cfg.id)? != cfg.lead {
+            let live: i64 = c.query_row(
+                "SELECT COUNT(*) FROM team_goals WHERE room = ?1 AND state IN ('open', 'stuck', 'paused')",
+                [&cfg.id],
+                |r| r.get(0),
+            )?;
+            anyhow::ensure!(live == 0, "this room has a goal in progress: stop it or finish it first");
+        }
         let rev = next_rev(&c)?;
         c.execute(
             "INSERT INTO bots(id, rev, config) VALUES(?1, ?2, ?3)

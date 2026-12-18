@@ -5,6 +5,7 @@ import { fromRenderer } from './ipc-guard'
 import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { appleSignInAvailable, providerName, providerStrategy, resolveAccountConfig, type AccountConfig, type SignInProvider } from '../shared/account-config'
 import type { AccountState } from '../shared/ipc'
+import { currentSession, heldAccounts, reSignInProvider } from '../shared/held-accounts'
 import { linkedPhotos, profileImageProblem, type ProfileImageSource } from '../shared/profile-image'
 import { authenticate } from './auth'
 import { buildConfig, identity } from './environment'
@@ -14,6 +15,14 @@ import { buildConfig, identity } from './environment'
  * apps: a device token in the `Authorization` header (`_is_native=true`), OAuth in the system
  * browser returning to `kith://callback` the token kept encrypted with the OS
  * keychain. An account never grants access to a computer by itself (spec §4.2).
+ *
+ * Several accounts can be held at once when the Clerk instance is not in single-session mode: the device token
+ * belongs to Clerk's one "client", which lists a session per account, and the current account is the client's last
+ * active session. Switching touches another session; adding signs in again without removing the first; signing out
+ * removes only the current session. Everything bound to an account is keyed by its user id, not held here: the device
+ * key (cloud.ts), the invite tokens (invites.ts, keyed by the renderer with the user id) and the renderer's per-account
+ * stores, which start clean when the user id changes. What is shared: this computer's own host and its pairing, and
+ * the device token that holds the sessions.
  */
 
 const SCHEME = identity.scheme
@@ -76,6 +85,7 @@ export class AccountService extends EventEmitter {
   private base = this.config.clerkPublishableKey ? frontendAPI(this.config.clerkPublishableKey) : null
   private deviceToken: string | null = null
   private client: ClerkClient | null = null
+  private environmentKnown = false
   private cachedToken: { sessionId: string; jwt: string; until: number } | null = null
   state: AccountState = {
     ready: !this.base,
@@ -85,6 +95,8 @@ export class AccountService extends EventEmitter {
     user: null,
     cloudURL: this.config.cloudURL,
     appleSignIn: appleSignInAvailable(this.config.clerkPublishableKey),
+    accounts: [],
+    multiple: false,
   }
 
   private get storePath() {
@@ -95,6 +107,7 @@ export class AccountService extends EventEmitter {
     ipcMain.handle('account:state', () => this.state)
     ipcMain.handle('account:signIn', (_e, provider: SignInProvider) => this.signIn(provider))
     ipcMain.handle('account:signOut', () => this.signOut())
+    ipcMain.handle('account:switchTo', fromRenderer((_e, sessionId: unknown) => (typeof sessionId === 'string' ? this.switchTo(sessionId) : undefined)))
     ipcMain.handle('account:setProfileImage', fromRenderer((_e, source: ProfileImageSource) => this.setProfileImage(source)))
     ipcMain.handle('account:token', fromRenderer(() => this.sessionToken()))
     this.on('change', () => {
@@ -124,7 +137,17 @@ export class AccountService extends EventEmitter {
     } catch {
       // Offline at launch: the saved session still counts; the next call refreshes it.
     }
+    if (!this.environmentKnown) void this.loadEnvironment()
     this.set({ ready: true })
+  }
+
+  /** Whether more than one account may be signed in at once (Clerk's single-session mode off). Unknown means no: Add account stays hidden. */
+  private async loadEnvironment() {
+    try {
+      const env = await this.request<{ auth_config?: { single_session_mode?: boolean } }>('GET', '/v1/environment')
+      this.environmentKnown = true
+      this.set({ multiple: env.auth_config?.single_session_mode === false })
+    } catch {}
   }
 
   private async persist() {
@@ -171,7 +194,7 @@ export class AccountService extends EventEmitter {
     const user = session?.user
     const email = user?.email_addresses?.find((e) => e.id === user.primary_email_address_id)?.email_address ?? user?.email_addresses?.[0]?.email_address ?? null
     const image = user?.image_url && user.image_url.startsWith('https://') ? user.image_url : null
-    this.set({ user: user ? { userId: user.id, email, avatarURL: image, photos: linkedPhotos(user.external_accounts) } : null })
+    this.set({ user: user ? { userId: user.id, email, avatarURL: image, photos: linkedPhotos(user.external_accounts) } : null, accounts: heldAccounts(client?.sessions ?? [], client?.last_active_session_id, Date.now()) })
   }
 
   /** Sets the profile image (POST /v1/me/profile_image, multipart `file`), then reloads the client so every avatar updates. Resolves to a sentence on failure. */
@@ -212,14 +235,14 @@ export class AccountService extends EventEmitter {
   }
 
   private get activeSession(): ClerkSession | null {
-    const sessions = this.client?.sessions ?? []
-    const active = sessions.find((s) => s.id === this.client?.last_active_session_id && s.status === 'active')
-    return active ?? null
+    return currentSession(this.client?.sessions ?? [], this.client?.last_active_session_id, Date.now())
   }
 
   private async refreshClient() {
     const client = await this.request<ClerkClient | null>('GET', '/v1/client')
     this.applyClient(client)
+    // Offline at launch left this unread.
+    if (!this.environmentKnown) void this.loadEnvironment()
   }
 
   async signIn(provider: SignInProvider) {
@@ -263,8 +286,42 @@ export class AccountService extends EventEmitter {
       await this.request('POST', `/v1/client/sessions/${session.id}/remove`)
       this.cachedToken = null
       await this.refreshClient()
+      // Another held account takes over rather than leaving the window signed out.
+      const next = this.state.accounts.find((a) => !a.expired && a.sessionId !== session.id)
+      if (next && !next.current) await this.touch(next.sessionId)
     } catch {
       this.set({ error: "Couldn't sign out. Check your connection and try again." })
+    } finally {
+      this.set({ busy: false })
+    }
+  }
+
+  /** Makes a held session the current one (Clerk's "touch") and reloads the client so the state follows. */
+  private async touch(sessionId: string) {
+    await this.request('POST', `/v1/client/sessions/${sessionId}/touch`, undefined, { _clerk_session_id: sessionId })
+    this.cachedToken = null
+    await this.refreshClient()
+  }
+
+  /**
+   * Switches to a held account, no confirm. A session that ran out signs in again with the provider it used. Ignored while
+   * another sign-in or switch runs (a double click, or a switch during a sign-in) and for the account already current.
+   */
+  async switchTo(sessionId: string) {
+    if (this.state.busy) return
+    const target = this.state.accounts.find((a) => a.sessionId === sessionId)
+    if (!target || target.current) return
+    if (target.expired) {
+      const provider = reSignInProvider(target)
+      if (provider) return this.signIn(provider)
+      return this.set({ error: "Couldn't switch: this account's sign-in ran out. Add it again." })
+    }
+    this.set({ busy: true, error: null })
+    try {
+      await this.touch(sessionId)
+    } catch (error) {
+      const reason = error instanceof ClerkError && error.status > 0 ? error.message : 'Check your connection and try again.'
+      this.set({ error: `Couldn't switch: ${reason}` })
     } finally {
       this.set({ busy: false })
     }

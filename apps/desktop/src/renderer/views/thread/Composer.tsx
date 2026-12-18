@@ -261,7 +261,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine }: {
               </button>
             </div>
           </ComposerReveal>
-          <ComposerReveal open={newTask && !!bot?.folder}>
+          <ComposerReveal open={newTask && !!bot && !!bot.folder && !isGroup(bot)}>
             <div className="place-chip-row composer-folder">
               <StartingFolderChip inherited={bot ? defaultFolderOf(bot) : null} value={taskFolder} onChange={setTaskFolder} />
             </div>

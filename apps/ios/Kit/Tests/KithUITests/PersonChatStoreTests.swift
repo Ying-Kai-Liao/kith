@@ -34,6 +34,13 @@ private final class FakeCloud: PersonChatCloud, @unchecked Sendable {
     init(log: Log, contacts: [Contact]) { (self.log, self.contacts) = (log, contacts) }
 
     func listContacts() async throws -> [Contact] { contacts }
+    var muteFails = false
+    func setContactMute(_ contactId: String, muted: Bool) async throws -> Contact {
+        if muteFails { throw URLError(.notConnectedToInternet) }
+        var contact = contacts.first { $0.contactId == contactId }!
+        contact.muted = muted
+        return contact
+    }
     func sendPersonChat(_ contactId: String, _ message: PcSend) async throws -> PcSent {
         log.add("send \(message.msgId)")
         sent.append(message)
@@ -223,6 +230,19 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     #expect(log.all.contains("end 1"))
     // The reload noted the same end: one line, not two.
     #expect(store.items("ct_1").filter { $0.kind == .removedByMe }.count == 1)
+}
+
+@Test @MainActor func theNotificationsSwitchShowsWhatTheCloudSaidAndRevertsOnAFailure() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    #expect(store.contact("ct_1")?.muted != true)
+    await store.setMuted("ct_1", true)
+    #expect(store.contact("ct_1")?.muted == true)
+    #expect(store.error == nil)
+    cloud.muteFails = true
+    await store.setMuted("ct_1", false)
+    #expect(store.contact("ct_1")?.muted == true)
+    #expect(store.error == "Couldn't change notifications. Try again")
 }
 
 @Test @MainActor func aStaleRemoveSaysSomethingChanged() async {

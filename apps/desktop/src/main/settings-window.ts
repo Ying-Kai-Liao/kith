@@ -33,6 +33,22 @@ export function openSettingsWindow(url: (page: string) => string, page?: Setting
 
 nativeTheme.on('updated', () => settings?.setBackgroundColor(ground()))
 
+/** "Switch account": each held account by email (how it signs in under it, a check on the current one), then Add account. */
+function switchAccountItem(spec: ProfileMenuSpec, pick: (choice: ProfileMenuChoice) => () => void): Electron.MenuItemConstructorOptions {
+  const add = (label: string, choice: ProfileMenuChoice): Electron.MenuItemConstructorOptions => ({ label, enabled: !spec.busy, click: pick(choice) })
+  return {
+    label: 'Switch account',
+    submenu: [
+      ...(spec.accounts ?? []).map((a): Electron.MenuItemConstructorOptions => {
+        const how = a.expired ? 'Sign in again' : a.signIn
+        return { label: a.email ?? 'Kith account', ...(how ? { sublabel: how } : {}), type: 'checkbox', checked: a.current, enabled: !spec.busy, click: pick(`switch:${a.sessionId}`) }
+      }),
+      { type: 'separator' },
+      { label: 'Add account', submenu: [add('Continue with Apple', 'apple'), add('Continue with Google', 'google'), add('Continue with GitHub', 'github')] },
+    ],
+  }
+}
+
 /** The Profile menu is a native menu popped under the picture; the renderer acts on the item chosen. */
 export function registerProfileMenu(openSettings: (page?: SettingsPage | null) => void) {
   ipcMain.on('app:openSettingsWindow', (_e, page: unknown) => openSettings(isSettingsPage(page) ? page : null))
@@ -53,6 +69,7 @@ export function registerProfileMenu(openSettings: (page?: SettingsPage | null) =
             { label: 'Report an issue', click: pick('issue') },
           ],
         },
+        ...(spec.accounts ? [switchAccountItem(spec, pick)] : []),
         { type: 'separator' },
         ...(spec.signedIn
           ? [{ label: 'Sign out', enabled: !spec.busy, click: pick('signOut') }]

@@ -98,6 +98,12 @@ export class FakeHost {
     if (typeof location !== 'undefined' && /[?&]people\b/.test(location.search)) this.seedPeople(now)
     // `?room=live|livebot|idle|spent|quiet|stopped|late|bot` puts a room run in the Ship room (screenshots of the agent conversations).
     const room = typeof location !== 'undefined' ? /[?&]room=(\w+)/.exec(location.search)?.[1] : undefined
+    // `?roomproject=pick|none|missing` gives the Ship room its owner's room project (screenshots of the chip, sheet,
+    // confirm and Details row); without it the room has none.
+    const roomProject = typeof location !== 'undefined' ? /[?&]roomproject=(\w+)/.exec(location.search)?.[1] ?? null : null
+    const ship = this.bots.get('ship')
+    // `missing` names a project the registry no longer lists.
+    if (ship && roomProject) ship.project = roomProject === 'pick' ? 'weekly-totals' : roomProject === 'missing' ? 'old-site' : null
     // `?topics` puts a routine's telling line and an agent-to-agent topic in Pacer's chat (screenshots of the rooms).
     if (typeof location !== 'undefined' && /[?&]topics\b/.test(location.search)) this.seedTopics(now)
     if (room === 'topic' || room === 'topicwait') this.seedTopic(room === 'topicwait', now)
@@ -392,6 +398,17 @@ export class FakeHost {
             { id: 'codex', name: 'Codex', available: true, installed: true, signedIn: true, command: 'codex', installHint: '' },
           ],
         }
+      case 'projects':
+        return { projects: ['kith', 'weekly-totals', 'run-club-site', 'kith-desktop-release-notes-and-screens'].map((id) => ({ id, path: `/Users/demo/Workspace/${id}`, paths: [], parent: null, exists: true })) }
+      case 'recentFolders':
+        return { folders: [{ path: '/Users/demo/Workspace/run-club-site', name: 'run-club-site', project: 'run-club-site' }] }
+      case 'setRoomProject': {
+        const room = this.bots.get(str('room'))
+        if (!room || room.kind !== 'group') throw fail('No such room.')
+        room.project = b.clear ? null : str('project')
+        this.emitBot(room)
+        return { room: room.id, project: room.project }
+      }
       case 'accessRequests':
         return { requests: [] }
       case 'cloudStatus':
@@ -446,6 +463,14 @@ export class FakeHost {
         return { ok: true }
       case 'agentPeople':
         return { agent: str('agent'), month: new Date().toISOString().slice(0, 7), people: { owner: 4.2, mia: 20.1 }, budgets: { mia: 20 } }
+      case 'grantKey': {
+        const key = this.keys.find((k) => k.profile === str('profile') && k.service === str('service'))
+        if (!key) throw fail('That key is gone.')
+        if (!key.agents.includes(str('agent'))) key.agents = [...key.agents, str('agent')]
+        return { ok: true }
+      }
+      case 'openKeyCard':
+        return { ok: true }
       case 'revokeKey': {
         const key = this.keys.find((k) => k.profile === str('profile') && k.service === str('service'))
         if (key) key.agents = key.agents.filter((a) => a !== str('agent'))
