@@ -110,6 +110,7 @@ fn the_tool_list_follows_the_environment() {
             "request_access",
             "report_bug",
             "request_secret",
+            "request_connection",
             "feed_post",
             "feed_topics",
             "feed_end",
@@ -127,6 +128,9 @@ fn the_tool_list_follows_the_environment() {
     person.set("KITH_PERSON", "sam");
     assert!(!names(&person).contains(&"feed_post".to_owned()));
     assert!(!names(&person).contains(&"follow_up".to_owned()));
+    // a connect card is the owner's too: no person's run is offered it, a guest's token alone is no way to ask for one
+    assert!(names(&owner).contains(&"request_connection".to_owned()));
+    assert!(!names(&person).contains(&"request_connection".to_owned()));
     // a room person's run (a turn of a group room with people) holds a guest token and is offered it; an invitee's is not
     let mut room = Env::with(&[("KITH_RUN_TOKEN", "t"), ("KITH_RUN_SOCKET", "/s")]);
     room.set("KITH_PERSON", "room-grp1-9");
@@ -481,6 +485,123 @@ fn request_secret_strips_the_service_and_asks_the_host() {
     assert_eq!(seen[0]["service"], "github");
     assert_eq!(seen[0]["purpose"], " x ");
     assert_eq!(seen[0]["method"], "requestSecret");
+}
+
+fn owner_env(root: &Path, sock: &Path) -> Env {
+    let mut e = guest(root, sock).without(&["KITH_PERSON", "KITH_RUN_TOKEN", "KITH_RUN_SOCKET"]);
+    e.set("KITH_ASK_TOKEN", "ask-tok");
+    e.set("KITH_ASK_SOCKET", sock.to_str().unwrap());
+    e
+}
+
+#[test]
+fn request_connection_relays_one_line_and_passes_the_hosts_words_on() {
+    let root = world("connection");
+    let sock = root.join("s");
+    let h = host(
+        &sock,
+        &[
+            "{\"ok\": true, \"carded\": true, \"message\": \"Asked Kai to connect Google Calendar.\"}\n",
+            "{\"ok\": true, \"carded\": false, \"message\": \"already yours: use Google Calendar\"}\n",
+            "{\"ok\": false, \"error\": \"not for a room\"}\n",
+            "{\"ok\": false, \"error\": \"unknown method\"}\n",
+        ],
+        4,
+    );
+    let env = owner_env(&root, &sock);
+    let r = serve(
+        &env,
+        &root,
+        &[
+            call(
+                1,
+                "request_connection",
+                &json!({"service": " googlecalendar ", "why": "list events"}),
+            ),
+            call(
+                2,
+                "request_connection",
+                &json!({"service": "googlecalendar", "why": "again"}),
+            ),
+            call(
+                3,
+                "request_connection",
+                &json!({"service": "gmail", "why": "x"}),
+            ),
+            call(
+                4,
+                "request_connection",
+                &json!({"service": "gmail", "why": "x"}),
+            ),
+            call(
+                5,
+                "request_connection",
+                &json!({"service": "gmail", "why": "  "}),
+            ),
+        ],
+    );
+    assert_eq!(said(&r[0]), "Asked Kai to connect Google Calendar.");
+    assert_eq!(said(&r[1]), "already yours: use Google Calendar");
+    assert_eq!(said(&r[2]), "not for a room");
+    assert_eq!(
+        said(&r[3]),
+        "This Kith can't raise a connect card yet; tell the owner which connection is needed."
+    );
+    assert_eq!(
+        said(&r[4]),
+        "Give the service to connect and why you need it."
+    );
+    let seen = h.join().unwrap();
+    assert_eq!(
+        seen[0],
+        json!({"token": "ask-tok", "method": "requestConnection", "service": "googlecalendar", "why": "list events"})
+    );
+}
+
+#[test]
+fn request_connection_is_refused_to_a_person_and_says_so_without_a_host() {
+    let root = world("connection-gate");
+    let sock = root.join("s");
+    // a guest's pair is never the owner's socket: nothing is sent, and the tool is not in the list either
+    let r = serve(
+        &guest(&root, &sock),
+        &root,
+        &[call(
+            1,
+            "request_connection",
+            &json!({"service": "gmail", "why": "x"}),
+        )],
+    );
+    assert_eq!(
+        said(&r[0]),
+        "Connection cards are not available to this run."
+    );
+    let mut person = owner_env(&root, &sock);
+    person.set("KITH_PERSON", "sam");
+    let r = serve(
+        &person,
+        &root,
+        &[call(
+            1,
+            "request_connection",
+            &json!({"service": "gmail", "why": "x"}),
+        )],
+    );
+    assert_eq!(
+        said(&r[0]),
+        "Connection cards are not available to this run."
+    );
+    // an owner run whose host does not answer
+    let r = serve(
+        &owner_env(&root, &root.join("no-host")),
+        &root,
+        &[call(
+            1,
+            "request_connection",
+            &json!({"service": "gmail", "why": "x"}),
+        )],
+    );
+    assert!(said(&r[0]).starts_with("No approval channel for this run"));
 }
 
 /// A kernel folder with fakes: `kith-auth may` says yes to what `granted` lists (one "PERSON AGENT" per line, `--via` ones as

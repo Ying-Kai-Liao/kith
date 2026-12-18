@@ -1,8 +1,8 @@
-//! `request_access` and `request_secret`: the way out of the guest sandbox (an absolute path or a host name) and the ask for a
-//! service's key. The host does the judging (it refuses secrets and rule W); these relay one line and its answer.
+//! `request_access`, `request_secret` and `request_connection`: the way out of the guest sandbox (an absolute path or a host name),
+//! the ask for a service's key and the ask for a connection. The host does the judging (it refuses secrets and rule W); these relay one line and its answer.
 
 use super::Env;
-use super::host::call_host;
+use super::host::{ask_credentials, call_host, call_host_ask};
 use super::pyval::{strip, truthy};
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -74,4 +74,58 @@ pub fn request_secret(a: &Map<String, Value>, env: &Env) -> String {
             "The approval service gave no clear answer; nothing was requested.",
         ),
     }
+}
+
+/// The host's cap on `service` and `why` (`MAX_ARG_LEN` in core/runtime), so a longer `why` is cut here instead of refused.
+const MAX_ARG_LEN: usize = 4096;
+
+/// Whether this run is offered `request_connection`: an owner pair and no person (a person's, guest's, member's or bot-guest's
+/// run is never offered it). A convenience only: the host judges the token again.
+pub fn connection_offered(env: &Env) -> bool {
+    ask_credentials(env).is_some() && env.get("KITH_PERSON").is_none()
+}
+
+/// The text the agent is told for one `request_connection` call. The host raises the card (or says the person already has
+/// the connection) and dedupes repeats; this relays one line and passes its words on.
+pub fn request_connection(a: &Map<String, Value>, env: &Env) -> String {
+    if !connection_offered(env) {
+        return "Connection cards are not available to this run.".to_owned();
+    }
+    let given = |k: &str| match a.get(k) {
+        Some(Value::String(s)) if !strip(s).is_empty() => Some(strip(s).to_owned()),
+        _ => None,
+    };
+    let (Some(service), Some(mut why)) = (given("service"), given("why")) else {
+        return "Give the service to connect and why you need it.".to_owned();
+    };
+    if service.len() > MAX_ARG_LEN {
+        return "That service name is too long.".to_owned();
+    }
+    if why.len() > MAX_ARG_LEN {
+        let mut end = MAX_ARG_LEN;
+        while !why.is_char_boundary(end) {
+            end -= 1;
+        }
+        why.truncate(end);
+    }
+    let mut body = Map::new();
+    body.insert("service".to_owned(), Value::String(service));
+    body.insert("why".to_owned(), Value::String(why));
+    let Some(reply) = call_host_ask(env, "requestConnection", &body, Duration::from_secs(CALL_S))
+    else {
+        return "No approval channel for this run: no connect card was raised. Tell the owner which connection is needed.".to_owned();
+    };
+    // an older host answers an unknown method with "unknown method" (runauth's authorize)
+    if reply.get("ok") != Some(&Value::Bool(true))
+        && reply
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.eq_ignore_ascii_case("unknown method"))
+    {
+        return "This Kith can't raise a connect card yet; tell the owner which connection is needed.".to_owned();
+    }
+    said(
+        &reply,
+        "The approval service gave no clear answer; no connect card was raised.",
+    )
 }
