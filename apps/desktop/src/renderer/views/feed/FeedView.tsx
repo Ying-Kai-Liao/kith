@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { avatarImage, DEFAULT_IMAGE } from '@shared/crew'
+import { isConnectCard } from '@shared/connect-card'
 import { type Ask, type AsksModel, type AskTarget } from '@shared/asks'
 import type { Bot, Entry } from '@shared/models'
 import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
@@ -9,6 +10,7 @@ import { useModel, useModels } from '../../lib/observable'
 import type { BotStore } from '../../store/bot-store'
 import type { FeedPost } from '../../store/feed-posts'
 import { GuestPromptList } from '../GuestPromptList'
+import { ConnectCard } from '../thread/ConnectCard'
 import { LimitCard } from '../thread/LimitCard'
 import { FeedCard } from './FeedCard'
 import { isQuestion } from './feed-model'
@@ -42,6 +44,13 @@ function LimitAsk({ store, decision, bot }: { store: BotStore; decision: Ask; bo
       board
     />
   )
+}
+
+/** A Connect card open in the Feed: the same card the chat draws, its button working here. */
+function ConnectAsk({ store, entry }: { store: BotStore; entry: Entry }) {
+  useModel(store)
+  const author = store.bots.get(entry.data.author ?? entry.botId)
+  return <ConnectCard entry={entry} store={store} agent={author?.name ?? entry.data.agent ?? 'The agent'} />
 }
 
 /** "coder wants to run a command": the agent, then what it asks, lower-cased after its name. */
@@ -93,7 +102,13 @@ export function FeedView({ asks, stores, open }: { asks: AsksModel; stores: BotS
   })
   const firstEntry = first ? entryOf(stores, first) : undefined
   const firstStore = first ? stores.find((s) => s.computer.id === first.target.computerId) : undefined
-  const rest = questions.filter((d) => d !== first)
+  // A Connect card is one tap: it shows open here with its button working, and leaves once it is resolved.
+  const connects = questions.flatMap((d) => {
+    const e = entryOf(stores, d)
+    const store = stores.find((s) => s.computer.id === d.target.computerId)
+    return e && store && isConnectCard(e) ? [{ d, e, store }] : []
+  })
+  const rest = questions.filter((d) => d !== first && !connects.some((c) => c.d === d))
   const asked = new Set(questions.map((d) => d.id.slice(d.target.computerId.length + 1)))
 
   // A host's own "your turn" post for a question that is open above is not shown twice.
@@ -120,6 +135,7 @@ export function FeedView({ asks, stores, open }: { asks: AsksModel; stores: BotS
               {first && firstEntry && firstStore ? (
                 <FeedQuestion store={firstStore} entry={firstEntry} />
               ) : null}
+              {connects.map(({ d, e, store }) => <ConnectAsk key={d.id} entry={e} store={store} />)}
               {rest.length ? <MoreAsks asks={rest} bots={botOf} review={() => open(rest[0].target, rest[0].id.slice(rest[0].target.computerId.length + 1))} /> : null}
               {stores.map((s) => <GuestPromptList key={s.computer.id} store={s} />)}
             </div>

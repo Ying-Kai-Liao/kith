@@ -14,6 +14,7 @@ type Ask =
   | { kind: 'remove'; key: KeyRow; agent: string }
   | { kind: 'disconnect'; connector: ConnectorInfo; agent: string }
   | { kind: 'delete'; connector: ConnectorInfo; key: string }
+  | { kind: 'removeConnector'; connector: ConnectorInfo }
 
 /**
  * The right-hand pane of Keys and accounts: one service's accounts or one connector's keys, who has each (with Remove),
@@ -36,6 +37,7 @@ export function KeysDetail({ store, selected, display, botFor }: {
     setAsk(null)
     if (!a) return
     if (a.kind === 'remove') void store.remove(a.agent, a.key)
+    else if (a.kind === 'removeConnector') void store.removeConnector(a.connector.id)
     else if (a.kind === 'delete') void store.clear(a.connector.id, a.key)
     else {
       const bot = botFor(a.agent)
@@ -45,13 +47,15 @@ export function KeysDetail({ store, selected, display, botFor }: {
   }
 
   const dialog = ask && {
-    title: ask.kind === 'remove' ? 'Remove access?' : ask.kind === 'disconnect' ? 'Remove from agent?' : `Delete ${ask.key}?`,
+    title: ask.kind === 'remove' ? 'Remove access?' : ask.kind === 'disconnect' ? 'Remove from agent?' : ask.kind === 'removeConnector' ? `Remove ${ask.connector.name}?` : `Delete ${ask.key}?`,
     message: ask.kind === 'remove'
       ? `${display(ask.agent)} can no longer use the ${serviceName(ask.key.service)} key ${ask.key.account}. The key stays on this computer.`
       : ask.kind === 'disconnect'
         ? `${display(ask.agent)} stops using ${ask.connector.name}. It stays installed for your other agents.`
+        : ask.kind === 'removeConnector'
+          ? `Agents that have it lose it. The ${keyList(ask.connector).length === 0 ? 'sign-in' : 'keys'} saved for it ${keyList(ask.connector).length === 0 ? 'is' : 'are'} deleted.`
         : `${ask.connector.name} stops working until you add the key again. The agents that hold it keep it, but it has no value.`,
-    action: ask.kind === 'remove' ? 'Remove access' : ask.kind === 'disconnect' ? 'Remove' : 'Delete',
+    action: ask.kind === 'remove' ? 'Remove access' : ask.kind === 'disconnect' || ask.kind === 'removeConnector' ? 'Remove' : 'Delete',
   }
 
   let body: React.ReactNode
@@ -80,16 +84,21 @@ export function KeysDetail({ store, selected, display, botFor }: {
     } else {
       const keys = keyList(c)
       const who = store.available?.find((a) => a.name === c.id)?.connected ?? null
+      const keyless = keys.length === 0
+      const removing = store.busy.has(`${c.id}:remove`)
       const clearing = keys.some((k) => store.busy.has(`${c.id}:${k.name}`))
       body = (
         <>
-          <CardSection title="Accounts" footer="Values stay on this computer and are never shown.">
-            {keys.length === 0 ? <Text tone="secondary">No keys saved.</Text> : null}
-            {keys.map((k) => <ValueRow key={k.name} label={k.name} detail={k.op ? '1Password' : null}>{k.set ? 'Set' : 'Not set'}</ValueRow>)}
-          </CardSection>
+          {keyless ? (
+            <CardSection><ValueRow label="State">{c.auth === 'signedOut' ? 'Signed out' : 'Signed in'}</ValueRow></CardSection>
+          ) : (
+            <CardSection title="Accounts" footer="Values stay on this computer and are never shown.">
+              {keys.map((k) => <ValueRow key={k.name} label={k.name} detail={k.op ? '1Password' : null}>{k.set ? 'Key set' : 'Not set'}</ValueRow>)}
+            </CardSection>
+          )}
           <CardSection title="Who has it">
             {who === null ? <Text tone="secondary">Couldn't read who has it.</Text> : null}
-            {who?.length === 0 ? <Text tone="secondary">No agent uses it yet.</Text> : null}
+            {who?.length === 0 ? <Text tone="secondary">No agent has it yet.</Text> : null}
             {who?.map((agent) => (
               <ValueRow key={agent} label={display(agent)} detail="When you allow a task">
                 {store.busy.has(`${c.id}/${agent}`) ? <Spinner size={12} /> : null}
@@ -97,6 +106,7 @@ export function KeysDetail({ store, selected, display, botFor }: {
               </ValueRow>
             ))}
           </CardSection>
+          {keyless ? null : (
           <CardSection>
             <ValueRow label="Replace the key"><Button kind="secondary" disabled={clearing} onClick={() => setReplacing(c)}>Replace</Button></ValueRow>
             {keys.filter((k) => k.set).map((k) => (
@@ -105,6 +115,11 @@ export function KeysDetail({ store, selected, display, botFor }: {
                 <Button kind="secondary" className="keys-delete" disabled={store.busy.has(`${c.id}:${k.name}`)} onClick={() => setAsk({ kind: 'delete', connector: c, key: k.name })}>Delete</Button>
               </ValueRow>
             ))}
+          </CardSection>
+          )}
+          <CardSection>
+            {removing ? <Spinner size={12} /> : null}
+            <Button kind="secondary" className="keys-delete" disabled={removing} onClick={() => setAsk({ kind: 'removeConnector', connector: c })}>Remove {c.name}</Button>
           </CardSection>
         </>
       )

@@ -231,7 +231,7 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { connectorScreen != nil }, set: { if !$0 { connectorScreen = nil } })) {
             if let screen = connectorScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 switch screen {
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service": DemoKeysScreen(store: store, screen: screen)
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service": DemoKeysScreen(store: store, screen: screen)
                 case "who-can-use": DemoWhoCanUseScreen(store: store)
                 case "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout":
                     DemoComposioScreen(store: store, screen: screen)
@@ -264,6 +264,7 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
             if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
+            if let screen = DemoScreens.name, screen.hasPrefix("connect-") { ConnectCardGallery(name: screen) }
             if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 FollowUpChipDemo(store: store)
             }
@@ -342,7 +343,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                     youScreen = "you-keys"
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
                      "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people":

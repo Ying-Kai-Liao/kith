@@ -86,7 +86,8 @@ struct KeyConnectorPage: View {
                 .disabled(keys.busy.contains(c.id + ":" + key.name))
             }
             PageEndButton("Remove \(c.name)", role: .destructive,
-                          confirm: (title: "Remove \(c.name)?", message: "Agents that have it lose it. The keys saved for it are deleted.", action: "Remove")) {
+                          confirm: (title: "Remove \(c.name)?", message: c.keyList.isEmpty ? "Agents that have it lose it. The sign-in saved for it is deleted."
+                                                                 : "Agents that have it lose it. The keys saved for it are deleted.", action: "Remove")) {
                 Task { await removeConnector(c) }
             }
             .disabled(removingBusy || keys.store.isOffline)
@@ -129,7 +130,7 @@ struct KeyConnectorPage: View {
     private func stateLine(_ c: InstalledConnector) -> String {
         if c.needsSignIn { return "Signed out" }
         if hasMissingKey(c) { return "Key not set" }
-        return "Connected"
+        return c.isOAuth ? "Signed in" : "Key set"
     }
 
     private func removeConnector(_ c: InstalledConnector) async {

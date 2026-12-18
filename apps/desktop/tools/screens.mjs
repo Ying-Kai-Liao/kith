@@ -103,6 +103,8 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // The Connect card in every state: waiting (sign-in and grant), connecting, connected, failed (and offline), not now.
+  { name: 'connect', path: '/connect.html', widths: { wide: 720 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
   // The agent Access tab's Give it a key sheet: saved keys by service, none left, a failed grant, and Add a new key.

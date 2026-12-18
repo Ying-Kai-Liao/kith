@@ -130,7 +130,7 @@ struct ChatRow: View {
                 if entry.data.room != nil, chat?.isGroup != true { CardOrigin(entry: entry) }
                 if let fold = CardFold.of(entry) {
                     FoldedCard(fold: fold, pill: AskPill.of(entry), time: Self.clock(entry.date)) { permissionBody(tint: tint) }
-                } else if let openAsk, asksInSheet {
+                } else if let openAsk, asksInSheet, !entry.data.isConnectCard {
                     // A pending ask the person can answer is one slim line here; the card itself is in the sheet.
                     AskLine(entry: entry, tint: tint) { openAsk(entry.id) }
                 } else {
@@ -182,7 +182,9 @@ struct ChatRow: View {
 
     /// The full approval, limit or key/access card.
     @ViewBuilder private func permissionBody(tint: AgentTint) -> some View {
-        if entry.data.isSecretCard {
+        if entry.data.isConnectCard {
+            ConnectCardView(entry: entry, agentName: connectAgent, answering: model.answering[entry.id], actions: model.connectActions(entry))
+        } else if entry.data.isSecretCard {
             secretCard(tint: tint)
         } else if RoomInviteLogic.isCard(entry) {
             RoomInviteCardView(entry: entry, room: chat?.name, answering: model.answering[entry.id]) { model.respond(entry, option: $0) }
@@ -201,6 +203,9 @@ struct ChatRow: View {
                            held: heldModel, stop: { model.stopHolder(for: entry) }, stopped: model.stoppedRuns[entry.id])
         }
     }
+
+    /// The chat's own agent: the card names it as the chat does.
+    private var connectAgent: String { chat?.name ?? "The agent" }
 
     /// An Access or Key card. Old data (no `data.card`) never gets here.
     @ViewBuilder private func secretCard(tint: AgentTint) -> some View {
