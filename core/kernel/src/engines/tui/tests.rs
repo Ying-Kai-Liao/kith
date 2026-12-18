@@ -142,6 +142,8 @@ fn codex_bypass_with_every_kind_of_server_and_global_skills() {
             "-m",
             "gpt-x",
             "--dangerously-bypass-approvals-and-sandbox",
+            "--disable",
+            "apps",
             "--add-dir",
             "/private/tmp",
             "--add-dir",
