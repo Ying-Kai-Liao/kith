@@ -64,6 +64,31 @@ async function hoverChat(page, shoot) {
   await shoot('chat-hover-first')
 }
 
+// The room project (the Ship room on the demo host): wait for its chip, then open the sheet, pick another project for
+// the confirm, or open Details for its Project row.
+async function roomChip(page) {
+  await page.waitForSelector('.place-chip')
+  await page.waitForTimeout(400)
+}
+async function roomSheet(page) {
+  await roomChip(page)
+  await page.locator('.place-chip').click()
+  await page.waitForSelector('.place-row >> text=run-club-site')
+  await page.waitForTimeout(400)
+}
+async function roomConfirm(page) {
+  await roomSheet(page)
+  await page.locator('.place-row', { hasText: 'run-club-site' }).click()
+  await page.waitForSelector('.dialog.shown')
+  await page.waitForTimeout(300)
+}
+async function roomDetails(page) {
+  await roomChip(page)
+  await page.locator('.title-pill').click()
+  await page.waitForSelector('.room-project-row')
+  await page.waitForTimeout(400)
+}
+
 // Types a new name and saves: the fake host refuses, so the dialog shows its reason.
 async function renameError(page) {
   await page.waitForTimeout(400)
@@ -103,6 +128,13 @@ const pages = [
   // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
   { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
+  // The room project: with a pick, without one, the sheet, the confirm and the Details row.
+  { name: 'room-project', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-none', path: '/chat.html?system&roomproject=none', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-missing', path: '/chat.html?system&roomproject=missing', widths: { wide: 1280 }, height: 900, prepare: roomChip },
+  { name: 'room-project-sheet', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomSheet },
+  { name: 'room-project-confirm', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomConfirm },
+  { name: 'room-project-details', path: '/chat.html?system&roomproject=none', widths: { wide: 1280 }, height: 900, prepare: roomDetails },
   // Connections: eight rows (six and See all), then a Composio row after Connect: waiting for the browser, and failed.
   { name: 'details-many', path: '/details.html?scene=many', widths: { wide: 340 } },
   { name: 'details-connecting', path: '/details.html?scene=connecting', widths: { wide: 340 }, prepare: tapConnect },

@@ -14,6 +14,7 @@ public struct RoomInfoView: View {
     @State private var addingPerson: PersonPreset?
     @State private var opened: String?
     @State private var choosingAdd = false
+    @State private var pickingProject = false
 
     /// `opened` is the member page already pushed (the demo shots).
     public init(groupId: String, adding: Bool = false, opened: String? = nil) {
@@ -53,6 +54,7 @@ public struct RoomInfoView: View {
         } context: {
             PageContextLine(countLine(agents: agents.count, bots: bots.count))
         } content: {
+            project
             people
             PageSection("Agents") {
                 if agents.isEmpty && bots.isEmpty {
@@ -114,6 +116,19 @@ public struct RoomInfoView: View {
                 }
         } else {
             PagePill(title: "Edit", systemImage: "pencil") { editing = true }
+        }
+    }
+
+    /// Where the room's agents work: one project for all of them, or each its own folder. The owner's alone.
+    @ViewBuilder private var project: some View {
+        if let folder = model.roomFolder(groupId) {
+            PageGrid {
+                PageRow(title: "Project", subtitle: folder.inherited ? RoomProjectText.none : folder.name, trailing: .chevron,
+                        open: { pickingProject = true }) {
+                    TileIcon(systemName: "arrow.triangle.branch").frame(width: 46, height: 46)
+                }
+            }
+            .roomProjectPicking(groupId: groupId, isPresented: $pickingProject)
         }
     }
 
