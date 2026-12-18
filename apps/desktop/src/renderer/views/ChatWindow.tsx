@@ -13,6 +13,7 @@ import { Dialog, ModalHeader, Sheet, type MenuItem } from '../components/Overlay
 import { HStack } from '../components/Stack'
 import { Text } from '../components/Text'
 import { SHOW_COMPUTER_EVENT } from '../lib/computer-event'
+import { OPEN_EXTENSIONS } from '../lib/extensions-event'
 import { useModels } from '../lib/observable'
 import { prefs, stepTextSize, usePref, DEFAULT_TEXT_SIZE } from '../lib/prefs'
 import { useApp, StoreContext } from '../store/context'
@@ -317,6 +318,14 @@ function ChatSplitView() {
   const filterNeeded = app.computers.length > 1 || ssh.state.profiles.length > 0 || stores.some((s) => s.shownConnection.kind !== 'online')
 
   const openMarketplace = () => setMarketplace(([selectedStore, app.local, ...onlineStores].find((s) => s?.isOwner)?.computer.id) ?? null)
+  // The agent page's "Browse Extensions" (an Add sheet far from here) asks for the same sheet the sidebar opens.
+  const openMarketplaceRef = useRef(openMarketplace)
+  openMarketplaceRef.current = openMarketplace
+  useEffect(() => {
+    const open = () => openMarketplaceRef.current()
+    window.addEventListener(OPEN_EXTENSIONS, open)
+    return () => window.removeEventListener(OPEN_EXTENSIONS, open)
+  }, [])
 
   const botActions = (bot: Bot, store: BotStore): MenuItem[] => bot.botGuest ? [
     // An outside bot's chat: read along and mark read; nothing that edits, restarts or deletes it.
@@ -489,7 +498,9 @@ function ChatSplitView() {
       <Dialog
         open={newSessionBot !== null}
         title="Start a new session?"
-        message="The conversation stays here, but the agent starts with a fresh context."
+        message={newSessionBot && isGroup(newSessionBot.bot)
+          ? 'The conversation stays here, but every agent in it starts with a fresh context.'
+          : 'The conversation stays here, but the agent starts with a fresh context.'}
         actions={newSessionBot ? [{ title: 'New session', action: () => newSessionBot.store.newSession(newSessionBot.bot.id) }] : []}
         onClose={() => setNewSessionBot(null)}
       />

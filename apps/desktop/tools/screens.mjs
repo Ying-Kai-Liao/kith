@@ -27,6 +27,13 @@ async function waitForServer() {
 }
 
 // The second of your two short messages goes half under the header (the transcript is masked there).
+// The Details page's Connect on the Slack row, then wait for the row to settle.
+async function tapConnect(page) {
+  const row = page.locator('.kith-tool', { hasText: 'Slack' })
+  await row.getByRole('button', { name: 'Connect' }).click()
+  await page.waitForTimeout(600)
+}
+
 async function scrollChat(page) {
   await page.waitForSelector('.working-now')
   // The markdown below keeps laying out for a moment, so aim again until it holds still.
@@ -57,12 +64,31 @@ async function hoverChat(page, shoot) {
   await shoot('chat-hover-first')
 }
 
+// Types a new name and saves: the fake host refuses, so the dialog shows its reason.
+async function renameError(page) {
+  await page.waitForTimeout(400)
+  await page.getByRole('textbox').fill('Studio Mac 2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByText("Couldn't rename").waitFor()
+}
+
 const pages = [
   { name: 'tokens', path: '/tokens.html', widths: { wide: 1280 } },
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
+  { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // The agent Access tab's Give it a key sheet: saved keys by service, none left, a failed grant, and Add a new key.
+  { name: 'give-key', path: '/give-key.html', widths: { wide: 1100 } },
+  // Settings > Shared with you: the list of sharers, a sharer's page, and the page with the Try again alert.
+  { name: 'shared', path: '/shared.html', widths: { wide: 1280 } },
+  // Settings › Chat's Hidden agents row, and its sheet on one Mac, on two (one offline) and empty.
+  { name: 'hidden', path: '/hidden.html', widths: { wide: 640 } },
+  // Settings › Account › Your devices' Rename… dialog: the current name filled in; then a refused save, which keeps it open with the reason.
+  { name: 'rename-computer', path: '/rename.html', widths: { wide: 720 }, prepare: (page) => page.waitForTimeout(400) },
+  { name: 'rename-computer-error', path: '/rename.html?s=error', widths: { wide: 720 }, prepare: renameError },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
@@ -74,7 +100,13 @@ const pages = [
   // The Mac chat while an agent works on a long shell command (the real app on the demo host, `?chat`): the transcript
   // scrolled so a bubble sits under the header, the running bar, the sidebar's working row; then the hover toolbar.
   { name: 'chat', path: '/chat.html?chat&system', widths: { wide: 1280 }, height: 900, prepare: scrollChat, extra: hoverChat },
+  // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
+  { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
+  // Connections: eight rows (six and See all), then a Composio row after Connect: waiting for the browser, and failed.
+  { name: 'details-many', path: '/details.html?scene=many', widths: { wide: 340 } },
+  { name: 'details-connecting', path: '/details.html?scene=connecting', widths: { wide: 340 }, prepare: tapConnect },
+  { name: 'details-connect-failed', path: '/details.html?scene=failed', widths: { wide: 340 }, prepare: tapConnect },
 ]
 
 try {

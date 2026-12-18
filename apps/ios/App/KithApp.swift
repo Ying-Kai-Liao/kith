@@ -17,6 +17,7 @@ struct KithApp: App {
         // A tapped widget bot arrives as an intent, not a URL.
         OpenBotIntent.open = { AppStore.shared.open($0) }
         KithUIFonts.register()
+        PageHostStartup.prewarm()
     }
 
     var body: some Scene {
@@ -212,7 +213,7 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                if screen == "people-share-person" || screen == "person-accounts" {
+                if ["people-share-person", "person-accounts", "person-mute", "person-muted"].contains(screen) {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
                 } else if screen.hasPrefix("person-memory") {
@@ -309,7 +310,7 @@ private struct DebugHooks: ViewModifier {
                 switch screen {
                 case "settings": youScreen = "you"
                 case "computers", "computers-bottom", "account", "account-devices", "machine",
-                     "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
+                     "computer-one", "computer-one-bottom", "computer-rename", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
@@ -343,11 +344,11 @@ private struct DebugHooks: ViewModifier {
                     youScreen = "you-keys"
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
-                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
+                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite", "room-editor-people":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
-                    if screen == "room-add" || screen == "room-info" {
+                    if screen == "room-add" || screen == "room-info" || screen == "room-editor-people" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
@@ -365,7 +366,7 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts": personScreen = screen
+                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts", "person-mute", "person-muted": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
@@ -381,7 +382,7 @@ private struct DebugHooks: ViewModifier {
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
                 case "reply-agent-composer", "reply-agent-sent", "reply-agent-sent-long", "reply-group-composer", "reply-group-sent",
-                     "reply-member-group-composer", "reply-member-group-sent":
+                     "reply-member-group-composer", "reply-member-group-sent", "reply-group-new-session":
                     let chat = screen.hasPrefix("reply-member-group") ? DemoScreens.inviteeGroupId
                         : screen.hasPrefix("reply-group") ? DemoScreens.replyGroupId : DemoScreens.chatBotId
                     if let computer = app.accounts.computers.first {

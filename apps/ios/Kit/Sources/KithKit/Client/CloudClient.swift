@@ -73,12 +73,23 @@ public struct CloudClient: Sendable {
         return res.devices
     }
 
+    /// Ends one of the account's devices on every computer; the cloud takes only the caller's own devices.
+    public func revokeDevice(_ deviceId: String) async throws {
+        try await send("DELETE", CloudPath.revokeDevice(deviceId))
+    }
+
     // MARK: computers
 
     /// With a device identity, each computer says whether this device has access.
     public func computers() async throws -> [CloudComputer] {
         let res: ComputerList = try await request("GET", CloudPath.listComputers, signed: identity != nil)
         return res.computers
+    }
+
+    /// Owner only: the account's name for the computer. Works while the computer is off.
+    public func renameComputer(_ id: ComputerID, name: String) async throws -> CloudComputer {
+        let res: ComputerRenamed = try await request("PATCH", CloudPath.renameComputer(id), body: RenameComputer(name: name))
+        return res.computer
     }
 
     /// Removes the computer from the account; every device's access to it through the account ends.

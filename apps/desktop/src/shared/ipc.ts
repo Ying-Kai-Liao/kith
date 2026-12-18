@@ -73,8 +73,11 @@ export interface ProfileMenuSpec {
   busy: boolean
   /** Pending access requests: a count after Settings…. */
   approvals: number
+  /** The "Switch account" submenu, when signed in and the build takes more than one account or holds several; else null. */
+  accounts: HeldAccount[] | null
 }
-export type ProfileMenuChoice = 'computers' | 'extensions' | 'usage' | 'settings' | 'help' | 'issue' | 'signOut' | 'apple' | 'google' | 'github'
+/** `switch:<sessionId>` is one of the accounts in the submenu. The Add account items reuse apple, google and github. */
+export type ProfileMenuChoice = 'computers' | 'extensions' | 'usage' | 'settings' | 'help' | 'issue' | 'signOut' | 'apple' | 'google' | 'github' | `switch:${string}`
 
 export type WindowCommand =
   | { kind: 'openBot'; ref: string; thread?: string }
@@ -122,6 +125,20 @@ export interface UpdateState {
   waitingForApp: string | null
 }
 
+/** One account held on this Mac (a Clerk session): the current one, the others, and any whose session ran out. */
+export interface HeldAccount {
+  userId: string
+  /** What switching names: the Clerk session. */
+  sessionId: string
+  email: string | null
+  avatarURL: string | null
+  /** How it signs in: "Apple", "Google", "GitHub"; null for an email code. */
+  signIn: string | null
+  /** The session ran out: choosing it signs in again. */
+  expired: boolean
+  current: boolean
+}
+
 export interface AccountState {
   /** The persisted session has been restored (or there was none). */
   ready: boolean
@@ -134,6 +151,10 @@ export interface AccountState {
   cloudURL: string | null
   /** Show Apple sign-in: a main build on the production Clerk instance. */
   appleSignIn: boolean
+  /** Every account held here, current first. */
+  accounts: HeldAccount[]
+  /** The Clerk instance takes more than one signed-in account at once (not single-session mode). */
+  multiple: boolean
 }
 
 export type SpeechEvent =
@@ -172,6 +193,8 @@ export interface KithBridge {
     onChange(cb: (s: AccountState) => void): () => void
     signIn(provider: SignInProvider): Promise<void>
     signOut(): Promise<void>
+    /** Makes a held account the current one. A session that ran out signs in again. Failures arrive as `error` in the state. */
+    switchTo(sessionId: string): Promise<void>
     /** Sets the Clerk profile image from bytes or an https URL. Resolves to a sentence to show when it failed, else null; the new image arrives through onChange. */
     setProfileImage(source: ProfileImageSource): Promise<string | null>
     /** The signed-in session's JWT for the Kith cloud. */

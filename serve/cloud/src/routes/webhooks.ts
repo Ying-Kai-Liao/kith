@@ -99,6 +99,7 @@ async function deleteAccount(env: Env, userId: string, now: number): Promise<voi
       `UPDATE contacts SET live = 0, ended_by = 'accountDeleted', ended_at = ?1, updated_at = ?1
        WHERE live = 1 AND (user_lo = ?2 OR user_hi = ?2)`,
     ).bind(now, userId),
+    env.DB.prepare("DELETE FROM contact_mutes WHERE user_id = ?").bind(userId),
     audit(env, "system", "account.delete", userId, "ok", now),
   ]);
   // Its own queued person chats go; what it sent stays for the other side until collected or 30 days.

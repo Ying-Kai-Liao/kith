@@ -18,6 +18,9 @@ public struct GroupEditorView: View {
     @State private var saving = false
     @State private var error: String?
     @State private var confirmDelete: Bot?
+    /// The owner's view of who else is in the room; nil for a new group and for non-owners.
+    @State private var roomPeople: RoomPeopleStore?
+    @State private var addingPerson: PersonPreset?
 
     public init(group: Bot? = nil, members: [String] = []) {
         groupId = group?.id
@@ -80,8 +83,9 @@ public struct GroupEditorView: View {
                             .foregroundStyle(Palette.tertiary)
                             .padding(.top, 6)
                     }
+                    peopleSection
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Members")
+                        Text("Agents and bots")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Palette.secondary)
                             .padding(.bottom, 4)
@@ -92,7 +96,7 @@ public struct GroupEditorView: View {
                             .transition(.opacity)
                         }
                         if adding {
-                            TextField("Search bots", text: $query)
+                            TextField("Search agents and bots", text: $query)
                                 .fieldBox(fill: Palette.surface)
                                 .onSubmit { if let first = candidates.first { toggle(first.id) } }
                                 .padding(.vertical, 6)
@@ -109,7 +113,7 @@ public struct GroupEditorView: View {
                             Button { withAnimation(Motion.layout) { adding = true } } label: {
                                 HStack(spacing: 14) {
                                     Image(systemName: "plus").font(.system(size: 16)).foregroundStyle(Palette.secondary).frame(width: 32)
-                                    Text("Add Member").foregroundStyle(Palette.secondary)
+                                    Text("Add Agent or Bot").foregroundStyle(Palette.secondary)
                                     Spacer(minLength: 0)
                                 }
                                 .frame(minHeight: 48)
@@ -117,7 +121,7 @@ public struct GroupEditorView: View {
                             }
                             .buttonStyle(PressScale())
                         }
-                        Text("Everyone answers in turn unless you @mention someone.")
+                        Text(RoomPeopleStore.answerRule(roomPeople))
                             .font(.caption)
                             .foregroundStyle(Palette.tertiary)
                             .padding(.top, 10)
@@ -140,6 +144,71 @@ public struct GroupEditorView: View {
         }
         .background(Palette.background)
         .deleteBotConfirmation($confirmDelete) { dismiss() }
+        .kithSheet(item: $addingPerson) { preset in
+            if let group = groupId.flatMap({ model.bots[$0] }), let roomPeople { AddPersonSheet(group: group, store: roomPeople, preset: preset.personId == nil && !preset.giveOnly ? nil : preset) }
+        }
+        .onChange(of: addingPerson) { _, now in
+            // Closing the sheet without inviting reloads too: harmless, and it shows an invite made inside.
+            if now == nil, let roomPeople { Task { await roomPeople.load() } }
+        }
+        .task {
+            // Same as Room info: only the owner reads a room's people, and only for a group that exists.
+            guard let groupId, model.isOwner, roomPeople == nil else { return }
+            let store = RoomPeopleStore.forEditor(room: groupId, store: model)
+            roomPeople = store
+            await store.load()
+        }
+    }
+
+    /// Who else is in the room, with no controls: removing, cancelling and giving agents stay in Room info.
+    @ViewBuilder private var peopleSection: some View {
+        if let group = groupId.flatMap({ model.bots[$0] }), let store = roomPeople, store.showsPeople {
+            let agents = RoomPeopleLogic.parts(members: group.members, find: { model.bots[$0] }, outsideName: { _ in "Bot" }).agents
+            let people = store.people.people
+            let members = RoomPeopleLogic.inTheRoom(stays: store.stays, people: people, agents: agents)
+            let invited = RoomPeopleLogic.invitedRows(invites: store.people.invites, people: people, room: group.id, agents: agents)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("People")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .padding(.bottom, 4)
+                personRow("You", trailing: "Owner") { SkyPatch(id: "you", size: 32, isYou: true) }
+                ForEach(members) { person in
+                    personRow(person.name, trailing: person.seenLine) { PersonFace(name: person.name, id: person.personId, size: 32) }
+                }
+                ForEach(invited) { item in
+                    personRow(item.name, trailing: item.state == .ranOut ? "Invite ran out" : "Invited") { TileIcon(systemName: "person.badge.plus", size: 32) }
+                }
+                if store.canAddPeople {
+                    Button { addingPerson = PersonPreset() } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "plus").font(.system(size: 16)).foregroundStyle(Palette.secondary).frame(width: 32)
+                            Text("Add Person").foregroundStyle(Palette.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScale())
+                }
+                if !(members.isEmpty && invited.isEmpty) {
+                    Text(RoomPeopleStore.joiningNote)
+                        .font(.caption)
+                        .foregroundStyle(Palette.tertiary)
+                        .padding(.top, 10)
+                }
+            }
+        }
+    }
+
+    private func personRow(_ name: String, trailing: String, @ViewBuilder face: () -> some View) -> some View {
+        HStack(spacing: 14) {
+            face()
+            Text(name).foregroundStyle(Palette.text).lineLimit(1)
+            Spacer(minLength: 0)
+            if !trailing.isEmpty { Text(trailing).font(.subheadline).foregroundStyle(Palette.secondary) }
+        }
+        .frame(minHeight: 48)
     }
 
     /// "Alice, Bob" when no name is typed.

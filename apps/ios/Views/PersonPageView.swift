@@ -67,6 +67,7 @@ struct PersonPageView: View {
             offlineNote
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if removed == nil {
+                notifications
                 if let person, !person.agents.isEmpty {
                     canUse(person)
                     limits(person)
@@ -240,6 +241,16 @@ struct PersonPageView: View {
                 PageRow(title: "What \(displayName) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
                     TileIcon(systemName: "list.bullet.rectangle")
                 }
+            }
+        }
+    }
+
+    /// The chat's notifications, per person; not shown for a person with no live chat (no contact, or removed).
+    @ViewBuilder private var notifications: some View {
+        if let chats, let contact, contact.live {
+            PageGrid {
+                SettingToggleRow("Notifications", subtitle: "New messages in the chat with \(displayName)", icon: "bell",
+                                 isOn: Binding(get: { contact.muted != true }, set: { on in Task { await chats.setMuted(contact.contactId, !on) } }))
             }
         }
     }

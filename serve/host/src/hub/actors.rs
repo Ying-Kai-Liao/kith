@@ -297,6 +297,19 @@ impl Hub {
         self.bots.locked().get(bot_id).is_some_and(|a| a.places.contains_key(&actor_key(bot_id, home)))
     }
 
+    /// The places the bot's running actors serve in `chat` (its main lane and its threads), each once.
+    pub(super) fn homes_in(&self, bot_id: &str, chat: &str) -> Vec<Lane> {
+        let bots = self.bots.locked();
+        let mut homes: Vec<Lane> = (bots.get(bot_id).into_iter())
+            .flat_map(|a| a.places.values().map(|(home, _)| home))
+            .filter(|home| home.chat == chat)
+            .cloned()
+            .collect();
+        homes.sort_by_key(Lane::key);
+        homes.dedup();
+        homes
+    }
+
     fn deliver(&self, bot_id: &str, home: &Lane, cmd: Cmd) -> Result<()> {
         self.deliver_as(bot_id, home, None, cmd)
     }

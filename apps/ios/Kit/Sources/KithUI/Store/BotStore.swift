@@ -322,7 +322,11 @@ public final class BotStore {
     /// as soon as an action is waiting on it.
     public var shownConnection: Connection { waiting > 0 && connection == .online ? .connecting : connection }
 
-    public var hostName: String { hello?.name ?? computer.name }
+    /// The name the account's cloud holds for this computer. It wins over the host's hello: a rename made from a phone
+    /// lives in the cloud, and the host's own name would put the old one back on the next connect.
+    public internal(set) var cloudName: String?
+
+    public var hostName: String { cloudName ?? hello?.name ?? computer.name }
 
     /// Which side must update before this app and the host can work together
     /// (docs/reference/compatibility.md). `nil` until the host has answered, and whenever
