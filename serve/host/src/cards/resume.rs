@@ -215,6 +215,13 @@ pub async fn attempt(hub: &Arc<Hub>, id: &str) -> Step {
     let Some(card) = hub.store.cards_awaiting_resume(now).into_iter().find(|c| c.id == id) else {
         return Step::Done;
     };
+    // A room card takes no resume: the room person is no one kith-auth knows (its yes would be withdrawn as a lost agent),
+    // and its host door would start a made-up 1:1. The grant stays on the card; the room's next turn takes it through
+    // `consumeAccess`, which checks every person of that turn.
+    if crate::chat::room_turn::is_room_person(&card.person) {
+        let _ = hub.store.card_resume_stop(&card.id, now);
+        return Step::Done;
+    }
     // A7: a person who lost the agent since the yes gets no resume, and their cards end.
     if !card.person.is_empty() {
         match crate::api::roles::may_use_checked(&card.person, &card.agent).await {

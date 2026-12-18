@@ -100,53 +100,25 @@ struct AgentRoutinesSection: View {
     }
 }
 
-/// What the agent has: its connectors (from `kithTools`, with a status) and its skills, as Extensions rows. A connector row
-/// opens Remove; "Add" picks from the installed ones; "See all ›" opens Extensions to install more.
-struct AgentExtensionsSection: View {
+/// The agent's skills as Extensions rows; "See all" opens Extensions to install more. Its connections are their own
+/// section above (AgentConnectionsSection).
+struct AgentSkillsSection: View {
     let info: KithInfo?
-    let tools: AgentToolsStore
-    let offline: Bool
     let seeAll: () -> Void
-    let add: () -> Void
-    let remove: (KithAgentConnector) -> Void
     private let cap = 6
 
     var body: some View {
-        PageSection("Connectors and skills", accessory: { PageSeeAll(action: seeAll) }) {
+        PageSection("Skills", accessory: { PageSeeAll(action: seeAll) }) {
             let skills = info.map { $0.errors["skills"] == nil ? $0.skills : [] } ?? []
-            switch tools.load {
-            case .loading:
-                PageSkeleton(rows: 2)
-            case .tooOld:
-                PageEmptyLine("This computer's Kith is too old to add connectors here.")
-            case .failed:
-                PageEmptyLine("Couldn't read the connectors from Kith.")
-            case .loaded:
-                if let why = tools.readError { PageEmptyLine("Couldn't read all the connectors: \(why)") }
-                if tools.connectors.isEmpty && skills.isEmpty && tools.readError == nil {
-                    PageEmptyLine("No connectors or skills yet. Add one here, or install more from Extensions.")
-                } else {
-                    PageGrid {
-                        PageRow(title: "Add a connector", subtitle: "From the ones installed", trailing: .chevron, dimmed: offline, open: offline ? nil : add) {
-                            TileIcon(systemName: "plus")
-                        }
-                        ForEach(tools.connectors.prefix(cap)) { c in
-                            let line = (c.isReady ? c.description : c.statusText).oneLineCandidates()
-                            PageRow(title: tools.title(of: c), subtitle: line.first ?? "", shorter: Array(line.dropFirst()),
-                                    trailing: tools.busy.contains(c.name) ? .busy : c.isReady ? .done(label: "Ready") : .text(c.statusWord),
-                                    open: offline ? nil : { remove(c) }) {
-                                ServiceLogo(website: nil, name: c.name)
-                            }
-                        }
-                        ForEach(skills.prefix(max(0, cap - tools.connectors.count))) { skill in
-                            let line = skill.description.oneLineCandidates()
-                            PageRow(title: skill.name, subtitle: line.first ?? "", shorter: Array(line.dropFirst()), trailing: .done(label: "Installed")) { SkillGlyph() }
-                        }
+            if skills.isEmpty {
+                PageEmptyLine("No skills yet.", hint: "Install one from Extensions.")
+            } else {
+                PageGrid {
+                    ForEach(skills.prefix(cap)) { skill in
+                        let line = skill.description.oneLineCandidates()
+                        PageRow(title: skill.name, subtitle: line.first ?? "", shorter: Array(line.dropFirst()), trailing: .done(label: "Installed")) { SkillGlyph() }
                     }
                 }
-            }
-            if let error = tools.changeError {
-                PageEmptyLine("Not changed: \(error)")
             }
         }
     }
@@ -169,11 +141,6 @@ struct AddConnectorSheet: View {
                 PageSection("Installed") {
                     if tools.addable.isEmpty {
                         PageEmptyLine(tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
-                        PageGrid {
-                            PageRow(title: "Browse Extensions", subtitle: "Install more", trailing: .chevron, open: { dismiss(); browse() }) {
-                                TileIcon(systemName: "puzzlepiece.extension")
-                            }
-                        }
                     } else {
                         PageGrid {
                             ForEach(tools.addable) { c in
@@ -185,7 +152,12 @@ struct AddConnectorSheet: View {
                             }
                         }
                     }
-                    PageFooter("Only your own chats use it.")
+                    PageGrid {
+                        PageRow(title: "Browse Extensions", subtitle: "Install more", trailing: .chevron, open: { dismiss(); browse() }) {
+                            TileIcon(systemName: "puzzlepiece.extension")
+                        }
+                    }
+                    PageFooter("Only \(agentName)'s own chats use it.")
                 }
                 if let error = tools.changeError {
                     PageErrorLine(error)

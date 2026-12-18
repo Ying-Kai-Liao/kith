@@ -84,6 +84,8 @@ modes=(
   "demo-share-accounts-confirm|-kithDemoScreens share-accounts-confirm"
   "demo-share-accounts-failed|-kithDemoScreens share-accounts-failed"
   "demo-person-accounts|-kithDemoScreens person-accounts"
+  "demo-person-mute|-kithDemoScreens person-mute"
+  "demo-person-muted|-kithDemoScreens person-muted"
   "demo-page-kit|-kithDemoScreens page-kit"
   "demo-page-host-a|-kithDemoScreens page-host-a"
   "demo-page-host-b|-kithDemoScreens page-host-b"
@@ -277,6 +279,7 @@ modes=(
   "demo-computer-busy|-kithDemoScreens computer-busy"
   "demo-computer-offline|-kithDemoScreens computer-offline"
   "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-computer-rename|-kithDemoScreens computer-rename"
   "demo-feed-page-reader|-kithDemoScreens feed-page-reader"
   "demo-add-mac|-kithDemoScreens add-mac"
   "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
@@ -329,10 +332,12 @@ echo "shard $shard of $shards: $mine of ${#modes[@]} modes"
 
 # A shot is blank when everything below the status bar is one colour: the app had not drawn yet (a blank was ~76 KB, a
 # real shot is 130 KB+). Big files are real; small ones are decoded (stdlib only) and checked pixel by pixel, so a genuinely
-# plain screen is not mistaken for a blank. Exit 0 = blank.
+# plain screen is not mistaken for a blank. A page host shot (second argument "page") is always decoded and is also blank
+# when the middle of the screen is one colour: its nav bar alone makes the file big, and a web view not yet painted is white
+# under it (seen on CI as a 106 KB "ready" shot). Exit 0 = blank.
 is_blank() {
-  [ "$(stat -f %z "$1")" -ge 100000 ] && return 1
-  python3 - "$1" <<'PY'
+  [ "${2:-}" = page ] || { [ "$(stat -f %z "$1")" -ge 100000 ] && return 1; }
+  python3 - "$1" "${2:-}" <<'PY'
 import struct, sys, zlib
 b = open(sys.argv[1], "rb").read()
 pos, idat, w, h = 8, b"", 0, 0
@@ -364,6 +369,11 @@ for y in range(h):
             line[i] = (line[i] + p) & 255
     rows.append(bytes(line))
     prev = line
+if len(sys.argv) > 2 and sys.argv[2] == "page":
+    # The page sits in a card with margins, so look at the centre columns only.
+    middle = set(r[w // 4 * bpp:3 * w // 4 * bpp] for r in rows[h // 3:2 * h // 3])
+    if len(middle) == 1 and len(set(m[i:i + bpp] for m in middle for i in range(0, len(m), bpp))) == 1:
+        sys.exit(0)
 body = rows[h // 8:]  # skips the status bar and the clock
 sys.exit(0 if len(set(body)) == 1 and len(set(body[0][i:i + bpp] for i in range(0, stride, bpp))) == 1 else 1)
 PY
@@ -375,7 +385,8 @@ failed=()
 # averaged 12.9 s/shot (15.4 s with 8 polls); the old fixed 5 s sleep plus 3 s blank retries was ~17 s.
 shoot() { # name args appearance
   local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
-  local t0=$SECONDS t1 polls=0
+  local t0=$SECONDS t1 polls=0 check=""
+  case "$name" in demo-page-host-*) check=page ;; esac
   for attempt in 1 2 3; do
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
@@ -392,7 +403,7 @@ shoot() { # name args appearance
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
       polls=$((polls + 1))
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
-      if [ -f "$file" ] && ! is_blank "$file"; then
+      if [ -f "$file" ] && ! is_blank "$file" "$check"; then
         echo "shot $name $appearance: first non-blank, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"
         return 0
       fi

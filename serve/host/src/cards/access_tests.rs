@@ -124,6 +124,19 @@ fn sam(room: &str, run: &str) -> RunIdentity {
     RunIdentity { run_id: run.into(), ..guest_run("sam", room) }
 }
 
+/// A turn of room `chat` with people in it, as the host mints it: the room person of that join gen, and a session of its own
+/// (`runauth::session_of`).
+fn room_run(chat: &str, join_gen: i64, members: &[&str], run: &str) -> RunIdentity {
+    let person = crate::chat::room_turn::room_person_id(chat, join_gen);
+    RunIdentity {
+        run_id: run.into(),
+        session: format!("run:g:{}:{person}:acp:{chat}:", person.len()),
+        members: members.iter().map(|m| (*m).to_owned()).collect(),
+        person,
+        ..guest_run("sam", chat)
+    }
+}
+
 #[tokio::test]
 async fn a_secret_is_refused_with_no_card_and_a_folder_outside_the_box_goes_to_the_owner() {
     let r = Rig::new().await;
@@ -682,15 +695,15 @@ async fn a_task_yes_in_a_room_needs_every_person_of_the_run() {
     r.owner_bot("house");
     let _sam = joined(&r, "guest").await;
     let docs = place(&r, "docs");
-    let asked = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-r1") };
+    let asked = room_run("grp1", 3, &["sam"], "task-r1");
     request(&r.hub, &asked, &ask_for(&docs)).await;
     let card = open_cards(&r).pop().unwrap();
     assert_eq!(serde_json::from_str::<Value>(&card.input).unwrap()["for"], json!(["sam"]));
     reply(&r, &card, "task");
-    let same = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-n1") };
+    let same = room_run("grp1", 3, &["sam"], "task-n1");
     assert_eq!(consume(&r.hub, &same).await["grants"]["read"], json!([docs]));
-    let wider = RunIdentity { members: vec!["ann".into(), "sam".into()], ..sam("1:1:house:sam", "task-n2") };
-    assert_eq!(consume(&r.hub, &wider).await["grants"]["read"], json!([]), "ann was not asked about");
+    let wider = room_run("grp1", 3, &["ann", "sam"], "task-n2");
+    assert_eq!(consume(&r.hub, &wider).await["ok"], false, "ann was not asked about, and may not use the agent");
 }
 
 /// A revoke that is undone keeps a task grant (nothing is handed out while it lasts); a removal closes it for good.
@@ -727,7 +740,7 @@ async fn nothing_is_handed_out_while_the_host_holds_the_person_suspended() {
     assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h2")).await["grants"]["read"], json!([docs]));
     r.hub.store.suspend_person("sam").unwrap();
     assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h3")).await["ok"], false);
-    let room = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-h4") };
+    let room = room_run("grp1", 3, &["sam"], "task-h4");
     assert_eq!(consume(&r.hub, &room).await["ok"], false, "a person of a room run counts too");
     r.hub.store.restore_person("sam").unwrap();
     assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h5")).await["grants"]["read"], json!([docs]));
@@ -761,4 +774,174 @@ fn the_asker_waits_on_the_owner_and_the_folder() {
     );
     assert_eq!(access::waiting_line("Kai", "access:domain:api.github.com"), "Waiting on Kai");
     assert_eq!(access::waiting_line("Kai", "other"), "Waiting on Kai");
+}
+
+// ---- a room's access card (the room's run has no person of its own: its token carries the basis)
+
+/// A named room of the rig: its chat id, which a room run's token names as its room.
+fn room_chat(r: &Rig, name: &str, bot: &str) -> String {
+    let cfg: crate::store::BotConfig = serde_json::from_value(json!({
+        "id": "", "kind": "group", "name": name, "members": [bot], "backend": "claude", "cwd": r.dir.to_string_lossy(),
+        "permission": "default", "tasks": false, "connectors": [], "skills": [],
+    }))
+    .unwrap();
+    r.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+/// I5, MUST 4, MUST 5: the card goes to the owner alone, names the room (never the `room-` id) and offers three answers.
+#[tokio::test]
+async fn a_room_card_is_the_owners_names_the_room_and_offers_no_always() {
+    let r = Rig::new().await;
+    let bot = r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let chat = room_chat(&r, "Fragenizer", &bot);
+    let docs = place(&r, "fragenizer");
+    let run = room_run(&chat, 3, &["sam"], "r1");
+    let said = request(&r.hub, &run, &ask_for(&docs)).await;
+    assert_eq!(said["carded"], true, "{said}");
+    let said = said["message"].as_str().unwrap();
+    assert!(said.contains("applies to your next reply in this room, not this one"), "{said}");
+    assert!(said.contains("don't name the path"), "{said}");
+    let card = open_cards(&r).pop().unwrap();
+    assert_eq!((card.person.as_str(), card.approver.as_str()), (run.person.as_str(), "owner"));
+    assert_eq!(card.answerable_by, None, "only the owner answers a room's card, whoever is in it");
+    let input: Value = serde_json::from_str(&card.input).unwrap();
+    assert_eq!(input["room"], json!(chat), "the room, from the token");
+    assert_eq!(input["for"], json!(["sam"]));
+    let entry = r.hub.store.entry(card.entry_id.as_ref().unwrap()).unwrap();
+    let d = &entry.data;
+    assert_eq!(d["title"], "House asks for your fragenizer folder in Fragenizer");
+    assert_eq!(d["barTitle"], "fragenizer folder in Fragenizer");
+    assert_eq!(d["personName"], "Fragenizer", "the push heading names the room, not the room person");
+    assert_eq!(d["waitingLine"].as_str().unwrap().split(" \u{b7} ").count(), 1, "no folder in what the room sees");
+    assert!(d["waitingLine"].as_str().unwrap().starts_with("Waiting on "));
+    let detail = d["detail"].as_str().unwrap();
+    assert!(detail.contains("What House sends from it is posted in Fragenizer, where Sam sees."), "{detail}");
+    assert!(detail.contains("Just this reply: House can use it for its next reply in Fragenizer."), "{detail}");
+    assert!(!detail.contains("room-") && !d["title"].as_str().unwrap().contains("room-"));
+    let names: Vec<&str> = d["options"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Just this reply", "For this task", "Not now"], "no Always, no job");
+    assert!(!roles::offered(d, "always") && !roles::offered(d, "allow"));
+}
+
+/// The designer's names line and the three risk lines.
+#[test]
+fn the_risk_line_names_the_people_in_the_room() {
+    assert_eq!(access::names_line(&["Lin".into()]), "Lin");
+    assert_eq!(access::names_line(&["Lin".into(), "Tom".into()]), "Lin and Tom");
+    assert_eq!(access::names_line(&["Lin".into(), "Tom".into(), "Sue".into()]), "Lin, Tom and Sue");
+    let four: Vec<String> = ["Lin", "Tom", "Sue", "Ann"].map(String::from).into();
+    assert_eq!(access::names_line(&four), "Lin, Tom and 2 more");
+}
+
+/// A card from before `input.room`: the room comes from the session's chat, else "this room", never the person's id.
+#[tokio::test]
+async fn an_old_room_card_names_the_room_from_its_session_or_not_at_all() {
+    let r = Rig::new().await;
+    let bot = r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let chat = room_chat(&r, "Fragenizer", &bot);
+    request(&r.hub, &room_run(&chat, 3, &["sam"], "r1"), &ask_for(&place(&r, "docs"))).await;
+    let mut card = open_cards(&r).pop().unwrap();
+    let mut input: Value = serde_json::from_str(&card.input).unwrap();
+    input.as_object_mut().unwrap().remove("room");
+    card.input = input.to_string();
+    assert_eq!(access::room_facts(&r.hub, &card).0, "Fragenizer");
+    card.session = "run:g:5:x:somewhere".into();
+    assert_eq!(access::room_facts(&r.hub, &card).0, "this room");
+}
+
+/// The end-to-end row (I1-I4): ask from a room token, "For this task", and the next turn of that room gets the path.
+/// A join (a new gen, so a new session) gets nothing from it; a leave (fewer people, same session) still does.
+#[tokio::test]
+async fn a_room_yes_for_the_task_reaches_the_next_room_turn_and_is_never_a_persons() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    let first = room_run("grp1", 3, &["sam"], "t1");
+    request(&r.hub, &first, &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    // The yes is not withdrawn by the resume that follows it, and it makes no host-door launch for a room person.
+    assert_eq!(resume::attempt(&r.hub, &card.id).await, resume::Step::Done);
+    let kept = r.hub.store.card(&card.id).unwrap();
+    assert_eq!((kept.state, kept.scope.as_str()), (CardState::Approved, "task"));
+    assert!(r.hub.store.cards_awaiting_resume(now_ms()).is_empty(), "no resume is owed for a room card");
+    assert!(r.hub.store.cards_unapplied().is_empty(), "and none is queued");
+    // The next room turn of the same people takes it through consumeAccess.
+    let next = consume(&r.hub, &room_run("grp1", 3, &["sam"], "t2")).await;
+    assert_eq!(next["grants"]["read"], json!([docs]));
+    // A join moved the gen: another session, so the earlier yes is out of reach.
+    assert_eq!(consume(&r.hub, &room_run("grp1", 4, &["sam"], "t3")).await["grants"]["read"], json!([]));
+    // Another room's turn gets nothing either.
+    assert_eq!(consume(&r.hub, &room_run("grp2", 3, &["sam"], "t4")).await["grants"]["read"], json!([]));
+    // Nothing was kept under a person: the card is the room person's and stays a task grant.
+    assert_eq!(r.hub.store.card(&card.id).unwrap().person, first.person);
+}
+
+/// "Just this reply" is a once grant: the next room turn takes it, a second turn does not get it again.
+#[tokio::test]
+async fn a_room_once_yes_is_used_up_by_the_next_turn_and_only_for_the_people_asked_about() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    request(&r.hub, &room_run("grp1", 3, &["sam"], "o1"), &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "once");
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved, "the resume didn't withdraw it");
+    // Not this turn's people: nothing, and the grant is not handed to a wider room.
+    let wider = consume(&r.hub, &room_run("grp1", 3, &["ann", "sam"], "o2")).await;
+    assert_eq!(wider["ok"], false);
+    assert_eq!(consume(&r.hub, &room_run("grp1", 3, &["sam"], "o3")).await["grants"]["read"], json!([docs]));
+    assert_eq!(consume(&r.hub, &room_run("grp1", 3, &["sam"], "o4")).await["grants"]["read"], json!([]), "used up");
+}
+
+/// MUST 4 on the host side: an "always" that names a room's card is kept as the once grant it is.
+#[tokio::test]
+async fn an_always_for_a_room_card_is_never_recorded() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    request(&r.hub, &room_run("grp1", 3, &["sam"], "a1"), &ask_for(&place(&r, "docs"))).await;
+    let card = open_cards(&r).pop().unwrap();
+    access::answered(&r.hub, &card, true, Some("always"), Some("owner"));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_ne!(r.hub.store.card(&card.id).unwrap().scope, "always");
+}
+
+/// SHOULD: after a no, the same ask in the same session opens no card and says no again.
+#[tokio::test]
+async fn a_no_in_a_room_is_final_for_that_session() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    let run = room_run("grp1", 3, &["sam"], "d1");
+    request(&r.hub, &run, &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "deny");
+    let again = request(&r.hub, &room_run("grp1", 3, &["sam"], "d2"), &ask_for(&docs)).await;
+    assert_eq!(again["ok"], false, "{again}");
+    let said = again["error"].as_str().unwrap();
+    assert!(
+        said.contains("said no to") && said.contains("for this room") && said.contains("without naming it"),
+        "{said}"
+    );
+    assert!(open_cards(&r).is_empty(), "no new card");
+    // A later join is another session: it asks afresh.
+    assert_eq!(request(&r.hub, &room_run("grp1", 4, &["sam"], "d3"), &ask_for(&docs)).await["carded"], true);
+}
+
+/// A guest's own (1:1) escape card is what it was: the person's id, "Always for", the job-less three answers.
+#[tokio::test]
+async fn a_guests_own_card_keeps_its_always() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    request(&r.hub, &sam("1:1:house:sam", "own-1"), &ask_for(&place(&r, "docs"))).await;
+    let card = open_cards(&r).pop().unwrap();
+    let entry = r.hub.store.entry(card.entry_id.as_ref().unwrap()).unwrap();
+    assert!(roles::offered(&entry.data, "always") && roles::offered(&entry.data, "task"));
 }

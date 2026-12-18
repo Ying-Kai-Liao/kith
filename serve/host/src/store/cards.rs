@@ -564,6 +564,20 @@ impl Store {
         .pop()
     }
 
+    /// Whether an access card for `resource` in `session` was answered no: a room's run is not asked about it again.
+    pub fn card_access_denied(&self, session: &str, resource: &str) -> bool {
+        let c = self.db.locked();
+        super::logged(
+            "denied access card",
+            list(
+                &c,
+                "WHERE session = ?1 AND resource = ?2 AND tool = 'request_access' AND state = 'denied' LIMIT 1",
+                params![session, resource],
+            ),
+        )
+        .is_some_and(|v| !v.is_empty())
+    }
+
     /// The once grants of access cards for `session` an activation may take: approved and not used yet, bound to the
     /// card's session (C8) and not past the deadline. Nothing is marked: an app chat's activation reserves them and
     /// takes them with [`Store::card_access_commit`] once its session started with them.

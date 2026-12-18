@@ -1,0 +1,7 @@
+\* the core's secret_grant writes agent@P with no secrets::cut_off(P) in its step
+CoreGate = TRUE
+Switched = TRUE
+ItemsOn = TRUE
+Removal = TRUE
+GrantOn = TRUE
+GrantNoCut = TRUE

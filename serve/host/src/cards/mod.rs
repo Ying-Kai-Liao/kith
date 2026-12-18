@@ -384,9 +384,14 @@ fn tell_asker(card: &Card, how: &str) {
     }
 }
 
+/// The owner's name for `agent`, as kith-auth has it.
+pub(crate) async fn approver_name(agent: &str) -> String {
+    crate::api::roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into())
+}
+
 async fn approver_label(hub: &Hub, card: &Card) -> String {
     let Some(p) = &card.answerable_by else {
-        return crate::api::roles::owner_name(&card.agent).await.unwrap_or_else(|| "the owner".into());
+        return approver_name(&card.agent).await;
     };
     hub.store.person(p).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "the member".into())
 }
@@ -394,7 +399,12 @@ async fn approver_label(hub: &Hub, card: &Card) -> String {
 /// What the owner's card for an edge ask of an invitee's run adds (see `edge`): none for a `kith ask` run's card, whose
 /// grants would land on the helper's row, not the caller's.
 pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Option<edge::Extra> {
-    if card.approver != "owner" || who.person.is_empty() || card.reply_to.is_some() {
+    // A room person has no job or standing grant to offer: its card keeps the three buttons it was made with (access).
+    if card.approver != "owner"
+        || who.person.is_empty()
+        || card.reply_to.is_some()
+        || crate::chat::room_turn::is_room_person(&who.person)
+    {
         return None;
     }
     let e = edge::of(&card.tool, &serde_json::from_str(&card.input).unwrap_or(Value::Null), &card.resource)?;
@@ -427,7 +437,10 @@ fn show(
     let titled =
         input_of_card["command"].as_str().filter(|_| tool_kind(&card.tool) == "execute").unwrap_or(&card.shown);
     let (title, kind) = (title_of(&card.tool, titled), tool_kind(&card.tool));
-    let (title, mut detail, mut options) = if escape {
+    let (title, mut detail, mut options) = if escape && crate::chat::room_turn::is_room_person(&card.person) {
+        let (room, names) = access::room_facts(hub, card);
+        access::room_view(card, &room, &names)
+    } else if escape {
         let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
         access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()), access::task_title(hub, card).as_deref())
     } else {
@@ -490,13 +503,21 @@ fn show(
     if let Some(line) = waiting_line {
         data["waitingLine"] = line.into();
     }
+    // A room card is named by its room, never by the `room-...` id the run is under.
+    let room_card = escape && crate::chat::room_turn::is_room_person(&card.person);
+    let room_title = room_card.then(|| access::room_facts(hub, card).0);
     if escape {
-        let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-        data["barTitle"] = access::bar_title(card, &name.unwrap_or_else(|| card.person.clone())).into();
+        data["barTitle"] = if let Some(room) = &room_title {
+            access::room_bar_title(card, room)
+        } else {
+            let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
+            access::bar_title(card, &name.unwrap_or_else(|| card.person.clone()))
+        }
+        .into();
     }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();
-        data["personName"] = person_name.unwrap_or_else(|| who.person.clone()).into();
+        data["personName"] = room_title.or(person_name).unwrap_or_else(|| who.person.clone()).into();
     }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);

@@ -4,6 +4,7 @@ import type { KeyRow } from '@shared/secret-card'
 import { Button, Spinner } from '../../../components/Controls'
 import { useStore } from '../../../store/context'
 import type { KithInfoStore } from '../../../store/kith-info-store'
+import { GiveKeySheet } from './GiveKeySheet'
 import { AccessGrants } from './AccessGrants'
 import { PermissionRow } from './HqSettings'
 
@@ -22,11 +23,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function useAgentKeys(agent: string) {
   const store = useStore()
   const [keys, setKeys] = useState<KeyRow[] | null>(null)
+  /** Every saved key, for Give it a key to offer those this agent doesn't hold. */
+  const [all, setAll] = useState<KeyRow[] | null>(null)
   const [hidden, setHidden] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const load = useCallback(async () => {
     try {
-      setKeys(agentKeys(await store.listKeys(), agent))
+      const rows = await store.listKeys()
+      setAll(rows)
+      setKeys(agentKeys(rows, agent))
       setError(null)
     } catch (e) {
       if (accessHidden(e)) setHidden(true)
@@ -34,7 +39,7 @@ function useAgentKeys(agent: string) {
     }
   }, [store, agent])
   useEffect(() => void load(), [load])
-  return { keys, hidden, error, load }
+  return { keys, all, hidden, error, load }
 }
 
 /** "Allowed in auto mode": what Always allow remembered for the agent. Hidden for a member or an older host. */
@@ -97,7 +102,8 @@ function AllowedRules({ agent }: { agent: string }) {
  */
 export function AccessTab({ agent, kith }: { agent: string; kith: KithInfoStore }) {
   const store = useStore()
-  const { keys, hidden, error, load } = useAgentKeys(agent)
+  const { keys, all, hidden, error, load } = useAgentKeys(agent)
+  const [giving, setGiving] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const remove = async (k: KeyRow) => {
@@ -129,18 +135,39 @@ export function AccessTab({ agent, kith }: { agent: string; kith: KithInfoStore 
           {removeError ? <span className="kith-failed" role="alert">Not removed: {removeError}</span> : null}
         </Section>
       ) : null}
-      {!hidden && keys?.length ? (
+      {!hidden && keys ? (
         <Section title="Keys">
-          {keys.map((k) => (
+          {keys.length ? keys.map((k) => (
             <div key={k.profile} className="kith-model kith-access-row">
               <div className="kith-access-text">
                 <span className="kith-ellipsis" title={keyName(k)}>{keyName(k)}</span>
                 <span className="kith-muted kith-ellipsis">{keyDetail(k)}</span>
               </div>
             </div>
-          ))}
+          )) : (
+            <>
+              <p className="kith-muted">No keys yet</p>
+              <span className="kith-muted">When it needs one, it asks you in its chat.</span>
+            </>
+          )}
+          <div className="kith-model kith-access-row">
+            <Button kind="secondary" onClick={() => setGiving(true)}>+ Give it a key</Button>
+          </div>
         </Section>
       ) : null}
+      <GiveKeySheet
+        agent={agent}
+        all={all}
+        open={giving}
+        onClose={() => setGiving(false)}
+        onGive={async (k) => {
+          await store.grantKey(agent, k.service, k.profile)
+          await load()
+        }}
+        onOpenCard={async (service, account) => {
+          await store.openKeyCard(service, `${service}/${account}`, agent)
+        }}
+      />
       {kith.info ? (
         <Section title="Asks before">
           <PermissionRow kith={kith} />
