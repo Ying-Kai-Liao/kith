@@ -4,6 +4,7 @@
 //! Each run holds a resource-gate permit from before its process starts until it ends, so channel turns count
 //! against `max_running_agents` like every other agent turn.
 
+use super::ThreadRoom;
 use super::adapter::{Adapter, Ended};
 use super::core::Core;
 use super::hq::{self, Paths};
@@ -48,6 +49,34 @@ fn run_room(agent: &str, person: Option<&str>, private: bool, chat: &str) -> Opt
         return Some(crate::agent::hq::room_of(agent, person, None));
     }
     (!chat.is_empty()).then(|| crate::agent::hq::room_of(agent, person, Some(chat)))
+}
+
+/// The room an owner run's token carries for thread `key` (`runauth`: a token with a room can't set a follow-up). A
+/// private thread: none. Any other is a group whatever the kernel is told: its `<connection>:<chat>`, or `channel:<key>`
+/// when the chat is unknown, so a thread nobody marked private fails closed.
+fn owner_token_room(agent: &str, key: &str, private: bool, chat: &str) -> ThreadRoom {
+    if private {
+        return ThreadRoom::Private;
+    }
+    ThreadRoom::Group(if chat.is_empty() {
+        format!("channel:{key}")
+    } else {
+        crate::agent::hq::room_of(agent, None, Some(chat))
+    })
+}
+
+impl Core {
+    /// [`owner_token_room`] from the thread record behind `wk` (`<thread>#<agent>`), the same `private` and `room` a
+    /// channel run reads; `None` when `wk` is no channel thread.
+    pub fn owner_thread_room(&self, wk: &str) -> Option<ThreadRoom> {
+        let (key, agent) = wk.rsplit_once('#')?;
+        self.with(|i| {
+            let th = i.st.threads.get(key)?;
+            let private = th.get("private").and_then(Value::as_bool).unwrap_or(false);
+            let chat = th.get("room").and_then(Value::as_str).unwrap_or("");
+            Some(owner_token_room(agent, key, private, chat))
+        })
+    }
 }
 
 pub(crate) fn inherited(name: &str) -> bool {
@@ -799,7 +828,7 @@ mod tests {
         assert!(!owner_channel("kai", true, Some(true), &[String::new(), "   ".to_owned()]), "only blank lines");
     }
 
-    use super::{depleted, inherited, run_args, run_room};
+    use super::{ThreadRoom, depleted, inherited, owner_token_room, run_args, run_room};
     use serde_json::json;
 
     #[test]
@@ -816,6 +845,15 @@ mod tests {
         assert_eq!(run_room("echo", None, false, "telegram:-100").as_deref(), Some("telegram:-100"));
         assert_eq!(run_room("echo", Some("sam"), false, "slack:C1").as_deref(), Some("slack:C1"));
         assert_eq!(run_room("echo", None, false, ""), None, "unknown chat: the kernel treats the VIA as a group");
+    }
+
+    // An owner token's room (what refuses a follow-up): only a private thread has none, and a thread with no private mark
+    // and no chat fails closed with a room of its own.
+    #[test]
+    fn an_owner_token_has_no_room_only_in_a_private_thread() {
+        assert_eq!(owner_token_room("echo", "telegram:42:1", true, "telegram:42"), ThreadRoom::Private);
+        assert_eq!(owner_token_room("echo", "t:1", false, "telegram:-100"), ThreadRoom::Group("telegram:-100".into()));
+        assert_eq!(owner_token_room("echo", "t:1", false, ""), ThreadRoom::Group("channel:t:1".into()), "unknown chat");
     }
 
     #[test]
