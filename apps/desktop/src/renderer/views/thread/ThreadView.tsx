@@ -37,7 +37,7 @@ import { botGuestsFor } from '../../store/bot-guests-store'
 import { ChatSidePanel } from './ChatSidePanel'
 import { DetailsPanel, type DetailsTab } from './DetailsPanel'
 import { useReading } from './reading'
-import { PlaceFolderControl } from '../bots/PlaceFolderPicker'
+import { PlaceFolderControl, RoomProjectControl } from '../bots/PlaceFolderPicker'
 import { GroupEditorView } from '../bots/GroupEditorView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
 import { CallView } from '../call/CallView'
@@ -263,6 +263,11 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           {bot && !isGroup(bot) && !guestChat ? (
             <div className={`place-chip-row ${calling ? 'hidden-by-call' : ''}`} inert={calling}>
               <PlaceFolderControl botId={botId} folder={bot.folder} messages={store.chat(botId).length} />
+            </div>
+          ) : null}
+          {bot && isGroup(bot) && store.roomFolder(botId) ? (
+            <div className={`place-chip-row ${calling ? 'hidden-by-call' : ''}`} inert={calling}>
+              <RoomProjectControl groupId={botId} />
             </div>
           ) : null}
           </div>
