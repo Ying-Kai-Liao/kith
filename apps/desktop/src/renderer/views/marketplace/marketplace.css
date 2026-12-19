@@ -210,6 +210,7 @@
 /* Favicons sit on white in both schemes. */
 .service-logo-image {
   background: #fff;
+  border-radius: inherit;
 }
 /* A loaded favicon gets a hairline in light theme only; dark keeps the plate without it. */
 .service-logo-image.loaded {
