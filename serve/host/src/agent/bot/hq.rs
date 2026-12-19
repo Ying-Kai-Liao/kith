@@ -174,6 +174,19 @@ const OWNER_PERMIT_TOOLS: &[&str] = &[
     "ask_agent",
 ];
 
+/// Whether `person`'s turn runs off the agent's chain: a guest of an agent whose engine can't serve guests runs on its
+/// guest engine (the kernel switches it, `launch/guest_engine.rs`), so no entry is picked for the turn (each names the
+/// agent's own engine, which the kernel refuses for a guest) and a limit it hits fails over to none.
+fn guest_switched(person: Option<&str>, chain: &[ChainEntry]) -> bool {
+    person.is_some() && Backups::guest_switched(chain)
+}
+
+/// Whether a quick chat's thread engine `e` is asked for on `person`'s turn: never one that can't serve guests for a
+/// person (the kernel would switch it anyway); the owner's turn keeps it.
+fn engine_for(person: Option<&str>, e: &hq::ThreadEngine) -> bool {
+    person.is_none() || engines::find(&e.harness).is_some_and(engines::Engine::serves_guests)
+}
+
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
 /// ask token. Not while a person has an open stay in the room: no owner-level process is there to hold one (L1086).
 fn owner_may_ask(person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
@@ -579,6 +592,7 @@ impl Actor {
         let mut skip: HashSet<String> = self.turn_tried.clone();
         let mut prepared = None;
         let person = self.cfg.person.clone();
+        let guest_switched = guest_switched(person.as_deref(), &chain);
         // The conversation this place's process serves: its run token's session, which an escape card is raised under.
         let conversation = format!("acp:{}:{}", self.lane.chat, self.lane.thread.as_deref().unwrap_or_default());
         let lane = self.lane.clone();
@@ -588,7 +602,8 @@ impl Actor {
         let mut room_gen;
         let mut lead_room;
         let (mut launch, backup, mut reservation) = loop {
-            let backup = match self.hub.backups.pick(&agent, &chain, &skip) {
+            let pick = if guest_switched { Pick::Primary } else { self.hub.backups.pick(&agent, &chain, &skip) };
+            let backup = match pick {
                 Pick::Primary => None,
                 Pick::Backup(entry) => Some(entry.id),
                 Pick::AllOut(outs) => return Err(NoAccount(self.hub.backups.all_out_text(&outs)).into()),
@@ -689,7 +704,8 @@ impl Actor {
             // A quick chat's thread keeps the engine and model it was started with, on every launch.
             let engine = slot
                 .filter(|_| self.cfg.builtin && backup.is_none())
-                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root));
+                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
+                .filter(|e| engine_for(person.as_deref(), e));
             match hq::launch(
                 bin,
                 &agent,
@@ -1286,6 +1302,27 @@ mod tests {
         assert_eq!(codex_mode("bypassPermissions", Some(&listed(&["read-only"]))), None);
         assert_eq!(codex_mode("bypassPermissions", None), Some("agent-full-access"));
         assert_eq!(codex_mode("surprise", Some(&v2)), None);
+    }
+
+    #[test]
+    fn a_guest_of_a_codex_agent_picks_no_entry_and_never_asks_for_codex() {
+        let entry = |id: &str, kind: &str| ChainEntry {
+            id: id.into(),
+            harness: Some(id.split(':').next().unwrap().into()),
+            account: None,
+            kind: kind.into(),
+            ready: true,
+            why: None,
+        };
+        let codex = [entry("codex", "primary"), entry("claude:work", "subscription")];
+        let claude = [entry("claude", "primary"), entry("codex", "subscription")];
+        assert!(guest_switched(Some("sam"), &codex), "a guest of a codex agent");
+        assert!(!guest_switched(None, &codex), "the owner keeps the chain");
+        assert!(!guest_switched(Some("sam"), &claude), "a guest of a Claude agent keeps it too");
+        let on = |h: &str| hq::ThreadEngine { harness: h.into(), model: None };
+        assert!(!engine_for(Some("sam"), &on("codex")), "a person is never asked onto codex");
+        assert!(engine_for(None, &on("codex")), "the owner's quick chat keeps its engine");
+        assert!(engine_for(Some("sam"), &on("claude")));
     }
 
     #[test]

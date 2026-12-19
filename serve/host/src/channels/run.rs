@@ -334,9 +334,15 @@ impl Core {
         let mut chain = self.chain(agent).await;
         let mut tried: HashSet<String> = HashSet::new();
         let mut posted = 0;
+        // A guest of an agent whose engine can't serve guests runs on Claude Code (the kernel switches it): it names no
+        // account of the chain (each is the agent's own engine's, and the kernel refuses it), and a limit it hits marks
+        // none of them out.
+        let mut guest_switched = !owner && Backups::guest_switched(&chain);
         loop {
             // None: the agent's own account. A chain of one entry (or none) never changes anything.
-            let (backup, serving) = match self.backups.pick(agent, &chain, &tried) {
+            let pick = if guest_switched { Pick::Primary } else { self.backups.pick(agent, &chain, &tried) };
+            let (backup, serving) = match pick {
+                Pick::Primary if guest_switched => (None, String::new()),
                 Pick::Primary => (None, Backups::primary(&chain).map(|e| e.id.clone()).unwrap_or_default()),
                 Pick::Backup(entry) => (Some(entry.id.clone()), entry.id),
                 Pick::AllOut(outs) => {
@@ -360,7 +366,11 @@ impl Core {
             // host's pick can differ (a mark it hasn't pushed yet, the session's account), and the limit is marked on
             // the id the host says served. So the host's pick is always named, the main account too.
             let account = backup.clone().or_else(|| {
-                if self.backups.kernel_keeps_marks() { Backups::primary(&chain).map(|e| e.id.clone()) } else { None }
+                if self.backups.kernel_keeps_marks() && !guest_switched {
+                    Backups::primary(&chain).map(|e| e.id.clone())
+                } else {
+                    None
+                }
             });
             let mut run_env = env.clone();
             if let Some(session) = &session {
@@ -418,8 +428,9 @@ impl Core {
                 if chain.len() < 2 && self.backups.known_chain(agent).is_none() {
                     // The first run to need the chain: it is only fetched in the background otherwise.
                     chain = fetch_chain(&self.backups, &self.paths.hq_bin, agent).await;
+                    guest_switched = !owner && Backups::guest_switched(&chain);
                 }
-                if chain.len() >= 2 {
+                if chain.len() >= 2 && !guest_switched {
                     self.backups.mark_out(&serving, limit.resets_at, RATE_LIMIT);
                     // Nothing posted yet and not past its first turn (no tools ran): the whole run can start again.
                     let started_work = res.as_ref().and_then(|r| r.get("num_turns")).and_then(Value::as_i64) > Some(1);
@@ -440,7 +451,7 @@ impl Core {
                     res,
                     backup.as_deref(),
                     &chain,
-                    limit.is_some() && chain.len() >= 2,
+                    limit.is_some() && chain.len() >= 2 && !guest_switched,
                 )
                 .await);
         }
