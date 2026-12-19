@@ -1262,17 +1262,22 @@ async fn a_rooms_project_reaches_the_kernel_as_shared_only_when_every_person_in_
     let group = group["bot"]["id"].as_str().unwrap().to_owned();
     let last_projects = |s: &Setup| s.launches().pop().expect("a launch")["room_projects"].as_str().map(str::to_owned);
 
-    // The room works in alpha, which kim does not have shared: the member runs there, the kernel is not told to load its files.
+    // The room works in alpha, which kim does not have shared: the member's run does not start there (it would read
+    // kim's files as sam's cwd) but in the bot's own folder, and it is told only what every person has shared.
     s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
     s.host.reply(&group, "first").await;
-    let launches = s.launches_in(&s.dir("alpha"));
-    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
-    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
+    assert!(s.launches_in(&s.dir("alpha")).is_empty(), "the member does not run in alpha: {:?}", s.launches());
+    let launches = s.launches_in(&s.home);
+    assert!(!launches.is_empty(), "the member runs in the bot's own folder: {:?}", s.launches());
+    assert!(!launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
     assert_eq!(last_projects(&s).as_deref(), Some("beta"), "only what every person has shared, not alpha");
 
-    // Every person has it: now it is listed.
+    // Every person has it: now the member runs in it, and it is listed.
     s.host.restart(people(r#"["alpha","beta"]"#, r#"["alpha","beta"]"#)).await;
     s.house().await;
     s.host.reply(&group, "second").await;
+    let launches = s.launches_in(&s.dir("alpha"));
+    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
+    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
     assert_eq!(last_projects(&s).as_deref(), Some("alpha,beta"));
 }
