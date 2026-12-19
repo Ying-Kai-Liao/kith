@@ -40,6 +40,8 @@ pub use settle::{Settled, settle};
 pub const TOOL: &str = "request_connection";
 
 const CLOSED: &str = "That request is closed";
+/// What a tap meets while a settle holds the card's slot: the card is still open, so the owner may try again.
+const BUSY: &str = "That request is being answered; try again in a moment.";
 /// What an app that doesn't draw the sign-in says for a `signin` card.
 pub const OLD_APP_DETAIL: &str = "Update Kith to connect here.";
 const MAX_WHY: usize = 200;
@@ -54,6 +56,10 @@ fn refused(why: &str) -> Value {
 
 fn closed() -> anyhow::Error {
     UserError(CLOSED.into()).into()
+}
+
+fn busy() -> anyhow::Error {
+    UserError(BUSY.into()).into()
 }
 
 fn clean_why(s: &str) -> String {
@@ -254,19 +260,53 @@ fn replan(hub: &Hub, card: &Card, target: &Target, plan: &str) {
     }
 }
 
-/// A `signin` card with no sign-in started, for an app the owner is connected to now (they connected it another way, or
-/// someone else's tap did): it becomes a `grant` card, so nothing waits on a sign-in nobody will start.
+/// A card whose plan no longer matches the app, with no sign-in started and no settle under way. A `signin` card for an
+/// app the owner is connected to now (they connected it another way, or someone else's tap did) becomes a `grant` card,
+/// so nothing waits on a sign-in nobody will start. A `grant` card for an app the owner is no longer connected to (they
+/// signed out) becomes a `signin` card, so its tap starts a sign-in instead of failing. A ready check that errs flips
+/// nothing.
 async fn reflip(hub: &Arc<Hub>, ports: &impl Ports, row: &ConnectRow, via: Via) {
-    if row.plan != "signin" || row.pending.is_some() || row.g0.is_some() {
+    if row.pending.is_some() || row.g0.is_some() || row.granting {
         return;
     }
-    let probe = ConnectRow { plan: "grant".into(), ..row.clone() };
-    if !ports.ready(&hub.store, &probe, via).await.unwrap_or(false) {
-        return;
-    }
+    let flip: fn(&Hub, &Card, &ConnectRow) = match row.plan.as_str() {
+        "signin" => {
+            let probe = ConnectRow { plan: "grant".into(), ..row.clone() };
+            if !ports.ready(&hub.store, &probe, via).await.unwrap_or(false) {
+                return;
+            }
+            flip_to_grant
+        }
+        "grant" => {
+            if !matches!(ports.ready(&hub.store, row, via).await, Ok(false)) {
+                return;
+            }
+            flip_to_signin
+        }
+        _ => return,
+    };
     if let Some(card) = hub.store.card(&row.card_id).filter(|c| c.state.open()) {
-        flip_to_grant(hub, &card, row);
+        flip(hub, &card, row);
     }
+}
+
+/// A `grant` card for an app the owner signed out of: it asks for the sign-in again, naming no account.
+fn flip_to_signin(hub: &Hub, card: &Card, row: &ConnectRow) {
+    if row.g0.is_some() || row.plan != "grant" || hub.store.connect_set_plan(&card.id, "signin").is_err() {
+        return;
+    }
+    let Some(id) = &card.entry_id else { return };
+    let Some(mut e) = hub.store.entry(id) else { return };
+    let (agent, title) = (
+        e.data["agent"].as_str().unwrap_or(&card.agent).to_owned(),
+        e.data["connect"]["title"].as_str().unwrap_or("the app").to_owned(),
+    );
+    e.data["connect"]["plan"] = "signin".into();
+    e.data["connect"]["account"] = Value::Null;
+    e.data["options"] = options_of("signin");
+    e.data["title"] = format!("{agent} wants you to connect {title}").into();
+    e.data["detail"] = OLD_APP_DETAIL.into();
+    hub.set_entry(id, &e.data);
 }
 
 /// Another agent's `signin` card for an app the owner just connected for someone else: it is its own consent, so it becomes
@@ -403,7 +443,7 @@ pub(crate) async fn respond_with(
             match settle(hub, ports, &card.id, Via::Direct).await {
                 Settled::Saved => Ok(json!({})),
                 Settled::Closed => Ok(json!({"closed": true})),
-                Settled::Busy => Err(closed()),
+                Settled::Busy => Err(busy()),
                 Settled::NotYet if row.plan == "signin" => {
                     Err(UserError("The sign-in isn't finished yet. Finish it in the browser, then try again.".into())
                         .into())
@@ -418,9 +458,15 @@ pub(crate) async fn respond_with(
 }
 
 /// Not now (or a cancel). True when the card turned out to be closed already. A card whose grant is under way (marked
-/// `granting`) takes no no: it ends saved or voided.
+/// `granting`) takes no no: it ends saved or voided. While a settle holds the slot the card is still open, so the answer
+/// is busy, not closed: the owner's tap is not taken and they may tap again.
 fn deny(hub: &Arc<Hub>, card: &Card, option: Option<&str>) -> anyhow::Result<bool> {
-    let Some(_slot) = Slot::take(&card.id) else { return Ok(true) };
+    let Some(_slot) = Slot::take(&card.id) else {
+        if hub.store.card(&card.id).is_some_and(|c| c.state.open()) {
+            return Err(busy());
+        }
+        return Ok(true);
+    };
     if hub.store.connect_row(&card.id).is_some_and(|r| r.granting) {
         return Ok(false);
     }
@@ -489,7 +535,7 @@ async fn start_done(hub: &Arc<Hub>, card: &Card, row: &ConnectRow, entry_id: &st
     let _ = row;
     match settle(hub, &Live, &card.id, Via::Direct).await {
         Settled::Saved | Settled::Closed => Ok(json!({"status": "done", "entry": hub.store.entry(entry_id)})),
-        Settled::Busy => Err(closed()),
+        Settled::Busy => Err(busy()),
         Settled::NotYet | Settled::Voided | Settled::Retry => {
             Err(UserError("Couldn't give access right now".into()).into())
         }

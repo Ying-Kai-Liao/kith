@@ -298,11 +298,16 @@ fn with_network(
 /// The key is `features.apps` (<https://learn.chatgpt.com/docs/config-file/config-reference>). `CODEX_CONFIG` is a JSON object
 /// of config keys, the form `network_proxy` already travels in (`kernel/tests/kith-codex-box-live` sets it so for codex-acp);
 /// a terminal run says the same as `--disable apps` (`-c features.apps=false`).
-fn without_apps(engine: &str, mut env: Vec<(String, String)>, config: Option<&str>) -> Vec<(String, String)> {
+/// A bot lane (`agent/bot/hq.rs`) passes its whole environment list, where the last `CODEX_CONFIG` is the one that applies.
+pub(crate) fn without_apps(
+    engine: &str,
+    mut env: Vec<(String, String)>,
+    config: Option<&str>,
+) -> Vec<(String, String)> {
     if engine != "codex" {
         return env;
     }
-    let current = env.iter().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).or(config);
+    let current = env.iter().rev().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).or(config);
     let mut config =
         current.and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(Value::is_object).unwrap_or(json!({}));
     config["features"] = match config.get("features").cloned() {
