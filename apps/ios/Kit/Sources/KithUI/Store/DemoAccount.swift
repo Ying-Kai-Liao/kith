@@ -120,6 +120,11 @@ public enum DemoScreens {
                 job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: brief.last, status: "done", next: brief.next),
                 job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: review.last, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
+                // A follow-up Ada set for itself: its row sits under Follow-ups, with the message it came from quoted.
+                job("follow-up-pr", "ada", "", "Finish the PR once CI is green.", next: now + 3 * hour,
+                    trigger: ["type": "once", "at": now + 3 * hour])
+                    .merging(["followUp": ["id": "fu1", "jobId": "follow-up-pr", "state": "coming", "reason": "Finish PR #1939 once CI is green",
+                                           "at": now + 3 * hour, "quote": "I’ll look again at 3 pm.", "agent": "ada", "botId": "ada"]]) { $1 },
                 job("water-plants", "lena", "0 8 * * 1,4", "Remind me to water the plants.", next: now + 9 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
                 job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
