@@ -817,6 +817,29 @@ elif [[ $pkg == "$src_pkg" ]]; then runs=$(mktemp -d); else runs=$pkg/.runs; mkd
 field() { awk -v k="$1" 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {exit} fm && $1 == k":" {sub(/^[^:]*:[ \t]*/, ""); print; exit}' "$pkg/agent.md" 2>/dev/null || true; }
 own=$(field harness); own=${own:-claude}; [[ $own == claude-code ]] && own=claude
 harness=${KITH_HARNESS:-$own}; [[ $harness == claude-code ]] && harness=claude
+# The engine table's row for $1 (an id or alias), from the Rust program's `kernel engines launch`; fails without one.
+engine_spec() {
+  local bin
+  bin=$(kith_find_bin) && [[ -n $bin ]] || return 1
+  "$bin" kernel version 2>/dev/null | grep -q '"engines"' || return 1
+  "$bin" kernel engines launch "$1" --json 2>/dev/null
+}
+# Which engines can hold a guest run to its rules is the engine table's (serves_guests: tool hooks, a permission mode and
+# per-run MCP); today that is Claude Code alone.
+serves_guests() { [[ $1 == claude ]] || [[ $(engine_spec "$1" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("serves_guests") is True)' 2>/dev/null) == True ]]; }
+# A run for anyone but the owner on an engine that can't serve guests (agent.md harness: codex) is switched before the
+# account pick to the agent's guest engine (this Mac's agents.<agent>.guest_harness, Claude when unset), as the Rust launch
+# does (core launch/guest_engine.rs): the host's --launch-json and claimed turns come here. A setting naming an engine that
+# can't serve guests is a refusal. After the switch the run is an ordinary guest run on that engine: its static main account,
+# the guest model (guest_model, else the engine's default), never the agent's own model.
+switched=""
+if [[ $p_owner == 0 ]] && ! serves_guests "$harness"; then
+  to=$(python3 "$KITH/lib/kith_settings.py" guest_harness "$agent"); to=${to:-claude}; [[ $to == claude-code ]] && to=claude
+  serves_guests "$to" || { echo "kith: $agent for ${KITH_PERSON}: its guest engine is set to $to, which can't serve guests (kith AGENT set guest-harness claude)" >&2; exit $([[ -n $backup ]] && echo 4 || echo 3); }
+  to_name="Claude Code"; [[ $to == claude ]] || to_name=$(engine_spec "$to" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("name") or "")' 2>/dev/null)
+  echo "kith: $agent for ${KITH_PERSON} runs on ${to_name:-$to} (its own engine, $harness, can't serve guests)" >&2
+  harness=$to switched=$to; KITH_MODEL=""; unset HQ_MODEL
+fi
 # Which login answers: an explicit account (--account ID, with --launch-json or for a normal run) replaces the harness
 # and login; else a terminal run takes the first candidate of `kith account pick` (owner runs: the set in policy order, pins,
 # accounts that are out skipped) and a launch for a program, or a guest's run, the agent's static main account (its pin, else
@@ -846,10 +869,11 @@ elif [[ -n ${r_sid:-} && -n $made ]]; then
   main_now=$(python3 "$KITH/lib/kith_accounts.py" main-id "$agent" "$pkg/agent.md" 2>/dev/null || true)
   [[ $made == "$main_now" ]] || echo "kith: that session was made under $made, so it runs under $made (main account for $agent: ${main_now:-$account_id})" >&2
   use_account "$made"   # not runnable: exit 4 with what makes it ready
-elif [[ $harness == "$own" ]]; then
+elif [[ $harness == "$own" || -n $switched ]]; then
   by_state=(); [[ $launch -eq 0 && $p_owner == 1 ]] && by_state=(--state)
   prefer=(); [[ -n $made && ${#by_state[@]} -gt 0 ]] && prefer=(--prefer "$made")
-  be=$(python3 "$KITH/lib/kith_accounts.py" main-env "$agent" "$pkg/agent.md" ${by_state[@]+"${by_state[@]}"} ${prefer[@]+"${prefer[@]}"} ${record[@]+"${record[@]}"}) || exit 4
+  on=(); [[ -n $switched ]] && on=(--harness "$switched")   # a switched run: the guest engine's main account
+  be=$(python3 "$KITH/lib/kith_accounts.py" main-env "$agent" "$pkg/agent.md" ${on[@]+"${on[@]}"} ${by_state[@]+"${by_state[@]}"} ${prefer[@]+"${prefer[@]}"} ${record[@]+"${record[@]}"}) || exit 4
   eval "$be"
   acct=$backup_account account_id=$main_id
   # The pick can be an account of another harness (a Claude agent's Codex fallback): it runs there, as --account would.
@@ -870,6 +894,11 @@ if [[ -n ${r_sid:-} || -n ${KITH_RESUME:-} ]]; then
     fi
   fi
 fi
+# A switched run stays on its guest engine: an account (--account, a session's) of another engine is refused, as on Rust.
+if [[ -n $switched && $harness != "$switched" ]]; then
+  echo "kith: $agent for ${KITH_PERSON}: its run is on $switched, but the account it was given runs on $harness; guests run on $switched only" >&2
+  exit $([[ -n $backup ]] && echo 4 || echo 3)
+fi
 [[ -n $backup && $harness != "$own" ]] && { KITH_MODEL=""; unset HQ_MODEL; }   # agent.md's model names a model of its own harness (HQ_MODEL: kith_env_sync would fill it back)
 [[ -n $backup && -n $backup_model ]] && { KITH_MODEL=$backup_model; unset HQ_MODEL; }   # an entry claude@sonnet names its own model (the guard below drops a Claude one on another harness)
 if [[ -n $backup_cfg_var ]]; then export "$backup_cfg_var=$backup_cfg_dir" KITH_ACCOUNT_VAR=$backup_cfg_var; fi
@@ -877,6 +906,12 @@ if [[ -n $backup_cfg_var ]]; then export "$backup_cfg_var=$backup_cfg_dir" KITH_
 export KITH_PROVIDER=$harness KITH_ACCOUNT=$acct KITH_ACCOUNT_ID=$account_id
 # agent.md's model names a model of its own harness: on another one (-H), that harness's default unless -m says.
 [[ $harness == "$own" ]] && KITH_MODEL=${KITH_MODEL:-$(field model)}
+# A switched run: the guest model (this Mac's guest_model) unless an entry named one, else the engine's default; a
+# membership model of the agent's own engine means nothing there and is dropped.
+[[ -n $switched && -z ${KITH_MODEL:-} ]] && KITH_MODEL=$(python3 "$KITH/lib/kith_settings.py" guest_model "$agent")
+if [[ -n $switched && -n $p_model ]]; then
+  case $p_model in opus*|sonnet*|haiku*|fable*|claude-*|best|opusplan) ;; *) echo "kith: $p_model is not a Claude model; $agent for ${KITH_PERSON} runs on $harness's default model" >&2; p_model="" ;; esac
+fi
 [[ -n $p_model ]] && KITH_MODEL=$p_model   # the person's membership picks the model over the agent's and the caller's
 # A Claude model name means nothing to another harness (codex -m sonnet fails): that harness's default answers instead.
 if [[ $harness != claude ]]; then
@@ -933,13 +968,6 @@ unset KITH_LAUNCH_ASK_ID KITH_ASK_ID HQ_LAUNCH_ASK_ID HQ_ASK_ID
 sid_file=${KITH_LAUNCH_SID_FILE:-}
 unset KITH_LAUNCH_SID_FILE
 [[ $p_owner == 1 && -z ${KITH_PERSON:-} && -n $ask_id ]] && export KITH_ASK_ID=$ask_id
-# The engine table's row for $1 (an id or alias), from the Rust program's `kernel engines launch`; fails without one.
-engine_spec() {
-  local bin
-  bin=$(kith_find_bin) && [[ -n $bin ]] || return 1
-  "$bin" kernel version 2>/dev/null | grep -q '"engines"' || return 1
-  "$bin" kernel engines launch "$1" --json 2>/dev/null
-}
 engine_spec=""
 if [[ $launch -eq 1 ]]; then
   # Any other engine the Rust core's table lists with an ACP mode (kith kernel engines launch): its row goes into the launch
@@ -968,13 +996,13 @@ owner_word=0
 # only Claude Code can enforce keep the run on Claude Code.
 if [[ $p_owner == 0 ]]; then
   perm_mode=$p_mode
-  # Which engines can hold a guest run to its rules is the engine table's (serves_guests: tool hooks, a permission mode and
-  # per-run MCP); today that is Claude Code alone. The rest of this branch builds Claude Code's rules.
-  [[ $harness == claude ]] || [[ $(engine_spec "$harness" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("serves_guests") is True)' 2>/dev/null) == True ]] \
+  # The switch above put the run on an engine that serves guests; this stays as the backstop. The rest of this branch builds
+  # Claude Code's rules.
+  serves_guests "$harness" \
     || { echo "kith: $agent for ${KITH_PERSON}: runs for anyone but the owner need Claude Code (path rules), not $harness" >&2; exit $([[ -n $backup ]] && echo 4 || echo 3); }
   # Their reads are an allowlist (permissions.blockReadsOutsideWorkingDirectories for the file tools, sandbox denyRead of
   # the home folder for Bash, and onFailure: block on the read hook, which Claude Code has from 2.1.295: an older or unreadable version is no run at all.
-  cv=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
+  cv=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1) || cv=""   # (no claude: set -e would end the run without the line below)
   [[ -n $cv && $(printf '%s\n2.1.295\n' "$cv" | sort -V | head -1) == 2.1.295 ]] \
     || { echo "kith: runs for anyone but the owner need Claude Code 2.1.295 or newer (read limits); Claude Code is ${cv:+version $cv}${cv:-missing or gives no version}" >&2; exit $([[ -n $backup ]] && echo 4 || echo 3); }
   # They see this agent's own life only: every other agent's folder and the owner's user.md are denied by path

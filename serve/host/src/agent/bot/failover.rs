@@ -50,7 +50,9 @@ impl Actor {
             // first to need it.
             None => super::hq::fetch_chain(&self.hub, &agent).await,
         };
-        if chain.len() < 2 {
+        // A guest of an agent whose engine can't serve guests ran on Claude Code, not on any entry of the chain: no entry
+        // ran out, and none of them would run the turn either (see `Backups::guest_switched`).
+        if chain.len() < 2 || (self.cfg.person.is_some() && Backups::guest_switched(&chain)) {
             return false;
         }
         let failed =
