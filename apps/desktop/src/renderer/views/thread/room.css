@@ -14,6 +14,12 @@
   align-items: center;
   gap: 10px;
   padding: 12px 14px 8px;
+  /* The chat's .top-chrome below is a window drag region, and Electron computes drag regions without regard to
+     z-index: anything over it that isn't no-drag takes no click. The row stays draggable, its controls don't. */
+  -webkit-app-region: drag;
+}
+.room-top > * {
+  -webkit-app-region: no-drag;
 }
 .room-back {
   width: 30px;

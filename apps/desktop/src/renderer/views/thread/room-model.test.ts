@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
-import { buildRoom, LONG_LINES, roomAgents, sendFrom } from './room-model.ts'
+import { buildRoom, escapeBlocked, LONG_LINES, roomAgents, roomNav, sendFrom } from './room-model.ts'
 
 const entry = (id: string, kind: Entry['kind'], at: number, data: Entry['data'] = {}, botId = 'egan', threadId: string | null = 'r1'): Entry =>
   ({ id, seq: at, botId, threadId, rev: 1, kind, turn: 1, data, createdAt: at * 1000, updatedAt: 0 })
@@ -61,4 +61,25 @@ test('a send from the room starts from a thread the room shows: the tagged agent
   assert.deepEqual(sendFrom(entries, 'sam'), { botId: 'owen', rootId: 'r2' })
   assert.deepEqual(sendFrom([entry('root', 'user', 1, { text: 'ask' }, 'egan', null)], 'egan'), { botId: 'egan', rootId: 'root' })
   assert.equal(sendFrom([], 'egan'), null)
+})
+
+test('a room opens over the chat; Back, Escape and picking the same chat again return to the chat', () => {
+  assert.equal(roomNav(null, { kind: 'open', topic: 't1' }), 't1')
+  assert.equal(roomNav('t1', { kind: 'open', topic: 't2' }), 't2')
+  assert.equal(roomNav('t1', { kind: 'back' }), null)
+  // Double Back, or Back after Escape, stays on the chat.
+  assert.equal(roomNav(roomNav('t1', { kind: 'back' }), { kind: 'back' }), null)
+  assert.equal(roomNav('t1', { kind: 'escape', blocked: false }), null)
+  assert.equal(roomNav(null, { kind: 'escape', blocked: false }), null)
+  assert.equal(roomNav('t1', { kind: 'reselect' }), null)
+})
+
+test('Escape with a sheet, menu or dialog open, a held key or a handled key leaves the room open', () => {
+  const key = { defaultPrevented: false, repeat: false, isComposing: false }
+  assert.equal(escapeBlocked(key, false), false)
+  assert.equal(escapeBlocked(key, true), true)
+  assert.equal(escapeBlocked({ ...key, defaultPrevented: true }, false), true)
+  assert.equal(escapeBlocked({ ...key, repeat: true }, false), true)
+  assert.equal(escapeBlocked({ ...key, isComposing: true }, false), true)
+  assert.equal(roomNav('t1', { kind: 'escape', blocked: escapeBlocked(key, true) }), 't1')
 })
