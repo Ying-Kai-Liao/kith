@@ -32,6 +32,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 match got.info {
                     Ok(mut info) => {
                         crate::followups::annotate(&hub.store, &name, &mut info, now_ms_i64());
+                        forget_builtin_schedules_error(hub, str_arg(&b, "botId")?, &mut info);
                         json!({"info": info, "fetchedAt": got.fetched_at})
                     }
                     Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
@@ -112,14 +113,18 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 })
                 .await;
             }
-            let got = annotated(hub, &name, got);
+            let mut got = annotated(hub, &name, got);
+            if let Ok(info) = &mut got.info {
+                forget_builtin_schedules_error(hub, str_arg(&b, "botId")?, info);
+            }
             match got.info {
                 Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at}),
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
             }
         }
         // Every kith agent's schedules in one answer, for the You > Routines page: the per-agent `kithInfo` reads
-        // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only.
+        // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only. The built-in
+        // scratch agent is skipped (no jobs, no error): kith-sched doesn't know it, so its read always errors.
         "kithSchedules" => all_schedules(hub, b["refresh"] == true).await?,
         "kithMemoryFile" => {
             let name = kith_only(bot_agent(hub, str_arg(&b, "botId")?)?)?;
@@ -190,9 +195,9 @@ pub(super) fn kith_only(agent: Agent) -> Result<String> {
     }
 }
 
-async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
+pub(super) async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut targets = Vec::new();
-    for row in hub.store.bots()?.into_iter().filter(crate::store::BotRow::is_hq_live) {
+    for row in hub.store.bots()?.into_iter().filter(crate::store::BotRow::is_hq_live).filter(has_routines) {
         if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.config.id) {
             targets.push((row.config.id, name));
         }
@@ -222,6 +227,33 @@ async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut merged = merge_schedules(reads);
     merged["followUpsEnded"] = json!(ended);
     Ok(merged)
+}
+
+/// A built-in bot's info without the schedules error kith-sched gives it (see `has_routines`): it has no routines, and
+/// the apps show that error as "couldn't read the routines". A real agent's error stays.
+fn forget_builtin_schedules_error(hub: &Hub, bot_id: &str, info: &mut Value) {
+    if hub.store.bot(bot_id).ok().flatten().is_some_and(|r| !has_routines(&r)) {
+        drop_schedules_error(info);
+    }
+}
+
+fn drop_schedules_error(info: &mut Value) {
+    if let Some(errors) = info["errors"].as_object_mut() {
+        errors.remove("schedules");
+        if errors.is_empty()
+            && let Some(o) = info.as_object_mut()
+        {
+            o.remove("errors");
+        }
+    }
+    info["schedules"] = json!([]);
+}
+
+/// Whether a bot's agent can have routines. The built-in scratch agent keeps nothing and kith-sched doesn't list it
+/// (`kith scratch --info-json` answers `errors.schedules: "no agent 'scratch'"`), so it gets no entry and no error.
+/// The kernel's `builtin` flag decides, not the name: a kept chat is an ordinary agent (builtin false) and is listed.
+fn has_routines(row: &crate::store::BotRow) -> bool {
+    !row.config.builtin
 }
 
 type Read = (String, String, Result<Value, String>, u64);
@@ -374,6 +406,16 @@ mod tests {
         assert_eq!(got["schedules"][0]["last_status"], "running", "fields pass through");
         assert_eq!(got["errors"], json!({"b3": "kith is unwell", "b4": "jobs.json unreadable"}));
         assert_eq!(got["fetchedAt"], 50, "the oldest read");
+    }
+
+    #[test]
+    fn a_builtin_bots_info_loses_the_schedules_error_and_keeps_other_errors() {
+        let mut info = json!({"errors": {"schedules": "no agent 'scratch'", "memory": "x"}});
+        drop_schedules_error(&mut info);
+        assert_eq!(info, json!({"errors": {"memory": "x"}, "schedules": []}));
+        let mut only = json!({"errors": {"schedules": "no agent"}});
+        drop_schedules_error(&mut only);
+        assert_eq!(only, json!({"schedules": []}));
     }
 
     #[test]
