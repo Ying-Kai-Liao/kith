@@ -772,6 +772,16 @@ export class HostClient {
     return this.call<{ ok: boolean }>('revokeKey', { agent, service, profile })
   }
 
+  /** Gives the agent a saved key (the same `grantKey` the iPhone's Give it a key uses). Owner only. */
+  grantKey(agent: string, service: string, profile: string) {
+    return this.call<{ ok: boolean }>('grantKey', { agent, service, profile }, 30_000)
+  }
+
+  /** Opens a Key card for `grant` in its chat (`kith keys add`); the value is typed into that card, never sent here. Owner only. */
+  openKeyCard(service: string, profile: string, grant: string) {
+    return this.call<{ ok: boolean }>('openKeyCard', { service, profile, grant }, 30_000)
+  }
+
   // What "Always allow" remembered for an agent in auto mode (serve/host/src/cards/autoallow.rs). Owner only. A removed rule is gone at the agent's next run.
   async allowedRules(agent: string): Promise<AllowedList> {
     return parseAllowed(await this.call('allowedRules', { agent }))
@@ -826,6 +836,11 @@ export class HostClient {
   /** `threadId` is the thread's root message; `chat` a group's id (a member's lane). */
   setPlaceFolder(botId: string, selection: PlaceSelection, place: { threadId?: string | null; chat?: string } = {}) {
     return this.call<{ folder: PlaceFolder }>('setPlaceFolder', { botId, ...(place.threadId ? { threadId: place.threadId } : {}), ...(place.chat ? { chat: place.chat } : {}), ...selection }, 30_000)
+  }
+
+  /** A room's project (`{ project }`), or `{ clear: true }` for each agent's own folder; owner only. Answers the room's `project` (null: none picked). */
+  setRoomProject(room: string, selection: { project: string } | { clear: true }) {
+    return this.call<{ room: string; project: string | null }>('setRoomProject', { room, ...selection }, 30_000)
   }
 
   /** Bytes per `upload` call: base64 of it stays well under the channel's 1 MiB message. */

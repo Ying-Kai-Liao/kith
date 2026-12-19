@@ -9,6 +9,7 @@ src/cards/access_tests.rs	cards::access_tests::
 src/cards/autoallow_tests.rs	cards::autoallow_tests::
 src/cards/resume_tests.rs	cards::resume_tests::
 src/cards/resume/wake_clock_tests.rs	cards::resume::wake_clock::tests::
+src/core_front.rs	core_front::tests::
 src/delegation.rs	delegation::tests::
 src/kernel_windows.rs	kernel_windows::tests::
 src/limits.rs	limits::tests::
@@ -20,6 +21,7 @@ src/cards/tests.rs	cards::tests::
 src/cards/room_secret_tests.rs	cards::room_secret_tests::
 src/cards/edge_tests.rs	cards::edge_tests::
 src/cards/secret/tests.rs	cards::secret::tests::
+src/cards/connect/tests.rs	cards::connect::tests::
 src/api/access_core_tests.rs	api::access_core_tests::
 src/api/core_revokes_tests.rs	api::core_revokes_tests::
 src/api/bot_guests_tests.rs	api::bot_guests_tests::

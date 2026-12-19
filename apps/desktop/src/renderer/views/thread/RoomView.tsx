@@ -189,8 +189,8 @@ export function RoomView({ botId, topicId, back }: { botId: string; topicId: str
   return (
     <div className="room-view">
       <div className="room-top">
-        <button className="room-back press" onClick={back} aria-label="Back to the chat"><Icon name="chevron.left" size={14} weight="semibold" /></button>
-        <div className="room-title">
+        <button className="room-back kith-glass press" onClick={back} aria-label="Back to the chat" title="Back to the chat"><Icon name="chevron.left" size={14} weight="semibold" /></button>
+        <div className="room-title kith-glass">
           <b>{topic?.title ?? 'Chat'}</b>
           {inRoom.length ? <small>{inRoom.map((id) => name(store, id)).join(', ')}</small> : null}
         </div>

@@ -35,6 +35,11 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let placed = hub.set_place_folder(bot, &lane_arg(&b, bot), Change::from_args(&b)?).await?;
             json!({"folder": placed})
         }
+        // The owner's alone, as `setRoomLead` is: on no member or bot list.
+        "setRoomProject" => {
+            let room = str_arg(&b, "room")?;
+            json!({"room": room, "project": hub.set_room_project(room, Change::from_args(&b)?).await?})
+        }
         "registerProject" => {
             let (id, path) = (str_arg(&b, "id")?.trim().to_owned(), str_arg(&b, "path")?.to_owned());
             if !folder::valid_project_id(&id) {

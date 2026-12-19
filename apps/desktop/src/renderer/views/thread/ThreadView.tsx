@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { botGuestReadOnlyLine } from '@shared/bot-guest-chat'
 import { isGroup, isWorkingIn, type Bot } from '@shared/models'
-import { isTask, taskTitle, workingThreadIn } from '@shared/tasks'
+import { isTask, workingThreadIn } from '@shared/tasks'
 import { ownerNameOf } from '@shared/room-people'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
 import { DropdownMenu, Spinner } from '../../components/Controls'
@@ -9,17 +9,18 @@ import { Icon } from '../../components/Icon'
 import { LiveDot, pairOf, StatusChip } from '../../components/kith'
 import { SHOW_COMPUTER_EVENT } from '../../lib/computer-event'
 import type { BotStore } from '../../store/bot-store'
+import { activityPhrase } from './activity-phrase'
 import { chatSubtitle, showsComputerItem } from './chat-subtitle'
 import { Sheet, usePresence } from '../../components/Overlay'
 import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { prefs, usePref } from '../../lib/prefs'
-import { useStore } from '../../store/context'
+import { useApp, useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
-import { OPEN_ROOM } from './room-model'
+import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
 import { RoomView } from './RoomView'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
@@ -36,7 +37,7 @@ import { botGuestsFor } from '../../store/bot-guests-store'
 import { ChatSidePanel } from './ChatSidePanel'
 import { DetailsPanel, type DetailsTab } from './DetailsPanel'
 import { useReading } from './reading'
-import { PlaceFolderControl } from '../bots/PlaceFolderPicker'
+import { PlaceFolderControl, RoomProjectControl } from '../bots/PlaceFolderPicker'
 import { GroupEditorView } from '../bots/GroupEditorView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
 import { CallView } from '../call/CallView'
@@ -62,13 +63,35 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   const [focusId, setFocusId] = useState<string | null>(null)
   const [botChat, setBotChat] = useState<string | null>(null)
   // The room of a topic, opened from its divider; Back returns to the chat.
-  const [room, setRoom] = useState<string | null>(null)
+  const [room, setRoomNav] = useState<RoomNav>(null)
+  const nav = (event: RoomNavEvent) => setRoomNav((r) => roomNav(r, event))
+  const setRoom = (r: string | null) => nav(r === null ? { kind: 'back' } : { kind: 'open', topic: r })
   useEffect(() => {
-    const onOpen = (e: Event) => setRoom((e as CustomEvent<string>).detail)
+    const onOpen = (e: Event) => setRoomNav((r) => roomNav(r, { kind: 'open', topic: (e as CustomEvent<string>).detail }))
     window.addEventListener(OPEN_ROOM, onOpen)
     return () => window.removeEventListener(OPEN_ROOM, onOpen)
   }, [])
-  useEffect(() => setRoom(null), [botId])
+  useEffect(() => setRoomNav(null), [botId])
+  // The sidebar's own chat clicked again (or a Feed tap into it) shows the chat, not the room.
+  const reselected = useApp().reselected
+  const seenReselect = useRef(reselected)
+  useEffect(() => {
+    if (seenReselect.current === reselected) return
+    seenReselect.current = reselected
+    setRoomNav((r) => roomNav(r, { kind: 'reselect' }))
+  }, [reselected])
+  // Escape and ⌘[ are the room's Back. Sheets, menus and dropdowns take Escape first (capture, stopPropagation) or mark it
+  // handled; the composer's own Escape (command list) calls preventDefault too, so this bubble listener sees only the rest.
+  useEffect(() => {
+    if (room === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!isBackKey(e)) return
+      const overlayOpen = !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')
+      setRoomNav((r) => roomNav(r, { kind: 'escape', blocked: escapeBlocked(e, overlayOpen) }))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [room !== null])
   const [editingGroup, setEditingGroup] = useState(false)
   const [addingMember, setAddingMember] = useState(false)
   const [addingPerson, setAddingPerson] = useState<{ preset: PersonPreset | null } | null>(null)
@@ -219,7 +242,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
     <div className="thread-view" ref={root}>
       <div className="conversation">
         <div className="top-chrome">
-          <TopFade />
           <div className="top-chrome-row">
             <Spacer />
             {/* One glass pair: call | more (the details toggle, also on the pill and with the details shortcut). */}
@@ -263,6 +285,11 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           {bot && !isGroup(bot) && !guestChat ? (
             <div className={`place-chip-row ${calling ? 'hidden-by-call' : ''}`} inert={calling}>
               <PlaceFolderControl botId={botId} folder={bot.folder} messages={store.chat(botId).length} />
+            </div>
+          ) : null}
+          {bot && isGroup(bot) && store.roomFolder(botId) ? (
+            <div className={`place-chip-row ${calling ? 'hidden-by-call' : ''}`} inert={calling}>
+              <RoomProjectControl groupId={botId} />
             </div>
           ) : null}
           </div>
@@ -331,11 +358,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
     </div>
   )
 })
-
-/** The top edge of the chat: messages fade out gradually as they scroll under the title pill. */
-function TopFade() {
-  return <div className="top-fade" />
-}
 
 /** Under the name: a status chip when the connection isn't Live, "using the computer" while the agent drives the screen. */
 function ChatSubtitle({ botId }: { botId: string }) {
@@ -579,8 +601,7 @@ function WorkingNow({ botId }: { botId: string }) {
   return (
     <div className="working-now">
       <LiveDot pair={pairOf(bot.avatarColor)} />
-      <b>{taskTitle(first)}</b>
-      <span className="working-now-what">{bot.activity || 'Working…'}</span>
+      <span className="working-now-what">{activityPhrase(bot.activity)}</span>
       {roots.length > 1 ? <span className="working-now-more">{`+${roots.length - 1}`}</span> : null}
       {store.isOwner ? <button className="press task-stop" onClick={() => store.stop(botId, first.id)}>Stop</button> : null}
     </div>

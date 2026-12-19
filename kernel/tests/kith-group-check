@@ -62,6 +62,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 out = {'bot': {'id': body['id'], 'members': body['members']}}
         elif m == 'setRoomLead':
             out = {'room': body['room'], 'lead': body.get('agent')}
+        elif m == 'setRoomProject':
+            out = {'room': body['room'], 'project': body.get('project')}
         elif m == 'setBotLimits':
             out = {'bot': {'limits': {'turnTimeoutS': min(max(body.get('turnTimeoutS', 300), 30), 3600),
                                       'wakeProfile': body.get('wakeProfile') or None}}}
@@ -125,6 +127,12 @@ rec; OUT=$(G group lead Team 2>&1); RC=$?
 check "lead needs an agent or --clear (exit 2)"          "[[ \$RC == 2 ]] && nowrite"
 rec; OUT=$(G group lead House pm 2>&1); RC=$?
 check "lead of a non-group is refused (exit 2)"          "[[ \$RC == 2 && \$OUT == *'not a group room'* ]] && nowrite"
+rec; OUT=$(G group project team alpha 2>&1); RC=$?
+check "project sets the room's project"                  "[[ \$RC == 0 && \$OUT == 'Team works in alpha' && \$(lastbody setRoomProject 'd[\"room\"], d[\"project\"]') == 'grp1 alpha' ]]"
+rec; OUT=$(G group project Team --clear --json 2>&1); RC=$?
+check "project --clear sends clear"                      "[[ \$RC == 0 && \$(lastbody setRoomProject 'd.get(\"clear\"), d.get(\"project\")') == 'True None' ]]"
+rec; OUT=$(G group project Team 2>&1); RC=$?
+check "project needs an id or --clear (exit 2)"          "[[ \$RC == 2 ]] && nowrite"
 
 echo "a group needs at least one bot" > "$T/refuse.txt"
 rec; OUT=$(G group remove-bot Solo house 2>&1); RC=$?

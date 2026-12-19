@@ -31,6 +31,8 @@ public struct Bot: Codable, Identifiable, Hashable, Sendable {
     /// A host-native row the host no longer runs (one-bot-model C5): flagged, exported, or remade as a kith agent.
     /// False from an older host.
     public var needsKithAgent: Bool = false
+    /// A built-in agent the host ships (Quick chats' scratch): it keeps nothing and has no routines. False from an older host.
+    public var builtin: Bool = false
     /// Where the bot's own chat works; nil for a group or an older host.
     public var folder: PlaceFolder?
     /// `ask` or `auto`.
@@ -606,6 +608,7 @@ extension Bot {
         project = try c.decodeIfPresent(String.self, forKey: .project)
         hqAgent = try c.decodeIfPresent(String.self, forKey: .hqAgent)
         needsKithAgent = try c.decodeIfPresent(Bool.self, forKey: .needsKithAgent) ?? false
+        builtin = try c.decodeIfPresent(Bool.self, forKey: .builtin) ?? false
         folder = try? c.decodeIfPresent(PlaceFolder.self, forKey: .folder)
         permission = try c.decodeIfPresent(String.self, forKey: .permission) ?? "auto"
         model = try c.decodeIfPresent(String.self, forKey: .model)

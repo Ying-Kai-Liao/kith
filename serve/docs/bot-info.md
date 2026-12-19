@@ -21,6 +21,8 @@ a kith bot's memory. These are the agent's own files, not Kith's bot memory (the
 - Per agent, a run is reused for 30 s (a failed run for 3 s). Older answers are returned at once and refreshed behind the call; the first
   call waits for kith. Two clients asking together cause one run. `refresh: true` runs kith now, or takes the answer of a run already in flight.
 - `fetchedAt` is when kith ran, in unix milliseconds.
+- For the built-in scratch agent (its bot has `builtin`), `info.errors.schedules` is dropped and `info.schedules` is `[]`:
+  it has no routines, and kith-sched's "no agent 'scratch'" is not a read failure. A real agent's error stays.
 
 ### info-json (version 1)
 
@@ -105,8 +107,11 @@ The owner's only: no member contract lists it. `remove` of a follow-up (see belo
 ## `kithSchedules {}` or `{ refresh: true }`
 
 Every kith agent's schedules in one call (the You > Routines page). Owner only. Fans `kithInfo`'s read (same 30 s
-cache, one run per agent at a time; `refresh` forces a fresh read of each) over every live kith bot; a group, a bot
-that is not a kith agent and one whose agent kith no longer lists add nothing.
+cache, one run per agent at a time; `refresh` forces a fresh read of each) over every live kith agent, once each, through the owner's own bot (an invited person's chat with an agent
+is another copy of it and is skipped; with two owner bots the oldest is read, and an agent left with only person chats is
+not listed); a group, a bot
+that is not a kith agent, one whose agent kith no longer lists and the built-in scratch agent (it keeps nothing and
+kith-sched doesn't know it, so its read only ever errors) add nothing. A kept quick chat is an ordinary agent and is listed.
 
 ```json
 { "schedules": [ { /* an entry of that agent's info.schedules, as is */, "agent": "personal", "botId": "..." } ],
@@ -136,7 +141,9 @@ still has the trigger and task the row set (an agent that edits its jobs.json tu
 until `until`) or `{"kind": "silent", "countToday": N}` (over a cap: the post landed without sound, "Posted without sound · N
 today already"). Follow-ups the owner asked for, and ones a routine the owner made set, are always `sent`. The post lands
 either way; only its notification is gated. A call for a follow-up the agent set itself answers `callPerson` with status
-`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
+`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before. A chat with an invited person rings at most once per 10 minutes and 6 times a
+day (`rate-limited`, with `retryAfterSeconds`; `kith-call` exit code 6), counted per chat; the owner's chats have no such
+limit. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
 `agentCap`, `dueSoonMin`), defaults 22, 7, 9, 2, 4, 180.
 
 `setBy` is decided by the host (an owner's app message, an interactive terminal, a routine the owner made, or the agent's own

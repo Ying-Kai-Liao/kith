@@ -12,6 +12,7 @@ import { Text } from '../../components/Text'
 import { ThinkingOrb } from '../../components/ThinkingOrb'
 import { useStore as useLiveStore, useStoreRef as useStore } from '../../store/context'
 import { QUICK_REACTIONS, type BotStore } from '../../store/bot-store'
+import { activityPhrase } from './activity-phrase'
 import { AttachmentList } from './Attachments'
 import { relativeTime } from './chat-items'
 import { MarkdownText } from './Markdown'
@@ -21,6 +22,8 @@ import { LimitCard } from './LimitCard'
 import { limitOf } from '@shared/usage-limits'
 import { AccessCard, KeyCard } from './SecretCards'
 import { isSecretCard } from '@shared/secret-card'
+import { isConnectCard } from '@shared/connect-card'
+import { ConnectCard } from './ConnectCard'
 import { confirmMessage, confirmTitle, heldIcon, heldRowOf, stoppedDivider } from '@shared/held-run'
 import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
@@ -245,6 +248,11 @@ export function OpenCard({ entry }: { entry: Entry }) {
     const author = store.bots.get(entry.data.author ?? entry.botId)
     const common = { entry, agent: author?.name ?? entry.data.agent ?? 'The agent', pair: pairOf(author?.avatarColor), answering: store.answering.get(entry.id) ?? null, respond: (o: string) => store.respond(entry, o) }
     return entry.data.card === 'account' ? <AccessCard {...common} /> : <KeyCard {...common} save={(account, values) => store.provideSecret(entry, account, values).then(() => undefined)} />
+  }
+  // An entry whose `data.connect` is missing or unreadable is not this card: it falls through to the approval card.
+  if (isConnectCard(entry)) {
+    const author = store.bots.get(entry.data.author ?? entry.botId)
+    return <ConnectCard entry={entry} store={store} agent={author?.name ?? entry.data.agent ?? 'The agent'} />
   }
   if (limitOf(entry)) {
     const author = store.bots.get(entry.data.author ?? entry.botId)
@@ -520,7 +528,7 @@ export function WorkingIndicator({ bot, thinking }: { bot: Bot; thinking: string
       <button className="working" disabled={!thinking} onClick={() => setExpanded((e) => !e)} aria-expanded={thinking ? expanded : undefined}>
         <HStack as="span" gap={8}>
           <ThinkingOrb state={waiting ? 'listening' : 'working'} size={16} color={waiting ? 'var(--warning)' : 'var(--secondary)'} />
-          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{bot.activity || 'Working…'}</Text>
+          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{waiting ? 'Needs your approval' : activityPhrase(bot.activity)}</Text>
           {bot.startedAt ? <Timer since={bot.startedAt} /> : null}
           {thinking ? (
             <HStack as="span" align="stretch" className={expanded ? 'working-chevron expanded' : 'working-chevron'}>

@@ -15,6 +15,8 @@ public struct CardFold: Equatable, Sendable {
     /// keeps its held row, so it stays whole).
     public static func of(_ entry: Entry) -> CardFold? {
         let d = entry.data
+        // A Connect card settles in place to its own row; it never folds to a pill.
+        if d.isConnectCard { return nil }
         if d.isSecretCard, let s = d.secret {
             let access = d.card == "account"
             switch s.state {

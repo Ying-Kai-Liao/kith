@@ -358,6 +358,11 @@ extension BotStore {
         setting(bot, "avatarColor", color, \.avatarColor)
     }
 
+    /// A group's notify: the same `notify` setting an agent's Advanced switch writes; last write wins.
+    public func setNotify(_ bot: Bot, _ on: Bool) {
+        setting(bot, "notify", Bool?.some(on), \.notify)
+    }
+
     public func setHidden(_ bot: Bot, _ hidden: Bool) {
         if hidden { ChatDonation.forget(botId: bot.id, computerId: computer.id) }
         setting(bot, "hidden", hidden, \.hidden)

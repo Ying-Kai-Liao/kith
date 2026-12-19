@@ -127,8 +127,20 @@ fn once_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> {
 }
 
 /// The people a card was asked for besides its asker: a room run's basis.
-fn people_of_card(input: &Value) -> Vec<String> {
+pub(super) fn people_of_card(input: &Value) -> Vec<String> {
     input["for"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// Whether a card's `input.for` names every person of `members`: a yes applies only to a turn whose people are among the
+/// ones the owner was asked about (a leave narrows the basis; a join moves the session, so it never gets here).
+fn covers(input: &Value, members: &[String]) -> bool {
+    let named = people_of_card(input);
+    !members.is_empty() && members.iter().all(|m| named.contains(m))
+}
+
+/// Whether `person` is a room person (`room-<slug>-<gen>`): the host's id for a room's turn, never a human's.
+fn is_room(person: &str) -> bool {
+    crate::chat::room_turn::is_room_person(person)
 }
 
 /// The stay of each person a card is for: when the host made their people record. A revoke and an undo keep it; a
@@ -174,9 +186,7 @@ async fn task_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> 
                 continue;
             }
         } else {
-            let input: Value = serde_json::from_str(&c.input).unwrap_or(Value::Null);
-            let named: Vec<&str> = input["for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if !who.members.iter().all(|m| named.contains(&m.as_str())) {
+            if !covers(&input, &who.members) {
                 continue;
             }
             let mut all = true;
@@ -211,6 +221,14 @@ impl Target {
                 format!("access:{}:{}", if *write { "write" } else { "read" }, real.display())
             }
             Self::Domain(d) => format!("access:domain:{d}"),
+        }
+    }
+
+    /// The path or domain alone, as the agent named it.
+    pub fn target_text(&self) -> String {
+        match self {
+            Self::Path { real, .. } => real.display().to_string(),
+            Self::Domain(d) => d.clone(),
         }
     }
 
@@ -319,6 +337,17 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
         return json!({"ok": true, "carded": true, "message":
             "That is already approved. It applies the next time you run: end your turn now."});
     }
+    let in_room = is_room(&who.person);
+    // A no in this session stands for the rest of it: the agent is told so and no card is opened again. A join moves
+    // the session (a new set of people is asked afresh).
+    if in_room && hub.store.card_access_denied(&who.session, &key) {
+        let owner = super::approver_name(&who.agent).await;
+        return refused(format!(
+            "{owner} said no to {} for this room. Don't ask again for it or try another way. Tell the room you can't use \
+             it here, without naming it, and offer what you can do without it.",
+            target.target_text()
+        ));
+    }
     let ask = crate::access::Request { person: &who.person, agent: &who.agent, owner_run: false, ask: Ask::Escape };
     let answerable_by = crate::access::approver(&hub.store, &ask).await;
     let new = crate::store::NewCard {
@@ -339,6 +368,11 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
                 let mut people = who.members.clone();
                 people.sort();
                 input["for"] = people.into();
+                // The room's chat, from the token: the person's id (`room-<slug>-<gen>`) is a lossy slug, so the card's
+                // view names the room from this.
+                if let Some(room) = &who.room {
+                    input["room"] = room.as_str().into();
+                }
             }
             input.to_string()
         },
@@ -357,9 +391,20 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
     };
     let extra = super::edge_extras(hub, who, &card).await;
     let label = super::approver_label(hub, &card).await;
-    let waiting = (card.approver == "owner").then(|| waiting_line(&label, &card.resource));
+    let waiting = (card.approver == "owner").then(|| {
+        // The room sees who it waits on, not what was asked for.
+        if in_room { format!("Waiting on {label}") } else { waiting_line(&label, &card.resource) }
+    });
     if super::show(hub, who, &card, extra, waiting).is_none() {
         return refused("Approvals aren't available right now.");
+    }
+    if in_room {
+        return json!({"ok": true, "carded": true, "message": format!(
+            "Asked {label} to allow: {}. If {label} says yes, it applies to your next reply in this room, not this one. \
+             Don't retry it or try another way around. End your turn now. In the room, say only that you asked {label} \
+             and will pick this up when {label} answers; don't name the path or what's in it.",
+            target.target_text()
+        )});
     }
     json!({"ok": true, "carded": true, "message": format!(
         "Asked {label} to allow: {}. The answer applies the next time you run, not during this turn. Don't retry it or try \
@@ -410,6 +455,93 @@ pub fn bar_title(card: &Card, name: &str) -> String {
         Some((_, p)) => format!("{} folder for {name}", folder_name(p)),
         None => format!("Access for {name}"),
     }
+}
+
+/// The room a card was asked in: `input.room`, else (a card from before it) the chat its session names.
+pub(super) fn room_of(card: &Card) -> Option<String> {
+    let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
+    input["room"].as_str().map(str::to_owned).or_else(|| {
+        let mut it = card.session.splitn(2, ":acp:");
+        it.next()?;
+        it.next()?.split(':').next().map(str::to_owned)
+    })
+}
+
+/// A room card's room title and the names the room's people go by, from the card alone (`input.room`, `input.for`). A card
+/// from before `input.room` is named by the chat its session names, else "this room": never the `room-...` id.
+pub fn room_facts(hub: &Hub, card: &Card) -> (String, Vec<String>) {
+    let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
+    let room = room_of(card);
+    let title = room
+        .and_then(|r| hub.store.bot(&r).ok().flatten())
+        .map(|b| b.config.name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "this room".to_owned());
+    let names = people_of_card(&input)
+        .iter()
+        .map(|id| hub.store.person(id).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "someone".into()))
+        .collect();
+    (title, names)
+}
+
+/// "Lin", "Lin and Tom", "Lin, Tom and Sue", "Lin, Tom and 2 more".
+pub fn names_line(names: &[String]) -> String {
+    match names {
+        [] => "the room's people".to_owned(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    }
+}
+
+/// The agent's name as the card says it: its first letter up.
+fn agent_name(agent: &str) -> String {
+    let mut c = agent.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The approval bar's subject of a room card: "Music folder in Fragenizer".
+pub fn room_bar_title(card: &Card, room: &str) -> String {
+    match parts(&card.resource) {
+        Some(("domain", d)) => format!("{d} in {room}"),
+        Some((_, p)) => format!("{} folder in {room}", folder_name(p)),
+        None => format!("Access in {room}"),
+    }
+}
+
+/// What the owner sees on a room's card (copy by the designer). Three answers only: this reply, this task, not now. There
+/// is no "Always": a room is no person to keep a grant for.
+pub fn room_view(card: &Card, room: &str, names: &[String]) -> (String, String, Value) {
+    let agent = agent_name(&card.agent);
+    let who = names_line(names);
+    let sees = if names.len() == 1 { "sees" } else { "see" };
+    let (title, risk) = match parts(&card.resource) {
+        Some(("domain", d)) => (
+            format!("{agent} asks to reach {d} in {room}"),
+            format!("{agent} can fetch from and send to {d} while {who} are in {room}."),
+        ),
+        Some(("write", p)) => (
+            format!("{agent} asks to change your {} folder in {room}", folder_name(p)),
+            format!("{who} can steer what {agent} changes there through their messages in {room}."),
+        ),
+        Some((_, p)) => (
+            format!("{agent} asks for your {} folder in {room}", folder_name(p)),
+            format!("What {agent} sends from it is posted in {room}, where {who} {sees}."),
+        ),
+        None => (format!("{agent} asks for access in {room}"), String::new()),
+    };
+    let risk = if names.len() == 1 { risk.replace(" are in ", " is in ") } else { risk };
+    let detail = format!(
+        "{}\n\n{risk}\n\nJust this reply: {agent} can use it for its next reply in {room}. For this task: every reply in {room} for up to 24 hours, while the room has the same people.",
+        card.shown
+    );
+    let options = json!([
+        {"optionId": "once", "name": "Just this reply", "kind": "allow_once"},
+        {"optionId": TASK, "name": "For this task", "kind": "allow_once"},
+        {"optionId": "deny", "name": "Not now", "kind": "reject_once"},
+    ]);
+    (title, detail, options)
 }
 
 /// The last component of a path, or the path itself when it has none.
@@ -470,7 +602,12 @@ pub fn answered(hub: &Arc<Hub>, card: &Card, allow: bool, option_id: Option<&str
         }
         return;
     }
-    if option_id != Some("always") {
+    // A room person's id is no human's: an "always" is a kith-auth write for a person, so never one for a room card, whatever
+    // option the answer named (the card offers none). It stays the once grant the card is.
+    if option_id != Some("always") || is_room(&card.person) {
+        if option_id == Some("always") {
+            tracing::warn!(card = card.id, "an always on a room card is kept as a once grant");
+        }
         super::follow_up(hub, card);
         return;
     }
@@ -543,7 +680,19 @@ pub async fn consume(hub: &Arc<Hub>, who: &RunIdentity) -> Value {
     if held_suspended(hub, who).await {
         return refused("not authorized");
     }
-    if crate::api::roles::may_use_checked(&who.person, &who.agent).await != Some(true) {
+    // A room run's person is the room's, which kith-auth has never heard of: what it may have is what every person of its
+    // basis may use, and what the owner was asked about for all of them.
+    let room = !who.members.is_empty();
+    if room {
+        if !is_room(&who.person) {
+            return refused("not authorized");
+        }
+        for m in &who.members {
+            if crate::api::roles::may_use_checked(m, &who.agent).await != Some(true) {
+                return refused("not authorized");
+            }
+        }
+    } else if crate::api::roles::may_use_checked(&who.person, &who.agent).await != Some(true) {
         return refused("not authorized");
     }
     if !CONSUMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(who.run_id.clone()) {
@@ -564,6 +713,13 @@ pub async fn consume(hub: &Arc<Hub>, who: &RunIdentity) -> Value {
     match once_grants(hub, who) {
         Ok(cards) => {
             for c in cards {
+                // A room's once grant is for the people it was asked about: a turn of others (or of more) gets none.
+                if room {
+                    let input: Value = serde_json::from_str(&c.input).unwrap_or(Value::Null);
+                    if c.agent != who.agent || !covers(&input, &who.members) {
+                        continue;
+                    }
+                }
                 if let Some((mode, target)) = parts(&c.resource) {
                     take(mode, target);
                 }
@@ -581,7 +737,12 @@ pub async fn consume(hub: &Arc<Hub>, who: &RunIdentity) -> Value {
         }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the task grants"),
     }
-    let always = crate::api::roles::resolve(&who.person, &who.agent).await.map(|v| v["access"].clone());
+    // A room has no standing grants of its own: its members' standing access is already in the room's meet.
+    let always = if room {
+        None
+    } else {
+        crate::api::roles::resolve(&who.person, &who.agent).await.map(|v| v["access"].clone())
+    };
     if let Some(a) = always {
         for (field, mode) in [("read", "read"), ("write", "write"), ("domains", "domain")] {
             for t in a[field].as_array().into_iter().flatten().filter_map(Value::as_str) {

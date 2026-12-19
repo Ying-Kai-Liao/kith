@@ -189,6 +189,21 @@ exit 1
     }
 
     #[tokio::test]
+    async fn the_routines_list_skips_the_built_in_agent_but_not_a_kept_chat() {
+        let rig = Rig::new().await;
+        let got = super::super::kith_info::all_schedules(&rig.hub, true).await.unwrap();
+        assert_eq!(got["errors"], json!({}), "scratch has no routines to fail to read");
+        let chat = rig.chat();
+        let kept = rig.keep(&chat, "mine").await.unwrap();
+        rig.hub.sync_hq_bots().await.unwrap();
+        // The stand-in kith can't answer `--info-json`, so a listed agent shows as an error: the kept one is listed.
+        let got = super::super::kith_info::all_schedules(&rig.hub, true).await.unwrap();
+        let errors = got["errors"].as_object().unwrap();
+        assert_eq!(errors.len(), 1, "only the kept agent is read: {kept}");
+        assert!(!errors.contains_key(&rig.scratch().id));
+    }
+
+    #[tokio::test]
     async fn the_built_in_agent_gets_one_flagged_bot_whatever_the_syncs() {
         let rig = Rig::new().await;
         rig.hub.sync_hq_bots().await.unwrap();
@@ -271,8 +286,20 @@ exit 1
         let go = |engine: Option<ThreadEngine>| {
             let bin = hq::bin().unwrap();
             async move {
-                hq::launch(&bin, "scratch", "/", None, None, None, "r", &hq::Members::Unknown, None, engine.as_ref())
-                    .await
+                hq::launch(
+                    &bin,
+                    "scratch",
+                    "/",
+                    None,
+                    None,
+                    None,
+                    "r",
+                    &hq::Members::Unknown,
+                    None,
+                    None,
+                    engine.as_ref(),
+                )
+                .await
             }
         };
         let plain = go(None).await.unwrap();

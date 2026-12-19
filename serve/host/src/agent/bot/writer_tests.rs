@@ -92,6 +92,15 @@ impl Rig {
 
     /// [`Self::new`] with the bots running as `person` (a room person's actor, say).
     fn new_as(bots: &[&str], mac: Mac, person: Option<&str>) -> Self {
+        Self::build(bots, mac, person, false)
+    }
+
+    /// [`Self::new`] with the bots using tasks (a message goes on with the current task's thread).
+    fn new_tasks(bots: &[&str], mac: Mac) -> Self {
+        Self::build(bots, mac, None, true)
+    }
+
+    fn build(bots: &[&str], mac: Mac, person: Option<&str>, tasks: bool) -> Self {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         // Another test may hold the kernel (and even this thread's runtime is free to wait: each test has its own).
         let one = loop {
@@ -143,7 +152,7 @@ impl Rig {
             // The stand-in kernel puts an agent named `<test folder>.<id>` in `<tmp>/<test folder>/<id>`.
             let name = format!("{}.{id}", dir.file_name().unwrap().to_string_lossy());
             let cfg: BotConfig = serde_json::from_value(json!({
-                "id": id, "name": id, "backend": "fixture", "cwd": cwd, "tasks": false, "hqAgent": name,
+                "id": id, "name": id, "backend": "fixture", "cwd": cwd, "tasks": tasks, "hqAgent": name,
                 "command": crate::shell::python(&agent), "notify": false, "person": person,
             }))
             .unwrap();
@@ -169,6 +178,32 @@ impl Rig {
         crate::api::dispatch(&self.hub, &Caller::Local, "send", json!({"botId": bot, "text": text, "threadId": root}))
             .await
             .unwrap();
+    }
+
+    /// What the user's New session button sends.
+    async fn new_session(&self, bot: &str) {
+        crate::api::dispatch(&self.hub, &Caller::Local, "newSession", json!({"botId": bot})).await.unwrap();
+    }
+
+    /// Makes the fixture agent of `bot` name each session it starts apart (`sess-<bot>`, then `sess-<bot>-1`, ...), as a real engine does.
+    fn distinct_sessions(&self, bot: &str) {
+        std::fs::write(self.dir.join(bot).join("strict-load"), "").unwrap();
+    }
+
+    /// The session the bot's own chat holds.
+    fn chat_session(&self, bot: &str) -> Option<String> {
+        self.hub.store.bot(bot).unwrap().unwrap().session_id.filter(|s| !s.is_empty())
+    }
+
+    /// The session the bot holds for the thread `root`.
+    fn thread_session(&self, bot: &str, root: &str) -> Option<String> {
+        let key = crate::store::lane_key("session", bot, &Lane::in_thread(bot, root));
+        self.hub.store.kv_get(&key).filter(|s| !s.is_empty())
+    }
+
+    /// The conversations the core was asked for a turn on, in order.
+    fn claimed(&self) -> Vec<String> {
+        self.w().claims.iter().map(|c| c.conv.clone()).collect()
     }
 
     /// The id of the first message in the bot's main chat (a thread's root).
@@ -666,6 +701,44 @@ async fn two_bots_get_two_conversations_and_run_side_by_side() {
     assert_eq!(convs.len(), 2, "two conversations: {convs:?}");
 }
 
+// MARK: a bot's run in the host log
+
+actor_test! {
+    /// A parked start that runs again goes on with the run it began: one start, one end.
+    async fn a_parked_start_that_runs_again_is_one_run(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.end_seeded();
+        rig.until("the reply", |r| r.replied("a", "park me")).await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert_eq!((runs[0].1, runs[1].1), ("started", "ended"));
+        assert_eq!(runs[0].0, runs[1].0);
+    }
+}
+
+actor_test! {
+    /// A parked start that is given up ends its run; the next turn is another run, not a continuation of the stopped one.
+    async fn a_parked_start_that_is_stopped_ends_its_run_and_the_next_turn_has_its_own(rig) {
+        rig.seed("sess-a", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(1) == "parked").await;
+        rig.hub.send_to_actor("a", Cmd::Stop).unwrap();
+        rig.until("the stop", |r| r.noticed("a", "Stopped.")).await;
+        rig.end_seeded();
+        rig.send("a", "again").await;
+        rig.until("the reply", |r| r.replied("a", "again")).await;
+        rig.until("its end", |r| super::super::run_events::recorded(&r.hub).iter().filter(|e| e.1 == "ended").count() == 2).await;
+        let runs = super::super::run_events::recorded(&rig.hub);
+        let ids: std::collections::BTreeSet<&String> = runs.iter().map(|e| &e.0).collect();
+        assert_eq!(ids.len(), 2, "two turns, two runs: {runs:?}");
+        assert_eq!(runs.iter().filter(|e| e.1 == "started").count(), 2, "{runs:?}");
+        assert_eq!(runs[1].1, "ended", "the stopped run ended before the next began: {runs:?}");
+    }
+}
+
 // MARK: ends
 
 actor_test! {
@@ -783,6 +856,26 @@ async fn a_room_turn_ends_with_a_stop_and_no_warm_process() {
     rig.until("the process forgotten", |r| r.w().procs.is_empty()).await;
 }
 
+/// A room turn whose stop the core does not take: the group is killed anyway, so the actor drops that process (no connection
+/// or stub left to prompt), the slow tick sends the stop again, and the next room turn starts a new process and runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_room_stop_leaves_no_process_behind_and_the_next_turn_runs() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    rig.w().stop_lost = 1;
+    rig.send("a", "one").await;
+    rig.until("the first reply", |r| r.replied("a", "one")).await;
+    rig.until("the stop sent again and taken", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
+    let first = rig.w().claims[0].pid;
+    rig.send("a", "two").await;
+    rig.until("the second reply", |r| r.replied("a", "two")).await;
+    rig.until("its end", |r| r.ended_claims() == 2).await;
+    let w = rig.w();
+    assert!(w.asked.iter().filter(|(m, p)| m == "hostclaim.stop" && p["reason"] == "room-turn-end").count() >= 3);
+    assert_ne!(w.claims[1].pid, first, "the second turn ran on a new process, not the killed one");
+    drop(w);
+    assert!(!rig.noticed("a", "Couldn't"), "{:?}", rig.texts("a", "notice"));
+}
+
 /// A room person's first turn on a session its process just made: nothing wrote it, so it is not loaded again (a session no turn has
 /// prompted has no transcript to load, and the load would start another session than the one the claim names). Its process then goes
 /// with the turn's end, and the next room turn starts a new one with a stub and runs on the same conversation.
@@ -879,6 +972,119 @@ actor_test! {
         let stop = w.log.iter().position(|m| m == "hostclaim.stop").unwrap();
         assert!(w.log[stop..].iter().any(|m| m == "hostclaim.settle"), "the abandoned claim ended through settle: {:?}", w.log);
         assert_eq!(w.claims.iter().filter(|c| c.state == "ending").count(), 0, "nothing left ending");
+    }
+}
+
+// MARK: the core binds the session a turn prompts (room-turn design step 3c)
+
+/// A wake turn on the core's conversation `acp:a:` (it is not named by its session), handed to the bot by its id.
+fn wake(rig: &Rig, turn: i64) {
+    use crate::store::{EntryKind, Lane};
+    rig.w().turns.push((turn, "queued".into(), None));
+    let lane = Lane::main("a");
+    let entry = rig.hub.add_entry(&lane, EntryKind::Notice, 0, &json!({"text": "answered", "style": "info"})).unwrap();
+    let pulled = crate::agent::bot::Pulled { conversation: "acp:a:".into(), person: "kai".into() };
+    rig.hub
+        .send_cmd(
+            "a",
+            Cmd::WakeBatch {
+                lane,
+                items: vec![(entry.id, "[kith wake run-5] answered".into())],
+                by_id: Some((turn, pulled)),
+            },
+        )
+        .unwrap();
+}
+
+/// The `hostclaim.turn` asks for `turn`, as (conversation, session, rebind; `None` when not sent).
+fn claims_of(w: &World, turn: i64) -> Vec<(String, String, Option<bool>)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["turn"] == turn)
+        .map(|(_, p)| {
+            (
+                p["conversation"].as_str().unwrap().to_owned(),
+                p["sessionId"].as_str().unwrap().to_owned(),
+                p.get("rebind").and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect()
+}
+
+/// The `hostclaim.turn` asks on conversation `conv`, in order, as (turn, session).
+fn claims_on(w: &World, conv: &str) -> Vec<(i64, String)> {
+    w.asked
+        .iter()
+        .filter(|(m, p)| m == "hostclaim.turn" && p["conversation"] == conv)
+        .map(|(_, p)| (p["turn"].as_i64().unwrap(), p["sessionId"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+actor_test! {
+    /// A wake on a lane whose wake conversation `acp:a:` still holds an older session (the lane's first wake's: a row the core keeps)
+    /// prompts the lane's current session and leaves the lane on it: it sends no `rebind`, the core binds nothing, and the user's next
+    /// message resumes the lane's session.
+    async fn a_wake_on_a_lane_whose_wake_conversation_holds_an_older_session_prompts_the_lanes_own(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        assert_eq!(rig.w().bound_of("sess-a").as_deref(), Some("sess-a"), "the plain conversation holds the lane's session");
+        rig.w().bind("acp:a:", "s-old");
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)], "one claim, on the lane's session");
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("acp:a:").as_deref(), Some("s-old"), "the core's row is kept, not followed");
+        drop(w);
+        assert!(!rig.loads("a").contains(&"s-old".to_owned()), "the old session was never loaded: {:?}", rig.loads("a"));
+        assert!(!rig.dir.join("a").join("transcript-s-old").exists(), "the old session was never prompted");
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
+    }
+}
+
+actor_test! {
+    /// A lane's first wake: `acp:a:` has no row and the plain conversation holds the lane's session. The wake prompts that session and
+    /// is not refused; the user's next message resumes it on its own conversation, not a fresh one.
+    async fn a_lanes_first_wake_prompts_the_lanes_session_and_the_next_message_resumes_it(rig) {
+        rig.send("a", "hello").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        wake(&rig, 501);
+        pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
+        assert_eq!(claims_of(&rig.w(), 501), [("acp:a:".to_owned(), "sess-a".to_owned(), None)]);
+        rig.send("a", "after").await;
+        rig.until("the reply", |r| r.replied("a", "after")).await;
+        // The wake's row is the World's second, so the next message is turn 3.
+        rig.until("its end", |r| r.turn_state(3) == "done").await;
+        let w = rig.w();
+        assert_eq!(claims_on(&w, "sess-a"), [(1, "sess-a".to_owned()), (3, "sess-a".to_owned())], "the next message resumes it");
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+        assert_eq!(w.bound_of("sess-a").as_deref(), Some("sess-a"));
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a-1").exists(), "no fresh session was made");
+    }
+}
+
+actor_test! {
+    /// A session another conversation holds is never prompted, `rebind` or not: the host makes its own (a turn named by its session
+    /// has no conversation to go back to, so the refused turn is cancelled and the next is a new one on the fresh session).
+    async fn a_session_another_conversation_holds_is_not_prompted_and_the_turn_goes_on_a_fresh_one(rig) {
+        std::fs::write(rig.dir.join("a").join("strict-load"), "").unwrap();
+        rig.w().bind("their-conversation", "sess-a");
+        rig.send("a", "hello").await;
+        rig.until("the reply", |r| r.replied("a", "hello")).await;
+        rig.until("its end", |r| r.turn_state(2) == "done").await;
+        let w = rig.w();
+        assert_eq!(w.turns[0].1, "cancelled", "the refused turn is given up: {:?}", w.turns);
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(false))], "its own session, its own conversation");
+        drop(w);
+        assert!(!rig.dir.join("a").join("transcript-sess-a").exists(), "the session the core refused was never prompted");
+        assert!(rig.dir.join("a").join("transcript-sess-a-1").exists());
     }
 }
 
@@ -1002,6 +1208,163 @@ actor_test! {
     }
 }
 
+// MARK: New session
+
+actor_test! {
+    /// New session on the bot's own chat: the next turn starts a new agent session instead of loading the old one, and the core is
+    /// asked for a claim on the new session's conversation.
+    async fn a_new_session_makes_the_next_turn_start_another_agent_session(rig) {
+        rig.distinct_sessions("a");
+        rig.send("a", "first").await;
+        rig.until("the first reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"));
+        rig.new_session("a").await;
+        rig.until("the session dropped", |r| r.chat_session("a").is_none()).await;
+        rig.send("a", "second").await;
+        rig.until("the second reply", |r| r.replied("a", "second")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 2).await;
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"), "a new session, not the old one");
+        assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+        assert_eq!(rig.claimed(), ["sess-a", "sess-a-1"], "the core's second claim is on the new session");
+        // The bind protocol: the first turn has no session to move, the one after New session rebinds onto the fresh session.
+        let w = rig.w();
+        assert_eq!(claims_of(&w, 1), [("sess-a".to_owned(), "sess-a".to_owned(), Some(false))]);
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
+        assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+    }
+}
+
+actor_test! {
+    /// A place's folder changed (`Hub::reset_place`, as a room's project change does for a warm actor): its next turn starts a fresh
+    /// session and rebinds the conversation onto it, as after New session, instead of being refused or loading the old one back.
+    async fn a_place_reset_rebinds_the_conversation_onto_the_fresh_session(rig) {
+        rig.distinct_sessions("a");
+        rig.send("a", "first").await;
+        rig.until("the first reply", |r| r.replied("a", "first")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+        rig.hub.reset_place("a", &Lane::main("a"));
+        rig.until("the session dropped", |r| r.chat_session("a").is_none()).await;
+        rig.send("a", "second").await;
+        rig.until("the second reply", |r| r.replied("a", "second")).await;
+        rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 2).await;
+        assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+        let w = rig.w();
+        assert_eq!(claims_of(&w, 2), [("sess-a-1".to_owned(), "sess-a-1".to_owned(), Some(true))]);
+    }
+}
+
+/// New session after a room person's actor has retired (no actor holds the room lane, so only its stored session can be dropped): the
+/// next room turn's actor starts with nothing stored and rebinds the room's epoch conversation onto the session it makes, instead of
+/// being refused (the core still binds the old one) and loading the old session back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_a_retired_room_actor() {
+    use crate::chat::room_turn::{RoomBasis, room_person_id};
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
+    rig.hub.store.kv_set("host.retire_after_ms", "200").unwrap();
+    // Every person holds every agent (kith-auth's answer), so the room turn's checks pass.
+    let auth = rig.dir.join("kith-auth");
+    std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth);
+    let cfg: BotConfig =
+        serde_json::from_value(json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]})).unwrap();
+    let room = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+    let joined = json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
+    rig.hub.store.join_room_person(&room, "ann", &joined).unwrap().unwrap();
+    let lane = Lane::main(&room);
+    let person = room_person_id(&room, RoomBasis::read(&rig.hub.store, &room).join_gen);
+    let key = super::super::actor_key_as("a", &lane, Some(&person));
+    let stored = |r: &Rig| {
+        r.hub.store.kv_get(&crate::store::lane_key("session", &format!("a#{person}"), &lane)).filter(|s| !s.is_empty())
+    };
+    // QUIET: the agent passes, which ends the room's round (an echo would start the next round until the budget is spent). A pass
+    // posts nothing, so a turn's end is what the test waits on.
+    let say = |text: &'static str| {
+        crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": room, "text": text}))
+    };
+
+    say("@a QUIET one").await.unwrap();
+    rig.until("the first room turn's end", |r| r.ended_claims() == 1).await;
+    rig.until("the room actor retires", |r| !r.hub.has_actor(&key)).await;
+    assert_eq!(stored(&rig).as_deref(), Some("sess-a"), "the room lane kept its session");
+    rig.new_session("a").await;
+    rig.until("the room lane's session dropped", |r| stored(r).is_none()).await;
+    say("@a QUIET two").await.unwrap();
+    rig.until("the second room turn's end", |r| r.ended_claims() == 2).await;
+    *crate::remote::account::TEST_BIN.lock().unwrap() = None;
+
+    assert_eq!(stored(&rig).as_deref(), Some("sess-a-1"), "the room lane is on the fresh session");
+    assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+    let w = rig.w();
+    let turns: Vec<(String, String, Option<bool>)> = w
+        .asked
+        .iter()
+        .filter(|(m, _)| m == "hostclaim.turn")
+        .map(|(_, p)| {
+            (
+                p["conversation"].as_str().unwrap().to_owned(),
+                p["sessionId"].as_str().unwrap().to_owned(),
+                p["rebind"].as_bool(),
+            )
+        })
+        .collect();
+    // The first room turn binds the epoch conversation to the session it made; the one after New session (its actor retired, so the
+    // stored session was emptied and the new actor starts knowing it) rebinds the conversation onto the fresh one.
+    assert_eq!(
+        turns,
+        [
+            ("epoch-1".to_owned(), "sess-a".to_owned(), Some(false)),
+            ("epoch-1".to_owned(), "sess-a-1".to_owned(), Some(true))
+        ],
+        "one claim per turn, the second rebinding the epoch onto the fresh session"
+    );
+    assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+}
+
+/// A bot that uses tasks runs the user's burst in a thread on a session of its own; New session ends that session too, or the
+/// button would leave the agent on the same context (Kai's pemo: every turn of the day on one session).
+async fn a_new_session_reaches_the_task_a_message_goes_on_with(rig: Rig) {
+    // The turn is over once the task's root says so (the reply alone is a moment before its end).
+    let done = |r: &Rig, root: &str| r.hub.store.entry(root).is_some_and(|e| e.data["thread"]["status"] == "done");
+    rig.distinct_sessions("a");
+    rig.send("a", "first").await;
+    let root = rig.first_message("a");
+    rig.until("the first reply", |r| r.replied_in("a", &root, "first")).await;
+    rig.until("its end", |r| done(r, &root)).await;
+    rig.send("a", "second").await;
+    rig.until("the second reply", |r| r.replied_in("a", &root, "second")).await;
+    assert_eq!(rig.thread_session("a", &root).as_deref(), Some("sess-a"), "the task's thread holds the session");
+    rig.until("its end", |r| done(r, &root)).await;
+    rig.new_session("a").await;
+    rig.until("the task's session dropped", |r| r.thread_session("a", &root).is_none()).await;
+    // Still the same task (it was going a moment ago), now on another session.
+    rig.send("a", "third").await;
+    rig.until("the third reply", |r| r.replied_in("a", &root, "third")).await;
+    assert_eq!(rig.thread_session("a", &root).as_deref(), Some("sess-a-1"), "the task starts afresh");
+    assert!(rig.loads("a").is_empty(), "the old session was not loaded: {:?}", rig.loads("a"));
+    let tasks =
+        rig.hub.store.history("a", i64::MAX, 300).unwrap().into_iter().filter(|e| e.data["task"] == true).count();
+    assert_eq!(tasks, 1, "one task throughout");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_the_current_task_in_writer_mode() {
+    let rig = Rig::new_tasks(&["a"], SWITCHED);
+    a_new_session_reaches_the_task_a_message_goes_on_with(rig).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_session_reaches_the_current_task_on_the_files_path() {
+    let rig = Rig::new_tasks(&["a"], Mac { file: false, ok: false });
+    a_new_session_reaches_the_task_a_message_goes_on_with(rig).await;
+}
+
 // MARK: off-turn: any error stops the process (check-in MUST 6)
 
 actor_test! {
@@ -1079,9 +1442,9 @@ async fn a_turn_parked_behind_a_direct_run_asks_less_and_less_often() {
 
 mod units {
     use crate::agent::bot::writer::{Adoption, Rel, adopt_backoff, budget, chain, chain_opened, chain_root};
-    use crate::agent::bot::writer_turn::{cancel_reason, end_for, gone_for};
+    use crate::agent::bot::writer_turn::{cancel_reason, end_for, gone_for, process_stopped};
     use crate::agent::bot::writer_wait::lock_backoff;
-    use crate::terminal::core_writer::End;
+    use crate::terminal::core_writer::{End, Finished};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -1106,6 +1469,19 @@ mod units {
         assert_eq!(end_for(Some(Rel::Left), false, false), End::Left, "a fork leaves the claim, the process lives on");
         assert_eq!(end_for(None, false, true), End::Room, "a room person's turn");
         assert_eq!(end_for(Some(Rel::OutOfUsage), false, true), End::OutOfUsage);
+    }
+
+    /// A room turn's process is stopped at its end whether the core took the stop or not, so a lost room stop leaves the actor
+    /// no connection or stub to a killed process; any other lost report keeps the process, which serves the next turn.
+    #[test]
+    fn a_room_turns_process_is_stopped_even_when_its_stop_is_lost() {
+        let lost = || Finished::ReportLost("down".into());
+        assert!(process_stopped(End::Room, &lost()), "a lost room stop: the group was killed anyway");
+        assert!(process_stopped(End::Room, &Finished::RoomEnded { gone: false }));
+        assert!(process_stopped(End::Done, &Finished::LockStuck("stuck".into())));
+        assert!(!process_stopped(End::Done, &lost()), "a lost done report: the process lives on");
+        assert!(!process_stopped(End::Done, &Finished::Reported));
+        assert!(!process_stopped(End::Abandoned, &lost()), "an abandon's kill and settle are its own");
     }
 
     /// A killed process its parent has not reaped yet still runs to `kill(pid, 0)`: for a failed prompt it is gone (the turn ends
@@ -1239,6 +1615,9 @@ actor_test! {
             .save(&rig.hub, "a", &json!({"name": "Digest", "instruction": "digest", "triggers": [{"type": "interval", "seconds": 3600}]}))
             .unwrap();
         let routine = saved["routine"]["id"].as_str().unwrap().to_owned();
+        // The job's conversation holds the last fire's session: this fire's own replaces it.
+        let job_conversation = format!("schedule:{}:{routine}:claude", agent_a(&rig));
+        rig.w().bind(&job_conversation, "s-last-fire");
         fire(&rig, 101, "daily", false);
         fire(&rig, 102, &routine, false);
         pull_until(&rig, "both turns done", |r| r.turn_state(101) == "done" && r.turn_state(102) == "done").await;
@@ -1252,6 +1631,12 @@ actor_test! {
         assert_eq!(claims[0]["conversation"], format!("schedule:{}:{routine}:claude", agent_a(&rig)), "on the core's conversation");
         assert_eq!(claims[0]["person"], "kai", "as the turn's person");
         assert_ne!(claims[0]["sessionId"], claims[0]["conversation"], "on a session of its own");
+        assert_eq!(claims[0]["rebind"], true, "a pulled schedule rebinds: its fresh session replaces the last fire's");
+        assert_eq!(
+            w.bound_of(&job_conversation).as_deref(),
+            claims[0]["sessionId"].as_str(),
+            "the job's conversation follows the fire's session"
+        );
         // The cron job: claimed once with no process, on the core's conversation, as the turn's person; no bot actor claim.
         let runs: Vec<&serde_json::Value> = w
             .asked
@@ -1301,6 +1686,7 @@ actor_test! {
         assert_eq!(claims.len(), 1, "the wake's own turn is begun once: {claims:?}");
         assert_eq!(claims[0]["conversation"], "acp:a:");
         assert_eq!(claims[0]["person"], "kai");
+        assert_eq!(claims[0].get("rebind"), None, "a wake sends no rebind: the core binds nothing for it");
     }
 }
 

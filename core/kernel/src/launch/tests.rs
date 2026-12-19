@@ -358,6 +358,53 @@ fn a_projects_start_files_are_the_tail_and_the_agents_own_open_lines() {
 }
 
 #[test]
+fn a_group_rooms_project_files_load_only_when_every_person_has_the_project() {
+    let t = secrets_tree();
+    t.put("kith/state/projects.json", r#"{"projects": {"alpha": {}}}"#);
+    t.put("kith/state/projects/alpha/codebase.md", "MAP\n");
+    t.put(
+        "kith/state/projects/alpha/decisions.md",
+        "2026-10-02 \u{b7} other \u{b7} DECISION \u{b7} w\n",
+    );
+    let has = |p: &str| p.contains("MAP") && p.contains("DECISION");
+    let none = |p: &str| !p.contains("MAP") && !p.contains("DECISION");
+    // the owner's own runs, and a group of nobody but the owner, load them as before
+    assert!(has(&t.prompt(None, "alpha", &[])));
+    let solo = [("KITH_ROOM", "grp1"), ("KITH_ROOM_OWNER_ONLY", "1")];
+    assert!(has(&t.prompt(None, "alpha", &solo)));
+    // a person in the room who lacks the project: none of them, for the owner's turn and hers alike
+    for env in [
+        &[("KITH_ROOM", "grp1"), ("KITH_ROOM_MEMBERS", "sam")][..],
+        &[
+            ("KITH_ROOM", "grp1"),
+            ("KITH_ROOM_MEMBERS", "sam,ann"),
+            ("KITH_ROOM_PROJECTS", "beta"),
+        ],
+        &[
+            ("KITH_ROOM", "grp1"),
+            ("KITH_ROOM_MEMBERS", "sam"),
+            ("KITH_ROOM_PROJECTS", ""),
+        ],
+    ] {
+        let p = t.prompt(None, "alpha", env);
+        assert!(none(&p), "{env:?}: {p}");
+        let p = t.prompt(Some("sam"), "alpha", env);
+        assert!(none(&p), "sam {env:?}: {p}");
+    }
+    // members unknown (a channel group): none
+    assert!(none(&t.prompt(None, "alpha", &[("KITH_VIA", "telegram")])));
+    assert!(none(&t.prompt(None, "alpha", &[("KITH_ROOM", "grp1")])));
+    // every person has it shared: they load
+    let shared = [
+        ("KITH_ROOM", "grp1"),
+        ("KITH_ROOM_MEMBERS", "sam,ann"),
+        ("KITH_ROOM_PROJECTS", "beta,alpha"),
+    ];
+    assert!(has(&t.prompt(None, "alpha", &shared)));
+    assert!(has(&t.prompt(Some("sam"), "alpha", &shared)));
+}
+
+#[test]
 fn an_unknown_project_is_refused() {
     let t = Tree::new();
     let auth = json!({});

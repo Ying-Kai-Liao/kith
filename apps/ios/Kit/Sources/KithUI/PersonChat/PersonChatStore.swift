@@ -10,6 +10,7 @@ public protocol PersonChatCloud: Sendable {
     func pcAck(_ msgIds: [String]) async throws
     func endContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged
     func undoEndContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged
+    func setContactMute(_ contactId: String, muted: Bool) async throws -> Contact
 }
 
 extension CloudClient: PersonChatCloud {}
@@ -129,6 +130,18 @@ public final class PersonChatStore {
     var nowMs: Int64 { Int64(now().timeIntervalSince1970 * 1000) }
 
     public func contact(_ id: String) -> Contact? { contacts.first { $0.contactId == id } }
+
+    /// The Notifications switch on a person's page: the cloud holds it (all this account's phones), and the switch shows
+    /// what the cloud last said, so a failed call leaves it where it was.
+    public func setMuted(_ contactId: String, _ muted: Bool) async {
+        error = nil
+        do {
+            let fresh = try await cloud.setContactMute(contactId, muted: muted)
+            if let i = contacts.firstIndex(where: { $0.contactId == contactId }) { contacts[i] = fresh }
+        } catch {
+            self.error = "Couldn't change notifications. Try again"
+        }
+    }
 
     public func state(_ id: String) -> PersonChatState { snapshot.contacts[id] ?? PersonChatState() }
 

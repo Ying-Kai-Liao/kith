@@ -15,6 +15,12 @@ description: A run needs a service's key or secret it doesn't have. How to ask t
    resumed with the names only (`[Kith] Kai saved GITHUB_TOKEN (github/work) for you. ...`). A no ends it: don't ask again.
 4. Use it through `<kernel>/bin/kith-auth exec` (or `get`). Never print it, never write it down, never ask for it in chat.
 
+A connector or app that fails because it is not connected, signed out, or missing a permission or scope (a Google Calendar
+call that says "missing permissions or scopes") is the same kind of request: call the `request_connection` tool at once
+(`service`, `why`; `googlecalendar`, `gmail` or another catalog connector, preferably Kith's own over a built-in app of your
+harness), then end your turn. The owner gets a card with a Connect button. Never tell the person in plain text to reconnect.
+`kith ask builder` is for package changes (declaring a service on an agent, adding a skill), not for connecting.
+
 Keys are profiles `<service>/<account>` (`^[a-z0-9][a-z0-9._-]{0,39}$`), granted per agent.
 
 The owner can also hand a key over without any agent asking: `kith keys add <service> --profile <account> [--for AGENT]` opens the same Key card (default AGENT `serve`). That is the owner's command, not yours.

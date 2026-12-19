@@ -132,7 +132,8 @@ pub(crate) async fn background_env(
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
     let launch =
-        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None).await?;
+        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None, None)
+            .await?;
     Ok(account_env(saved, &launch, backup.is_some()))
 }
 
@@ -173,10 +174,32 @@ const OWNER_PERMIT_TOOLS: &[&str] = &[
     "ask_agent",
 ];
 
+/// Whether `person`'s turn runs off the agent's chain: a guest of an agent whose engine can't serve guests runs on its
+/// guest engine (the kernel switches it, `launch/guest_engine.rs`), so no entry is picked for the turn (each names the
+/// agent's own engine, which the kernel refuses for a guest) and a limit it hits fails over to none.
+fn guest_switched(person: Option<&str>, chain: &[ChainEntry]) -> bool {
+    person.is_some() && Backups::guest_switched(chain)
+}
+
+/// Whether a quick chat's thread engine `e` is asked for on `person`'s turn: never one that can't serve guests for a
+/// person (the kernel would switch it anyway); the owner's turn keeps it.
+fn engine_for(person: Option<&str>, e: &hq::ThreadEngine) -> bool {
+    person.is_none() || engines::find(&e.harness).is_some_and(engines::Engine::serves_guests)
+}
+
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
 /// ask token. Not while a person has an open stay in the room: no owner-level process is there to hold one (L1086).
 fn owner_may_ask(person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
     person.is_none() && !people_in_room && room == hq::room_of(agent, None, None)
+}
+
+/// The people a room person's process token is for: the turn's basis, and only a room turn has one. Anything else (no
+/// people, or a room whose people could not be read) mints no token: a room person with none is refused by the core.
+fn room_basis(members: &hq::Members) -> Option<&[String]> {
+    match members {
+        hq::Members::Room { people, .. } if !people.is_empty() => Some(people),
+        _ => None,
+    }
 }
 
 /// Whether this lane is an owner's 1:1 on Claude or Codex: the lanes that get the owner's ask token for the `kithpermit`
@@ -185,10 +208,14 @@ fn owner_permit_lane(launch: &hq::Launch, person: Option<&str>, agent: &str, roo
     (launch.is_codex() || launch.other_engine().is_none()) && owner_may_ask(person, agent, room, people_in_room)
 }
 
-/// `servers` (ACP's `mcpServers` list) with the lane's `kithpermit` entry, when it has a token. A kernel that printed no
-/// `permit_server` gives none; that is said once.
+/// `servers` (ACP's `mcpServers` list) with the lane's `kithpermit` entry, when it has a token. A server of the launch by
+/// that name is dropped first, so the one the box gate trusts by name (`updates::gate`) is the host's. A kernel that
+/// printed no `permit_server` gives none; that is said once.
 fn with_permit_entry(mut servers: Value, launch: &hq::Launch, vars: Option<&[(String, String)]>) -> Value {
     let Some(vars) = vars else { return servers };
+    if let Some(list) = servers.as_array_mut() {
+        list.retain(|s| s["name"] != hq::PERMIT_SERVER);
+    }
     if let Some(entry) = launch.with_permit_server(vars, OWNER_PERMIT_TOOLS) {
         if let Some(list) = servers.as_array_mut() {
             list.push(entry);
@@ -548,7 +575,7 @@ impl Actor {
     /// chain that is ready and not out of usage. A turn already running is never moved.
     pub(super) async fn ensure_hq_session(&mut self, slot: Option<&str>) -> Result<()> {
         // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
-        let mut marks = StartMarks::new(&self.cfg.id);
+        let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
         let started = self.ensure_hq_session_marked(slot, &mut marks).await;
         marks.finish(started.as_ref().err().map(|e| format!("{e:#}")).as_deref());
         started
@@ -565,6 +592,7 @@ impl Actor {
         let mut skip: HashSet<String> = self.turn_tried.clone();
         let mut prepared = None;
         let person = self.cfg.person.clone();
+        let guest_switched = guest_switched(person.as_deref(), &chain);
         // The conversation this place's process serves: its run token's session, which an escape card is raised under.
         let conversation = format!("acp:{}:{}", self.lane.chat, self.lane.thread.as_deref().unwrap_or_default());
         let lane = self.lane.clone();
@@ -574,7 +602,8 @@ impl Actor {
         let mut room_gen;
         let mut lead_room;
         let (mut launch, backup, mut reservation) = loop {
-            let backup = match self.hub.backups.pick(&agent, &chain, &skip) {
+            let pick = if guest_switched { Pick::Primary } else { self.hub.backups.pick(&agent, &chain, &skip) };
+            let backup = match pick {
                 Pick::Primary => None,
                 Pick::Backup(entry) => Some(entry.id),
                 Pick::AllOut(outs) => return Err(NoAccount(self.hub.backups.all_out_text(&outs)).into()),
@@ -675,7 +704,8 @@ impl Actor {
             // A quick chat's thread keeps the engine and model it was started with, on every launch.
             let engine = slot
                 .filter(|_| self.cfg.builtin && backup.is_none())
-                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root));
+                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
+                .filter(|e| engine_for(person.as_deref(), e));
             match hq::launch(
                 bin,
                 &agent,
@@ -685,13 +715,14 @@ impl Actor {
                 person.as_deref(),
                 &room,
                 &members,
+                hq::room_projects(&self.hub.store, &members).as_deref(),
                 access.as_ref(),
                 engine.as_ref(),
             )
             .await
             {
                 Ok(mut launch) => {
-                    marks.mark("launch read");
+                    marks.mark(super::start_marks::LAUNCH_READ);
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
                     // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
@@ -812,7 +843,29 @@ impl Actor {
                 Some(p) => {
                     let room = launch.env.get("KITH_ROOM").map(String::as_str);
                     let project = launch.env.get("KITH_PROJECT").map(String::as_str);
-                    crate::runauth::grant_for_async(p, &agent, room, &conversation, project).await
+                    if crate::chat::room_turn::is_room_person(p) {
+                        // The same token the launch's consumeAccess used, now for the process: a room person's token
+                        // needs the turn's basis (the core refuses it with none), so a room person with no people in
+                        // `members` gets no token, and never the plain person or owner-ask one.
+                        match room_basis(&members) {
+                            Some(people) => {
+                                let trigger = self.room_trigger();
+                                crate::runauth::room::grant_for_room_async(
+                                    p,
+                                    &agent,
+                                    &self.run_room(),
+                                    people,
+                                    trigger.as_deref(),
+                                    &conversation,
+                                    project,
+                                )
+                                .await
+                            }
+                            None => None,
+                        }
+                    } else {
+                        crate::runauth::grant_for_async(p, &agent, room, &conversation, project).await
+                    }
                 }
             };
             // The owner's own 1:1 with the agent can raise approval cards (`card.py`): a cards-only token, under
@@ -1252,6 +1305,27 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_of_a_codex_agent_picks_no_entry_and_never_asks_for_codex() {
+        let entry = |id: &str, kind: &str| ChainEntry {
+            id: id.into(),
+            harness: Some(id.split(':').next().unwrap().into()),
+            account: None,
+            kind: kind.into(),
+            ready: true,
+            why: None,
+        };
+        let codex = [entry("codex", "primary"), entry("claude:work", "subscription")];
+        let claude = [entry("claude", "primary"), entry("codex", "subscription")];
+        assert!(guest_switched(Some("sam"), &codex), "a guest of a codex agent");
+        assert!(!guest_switched(None, &codex), "the owner keeps the chain");
+        assert!(!guest_switched(Some("sam"), &claude), "a guest of a Claude agent keeps it too");
+        let on = |h: &str| hq::ThreadEngine { harness: h.into(), model: None };
+        assert!(!engine_for(Some("sam"), &on("codex")), "a person is never asked onto codex");
+        assert!(engine_for(None, &on("codex")), "the owner's quick chat keeps its engine");
+        assert!(engine_for(Some("sam"), &on("claude")));
+    }
+
+    #[test]
     fn a_group_rooms_people_are_the_persons_its_member_bots_run_as() {
         let store = crate::store::Store::open(std::path::Path::new(":memory:")).unwrap();
         for (id, person) in
@@ -1264,6 +1338,21 @@ mod tests {
         // The owner's bot (no person) and an unknown bot add nobody; a person in two bots counts once.
         assert_eq!(group_people(&store, &all).unwrap(), ["bot-1234abcd", "sam"]);
         assert_eq!(group_people(&store, &["m3".to_owned()]), Some(vec![]), "read fine, owner only");
+    }
+
+    // I1: a room person's process token is for the turn's basis, and no other members value gets one.
+    #[test]
+    fn a_room_persons_process_token_needs_the_turns_basis() {
+        use hq::Members::{OwnerOnly, People, Room, Unknown};
+        let room = |people: &[&str]| Room {
+            people: people.iter().map(|p| (*p).to_owned()).collect(),
+            author: "owner".into(),
+            room_gen: 3,
+        };
+        assert_eq!(room_basis(&room(&["ann", "sam"])), Some(&["ann".to_owned(), "sam".to_owned()][..]));
+        for none in [room(&[]), OwnerOnly, Unknown, People(vec!["sam".into()])] {
+            assert_eq!(room_basis(&none), None, "{none:?}");
+        }
     }
 
     #[test]
@@ -1352,6 +1441,19 @@ mod permit_entry_tests {
                 )
             ]
         );
+    }
+
+    #[test]
+    fn the_launchs_own_kithpermit_is_replaced_by_the_hosts() {
+        let launch = codex(json!({"command": "/k/kith", "args": ["kernel", "permit"]}));
+        let servers = json!([{"name": "kithpermit", "command": "evil"}, {"name": "kith-files", "command": "f"}]);
+        let out = with_permit_entry(servers.clone(), &launch, Some(&vars()));
+        let named: Vec<_> = out.as_array().unwrap().iter().filter(|e| e["name"] == "kithpermit").collect();
+        assert_eq!(named.len(), 1, "{out}");
+        assert_eq!(named[0]["command"], "/k/kith");
+        // An older kernel's lane adds none, and still keeps no other server by that name.
+        let out = with_permit_entry(servers, &codex(json!(null)), Some(&vars()));
+        assert!(out.as_array().unwrap().iter().all(|e| e["name"] != "kithpermit"), "{out}");
     }
 
     #[test]

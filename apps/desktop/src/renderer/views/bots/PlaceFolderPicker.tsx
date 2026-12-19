@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectIdFromName, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
+import { ROOM_NO_PROJECT, chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomProjectsOrder, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
 import { CardSection, IconButton, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
@@ -216,7 +216,7 @@ function RegisterStep({ path, onUse, onRegistered, onBack, busy, error }: {
   )
 }
 
-/** The place's folder as a small button: kind icon, name, "inherited" when it follows a default. */
+/** The place's folder as a small button: kind icon and name; muted while it is the default, ink once one is picked for this chat. */
 export function PlaceFolderChip({ folder, onClick, className }: { folder: PlaceFolder; onClick: () => void; className?: string }) {
   const chip = chipOf(folder)
   return (
@@ -224,11 +224,10 @@ export function PlaceFolderChip({ folder, onClick, className }: { folder: PlaceF
       className={`press place-chip ${className ?? ''}`}
       onClick={onClick}
       title={folder.missing ? `${chip.title} is missing on this computer; the agent works in the bot’s folder` : chip.title}
-      aria-label={`Working folder: ${chip.label}${folder.inherited ? ', inherited' : ''}. Change`}
+      aria-label={`Working folder: ${chip.label}${folder.inherited ? ', default' : ''}. Change`}
     >
-      <Icon name={chip.icon} size={11} color="var(--secondary)" />
-      <Text size="footnote" tone="secondary" truncate>{chip.label}</Text>
-      {folder.inherited ? <Text size="footnote" tone="tertiary">inherited</Text> : null}
+      <Icon name={chip.icon} size={11} color={folder.inherited ? 'var(--tertiary)' : 'var(--text)'} />
+      <Text size="footnote" tone={folder.inherited ? 'tertiary' : 'text'} truncate>{chip.label}</Text>
       {folder.missing ? <Icon name="exclamationmark.triangle" size={11} color="var(--warning)" /> : null}
     </button>
   )
@@ -301,6 +300,134 @@ export function StartingFolderChip({ inherited, value, onChange, className }: {
           onChange({ start: selection, name: 'project' in selection ? selection.project : lastComponent(selection.folder) })
         }}
       />
+    </>
+  )
+}
+
+type RoomSelection = { project: string } | { clear: true }
+
+/**
+ * Where every owner agent in a room works: each in its own folder, or one Kith project (no folder browsing: a project
+ * is what carries the context every agent there loads). A room with messages asks before the switch.
+ */
+export function RoomProjectSheet({ groupId, open, onClose }: { groupId: string; open: boolean; onClose: () => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} width={460} height={560} dismissOnDim>
+      <RoomProjectPicker groupId={groupId} onClose={onClose} />
+    </Sheet>
+  )
+}
+
+function RoomProjectPicker({ groupId, onClose }: { groupId: string; onClose: () => void }) {
+  const store = useStore()
+  const current = store.roomFolder(groupId)
+  const [projects, setProjects] = useState<ProjectInfo[] | null>(null)
+  const [hqError, setHqError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState<RoomSelection | null>(null)
+
+  useEffect(() => {
+    let live = true
+    Promise.all([store.projects(), store.recentFolders().catch(() => [] as RecentFolder[])]).then(([r, recent]) => {
+      if (!live) return
+      setProjects(roomProjectsOrder(r.projects, recent))
+      setHqError(r.error ?? null)
+    }).catch((e: unknown) => {
+      if (!live) return
+      setProjects([])
+      setHqError(errorText(e))
+    })
+    return () => {
+      live = false
+    }
+  }, [store])
+
+  const picked = current && !current.inherited ? (current.project ?? current.name) : null
+  const commit = async (selection: RoomSelection) => {
+    setPending(null)
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await store.setRoomProject(groupId, selection)
+      onClose()
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+  const choose = (selection: RoomSelection) => {
+    // The room's pick again changes nothing.
+    if ('clear' in selection ? picked === null : selection.project === picked) return onClose()
+    if (needsConfirm(store.chat(groupId).length)) setPending(selection)
+    else void commit(selection)
+  }
+  const room = store.bots.get(groupId)
+  const agents = room ? store.members(room).map((b) => b.name) : []
+  const confirm = pending ? roomConfirm('project' in pending ? pending.project : null, agents) : null
+
+  return (
+    <SheetPage>
+      <ModalHeader title="Room project" trailing={busy ? <Spinner /> : null} />
+      <div className="place-picker-body">
+        {error ? <Text tone="danger" className="place-picker-error">{error}</Text> : null}
+        <CardSection>
+          <button className="press place-row" onClick={() => choose({ clear: true })} disabled={busy}>
+            <IconSlot width={20}><Icon name="folder" size={12} color="var(--secondary)" /></IconSlot>
+            <span className="place-row-text">
+              <Text tone="text" truncate>{ROOM_NO_PROJECT}</Text>
+              <Text tone="tertiary" size="footnote" truncate>As each agent works alone</Text>
+            </span>
+            {current && picked === null ? <Icon name="checkmark" size={12} color="var(--accent)" /> : null}
+          </button>
+        </CardSection>
+        <CardSection title="Projects" footer={<Text tone="secondary" size="footnote">{hqError ?? 'Every agent here works in it, and any you add later.'}</Text>}>
+          {projects === null ? (
+            <HStack justify="center"><Spinner size={16} /></HStack>
+          ) : projects.length ? (
+            projects.map((p) => (
+              <button key={p.id} className={`press place-row ${p.exists ? '' : 'dim'}`} disabled={busy || !p.exists} onClick={() => choose({ project: p.id })} title={p.exists ? (p.path ?? p.id) : 'No folder for this project on this computer'}>
+                <IconSlot width={20}><Icon name="arrow.triangle.branch" size={12} color="var(--accent)" /></IconSlot>
+                <span className="place-row-text">
+                  <Text tone="text" truncate>{p.id}</Text>
+                  <Text tone="tertiary" size="footnote" truncate>{p.path ?? 'No folder on this computer'}</Text>
+                </span>
+                {p.id === picked ? <Icon name="checkmark" size={12} color="var(--accent)" /> : null}
+              </button>
+            ))
+          ) : (
+            <Text tone="secondary" size="footnote">No Kith projects.</Text>
+          )}
+        </CardSection>
+      </div>
+      <Dialog
+        open={!!pending}
+        title={confirm?.title ?? ''}
+        message={confirm?.message}
+        actions={[{ title: 'Switch', action: () => pending && void commit(pending) }]}
+        onClose={() => setPending(null)}
+      />
+    </SheetPage>
+  )
+}
+
+/** The room's project as the header chip, for the room's owner; nothing for anyone else or an older host. */
+export function RoomProjectControl({ groupId, className }: { groupId: string; className?: string }) {
+  const store = useStore()
+  const [picking, setPicking] = useState(false)
+  const folder = store.roomFolder(groupId)
+  if (!folder) return null
+  const chip = roomChipOf(folder)
+  const tone = `var(--${chip.tone})`
+  return (
+    <>
+      <button className={`press place-chip ${className ?? ''}`} onClick={() => setPicking(true)} title={folder.missing ? `${chip.label} has no folder on this computer; each agent works in its own` : (folder.path ?? chip.label)} aria-label={chip.aria}>
+        <Icon name={chip.icon} size={11} color={tone} />
+        <Text size="footnote" tone={chip.tone} truncate>{chip.label}</Text>
+        <Icon name="chevron.down" size={8} weight="semibold" color={tone} />
+      </button>
+      <RoomProjectSheet groupId={groupId} open={picking} onClose={() => setPicking(false)} />
     </>
   )
 }

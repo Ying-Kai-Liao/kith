@@ -34,6 +34,7 @@ struct ServiceLogo: View {
     /// MCP Registry names are reverse-DNS ("com.notion/mcp"): the owner's domain.
     var registryName: String?
     var size: CGFloat = 46
+    @Environment(\.colorScheme) private var scheme
 
     var domain: String? {
         if let site { return site }
@@ -63,7 +64,9 @@ struct ServiceLogo: View {
                     if let image = phase.image {
                         ZStack {
                             shape.fill(.white)
-                            image.resizable().interpolation(.high).scaledToFit().padding(size * 0.2)
+                            image.resizable().interpolation(.high).scaledToFit().padding(size * (size <= 26 ? 0.18 : 0.20))
+                            // A white plate on the dark page needs no edge; on the light page it needs a hairline.
+                            if scheme == .light { shape.inset(by: 0.5).stroke(Palette.border, lineWidth: 1) }
                         }
                     }
                 }

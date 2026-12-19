@@ -1,0 +1,2 @@
+\* a guest's connector call reads may() only, not "in sync" (market/access.rs check before 2026-12-11)
+ConnNoHold = TRUE

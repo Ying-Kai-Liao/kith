@@ -23,7 +23,13 @@
 //!
 //! `requestSecret` (`{"token", "method": "requestSecret", "service", "purpose"}`) is the owner run's way to ask for a
 //! service's key (`cards::secret`): it makes a card in the owner's chat and answers at once `{"ok": true, "carded":
-//! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized".
+//! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized", but a room's run is told why
+//! ([`room_secret_refusal`]).
+//!
+//! `requestConnection` (`{"token", "method": "requestConnection", "service", "why"}`) is the `request_connection` permit tool: the
+//! owner run asks the owner to connect an app (`cards::connect`), a one-tap card in the owner's chat, and the answer is at
+//! once `{"ok": true, "carded": true|false, "message"}` or `{"ok": false, "error"}`. An owner token only, and not a room's: any
+//! other run is told "ask the owner to connect it" and gets no card.
 //!
 //! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"? | "blocks"?, "fold"?, "pr"?}`)
 //! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
@@ -54,6 +60,7 @@
 //! neighbouring run. The peer pid of the connection must descend from the pid the run's process was started as.
 
 use crate::LockExt as _;
+use crate::channels::ThreadRoom;
 use anyhow::{Context, Result};
 use kith_kernel::permit;
 use serde_json::{Value, json};
@@ -686,7 +693,7 @@ pub fn owner_ask_grant(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
-    owner_ask_grant_for(agent, session, reply, false)
+    owner_ask_grant_for(agent, session, reply, false, None)
 }
 
 /// [`owner_ask_grant`] for a lead's turn in a room (team agents T8): the token carries `team` from the start. The host sets
@@ -703,18 +710,44 @@ pub fn owner_ask_grant_team(
     Some((grant, vars))
 }
 
-/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread.
+/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread, and
+/// the group room the run is in (`room`, see [`owner_group_room`]).
 fn owner_ask_grant_for(
     agent: &str,
     session: &str,
     reply: Option<AskReply>,
     owner_channel: bool,
+    room: Option<String>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
     let socket = SOCKET.get()?;
-    let identity = RunIdentity { owner_channel, ..ask_identity(agent, session, reply) };
+    let identity = owner_env_identity(agent, session, reply, owner_channel, room);
     let grant = RunGrant::issue(table(), identity).ok()?;
     let vars = grant.env(socket);
     Some((grant, vars))
+}
+
+/// The identity of an owner run started from an environment list: [`ask_identity`] with the channels' `owner_channel` and
+/// the group room it is in. A group's text is other people's, so the room goes into the token and what refuses a room run
+/// (a follow-up, `followups::parse`) refuses this one too.
+fn owner_env_identity(
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+    room: Option<String>,
+) -> RunIdentity {
+    RunIdentity { room, owner_channel, ..ask_identity(agent, session, reply) }
+}
+
+/// The group room an owner run is in. A channel thread's (`thread`, from `channels::owner_thread_room`) wins, so a card's
+/// resume and the wake clock, which set no `KITH_ROOM`, carry the same room as the thread's own run. Otherwise any room
+/// `KITH_ROOM` names but a one-to-one (`1:1:<agent>:<person>`, `agent::hq::room_of`); an empty or missing one is none.
+fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
+    match thread {
+        Some(ThreadRoom::Private) => None,
+        Some(ThreadRoom::Group(room)) => Some(room),
+        None => kith_room.filter(|r| !r.is_empty() && !r.starts_with("1:1:")),
+    }
 }
 
 /// For a run started from an environment list (channel runs): when it names a person, issues a grant and adds the
@@ -757,7 +790,8 @@ fn grant_for_env_with(
             get("KITH_PROJECT").as_deref(),
         )?
     } else {
-        owner_ask_grant_for(agent, session, reply, owner_channel)?
+        let room = owner_group_room(crate::channels::owner_thread_room(session), get("KITH_ROOM"));
+        owner_ask_grant_for(agent, session, reply, owner_channel, room)?
     };
     env.extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
     Some(grant)
@@ -882,6 +916,8 @@ pub enum AccessCall {
     Consume,
     /// An owner run asks for a service's key (`{"service", "purpose"}`): a card in the owner's chat, `cards::secret`.
     Secret(Value),
+    /// An owner run asks the owner to connect an app (`{"service", "why"}`): a one-tap card in the owner's chat, `cards::connect`.
+    Connect(Value),
     /// An owner run posts to the owner's Feed (`feed_post`): the arguments, only the known ones, each string capped.
     /// `feed::agent_post` judges them; the author and the chat come from the token, never from here.
     Post(Value),
@@ -922,6 +958,17 @@ pub struct Ask {
 #[cfg(test)]
 pub fn authorize(table: &TokenTable, line: &[u8], peer: PeerInfo) -> Result<Authorized, Response> {
     authorize_with(table, line, peer, |_| None)
+}
+
+/// What a room's run is told when it asks for a key: its token holds the room's people, so a key given to it would work
+/// for them as well. `authorize_with` is sync and says "the owner"; `handle_request` puts the owner's name in.
+/// The owner as a refusal names them when the host has no name for them.
+const OWNER_FALLBACK: &str = "the owner";
+
+pub fn room_secret_refusal(owner: &str) -> String {
+    format!(
+        "Keys can't be asked for in a room with guests: the key would work for them too. Don't ask again or try another way. Say in the room that this step needs {owner}, and that {owner} can give you the key in your own chat with {owner}."
+    )
 }
 
 /// Checks a request line without running anything. Every token failure reads the same to the caller, so a probe
@@ -998,6 +1045,10 @@ pub fn authorize_with(
         "requestSecret" => {
             // The owner's run asks the owner for a key; a guest's never does (v1: only the owner's agents hold keys).
             if identity.scope != TokenScope::OwnerAsk {
+                // A room's run is told why (no card is opened): a key asked for there would work for the guests too.
+                if !identity.members.is_empty() {
+                    return Err(Response::refused(&room_secret_refusal(OWNER_FALLBACK)));
+                }
                 return Err(Response::refused("not authorized"));
             }
             let (Some(service), purpose) = (req["service"].as_str(), req["purpose"].as_str().unwrap_or_default())
@@ -1008,6 +1059,23 @@ pub fn authorize_with(
                 return Err(Response::refused("bad request"));
             }
             let call = AccessCall::Secret(json!({"service": service, "purpose": purpose}));
+            Ok(Authorized { identity, ask: None, access: Some(call) })
+        }
+        "requestConnection" => {
+            // Only the owner's own run asks the owner for a connection. A guest's, a member's, a room person's or a bot
+            // guest's is told to ask the owner and gets no card: the owner's accounts are not theirs to ask for, and nothing
+            // says here whose run it was. `room` is set for a room turn (an owner channel run's too, once the core says so),
+            // and the owner's own chats never name one.
+            if identity.scope != TokenScope::OwnerAsk || identity.room.is_some() {
+                return Err(Response::refused("ask the owner to connect it"));
+            }
+            let (Some(service), why) = (req["service"].as_str(), req["why"].as_str().unwrap_or_default()) else {
+                return Err(Response::refused("bad request"));
+            };
+            if service.len() > MAX_ARG_LEN || why.len() > MAX_ARG_LEN {
+                return Err(Response::refused("bad request"));
+            }
+            let call = AccessCall::Connect(json!({"service": service, "why": why}));
             Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "feedPost" => {
@@ -1136,6 +1204,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
         }
         _ => None,
     };
+    let guest_agent = guest.as_ref().map(|g| g.agent.clone());
     match authorize_with(table, line, peer, |_| guest) {
         Ok(Authorized { identity, ask: Some(ask), .. }) => match hub() {
             Some(hub) => {
@@ -1198,6 +1267,15 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
                 let purpose = req["purpose"].as_str().unwrap_or_default();
                 Response::Line(crate::cards::secret::request(&hub, &origin, service, purpose).await)
             }
+            (Some(hub), AccessCall::Connect(req)) => Response::Line(
+                crate::cards::connect::request(
+                    &hub,
+                    &identity,
+                    req["service"].as_str().unwrap_or_default(),
+                    req["why"].as_str().unwrap_or_default(),
+                )
+                .await,
+            ),
             (Some(hub), AccessCall::Post(args)) => {
                 Response::Line(crate::feed::agent_post(&hub, &identity, &args).await)
             }
@@ -1216,6 +1294,14 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
         },
         // `authorize_with` makes no other kind of job: a method either asks for a card or makes an access call.
         Ok(Authorized { ask: None, access: None, .. }) => Response::refused("unknown method"),
+        // A room's refused key ask names the owner as the owner record has them (the sync refusal said "the owner").
+        Err(refused) if refused == Response::refused(&room_secret_refusal(OWNER_FALLBACK)) => {
+            let owner = match &guest_agent {
+                Some(agent) => crate::api::roles::owner_name(agent).await,
+                None => None,
+            };
+            Response::refused(&room_secret_refusal(owner.as_deref().unwrap_or(OWNER_FALLBACK)))
+        }
         Err(refused) => refused,
     }
 }
@@ -1879,6 +1965,37 @@ mod tests {
     }
 
     #[test]
+    fn only_an_owner_run_outside_a_room_can_ask_for_a_connection() {
+        let t = open_table();
+        let owner = ask_identity("echo", "s1", None);
+        let token = t.insert_ask(owner.clone(), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "requestConnection", "service": "googlecalendar", "why": "plan"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.identity, owner);
+        assert_eq!(job.access, Some(AccessCall::Connect(json!({"service": "googlecalendar", "why": "plan"}))));
+        let no_service = json!({"token": token, "method": "requestConnection"});
+        assert_eq!(authorize(&t, no_service.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        // An owner channel run in a group carries its room (`owner_env_identity`, as the channels start it): told to ask the
+        // owner, no card.
+        let roomed = owner_env_identity("echo", "s2", None, true, Some("grp1".into()));
+        assert_eq!(roomed.room.as_deref(), Some("grp1"));
+        let token = t.insert_ask(roomed, 7, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "requestConnection", "service": "googlecalendar"});
+        assert_eq!(
+            authorize(&t, line.to_string().as_bytes(), peer(7)),
+            Err(Response::refused("ask the owner to connect it"))
+        );
+        // A guest's run (an invited person's, a member's, a room person's or a bot guest's) gets the same words.
+        let g = RunGrant::issue(&t, id("sam")).unwrap();
+        g.bind_local(6);
+        let guest = json!({"token": g.token, "method": "requestConnection", "service": "googlecalendar"});
+        assert_eq!(
+            authorize(&t, guest.to_string().as_bytes(), peer(6)),
+            Err(Response::refused("ask the owner to connect it"))
+        );
+    }
+
+    #[test]
     fn only_an_owner_token_can_post_to_the_feed_and_only_its_known_arguments_get_through() {
         let t = open_table();
         let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
@@ -1946,6 +2063,90 @@ mod tests {
             let line = json!({"token": g.token, "method": "feedPost", "kind": "k", "title": "t"});
             assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(7)), Err(Response::refused("not authorized")));
         }
+    }
+
+    // An owner run of a group channel thread carries the room in its token, so a follow-up, an ask of another agent and a
+    // routine set from it are refused: its own channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's
+    // resume or a wake (no KITH_ROOM; the room comes from the thread record), and a thread with no private mark and no
+    // chat (`channel:<key>`). The owner's private thread (KITH_ROOM its 1:1, or a resume of it) still sets a follow-up.
+    #[test]
+    fn an_owner_run_in_a_group_carries_the_room_and_cannot_set_a_follow_up() {
+        let t = open_table();
+        let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
+        let private = crate::agent::hq::room_of("echo", None, None);
+        assert_eq!(owner_group_room(None, Some(private.clone())), None, "a 1:1 is no group");
+        assert_eq!(owner_group_room(None, Some(String::new())), None);
+        assert_eq!(owner_group_room(None, None), None);
+        assert_eq!(owner_group_room(Some(ThreadRoom::Private), Some(group.clone())), None, "the thread record wins");
+        let pid = std::cell::Cell::new(10);
+        let call = |room: Option<String>, owner_channel: bool, line: Value| {
+            pid.set(pid.get() + 1);
+            let who = owner_env_identity("echo", "wk#1", None, owner_channel, room);
+            let mut l = line;
+            l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
+            authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
+        };
+        let follow_up = json!({"method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
+        let ask = |room: Option<String>, owner_channel: bool| call(room, owner_channel, follow_up.clone());
+        // Each line a group's text must not reach: a follow-up, asking another agent (`ask_agent`) and a standing job
+        // (`routine_add`); each is judged on the token the real mint gave.
+        let lines = [
+            ("followUp", follow_up.clone()),
+            ("askAgent", json!({"method": "askAgent", "agent": "coder", "task": "t"})),
+            ("routineAdd", json!({"method": "routineAdd", "every": 3600, "task": "t"})),
+        ];
+        let refused = |room: Option<String>, what: &str| {
+            for (method, line) in &lines {
+                let Err(Response::Line(got)) = call(room.clone(), false, line.clone()) else {
+                    panic!("{what}: {method} was not refused")
+                };
+                assert_eq!(
+                    (got["ok"].clone(), got["reason"].as_str()),
+                    (json!(false), Some("room")),
+                    "{what}: {method}"
+                );
+            }
+        };
+        refused(owner_group_room(None, Some(group.clone())), "the group's channel run");
+        refused(owner_group_room(Some(ThreadRoom::Group(group.clone())), None), "a resumed group thread");
+        refused(
+            owner_group_room(Some(ThreadRoom::Group("channel:t:1".to_owned())), None),
+            "a thread with no mark and no chat",
+        );
+        let job =
+            ask(owner_group_room(None, Some(private)), true).expect("the owner's private thread sets a follow-up");
+        assert_eq!((job.identity.room, job.identity.owner_channel), (None, true));
+        let job = ask(owner_group_room(Some(ThreadRoom::Private), None), false)
+            .expect("a resumed private thread sets a follow-up");
+        assert_eq!(job.identity.room, None);
+    }
+
+    // I6: a room's run that asks for a key opens no card and is told why; a plain guest's is still "not authorized".
+    #[test]
+    fn a_room_runs_secret_ask_is_refused_with_its_own_words() {
+        let t = open_table();
+        let room_run = |person: &str, members: &[&str]| RunIdentity {
+            room: Some("grp1".into()),
+            members: members.iter().map(|m| (*m).to_owned()).collect(),
+            ..id(person)
+        };
+        let g = RunGrant::issue(&t, room_run(&crate::chat::room_turn::room_person_id("grp1", 9), &["ann"])).unwrap();
+        g.bind_local(6);
+        let line = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
+        assert_eq!(
+            authorize(&t, line.to_string().as_bytes(), peer(6)),
+            Err(Response::refused(&room_secret_refusal("the owner"))),
+            "no card, and a reason the agent can pass on"
+        );
+        let said = room_secret_refusal("Ann");
+        assert!(said.contains("needs Ann, and that Ann can give you the key in your own chat with Ann"), "{said}");
+        assert!(!said.contains("Kai"), "the owner is named from the record, never a literal");
+        let mut plain = room_run("sam", &[]);
+        plain.run_id = "r-plain".into();
+        let g = RunGrant::issue(&t, plain).unwrap();
+        g.bind_local(7);
+        let line = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
+        assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(7)), Err(Response::refused("not authorized")));
     }
 
     // `feedTopics` and `feedEnd` are the owner run's alone: the room person's run that may `feedPost` is refused them, as
@@ -2182,8 +2383,13 @@ mod tests {
         };
         let g = RunGrant::issue(&t, who).unwrap();
         g.bind_local(8);
+        // The one other refusal with its own words (I6): a key can't be asked for in a room with guests.
+        let secret = json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"});
+        assert_eq!(
+            authorize(&t, secret.to_string().as_bytes(), peer(8)),
+            Err(Response::refused(&room_secret_refusal("the owner")))
+        );
         for line in [
-            json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"}),
             json!({"token": g.token, "method": "consumeOnce", "tool": "Bash", "input": {}}),
             json!({"token": g.token, "method": "cardsHistory"}),
         ] {

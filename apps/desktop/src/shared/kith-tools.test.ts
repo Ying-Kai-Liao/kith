@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canInstall, connectorStatusDetail, connectorStatusText, installName, parseAvailable, parseMarket, parsePreview, parseTools, removableSkill, skillHolders, targetBots } from './kith-tools.ts'
+import { canInstall, connectionAction, connectionLine, connectionState, problemsFirst, connectorStatusDetail, connectorStatusText, installName, parseAvailable, parseMarket, parsePreview, parseTools, removableSkill, skillHolders, targetBots } from './kith-tools.ts'
 import type { Bot } from './models.ts'
 
 const bot = (over: Partial<Bot>) => ({ id: 'b', kind: 'agent', name: 'B', hqAgent: 'b', ...over }) as Bot
@@ -83,4 +83,22 @@ test('a taken name needs another one before Install', () => {
   const free = parsePreview({ name: 'x' })
   assert.equal(installName(free, 'ignored'), null)
   assert.equal(canInstall(free, ''), true)
+})
+
+test('connection states, lines and controls follow the status words', () => {
+  const row = (status: string, description = 'Chat') => ({ status, description })
+  assert.deepEqual(['ok', 'not granted', 'signed out', 'missing secrets', 'unknown service', 'no such profile', 'odd'].map((s) => connectionState(row(s))),
+    ['connected', 'notConnected', 'signedOut', 'needsKey', 'gone', 'gone', 'other'])
+  assert.equal(connectionLine(row('ok'), 'Kit'), 'Chat')
+  assert.equal(connectionLine(row('not granted'), 'Kit'), 'Kit asks for it')
+  assert.equal(connectionLine(row('signed out'), 'Kit'), 'Sign in to use it')
+  assert.equal(connectionLine(row('unknown service'), 'Kit'), 'Not on this Mac any more')
+  assert.equal(connectionLine(row('odd'), 'Kit'), 'Odd')
+  assert.deepEqual(['ok', 'not granted', 'signed out', 'missing secrets', 'unknown service', 'odd'].map((s) => connectionAction(row(s))),
+    [null, 'Connect', 'Reconnect', 'Add key', null, null])
+})
+
+test('problemsFirst moves connected rows after the others and keeps each group in order', () => {
+  const got = problemsFirst([{ n: 1, status: 'ok' }, { n: 2, status: 'signed out' }, { n: 3, status: 'ok' }, { n: 4, status: 'not granted' }])
+  assert.deepEqual(got.map((r) => r.n), [2, 4, 1, 3])
 })

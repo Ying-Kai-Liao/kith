@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { isGroup, isWorking, type Bot } from '@shared/models'
+import { ROOM_NO_PROJECT, roomChipOf } from '@shared/place-folders'
 import { AgentIcon } from '../../components/AgentIcon'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
 import { IconButton, TabChoice } from '../../components/Controls'
@@ -15,7 +17,9 @@ import { MemoryCard } from '../bots/MemoryView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
 import { FollowUpsSection } from '../routines/FollowUpsSection'
 import { RoutinesView } from '../routines/RoutinesView'
+import { canHaveRoutines } from '@shared/quick-chat'
 import { MacChatButton } from './MacChatButton'
+import { RoomProjectSheet } from '../bots/PlaceFolderPicker'
 import { BotGuestAvatar } from '../../components/kith'
 import { botGuestsFor } from '../../store/bot-guests-store'
 import { useModel } from '../../lib/observable'
@@ -108,15 +112,18 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
 /** Details: about, cost, schedules and routines, projects, harness, skills. An hq bot's Kith details lead; without them the form's About card and the routines stand alone. */
 function DetailsBody({ botId, routineId, kith }: { botId: string; routineId: string | null; kith: KithInfoStore | null }) {
   // One list of routines: the Kith schedules rows KithDetails offers as `extra` would repeat them.
+  const store = useStore()
+  const offered = canHaveRoutines(store.bots.get(botId))
   const routines = () => <><FollowUpsSection botId={botId} /><RoutinesView botId={botId} initialId={routineId} /></>
   if (kith && !kith.unsupported && kith.info) {
-    return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={routines} />
+    // No `routines` for a built-in bot: KithDetails then draws neither the card nor the schedules (or their error).
+    return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={offered ? routines : undefined} />
   }
   return (
     <>
       {kith ? <KithDetails kith={kith} /> : null}
       <BotSettingsPanel botId={botId} part="often" />
-      {routines()}
+      {offered ? routines() : null}
     </>
   )
 }
@@ -146,6 +153,31 @@ function Identity({ bot, kith }: { bot: Bot; kith: KithInfoStore | null }) {
 }
 
 /** A group's agents and outside bots (Grok Bot's member list); clicking an agent opens its own chat. */
+/** The room's project, owner only, above the people: the same sheet as the header chip. */
+function RoomProjectRow({ groupId }: { groupId: string }) {
+  const store = useStore()
+  const [picking, setPicking] = useState(false)
+  const folder = store.roomFolder(groupId)
+  if (!folder) return null
+  const chip = roomChipOf(folder)
+  return (
+    <div className="room-project">
+      <div className="details-members-head">
+        <Text size="caption" weight="semibold" tone="secondary">PROJECT</Text>
+      </div>
+      <button className="member-row press room-project-row" onClick={() => setPicking(true)} aria-label={chip.aria}>
+        <span className="room-person-pic"><Icon name={folder.missing ? 'exclamationmark.triangle' : 'arrow.triangle.branch'} size={18} color={folder.missing ? 'var(--attention)' : 'var(--secondary)'} /></span>
+        <VStack as="span" gap={1} grow>
+          <span className="member-name">Project</span>
+          <Text size="compactSecondary" tone={folder.missing ? 'attention' : 'secondary'} truncate>{folder.inherited ? ROOM_NO_PROJECT : (folder.project ?? folder.name)}</Text>
+        </VStack>
+        <Icon name="chevron.right" size={10} weight="semibold" color="var(--tertiary)" />
+      </button>
+      <RoomProjectSheet groupId={groupId} open={picking} onClose={() => setPicking(false)} />
+    </div>
+  )
+}
+
 function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: Bot; editGroup: () => void; addMember: () => void; addPerson: (preset?: PersonPreset) => void }) {
   const store = useStore()
   // The owner's bot list names the outside bots and says where each runs.
@@ -154,6 +186,7 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
   const total = group.members.length
   return (
     <div className="details-members">
+      <RoomProjectRow groupId={group.id} />
       {store.isOwner ? <RoomPeopleSection group={group} openAdd={addPerson} /> : null}
       <div className="details-members-head">
         <Text size="caption" weight="semibold" tone="secondary">AGENTS AND BOTS</Text>

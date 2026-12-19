@@ -406,6 +406,46 @@ fn bad_call_model(value: &str) -> String {
     )
 }
 
+/// The engines a guest run can be switched to (`Engine::serves_guests`), as ids.
+fn guest_engines() -> Vec<&'static str> {
+    crate::engines::ENGINES
+        .iter()
+        .filter(|e| e.serves_guests())
+        .map(|e| e.id)
+        .collect()
+}
+
+/// What `kith AGENT set guest-harness|guest-model` takes, as the id to store (`""` forgets it): the engine must be one that
+/// serves guests, the model is checked like `ThreadEngine::ask` (at most 64 characters of letters, digits and `._:[]-`).
+fn guest_choice(key: &str, value: &str) -> Result<String, String> {
+    match (key, value) {
+        (_, "" | "default") => Ok(String::new()),
+        ("guest_harness", v) => crate::engines::find(v)
+            .filter(|e| e.serves_guests())
+            .map(|e| e.id.to_owned())
+            .ok_or_else(|| {
+                format!(
+                    "guest harness {} is not an engine that serves guests ({})",
+                    pyval::str_repr(v),
+                    guest_engines().join(", ")
+                )
+            }),
+        (_, v) => {
+            if v.chars().count() > 64
+                || !v
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._:[]-".contains(c))
+            {
+                return Err(format!(
+                    "guest model {} is not a model name (at most 64 characters: letters, digits and ._:[]-)",
+                    pyval::str_repr(v)
+                ));
+            }
+            Ok(v.to_owned())
+        }
+    }
+}
+
 /// `choose_global`: this Mac's choice for every agent; `default` or nothing forgets it.
 fn choose_global(ctx: &Ctx<'_>, key: &str, value: &str) -> Result<(), String> {
     edit(ctx, |s| {
@@ -440,7 +480,14 @@ fn choose(ctx: &Ctx<'_>, agent: &str, key: &str, value: &str) -> Result<(), Stri
             ));
         }
         let agents = sub(s, "agents");
-        let value = if key == "call_model" && value == "default" {
+        let guest = if key.starts_with("guest_") {
+            guest_choice(key, value)?
+        } else {
+            String::new()
+        };
+        let value = if key.starts_with("guest_") {
+            guest.as_str()
+        } else if key == "call_model" && value == "default" {
             ""
         } else {
             value
@@ -482,6 +529,8 @@ fn set_json(
     let name = match key {
         "permission_mode" => "permission",
         "call_model" => "call-model",
+        "guest_harness" => "guest-harness",
+        "guest_model" => "guest-model",
         "at_limit" => "at-limit",
         _ => "limit",
     };
@@ -673,7 +722,14 @@ pub fn run(ctx: &Ctx<'_>, env: Env, args: &[String]) -> Out {
             Out::line(&pyjson::dumps(&json!({"limit": limit, "at": mode})))
         }
         ["set", key, rest @ ..] if matches!(rest.len(), 1 | 2) => {
-            if !["permission_mode", "call_model", "at_limit"].contains(key)
+            if ![
+                "permission_mode",
+                "call_model",
+                "at_limit",
+                "guest_harness",
+                "guest_model",
+            ]
+            .contains(key)
                 || (rest.len() == 1 && *key != "call_model")
             {
                 return Out::fail(&format!(
@@ -689,6 +745,9 @@ pub fn run(ctx: &Ctx<'_>, env: Env, args: &[String]) -> Out {
             } else {
                 done(choose_global(ctx, key, rest[0]))
             }
+        }
+        [key @ ("guest_harness" | "guest_model"), agent] => {
+            Out::line(stored(ctx, agent, key).as_str().unwrap_or_default())
         }
         [key, rest @ ..] if rest.len() <= 1 && (KEYS.contains(key) || *key == "pin") => {
             let agent = rest.first().copied().unwrap_or("");

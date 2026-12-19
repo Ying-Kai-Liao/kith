@@ -84,6 +84,25 @@ async fn a_revoked_persons_agent_call_is_refused_even_with_the_row() {
 }
 
 #[tokio::test]
+async fn a_person_revoked_in_the_core_and_a_bot_of_theirs_under_an_old_id_are_refused() {
+    // A switched Mac asks the core (`people.secretsView`), which writes a revoke or a suspend as `{"at": <when>}`.
+    let grants = json!({"scout@sam": {"linear": "linear/sam"}, "scout@sambot": {"linear": "linear/sambot"}});
+    let mut view = tables(
+        &grants,
+        &json!({"kai": {"owner": true}, "sam": {"was": ["s1"], "revoked": {"at": 1_765_000_000}}, "sambot": {"bot_of": "s1"}}),
+    );
+    view["profiles"] = json!({"linear/sam": {"person": "sam"}, "linear/sambot": {"person": "sambot"}});
+    let p = Pinned::new(&tables(&json!({}), &people())).await;
+    *TEST_VIEW.lock().unwrap() = Some(Ok(view));
+    for person in ["sam", "s1", "sambot"] {
+        let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": person})).await;
+        assert!(said.contains("access was removed"), "{person}: {said}");
+        let said = p.refused("connectorRuntime", json!({"id": "linear", "agent": "scout", "person": person})).await;
+        assert!(said.contains("access was removed"), "{person}: {said}");
+    }
+}
+
+#[tokio::test]
 async fn a_guest_run_without_an_owner_made_row_is_refused_though_the_agent_holds_it() {
     let p = Pinned::new(&tables(&json!({"scout": {"linear": "linear/host"}}), &people())).await;
     let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": "sam"})).await;
@@ -127,4 +146,42 @@ async fn a_core_that_does_not_answer_refuses_and_never_allows() {
     // The owner's own terminal needs no grant, so it does not wait on the core.
     let said = p.refused("connectorTarget", json!({"id": "linear"})).await;
     assert_eq!(said, "unknown connector");
+}
+
+/// revoke-person R7 for connectors (the model's `ConnGate`): the cloud has recorded a revoke of Sam that this host has
+/// not pulled, so the tables still let her through; her agent's call is refused until the pull lands, and refused for
+/// the revoke after it. The owner's calls don't wait on the cloud.
+#[tokio::test]
+async fn a_guest_call_waits_for_the_pull_and_a_revoke_not_yet_pulled_lets_nothing_through() {
+    use crate::remote::sync_lease;
+    let grants = json!({"scout": {"linear": "linear/host"}, "scout@sam": {"linear": "linear/sam"}});
+    let mut t = tables(&grants, &people());
+    t["profiles"] = json!({"linear/sam": {"person": "sam"}});
+    let p = Pinned::new(&t).await;
+    let sam = json!({"id": "linear", "agent": "scout", "person": "sam"});
+    assert_eq!(p.refused("connectorTarget", sam.clone()).await, "unknown connector", "in sync, Sam's call goes on");
+
+    sync_lease::changed(&p.0.hub);
+    for method in ["connectorTarget", "connectorRuntime"] {
+        let said = p.refused(method, sam.clone()).await;
+        assert!(said.contains("catching up with the Kith cloud"), "{method}: {said}");
+    }
+    let said =
+        p.refused("composioCall", json!({"connector": "linear", "name": "x", "agent": "scout", "person": "sam"})).await;
+    assert!(said.contains("catching up with the Kith cloud"), "{said}");
+    let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout"})).await;
+    assert_eq!(said, "unknown connector", "the owner's run doesn't wait on the cloud");
+
+    // The pull lands while a call waits: the call reads the tables it applied.
+    let mark = sync_lease::mark(&p.0.hub);
+    t["people"]["sam"]["revoked"] = json!({"at": 1_765_000_000});
+    p.set(&t);
+    let hub = p.0.hub.clone();
+    let landed = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        sync_lease::pulled(&hub, mark);
+    });
+    let said = p.refused("connectorTarget", sam.clone()).await;
+    assert!(said.contains("access was removed"), "{said}");
+    landed.await.unwrap();
 }

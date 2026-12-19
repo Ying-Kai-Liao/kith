@@ -4,6 +4,7 @@
 import type { GrantedAgent } from './mac-role.ts'
 import { decodeBotStatus, type BotStatus, type Entry as ContractEntry, type Received } from './host-contract.gen.ts'
 import type { RichCard } from './rich-card.ts'
+import type { ConnectRequest } from './connect-card.ts'
 import type { SecretAccount, SecretRequest } from './secret-card.ts'
 import { normalizeFolder, type PlaceFolder } from './place-folders.ts'
 import type { Topic } from './topics.ts'
@@ -357,10 +358,12 @@ export interface EntryData {
   /** permission, answered with This session; or tool, a call that grant let through. */
   sessionGrant?: SessionGrant
   /** permission: an Access or Key card for a service key (shared/secret-card.ts). Never a value. */
-  card?: 'account' | 'key'
+  card?: 'account' | 'key' | 'connect'
   /** A card drawn over the entry, its `text` being the twin (shared/rich-card.ts). Not the permission `card` above. */
   richCard?: RichCard
   secret?: SecretRequest
+  /** permission, card "connect": the one-tap Connect card (shared/connect-card.ts). */
+  connect?: ConnectRequest
   accounts?: SecretAccount[]
   entries?: PlanItem[]
   /** notice: info | error | divider */
@@ -533,6 +536,8 @@ export interface Hello {
   analytics?: boolean
   /** For an invited person: the agents the owner gave them. Absent from an owner's hello and from a host before roles. */
   grantedAgents?: GrantedAgent[] | null
+  /** True when this computer forgets a member who left: the Mac shows Leave only to one that says so. */
+  memberLeave?: boolean | null
 }
 
 /** Events only the desktop app knows about; the host records everything else from API calls. */

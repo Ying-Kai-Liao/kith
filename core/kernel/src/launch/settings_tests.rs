@@ -1199,3 +1199,59 @@ fn the_run_network_rule_is_the_owners_unless_a_reader_is_not_open() {
         assert!(!settings::run_network(false, reads, open), "a guest never");
     }
 }
+
+/// The folder of the role's `inbox:` file is the owner's to write (so a run clears the inbox it read), on Claude and in a
+/// codex box alike; a guest's run never gets it, nor a folder that would open the home folder or kith's own.
+#[test]
+fn the_owner_writes_the_folder_of_its_inbox_and_a_guest_never_does() {
+    let t = Tree::new();
+    t.put("home/Library/Mobile Documents/icloud/hq/inbox.txt", "x\n");
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: true\ninbox: ~/Library/Mobile Documents/icloud/hq/inbox.txt   # links to file\n",
+    );
+    let inbox = real(&t, "home/Library/Mobile Documents/icloud/hq");
+    // The boxed codex run (a reader) and the owner's Claude run, which also gets the Edit rule.
+    let boxed = t.codex("kith/agents/echo", &[]).unwrap();
+    assert!(boxed.codex_box.is_some());
+    assert!(boxed.add_dirs.contains(&inbox), "{:?}", boxed.add_dirs);
+    let out = t.settings(&Member::owner(), "").unwrap();
+    assert!(out.add_dirs.contains(&inbox), "{:?}", out.add_dirs);
+    let allow = strs(&out.settings.unwrap()["permissions"]["allow"]);
+    assert!(allow.contains(&format!("Edit(/{inbox}/**)")), "{allow:?}");
+    // An unboxed codex run of the owner too.
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: false\ninbox: ~/Library/Mobile Documents/icloud/hq/inbox.txt\n",
+    );
+    let open = t.codex("kith/agents/echo", &[]).unwrap();
+    assert!(open.codex_box.is_none());
+    assert!(open.add_dirs.contains(&inbox), "{:?}", open.add_dirs);
+    // A guest: not in its folders, rules or sandbox.
+    let g = t.settings(&t.guest("sam", "default"), "").unwrap();
+    assert!(!g.add_dirs.contains(&inbox), "{:?}", g.add_dirs);
+    assert!(!g.settings.unwrap().to_string().contains("icloud"));
+    // The home folder itself, a folder that holds it, a folder of kith's, and one that does not exist add nothing.
+    let runs = |caps: &str| {
+        t.put("kith/agents/echo/role/capabilities.yaml", caps);
+        [
+            t.codex("kith/agents/echo", &[]).unwrap().add_dirs,
+            t.settings(&Member::owner(), "").unwrap().add_dirs,
+        ]
+    };
+    let none = runs("reads_others: true\n");
+    let root = t.root.to_string_lossy().into_owned();
+    for file in [
+        "~/inbox.txt".to_owned(),
+        format!("{root}/inbox.txt"),
+        format!("{root}/kith/state/inbox.txt"),
+        "~/nowhere/inbox.txt".to_owned(),
+        "Library/inbox.txt".to_owned(),
+    ] {
+        assert_eq!(
+            runs(&format!("reads_others: true\ninbox: {file}\n")),
+            none,
+            "{file}"
+        );
+    }
+}

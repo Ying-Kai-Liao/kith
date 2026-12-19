@@ -16,7 +16,7 @@ const snapshot: HostSnapshot = {
   dev: false,
   logPath: '',
 }
-const account: AccountState = { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false }
+const account: AccountState = { ready: true, configured: false, busy: false, error: null, user: null, cloudURL: null, appleSignIn: false, accounts: [], multiple: false }
 const updates: UpdateState = {
   supported: false, checking: false, availableVersion: null, downloadPercent: null, staged: false, installing: false,
   autoCheck: false, autoDownload: false, lastCheck: null, error: null, waitingForApp: null,
@@ -29,8 +29,8 @@ const bridge: KithBridge = {
   hostPort: 19224,
   appVersion: version,
   computerName: HOST_NAME,
-  // Opens the group at launch, like the website's screenshot.
-  debugOpen: 'Ship room',
+  // Opens the group at launch, like the website's screenshot; `?chat` opens Resource-manager (Screens' chat page).
+  debugOpen: /[?&]chat\b/.test(location.search) ? 'resource-manager' : 'Ship room',
   host: {
     snapshot: async () => snapshot,
     onChange: none,
@@ -55,6 +55,7 @@ const bridge: KithBridge = {
     onChange: none,
     signIn: unavailable,
     signOut: async () => {},
+    switchTo: async () => {},
     setProfileImage: async () => 'Changing your photo is unavailable in the demo.',
     token: unavailable,
   },
@@ -151,8 +152,11 @@ try {
   localStorage.setItem('githubStarAsk', JSON.stringify({ kind: 'done' }))
 } catch {}
 
-// The dark palette everywhere (vite.demo.config.ts does the same for the CSS).
-const matchMedia = window.matchMedia.bind(window)
-window.matchMedia = (query) => matchMedia(query.includes('prefers-color-scheme: dark') ? 'all' : query)
+// The dark palette everywhere (vite.demo.config.ts does the same for the CSS). `?system` keeps the browser's own
+// scheme, which Screens uses to shoot the chat page in both.
+if (!/[?&]system\b/.test(location.search)) {
+  const matchMedia = window.matchMedia.bind(window)
+  window.matchMedia = (query) => matchMedia(query.includes('prefers-color-scheme: dark') ? 'all' : query)
+}
 
 window.kith = bridge

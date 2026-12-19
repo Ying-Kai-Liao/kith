@@ -231,3 +231,49 @@ async fn a_backup_that_is_spent_too_marks_itself_and_the_next_answers() {
     assert!(r.backups.is_out("claude") && r.backups.is_out("codex") && !r.backups.is_out("claude:work"));
     assert!(r.fake.posts()[0].1.contains("answered by claude:work"));
 }
+
+/// A guest of a codex agent runs on Claude Code (the kernel switches it): the run names no account of the chain, as
+/// each is codex's and the kernel refuses it for a guest; the owner's run still names the host's pick.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_of_a_codex_agent_names_no_account_and_the_owner_names_codex() {
+    let r = Rig::new();
+    let row = |id: &str| {
+        json!({"id": id, "harness": id.split(':').next().unwrap(), "account": null, "kind": "subscription",
+        "status": "ready", "ready": true, "why": null})
+    };
+    let doc = json!({"version": 1, "agent": "shop", "harness": "codex", "policy": "fill", "pin": null,
+        "cross_harness": false, "main": "codex", "order": ["codex", "claude"], "candidates": ["codex", "claude"],
+        "all_out": false, "skipped": [], "own": null, "accounts": [row("codex"), row("claude")]});
+    r.put("accounts", &doc);
+    let view = crate::agent::backups::KernelAccounts::parse(&doc, r.backups.now()).unwrap();
+    assert!(r.backups.begin_refresh("shop"));
+    r.backups.end_refresh("shop", Some(view.chain.clone()));
+    assert!(r.backups.apply_kernel(&view, r.backups.generation()));
+    assert!(r.backups.kernel_keeps_marks());
+
+    r.send(&Rig::msg("2", "@shop milk please")).await;
+    answered(&r, 1).await;
+    r.send(&Rig::msg("1", "@shop owner task")).await;
+    answered(&r, 2).await;
+    let calls: Vec<Value> = r.calls("kith").into_iter().filter(|c| c["backups_json"].is_null()).collect();
+    assert_eq!(calls[0]["person"], "guest");
+    assert!(calls[0]["backup"].is_null(), "the guest's run names no account: {:?}", calls[0]);
+    assert!(calls[1]["person"].is_null());
+    assert_eq!(calls[1]["backup"], "codex", "the owner's run names the host's pick");
+}
+
+/// A guest's run that hits a usage limit on its switched engine marks no account of the chain out and moves to none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_of_a_codex_agent_out_of_usage_marks_nothing_and_moves_nowhere() {
+    let r = Rig::new();
+    let primary = ChainEntry { kind: "primary".into(), ..entry("codex") };
+    let entries = vec![primary, entry("claude:work")];
+    r.put("chain", &json!({"chain": entries}));
+    assert!(r.backups.begin_refresh("shop"));
+    r.backups.end_refresh("shop", Some(entries));
+    depleted(&r, &["primary"]);
+    r.send(&Rig::msg("2", "@shop milk please")).await;
+    answered(&r, 1).await;
+    assert_eq!(runs(&r), [None], "one run, on no entry of the chain");
+    assert!(r.backups.out().is_empty(), "nothing marked out: {:?}", r.backups.out());
+}

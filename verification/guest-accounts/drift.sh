@@ -15,7 +15,7 @@ set -euo pipefail
 # after the core's removal, so a forget that failed part-way is retried by the next pull (Gone stays one step: the model
 # has no partial forget, and the retry only finishes what Gone does). Model unchanged, every row as before. Not modelled:
 # G6, an owner run refusing a profile that is a guest's (grants.rs; the model's runs are guest runs).
-SYNC=5c47197e69e2cc316daf885b7b3066da4796e96c
+SYNC=fadb461ea37f0ae208dcc4200df2f0b2d8eefe70
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest

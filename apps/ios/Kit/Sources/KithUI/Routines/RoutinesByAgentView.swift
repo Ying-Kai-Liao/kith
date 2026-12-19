@@ -43,15 +43,18 @@ public struct RoutinesByAgentView: View {
         store.bots.values.filter { !$0.isGroup }.reduce(into: [:]) { $0[$1.id] = $1.name }
     }
 
-    /// The computer's kith agents, by name (every agent when none says it is one).
+    private var lookup: KithAgentLookup { KithAgentLookup(store.bots.values) }
+
+    /// The computer's kith agents, by name (every agent when none says it is one); a built-in one keeps nothing, so no
+    /// routine is made for it.
     private var agents: [Bot] {
-        let all = store.bots.values.filter { !$0.isGroup }
+        let all = store.bots.values.filter { !$0.isGroup && !$0.builtin }
         let kith = all.filter { $0.hqAgent != nil }
         return (kith.isEmpty ? all : kith).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     public var body: some View {
-        let groups = KithScheduleGroup.busiestFirst(KithScheduleGroup.group(listing, names: names))
+        let groups = KithScheduleGroup.busiestFirst(KithScheduleGroup.group(listing, lookup: lookup))
         let followUps = KithFollowUps.group(jobs: listing.schedules, ended: listing.followUpsEnded)
         let plain = KithFollowUps.plain(listing.schedules)
         let canCreate = !store.isOffline && !agents.isEmpty
@@ -67,7 +70,7 @@ public struct RoutinesByAgentView: View {
                 FollowUpsSection(followUps: followUps, store: store) { _ in await load(refresh: true) }
                 sections(groups, plain: plain)
                 if let error { PageErrorLine(error) }
-                if !plain.isEmpty { PageFooter("Each run posts in its agent's chat.") }
+                if !plain.isEmpty { PageFooter("Each run posts in its agent’s chat.") }
             }
             if loaded, !plain.isEmpty || !followUps.coming.isEmpty {
                 page.summary { summary(groups, plain: plain, followUps: followUps) }
@@ -78,7 +81,7 @@ public struct RoutinesByAgentView: View {
         .refreshable { await load(refresh: true) }
         .navigationDestination(item: $opened) { ref in
             if let job = listing.schedules.first(where: { $0.botId == ref.botId && $0.id == ref.routineId }) {
-                RoutinePage(botId: ref.botId, job: job, agentName: names[ref.botId] ?? job.agent ?? ref.botId, back: "Routines",
+                RoutinePage(botId: ref.botId, job: job, agentName: lookup.bot(id: ref.botId, agent: job.agent)?.name ?? job.agent ?? ref.botId, back: "Routines",
                             changed: { Task { await load(refresh: true) } })
                     .environment(store)
             }
@@ -113,7 +116,7 @@ public struct RoutinesByAgentView: View {
             PageEmptyLine("No routines yet.", hint: "Ask an agent in its chat, or tap + to make one.")
         }
         ForEach(groups) { group in
-            PageSection(group.title, picture: { face(group.id) }, accessory: {
+            PageSection(group.title, picture: { face(group) }, accessory: {
                 if !group.schedules.isEmpty { PageSectionCount(text: "\(group.schedules.count)") }
             }) {
                 if !group.schedules.isEmpty {
@@ -126,13 +129,19 @@ public struct RoutinesByAgentView: View {
                         }
                     }
                 }
-                if group.error != nil { loadErrorLine(group.title) }
+                if group.error != nil { loadErrorLine() }
             }
         }
     }
 
-    @ViewBuilder private func face(_ id: String) -> some View {
-        if let bot = store.bots[id] { BotAvatar(bot: bot, size: 26) } else { TileIcon(systemName: "person") }
+    /// The agent's avatar (found by bot id, then by `hqAgent`), else its initial on the panel colour: never a person glyph,
+    /// which means a human here.
+    @ViewBuilder private func face(_ group: KithScheduleGroup) -> some View {
+        if let bot = lookup.bot(id: group.id, agent: group.agent) {
+            BotAvatar(bot: bot, size: 26)
+        } else {
+            InitialFace(text: group.title, size: 26)
+        }
     }
 
     /// "16 routines · 4 follow-ups · 1 failed", then "On 6 agents · next at 12:00".
@@ -149,7 +158,7 @@ public struct RoutinesByAgentView: View {
         }
         return SummaryRow(primary: primary, warning: failed > 0 ? "\(failed) failed" : nil, secondary: plain.isEmpty ? nil : secondary, action: nil) {
             ForEach(withRoutines.prefix(3)) { group in
-                face(group.id).overlay(Circle().strokeBorder(Palette.background, lineWidth: 2).padding(-1))
+                face(group).overlay(Circle().strokeBorder(Palette.background, lineWidth: 2).padding(-1))
             }
         }
     }
@@ -234,9 +243,9 @@ public struct RoutinesByAgentView: View {
 
 private extension RoutinesByAgentView {
     /// Muted, not red: the faces and the one amber word are the only colour on the page (board R1/R3).
-    func loadErrorLine(_ title: String) -> some View {
+    func loadErrorLine() -> some View {
         HStack(spacing: 6) {
-            Text("Couldn't read \(title)'s routines.").font(.footnote).foregroundStyle(Palette.secondary)
+            Text("Couldn’t read the routines.").font(.footnote).foregroundStyle(Palette.secondary)
             Button("Try again") { Task { await load(refresh: true) } }
                 .font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).buttonStyle(PressScale())
         }

@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "f5842edff49b83a326e15280196c865d3287846265ef746ec9c8d1c736d36bea"
+    public static let sha256 = "276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -968,6 +968,15 @@ public struct PersonRevoked: Codable, Hashable, Sendable {
     }
 }
 
+/// The value to set, not a toggle.
+public struct ContactMute: Codable, Hashable, Sendable {
+    public var muted: Bool
+
+    public init(muted: Bool) {
+        self.muted = muted
+    }
+}
+
 /// The other account of a contact, as that account's name and email are known.
 public struct ContactPerson: Codable, Hashable, Sendable {
     public var userId: String
@@ -1043,8 +1052,9 @@ public struct Contact: Codable, Hashable, Sendable {
     public var via: ContactVia?
     public var enderUserId: String?
     public var mayUndo: Bool?
+    public var muted: Bool?
 
-    public init(contactId: String, other: ContactPerson, role: ContactRole, epoch: Int64, base: Int64, live: Bool, paused: Bool? = nil, endedBy: ContactEndedBy? = nil, endedAt: Int64? = nil, directory: ContactDirectory? = nil, via: ContactVia? = nil, enderUserId: String? = nil, mayUndo: Bool? = nil) {
+    public init(contactId: String, other: ContactPerson, role: ContactRole, epoch: Int64, base: Int64, live: Bool, paused: Bool? = nil, endedBy: ContactEndedBy? = nil, endedAt: Int64? = nil, directory: ContactDirectory? = nil, via: ContactVia? = nil, enderUserId: String? = nil, mayUndo: Bool? = nil, muted: Bool? = nil) {
         self.contactId = contactId
         self.other = other
         self.role = role
@@ -1058,6 +1068,7 @@ public struct Contact: Codable, Hashable, Sendable {
         self.via = via
         self.enderUserId = enderUserId
         self.mayUndo = mayUndo
+        self.muted = muted
     }
 }
 
@@ -1322,6 +1333,7 @@ public enum CloudPath {
     public static let pcInbox = "v1/pc/inbox"
     public static let pcAck = "v1/pc/ack"
     public static func endContact(_ contactId: String) -> String { "v1/contacts/\(contactId)/end" }
+    public static func setContactMute(_ contactId: String) -> String { "v1/contacts/\(contactId)/mute" }
     public static func undoEndContact(_ contactId: String) -> String { "v1/contacts/\(contactId)/undo" }
     public static let hostPcInbox = "v1/host/pc/inbox"
     public static let hostPcAck = "v1/host/pc/ack"
@@ -1483,6 +1495,7 @@ extension CloudContract {
         case "InvitePreviewAnswer": _ = try d.decode(InvitePreviewAnswer.self, from: data)
         case "PersonRevoke": _ = try d.decode(PersonRevoke.self, from: data)
         case "PersonRevoked": _ = try d.decode(PersonRevoked.self, from: data)
+        case "ContactMute": _ = try d.decode(ContactMute.self, from: data)
         case "ContactPerson": _ = try d.decode(ContactPerson.self, from: data)
         case "DirectoryDevice": _ = try d.decode(DirectoryDevice.self, from: data)
         case "DirectoryComputer": _ = try d.decode(DirectoryComputer.self, from: data)

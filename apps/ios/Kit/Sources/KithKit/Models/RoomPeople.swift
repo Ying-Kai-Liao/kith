@@ -276,6 +276,10 @@ public enum MemberRoomLogic {
         return name.isEmpty ? ownerLabel : name
     }
 
+    /// The Leave confirmation, shared by the room info page and the ••• menu.
+    public static func leaveTitle(room: String) -> String { "Leave \(room)?" }
+    public static func leaveMessage(room: String, owner: String) -> String { "You stop seeing \(room). \(capitalized(owner)) can add you again." }
+
     public static func capitalized(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
 
     public static func startLines(room: String, owner: String = ownerLabel) -> [String] { ["You see \(room) from when \(owner) added you.", "\(capitalized(owner)) sees everything said here."] }

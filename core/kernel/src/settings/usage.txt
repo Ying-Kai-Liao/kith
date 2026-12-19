@@ -7,6 +7,9 @@ kith's own settings: kith-wide, not secret, for this Mac.
   kith_settings.py set call_model [AGENT] MODEL     the model voice-call turns run on: for one agent (kith AGENT set call-model
                                   MODEL), or without AGENT for every agent. 'default' (or '') forgets the choice; 'own' means
                                   the agent's own model, so a call changes nothing about which model answers
+  kith_settings.py set guest_harness|guest_model AGENT VALUE   what a guest's run of the agent runs on when the agent's own engine
+                                  can't serve guests (kith AGENT set guest-harness H, set guest-model M). 'default' forgets it
+  kith_settings.py guest_harness|guest_model AGENT   print the agent's choice, empty when there is none
 
 Settings that are kith's, not one agent's (its settings.json), one account's (kith-auth) or one entry point's (an env
 var such as KITH_BRIDGE_PERMISSION_MODE). The file is this Mac's and is never committed, like secrets/env: what an
@@ -45,6 +48,12 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     Claude Code takes ("sonnet", "haiku", "opus"), or "own" for the agent's own model. Default "sonnet":
                     a call wants a quick reply. agents.<agent>.call_model replaces it for that agent. Schedules, channels
                     and typed messages never use it
+  guest_harness     agents.<agent>.guest_harness: the engine a person who is not the owner runs the agent on when the agent's own
+                    engine (agent.md harness:, say codex) can't serve guests. Only an engine that can hold a guest to kith's rules
+                    (today claude) is accepted. Without it: claude. The owner's runs keep the agent's own engine
+  guest_model       agents.<agent>.guest_model: the model of that switched run (at most 64 characters: letters, digits and
+                    ._:[]-). Without it: the engine's default model; the agent's own model is never passed on. A model the
+                    person's membership names still wins if the guest engine takes it
 
   limit             agents.<agent>.limit: a monthly limit in dollars at API prices for the agent's runs (kith AGENT set
                     limit N|none). No key, no limit. A calendar month counts; every run of the agent counts (kith-cost
@@ -67,6 +76,8 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     sandbox even when it reads other people's text, at the owner's word (a page it reads could make it
                     send what it holds to a URL). Missing, unreadable or any other value: only a reads_others: false
                     agent's owner run has network (kith_settings.py network-open CAPS_FILE prints 1 or 0)
+  inbox             capabilities.yaml `inbox: FILE`: the owner's runs write FILE's folder, so they can clear the inbox they read
+                    (kith_settings.py inbox-dirs CAPS_FILE [ROOT...] prints it; never the home folder or one holding a ROOT)
 
   kith_settings.py accounts [AGENT]  the set that applies (the agent's own, else the global one), one id per line
   kith_settings.py account_policy    fill or spread

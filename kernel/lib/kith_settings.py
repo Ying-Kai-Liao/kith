@@ -8,6 +8,9 @@
   kith_settings.py set call_model [AGENT] MODEL     the model voice-call turns run on: for one agent (kith AGENT set call-model
                                   MODEL), or without AGENT for every agent. 'default' (or '') forgets the choice; 'own' means
                                   the agent's own model, so a call changes nothing about which model answers
+  kith_settings.py set guest_harness|guest_model AGENT VALUE   what a guest's run of the agent runs on when the agent's own engine
+                                  can't serve guests (kith AGENT set guest-harness H, set guest-model M). 'default' forgets it
+  kith_settings.py guest_harness|guest_model AGENT   print the agent's choice, empty when there is none
 
 Settings that are kith's, not one agent's (its settings.json), one account's (kith-auth) or one entry point's (an env
 var such as KITH_BRIDGE_PERMISSION_MODE). The file is this Mac's and is never committed, like secrets/env: what an
@@ -46,6 +49,12 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     Claude Code takes ("sonnet", "haiku", "opus"), or "own" for the agent's own model. Default "sonnet":
                     a call wants a quick reply. agents.<agent>.call_model replaces it for that agent. Schedules, channels
                     and typed messages never use it
+  guest_harness     agents.<agent>.guest_harness: the engine a person who is not the owner runs the agent on when the agent's own
+                    engine (agent.md harness:, say codex) can't serve guests. Only an engine that can hold a guest to kith's rules
+                    (today claude) is accepted. Without it: claude. The owner's runs keep the agent's own engine
+  guest_model       agents.<agent>.guest_model: the model of that switched run (at most 64 characters: letters, digits and
+                    ._:[]-). Without it: the engine's default model; the agent's own model is never passed on. A model the
+                    person's membership names still wins if the guest engine takes it
 
   limit             agents.<agent>.limit: a monthly limit in dollars at API prices for the agent's runs (kith AGENT set
                     limit N|none). No key, no limit. A calendar month counts; every run of the agent counts (kith-cost
@@ -68,6 +77,8 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     sandbox even when it reads other people's text, at the owner's word (a page it reads could make it
                     send what it holds to a URL). Missing, unreadable or any other value: only a reads_others: false
                     agent's owner run has network (kith_settings.py network-open CAPS_FILE prints 1 or 0)
+  inbox             capabilities.yaml `inbox: FILE`: the owner's runs write FILE's folder, so they can clear the inbox they read
+                    (kith_settings.py inbox-dirs CAPS_FILE [ROOT...] prints it; never the home folder or one holding a ROOT)
 
   kith_settings.py accounts [AGENT]  the set that applies (the agent's own, else the global one), one id per line
   kith_settings.py account_policy    fill or spread
@@ -84,6 +95,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from kith_paths import paths  # noqa: E402  the one place that knows where kith's folders are
 
 FILE = paths()['KITH_MACHINE'] / 'settings.json'
+GUEST_KEYS = ('guest_harness', 'guest_model')   # agents.<a>.guest_harness|guest_model: what a guest of the agent runs on
 DEFAULTS = {'permission_mode': 'auto', 'plugins': [], 'call_model': 'sonnet', 'account_policy': 'fill', 'accounts': []}
 CHOICES = {'permission_mode': ('default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'),
            'at_limit': ('ask', 'tell', 'hold'), 'account_policy': ('fill', 'spread')}
@@ -142,6 +154,30 @@ def network_open(caps_file):
     except (OSError, ValueError):
         return False
     return bool(re.search(r'^network: *open\b', text, re.M))
+
+
+def inbox_dirs(caps_file, roots=()):
+    """The folder of the `inbox:` file the agent's capabilities.yaml declares (`~/` is the home folder), as written and
+    resolved, once each: the owner's run writes it to clear the inbox it read. Nothing when there is no such line, the
+    folder does not exist, or it is the home folder, holds it, or holds one of `roots` (kith's own folders).
+    The Rust launch's twin is launch/settings.rs inbox_dirs."""
+    try:
+        text = open(caps_file).read()
+    except (OSError, ValueError):
+        return []
+    m = re.search(r'^inbox:(.*)$', text, re.M)
+    if not m:
+        return []
+    f = m.group(1).split(' #')[0].strip().strip('"\'')
+    f = os.path.join(os.path.expanduser('~'), f[2:]) if f.startswith('~/') else f
+    d = os.path.dirname(f)
+    if not os.path.isabs(d) or not os.path.isdir(d):
+        return []
+    real = os.path.realpath(d)
+    holds = lambda x: x == real or x.startswith(real.rstrip('/') + '/')
+    if any(holds(os.path.realpath(r)) for r in (os.path.expanduser('~'), *roots) if r):
+        return []
+    return list(dict.fromkeys([d, real]))
 
 
 def cap_mode(mode, caps_file):
@@ -318,6 +354,25 @@ def call_model(agent=None):
     return '' if chosen in ('own', 'default') else chosen.strip()
 
 
+# The engines that can hold a guest run to kith's rules (core/kernel/src/engines.rs `serves_guests`: today Claude Code only),
+# by id and alias; a guest run of an agent whose own engine can't serve guests is switched to one of them.
+GUEST_ENGINES = {'claude': 'claude', 'claude-code': 'claude'}
+
+
+def guest_choice(key, value):
+    """What `kith AGENT set guest-harness|guest-model` stores for `value` ('' forgets it): the engine must be one that serves
+    guests, the model is checked like ThreadEngine::ask (at most 64 characters: letters, digits and ._:[]-)."""
+    if value in ('', 'default'):
+        return ''
+    if key == 'guest_harness':
+        if value not in GUEST_ENGINES:
+            raise ValueError(f'guest harness {value!r} is not an engine that serves guests ({", ".join(sorted(set(GUEST_ENGINES.values())))})')
+        return GUEST_ENGINES[value]
+    if len(value) > 64 or not re.fullmatch(r'[A-Za-z0-9._:\[\]-]+', value):
+        raise ValueError(f'guest model {value!r} is not a model name (at most 64 characters: letters, digits and ._:[]-)')
+    return value
+
+
 def choose_global(key, value):
     """Record this Mac's choice for every agent; 'default' or '' forgets it. Keeps the rest of the file."""
     with locked():
@@ -342,6 +397,8 @@ def choose(agent, key, value):
         if key in CHOICES and value not in CHOICES[key] + ('',):
             raise ValueError(f'{key} {value!r} is not one of {", ".join(CHOICES[key])}')
         agents = s.setdefault('agents', {})
+        if key in GUEST_KEYS:
+            value = guest_choice(key, value)
         if key == 'call_model' and value == 'default':
             value = ''
         if key == 'call_model' and value and not valid_call_model(value):
@@ -571,7 +628,8 @@ def stored(agent, key):
 def set_with_json(key, agent, value, setter):
     """`kith A set ... --json`: run the setter, print {agent, setting, value, previous, changed}; an error is
     {"ok": false, "error": ...} on stdout, exit 1 as without --json, nothing on stderr."""
-    name = {'permission_mode': 'permission', 'call_model': 'call-model', 'at_limit': 'at-limit', 'limit': 'limit'}[key]
+    name = {'permission_mode': 'permission', 'call_model': 'call-model', 'at_limit': 'at-limit', 'limit': 'limit',
+            'guest_harness': 'guest-harness', 'guest_model': 'guest-model'}[key]
     try:
         before = stored(agent, key)
         setter()
@@ -615,12 +673,15 @@ if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == 'network-open':
         print(1 if network_open(sys.argv[2]) else 0)
         sys.exit(0)
+    if len(sys.argv) >= 3 and sys.argv[1] == 'inbox-dirs':   # inbox-dirs CAPS_FILE [ROOT...]
+        print('\n'.join(inbox_dirs(sys.argv[2], sys.argv[3:])))
+        sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == 'limit':
         amount, at = limit(sys.argv[2])
         print(json.dumps({'limit': amount, 'at': at}))
         sys.exit(0)
     if len(sys.argv) in (4, 5) and sys.argv[1] == 'set':   # set KEY [AGENT] VALUE
-        if sys.argv[2] not in ('permission_mode', 'call_model', 'at_limit') or (len(sys.argv) == 4 and sys.argv[2] != 'call_model'):
+        if sys.argv[2] not in ('permission_mode', 'call_model', 'at_limit', *GUEST_KEYS) or (len(sys.argv) == 4 and sys.argv[2] != 'call_model'):
             sys.exit(f'kith: {sys.argv[2]} is not a setting kith can set per agent')
         if as_json and len(sys.argv) == 5:
             set_with_json(sys.argv[2], sys.argv[3], sys.argv[4], lambda: choose(sys.argv[3], sys.argv[2], sys.argv[4]))
@@ -631,6 +692,9 @@ if __name__ == '__main__':
                 choose(sys.argv[3], sys.argv[2], sys.argv[4])
         except ValueError as e:
             sys.exit(f'kith: {e}')
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] in GUEST_KEYS:   # the agent's choice, '' when there is none
+        print(stored(sys.argv[2], sys.argv[1]) or '')
         sys.exit(0)
     if len(sys.argv) not in (2, 3) or sys.argv[1] not in (*DEFAULTS, 'pin'):
         sys.exit(__doc__.strip())

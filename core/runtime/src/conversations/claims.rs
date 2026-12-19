@@ -1191,13 +1191,14 @@ fn is_reaped(r: &Row) -> bool {
 /// Which claims: kind `turn`, `running`, a host instance (a holder's claims are the holder's, a terminal's the terminal's), with a
 /// pid and start recorded; the judgement is [`recorded_gone`] (a stub gone with its group alive is not gone, a probe that cannot tell
 /// is not gone, a reused pid is). `seen` is what the tick remembers between passes. The end is a CAS on the pid and start the
-/// probe read, so a claim made on the conversation after it is never the one ended. Returns the claims it ended.
+/// probe read, so a claim made on the conversation after it is never the one ended. Returns what it ended and failed, for the
+/// daemon's log ([`Reaped`]).
 pub(crate) fn reap_gone_turns(
     core: &mut Core,
     live: &dyn Liveness,
     now: i64,
     seen: &mut GoneSeen,
-) -> Result<Vec<i64>> {
+) -> Result<Reaped> {
     let mut candidates: Vec<(i64, i64, String)> = Vec::new();
     {
         let mut st = core.conn().prepare(
@@ -1215,7 +1216,7 @@ pub(crate) fn reap_gone_turns(
         }
     }
     seen.retain(|id, _| candidates.iter().any(|(c, ..)| c == id));
-    let mut due: Vec<(i64, i64, String)> = Vec::new();
+    let mut due: Vec<(i64, i64, String, i64)> = Vec::new();
     for (id, pid, started) in candidates {
         let gone = u32::try_from(pid).is_ok_and(|p| recorded_gone(live, p, &started));
         if !gone {
@@ -1230,7 +1231,7 @@ pub(crate) fn reap_gone_turns(
             }
         };
         if now.saturating_sub(first) >= REAP_GRACE_MS {
-            due.push((id, pid, started));
+            due.push((id, pid, started, now.saturating_sub(first)));
         }
     }
     let stale_before = now.saturating_sub(REAPED_TURN_MS);
@@ -1242,22 +1243,50 @@ pub(crate) fn reap_gone_turns(
         |r| r.get(0),
     )?;
     if due.is_empty() && !stale {
-        return Ok(Vec::new());
+        return Ok(Reaped::default());
     }
     let tx = core.claim_tx()?;
-    let mut ended = Vec::new();
-    for (id, pid, started) in due {
+    let mut out = Reaped::default();
+    for (id, pid, started, gone_ms) in due {
         let n = tx.execute(
             "UPDATE claims SET state = 'ended', ended_at = ?2, end_reason = ?5
              WHERE claim_id = ?1 AND pid = ?3 AND pid_started = ?4 AND kind = 'turn' AND state = 'running'",
             params![id, now, pid, started, REAPED],
         )?;
         if n == 1 {
-            ended.push(id);
+            out.ended.push(ReapedClaim::read(&tx, id, gone_ms)?);
         }
         seen.remove(&id);
     }
     // The backstop: a turn the reaper left running that nobody settled in time. Failed, never requeued: its prompt went out.
+    {
+        let mut st = tx.prepare(
+            "SELECT t.id, t.claim_id, v.agent, t.person, k.ended_at FROM turns t
+               JOIN conversations v ON v.id = t.conversation
+               JOIN claims k ON k.claim_id = t.claim_id
+              WHERE t.state IN ('claimed', 'running')
+                AND k.kind = 'turn' AND k.state = 'ended' AND k.end_reason = ?2 AND k.ended_at <= ?1",
+        )?;
+        let rows = st.query_map(params![stale_before, REAPED], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        for r in rows {
+            let (turn, claim, agent, person, ended_at) = r?;
+            out.failed.push(FailedTurn {
+                turn,
+                claim,
+                agent,
+                room: room_of(&person),
+                waited_ms: now.saturating_sub(ended_at),
+            });
+        }
+    }
     tx.execute(
         "UPDATE turns SET state = 'failed', finished_at = ?1
          WHERE state IN ('claimed', 'running')
@@ -1266,7 +1295,89 @@ pub(crate) fn reap_gone_turns(
         params![now, stale_before, REAPED],
     )?;
     tx.commit()?;
-    Ok(ended)
+    Ok(out)
+}
+
+/// What one pass of [`reap_gone_turns`] did, for the daemon's log: the claims it ended and the turns the backstop failed.
+#[derive(Debug, Default)]
+pub(crate) struct Reaped {
+    pub ended: Vec<ReapedClaim>,
+    pub failed: Vec<FailedTurn>,
+}
+
+/// A claim the reaper ended. Ids and names only: never the prompt or anything the turn said.
+#[derive(Debug)]
+pub(crate) struct ReapedClaim {
+    pub claim: i64,
+    pub turn: Option<i64>,
+    pub agent: String,
+    pub room: Option<String>,
+    /// How long the process and its group had been seen gone when the claim ended.
+    pub gone_ms: i64,
+}
+
+/// A turn the backstop failed: it stayed `running` under a reaped claim for [`REAPED_TURN_MS`] and no late report settled it.
+#[derive(Debug)]
+pub(crate) struct FailedTurn {
+    pub turn: i64,
+    pub claim: i64,
+    pub agent: String,
+    pub room: Option<String>,
+    pub waited_ms: i64,
+}
+
+/// The room a turn's person names (`room-<group>-<n>`), when it is a room turn.
+fn room_of(person: &str) -> Option<String> {
+    person.strip_prefix("room-").map(str::to_owned)
+}
+
+impl ReapedClaim {
+    fn read(tx: &Transaction<'_>, claim: i64, gone_ms: i64) -> Result<Self> {
+        let (turn, agent, person): (Option<i64>, String, String) = tx.query_row(
+            "SELECT c.turn, v.agent, c.person FROM claims c JOIN conversations v ON v.id = c.conversation
+              WHERE c.claim_id = ?1",
+            [claim],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok(Self {
+            claim,
+            turn,
+            agent,
+            room: room_of(&person),
+            gone_ms,
+        })
+    }
+
+    /// The `core.log` line: `daemon: info: reaped claim 7 (turn 12, agent coder, room g-1): process and group gone 31 s, the host did not end it`.
+    pub(crate) fn line(&self) -> String {
+        let turn = self.turn.map_or(String::new(), |t| format!("turn {t}, "));
+        format!(
+            "daemon: info: reaped claim {} ({turn}{}): process and group gone {} s, the host did not end it",
+            self.claim,
+            who(&self.agent, self.room.as_deref()),
+            self.gone_ms / 1000
+        )
+    }
+}
+
+impl FailedTurn {
+    /// The `core.log` line: `daemon: warn: turn 12 failed under reaped claim 7 (agent coder, room g-1): no end was reported in 600 s`.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "daemon: warn: turn {} failed under reaped claim {} ({}): no end was reported in {} s",
+            self.turn,
+            self.claim,
+            who(&self.agent, self.room.as_deref()),
+            self.waited_ms / 1000
+        )
+    }
+}
+
+fn who(agent: &str, room: Option<&str>) -> String {
+    room.map_or_else(
+        || format!("agent {agent}"),
+        |r| format!("agent {agent}, room {r}"),
+    )
 }
 
 /// A `done` or `exit` that comes after [`reap_gone_turns`] ended the claim: the host's end, late. It settles the turn the reaper left

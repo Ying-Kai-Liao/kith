@@ -31,6 +31,10 @@ set -euo pipefail
 # turn left running under one. New in the model: the lost stop (hp endingLost, HostSettleLost, StubDiesAlone), CoreReap (judges the
 # stub AND its group, ReapChecksGroup), Leaked / LeakIsReapable; rows core-lost-stop, core-reaper, broken-reap-stub-only. The turn's
 # settle (late report, backstop) has no variable here: the model has no turn row. run.sh: every row as expected.
+# Model change 2026-12-14, no covered file touched (SYNC stays): ReloadFresh and HostReloadFresh / HostPromptsFresh, the load under the claim that
+# ends on a session the claim does not name (writer_turn.rs reload_under_claim, read at 6e3829a24): the claim is given up and the turn begins
+# again on it; rows core-reload-fresh and broken-prompt-new-session. The binding of a room's conversation to that session is
+# verification/rooms/RoomBind.tla.
 SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
 
 FILES=(

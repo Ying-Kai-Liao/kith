@@ -457,13 +457,13 @@ fn the_room_rows_carry_the_basis_the_budget_and_the_processes() {
     crate::conversations::claims::revoke_person(&mut core, "ann", MS).expect("revoke");
     let stale = room(&mut core, &json!({"key": "k2"}));
     assert_eq!(stale["refused"], "revoked", "{stale}");
-    // The key of the conversation: a second (agent, room, epoch) row is refused as data.
+    // The key of the conversation: a second (agent, room, epoch) row is never made, the first is answered.
     let dup = row(
         &mut core,
         "hostclaim.ensure",
         &json!({"conversation": "rc2", "agent": "echo", "engine": "claude", "room": "r1", "joinEpoch": 1}),
     );
-    assert_eq!(dup["refused"], "other", "{dup}");
+    assert_eq!(dup["conversation"], "rc1", "{dup}");
     // Processes: register, move, revoke-reach, forget.
     let w = json!({"pid": 900, "started": "e900", "instance": "kith-serve-host/1-a", "person": "bob", "agent": "echo", "revokeSeen": 0});
     assert_eq!(row(&mut core, "hostclaim.proc", &w)["registered"], true);
@@ -745,7 +745,12 @@ fn a_room_turn_whose_process_died_before_its_end_is_ended_by_the_reaper_and_the_
 
     let mut seen = GoneSeen::new();
     let reap = |core: &mut Core, seen: &mut GoneSeen, at: i64| {
-        reap_gone_turns(core, &crate::gate::System, at, seen).expect("reap")
+        reap_gone_turns(core, &crate::gate::System, at, seen)
+            .expect("reap")
+            .ended
+            .iter()
+            .map(|r| r.claim)
+            .collect::<Vec<_>>()
     };
     // The host's own settle ends nothing: the claim is `running`, not `ending`.
     assert!(

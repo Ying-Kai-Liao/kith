@@ -1,4 +1,5 @@
 import type { Entry } from '../../../shared/models.ts'
+import { isConnectCard } from '../../../shared/connect-card.ts'
 import { isSecretCard } from '../../../shared/secret-card.ts'
 import { limitOf, limitOutcome } from '../../../shared/usage-limits.ts'
 import { permissionOutcome } from './permission-outcome.ts'
@@ -21,6 +22,8 @@ export function foldParts(text: string): { lead: string; rest: string } {
 /** The one pill line an answered or finished card shrinks to ("Allowed npm test"); null while it is pending. */
 export function foldOf(entry: Entry): Fold | null {
   const d = entry.data
+  // The Connect card shrinks to its own one-row state, not a pill.
+  if (isConnectCard(entry)) return null
   if (isSecretCard(entry)) {
     const s = d.secret!
     const kind = d.card === 'account' ? 'access' : 'key'

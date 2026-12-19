@@ -584,6 +584,11 @@ const CORE_CALL_METHODS: &[&str] = &[
     "people.job",
     // the secret writers and `agent-access ... domain` (S-b), see `ROUTED_WRITES`
     "people.secretSet",
+    // the removers (kith-auth `unset`, `account --rm`, `connector close|purge|drop`): an account's variables unset, its close
+    // mark, and the references' drop. The core runs them as routed writes and they only take access away.
+    "people.secretUnset",
+    "people.secretClose",
+    "people.secretDrop",
     "people.secretGrant",
     "people.secretRevoke",
     "people.secretEnv",
@@ -671,6 +676,9 @@ const ROUTED_WRITES: &[&str] = &[
     "people.helper",
     "people.job",
     "people.secretSet",
+    "people.secretUnset",
+    "people.secretClose",
+    "people.secretDrop",
     "people.secretGrant",
     "people.secretRevoke",
     "people.secretEnv",
@@ -1101,6 +1109,40 @@ mod tests {
             assert!(CORE_CALL_METHODS.contains(&m), "{m} is not on CORE_CALL_METHODS");
             #[cfg(unix)]
             assert!(!kith_core::embedded(m), "{m} must not run without the daemon");
+        }
+    }
+
+    /// Every `people.*` method kith-auth sends through the host (a literal first argument of `core_ask`, `core_write` or
+    /// `core_write_try`, or the third of `commit`) must be one core-call reaches. A missing one only shows on a switched Mac,
+    /// as "is not one of ..." the first time someone removes a connector.
+    #[test]
+    fn every_method_kith_auth_sends_is_on_core_call() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/bin/kith-auth"))
+            .expect("kernel/bin/kith-auth is readable from the host crate");
+        let mut found = std::collections::BTreeSet::new();
+        for line in src.lines() {
+            let line = line.trim_start();
+            if line.starts_with("def ") || line.starts_with('#') {
+                continue;
+            }
+            for helper in ["core_ask(", "core_write(", "core_write_try(", "commit("] {
+                let mut rest = line;
+                while let Some(at) = rest.find(helper) {
+                    rest = &rest[at + helper.len()..];
+                    let arg = if helper == "commit(" { rest.splitn(3, ',').nth(2).unwrap_or("") } else { rest };
+                    let arg = arg.trim_start();
+                    if let Some(q) = arg.chars().next().filter(|c| *c == '\'' || *c == '"')
+                        && let Some(name) = arg[1..].split(q).next().filter(|n| n.starts_with("people."))
+                    {
+                        found.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        assert!(found.len() >= 10, "found only {found:?}: kith-auth changed shape, fix this parse");
+        assert!(found.contains("people.secretClose"), "the parse lost a known call: {found:?}");
+        for m in &found {
+            assert!(CORE_CALL_METHODS.contains(&m.as_str()), "kith-auth sends {m}, which is not on CORE_CALL_METHODS");
         }
     }
 

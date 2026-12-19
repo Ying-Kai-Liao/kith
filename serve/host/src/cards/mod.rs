@@ -13,6 +13,7 @@
 
 pub mod access;
 pub mod autoallow;
+pub mod connect;
 pub mod edge;
 pub mod history;
 pub mod intent;
@@ -32,6 +33,8 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 const WINDOW_KEY: &str = "cards.live_window_s";
+/// The longest live window `cards.live_window_s` may set.
+pub(crate) const WINDOW_MAX_S: u64 = 600;
 const EXPIRY_KEY: &str = "cards.expiry_hours";
 const RESUME_KEY: &str = "cards.resume";
 const DEFAULT_WINDOW: Duration = Duration::from_secs(90);
@@ -51,7 +54,7 @@ pub struct Settings {
 pub fn settings(store: &Store) -> Settings {
     let num = |k: &str| store.kv_get(k).and_then(|v| v.trim().parse::<u64>().ok());
     Settings {
-        window: num(WINDOW_KEY).map_or(DEFAULT_WINDOW, |s| Duration::from_secs(s.min(600))),
+        window: num(WINDOW_KEY).map_or(DEFAULT_WINDOW, |s| Duration::from_secs(s.min(WINDOW_MAX_S))),
         expiry_ms: num(EXPIRY_KEY)
             .map_or(DEFAULT_EXPIRY_MS, |h| i64::try_from(h.clamp(1, 24 * 30) * 3_600_000).unwrap_or(DEFAULT_EXPIRY_MS)),
         resume: !matches!(store.kv_get(RESUME_KEY).as_deref(), Some("off" | "false" | "0")),
@@ -381,9 +384,14 @@ fn tell_asker(card: &Card, how: &str) {
     }
 }
 
+/// The owner's name for `agent`, as kith-auth has it.
+pub(crate) async fn approver_name(agent: &str) -> String {
+    crate::api::roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into())
+}
+
 async fn approver_label(hub: &Hub, card: &Card) -> String {
     let Some(p) = &card.answerable_by else {
-        return crate::api::roles::owner_name(&card.agent).await.unwrap_or_else(|| "the owner".into());
+        return approver_name(&card.agent).await;
     };
     hub.store.person(p).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "the member".into())
 }
@@ -391,7 +399,12 @@ async fn approver_label(hub: &Hub, card: &Card) -> String {
 /// What the owner's card for an edge ask of an invitee's run adds (see `edge`): none for a `kith ask` run's card, whose
 /// grants would land on the helper's row, not the caller's.
 pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Option<edge::Extra> {
-    if card.approver != "owner" || who.person.is_empty() || card.reply_to.is_some() {
+    // A room person has no job or standing grant to offer: its card keeps the three buttons it was made with (access).
+    if card.approver != "owner"
+        || who.person.is_empty()
+        || card.reply_to.is_some()
+        || crate::chat::room_turn::is_room_person(&who.person)
+    {
         return None;
     }
     let e = edge::of(&card.tool, &serde_json::from_str(&card.input).unwrap_or(Value::Null), &card.resource)?;
@@ -424,7 +437,10 @@ fn show(
     let titled =
         input_of_card["command"].as_str().filter(|_| tool_kind(&card.tool) == "execute").unwrap_or(&card.shown);
     let (title, kind) = (title_of(&card.tool, titled), tool_kind(&card.tool));
-    let (title, mut detail, mut options) = if escape {
+    let (title, mut detail, mut options) = if escape && crate::chat::room_turn::is_room_person(&card.person) {
+        let (room, names) = access::room_facts(hub, card);
+        access::room_view(card, &room, &names)
+    } else if escape {
         let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
         access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()), access::task_title(hub, card).as_deref())
     } else {
@@ -487,13 +503,21 @@ fn show(
     if let Some(line) = waiting_line {
         data["waitingLine"] = line.into();
     }
+    // A room card is named by its room, never by the `room-...` id the run is under.
+    let room_card = escape && crate::chat::room_turn::is_room_person(&card.person);
+    let room_title = room_card.then(|| access::room_facts(hub, card).0);
     if escape {
-        let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-        data["barTitle"] = access::bar_title(card, &name.unwrap_or_else(|| card.person.clone())).into();
+        data["barTitle"] = if let Some(room) = &room_title {
+            access::room_bar_title(card, room)
+        } else {
+            let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
+            access::bar_title(card, &name.unwrap_or_else(|| card.person.clone()))
+        }
+        .into();
     }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();
-        data["personName"] = person_name.unwrap_or_else(|| who.person.clone()).into();
+        data["personName"] = room_title.or(person_name).unwrap_or_else(|| who.person.clone()).into();
     }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);
@@ -743,6 +767,9 @@ fn close_entry(hub: &Hub, card: &Card, status: &str) {
         if e.data["secret"].is_object() {
             e.data["secret"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
         }
+        if e.data["connect"].is_object() {
+            e.data["connect"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
+        }
         hub.set_entry(id, &e.data);
     }
 }
@@ -858,6 +885,29 @@ pub fn withdraw_room_person(hub: &Hub, person_id: &str) {
     }
 }
 
+/// Somebody left `room` (`ids`: every id of theirs): the open access cards of the room's people that name them are
+/// withdrawn, so the owner isn't asked about people who are gone. Only open cards: an approved grant stays, since a leave
+/// narrows the basis and a yes applies to a subset of the people asked about (`access::covers`). A card of another room,
+/// one with no room, a secret card under a write and any other tool are left. Idempotent, as `card_withdraw` says whether
+/// the card was still open.
+pub fn withdraw_room_cards_on_leave(hub: &Hub, room: &str, ids: &[String]) {
+    for card in hub.store.cards_open_all() {
+        let input: Value = serde_json::from_str(&card.input).unwrap_or_default();
+        if card.tool != access::TOOL
+            || !crate::chat::room_turn::is_room_person(&card.person)
+            || access::room_of(&card).as_deref() != Some(room)
+            || !access::people_of_card(&input).iter().any(|p| ids.contains(p))
+            || secret::claimed(&card.id)
+        {
+            continue;
+        }
+        if hub.store.card_withdraw(&card.id).unwrap_or(false) {
+            deliver(&card.id, &Verdict::Deny("That access was withdrawn.".into()));
+            close_entry(hub, &card, "cancelled");
+        }
+    }
+}
+
 /// A connector is being removed (O5): its open Key and Access cards (an agent asking for a key of it, or for another of its
 /// accounts) are withdrawn first, so none is answered into an account the close is about to refuse. The waiting call is told
 /// so and the entry closes "cancelled". A card whose key is being written is left to its own steps: the core's closing mark
@@ -917,6 +967,8 @@ pub fn start(hub: &Arc<Hub>) {
         follow_up(hub, &card);
     }
     resume::run_taker(hub);
+    // A claim of a connect card that a stopped host left is finished before the clock can touch it.
+    connect::start(hub);
     let weak = Arc::downgrade(hub);
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -925,6 +977,7 @@ pub fn start(hub: &Arc<Hub>) {
             let Some(hub) = weak.upgrade() else { return };
             sweep(&hub);
             room_secret::sweep(&hub).await;
+            connect::sweep(&hub).await;
             crate::access::rederive(&hub).await;
             // An owner token handed out over the API ends with its process or its time.
             let gone = tokio::task::spawn_blocking(|| crate::runauth::table().reap(crate::runauth::pid_alive))

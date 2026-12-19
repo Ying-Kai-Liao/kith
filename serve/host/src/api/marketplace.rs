@@ -59,7 +59,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
             // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
-            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, id, &market::access::Who::from_body(&b)).await?;
             // A guest's account is theirs and lives in the core's envelope, which exec puts in the server's own
             // environment. The connector row's environment is the owner's vault: never handed to a guest's proxy.
             if held.guest {
@@ -92,7 +92,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
             let connector = str_arg(&b, "connector")?;
-            let held = market::access::check(connector, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
                 connector,
@@ -205,6 +205,15 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             };
             json!({"connector": c})
         }
+        // Owner-only, on no member or bot list: the one-tap connect card's steps (cards/connect.rs).
+        "connectStart" => {
+            crate::cards::connect::connect_start(hub, str_arg(&b, "entryId")?, matches!(caller, Caller::Local)).await?
+        }
+        "connectFields" => {
+            let fields = b["fields"].as_object().ok_or_else(|| anyhow!("`fields` is required"))?;
+            crate::cards::connect::connect_fields(hub, str_arg(&b, "entryId")?, str_arg(&b, "mode")?, fields).await?
+        }
+        "connectCheck" => crate::cards::connect::connect_check(hub, str_arg(&b, "entryId")?).await?,
         "connectorSignIn" => {
             // The browser can only reach this host's loopback page when it runs on this computer.
             let callback = if matches!(caller, Caller::Local) {
@@ -215,13 +224,19 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback, b["account"].as_str()).await?
         }
         "connectorSignInFinish" => {
-            let c = market::oauth::finish(&hub.store, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
-                .await?;
+            let c =
+                market::oauth::finish_for_cards(hub, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
+                    .await?;
+            json!({"connector": c.public()})
+        }
+        // Owner-only, on no member or bot list: forgets the owner's own sign-in of an OAuth connector, keeps the registration.
+        "connectorSignOut" => {
+            let c = market::oauth::sign_out_host(&hub.store, str_arg(&b, "id")?)?;
             json!({"connector": c.public()})
         }
         "connectorTarget" => {
             let id = str_arg(&b, "id")?;
-            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(hub, id, &market::access::Who::from_body(&b)).await?;
             // A proxy whose environment lacks a header variable asks again with `vault` (O5, MUST 4): the vault's headers
             // go only to the account the migration copied them to.
             let vault = b["vault"].as_bool() == Some(true);

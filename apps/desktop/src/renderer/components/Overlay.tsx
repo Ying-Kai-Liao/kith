@@ -138,14 +138,19 @@ export function Sheet({ open, onClose, width, height, dismissOnDim = false, clas
 export interface DialogAction {
   title: string
   destructive?: boolean
+  /** The dialog stays open after the action (a form whose action can be refused), and the caller closes it. */
+  keepOpen?: boolean
+  disabled?: boolean
   action: () => void
 }
 
 /** A centered card over a dimmed screen with the actions and Cancel (`.kithDialog`). */
-export function Dialog({ open, title, message, actions, cancel = 'Cancel', onClose }: {
+export function Dialog({ open, title, message, children, actions, cancel = 'Cancel', onClose }: {
   open: boolean
   title: string
   message?: ReactNode
+  /** A field under the message; live, unlike `title`, `message` and `actions`, which the closing dialog keeps as they were. */
+  children?: ReactNode
   actions: DialogAction[]
   cancel?: string | null
   onClose: () => void
@@ -167,13 +172,15 @@ export function Dialog({ open, title, message, actions, cancel = 'Cancel', onClo
           <Text as="h2" id={`${id}-title`} size="headline">{shownContent.title}</Text>
           {shownContent.message ? <Text as="div" id={`${id}-message`} size="compactSecondary" tone="secondary">{shownContent.message}</Text> : null}
         </div>
+        {children}
         <div className="dialog-buttons">
           {shownContent.actions.map((a) => (
             <button
               key={a.title}
               className={`dialog-button ${a.destructive ? 'destructive' : 'prominent'}`}
+              disabled={a.disabled}
               onClick={() => {
-                onClose()
+                if (!a.keepOpen) onClose()
                 a.action()
               }}
             >

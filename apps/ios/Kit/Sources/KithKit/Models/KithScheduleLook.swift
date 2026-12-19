@@ -230,12 +230,13 @@ public extension KithSchedule {
 }
 
 public extension KithScheduleGroup {
-    /// The agent with something failing first, then the one whose next run is soonest, then by name.
+    /// The agent with a failing routine first, then the one whose next run is soonest, then by name; an agent whose
+    /// routines couldn't be read goes last (board R1: its one muted line is not what the page is about).
     static func busiestFirst(_ groups: [KithScheduleGroup]) -> [KithScheduleGroup] {
         func key(_ g: KithScheduleGroup) -> (Int, Date, String) {
-            let failing = g.schedules.contains { $0.lastRunFailed && !$0.paused } || g.error != nil
+            let failing = g.schedules.contains { $0.lastRunFailed && !$0.paused }
             let next = g.schedules.filter { !$0.paused }.compactMap { $0.nextRun?.date }.min() ?? .distantFuture
-            return (failing ? 0 : 1, next, g.title)
+            return (g.error != nil ? 2 : failing ? 0 : 1, next, g.title)
         }
         return groups.sorted {
             let (a, b) = (key($0), key($1))

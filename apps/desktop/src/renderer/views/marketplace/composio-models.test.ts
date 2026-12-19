@@ -36,8 +36,8 @@ test('the disconnect and remove-key texts name who loses what', () => {
 })
 
 test('the host disconnect sentences: only "Disconnected, but" means the app is already gone', () => {
-  assert.equal(disconnectedButLeft('Disconnected, but one agent kept it. Remove it again to finish.'), true)
-  assert.equal(disconnectedButLeft("Couldn't disconnect: Composio is down. Nothing changed."), false)
+  assert.equal(disconnectedButLeft("Couldn't finish removing Gmail."), true)
+  assert.equal(disconnectedButLeft("Couldn't remove Gmail."), false)
 })
 
 test('wire rows: needsSignIn null is fine, the account label is under connection on toolkit rows', () => {

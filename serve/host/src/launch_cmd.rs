@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
-use kith_kernel::launch::{mcp, prompt, settings};
+use kith_kernel::launch::{guest_engine, mcp, prompt, settings};
 use serde_json::{Value, json};
 
 use crate::kernel;
@@ -145,15 +145,21 @@ pub fn print_settings(a: &Args) -> Result<()> {
     if harness != "claude" && harness != "codex" {
         return Err(anyhow!("kith: {} runs on {harness}; --launch-json covers claude and codex only for now", a.agent));
     }
-    let claude = harness == "claude";
     let owner = c.member.owner;
-    if !owner && !claude {
-        eprintln!(
-            "kith: {} for {}: runs for anyone but the owner need Claude Code (path rules), not {harness}",
-            a.agent, c.person
-        );
-        std::process::exit(3);
-    }
+    // A guest's run of an agent whose engine can't serve guests is switched to its guest engine, as the plan does
+    // (launch/guest_engine.rs); a guest engine setting that can't serve guests is the refusal, exit 3.
+    let harness = match guest_engine::switch_for(&c.p.machine, &a.agent, owner, &harness) {
+        Ok(None) => harness,
+        Ok(Some(to)) => {
+            eprintln!("{}", guest_engine::notice(&a.agent, &c.person, &harness, &to));
+            to
+        }
+        Err(why) => {
+            eprintln!("kith: {} for {}: {why}", a.agent, c.person);
+            std::process::exit(3);
+        }
+    };
+    let claude = harness == "claude";
     let reg = prompt::Registry::load(&c.p.state).map_err(|e| anyhow!(e))?;
     let project = a.project.clone().unwrap_or_default();
     if !project.is_empty() && !reg.has(&project) {

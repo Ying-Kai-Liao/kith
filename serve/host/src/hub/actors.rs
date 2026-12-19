@@ -205,23 +205,48 @@ impl Hub {
                     || Cmd::ForgetLoaded { lane: lane.clone() },
                 )
             }
-            // A new session starts the bot afresh in its groups too; its threads keep theirs.
+            // A new session starts the bot afresh in its groups too, and in the task a plain message would go on with (a bot
+            // that uses tasks runs it in a thread, on a session of its own: the chat's is not the one in use). Its other
+            // threads keep theirs.
             Cmd::NewSession => {
                 self.forget_group_sessions(bot_id);
                 self.each_actor(bot_id, |home| home.chat != bot_id, || Cmd::NewSession)?;
+                self.forget_task_session(bot_id);
                 self.deliver(bot_id, &Lane::main(bot_id), Cmd::NewSession)
             }
             cmd => self.deliver(bot_id, &Lane::main(bot_id), cmd),
         }
     }
 
-    /// Drops the stored sessions of the bot's group places (`lane_key("session", bot, group lane)`), so one without
-    /// a running actor starts afresh too.
+    /// Starts the task a plain message goes on with ([`crate::chat::tasks::continued`]) afresh: its thread's actor, and the chat's
+    /// (which holds the sessions of threads without an actor of their own, and a routine's run in a thread), drop its session.
+    fn forget_task_session(&self, bot_id: &str) {
+        let Ok(Some(row)) = self.store.bot(bot_id) else { return };
+        if row.deleted || !row.config.uses_tasks() {
+            return;
+        }
+        let Some(root) = crate::chat::tasks::continued(self, &row.config, false, crate::store::now_ms()) else {
+            return;
+        };
+        let lane = Lane::in_thread(bot_id, &root);
+        let main = Lane::main(bot_id);
+        if let Err(error) =
+            self.each_actor(bot_id, |home| *home == lane || *home == main, || Cmd::NewSessionIn { lane: lane.clone() })
+        {
+            tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't start the task afresh");
+        }
+    }
+
+    /// Drops the stored sessions of the bot's group places (`lane_key("session", bot, group lane)`, and a room person's
+    /// `lane_key("session", "<bot>#<person>", room lane)`, see `session_owner`), so one without a running actor starts afresh too. The key
+    /// is emptied, not deleted, as `set_session(None)` leaves it: the actor that starts there then knows its session was dropped, and its
+    /// first begin rebinds what the core still binds to the old one.
     fn forget_group_sessions(&self, bot_id: &str) {
         let threads = lane_key("session", bot_id, &Lane::main(bot_id)) + "/";
-        for key in self.store.kv_prefix(&format!("lane.session.{bot_id}@")) {
+        let people = self.store.kv_prefix(&format!("lane.session.{bot_id}#"));
+        for key in self.store.kv_prefix(&format!("lane.session.{bot_id}@")).into_iter().chain(people) {
             if !key.starts_with(&threads)
-                && let Err(error) = self.store.kv_delete(&key)
+                && let Err(error) = self.store.kv_set(&key, "")
             {
                 tracing::warn!(bot = bot_id, error = format!("{error:#}"), "couldn't forget a group session");
             }
@@ -270,6 +295,19 @@ impl Hub {
     /// Whether the bot has an actor of its own for `home`.
     pub fn has_place(&self, bot_id: &str, home: &Lane) -> bool {
         self.bots.locked().get(bot_id).is_some_and(|a| a.places.contains_key(&actor_key(bot_id, home)))
+    }
+
+    /// The places the bot's running actors serve in `chat` (its main lane and its threads), each once.
+    pub(super) fn homes_in(&self, bot_id: &str, chat: &str) -> Vec<Lane> {
+        let bots = self.bots.locked();
+        let mut homes: Vec<Lane> = (bots.get(bot_id).into_iter())
+            .flat_map(|a| a.places.values().map(|(home, _)| home))
+            .filter(|home| home.chat == chat)
+            .cloned()
+            .collect();
+        homes.sort_by_key(Lane::key);
+        homes.dedup();
+        homes
     }
 
     fn deliver(&self, bot_id: &str, home: &Lane, cmd: Cmd) -> Result<()> {

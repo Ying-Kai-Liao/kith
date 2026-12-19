@@ -18,8 +18,16 @@ const AGENT: &str = "kith-samples";
 const JOB: &str = "sample-daily-brief";
 
 /// Methods that answer a card by its entry.
-const BY_ENTRY: [&str; 5] =
-    ["respondPermission", "provideSecret", "connectorRequestFinish", "editHandoff", "keepConversation"];
+const BY_ENTRY: [&str; 8] = [
+    "respondPermission",
+    "provideSecret",
+    "connectorRequestFinish",
+    "editHandoff",
+    "keepConversation",
+    "connectStart",
+    "connectFields",
+    "connectCheck",
+];
 /// Methods that change a chat's jobs, routines or settings by its id.
 const BY_CHAT: [&str; 9] = [
     "kithSchedule",

@@ -133,6 +133,7 @@ export class AppModel extends Observable {
       this.changed()
     }
     store.onRosterChanged = () => this.changed()
+    store.setCloudName(this.cloud.nameOf(computer.id))
     const guests = botGuestsFor(store)
     guests.onChange = () => this.changed()
     store.onBotGuests = () => void guests.load()
@@ -173,7 +174,11 @@ export class AppModel extends Observable {
     return items
   }
 
+  /** Counts picks of the chat already open: its thread has no remount to drop a topic room, so it reads this instead. */
+  reselected = 0
+
   select(ref: BotRef | null) {
+    if (ref && this.selection && refKey(ref) === refKey(this.selection)) this.reselected++
     this.selection = ref
     if (ref) {
       this.project = null

@@ -72,7 +72,7 @@ private func page(_ json: String) throws -> ComposioAppsPage {
 }
 
 @Test func aDisconnectThatLeftOnlyGrantsCountsAsGone() {
-    #expect(ComposioWords.disconnectedButLeft("Disconnected, but Kith couldn't take it from scout. Kith will finish this by itself."))
-    #expect(!ComposioWords.disconnectedButLeft("Couldn't disconnect: Composio is down. Nothing changed."))
+    #expect(ComposioWords.disconnectedButLeft("Couldn't finish removing Gmail."))
+    #expect(!ComposioWords.disconnectedButLeft("Couldn't remove Gmail."))
     #expect(ComposioWords.finishedBadly("inactive") && !ComposioWords.finishedBadly("initiated"))
 }

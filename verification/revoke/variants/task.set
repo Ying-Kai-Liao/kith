@@ -1,0 +1,4 @@
+\* a task grant of P's (the host's standing yes "for this task"), kept across a revoke, ended by a removal
+ItemsOn = TRUE
+Removal = TRUE
+TaskOn = TRUE

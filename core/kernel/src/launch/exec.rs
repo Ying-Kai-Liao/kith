@@ -804,6 +804,9 @@ fn codex_feed(
         tools.extend(crate::permit::ROUTINE_TOOLS);
         // and asking another agent, which `kith ask` cannot do from the box
         tools.extend(crate::permit::ASK_AGENT_TOOLS);
+        // and the asks for a key or a connection (cards for the owner): the box can't reach the owner socket from Bash either, and
+        // the host takes both only on an owner ask token
+        tools.extend(["request_secret", "request_connection"]);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
         e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
     }
@@ -923,7 +926,7 @@ mod tests {
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
         assert_eq!(
             entry["env"]["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent,request_secret,request_connection"
         );
         #[cfg(unix)]
         {
@@ -1014,7 +1017,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent,call_person"
+            "feed_post,feed_topics,feed_end,follow_up,follow_ups,follow_up_cancel,routine_add,routines,routine_remove,ask_agent,request_secret,request_connection,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1132,6 +1135,8 @@ mod tests {
         assert_eq!(
             tools,
             [
+                "request_secret",
+                "request_connection",
                 "feed_post",
                 "feed_topics",
                 "feed_end",

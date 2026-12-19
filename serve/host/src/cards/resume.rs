@@ -215,6 +215,13 @@ pub async fn attempt(hub: &Arc<Hub>, id: &str) -> Step {
     let Some(card) = hub.store.cards_awaiting_resume(now).into_iter().find(|c| c.id == id) else {
         return Step::Done;
     };
+    // A room card takes no resume: the room person is no one kith-auth knows (its yes would be withdrawn as a lost agent),
+    // and its host door would start a made-up 1:1. The grant stays on the card; the room's next turn takes it through
+    // `consumeAccess`, which checks every person of that turn.
+    if crate::chat::room_turn::is_room_person(&card.person) {
+        let _ = hub.store.card_resume_stop(&card.id, now);
+        return Step::Done;
+    }
     // A7: a person who lost the agent since the yes gets no resume, and their cards end.
     if !card.person.is_empty() {
         match crate::api::roles::may_use_checked(&card.person, &card.agent).await {
@@ -465,6 +472,9 @@ async fn note_of(hub: &Hub, card: &Card) -> String {
     if card.tool == super::secret::TOOL {
         // A saved key is told by name only (never a value); its note stands on its own.
         return super::secret::note(hub, &who, card);
+    }
+    if card.tool == super::connect::TOOL {
+        return super::connect::note(hub, &who, card);
     }
     let what = super::short(&card.shown, 80);
     if card.state == CardState::Used {
@@ -730,7 +740,7 @@ fn stop_cards(hub: &Hub, ids: &[String]) {
 /// An approved card whose turn had not started ends: withdrawn, except a saved key's card, which keeps its record and
 /// is marked as not owed any more (secret cards close only through their own steps).
 fn end_for_stop(hub: &Hub, card: &Card) {
-    if card.tool == super::secret::TOOL {
+    if card.tool == super::secret::TOOL || card.tool == super::connect::TOOL {
         let _ = hub.store.card_resume_stop(&card.id, now_ms());
     } else {
         let _ = hub.store.card_resume_close(&card.id);

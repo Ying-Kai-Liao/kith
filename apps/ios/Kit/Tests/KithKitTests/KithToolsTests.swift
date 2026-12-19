@@ -10,11 +10,14 @@ import Testing
       {"name":"github","status":"missing secrets","missing":["GITHUB_TOKEN"]},
       {"name":"old","status":"unknown service"},
       {"name":"linear","status":"not granted"},
+      {"name":"asana","status":"not granted","declared":true},
       {"description":"no name"}],"skills":[]}
     """
     let tools = try JSONDecoder().decode(KithAgentTools.self, from: Data(json.utf8))
-    #expect(tools.connectors.map(\.name) == ["notion", "slack", "github", "old"])
-    #expect(tools.connectors.map(\.statusText) == ["Ready", "Signed out", "Needs a key: GITHUB_TOKEN", "Gone"])
+    #expect(tools.connectors.map(\.name) == ["notion", "slack", "github", "old", "asana"])
+    #expect(tools.connectors.map(\.statusText) == ["Ready", "Signed out", "Needs a key: GITHUB_TOKEN", "Gone", "Not granted"])
+    // A declared one the agent was never given stays, as something to connect; an undeclared one is only in the catalogue.
+    #expect(tools.connectors.map(\.isGranted) == [true, true, true, true, false])
     #expect(tools.connectors[0].declared)
     #expect(tools.connectors[1].profile == "team")
     #expect(tools.connectorsError == nil)

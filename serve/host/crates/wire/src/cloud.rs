@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "f5842edff49b83a326e15280196c865d3287846265ef746ec9c8d1c736d36bea";
+pub const CONTRACT_SHA256: &str = "276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -999,6 +999,13 @@ pub struct PersonRevoked {
     pub pgen: Option<i64>,
 }
 
+/// The value to set, not a toggle.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactMute {
+    pub muted: bool,
+}
+
 /// The other account of a contact, as that account's name and email are known.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1065,6 +1072,8 @@ pub struct Contact {
     pub ender_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_undo: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
 }
 
 /// The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing).
@@ -1324,6 +1333,9 @@ pub mod path {
     pub fn end_contact(contact_id: &str) -> String {
         format!("/v1/contacts/{contact_id}/end")
     }
+    pub fn set_contact_mute(contact_id: &str) -> String {
+        format!("/v1/contacts/{contact_id}/mute")
+    }
     pub fn undo_end_contact(contact_id: &str) -> String {
         format!("/v1/contacts/{contact_id}/undo")
     }
@@ -1559,6 +1571,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "InvitePreviewAnswer" => serde_json::from_value::<InvitePreviewAnswer>(value).map(drop),
         "PersonRevoke" => serde_json::from_value::<PersonRevoke>(value).map(drop),
         "PersonRevoked" => serde_json::from_value::<PersonRevoked>(value).map(drop),
+        "ContactMute" => serde_json::from_value::<ContactMute>(value).map(drop),
         "ContactPerson" => serde_json::from_value::<ContactPerson>(value).map(drop),
         "DirectoryDevice" => serde_json::from_value::<DirectoryDevice>(value).map(drop),
         "DirectoryComputer" => serde_json::from_value::<DirectoryComputer>(value).map(drop),

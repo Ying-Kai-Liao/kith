@@ -196,7 +196,7 @@ export function ServiceLogo({ website, site, name, registryName, size = 46 }: { 
         <RemoteImage
           src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
           className="market-logo-image service-logo-image"
-          style={{ padding: size * 0.2 }}
+          style={{ padding: size * (size <= 26 ? 0.18 : 0.2) }}
         />
       ) : null}
     </div>

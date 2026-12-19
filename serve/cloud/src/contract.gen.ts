@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'f5842edff49b83a326e15280196c865d3287846265ef746ec9c8d1c736d36bea'
+export const CONTRACT_SHA256 = '276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -497,6 +497,11 @@ export interface PersonRevoked {
   pgen?: number | null
 }
 
+/** The value to set, not a toggle. */
+export interface ContactMute {
+  muted: boolean
+}
+
 /** The other account of a contact, as that account's name and email are known. */
 export interface ContactPerson {
   userId: string
@@ -544,6 +549,7 @@ export interface Contact {
   via?: ContactVia | null
   enderUserId?: string | null
   mayUndo?: boolean | null
+  muted?: boolean | null
 }
 
 /** The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing). */
@@ -708,6 +714,7 @@ export interface Types {
   InvitePreviewAnswer: InvitePreviewAnswer
   PersonRevoke: PersonRevoke
   PersonRevoked: PersonRevoked
+  ContactMute: ContactMute
   ContactPerson: ContactPerson
   DirectoryDevice: DirectoryDevice
   DirectoryComputer: DirectoryComputer
@@ -804,6 +811,7 @@ export const ROUTES = {
   pcInbox: { method: 'GET', path: 'v1/pc/inbox', pattern: /^\/v1\/pc\/inbox$/, kind: 'json', response: 'PcInbox' },
   pcAck: { method: 'POST', path: 'v1/pc/ack', pattern: /^\/v1\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
   endContact: { method: 'POST', path: 'v1/contacts/{contactId}/end', pattern: /^\/v1\/contacts\/([A-Za-z0-9_-]{1,64})\/end$/, kind: 'json', request: 'ContactEpoch', response: 'ContactChanged' },
+  setContactMute: { method: 'POST', path: 'v1/contacts/{contactId}/mute', pattern: /^\/v1\/contacts\/([A-Za-z0-9_-]{1,64})\/mute$/, kind: 'json', request: 'ContactMute', response: 'Contact' },
   undoEndContact: { method: 'POST', path: 'v1/contacts/{contactId}/undo', pattern: /^\/v1\/contacts\/([A-Za-z0-9_-]{1,64})\/undo$/, kind: 'json', request: 'ContactEpoch', response: 'ContactChanged' },
   hostPcInbox: { method: 'GET', path: 'v1/host/pc/inbox', pattern: /^\/v1\/host\/pc\/inbox$/, kind: 'json', response: 'PcInbox' },
   hostPcAck: { method: 'POST', path: 'v1/host/pc/ack', pattern: /^\/v1\/host\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
@@ -884,6 +892,7 @@ export interface Responses {
   pcInbox: PcInbox
   pcAck: OkAnswer
   endContact: ContactChanged
+  setContactMute: Contact
   undoEndContact: ContactChanged
   hostPcInbox: PcInbox
   hostPcAck: OkAnswer
@@ -922,6 +931,7 @@ export interface Requests {
   sendPersonChat: PcSend
   pcAck: PcAck
   endContact: ContactEpoch
+  setContactMute: ContactMute
   undoEndContact: ContactEpoch
   hostPcAck: PcAck
   hostSendPersonChat: PcSend
@@ -983,6 +993,7 @@ export const paths = {
   pcInbox: () => `v1/pc/inbox`,
   pcAck: () => `v1/pc/ack`,
   endContact: (contactId: string) => `v1/contacts/${contactId}/end`,
+  setContactMute: (contactId: string) => `v1/contacts/${contactId}/mute`,
   undoEndContact: (contactId: string) => `v1/contacts/${contactId}/undo`,
   hostPcInbox: () => `v1/host/pc/inbox`,
   hostPcAck: () => `v1/host/pc/ack`,
@@ -1133,11 +1144,12 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     InvitePreviewAnswer: { fields: { state: 'InviteState', preview: 'InviteSealed?' } },
     PersonRevoke: { fields: { userId: 'string', epoch: 'int?', mode: 'PersonRevokeMode?', pgen: 'int?' } },
     PersonRevoked: { fields: { ok: 'bool', status: 'ContactChange?', epoch: 'int?', live: 'bool?', pgen: 'int?' } },
+    ContactMute: { fields: { muted: 'bool' } },
     ContactPerson: { fields: { userId: 'string', name: 'string?', email: 'string?' } },
     DirectoryDevice: { fields: { userId: 'string', key: 'string', boxKey: 'string', boxSig: 'string', platform: 'string', name: 'string', addedAt: 'int' } },
     DirectoryComputer: { fields: { userId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string' } },
     ContactDirectory: { fields: { devices: '[DirectoryDevice]', computers: '[DirectoryComputer]' } },
-    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory'] },
+    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?', muted: 'bool?' }, mayOmit: ['directory', 'muted'] },
     MyCode: { fields: { code: 'string', link: 'string' } },
     CodeOwner: { fields: { userId: 'string', name: 'string?' } },
     AddContact: { fields: { code: 'string', via: 'ContactAddVia', epoch: 'int?' } },
