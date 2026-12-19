@@ -76,7 +76,7 @@ function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { e
     ui: { toast: () => {} },
     session: { cwd: async () => root },
   }
-  register(on as any, (options ? options(kernel) : { kith_path: kernel }) as any)
+  register(on as any, (options ? options(kernel) : { kith_path: kernel, invoke_poll_min_ms: 0 }) as any)
   const fire = async (name: string, e: any) => {
     const list = handlers[name] ?? []
     const next = async (x: any) => x
@@ -224,6 +224,30 @@ test('mcp__kith__invoke says why when the hook fails, not just that it did', asy
   const threw = failed(t.$, {}, { error: { kind: 'throw', budget: 1000 }, called: false })
   expect(threw.result).toContain('throw')
   expect(threw.result).not.toContain('undefined')
+})
+
+// A helper whose turn.complete and SubagentStop never reach the hook must not hold the caller for good.
+test('mcp__kith__invoke stops waiting at its cap and says the helper is still running, with its id', async () => {
+  const t = setup({}, undefined, (kernel) => ({ kith_path: kernel, invoke_wait_ms: 60, invoke_poll_min_ms: 0 }))
+  await t.fire('session.start', { cwd: t.root })
+  const from = Date.now()
+  const out = await t.handlers['tool.call'][0](t.$, { agent: 'builder', task: 'go' }, nextOf())
+  expect(out.result).toContain('still running')
+  expect(out.result).toContain('agent-1')
+  expect(Date.now() - from).toBeLessThan(2000)
+})
+
+test('mcp__kith__invoke counts a sleep that returns at once as a failure, not a wait', async () => {
+  // the default floor (500 ms) against the harness's 5 ms sleeps: nothing waited, so the wait ends instead of spinning
+  const t = setup({}, undefined, (kernel) => ({ kith_path: kernel }))
+  await t.fire('session.start', { cwd: t.root })
+  const out = await t.handlers['tool.call'][0](t.$, { agent: 'builder', task: 'go' }, nextOf())
+  expect(out.result).toContain('could not wait')
+  expect(out.result).toContain('agent-1')
+  const failed = setup({}, undefined, (kernel) => ({ kith_path: kernel, invoke_poll_min_ms: 0 }))
+  failed.$.process.run = (async () => ({ exitCode: 1, stdout: '', stderr: 'sleep: no' })) as any
+  await failed.fire('session.start', { cwd: failed.root })
+  expect((await failed.handlers['tool.call'][0](failed.$, { agent: 'builder', task: 'go' }, nextOf())).result).toContain('could not wait')
 })
 
 test('mcp__kith__invoke returns at SubagentStop when no turn.complete came', async () => {

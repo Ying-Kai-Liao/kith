@@ -678,6 +678,15 @@ impl Actor {
             }
             let Some((bin, target)) = &prepared else { unreachable!("prepared above") };
             let room = self.run_room();
+            let room_projects = hq::room_projects(&self.hub.store, &members);
+            // A person's run in a group room works in its project only when everyone in the room has it shared.
+            let room_target;
+            let target = if person.is_some() && room != hq::room_of(&agent, person.as_deref(), None) {
+                room_target = folder::for_room_person(target, room_projects.as_deref(), &self.cfg.cwd);
+                &room_target
+            } else {
+                target
+            };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
             // grants are reserved, and taken when the session started or loaded with them.
@@ -724,7 +733,7 @@ impl Actor {
                 person.as_deref(),
                 &room,
                 &members,
-                hq::room_projects(&self.hub.store, &members).as_deref(),
+                room_projects.as_deref(),
                 access.as_ref(),
                 engine.as_ref(),
             )
