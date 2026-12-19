@@ -120,6 +120,7 @@ public enum DemoScreens {
                 job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: brief.last, status: "done", next: brief.next),
                 job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: review.last, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
+                job("water-plants", "lena", "0 8 * * 1,4", "Remind me to water the plants.", next: now + 9 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
                 job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
                     trigger: ["type": "interval", "every": 7_200]),
@@ -130,7 +131,8 @@ public enum DemoScreens {
                 job("deploy-check", "remy", "", "Look at the deploy and tell me if it broke.", last: now - 26 * hour, status: "done",
                     trigger: ["type": "webhook"]),
             ],
-            "errors": ["zed": "kith didn't answer"],
+            // zed is a real agent that cannot be read (shows, last); scratch is the built-in one, whose older-host error must not show.
+            "errors": ["zed": "kith didn't answer", "scratch": "kith has no schedules for scratch"],
             "fetchedAt": now,
         ]
         return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(KithScheduleListing.self, from: $0) }
@@ -241,12 +243,13 @@ extension AccountStore {
         }
         func bot(_ id: String, _ name: String, kind: String = "agent", status: String = "idle", unread: Int = 0,
                  last: String? = nil, minutesAgo: Int64 = 5, members: [String] = [], pinned: Bool = false,
-                 avatar: String = "auto", lanes: [String] = [], hidden: Bool = false) -> Bot? {
+                 avatar: String = "auto", lanes: [String] = [], hidden: Bool = false, hq: String? = nil, builtin: Bool = false) -> Bot? {
             var json: [String: Any] = [
                 "id": id, "name": name, "kind": kind, "rev": 1, "status": status, "unread": unread,
                 "members": members, "pinned": pinned, "hidden": hidden, "lastAt": now - minutesAgo * 60_000, "avatarSource": avatar,
             ]
-            if kind == "agent" { json["hqAgent"] = id }
+            if kind == "agent" { json["hqAgent"] = hq ?? id }
+            if builtin { json["builtin"] = true }
             if !lanes.isEmpty { json["workingLanes"] = lanes.map { ["chat": id, "thread": $0] } }
             if let last { json["lastMessage"] = last }
             return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(Bot.self, from: $0) }
@@ -260,6 +263,9 @@ extension AccountStore {
             bot("pip", "Pip", unread: 1, last: "Draft is in the shared folder", minutesAgo: 45, avatar: "crew:house"),
             // Only the `you-hidden` demo has a hidden agent, so the other shots keep their roster.
             DemoScreens.name == "you-hidden" ? bot("sage", "Sage", last: "Archived the old notes", minutesAgo: 600, avatar: "crew:image", hidden: true) : nil,
+            // The routines demo: an agent stored under its hqAgent name, and the built-in scratch agent (no routines).
+            DemoScreens.name == "routines" ? bot("bot_lena", "Lena", last: "Booked the dentist", minutesAgo: 90, avatar: "crew:house", hq: "lena") : nil,
+            DemoScreens.name == "routines" ? bot("scratch", "Quick chats", avatar: "crew:coder", hq: "scratch", builtin: true) : nil,
             bot("team", "Release crew", kind: "group", unread: 2, last: "Ada: the build is green", minutesAgo: 12, members: ["ada", "remy", "pip"]),
         ].compactMap { $0 }
         for b in bots { store.bots[b.id] = b }
