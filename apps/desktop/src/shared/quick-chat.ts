@@ -50,6 +50,12 @@ export function quickChatBot(bots: readonly Bot[]): Bot | undefined {
   return bots.find((b) => b.builtin === true && b.hqAgent === 'scratch' && !b.hidden && b.kind !== 'group' && !b.botGuest)
 }
 
+/** A built-in bot keeps nothing, so it has no routines or schedules: its page offers none and an older host's schedules error
+ * for it is not shown. A kept quick chat is an ordinary agent (builtin false). */
+export function canHaveRoutines(bot: { builtin?: boolean } | undefined): boolean {
+  return bot?.builtin !== true
+}
+
 /** Why a name can't be an agent's, before the host is asked; null when it can. The host and kith have the last word. */
 export function keepNameError(name: string): string | null {
   const n = name.trim()

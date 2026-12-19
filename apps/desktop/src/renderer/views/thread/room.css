@@ -7,26 +7,42 @@
   display: flex;
   flex-direction: column;
   background: var(--background);
+  /* The chat's .top-chrome below is a window drag region, and Electron computes drag regions without regard to
+     z-index: anything over it that isn't no-drag takes no click (Back, the PR strip). Only the top row's empty part drags. */
+  -webkit-app-region: no-drag;
 }
 .room-top {
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  min-height: 34px;
   padding: 12px 14px 8px;
+  -webkit-app-region: drag;
 }
+/* The chat's glass chrome, as on iPhone (v52): a round Back at the left, the topic and who is in it centred. */
 .room-back {
-  width: 30px;
-  height: 30px;
+  position: absolute;
+  left: 14px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
   color: var(--text);
+  -webkit-app-region: no-drag;
 }
 .room-title {
   min-width: 0;
+  /* Leaves each side the width of Back so a long title never slides under it. */
+  max-width: calc(100% - 112px);
   display: flex;
   flex-direction: column;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  -webkit-app-region: no-drag;
 }
 .room-title b {
   font-size: 15px;
