@@ -501,6 +501,20 @@ fn strings(v: &[String]) -> Value {
     Value::Array(v.iter().map(|x| Value::String(x.clone())).collect())
 }
 
+/// Whether a guest's run may use `project`'s folders: always outside a group room (no room, or the person's own 1:1); in
+/// one, only when every person in it has the project shared (`KITH_ROOM_PROJECTS`, the host's word, read as
+/// `facets::start_files` reads it for the project's map). The list unset is none of them.
+fn room_project_shared(project: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let room = env("KITH_ROOM").unwrap_or_default();
+    let person = env("KITH_PERSON").unwrap_or_default();
+    let own_one_to_one =
+        room.starts_with("1:1:") && room.rsplit(':').next() == Some(person.as_str());
+    if project.is_empty() || room.is_empty() || own_one_to_one {
+        return true;
+    }
+    super::facets::env_room_projects(env).is_some_and(|ps| ps.iter().any(|p| p == project))
+}
+
 /// The ids in `claude plugin list --json`; anything unexpected is none.
 fn installed_plugins(text: &str) -> Vec<String> {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
@@ -799,13 +813,30 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         if kith_real != kernel {
             dirs.push(kith_real.clone());
         }
-        if !i.project.is_empty() && is_dir(&format!("{state}/projects/{}", i.project)) {
+        if !i.project.is_empty()
+            && room_project_shared(i.project, i.env)
+            && is_dir(&format!("{state}/projects/{}", i.project))
+        {
             dirs.push(format!("{state}/projects/{}", i.project));
         }
     }
 
-    // A guest's working directory: never the home folder or one that holds a folder they may read.
+    // A guest's working directory: never the home folder or one that holds a folder they may read, nor a folder of a
+    // project not every person in their group room has shared.
     let mut cwd = i.cwd.to_owned();
+    if !owner && i.claude && !room_project_shared(i.project, i.env) {
+        let in_project = i
+            .project_dirs
+            .iter()
+            .any(|d| cwd == *d || cwd.starts_with(&format!("{d}/")));
+        if in_project && cwd != f.files {
+            warnings.push(format!(
+                "kith: project {} isn't shared with everyone in this room; working in {}",
+                i.project, f.files
+            ));
+            cwd.clone_from(&f.files);
+        }
+    }
     if !owner && i.claude {
         let uh = s(i.user_home);
         let mut wide = cwd == uh || cwd == s(&realpath(i.user_home));
