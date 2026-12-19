@@ -61,11 +61,13 @@ impl Store {
         Ok(None)
     }
 
-    /// Whether `person` still holds a live membership here under another id than `membership_id`: a later share's, which
-    /// a late copy of an older leave must not end.
+    /// Whether `person` still holds a membership here under another id than `membership_id`: a later share's, which a
+    /// late copy of an older leave must not end. A paused one (set aside in `suspended_memberships`) counts: the pause cut
+    /// it, the person did not leave it. An owner's revoke deletes its row, so every row here is live or paused.
     pub fn has_other_membership(&self, person: &str, membership_id: &str) -> Result<bool> {
         Ok(self.db.locked().query_row(
-            "SELECT EXISTS(SELECT 1 FROM memberships WHERE person_id = ?1 AND membership_id <> ?2)",
+            "SELECT EXISTS(SELECT 1 FROM memberships WHERE person_id = ?1 AND membership_id <> ?2)
+                 OR EXISTS(SELECT 1 FROM suspended_memberships WHERE person_id = ?1 AND membership_id <> ?2)",
             params![person, membership_id],
             |r| r.get(0),
         )?)

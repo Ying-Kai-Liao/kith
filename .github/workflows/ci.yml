@@ -477,6 +477,9 @@ jobs:
               - 'serve/host/src/remote/members.rs'
               - 'serve/cloud/src/routes/invites.ts'
               - 'serve/cloud/src/routes/host.ts'
+              - 'serve/cloud/src/routes/contacts.ts'
+              - 'serve/host/src/store/share.rs'
+              - 'serve/host/src/store/suspended.rs'
             # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'

@@ -244,7 +244,10 @@ describe("revoking a membership", () => {
     expect(s.grants).toEqual([]);
     const row = await env.DB.prepare("SELECT status, revoked_reason FROM grants WHERE id = ?").bind(grantId).first<Json>();
     expect(row).toEqual({ status: "revoked", revoked_reason: "membershipRevoked" });
-    expect((await call("GET", "/v1/computers", { token: friend.token })).body.computers).toEqual([]);
+    // Still listed, cut, so the person can leave it; nothing in it serves them.
+    expect((await call("GET", "/v1/computers", { token: friend.token })).body.computers).toEqual([
+      expect.objectContaining({ computerId: host.cid, membershipId: m.body.membershipId, paused: true, online: false }),
+    ]);
     const ask = await call("POST", `/v1/computers/${host.cid}/access-requests`, {
       token: friend.token,
       key: friend.key,
@@ -703,6 +706,79 @@ describe("a member leaving one computer", () => {
     // Leaving the new one is the person's own, and ends it.
     expect((await leave(friend, host.cid, newId)).status).toBe(200);
     expect((await state(host)).grants).toEqual([]);
+  });
+
+  const listed = async (user: User) => (await call("GET", "/v1/computers", { token: user.token })).body.computers as Json[];
+  const revokeOne = (host: TestHost, id: string) => call("POST", `/v1/host/memberships/${id}/revoke`, { key: host.sign, body: {} });
+
+  it("keeps a paused member's computer listed, flagged paused and offline, so they can still leave (L-B1)", async () => {
+    const { host, friend, membershipId } = await member();
+    await hostSocket(host, []);
+    expect((await pause(host, friend.userId)).body.ok).toBe(true);
+    expect(await listed(friend)).toEqual([expect.objectContaining({ computerId: host.cid, role: "member", membershipId, paused: true, online: false })]);
+    expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    expect(await listed(friend)).toEqual([]);
+  });
+
+  it("names the newest membership not left: the cut one after an owner's revoke, the new one after a re-share", async () => {
+    const { host, friend, membershipId } = await member();
+    expect((await revokeOne(host, membershipId)).status).toBe(200);
+    expect(await listed(friend)).toEqual([expect.objectContaining({ computerId: host.cid, membershipId, paused: true })]);
+    const fresh = await invite(host);
+    const newId = (await accept(friend, fresh.inviteId, fresh.token)).body.membershipId as string;
+    const [row] = await listed(friend);
+    expect(row).toMatchObject({ computerId: host.cid, membershipId: newId });
+    expect(row).not.toHaveProperty("paused");
+  });
+
+  it("lists no membership from before the computer's current claim", async () => {
+    const { host, friend, membershipId } = await member();
+    expect((await revokeOne(host, membershipId)).status).toBe(200);
+    await env.DB.prepare("UPDATE computers SET claimed_at = claimed_at + 1000000").run();
+    expect(await listed(friend)).toEqual([]);
+  });
+
+  it("a late copy naming an older membership leaves a newer one a pause cut for the owner's resume (L5)", async () => {
+    const { host, friend, membershipId } = await member();
+    expect((await revokeOne(host, membershipId)).status).toBe(200);
+    const fresh = await invite(host);
+    const newId = (await accept(friend, fresh.inviteId, fresh.token)).body.membershipId as string;
+    const { grantId } = await grantAccess(friend, host);
+    expect((await pause(host, friend.userId)).body.ok).toBe(true);
+    expect(await grantRow(grantId)).toMatchObject({ revoked_reason: "membershipRevoked" });
+
+    expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    // The old row is marked and acked at once; the paused newer share and its grant keep the pause's labels.
+    expect((await row(membershipId))!.left_acked_at).toBeTypeOf("number");
+    expect("left" in (await state(host))).toBe(false);
+    expect((await row(newId))!.left_at).toBeNull();
+    expect(await grantRow(grantId)).toMatchObject({ revoked_reason: "membershipRevoked" });
+    // The resume gives the newer share back whole.
+    expect((await resume(host, friend.userId)).body.ok).toBe(true);
+    expect((await row(newId))!.revoked_at).toBeNull();
+    // Granted again under a new id (the relay lifts a block only for another grant id).
+    expect((await state(host)).grants).toHaveLength(1);
+    expect((await state(host)).memberships.map((x: Json) => x.membershipId)).toEqual([newId]);
+  });
+
+  it("leaving the newest membership while paused ends it, though an older one an owner cut is not left", async () => {
+    const { host, friend, membershipId } = await member();
+    expect((await revokeOne(host, membershipId)).status).toBe(200);
+    const fresh = await invite(host);
+    const newId = (await accept(friend, fresh.inviteId, fresh.token)).body.membershipId as string;
+    const { grantId } = await grantAccess(friend, host);
+    expect((await pause(host, friend.userId)).body.ok).toBe(true);
+    expect((await listed(friend))[0]).toMatchObject({ membershipId: newId, paused: true });
+
+    expect((await leave(friend, host.cid, newId)).status).toBe(200);
+    expect(await grantRow(grantId)).toMatchObject({ status: "revoked", revoked_reason: "left" });
+    expect((await row(newId))!.left_acked_at).toBeNull();
+    expect((await state(host)).left?.map((x: Json) => x.membershipId)).toEqual([newId]);
+    expect((await resume(host, friend.userId)).body.ok).toBe(true);
+    expect((await state(host)).memberships).toEqual([]);
+    expect(await grantRow(grantId)).toMatchObject({ revoked_reason: "left" });
+    // The older cut row does not bring the computer back to their list.
+    expect(await listed(friend)).toEqual([]);
   });
 
   describe("after an owner's cut, no restore brings the person back (L3)", () => {

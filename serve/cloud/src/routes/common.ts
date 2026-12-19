@@ -187,7 +187,10 @@ export async function memberComputer(c: Ctx, id: string, userId: string): Promis
 
 // ---- shared pieces ----
 
-export function computerView(r: ComputerRow & { access?: ComputerAccess | null; role?: ComputerRole; membership_id?: string | null }): CloudComputer {
+export function computerView(
+  r: ComputerRow & { access?: ComputerAccess | null; role?: ComputerRole; membership_id?: string | null; paused?: number },
+): CloudComputer {
+  const paused = r.paused === 1;
   return {
     role: r.role ?? "owner",
     computerId: r.id,
@@ -197,12 +200,15 @@ export function computerView(r: ComputerRow & { access?: ComputerAccess | null; 
     signKey: r.sign_pub,
     boxKey: r.box_pub,
     version: r.version,
-    online: r.online === 1,
+    // A paused member can't reach it: shown offline, so an app that predates `paused` never asks it for access.
+    online: r.online === 1 && !paused,
     lastSeenAt: r.last_seen_at,
     claimedAt: r.claimed_at,
     access: r.access ?? null,
     // The membership a member holds, so the app names it when leaving.
     ...(r.membership_id ? { membershipId: r.membership_id } : {}),
+    // The owner cut this member's membership; it stays listed so they can still leave.
+    ...(paused ? { paused: true } : {}),
   };
 }
 
