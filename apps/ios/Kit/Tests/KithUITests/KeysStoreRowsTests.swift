@@ -116,7 +116,7 @@ private let tokenMissing = [ConnectorKey(name: "TOKEN", set: false)]
     #expect(keys.line(forService: [record("library", agents: ["ada"]), record("work", agents: [])]) == "Keys · library, work")
 }
 
-@Test func serviceSiteCoversEveryShippedServiceAndIgnoresCaseAndSpaces() {
+@MainActor @Test func serviceSiteCoversEveryShippedServiceAndIgnoresCaseAndSpaces() {
     #expect(KeysStore.serviceSite("discord") == "discord.com")
     #expect(KeysStore.serviceSite("Discord") == "discord.com")
     #expect(KeysStore.serviceSite("grok") == "x.ai")
@@ -124,7 +124,7 @@ private let tokenMissing = [ConnectorKey(name: "TOKEN", set: false)]
     #expect(KeysStore.serviceSite("nothing-we-ship") == nil)
 }
 
-@Test func serviceNameSpellsOnePasswordOpenRouterAndDeepSeek() {
+@MainActor @Test func serviceNameSpellsOnePasswordOpenRouterAndDeepSeek() {
     #expect(KeysStore.serviceName("onepassword") == "1Password")
     #expect(KeysStore.serviceName("openrouter") == "OpenRouter")
     #expect(KeysStore.serviceName("deepseek") == "DeepSeek")
