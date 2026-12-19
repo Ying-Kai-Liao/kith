@@ -1067,8 +1067,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-latest
     # A full run is ~154 min of rows in one piece (the kill rows' liveness checks and the always rows are the bulk), so it runs
-    # as 6 shards (verification/revoke/run.sh --shard I/6): every row exactly once, the slow ones spread, the slowest
-    # (switched-always-kill NoLiveProc, ~25 min liveness alone) on shard 6 by itself. A leg re-runs on its own.
+    # as 6 shards (verification/revoke/run.sh --shard I/6): every row exactly once, the slow ones (every passing NoLiveProc
+    # row among them) spread, the slowest (switched-always-kill NoLiveProc, ~25 min liveness alone) on shard 6 by itself.
+    # A leg re-runs on its own. A leg near 60 min means a slow row is not marked heavy in shard_rows: fix that, not the timeout.
     timeout-minutes: 60
     strategy:
       fail-fast: false
