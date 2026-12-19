@@ -852,6 +852,7 @@ jobs:
               Install drain check|kernel/tests/kith-install-drain-check
               Install gate check (install.sh asks the new release for cutover status --require before cli/current moves)|kernel/tests/kith-install-gate-check
               Agent dirs check|kernel/tests/kith-agent-dirs-check
+              Inbox dirs check (the owner's run writes its inbox: folder, a guest's never)|kernel/tests/kith-inbox-dirs-check
               Market check|kernel/tests/kith-market-check
               Cutover check|kernel/tests/kith-cutover-check
               Serve launch check|kernel/tests/kith-serve-launch-check
@@ -1626,6 +1627,7 @@ jobs:
               Run kind check, launch-exec on (the one-shot in one process)|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-run-kind-check
               Terminal flags check, launch-exec on (the terminal in one process)|KITH_LAUNCH_EXEC=on KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-terminal-flags-check
               kith-launch-engines-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-launch-engines-check
+              kith-inbox-dirs-check, Rust launch|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-inbox-dirs-check
               kith-auth-mixed-race-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-auth-mixed-race-check
               kith-account-state-switch-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-account-state-switch-check
               kith-agent-set-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-agent-set-check

@@ -76,6 +76,8 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     sandbox even when it reads other people's text, at the owner's word (a page it reads could make it
                     send what it holds to a URL). Missing, unreadable or any other value: only a reads_others: false
                     agent's owner run has network (kith_settings.py network-open CAPS_FILE prints 1 or 0)
+  inbox             capabilities.yaml `inbox: FILE`: the owner's runs write FILE's folder, so they can clear the inbox they read
+                    (kith_settings.py inbox-dirs CAPS_FILE [ROOT...] prints it; never the home folder or one holding a ROOT)
 
   kith_settings.py accounts [AGENT]  the set that applies (the agent's own, else the global one), one id per line
   kith_settings.py account_policy    fill or spread

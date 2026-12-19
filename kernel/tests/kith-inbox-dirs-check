@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# kith-inbox-dirs-check — the folder of the `inbox:` file a role declares in capabilities.yaml is a writable root of the
+# owner's runs (Claude: --add-dir and an Edit allow rule; codex: an added dir, its workspace-write sandbox's writable
+# roots), so the run can clear the inbox it read. A guest's run never gets it, nor does a folder that is the home folder or
+# holds it. Inspects `--launch-json`; no real claude or codex, so it runs on Linux CI. Throwaway HOME and KITH_HOME.
+# The script's side runs with a stub kith program; KITH_DIFFTEST_BIN (a built kith) also runs the Rust side.
+#
+#   kernel/tests/kith-inbox-dirs-check     a few seconds; exits 1 when a check fails
+set -uo pipefail
+
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-inbox-dirs-check.XXXXXX") || exit 1
+T=$(cd "$T" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+export HOME=$T/home KITH_HOME=$T/kith KITH_AUTH=$T/auth.json
+unset KITH_STATE HQ_STATE KITH_AGENTS HQ_AGENTS KITH_PROJECT KITH_PERSON KITH_AGENT KITH_CLAUDE_ARGS KITH_HARNESS KITH_MODEL KITH_EFFORT KITH_PERMISSION_MODE CLAUDE_CONFIG_DIR CODEX_HOME HQ_HOME KITH_SERVE_HOME KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_RUN_DIRS KITH_VIA HQ_VIA KITH_CORE
+mkdir -p "$HOME/.claude" "$HOME/.codex" "$KITH_HOME/state" "$T/bin"
+export KITH_STATE=$KITH_HOME/state
+touch "$HOME/.claude/.fake-login" "$HOME/.codex/.fake-login"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.309 (Claude Code)"; exit 0; }\n[ "$1 $2" = "plugin list" ] && echo "[]"\nexit 0\n' > "$T/bin/claude"
+printf '#!/bin/sh\necho "codex $*"\n' > "$T/bin/codex"
+chmod +x "$T/bin/claude" "$T/bin/codex"
+# A guest run needs a kith program that answers `memory hook` and the cost ledger (kith-guest-sandbox-check says why); a
+# stub stands in for it. It lists no `launch`, so the script assembles the launch.
+printf '#!/bin/sh\n[ "$1 $2 $3" = "memory hook --help" ] && echo "usage: kith memory hook <phase>"\n[ "$1 $2" = "kernel version" ] && echo %s\ncase "$*" in "kernel cost "*" spent "*) echo 0 ;; esac\nexit 0\n' "'{\"abi\":1,\"modules\":[\"cost-ledger\"]}'" > "$T/bin/kith-fake-host"
+chmod +x "$T/bin/kith-fake-host"
+export PATH=$T/bin:$PATH
+
+KITH=$KERNEL/bin/kith
+AUTH=$KERNEL/bin/kith-auth
+fails=0
+expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fails=$((fails + 1)); fi; }
+
+# The inbox lives where personal's does: a folder with a space in its name under ~/Library.
+INBOX="$HOME/Library/Mobile Documents/icloud/hq"
+mkdir -p "$INBOX"
+: > "$INBOX/inbox.txt"
+agent() { # name harness-or-empty inbox-line
+  local a=$KITH_HOME/agents/$1/role
+  mkdir -p "$a"
+  { printf -- '---\nname: %s\ndescription: test agent\n' "$1"; [ -n "$2" ] && printf 'harness: %s\n' "$2"; printf -- '---\nYou are %s.\n' "$1"; } > "$a/agent.md"
+  printf 'version: 1\n%s\n' "$3" > "$a/capabilities.yaml"
+}
+agent cl "" 'inbox: ~/Library/Mobile Documents/icloud/hq/inbox.txt   # links to file'
+agent cx codex 'inbox: "~/Library/Mobile Documents/icloud/hq/inbox.txt"'
+agent wide "" 'inbox: ~/inbox.txt'
+agent gone "" 'inbox: ~/nowhere/inbox.txt'
+agent plain "" ''
+"$AUTH" person guest name=Guest >/dev/null 2>&1
+"$AUTH" member cl guest mode=default >/dev/null 2>&1
+"$AUTH" member cx guest mode=default >/dev/null 2>&1
+
+# has AGENT: "add_dirs settings" — whether the launch's add_dirs and its settings name the inbox folder.
+has() { (cd "$HOME" && "$KITH" "$1" --launch-json 2>"$T/err") | INBOX=$INBOX python3 -c '
+import json,os,sys
+try: j=json.load(sys.stdin)
+except ValueError: print("no-launch"); sys.exit()
+d=os.environ["INBOX"]; s=j.get("settings") or {}
+if isinstance(s,str) and os.path.isfile(s): s=open(s).read()
+print(any(x.rstrip("/")==d for x in j.get("add_dirs",[])), d in (s if isinstance(s,str) else json.dumps(s)))'; }
+# dirs AGENT: the launch's add_dirs on one line, the agent's name made stable.
+dirs() { (cd "$HOME" && "$KITH" "$1" --launch-json 2>/dev/null) | python3 -c '
+import json,sys
+print(sorted(x.replace("/"+sys.argv[1]+"/", "/<a>/").replace("/"+sys.argv[1], "/<a>") for x in json.load(sys.stdin).get("add_dirs",[])))' "$1"; }
+
+sides="script"
+[ -n "${KITH_DIFFTEST_BIN:-}" ] && sides="script rust"
+for side in $sides; do
+  if [ "$side" = rust ]; then export KITH_BIN=$KITH_DIFFTEST_BIN KITH_CORE=rust; else export KITH_BIN=$T/bin/kith-fake-host; unset KITH_CORE; fi
+  expect "$side: owner claude writes the inbox folder (add_dirs, Edit rule)" "$(has cl)" "True True"
+  expect "$side: owner codex writes the inbox folder (added dir)" "$(has cx | cut -d' ' -f1)" "True"
+  expect "$side: guest claude does not" "$(KITH_PERSON=guest has cl)" "False False"
+  g=$(KITH_PERSON=guest has cx)
+  [ "$g" = no-launch ] && g="False False"   # a guest run on codex may be refused outright: that is not a writable root either
+  expect "$side: guest codex does not" "$g" "False False"
+  # An inbox right in the home folder would make the whole home writable: refused, as is a folder that does not exist.
+  base=$(dirs plain)
+  expect "$side: an inbox in the home folder adds nothing" "$(dirs wide)" "$base"
+  expect "$side: an inbox folder that does not exist adds nothing" "$(dirs gone)" "$base"
+done
+
+[ $fails -eq 0 ] && echo "all inbox-dirs checks passed" || echo "$fails check(s) failed"
+[ $fails -eq 0 ]
