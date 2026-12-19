@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '023e38f44402aee1453b86f9eba9e8ac512edc575c2fb1bcf860b2a230414edf'
+export const CONTRACT_SHA256 = 'f5842edff49b83a326e15280196c865d3287846265ef746ec9c8d1c736d36bea'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -201,6 +201,7 @@ export interface CloudComputer {
   access?: ComputerAccess | null
   role?: ComputerRole | null
   membershipId?: string | null
+  paused?: boolean | null
 }
 
 export interface ComputerClaimed {
@@ -1091,7 +1092,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DeviceList: { fields: { devices: '[CloudDevice]' } },
     ClaimChallenge: { fields: { claimId: 'string', nonce: 'string', expiresAt: 'int' } },
     CompleteClaim: { fields: { signKey: 'string', boxKey: 'string', sig: 'string', computerId: 'string', name: 'string', platform: 'HostPlatform', device: 'string?', version: 'string' } },
-    CloudComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', device: 'string?', signKey: 'string', boxKey: 'string?', version: 'string?', online: 'bool?', lastSeenAt: 'int?', claimedAt: 'int?', access: 'ComputerAccess?', role: 'ComputerRole?', membershipId: 'string?' }, mayOmit: ['membershipId'] },
+    CloudComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', device: 'string?', signKey: 'string', boxKey: 'string?', version: 'string?', online: 'bool?', lastSeenAt: 'int?', claimedAt: 'int?', access: 'ComputerAccess?', role: 'ComputerRole?', membershipId: 'string?', paused: 'bool?' }, mayOmit: ['membershipId', 'paused'] },
     ComputerClaimed: { fields: { computer: 'CloudComputer' } },
     ComputerList: { fields: { computers: '[CloudComputer]' } },
     RenameComputer: { fields: { name: 'string' } },

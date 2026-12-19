@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "023e38f44402aee1453b86f9eba9e8ac512edc575c2fb1bcf860b2a230414edf"
+    public static let sha256 = "f5842edff49b83a326e15280196c865d3287846265ef746ec9c8d1c736d36bea"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -389,8 +389,9 @@ public struct CloudComputer: Codable, Hashable, Sendable {
     public var access: ComputerAccess?
     public var role: ComputerRole?
     public var membershipId: String?
+    public var paused: Bool?
 
-    public init(computerId: String, name: String, platform: String? = nil, device: String? = nil, signKey: String, boxKey: String? = nil, version: String? = nil, online: Bool? = nil, lastSeenAt: Int64? = nil, claimedAt: Int64? = nil, access: ComputerAccess? = nil, role: ComputerRole? = nil, membershipId: String? = nil) {
+    public init(computerId: String, name: String, platform: String? = nil, device: String? = nil, signKey: String, boxKey: String? = nil, version: String? = nil, online: Bool? = nil, lastSeenAt: Int64? = nil, claimedAt: Int64? = nil, access: ComputerAccess? = nil, role: ComputerRole? = nil, membershipId: String? = nil, paused: Bool? = nil) {
         self.computerId = computerId
         self.name = name
         self.platform = platform
@@ -404,6 +405,7 @@ public struct CloudComputer: Codable, Hashable, Sendable {
         self.access = access
         self.role = role
         self.membershipId = membershipId
+        self.paused = paused
     }
 }
 

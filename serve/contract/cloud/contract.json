@@ -146,9 +146,10 @@
         "claimedAt": "int?",
         "access": "ComputerAccess?",
         "role": "ComputerRole?",
-        "membershipId": "string?"
+        "membershipId": "string?",
+        "paused": "bool?"
       },
-      "mayOmit": ["membershipId"]
+      "mayOmit": ["membershipId", "paused"]
     },
     "ComputerClaimed": { "fields": { "computer": "CloudComputer" } },
     "ComputerList": { "fields": { "computers": "[CloudComputer]" } },
