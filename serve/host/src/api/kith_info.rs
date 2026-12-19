@@ -119,7 +119,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             }
         }
         // Every kith agent's schedules in one answer, for the You > Routines page: the per-agent `kithInfo` reads
-        // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only.
+        // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only. The built-in
+        // scratch agent is skipped (no jobs, no error): kith-sched doesn't know it, so its read always errors.
         "kithSchedules" => all_schedules(hub, b["refresh"] == true).await?,
         "kithMemoryFile" => {
             let name = kith_only(bot_agent(hub, str_arg(&b, "botId")?)?)?;
@@ -190,9 +191,9 @@ pub(super) fn kith_only(agent: Agent) -> Result<String> {
     }
 }
 
-async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
+pub(super) async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut targets = Vec::new();
-    for row in hub.store.bots()?.into_iter().filter(crate::store::BotRow::is_hq_live) {
+    for row in hub.store.bots()?.into_iter().filter(crate::store::BotRow::is_hq_live).filter(has_routines) {
         if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.config.id) {
             targets.push((row.config.id, name));
         }
@@ -222,6 +223,13 @@ async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut merged = merge_schedules(reads);
     merged["followUpsEnded"] = json!(ended);
     Ok(merged)
+}
+
+/// Whether a bot's agent can have routines. The built-in scratch agent keeps nothing and kith-sched doesn't list it
+/// (`kith scratch --info-json` answers `errors.schedules: "no agent 'scratch'"`), so it gets no entry and no error.
+/// The kernel's `builtin` flag decides, not the name: a kept chat is an ordinary agent (builtin false) and is listed.
+fn has_routines(row: &crate::store::BotRow) -> bool {
+    !row.config.builtin
 }
 
 type Read = (String, String, Result<Value, String>, u64);

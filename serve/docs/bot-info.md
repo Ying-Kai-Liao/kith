@@ -106,7 +106,8 @@ The owner's only: no member contract lists it. `remove` of a follow-up (see belo
 
 Every kith agent's schedules in one call (the You > Routines page). Owner only. Fans `kithInfo`'s read (same 30 s
 cache, one run per agent at a time; `refresh` forces a fresh read of each) over every live kith bot; a group, a bot
-that is not a kith agent and one whose agent kith no longer lists add nothing.
+that is not a kith agent, one whose agent kith no longer lists and the built-in scratch agent (it keeps nothing and
+kith-sched doesn't know it, so its read only ever errors) add nothing. A kept quick chat is an ordinary agent and is listed.
 
 ```json
 { "schedules": [ { /* an entry of that agent's info.schedules, as is */, "agent": "personal", "botId": "..." } ],
