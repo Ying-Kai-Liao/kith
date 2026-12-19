@@ -124,7 +124,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
         }
         // Every kith agent's schedules in one answer, for the You > Routines page: the per-agent `kithInfo` reads
         // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only. The built-in
-        // scratch agent is skipped (no jobs, no error): kith-sched doesn't know it, so its read always errors.
+        // scratch agent is skipped (no jobs, no error): kith-sched doesn't know it, so its read always errors. An agent is read
+        // once, through the owner's own bot: an invited person's chat with it is skipped (see `owner_targets`).
         "kithSchedules" => all_schedules(hub, b["refresh"] == true).await?,
         "kithMemoryFile" => {
             let name = kith_only(bot_agent(hub, str_arg(&b, "botId")?)?)?;
@@ -196,12 +197,10 @@ pub(super) fn kith_only(agent: Agent) -> Result<String> {
 }
 
 pub(super) async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
-    let mut targets = Vec::new();
-    for row in hub.store.bots()?.into_iter().filter(crate::store::BotRow::is_hq_live).filter(has_routines) {
-        if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.config.id) {
-            targets.push((row.config.id, name));
-        }
-    }
+    let targets = owner_targets(hub.store.bots()?, |row| match bot_agent(hub, &row.config.id) {
+        Ok(Agent::Kith(name)) => Some(name),
+        _ => None,
+    });
     let reads = futures::future::join_all(targets.into_iter().map(|(bot_id, name)| async move {
         let got = hq::info(&name, fresh).await;
         (bot_id, name, got.info, got.fetched_at)
@@ -227,6 +226,29 @@ pub(super) async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut merged = merge_schedules(reads);
     merged["followUpsEnded"] = json!(ended);
     Ok(merged)
+}
+
+/// One read per agent, from the owner's own bot. An invited person's chat with an agent (`config.person` set, made by
+/// `people::start_chat`) is another copy of the same agent: reading it too listed every routine once per copy, under a
+/// bot id the owner's app doesn't hold. Rows from before `person` existed have none and mean the owner. If an agent
+/// somehow has two owner bots, the oldest wins (`created_at`, then id), so the pick is the same on every call. An agent
+/// whose owner bot is gone is skipped, not read through a person chat: this page lists the owner's agents.
+fn owner_targets(
+    mut rows: Vec<crate::store::BotRow>,
+    name_of: impl Fn(&crate::store::BotRow) -> Option<String>,
+) -> Vec<(String, String)> {
+    rows.retain(|r| r.is_hq_live() && has_routines(r) && r.config.person.is_none());
+    rows.sort_by(|a, b| (a.config.created_at, &a.config.id).cmp(&(b.config.created_at, &b.config.id)));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in &rows {
+        if let Some(name) = name_of(row)
+            && seen.insert(name.clone())
+        {
+            out.push((row.config.id.clone(), name));
+        }
+    }
+    out
 }
 
 /// A built-in bot's info without the schedules error kith-sched gives it (see `has_routines`): it has no routines, and
@@ -380,6 +402,33 @@ mod tests {
 
     fn read(bot: &str, agent: &str, info: Result<Value, &str>, at: u64) -> Read {
         (bot.into(), agent.into(), info.map_err(str::to_owned), at)
+    }
+
+    fn row(id: &str, person: Option<&str>, created_at: i64, deleted: bool) -> crate::store::BotRow {
+        let config = serde_json::from_value(json!({
+            "id": id, "name": id, "backend": "claude", "cwd": "/", "person": person, "createdAt": created_at,
+        }))
+        .unwrap();
+        crate::store::BotRow { config, rev: 0, deleted, session_id: None, read_rev: 0 }
+    }
+
+    #[test]
+    fn an_agent_is_read_once_through_its_owner_bot() {
+        let rows = vec![
+            row("chat-a", Some("jasmine"), 1, false),
+            row("owner", None, 5, false),
+            row("chat-b", Some("bot-7a"), 2, false),
+            row("owner-newer", None, 9, false),
+            row("only-chats", Some("sam"), 3, false),
+            row("gone-owner", None, 4, true),
+        ];
+        let got =
+            owner_targets(rows, |r| Some(if r.config.id == "only-chats" { "guest-only" } else { "personal" }.into()));
+        assert_eq!(
+            got,
+            [("owner".to_owned(), "personal".to_owned())],
+            "person chats and the newer owner bot are skipped"
+        );
     }
 
     #[test]
