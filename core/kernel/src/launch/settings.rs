@@ -501,7 +501,6 @@ fn strings(v: &[String]) -> Value {
     Value::Array(v.iter().map(|x| Value::String(x.clone())).collect())
 }
 
-/// The ids in `claude plugin list --json`; anything unexpected is none.
 /// Whether a guest's run may use `project`'s folders: always outside a group room (no room, or the person's own 1:1); in
 /// one, only when every person in it has the project shared (`KITH_ROOM_PROJECTS`, the host's word, read as
 /// `facets::start_files` reads it for the project's map). The list unset is none of them.
@@ -516,6 +515,7 @@ fn room_project_shared(project: &str, env: &dyn Fn(&str) -> Option<String>) -> b
     super::facets::env_room_projects(env).is_some_and(|ps| ps.iter().any(|p| p == project))
 }
 
+/// The ids in `claude plugin list --json`; anything unexpected is none.
 fn installed_plugins(text: &str) -> Vec<String> {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
         return vec![];
