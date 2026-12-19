@@ -11,8 +11,8 @@
 //!   through the account: a person made after the forget has a fresh id, so an account never maps to a person id.
 //! - The forget is `forget::forget_whole`: written once, shared with a fresh start of a contact (C2). It is not written
 //!   again here. A paused person is forgotten too, so no later un-revoke finds anyone.
-//! - L5, as the Mac sees it: the cloud acks a late copy whose person holds another live membership, so one never reaches
-//!   here; if one does, the person is kept (the row is recorded and acked, nothing else).
+//! - L5, as the Mac sees it: the cloud acks a late copy whose person holds another newer membership (live or cut by a
+//!   pause), so one never reaches here; if one does, the person is kept (the row is recorded and acked, nothing else).
 //! - Idempotent: a membership already in `people_left` is only acked (and a forget left marked is finished). A crash
 //!   before the ack repeats this; a failed ack is tried again at the next pull, because the cloud keeps listing it.
 
@@ -66,7 +66,7 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, left: Option<&[HostLeft]>) -> 
 
 async fn forget_one(hub: &Hub, bin: &Path, row: &HostLeft) -> Result<()> {
     let found = hub.store.person_of_left(&row.membership_id, &row.invite_id)?;
-    // A person who holds another live membership here is a later share's: this row is a late copy.
+    // A person who holds another membership here, live or paused, is a later share's: this row is a late copy.
     let later = match &found {
         Some(person) => hub.store.has_other_membership(person, &row.membership_id)?,
         None => false,

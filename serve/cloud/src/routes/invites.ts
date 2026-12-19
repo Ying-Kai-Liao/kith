@@ -415,9 +415,12 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
   const P = [membershipId, computerId, u.userId, c.now, op];
   const run = (sql: string) => c.env.DB.prepare(sql).bind(...P);
   const guard = "EXISTS (SELECT 1 FROM memberships WHERE membership_id = ?1 AND left_op = ?5)";
-  // A late copy naming an older membership of a person who was re-shared since must not cut the new one: the rest only
-  // runs when the caller holds no other live membership here.
-  const alone = `NOT EXISTS (SELECT 1 FROM memberships WHERE computer_id = ?2 AND user_id = ?3 AND revoked_at IS NULL AND membership_id != ?1)`;
+  // A late copy naming an older membership of a person who was re-shared since must not end the new one: the rest only
+  // runs when the caller holds no newer membership here they have not left. Cut or not: a pause cuts the newer one too,
+  // and the owner's resume must find its grants still labelled `membershipRevoked`. An older one an owner cut is no
+  // reason to stop: leaving the newest is the person's own end.
+  const alone = `NOT EXISTS (SELECT 1 FROM memberships o WHERE o.computer_id = ?2 AND o.user_id = ?3 AND o.left_at IS NULL
+    AND o.membership_id != ?1 AND (o.created_at, o.rowid) > (SELECT created_at, rowid FROM memberships WHERE membership_id = ?1))`;
   const mine = "(SELECT id FROM devices WHERE owner_user_id = ?3)";
   const [left] = await c.env.DB.batch([
     run(
@@ -438,8 +441,8 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
       `UPDATE invites SET revoked_at = ?4
        WHERE computer_id = ?2 AND for_user = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND ${alone} AND ${guard}`,
     ),
-    // A leave that named an older membership while a newer live one exists was only marking the old row for the restore
-    // guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
+    // A leave that named an older membership while a newer one exists (live or paused) was only marking the old row for
+    // the restore guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
     run(`UPDATE memberships SET left_acked_at = ?4 WHERE membership_id = ?1 AND NOT ${alone} AND ${guard}`),
     run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?3, 'membership.leave', ?1, 'ok', ?4 WHERE ${guard}`),
   ]);

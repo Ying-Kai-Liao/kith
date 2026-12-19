@@ -293,20 +293,26 @@ export async function listComputers(c: Ctx): Promise<Responses["listComputers"]>
       .first<{ id: string }>();
     deviceId = d?.id ?? null;
   }
+  // A member is listed while their newest membership here (of this claim: an earlier one was a past owner's) is not one
+  // they left, live or cut by the owner (a pause, an end, a revoke): Leave is theirs to take either way, so the app needs
+  // the computer and that membership to name. A cut one is `paused`. Naming the newest is what lets a leave end it
+  // without touching a newer share (invites.ts, L5); once it is left the computer drops out, whatever older rows say.
+  const newest = `(SELECT m.membership_id FROM memberships m WHERE m.computer_id = c.id AND m.user_id = ?2
+    AND m.created_at >= c.claimed_at ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1)`;
   const { results } = await c.env.DB.prepare(
     `SELECT c.*, CASE WHEN c.owner_user_id = ?2 THEN 'owner' ELSE 'member' END AS role,
-       (SELECT m.membership_id FROM memberships m WHERE m.computer_id = c.id AND m.user_id = ?2 AND m.revoked_at IS NULL) AS membership_id, CASE
+       n.membership_id AS membership_id, CASE WHEN n.revoked_at IS NOT NULL THEN 1 ELSE 0 END AS paused, CASE
        WHEN ?1 IS NULL THEN NULL
        WHEN EXISTS(SELECT 1 FROM grants g WHERE g.computer_id = c.id AND g.device_id = ?1 AND g.status = 'active') THEN 'granted'
        WHEN EXISTS(SELECT 1 FROM access_requests r WHERE r.computer_id = c.id AND r.device_id = ?1
                    AND r.status = 'pending' AND r.expires_at > ?3) THEN 'pending'
        ELSE 'none' END AS access
-     FROM computers c WHERE c.owner_user_id = ?2 OR (c.owner_user_id IS NOT NULL AND EXISTS(
-       SELECT 1 FROM memberships m WHERE m.computer_id = c.id AND m.user_id = ?2 AND m.revoked_at IS NULL))
+     FROM computers c LEFT JOIN memberships n ON c.owner_user_id IS NOT ?2 AND n.membership_id = ${newest} AND n.left_at IS NULL
+     WHERE c.owner_user_id = ?2 OR (c.owner_user_id IS NOT NULL AND n.membership_id IS NOT NULL)
      ORDER BY c.claimed_at`,
   )
     .bind(deviceId, u.userId, c.now)
-    .all<ComputerRow & { access: ComputerAccess | null; role: ComputerRole; membership_id: string | null }>();
+    .all<ComputerRow & { access: ComputerAccess | null; role: ComputerRole; membership_id: string | null; paused: number }>();
   return { computers: results.map(computerView) };
 }
 

@@ -176,6 +176,36 @@ async fn a_person_who_holds_another_live_membership_is_kept_and_the_row_only_rec
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
+async fn a_late_copy_keeps_a_person_whose_newer_membership_is_paused() {
+    let (r, phone) = with_sam().await;
+    let (person, invite) = sam_is_in(&r).await;
+    r.hub
+        .store
+        .add_membership(&crate::store::Membership {
+            membership_id: "mem_sam_later".into(),
+            user_id: "user_sam_later".into(),
+            person_id: person.clone(),
+            invite_id: "inv_later".into(),
+            created_at: 1,
+        })
+        .unwrap();
+    // The owner pauses Sam: both memberships are set aside, so `memberships` holds none of theirs.
+    r.set_cloud_state(state(&r, &phone, true, 1, &[SAM]));
+    pull(&r).await;
+    assert!(r.hub.store.is_suspended(&person));
+    assert!(r.hub.store.memberships().unwrap().iter().all(|m| m.person_id != person));
+    // A late copy of the older leave arrives while the pause stands.
+    r.set_cloud_state(left_state(&r, &phone, &[SAM], &invite));
+    pull(&r).await;
+    assert!(r.hub.store.person(&person).is_some(), "the paused newer share is kept for the owner's resume");
+    assert!(r.hub.store.is_suspended(&person));
+    assert!(r.hub.store.people_left_has("mem_sam").unwrap());
+    assert_eq!(acks(&r).len(), 1);
+    assert!(left_posts(&r).is_empty(), "nobody left, so no line");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
 async fn a_person_forgotten_already_is_only_recorded_and_acked() {
     let (r, phone) = with_sam().await;
     let (person, invite) = sam_is_in(&r).await;
