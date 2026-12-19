@@ -19,6 +19,9 @@ FILES=(
   serve/host/src/remote/members.rs      # apply_revoked_and_contacts (the un-revoke the forget must precede), end_access (keeps lends: not a leave)
   serve/cloud/src/routes/invites.ts     # leaveComputer (named membership, left marker, open bound invites revoked), the restore guards, acceptInvite single use
   serve/cloud/src/routes/host.ts        # host state: left, the ack
+  serve/cloud/src/routes/contacts.ts    # the undo and resume restore guards (left_at IS NULL): no restore brings a leaver back (L3)
+  serve/host/src/store/share.rs         # memberships on the Mac: the rows the forget and the backstop read
+  serve/host/src/store/suspended.rs     # a pause sets memberships aside here; the backstop counts them (L5)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
