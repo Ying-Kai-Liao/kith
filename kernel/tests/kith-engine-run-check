@@ -151,9 +151,9 @@ network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
 }
 network_rows "launch-exec on: " "$KITH" launch-exec
 network_rows "launch-exec off: " "$OFFKITH" bash
-# A guest never reaches engine-run through this script (non-Claude engines are refused for anyone but the owner), so an inherited
-# KITH_RUN_NETWORK=1 cannot get to a guest's engine here: no engine starts at all.
-check "guest launch: refused before engine-run, so an inherited KITH_RUN_NETWORK=1 reaches no engine" "[ -z \"\$(net_seen '$OFFKITH' env KITH_PERSON=guest KITH_RUN_NETWORK=1)\" ] && grep -q 'need Claude Code' '$T/err'"
+# A guest never reaches engine-run through this script (a non-Claude engine's guest run is switched to Claude Code, which this
+# test doesn't have), so an inherited KITH_RUN_NETWORK=1 cannot get to a guest's engine here: no engine starts at all.
+check "guest launch: switched before engine-run, so an inherited KITH_RUN_NETWORK=1 reaches no engine" "[ -z \"\$(net_seen '$OFFKITH' env KITH_PERSON=guest KITH_RUN_NETWORK=1)\" ] && grep -q 'need Claude Code' '$T/err'"
 
 # A TERM to the run stops the engine (positive control: without it the hung engine is still there). Twice: with the shipped
 # line on, where the program passes the TERM on itself, and through the script's trap in a copy of the kernel folder without the line.
@@ -210,6 +210,24 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
 }
 codex_rows "launch-exec on: " "$KITH" boxed
 codex_rows "launch-exec off: " "$OFFKITH"
+
+# A guest's one-shot of the codex agent runs on Claude Code, the owner's on codex: launch-exec on is the terminal's and a plain
+# one-shot's path (the Rust plan), launch-exec off the script's body, which the host's claimed turns run. A fake claude notes
+# that it started; the codex-acp fake writes engine-env.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.309 (Claude Code)"; exit 0; }\n[ "$1 $2" = "plugin list" ] && { echo "[]"; exit 0; }\necho started > "%s/claude-started"\necho "{\\"type\\":\\"result\\",\\"is_error\\":false,\\"result\\":\\"ok\\"}"\n' "$T" > "$T/bin/claude"
+chmod +x "$T/bin/claude"
+guest_engine_rows() {   # guest_engine_rows LABEL KITH_PROGRAM
+  local P=$1 K=$2
+  rm -f "$T/claude-started"
+  codex_run "$K"
+  check "${P}owner's one-shot of a codex agent: codex starts, Claude Code doesn't" "[ -s '$T/engine-env' ] && [ ! -e '$T/claude-started' ] && ! grep -q 'runs on Claude Code' '$T/err'"
+  rm -f "$T/claude-started"
+  KITH_PERSON=guest codex_run "$K"
+  check "${P}guest's one-shot of a codex agent: switched to Claude Code, codex never starts" "[ -e '$T/claude-started' ] && [ ! -e '$T/engine-env' ] && grep -q 'runs on Claude Code (its own engine, codex' '$T/err'"
+}
+guest_engine_rows "launch-exec on: " "$KITH"
+guest_engine_rows "launch-exec off: " "$OFFKITH"
+rm -f "$T/bin/claude"
 
 # The wrapper's profile must give network through codex's managed proxy and open no Unix socket: plain network.enabled is
 # "any Unix socket" in codex 0.172, which would let a command in the run connect to <machine>/core/owner.sock (decided

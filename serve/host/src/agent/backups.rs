@@ -662,6 +662,15 @@ impl Backups {
         chain.iter().find(|e| e.kind == "primary").or(chain.first())
     }
 
+    /// Whether a run for anyone but the owner is switched off this chain: its primary's engine can't serve guests (codex),
+    /// so the kernel runs the guest on the agent's guest engine and that engine's account (`launch/guest_engine.rs`). Such a turn
+    /// picks no entry and fails over to none: every entry of the chain is the owner's engine's or the owner's fallback.
+    pub fn guest_switched(chain: &[ChainEntry]) -> bool {
+        Self::primary(chain)
+            .and_then(|p| p.harness.as_deref())
+            .is_some_and(|h| !kith_kernel::engines::find(h).is_some_and(kith_kernel::engines::Engine::serves_guests))
+    }
+
     fn chosen(chain: &[ChainEntry], i: usize) -> Pick {
         if Self::primary(chain).is_some_and(|p| p.id == chain[i].id) {
             Pick::Primary
@@ -769,6 +778,15 @@ mod tests {
 
     fn backup(id: &str) -> Pick {
         Pick::Backup(entry(id, true))
+    }
+
+    #[test]
+    fn a_guest_is_switched_off_a_chain_whose_primary_cant_serve_guests() {
+        let primary = |id: &str| ChainEntry { kind: "primary".into(), ..entry(id, true) };
+        assert!(Backups::guest_switched(&[primary("codex"), entry("claude:work", true)]), "a codex agent");
+        assert!(!Backups::guest_switched(&chain()), "a Claude agent with a codex backup");
+        assert!(!Backups::guest_switched(&[]), "no chain known: the kernel decides");
+        assert!(!Backups::guest_switched(&[ChainEntry { harness: None, ..primary("bogus") }]), "an unreadable entry");
     }
 
     #[test]
