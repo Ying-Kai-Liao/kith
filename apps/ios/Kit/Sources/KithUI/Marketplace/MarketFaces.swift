@@ -30,9 +30,19 @@ struct FaceStack: View {
         if let bot = model.bots.values.first(where: { $0.hqAgent == agent }) {
             CharacterAvatar(bot: bot, size: size, animated: false)
         } else {
-            Text(agent.prefix(1).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Palette.text)
-                .frame(width: size, height: size).background(Palette.bubbleAgent, in: Circle())
+            InitialFace(text: agent, size: size)
         }
+    }
+}
+
+/// An agent with no bot to draw: its first letter on the panel colour.
+struct InitialFace: View {
+    let text: String
+    var size: CGFloat = 28
+
+    var body: some View {
+        Text(text.prefix(1).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Palette.text)
+            .frame(width: size, height: size).background(Palette.bubbleAgent, in: Circle())
     }
 }
 
