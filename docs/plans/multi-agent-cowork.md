@@ -139,9 +139,14 @@ work as they do anywhere.
   parent re-hands, `more`s the dependency, or drops the blocked task. A cycle or an unknown id is refused at hand.
 
 ### C4. Worktrees (isolation by default for code)
-- `--worktree` (default on when the goal's project is a git repo and AGENT is coder or worker) makes the host create
-  `<repo>/.claude/worktrees/kith-<g>-<t>` on branch `kith/<g>/<t>` from the project's base before the ask starts, and
-  run the ask with `-C` there. Its PR is opened from that branch. Coder's own per-job worktree convention becomes this.
+- `--worktree` (default on when the goal's project is a git repo and AGENT is coder or worker) makes the host create a
+  worktree on branch `kith/<g>/<t>` from the project's base before the ask starts, and run the ask with `-C` there:
+  where coder keeps them today (`<assignee home>/files/<ID>/worktrees/<job>/`, coder `agent.md:91`), and for `worker`
+  under the kith cache (as `kith-remote`'s handoff worktrees). Its PR is opened from that branch. Coder's own per-job
+  worktree rule (`agent.md:29`) becomes this.
+- Two open tasks of one goal whose branches change the same file are flagged to their parent as a notice before
+  either PR reaches the reviewer (later than S1). At merge, `kith-merge` already refuses a SHA whose newer base overlaps
+  the PR (exit 4), and merges only the exact approved SHA with its required checks green.
 - Released when the task ends and the tree no longer needs it: clean and pushed, removed (Orca's auto-release, flow's
   cleanup). Not clean or not pushed: kept, and the goal card shows "unsaved work in <task>" as Your turn with
   **Save as draft PR** (the host commits, pushes and opens a draft, then releases) or **Discard…** (designer: a kept
@@ -170,6 +175,28 @@ work as they do anywhere.
 - **The wake is keyed by the question**: a durable `woken` mark written with the wake, so a later sweep, a restart or a
   second answer never wakes the asker again (model: without it, a woken run that died was woken twice).
 - Standing answers (flow) are later; not in this design.
+
+### C5b. Steering, results and provenance (Orca review input, 2026-12-19)
+- **Shared brief.** `kith goal new` takes a brief; every task's framed brief carries the goal brief, the decisions made
+  so far and its dependencies' result lines, within the assignee's own permissions (no file or grant is copied in).
+- **Redirect one part:** `kith task more T -- TEXT` continues that task's conversation; nothing else restarts. Kai does
+  it through the lead ("Send back…" on a made row, section 7).
+- **Retry or reassign a blocked part:** `kith task hand AGENT ... --replaces T` drops T (its subtree cascades) and
+  starts the new task row-first (C2); the new brief carries T's result line and what T reported it had already done.
+- **Pause a goal (owner):** no new task starts, no wakes or kicks; running tasks finish and their results wait,
+  delivered on resume. The same `paused` state a person's join sets today (team T8), now with an owner reason.
+- **Duplicates.** Kith keys its own effects: each notice, card, wake, task start (row-first, G4) and merge (`kith-merge`
+  by exact SHA) happens once. It cannot de-duplicate what an agent does to the outside world inside a run (a send, a
+  charge): a retry re-runs only the failed task, never the tree, and its brief says what already happened.
+- **Results and provenance survive cleanup.** The task row keeps its result line, assignee, brief hash, ask ids, PR and
+  reviewed SHA after its run, worktree and conversation are gone (ask records are forgotten after 31 days; goal rows
+  are not). A released worktree never deletes its pushed branch.
+- **A failed review never unblocks anything.** A dependency on a PR is done only when it is merged, and only
+  `kith-merge` merges, after the reviewer's approval of that SHA and green required checks on it. A red PR stays `PR
+  red`, keeps the goal from `done` and its dependants `waiting`.
+- **Promotion is explicit.** A short-term agent becomes permanent only by Kai's `kith temp keep` (temp-agents); a
+  worker never is. "Use this team again" (later) copies roles and instructions only: no history, memory, files,
+  credentials or grants, and its first goal asks for access again.
 
 ### C6. The built-in `worker`
 - `kernel/agents/worker`, shipped like `scratch`: no memory between tasks, never a Crew row. Its role is flow's worker
@@ -212,6 +239,13 @@ made), a Decisions page with Undo, one Feed post per goal (done, or needs you; n
   backwards when a worker splits its work. A lead may set its own measure (`kith goal progress "7 of 12 screens"`).
 - **Who's working** is the set of agents with a live run anywhere in the tree, de-duplicated (coder on two tasks is one
   face); the built-in `worker` has no face and is sent as a count.
+- **Workers live under their tasks in Work**, never in the chat roster; a short-term agent Kai talks to keeps its chat
+  row while working (v3).
+- **Dependencies show only as "waiting on X" lines** on the part that waits, never as a graph (no steps).
+- **The card also carries** the owner of each top-level part, waiting decisions, combined spend and limit, and the
+  deliverables. On done it leads with the deliverable, how it was verified (the reviewed SHA, when a reviewer ran;
+  never filled in otherwise) and unresolved issues.
+- **One goal in a room has one accountable lead** (team T1, unchanged).
 
 ## 4. Multi-layer: how deep, who owns what (question 2)
 
@@ -255,7 +289,7 @@ Yes, a lead can hand to a short-term agent that hands to workers, and any of the
 | **S1 (first slice)** | Goals off rooms (`kith goal new` from a 1:1 chat or terminal, delivery to the lead lane); the tree (`kith task hand` from a task run, token scope, cascade Stop, done waits for the subtree); `--worktree` (C4); the built-in `worker` (C6). `kith team` verbs stay as aliases. CLI only | team P0-P2 (store, deliver, sweep, PR) | tree cascade, hand vs drop, done vs subtree |
 | S2 | Ask up and decisions (C5), silent (C7) | S1 | ask-up delivery, re-address |
 | S3 | Dependencies (C3), goal budget and ledger tags (C8) | S1 | ready-start vs drop, blocked |
-| S4 | Apps: goal card, who's working, decisions fold, Your turn, Feed goal post, Work kind `goal` | S1-S3 (team P3 screens extended) | none |
+| S4 | Host read API for goals (`goals`, `goal` with parts, waiting-on lines, spend, deliverables; none exists today: the owner methods are only `setRoomLead` and `teamStopGoal`, `team/api.rs:13-26`) and owner controls (Stop, Pause, answer, Send back); apps: goal card, Decisions page, Your turn, Feed goal post, Work kind `goal` | S1-S3 (team P3, never built) | pause vs delivery |
 | S5 | Short-term agents as leads (temp-agents T1 + board v3), auto-archive on goal done | S1, temp-agents model | lifespan vs goal |
 
 S1 alone gives Kai the answer to his question: say "rebuild the share sheet, split it up" to any agent in a 1:1 chat;
@@ -294,6 +328,9 @@ Designer's biggest missing interaction, for later (after S4): **steering one par
 row (a PR, a page, a part) opens the lead's chat with that item quoted; the lead re-briefs only that part (`kith task
 more`). Kai keeps talking only to the lead; no per-agent controls.
 
+Related, out of this design's scope (from the same Orca review, `Kith-design-review.html`): onboarding, a morning
+summary, repeat-on-schedule (routines exist), sharing or reusing teams across accounts.
+
 ## 8. Open decisions
 
 - open: O1 names. Recommended `goal` and `task` (`kith goal`, `kith task`; `kith team` kept as aliases; the skill
@@ -308,6 +345,9 @@ more`). Kai keeps talking only to the lead; no per-agent controls.
   flow once S1-S4 ship and Kai builds Kith with Kith goals.
 - open: O6 worktree default. Recommended: on for coder and worker in a git project, off otherwise, `--no-worktree` to
   skip. Alternative: always explicit.
+- open: O7 the first slice's end point. Recommended: S1 as in section 6 (CLI; the goal shows as chat lines), then S4's
+  card. Alternative (the Orca review's slice): goal -> proposed team -> live Work card -> verified result, which pulls
+  the proposal card and the host read API for goals (S4) into the first slice and delays the tree.
 
 ## 9. Verified
 
@@ -339,6 +379,7 @@ pending cascade end) each fail as expected, so the properties are not vacuous.
 
 Not modeled: delivery once, quiet/stuck, rekick, G4 storms, budget hold, the 8-hop guard, worktrees and their
 release, PR states ("done" here is answered), silent notices, decisions and undo; `more` and re-hand (same order, not
-run); depth over 2, more than one Stop, death or restart, more than one goal, dependencies across subtrees; an ask
+run); `--replaces` and the owner's Pause (C5b, added after the run: compositions of modeled steps, to be run before
+S2/S4); depth over 2, more than one Stop, death or restart, more than one goal, dependencies across subtrees; an ask
 runtime that fails to start a process. Team agents' own T3 (ask then row, adopt) is unchanged for room items, where
 nothing hands under an item; it should move to row-first when room goals become goals (S1).
