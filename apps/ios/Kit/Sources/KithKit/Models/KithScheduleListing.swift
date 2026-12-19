@@ -58,11 +58,21 @@ public struct KithAgentLookup: Sendable {
         agents = bots.filter { !$0.isGroup }
     }
 
-    /// By bot id, then by `hqAgent` equal to the id, then by `hqAgent` equal to the listing's agent name.
+    /// By bot id, then by `hqAgent` equal to the id, then by `hqAgent` equal to the listing's agent name. The two
+    /// `hqAgent` matches prefer the owner's own bot (no `welcome`, which only an invited person's chat carries) and a
+    /// bot that isn't hidden, so an agent's face doesn't come from a person's copy of it.
     public func bot(id: String, agent: String? = nil) -> Bot? {
         agents.first { $0.id == id }
-            ?? agents.first { $0.hqAgent == id }
-            ?? agent.flatMap { name in agents.first { $0.hqAgent == name } }
+            ?? preferred { $0.hqAgent == id }
+            ?? agent.flatMap { name in preferred { $0.hqAgent == name } }
+    }
+
+    private func preferred(_ match: (Bot) -> Bool) -> Bot? {
+        let found = agents.filter(match)
+        return found.first { $0.welcome == nil && !$0.hidden }
+            ?? found.first { $0.welcome == nil }
+            ?? found.first { !$0.hidden }
+            ?? found.first
     }
 
     /// A built-in agent (Quick chats' scratch) has no routines; an older host's error for it is not worth showing. A bot the
