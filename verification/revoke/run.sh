@@ -69,17 +69,22 @@ rows() {
   fi
 }
 
-# shard_rows -> this shard's rows. The slow liveness rows (heavy, below) are dealt round-robin first, the rest after them,
-# so they spread; with more than one shard the single slowest row (switched-always-kill NoLiveProc, ~25 min alone) gets the
-# last shard to itself. Deterministic: depends only on the row order and N.
+# shard_rows -> this shard's rows. Rows are dealt round-robin: the passing NoLiveProc rows first, then the other slow rows
+# (heavy, below), then the rest, so the slow ones spread. A passing NoLiveProc row makes TLC explore the whole graph
+# (core-kill-resend ~9 min, core-kill-nameless ~16, owed-sweep ~17), while a failing one stops at its counterexample;
+# dealt first, no two of them share a shard while there are as many shards as rows. With more than one shard the single
+# slowest row (switched-always-kill NoLiveProc, ~25 min alone) gets the last shard to itself. Deterministic: depends only
+# on the row order and N.
 shard_rows() {
   rows | awk -F'\t' -v me="$SHARD" -v n="$SHARDS" '
     { r[NR] = $0; key = $1 " " $3
       if (n > 1 && key == "switched-always-kill NoLiveProc") pin[NR] = 1
-      else if (key ~ /-kill NoLiveProc$|^switched-always|^core-order Swept$|^asks |^switched-core-door/) heavy[NR] = 1 }
+      else if ($3 == "NoLiveProc" && $4 == "pass") live[NR] = heavy[NR] = 1
+      else if (key ~ /^switched-always|^core-order Swept$|^asks |^switched-core-door/) heavy[NR] = 1 }
     END {
       m = (n > 1) ? n - 1 : 1; k = 0
-      for (i = 1; i <= NR; i++) if (heavy[i]) to[i] = k++ % m + 1
+      for (i = 1; i <= NR; i++) if (live[i]) to[i] = k++ % m + 1
+      for (i = 1; i <= NR; i++) if (heavy[i] && !live[i]) to[i] = k++ % m + 1
       for (i = 1; i <= NR; i++) if (!heavy[i] && !pin[i]) to[i] = k++ % m + 1
       for (i = 1; i <= NR; i++) { if (pin[i]) to[i] = n; if (to[i] == me) print r[i] } }'
 }

@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 //   turn.step          the agent's `effort:` (agent.md frontmatter) on its model requests; `model:` is set at register
 //   classic.SubagentStop  if the agent didn't write its session file, write a short stub from its last message (never
 //                      blocks: a second turn would replace the helper's report with the answer to the nudge)
-//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it, however long the helper runs)
+//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it, up to 20 min, then says the helper is still running and its id)
 // The kernel comes from kith_path (default the installed CLI's, ~/.kith/cli/current/share/kith/kernel); agents and state from the resolver, as every
 // kernel tool finds them (lib/kith_paths.py).
 
@@ -479,7 +479,12 @@ export const register: Register = (on, options) => {
   // wait on a promise counts, and a helper runs far longer. So the wait is a loop of one-second `/bin/sleep` calls
   // through $.process.run, checking the report each time it comes back (`$.clock.sleep` would count against the budget).
   // The helper's own turn.complete (or SubagentStop) fills `reports`; the wait ends on that, or when the caller's turn is
-  // interrupted (next.signal), which leaves the helper running.
+  // interrupted (next.signal), which leaves the helper running. It is capped at INVOKE_WAIT_MS (the host's 20 min for a
+  // tool.call): a helper whose report never reaches the hook would otherwise hold an unattended caller for good, so past
+  // the cap the caller is told it is still running, with its id. A sleep that comes back at once (non-zero exit, or
+  // under INVOKE_POLL_MIN_MS) waited for nothing: three in a row end the wait the same way instead of spinning.
+  const INVOKE_WAIT_MS = Number(options.invoke_wait_ms) || 20 * 60_000
+  const INVOKE_POLL_MIN_MS = options.invoke_poll_min_ms === undefined ? 500 : Number(options.invoke_poll_min_ms)
   on('tool.call', { tool: 'mcp__kith__invoke' }, async ($, e, next) => {
     const input = e as unknown as { agent: string; task: string; project?: string }
     const prompt = (input.project ? `<kith project="${input.project}"/>\n` : '') + input.task
@@ -491,10 +496,18 @@ export const register: Register = (on, options) => {
     if (started.deny) return { result: `kith: could not start ${input.agent}: ${started.deny}` }
     const id = started.agentId as string
     waiting.add(id)
+    const from = Date.now()
+    let broken = 0
     try {
       while (!reports.has(id)) {
         if (next.signal.aborted) return { result: `kith: stopped waiting for ${input.agent} (the call was interrupted); it keeps running.` }
-        await $.process.run(['/bin/sleep', '1'], { timeoutMs: 10_000 })
+        if (Date.now() - from >= INVOKE_WAIT_MS)
+          return { result: `kith: ${input.agent} is still running (agent id ${id}); no report within ${Math.round(INVOKE_WAIT_MS / 60_000)} min, so this call stopped waiting. It keeps running.` }
+        const slept = Date.now()
+        const r = await $.process.run(['/bin/sleep', '1'], { timeoutMs: 10_000 })
+        broken = r.exitCode !== 0 || Date.now() - slept < INVOKE_POLL_MIN_MS ? broken + 1 : 0
+        if (broken >= 3)
+          return { result: `kith: could not wait for ${input.agent} (the wait's sleep kept returning at once); it is still running (agent id ${id}).` }
       }
       const report = reports.get(id)
       reports.delete(id)
