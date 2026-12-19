@@ -32,6 +32,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 match got.info {
                     Ok(mut info) => {
                         crate::followups::annotate(&hub.store, &name, &mut info, now_ms_i64());
+                        forget_builtin_schedules_error(hub, str_arg(&b, "botId")?, &mut info);
                         json!({"info": info, "fetchedAt": got.fetched_at})
                     }
                     Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
@@ -112,7 +113,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 })
                 .await;
             }
-            let got = annotated(hub, &name, got);
+            let mut got = annotated(hub, &name, got);
+            if let Ok(info) = &mut got.info {
+                forget_builtin_schedules_error(hub, str_arg(&b, "botId")?, info);
+            }
             match got.info {
                 Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at}),
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
@@ -223,6 +227,26 @@ pub(super) async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut merged = merge_schedules(reads);
     merged["followUpsEnded"] = json!(ended);
     Ok(merged)
+}
+
+/// A built-in bot's info without the schedules error kith-sched gives it (see `has_routines`): it has no routines, and
+/// the apps show that error as "couldn't read the routines". A real agent's error stays.
+fn forget_builtin_schedules_error(hub: &Hub, bot_id: &str, info: &mut Value) {
+    if hub.store.bot(bot_id).ok().flatten().is_some_and(|r| !has_routines(&r)) {
+        drop_schedules_error(info);
+    }
+}
+
+fn drop_schedules_error(info: &mut Value) {
+    if let Some(errors) = info["errors"].as_object_mut() {
+        errors.remove("schedules");
+        if errors.is_empty()
+            && let Some(o) = info.as_object_mut()
+        {
+            o.remove("errors");
+        }
+    }
+    info["schedules"] = json!([]);
 }
 
 /// Whether a bot's agent can have routines. The built-in scratch agent keeps nothing and kith-sched doesn't list it
@@ -382,6 +406,16 @@ mod tests {
         assert_eq!(got["schedules"][0]["last_status"], "running", "fields pass through");
         assert_eq!(got["errors"], json!({"b3": "kith is unwell", "b4": "jobs.json unreadable"}));
         assert_eq!(got["fetchedAt"], 50, "the oldest read");
+    }
+
+    #[test]
+    fn a_builtin_bots_info_loses_the_schedules_error_and_keeps_other_errors() {
+        let mut info = json!({"errors": {"schedules": "no agent 'scratch'", "memory": "x"}});
+        drop_schedules_error(&mut info);
+        assert_eq!(info, json!({"errors": {"memory": "x"}, "schedules": []}));
+        let mut only = json!({"errors": {"schedules": "no agent"}});
+        drop_schedules_error(&mut only);
+        assert_eq!(only, json!({"schedules": []}));
     }
 
     #[test]

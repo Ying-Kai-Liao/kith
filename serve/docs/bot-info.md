@@ -21,6 +21,8 @@ a kith bot's memory. These are the agent's own files, not Kith's bot memory (the
 - Per agent, a run is reused for 30 s (a failed run for 3 s). Older answers are returned at once and refreshed behind the call; the first
   call waits for kith. Two clients asking together cause one run. `refresh: true` runs kith now, or takes the answer of a run already in flight.
 - `fetchedAt` is when kith ran, in unix milliseconds.
+- For the built-in scratch agent (its bot has `builtin`), `info.errors.schedules` is dropped and `info.schedules` is `[]`:
+  it has no routines, and kith-sched's "no agent 'scratch'" is not a read failure. A real agent's error stays.
 
 ### info-json (version 1)
 
