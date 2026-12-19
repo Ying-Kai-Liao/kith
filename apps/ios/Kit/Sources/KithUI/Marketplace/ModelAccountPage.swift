@@ -1,11 +1,13 @@
 import KithKit
 import SwiftUI
 
-/// A letter tile: "C" on coral for Claude, "X" on ink for ChatGPT.
+/// A model account's tile: the provider's bundled mark (Claude on coral, ChatGPT on ink), the letter when the harness
+/// has no mark.
 struct ModelTile: View {
     let harness: String
     let name: String
     var size: CGFloat = 46
+    @Environment(\.colorScheme) private var scheme
 
     init(account: HarnessAccount, size: CGFloat = 46) {
         self.init(harness: account.harness, name: KeysAndAccountsView.modelName(account), size: size)
@@ -17,14 +19,51 @@ struct ModelTile: View {
         self.size = size
     }
 
+    /// The bundled AgentIcons registry id for a harness; other harnesses use their own id.
+    static func registry(_ harness: String) -> String {
+        switch harness {
+        case "claude": "claude-acp"
+        case "codex": "codex-acp"
+        default: harness
+        }
+    }
+
     var body: some View {
-        let codex = harness == "codex"
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-        Text(codex ? "X" : name.prefix(1).uppercased())
-            .font(.system(size: size * 0.39, weight: .semibold, design: .rounded))
-            .foregroundStyle(codex ? Color.white : Color(hex: 0xC4552D))
-            .frame(width: size, height: size)
-            .background(codex ? AnyShapeStyle(Color(hex: 0x1F1F23)) : AnyShapeStyle(Color(hex: 0xC4552D).opacity(0.16)), in: shape)
+        let dark = scheme == .dark
+        let registry = Self.registry(harness)
+        Group {
+            if AgentIcon.hasMark(registry) {
+                Image("agent-\(registry)", bundle: .module).renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: size * 0.56, height: size * 0.56)
+                    .foregroundStyle(markColor(dark: dark))
+            } else {
+                Text(harness == "codex" ? "X" : name.prefix(1).uppercased())
+                    .font(.system(size: size * 0.39, weight: .semibold, design: .rounded))
+                    .foregroundStyle(markColor(dark: dark))
+            }
+        }
+        .frame(width: size, height: size)
+        .background(fill(dark: dark), in: shape)
+        .overlay {
+            if harness == "codex", dark { shape.inset(by: 0.5).stroke(Color.white.opacity(0.12), lineWidth: 1) }
+        }
+    }
+
+    private func markColor(dark: Bool) -> Color {
+        switch harness {
+        case "claude": dark ? Color(hex: 0xF2A27D) : Color(hex: 0xC4552D)
+        case "codex": .white
+        default: Palette.text
+        }
+    }
+
+    private func fill(dark: Bool) -> AnyShapeStyle {
+        switch harness {
+        case "claude": AnyShapeStyle(dark ? Color(hex: 0x3A2A22) : Color(hex: 0xC4552D).opacity(0.16))
+        case "codex": AnyShapeStyle(dark ? Color.black : Color(hex: 0x1F1F23))
+        default: AnyShapeStyle(Palette.bubbleAgent)
+        }
     }
 }
 
