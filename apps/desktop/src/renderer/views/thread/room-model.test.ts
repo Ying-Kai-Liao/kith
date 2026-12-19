@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
-import { buildRoom, escapeBlocked, LONG_LINES, roomAgents, roomNav, sendFrom } from './room-model.ts'
+import { buildRoom, escapeBlocked, isBackKey, LONG_LINES, roomAgents, roomNav, sendFrom } from './room-model.ts'
 
 const entry = (id: string, kind: Entry['kind'], at: number, data: Entry['data'] = {}, botId = 'egan', threadId: string | null = 'r1'): Entry =>
   ({ id, seq: at, botId, threadId, rev: 1, kind, turn: 1, data, createdAt: at * 1000, updatedAt: 0 })
@@ -82,4 +82,10 @@ test('Escape with a sheet, menu or dialog open, a held key or a handled key leav
   assert.equal(escapeBlocked({ ...key, repeat: true }, false), true)
   assert.equal(escapeBlocked({ ...key, isComposing: true }, false), true)
   assert.equal(roomNav('t1', { kind: 'escape', blocked: escapeBlocked(key, true) }), 't1')
+})
+
+test('Escape and Cmd+[ are Back; a bare [ is not', () => {
+  assert.equal(isBackKey({ key: 'Escape', metaKey: false }), true)
+  assert.equal(isBackKey({ key: '[', metaKey: true }), true)
+  assert.equal(isBackKey({ key: '[', metaKey: false }), false)
 })

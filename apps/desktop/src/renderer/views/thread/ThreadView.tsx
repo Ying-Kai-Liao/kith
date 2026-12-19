@@ -20,7 +20,7 @@ import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
-import { OPEN_ROOM, escapeBlocked, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
+import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
 import { RoomView } from './RoomView'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
@@ -80,12 +80,12 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
     seenReselect.current = reselected
     setRoomNav((r) => roomNav(r, { kind: 'reselect' }))
   }, [reselected])
-  // Escape is the room's Back. Sheets, menus and dropdowns take Escape first (capture, stopPropagation) or mark it
+  // Escape and ⌘[ are the room's Back. Sheets, menus and dropdowns take Escape first (capture, stopPropagation) or mark it
   // handled; the composer's own Escape (command list) calls preventDefault too, so this bubble listener sees only the rest.
   useEffect(() => {
     if (room === null) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (!isBackKey(e)) return
       const overlayOpen = !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')
       setRoomNav((r) => roomNav(r, { kind: 'escape', blocked: escapeBlocked(e, overlayOpen) }))
     }

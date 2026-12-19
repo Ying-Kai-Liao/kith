@@ -25,6 +25,9 @@ export function roomNav(state: RoomNav, event: RoomNavEvent): RoomNav {
   }
 }
 
+/** Escape and ⌘[ are Back. */
+export const isBackKey = (e: { key: string; metaKey: boolean }): boolean => e.key === 'Escape' || (e.metaKey && e.key === '[')
+
 /** Escape leaves a room only when nothing else took the key: not handled by a layer, not a held key, no dialog or menu open. */
 export function escapeBlocked(e: { defaultPrevented: boolean; repeat: boolean; isComposing: boolean }, overlayOpen: boolean): boolean {
   return e.defaultPrevented || e.repeat || e.isComposing || overlayOpen
