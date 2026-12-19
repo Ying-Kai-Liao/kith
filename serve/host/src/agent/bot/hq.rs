@@ -97,6 +97,15 @@ fn codex_box_env(
     Ok(env)
 }
 
+/// `env` for a lane of `launch` with Codex's built-in apps off (`features.apps=false` in `CODEX_CONFIG`, merged with the last
+/// one `env` holds, else with `host`'s): a codex lane only, any other is left as it is.
+fn codex_apps_off(launch: &hq::Launch, env: Vec<(String, String)>, host: Option<&str>) -> Vec<(String, String)> {
+    match launch.other_engine() {
+        Some(engine @ "codex") => crate::engine_run::without_apps(engine, env, host),
+        _ => env,
+    }
+}
+
 /// The environment of the agent process. The keys the host holds for Claude are the default login's and win over
 /// `CLAUDE_CONFIG_DIR` and `apiKeyHelper`, so a run on a login of its own gets none of them: a Claude backup, and any
 /// run on a named account or API profile (`KITH_ACCOUNT`), the agent's main account included.
@@ -915,6 +924,9 @@ impl Actor {
                     config.as_deref(),
                 )?);
             }
+            // Codex's built-in apps are off on every codex lane, as for a one-shot (`engine_run::without_apps`), merged
+            // with the box's config and any the host's own environment holds.
+            env = codex_apps_off(&launch, env, std::env::var("CODEX_CONFIG").ok().as_deref());
             let candidates = match std::env::var(hq::ACP_COMMAND_ENV) {
                 Ok(command) if !command.is_empty() => vec![command],
                 _ => {
@@ -1398,7 +1410,7 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{CodexBox, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
+    use super::{CodexBox, codex_apps_off, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1528,6 +1540,34 @@ mod permit_entry_tests {
         std::fs::create_dir_all(kernel.join("lib")).unwrap();
         std::fs::write(kernel.join("lib/codex-network"), "#!/bin/sh\n").unwrap();
         kernel
+    }
+
+    /// Every codex lane starts with Codex's built-in apps off, keeping the box's proxy feature and the host's own keys; a
+    /// Claude lane's environment is left as it is.
+    #[test]
+    fn a_codex_lane_starts_with_apps_off_merged_with_its_config() {
+        let get = |env: &[(String, String)]| {
+            let all: Vec<_> = env.iter().filter(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.clone()).collect();
+            assert!(all.len() <= 1, "one CODEX_CONFIG: {all:?}");
+            all.first().map(|c| serde_json::from_str::<serde_json::Value>(c).unwrap())
+        };
+        let codex = printed_launch(json!({"harness": "codex"}));
+        assert_eq!(get(&codex_apps_off(&codex, Vec::new(), None)), Some(json!({"features": {"apps": false}})));
+        let boxed = vec![
+            ("CODEX_CONFIG".to_owned(), r#"{"model":"m"}"#.to_owned()),
+            ("CODEX_CONFIG".to_owned(), r#"{"model":"m","features":{"network_proxy":true}}"#.to_owned()),
+        ];
+        assert_eq!(
+            get(&codex_apps_off(&codex, boxed, Some(r#"{"host":1}"#))),
+            Some(json!({"model": "m", "features": {"network_proxy": true, "apps": false}})),
+            "the box's config, the last one, wins over the host's"
+        );
+        assert_eq!(
+            get(&codex_apps_off(&codex, Vec::new(), Some(r#"{"host":1}"#))),
+            Some(json!({"host": 1, "features": {"apps": false}}))
+        );
+        let claude = printed_launch(json!({"harness": "claude"}));
+        assert_eq!(get(&codex_apps_off(&claude, Vec::new(), None)), None);
     }
 
     /// A reader's lane gets the network profile and the proxy only when its launch says `run_network` (`network: open`);

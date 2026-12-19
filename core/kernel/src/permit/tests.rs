@@ -194,7 +194,8 @@ fn issue_asks_the_host_and_prints_export_lines() {
         write!(s, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).unwrap();
         String::from_utf8(seen).unwrap()
     });
-    let mut env = Env::with(&[("KITH_ASK_ID", "ask-1")]);
+    // Started in a group room: the host is told which, so the token refuses what a room run may not do.
+    let mut env = Env::with(&[("KITH_ASK_ID", "ask-1"), ("KITH_ROOM", "telegram:-1001")]);
     env.set("KITH_SERVE_DIR", root.join("serve").to_str().unwrap());
     env.set("KITH_SERVE_PORT", "1");
     env.set("KITH_STATE", root.join(".kith").to_str().unwrap());
@@ -215,9 +216,22 @@ fn issue_asks_the_host_and_prints_export_lines() {
     assert!(seen.starts_with("POST /api/issueAskToken HTTP/1.1\r\n"));
     assert!(seen.contains("Authorization: Bearer serve-tok\r\n"));
     assert!(seen.ends_with(
-        r#"{"agent": "alpha", "session": "sess", "pid": 42, "replyTo": "ask-1", "askedBy": "beta"}"#
+        r#"{"agent": "alpha", "session": "sess", "pid": 42, "replyTo": "ask-1", "askedBy": "beta", "room": "telegram:-1001"}"#
     ));
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_owner_only_room_or_none_names_no_room_to_the_host() {
+    let room =
+        |pairs: &[(&str, &str)]| super::issue::group_room(&Env::with(pairs)).map(str::to_owned);
+    assert_eq!(room(&[("KITH_ROOM", "grp1")]).as_deref(), Some("grp1"));
+    assert_eq!(
+        room(&[("KITH_ROOM", "grp1"), ("KITH_ROOM_OWNER_ONLY", "1")]),
+        None
+    );
+    assert_eq!(room(&[("KITH_ROOM", "")]), None);
+    assert_eq!(room(&[]), None);
 }
 
 #[test]

@@ -742,7 +742,7 @@ fn owner_env_identity(
 /// The group room an owner run is in. A channel thread's (`thread`, from `channels::owner_thread_room`) wins, so a card's
 /// resume and the wake clock, which set no `KITH_ROOM`, carry the same room as the thread's own run. Otherwise any room
 /// `KITH_ROOM` names but a one-to-one (`1:1:<agent>:<person>`, `agent::hq::room_of`); an empty or missing one is none.
-fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
+pub(crate) fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
     match thread {
         Some(ThreadRoom::Private) => None,
         Some(ThreadRoom::Group(room)) => Some(room),
@@ -960,6 +960,9 @@ pub fn authorize(table: &TokenTable, line: &[u8], peer: PeerInfo) -> Result<Auth
     authorize_with(table, line, peer, |_| None)
 }
 
+/// What an owner run in a group room is told when it asks for the owner's Feed (`feedPost`, `feedTopics`, `feedEnd`).
+const FEED_ROOM_REFUSAL: &str = "the Feed can't be used from a group room";
+
 /// What a room's run is told when it asks for a key: its token holds the room's people, so a key given to it would work
 /// for them as well. `authorize_with` is sync and says "the owner"; `handle_request` puts the owner's name in.
 /// The owner as a refusal names them when the host has no name for them.
@@ -1043,10 +1046,12 @@ pub fn authorize_with(
             Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "requestSecret" => {
-            // The owner's run asks the owner for a key; a guest's never does (v1: only the owner's agents hold keys).
-            if identity.scope != TokenScope::OwnerAsk {
+            // The owner's run asks the owner for a key; a guest's never does (v1: only the owner's agents hold keys), and
+            // neither does an owner run in a group room (`room` set, as for `requestConnection`): the group's text is
+            // other people's.
+            if identity.scope != TokenScope::OwnerAsk || identity.room.is_some() {
                 // A room's run is told why (no card is opened): a key asked for there would work for the guests too.
-                if !identity.members.is_empty() {
+                if !identity.members.is_empty() || identity.scope == TokenScope::OwnerAsk {
                     return Err(Response::refused(&room_secret_refusal(OWNER_FALLBACK)));
                 }
                 return Err(Response::refused("not authorized"));
@@ -1081,7 +1086,12 @@ pub fn authorize_with(
         "feedPost" => {
             // The Feed is the owner's: a guest's run never posts, and it is not told why (as for `requestSecret`). The one
             // guest that may is a room person's run (a turn of a group room with people in it): its post is the room's,
-            // by the token (`feed::agent_post`), and an invitee's own run or a bot guest's still gets nothing.
+            // by the token (`feed::agent_post`), and an invitee's own run or a bot guest's still gets nothing. An owner run
+            // in a group room (`room` set, as for `requestConnection`) does not post as the owner: the group's text is
+            // other people's.
+            if identity.scope == TokenScope::OwnerAsk && identity.room.is_some() {
+                return Err(Response::refused(FEED_ROOM_REFUSAL));
+            }
             if identity.scope != TokenScope::OwnerAsk && !is_room_run(&identity) {
                 return Err(Response::refused("not authorized"));
             }
@@ -1139,7 +1149,10 @@ pub fn authorize_with(
         }
         "feedTopics" | "feedEnd" => {
             // The owner run's own topics (the agent is the token's): a room person's run posts but reads and ends nothing,
-            // and any other guest is not told why.
+            // and any other guest is not told why. An owner run in a group room reads and ends nothing either.
+            if identity.scope == TokenScope::OwnerAsk && identity.room.is_some() {
+                return Err(Response::refused(FEED_ROOM_REFUSAL));
+            }
             if identity.scope != TokenScope::OwnerAsk {
                 return Err(Response::refused("not authorized"));
             }
@@ -2119,6 +2132,40 @@ mod tests {
         let job = ask(owner_group_room(Some(ThreadRoom::Private), None), false)
             .expect("a resumed private thread sets a follow-up");
         assert_eq!(job.identity.room, None);
+    }
+
+    // An owner run in a group room (a channel run, a resumed group thread, a `kith` run the kernel started with KITH_ROOM)
+    // raises no key card and neither posts to, reads nor ends topics on the owner's Feed; the owner's private thread does.
+    #[test]
+    fn an_owner_run_in_a_group_asks_no_key_and_uses_no_feed() {
+        let t = open_table();
+        let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
+        let private = crate::agent::hq::room_of("echo", None, None);
+        let pid = std::cell::Cell::new(40);
+        let call = |room: Option<String>, line: &Value| {
+            pid.set(pid.get() + 1);
+            let who = owner_env_identity("echo", "wk#1", None, false, room);
+            let mut l = line.clone();
+            l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
+            authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
+        };
+        let lines = [
+            (json!({"method": "requestSecret", "service": "github", "purpose": "x"}), room_secret_refusal("the owner")),
+            (json!({"method": "feedPost", "kind": "k", "title": "t"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedTopics"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedEnd", "topic": "x"}), FEED_ROOM_REFUSAL.to_owned()),
+        ];
+        for room in [
+            owner_group_room(None, Some(group.clone())),
+            owner_group_room(Some(ThreadRoom::Group(group.clone())), None),
+        ] {
+            for (line, why) in &lines {
+                assert_eq!(call(room.clone(), line), Err(Response::refused(why)), "{line}");
+            }
+        }
+        for (line, _) in &lines {
+            assert!(call(owner_group_room(None, Some(private.clone())), line).is_ok(), "the owner's own chat: {line}");
+        }
     }
 
     // I6: a room's run that asks for a key opens no card and is told why; a plain guest's is still "not authorized".

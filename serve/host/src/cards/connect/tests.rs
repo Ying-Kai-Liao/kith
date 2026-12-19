@@ -650,3 +650,52 @@ async fn the_sweep_turns_a_signin_card_with_no_sign_in_into_a_grant_when_the_app
     assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "grant");
     assert_eq!(w.entry(&card)["options"][0]["name"], "Give access");
 }
+
+#[tokio::test]
+async fn the_sweep_turns_a_grant_card_back_into_a_signin_when_the_owner_signed_out() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    sweep_with(w.hub(), &f).await;
+    assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "grant", "still connected: still a grant");
+    f.ready.store(false, Ordering::SeqCst);
+    sweep_with(w.hub(), &f).await;
+    assert!(w.card(&card).state.open(), "the owner's tap is still needed");
+    assert!(f.log().is_empty());
+    assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "signin");
+    let e = w.entry(&card);
+    assert_eq!((e["connect"]["plan"].clone(), e["connect"]["account"].clone()), (json!("signin"), Value::Null));
+    assert_eq!(e["options"][0]["name"], "Connect");
+    assert_eq!(e["title"], "house wants you to connect Google Calendar");
+    assert_eq!(e["detail"], OLD_APP_DETAIL);
+}
+
+#[tokio::test]
+async fn a_grant_card_under_way_is_not_turned_into_a_signin() {
+    let w = World::new().await;
+    let f = Fake::default();
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    stopped_while_granting(&w, &card, 0);
+    let row = w.hub().store.connect_row(&card.id).unwrap();
+    reflip(w.hub(), &f, &row, Via::Cached).await;
+    assert_eq!(w.hub().store.connect_row(&card.id).unwrap().plan, "grant");
+}
+
+#[tokio::test]
+async fn not_now_while_a_settle_holds_the_card_answers_busy_and_leaves_it_open() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    w.ask(&f, "house", SESSION, true).await;
+    let (card, _) = w.open("house");
+    let id = card.entry_id.clone().unwrap();
+    let held = Slot::take(&card.id).expect("the slot is free");
+    let e = respond_with(w.hub(), &f, &id, Some("deny")).await.unwrap_err();
+    assert_eq!(said(&e), BUSY);
+    assert_eq!(said(&w.tap(&f, &card).await.unwrap_err()), BUSY, "a tap meets busy too");
+    assert!(w.card(&card).state.open());
+    drop(held);
+    assert_eq!(respond_with(w.hub(), &f, &id, Some("deny")).await.unwrap(), json!({}));
+    assert_eq!(w.card(&card).state, CardState::Denied);
+}
