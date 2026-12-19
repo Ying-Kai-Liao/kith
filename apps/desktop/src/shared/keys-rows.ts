@@ -46,12 +46,21 @@ export const keyList = (c: ConnectorInfo): ConnectorKey[] => c.keyStatus ?? c.ke
 
 /** A service's own spelling; plain capitalising gives "Github". */
 export function serviceName(service: string): string {
-  const known: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', openai: 'OpenAI', aws: 'AWS' }
+  const known: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', openai: 'OpenAI', aws: 'AWS', onepassword: '1Password', openrouter: 'OpenRouter', deepseek: 'DeepSeek' }
   return known[service.toLowerCase()] ?? service.charAt(0).toUpperCase() + service.slice(1)
 }
 
+/** A service's own domain, for its logo (Google's favicon by domain). Same list as iOS KeysStore.serviceSite. */
+const siteByService: Record<string, string> = {
+  github: 'github.com', gitlab: 'gitlab.com', stripe: 'stripe.com', openai: 'openai.com', codex: 'openai.com',
+  anthropic: 'anthropic.com', claude: 'anthropic.com', discord: 'discord.com', slack: 'slack.com', telegram: 'telegram.org',
+  notion: 'notion.so', linear: 'linear.app', deepseek: 'deepseek.com', grok: 'x.ai', openrouter: 'openrouter.ai',
+  onepassword: '1password.com', '1password': '1password.com',
+}
+
+/** The domain for a service or connector name, lowercased with spaces dropped; null when Kith does not know it. */
 export function serviceSite(service: string): string | null {
-  return ({ github: 'github.com', stripe: 'stripe.com', gitlab: 'gitlab.com', openai: 'openai.com' } as Record<string, string>)[service.toLowerCase()] ?? null
+  return siteByService[service.toLowerCase().replace(/ /g, '')] ?? null
 }
 
 /** The agents' names, comma separated, or "Not in use". */
@@ -100,7 +109,7 @@ export function keyRows(keys: KeyRow[], connectors: ConnectorInfo[], available: 
         : oauth ? withWho('Signed in', who, display)
         : keyNotSet ? withWho('Key not set', who, display, null)
         : withWho('Key', who, display),
-      site: null,
+      site: serviceSite(c.name),
       registryName: c.registryName ?? null,
       signedOut,
     }

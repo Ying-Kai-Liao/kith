@@ -211,6 +211,15 @@
 .service-logo-image {
   background: #fff;
 }
+/* A loaded favicon gets a hairline in light theme only; dark keeps the plate without it. */
+.service-logo-image.loaded {
+  box-shadow: inset 0 0 0 1px #E7E8EE;
+}
+@media (prefers-color-scheme: dark) {
+  .service-logo-image.loaded {
+    box-shadow: none;
+  }
+}
 .market-tile {
   width: 100%;
   height: 100%;
