@@ -103,13 +103,21 @@ public final class KeysStore {
 
     /// A service's own spelling; plain capitalising gives "Github".
     public static func serviceName(_ service: String) -> String {
-        let known = ["github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "aws": "AWS"]
+        let known = ["github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "aws": "AWS",
+                     "onepassword": "1Password", "openrouter": "OpenRouter", "deepseek": "DeepSeek"]
         return known[service.lowercased()] ?? service.capitalized
     }
 
-    /// The domain for a service's logo, where it isn't just `<service>.com`.
+    /// The domain for every service Kith ships (the Mac twin is keys-rows.ts); nil for any other name.
     public static func serviceSite(_ service: String) -> String? {
-        ["github": "github.com", "stripe": "stripe.com", "gitlab": "gitlab.com", "openai": "openai.com"][service.lowercased()]
+        let sites = [
+            "github": "github.com", "gitlab": "gitlab.com", "stripe": "stripe.com", "openai": "openai.com",
+            "codex": "openai.com", "anthropic": "anthropic.com", "claude": "anthropic.com", "discord": "discord.com",
+            "slack": "slack.com", "telegram": "telegram.org", "notion": "notion.so", "linear": "linear.app",
+            "deepseek": "deepseek.com", "grok": "x.ai", "openrouter": "openrouter.ai",
+            "onepassword": "1password.com", "1password": "1password.com",
+        ]
+        return sites[service.lowercased().replacingOccurrences(of: " ", with: "")]
     }
 
     /// A connector row's sub-line, "<how> · <who>": how it is held (Signed in, Signed out, Key, Key not set) and the

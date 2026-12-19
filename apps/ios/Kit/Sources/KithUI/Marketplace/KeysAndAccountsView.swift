@@ -102,9 +102,9 @@ public struct KeysAndAccountsView: View {
                    warning: signedOut == 0 ? nil : "\(signedOut) signed out") {
             ForEach(summaryFaces) { face in
                 switch face {
-                case .connector(let c): KeyConnectorLogo(connector: c, size: 26)
+                case .connector(let c): KeyConnectorLogo(connector: c, size: 26).faceRing()
                 case .service(let service):
-                    ServiceLogo(website: nil, site: KeysStore.serviceSite(service), name: KeysStore.serviceName(service), size: 26)
+                    ServiceLogo(website: nil, site: KeysStore.serviceSite(service), name: KeysStore.serviceName(service), size: 26).faceRing()
                 }
             }
         }
@@ -277,6 +277,13 @@ struct KeysDestination: View {
     }
 }
 
+private extension View {
+    /// The summary strip overlaps its tiles by 8 pt; a 2 pt ring in the page colour keeps them apart.
+    func faceRing() -> some View {
+        padding(2).background(Palette.background, in: RoundedRectangle(cornerRadius: 26 * 0.26 + 2, style: .continuous))
+    }
+}
+
 /// An installed connector's logo: Composio apps carry their own, the rest come from the registry's site.
 struct KeyConnectorLogo: View {
     let connector: InstalledConnector
@@ -286,7 +293,7 @@ struct KeyConnectorLogo: View {
         if connector.kind == "composio" {
             AppLogo(url: connector.logo, name: connector.name, size: size)
         } else {
-            ServiceLogo(website: nil, name: connector.name, registryName: connector.registryName, size: size)
+            ServiceLogo(website: nil, site: KeysStore.serviceSite(connector.name), name: connector.name, registryName: connector.registryName, size: size)
         }
     }
 }

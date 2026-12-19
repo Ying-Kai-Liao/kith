@@ -220,7 +220,7 @@ struct AgentPageView: View {
                             topics: topics, topicsFailed: topicsFailed, topicsEnabled: !offline && topics != nil,
                             openUsage: { showingUsage = true }, openPeople: { path.append(.people) }, openTopics: { path.append(.topics) })
                 FollowUpsSection(followUps: KithFollowUps.group(jobs: kith?.info?.schedules ?? [], ended: kith?.info?.followUpsEnded ?? [], botId: botId), store: model, botId: botId) { kith?.adopt($0) }
-                AgentRoutinesSection(kith: kith) { path.append(.routines) }
+                if !bot.builtin { AgentRoutinesSection(kith: kith) { path.append(.routines) } }
                 AgentConnectionsSection(agentName: name, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
                                         add: { addingConnector = true }, retry: { Task { await tools.refresh(model) } },
                                         actions: connectionActions)

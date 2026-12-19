@@ -94,7 +94,7 @@ public struct FollowUpsSection: View {
                         ForEach(followUps.earlier) { row($0) }
                     }
                     if let error { PageEmptyLine(error).foregroundStyle(Palette.danger).padding(.top, 6) }
-                    PageEmptyLine(KithFollowUp.footer).padding(.top, 10)
+                    PageFooter(KithFollowUp.footer).padding(.top, 8)
                 }
             }
             .onAppear { cancels.send = { await remove($0) } }
@@ -185,17 +185,19 @@ private struct FollowUpTile: View {
                 }
             }
             .overlay {
+                // Lifted 5 pt so the agent face on the corner never covers the time.
                 VStack(spacing: 1) {
                     Text(tile.day).font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.secondary)
                     Text(tile.time).font(.system(size: 14, weight: .semibold).monospacedDigit()).foregroundStyle(Palette.text)
                 }
+                .offset(y: -5)
             }
             .opacity(muted ? 0.55 : 1)
             .overlay(alignment: .bottomTrailing) {
                 if let bot {
                     BotAvatar(bot: bot, size: 19)
                         .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2).padding(-1))
-                        .offset(x: 5, y: 5)
+                        .offset(x: 7, y: 7)
                 }
             }
             .accessibilityElement(children: .ignore)

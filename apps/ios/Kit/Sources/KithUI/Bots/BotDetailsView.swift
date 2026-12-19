@@ -245,9 +245,12 @@ struct LegacyBotDetailsView: View {
         }
     }
 
-    private func routines(_ schedules: [KithSchedule], _ unreadable: Bool) -> some View {
-        RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules, kith: kith,
-                     schedulesUnreadable: unreadable, botName: bot?.name ?? "the bot")
+    @ViewBuilder private func routines(_ schedules: [KithSchedule], _ unreadable: Bool) -> some View {
+        // A built-in agent (Quick chats) keeps nothing, so it has no routines to list or ask for.
+        if bot?.builtin != true {
+            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules, kith: kith,
+                         schedulesUnreadable: unreadable, botName: bot?.name ?? "the bot")
+        }
     }
 
     /// "Updated 9:41 · pull down to refresh".
