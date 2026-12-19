@@ -178,6 +178,21 @@ pub async fn resolve(store: &Store, cfg: &BotConfig, lane: &Lane) -> Target {
     locate(eff.pick.as_ref(), &cfg.cwd, listed.as_deref().map_err(String::as_str))
 }
 
+/// `target` for a person's run in a group room: a project works there only when every person in the room has it shared
+/// (`shared`, [`hq::room_projects`]; None is none of them). Otherwise the run is not told the project and starts in the
+/// bot's `cwd`, which the kernel moves to the person's own files folder when it is wider than they may read. The kernel
+/// keeps the same rule for a launch it is asked for directly (`launch::settings`).
+pub fn for_room_person(target: &Target, shared: Option<&[String]>, fallback: &str) -> Target {
+    match &target.project {
+        Some(id) if !shared.is_some_and(|ps| ps.contains(id)) => {
+            Target { cwd: fallback.to_owned(), project: None, explicit: false, notice: None }
+        }
+        _ => {
+            Target { cwd: target.cwd.clone(), project: target.project.clone(), explicit: target.explicit, notice: None }
+        }
+    }
+}
+
 /// The place's folder as clients read it: `{kind: project|folder|workspace, project?, path, name, inherited}`.
 /// `path` is null while the project's folder is unknown (no list yet), and `missing` is true when it has none here.
 pub fn describe(eff: &Effective, cfg: &BotConfig, projects: &[Project]) -> Value {
@@ -599,5 +614,21 @@ mod tests {
         std::fs::remove_dir_all(elsewhere).unwrap();
         assert!(list(Path::new("/"), false, &[]).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_person_in_a_room_works_in_its_project_only_when_everyone_has_it_shared() {
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for shared in [None, Some(ids(&[])), Some(ids(&["kith"]))] {
+            assert_eq!(for_room_person(&site, shared.as_deref(), "/agents/echo"), plain, "{shared:?}");
+        }
+        let both = ids(&["kith", "site"]);
+        let site_again =
+            Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        assert_eq!(for_room_person(&site, Some(&both), "/agents/echo"), site_again);
+        let folder = || Target { cwd: "/tmp/x".into(), project: None, explicit: true, notice: None };
+        assert_eq!(for_room_person(&folder(), None, "/agents/echo"), folder(), "a picked folder is no project");
     }
 }

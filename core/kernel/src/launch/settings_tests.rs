@@ -482,6 +482,98 @@ fn guest_work_dir_is_never_the_home_folder() {
     );
 }
 
+/// A guest's run in a group room, its cwd the project's folder: (cwd, warnings, `add_dirs`, their files folder).
+fn guest_in_project(
+    t: &Tree,
+    room: &str,
+    shared: Option<&str>,
+) -> (String, Vec<String>, Vec<String>, String) {
+    let p = t.paths();
+    let home = t.root.join("home");
+    let src_pkg = t.root.join("kith/agents/echo/role");
+    let kernel = t.root.join("kernel");
+    let member = t.guest("sam", "default");
+    t.put("work/site/README.md", "site\n");
+    t.put("kith/state/projects/site/codebase.md", "map\n");
+    let site = t.root.join("work/site").to_string_lossy().into_owned();
+    let (room, shared) = (room.to_owned(), shared.map(str::to_owned));
+    let env = move |k: &str| match k {
+        "KITH_ROOM" => Some(room.clone()),
+        "KITH_PERSON" => Some("sam".to_owned()),
+        "KITH_ROOM_PROJECTS" => shared.clone(),
+        _ => None,
+    };
+    let files = settings::Folders::new(&p, &src_pkg, "echo", &member);
+    settings::prepare_folders(&p, &files, &member).unwrap();
+    let dirs = [site.clone()];
+    let out = settings::build(&Input {
+        agent: "echo",
+        paths: &p,
+        kernel: &kernel,
+        src_pkg: &src_pkg,
+        pkg: &src_pkg,
+        member: &member,
+        claude: true,
+        caller_mode: "",
+        project: "site",
+        project_dirs: &dirs,
+        cwd: &site,
+        user_home: &home,
+        kith_bin: Some("/usr/local/bin/kith"),
+        fence_bin: Some("/usr/local/bin/kith"),
+        ledger_bin: None,
+        cost_bin: None,
+        permit_bin: None,
+        threads_bin: None,
+        plugins_json: "[]",
+        owner_terminal: false,
+        owner_via_terminal: false,
+        typed_bypass: false,
+        api_helper: "",
+        once_id: "x",
+        developer_dir: "",
+        ctmp: "",
+        claude_version: Some("2.1.309"),
+        guest_domains: Ok(&[]),
+        windows: false,
+        env: &env,
+    })
+    .unwrap();
+    (out.cwd, out.warnings, out.add_dirs, files.files)
+}
+
+#[test]
+fn a_guest_in_a_room_works_in_a_project_only_when_everyone_in_it_has_it_shared() {
+    let t = Tree::new();
+    let site = t.root.join("work/site").to_string_lossy().into_owned();
+    let state_dir = t
+        .root
+        .join("kith/state/projects/site")
+        .to_string_lossy()
+        .into_owned();
+    for shared in [None, Some(""), Some("kith")] {
+        let (cwd, warnings, dirs, files) = guest_in_project(&t, "telegram:-1001", shared);
+        assert_eq!(cwd, files, "{shared:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("project site isn't shared")),
+            "{shared:?}"
+        );
+        assert!(
+            !dirs.contains(&state_dir),
+            "{shared:?}: the project's map stays out"
+        );
+    }
+    let (cwd, _, dirs, _) = guest_in_project(&t, "telegram:-1001", Some("kith,site"));
+    assert_eq!(cwd, site, "shared with everyone: the project's folder");
+    assert!(dirs.contains(&state_dir));
+    let (cwd, _, _, _) = guest_in_project(&t, "1:1:echo:sam", None);
+    assert_eq!(cwd, site, "their own 1:1 is not a room");
+    let (cwd, _, _, files) = guest_in_project(&t, "1:1:echo:ann", None);
+    assert_eq!(cwd, files, "someone else's 1:1 is read as a room");
+}
+
 #[test]
 fn guest_without_the_memory_check_does_not_run() {
     let t = Tree::new();
