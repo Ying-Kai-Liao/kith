@@ -17,6 +17,7 @@ import { MemoryCard } from '../bots/MemoryView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
 import { FollowUpsSection } from '../routines/FollowUpsSection'
 import { RoutinesView } from '../routines/RoutinesView'
+import { canHaveRoutines } from '@shared/quick-chat'
 import { MacChatButton } from './MacChatButton'
 import { RoomProjectSheet } from '../bots/PlaceFolderPicker'
 import { BotGuestAvatar } from '../../components/kith'
@@ -111,15 +112,18 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
 /** Details: about, cost, schedules and routines, projects, harness, skills. An hq bot's Kith details lead; without them the form's About card and the routines stand alone. */
 function DetailsBody({ botId, routineId, kith }: { botId: string; routineId: string | null; kith: KithInfoStore | null }) {
   // One list of routines: the Kith schedules rows KithDetails offers as `extra` would repeat them.
+  const store = useStore()
+  const offered = canHaveRoutines(store.bots.get(botId))
   const routines = () => <><FollowUpsSection botId={botId} /><RoutinesView botId={botId} initialId={routineId} /></>
   if (kith && !kith.unsupported && kith.info) {
-    return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={routines} />
+    // No `routines` for a built-in bot: KithDetails then draws neither the card nor the schedules (or their error).
+    return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={offered ? routines : undefined} />
   }
   return (
     <>
       {kith ? <KithDetails kith={kith} /> : null}
       <BotSettingsPanel botId={botId} part="often" />
-      {routines()}
+      {offered ? routines() : null}
     </>
   )
 }

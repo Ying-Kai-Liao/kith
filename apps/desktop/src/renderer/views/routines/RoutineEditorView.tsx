@@ -7,6 +7,7 @@ import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { isUnsupportedHost } from '@shared/kith-info'
 import { emptyDraft, errorText, sameDraft, type RoutineScheduleDraft, type RoutineSchedulePreview } from './routine'
+import { canHaveRoutines } from '@shared/quick-chat'
 import { draftTriggers, newRoutineId, routineTitle, runResult, whenWords, type KithRoutine, type KithRoutineRun } from './kith-routines'
 import { Field } from '../bots/parts'
 import './routines.css'
@@ -29,7 +30,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
   const [runs, setRuns] = useState<KithRoutineRun[] | null>(null)
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
-  const agents = [...store.bots.values()].filter((b) => b.hqAgent)
+  const agents = [...store.bots.values()].filter((b) => b.hqAgent && canHaveRoutines(b))
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [loaded, setLoaded] = useState(false)
