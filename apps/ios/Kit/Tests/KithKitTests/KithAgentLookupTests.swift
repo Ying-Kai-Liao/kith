@@ -43,3 +43,14 @@ private func bot(_ json: String) throws -> Bot { try decode(Bot.self, json) }
     let fine = KithScheduleGroup(id: "z", title: "Z", schedules: [job])
     #expect(KithScheduleGroup.busiestFirst([broken, fine]).map(\.id) == ["z", "a"])
 }
+
+@Test func theHqAgentFallbacksPreferTheOwnersBotOverAPersonsChat() throws {
+    let lookup = KithAgentLookup([
+        try bot(#"{"id":"chat","name":"Chat","kind":"agent","hqAgent":"personal","welcome":{"ownerName":"Sam","items":[],"starters":[]}}"#),
+        try bot(#"{"id":"hid","name":"Hid","kind":"agent","hqAgent":"personal","hidden":true}"#),
+        try bot(#"{"id":"own","name":"Own","kind":"agent","hqAgent":"personal"}"#),
+    ])
+    #expect(lookup.bot(id: "personal")?.id == "own")
+    #expect(lookup.bot(id: "x", agent: "personal")?.id == "own")
+    #expect(lookup.bot(id: "chat")?.id == "chat", "an exact bot id is unchanged")
+}
