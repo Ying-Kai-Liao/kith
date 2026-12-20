@@ -10,7 +10,7 @@ One workflow, `.github/workflows/ci.yml`. The single required check is the umbre
 | `host` | linux | `cargo fmt --check` and clippy on the whole host workspace. |
 | `host-build` | linux | Builds all host test binaries once as a cargo-nextest archive (uploaded as an artifact). |
 | `host-test` | linux | Runs the archive's unit tests. Config: `serve/host/.config/nextest.toml`, profile `ci`. |
-| `host-e2e` (1..3) | linux | The archive's `tests/*.rs` integration tests, in three `--partition` shards. Heavy tier. |
+| `host-e2e` (1..3) | linux | The archive's `tests/*.rs` integration tests, in three `--partition` shards. Runs on every `host_core` change, pull requests included (about 3 minutes a shard). |
 | `host-crates` | linux | Tests and doctests of guest, tts, wire and memory (nextest does not run doctests). |
 | `guest-linux` (heavy) | linux x86_64 and arm64 | Static kith-guest build, installer and smoke test. |
 | `cloud`, `relay`, `licenses`, `kernel`, `thread-writers` | linux | As named. |
@@ -21,8 +21,8 @@ No paid, larger or self-hosted runners. Rust caches come from Swatinem/rust-cach
 
 ## Tiers
 
-- Cheap tier, every pull request: fmt, clippy, host unit tests, kernel, cloud and relay (typecheck, vitest), licenses, thread-writers, desktop typecheck and tests. All path-filtered.
-- Heavy tier: the macOS builds (`ios`, `desktop`), every e2e (`host-e2e`, `desktop-relay-e2e`, cloud's bot guests e2e step) and `guest-linux`. They run on the reviewer's batch PR (head ref `flow/batch-<sha>`, heavy on its own `ci` run), push to main and any other workflow_dispatch, never skipped there.
+- Cheap tier, every pull request: fmt, clippy, host unit tests, host-e2e, kernel, cloud and relay (typecheck, vitest), licenses, thread-writers, desktop typecheck and tests. All path-filtered.
+- Heavy tier: the macOS builds (`ios`, `desktop`), the other e2e (`desktop-relay-e2e`, cloud's bot guests e2e step) and `guest-linux`. They run on the reviewer's batch PR (head ref `flow/batch-<sha>`, heavy on its own `ci` run), push to main and any other workflow_dispatch, never skipped there.
 - A pull request gets the heavy tier too when it carries the `ci:full` label (add it with `gh pr edit <n> --add-label ci:full`). A draft pull request gets the cheap tier only, even with the label: `ci-label.yml` doesn't dispatch the heavy run for a draft. Mark it ready to run the heavy tier.
 
 Jobs skipped by the tier count as passed in `ci`, so a green PR means "cheap tier green"; the reviewer's batch PR runs the rest before anything lands on main.

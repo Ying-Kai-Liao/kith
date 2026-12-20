@@ -70,7 +70,7 @@ jobs:
       # scripts/ci/main-proved.sh asks for the batch PR's ci run.
       actions: read
     outputs:
-      # The heavy tier (macOS builds, all e2e, guest-linux) runs on everything but a pull request. A pull request
+      # The heavy tier (macOS builds, the desktop and bot e2e, guest-linux; host-e2e is not in it) runs on everything but a pull request. A pull request
       # runs it when it is ready (non-draft) and carries the ci:full label. Ordinary drafts stay cheap-only.
       # The flow reviewer's batch PR (head ref flow/batch-<sha>) is heavy on its own `ci` run, whatever its label or draft
       # state, so the batch is checked by that one run and needs no workflow_dispatch beside it. Other flow/ branches stay light.
@@ -1816,13 +1816,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: sh scripts/ci/host-kernel-tests.sh check
 
-  # The slow integration tests (tests/*.rs, each spawns a real kith-serve and python fixtures) in three shards
-  # (heavy tier). The test binaries bake in absolute paths (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_kith-serve), so the
+  # The slow integration tests (tests/*.rs, each spawns a real kith-serve and python fixtures) in three shards. They run
+  # on every host_core change, a pull request included, not only in the heavy tier: they are Linux-only and each shard
+  # takes about 3 minutes from the archive host-build made, and a pull request that skipped them (#2125) left main red.
+  # The test binaries bake in absolute paths (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_kith-serve), so the
   # archive is unpacked into serve/host/target, where it was built.
   host-e2e:
     name: host-e2e (${{ matrix.shard }}/3)
     needs: [changes, host-build]
-    if: needs.changes.outputs.host_core == 'true' && needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.host_core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
