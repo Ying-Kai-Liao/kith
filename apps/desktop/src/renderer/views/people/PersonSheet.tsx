@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { agentRowLine, levelName, signedInLine } from '@shared/people-share'
-import type { Person, Role } from '@shared/people'
+import { groupProjectRows, type Person, type Role } from '@shared/people'
 import { personCapLine } from '@shared/usage-limits'
 import { DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
@@ -94,6 +94,18 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
                 </button>
               ))}
             </VStack>
+            {groupProjectRows(person).length ? (
+              <VStack gap={2}>
+                <Text size="caption" tone="secondary">Projects</Text>
+                {groupProjectRows(person).map((r) => (
+                  <HStack key={r.project} gap={8}>
+                    <Text size="callout">{r.project}</Text>
+                    <Spacer />
+                    <Text size="footnote" tone="secondary">{r.via}</Text>
+                  </HStack>
+                ))}
+              </VStack>
+            ) : null}
             {cap ? <VStack gap={2}><LimitRow value={personCapLine(cap)} onOpen={() => setView('limit')} /></VStack> : null}
           </>
         )}
