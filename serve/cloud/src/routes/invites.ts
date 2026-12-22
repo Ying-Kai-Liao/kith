@@ -191,7 +191,7 @@ const personRevoked = (o: ContactOutcome | null): Responses["hostRevokePerson"] 
  * `GET /v1/host/state` lists it under `revoked` and the Mac sets the person's revoked state in its own kith-auth.
  * Revoking again is a no-op that still tells the Macs.
  *
- * When the owner is the one whose invite made the contact with this account, the revoke is a pause by default: one batch
+ * When the owner has a contact with this account (whoever added whom: a connection is mutual), the revoke is a pause by default: one batch
  * does the revocation row and every cut and the contact stays live, so a host from before contacts can never end a chat.
  * Only `mode: "remove"` ends it, naming the epoch the host saw (§2.4, §2.6). A stale epoch or pause generation changes
  * nothing and says so.
@@ -201,10 +201,10 @@ export async function hostRevokePerson(c: Ctx): Promise<Responses["hostRevokePer
   const contact = await contactBetween(c.env, owner, userId);
   // A remove ends the pair's contact whichever side made it (the owner's own end: the other side's Mac is told too).
   if (contact && mode === "remove") return personRevoked(await endContact(c, contact, epoch!, `computer:${computerId}`, owner));
-  // A pause is only for a contact the owner made (a host from before codes sends no mode: it never ends one).
-  const mine = contact && contact.inviter_user_id === owner ? contact : null;
+  // A connection is mutual: a pause on either side of a contact is that owner's own (their row, cutting only their
+  // computers), whoever added whom. A host from before codes sends no mode: it never ends one.
   // No mode (a host from before 4a) is a pause that ignores the generation; it can never end a contact.
-  if (mine) return personRevoked(await pauseContact(c, mine, mode === null ? null : pgen, `computer:${computerId}`));
+  if (contact) return personRevoked(await pauseContact(c, contact, mode === null ? null : pgen, `computer:${computerId}`, owner));
   // The row first: an accept that races this either lands before (and its membership is cut below) or sees the row.
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) VALUES (?, ?, ?)").bind(owner, userId, c.now),
@@ -229,13 +229,13 @@ export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevok
   // revocation rows (both directions, C-R) are never deleted by the raw path below.
   if (contact && !contact.live && contact.ender_user_id !== null && contact.ender_user_id !== owner) throw new ApiError("forbidden", "Only the person who removed this contact can bring it back");
   if (contact && mode === "remove") return personRevoked(await undoContact(c, contact, epoch!, actor, owner));
-  if (contact && (contact.inviter_user_id === owner || !contact.live)) {
+  if (contact) {
     // What is being undone is said by the request, never guessed from the contact's state or from which fields are there:
     // a second copy of an undo that finds the contact live must not run as a resume (§2.4).
-    if (mode === "pause") return personRevoked(await resumeContact(c, contact, pgen!, actor));
+    if (mode === "pause") return personRevoked(await resumeContact(c, contact, pgen!, actor, owner));
     // A host from before 4a: the epoch ended now, or when live an ungated resume. It reads only the HTTP status, so a
     // refusal is an error, never a 200 with ok:false (it would run its local undo anyway).
-    const out = contact.live ? await resumeContact(c, contact, null, actor) : await undoContact(c, contact, contact.epoch, actor, owner);
+    const out = contact.live ? await resumeContact(c, contact, null, actor, owner) : await undoContact(c, contact, contact.epoch, actor, owner);
     if (out.status === "staleEpoch" || out.status === "stalePause" || out.status === "removed") throw new ApiError(out.status);
     return personRevoked(out);
   }
