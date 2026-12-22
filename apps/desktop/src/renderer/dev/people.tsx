@@ -34,7 +34,7 @@ const person = (personId: string, name: string, agents: Record<string, 'guest' |
 })
 
 const contacts = [contact('u-ben', 'Ben'), contact('u-ann', 'Ann'), contact('u-leo', 'Leo', { live: false, endedBy: 'me', mayUndo: true })]
-const people = [person('ben', 'Ben', { designer: 'guest', coder: 'member' }, 'u-ben'), person('ann', 'Ann', {}, 'u-ann')]
+const people = [{ ...person('ben', 'Ben', { designer: 'guest', coder: 'member' }, 'u-ben'), groupProjects: [{ project: 'kith', room: 'g1', roomName: 'Run club' }, { project: 'weekly-totals', room: 'g2', roomName: 'Design crit' }] }, person('ann', 'Ann', {}, 'u-ann')]
 
 const bot = (id: string, name: string, description: string) => ({ id, hqAgent: id, name, description })
 const store = {
