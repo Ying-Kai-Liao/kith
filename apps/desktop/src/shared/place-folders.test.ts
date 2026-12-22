@@ -105,6 +105,6 @@ test('the room folder comes from the group project: none is each agent\'s folder
 })
 
 test('the share note shows for a group room only', () => {
-  assert.match(projectShareNote(true) ?? '', /Everyone in this group can use this project/)
+  assert.equal(projectShareNote(true), 'Shared with everyone in this group, here and in 1:1 chats with your agents. Leaving the group ends it.')
   assert.equal(projectShareNote(false), null)
 })
