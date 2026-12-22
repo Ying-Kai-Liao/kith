@@ -236,9 +236,9 @@ async function hostContacts(c: Ctx, ownerUserId: string | null): Promise<Respons
       endedBy: k.live ? null : k.ended_by,
       // Who ended it, as this owner sees it: undo is the owner's only when the owner did.
       ender: k.live ? null : k.ended_by === "accountDeleted" ? "system" : (k.ender_user_id ?? k.inviter_user_id) === ownerUserId ? "owner" : "other",
-      // Whether the owner invited the other account: only then is the owner's remove of the person the owner's own
-      // end of the contact. The other direction's end by her is hers, never the owner's to revoke or undo.
-      mine: k.inviter_user_id === ownerUserId,
+      // Kept for hosts that read it. A connection is mutual, so the owner's pause and remove of the person are the
+      // owner's own whichever side added: true for every contact.
+      mine: true,
       // The Mac seals to it and checks a sender against it; there is no host route to read it by.
       directory: k.live ? await directoryOf(c.env, k) : null,
     })),

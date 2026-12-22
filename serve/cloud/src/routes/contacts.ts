@@ -136,7 +136,7 @@ const endedByView = (k: ContactRow, me: string): "me" | "them" | "system" | null
 export async function contactViews(c: Ctx, userId: string, onlyId?: string): Promise<Contact[]> {
   const { results } = await c.env.DB.prepare(
     `SELECT k.*, a.name AS other_name, a.email AS other_email, a.profile_checked_at AS other_checked,
-       EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = k.inviter_user_id AND r.user_id = a.user_id) AS has_row,
+       EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = ?1 AND r.user_id = a.user_id) AS has_row,
        EXISTS (SELECT 1 FROM contact_mutes x WHERE x.contact_id = k.contact_id AND x.user_id = ?1) AS is_muted
      FROM contacts k
      JOIN accounts a ON a.user_id = CASE WHEN k.user_lo = ?1 THEN k.user_hi ELSE k.user_lo END
@@ -167,7 +167,7 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
       epoch: k.epoch,
       base: k.base,
       live: k.live === 1,
-      // Paused: live, with the owner's revocation row (the agents are cut, the chat is not).
+      // Paused: live, with the caller's own revocation row of the other (what the caller shared is cut, the chat is not). The other side's pause of the caller is not said here.
       paused: k.live === 1 && k.has_row === 1,
       // The caller's own mute only (the other person's is never read here); absent means unmuted.
       ...(k.is_muted === 1 ? { muted: true } : {}),
@@ -561,7 +561,7 @@ async function tellOwnerComputers(c: Ctx, owner: string, them: string, cut: bool
  * copies; each statement after the first is guarded on the contact being ended by this very call, so a race lost to
  * another end or to an undo does nothing. The ender's own recipient rows stay: their devices still collect the history.
  * `made_rev` records which of the two rows this call made (a person paused before has one already), so the undo knows
- * which to take away again (§2.6). `pgen` moves only with the inviter's row, the one a pause or resume is about. The cuts are stamped `ended_at`: the undo restores exactly the rows with that stamp.
+ * which to take away again (§2.6). `pgen` is one counter for the pair: it moves when the end or the undo makes or takes away either side's row (both sides pause and resume, so a stale copy from either is refused). The cuts are stamped `ended_at`: the undo restores exactly the rows with that stamp.
  */
 export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: string, ender: string): Promise<ContactOutcome> {
   const lo = k.user_lo;
@@ -584,7 +584,7 @@ export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: 
     run(
       `UPDATE contacts SET live = 0, ended_by = ?6, ender_user_id = ?8, ended_at = ?3, updated_at = ?3, op = ?7,
          made_rev = (CASE WHEN ${noLoHi} THEN 1 ELSE 0 END) + (CASE WHEN ${noHiLo} THEN 2 ELSE 0 END),
-         pgen = pgen + CASE WHEN (inviter_user_id = ?4 AND ${noLoHi}) OR (inviter_user_id = ?5 AND ${noHiLo}) THEN 1 ELSE 0 END
+         pgen = pgen + CASE WHEN ${noLoHi} OR ${noHiLo} THEN 1 ELSE 0 END
        WHERE contact_id = ?1 AND live = 1 AND epoch = ?2`,
     ),
     run(`INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) SELECT ?4, ?5, ?3 WHERE ${guard}`),
@@ -712,7 +712,7 @@ export async function undoContact(c: Ctx, k: ContactRow, epoch: number, actor: s
   const [back] = await c.env.DB.batch([
     run(
       `UPDATE contacts SET live = 1, epoch = epoch + 1, ended_by = NULL, ender_user_id = NULL, ended_at = NULL, updated_at = ?3, op = ?8,
-         pgen = pgen + CASE WHEN (inviter_user_id = ?4 AND made_rev & 1 != 0) OR (inviter_user_id = ?5 AND made_rev & 2 != 0) THEN 1 ELSE 0 END
+         pgen = pgen + CASE WHEN made_rev != 0 THEN 1 ELSE 0 END
        WHERE contact_id = ?1 AND live = 0 AND epoch = ?2 AND ender_user_id = ?9 AND ended_at = ?6 AND COALESCE(ended_by, '') != 'accountDeleted'
          AND (SELECT COUNT(*) FROM accounts WHERE user_id IN (?4, ?5) AND status = 'active') = 2`,
     ),
@@ -738,8 +738,7 @@ export async function undoContact(c: Ctx, k: ContactRow, epoch: number, actor: s
  * bump that opens the batch; the contact stays live and the chat keeps working. Refused while the contact is removed,
  * and `stalePause` when the generation named is not the current one (a copy of an older pause or resume).
  */
-export async function pauseContact(c: Ctx, k: ContactRow, pgen: number | null, actor: string): Promise<ContactOutcome> {
-  const owner = k.inviter_user_id;
+export async function pauseContact(c: Ctx, k: ContactRow, pgen: number | null, actor: string, owner: string): Promise<ContactOutcome> {
   const them = other(k, owner);
   const op = randomId("op_");
   const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?7)";
@@ -773,8 +772,7 @@ export async function pauseContact(c: Ctx, k: ContactRow, pgen: number | null, a
 }
 
 /** Resume (§2.6): today's person undo, guarded on the same generation bump. Refused while the contact is removed (that is an undo). */
-export async function resumeContact(c: Ctx, k: ContactRow, pgen: number | null, actor: string): Promise<ContactOutcome> {
-  const owner = k.inviter_user_id;
+export async function resumeContact(c: Ctx, k: ContactRow, pgen: number | null, actor: string, owner: string): Promise<ContactOutcome> {
   const them = other(k, owner);
   const revoked = await c.env.DB.prepare("SELECT revoked_at FROM revocations WHERE owner_user_id = ? AND user_id = ?")
     .bind(owner, them)
