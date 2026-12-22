@@ -527,8 +527,9 @@ fn strings(v: &[String]) -> Value {
 }
 
 /// Whether a guest's run may use `project`'s folders: always outside a group room (no room, or the person's own 1:1); in
-/// one, only when every person in it has the project shared (`KITH_ROOM_PROJECTS`, the host's word, read as
-/// `facets::start_files` reads it for the project's map). The list unset is none of them.
+/// one, only when every person in it has the project, shared with them or through a group they are in
+/// (`KITH_ROOM_PROJECTS`, the host's word, read as `facets::start_files` reads it for the project's map). The list
+/// unset is none of them.
 fn room_project_shared(project: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
     let room = env("KITH_ROOM").unwrap_or_default();
     let person = env("KITH_PERSON").unwrap_or_default();
@@ -860,7 +861,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     }
 
     // A guest's working directory: never the home folder or one that holds a folder they may read, nor a folder of a
-    // project not every person in their group room has shared.
+    // project not every person in their group room has (individually or through a group).
     let mut cwd = i.cwd.to_owned();
     if !owner && i.claude && !room_project_shared(i.project, i.env) {
         let in_project = i

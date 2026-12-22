@@ -111,6 +111,23 @@ pub(crate) async fn held(person: &str) -> anyhow::Result<Held> {
     Ok(held_in(&said["rows"], person))
 }
 
+/// The core's `listPeople` rows with every former id, read once for many people ([`held_in_rows`]); `None` when the host
+/// is not switched (everyone is then held under their own id) or the core can't say (the caller fails closed).
+pub(crate) async fn held_rows() -> Option<Value> {
+    if !switched_now() {
+        return Some(Value::Null);
+    }
+    owner_call("people.listPeople", json!({"viaSwitch": true, "withWas": true}), true)
+        .await
+        .ok()
+        .map(|said| said["rows"].clone())
+}
+
+/// [`Held`] of `person` in rows read by [`held_rows`].
+pub(crate) fn held_in_rows(rows: &Value, person: &str) -> Held {
+    held_in(rows, person)
+}
+
 /// [`host_ids`] of `person` as the core lists them now; just `person` when the host is not switched or the core can't say.
 pub(crate) async fn held_under(person: &str) -> Vec<String> {
     held(person).await.map_or_else(|_| vec![person.to_owned()], |h| h.ids)

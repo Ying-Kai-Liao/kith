@@ -106,6 +106,7 @@ impl Actor {
                 }
             },
             Cmd::Stop => self.stop().await,
+            Cmd::RecheckProject => self.recheck_project().await,
             Cmd::IdleFor(reply) => {
                 let _ = reply.send(self.idle_for());
             }
@@ -220,6 +221,27 @@ impl Actor {
         crate::cards::resume::not_started(&self.hub, &dropped, false);
         self.writer_drop_parked();
         self.cancel_turn().await;
+    }
+
+    /// Ends what runs in a project this actor's person no longer has: the turn is stopped and the warm process dropped,
+    /// so no shell of theirs lingers in it. Commands wait behind a start (`start_turn`), so a launch that read the access
+    /// before the cut still ends here, after it began: this runs after the start and compares with the access now.
+    /// Queued messages stay: they start again with the access they have then.
+    async fn recheck_project(&mut self) {
+        let (Some(person), Some(project)) = (self.cfg.person.clone(), self.conn_project.clone()) else { return };
+        // A room person's run has the room's project by the room's rules (its members, `hq::room_projects`), not a share.
+        if self.is_room_actor()
+            || self.conn.is_none()
+            || crate::agent::project_access::allowed(&self.hub.store, &person).await.contains(&project)
+        {
+            return;
+        }
+        tracing::info!(bot = %self.cfg.id, person, project, "a project they no longer have: its turn and process end");
+        self.cancel_turn().await;
+        if let Some(c) = self.conn.take() {
+            c.acp.kill().await;
+        }
+        self.conn_project = None;
     }
 
     /// Where a message of the user's waits in the queue.

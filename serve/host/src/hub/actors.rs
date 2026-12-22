@@ -183,6 +183,7 @@ impl Hub {
                 crate::cards::resume::stopped_bot(self, bot_id);
                 self.each_actor(bot_id, |_| true, || Cmd::Stop)
             }
+            Cmd::RecheckProject => self.each_actor(bot_id, |_| true, || Cmd::RecheckProject),
             Cmd::Shutdown => self.each_actor(bot_id, |_| true, || Cmd::Shutdown),
             Cmd::Reconfigure(cfg) => self.each_actor(bot_id, |_| true, || Cmd::Reconfigure(cfg.clone())),
             // The folder of a place changed: its actor, and the bot's own chat's when that holds the place's session.
@@ -261,6 +262,22 @@ impl Hub {
     /// Whether an actor is running under exactly this key (a room person's included).
     pub fn has_actor(&self, key: &str) -> bool {
         self.bots.locked().get(bot_of(key)).is_some_and(|a| a.places.contains_key(key))
+    }
+
+    /// Tells every bot of these people (any of their ids) to end what runs in a project they may no longer have
+    /// ([`Cmd::RecheckProject`]): the turn stops and the warm process goes. Sent to all of their bots, not only those
+    /// believed to be in a project, so a launch in flight is reached too: the actor handles it behind its start and
+    /// compares with the access as it is now (the access is already changed when this is called). Nothing running is a no-op.
+    pub fn recheck_project_access(&self, person_ids: &[String]) {
+        for bot in self.store.bots().unwrap_or_default() {
+            if bot.deleted || !bot.config.person.as_deref().is_some_and(|p| person_ids.iter().any(|id| id == p)) {
+                continue;
+            }
+            // A bot with no actor running has nothing to end.
+            if let Err(error) = self.send_cmd(&bot.config.id, Cmd::RecheckProject) {
+                tracing::debug!(bot = %bot.config.id, error = format!("{error:#}"), "no project recheck sent");
+            }
+        }
     }
 
     /// Stop in one place: the actor there, and an actor whose turn talks there (a routine run in its thread).

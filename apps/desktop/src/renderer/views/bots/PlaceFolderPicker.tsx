@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ROOM_NO_PROJECT, chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomProjectsOrder, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
+import { ROOM_NO_PROJECT, chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectShareNote, projectIdFromName, roomChipOf, roomConfirm, roomProjectsOrder, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
 import { CardSection, IconButton, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
@@ -382,7 +382,7 @@ function RoomProjectPicker({ groupId, onClose }: { groupId: string; onClose: () 
             {current && picked === null ? <Icon name="checkmark" size={12} color="var(--accent)" /> : null}
           </button>
         </CardSection>
-        <CardSection title="Projects" footer={<Text tone="secondary" size="footnote">{hqError ?? 'Every agent here works in it, and any you add later.'}</Text>}>
+        <CardSection title="Projects" footer={<Text tone="secondary" size="footnote">{[hqError ?? 'Every agent here works in it, and any you add later.', projectShareNote(true)].filter(Boolean).join(' ')}</Text>}>
           {projects === null ? (
             <HStack justify="center"><Spinner size={16} /></HStack>
           ) : projects.length ? (

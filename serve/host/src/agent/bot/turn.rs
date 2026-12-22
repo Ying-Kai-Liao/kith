@@ -83,31 +83,10 @@ impl Actor {
         let stopping = |c: &Cmd| matches!(c, Cmd::Stop | Cmd::Shutdown);
         let cancelled = self.deferred.iter().any(stopping);
         if !cancelled && let Some(mut rx) = self.cmd_rx.take() {
-            let mut open = true;
-            let mut arrived = Vec::new();
-            let mut finished = None;
-            {
+            let (finished, arrived) = {
                 let start = self.start_turn_inner(lane, entry_ids, text, hidden, done_tx);
-                tokio::pin!(start);
-                loop {
-                    tokio::select! {
-                        result = &mut start => {
-                            finished = Some(result);
-                            break;
-                        }
-                        cmd = rx.recv(), if open => match cmd {
-                            Some(cmd) => {
-                                let stop = stopping(&cmd);
-                                arrived.push(cmd);
-                                if stop {
-                                    break;
-                                }
-                            }
-                            None => open = false,
-                        },
-                    }
-                }
-            }
+                defer_while(start, &mut rx, stopping).await
+            };
             self.cmd_rx = Some(rx);
             self.deferred.extend(arrived);
             if let Some(result) = finished {
@@ -817,3 +796,64 @@ impl std::fmt::Display for StartCancelled {
 }
 
 impl std::error::Error for StartCancelled {}
+
+/// Runs `start`, taking commands off `rx` meanwhile: they are not acted on but handed back, in order, to be handled
+/// after it. Only a `stopping` one ends the wait early (then there is no result). This is what puts a
+/// [`Cmd::RecheckProject`] that arrives during a launch behind it: the launch read the person's access before the cut,
+/// the prompt goes, and the recheck then compares with the access as it is now (`recheck_project`). Every read of the
+/// access and the prompt send are inside one start, so no cut slips between them.
+async fn defer_while<R>(
+    start: impl Future<Output = R>,
+    rx: &mut mpsc::UnboundedReceiver<Cmd>,
+    stopping: impl Fn(&Cmd) -> bool,
+) -> (Option<R>, Vec<Cmd>) {
+    let mut open = true;
+    let mut arrived = Vec::new();
+    tokio::pin!(start);
+    loop {
+        tokio::select! {
+            result = &mut start => return (Some(result), arrived),
+            cmd = rx.recv(), if open => match cmd {
+                Some(cmd) => {
+                    let stop = stopping(&cmd);
+                    arrived.push(cmd);
+                    if stop {
+                        return (None, arrived);
+                    }
+                }
+                None => open = false,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod defer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_recheck_sent_during_a_start_waits_for_the_start_and_comes_after_it() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let started = std::sync::atomic::AtomicBool::new(false);
+        let start = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
+            "prompt sent"
+        };
+        tx.send(Cmd::RecheckProject).unwrap();
+        let (done, arrived) = defer_while(start, &mut rx, |c| matches!(c, Cmd::Stop)).await;
+        assert_eq!(done, Some("prompt sent"), "the start ran to its end first");
+        assert!(started.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(arrived.as_slice(), [Cmd::RecheckProject]), "and the recheck is handed back to run after it");
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_wait_and_keeps_what_arrived_before_it_in_order() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(Cmd::RecheckProject).unwrap();
+        tx.send(Cmd::Stop).unwrap();
+        let (done, arrived) = defer_while(std::future::pending::<()>(), &mut rx, |c| matches!(c, Cmd::Stop)).await;
+        assert!(done.is_none());
+        assert!(matches!(arrived.as_slice(), [Cmd::RecheckProject, Cmd::Stop]));
+    }
+}

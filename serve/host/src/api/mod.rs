@@ -113,6 +113,9 @@ pub(crate) mod rig;
 pub mod roles;
 pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+#[cfg(test)]
+#[cfg(unix)]
+mod group_project_tests;
 mod member_reads;
 #[cfg(test)]
 mod member_reads_tests;
@@ -532,7 +535,13 @@ async fn member_call(
     let allowed = outcome.is_ok()
         || (method != "proveInvite" && !matches!(&outcome, Err(e) if e.is::<NotAllowed>() || e.is::<Forbidden>()));
     hub.store.audit_add(person, caller.device_key(), method, target.as_deref(), allowed);
-    let mut shaped = roles::shape(hub, person, method, outcome?);
+    let outcome = outcome?;
+    // The projects list is cut to what they may work in now: their shares and their groups' (`agent::project_access`).
+    let mut shaped = if method == "projects" {
+        roles::shape_projects(outcome, &crate::agent::project_access::allowed(&hub.store, person).await)
+    } else {
+        roles::shape(hub, person, method, outcome)
+    };
     if method == "hello" && shaped.is_object() {
         shaped["grantedAgents"] = roles::granted_agents(hub, person).await.into();
         // The member's app asks this computer whether Leave works here: a flag, no access (`shape` keeps names and keys only).
