@@ -323,7 +323,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
               <div className="agent-grid">
                 {agents.slice(0, agentLimit).map((b) => <AgentCard key={b.id} backend={b} onClick={() => setAgent(b)} />)}
               </div>
-              {agents.length > agentLimit ? centered(<Button kind="secondary" onClick={() => setAgentLimit((n) => n + 10)}>Load more agents</Button>) : null}
+              {agents.length > agentLimit ? centered(<Button kind="secondary" onClick={() => setAgentLimit((n) => n + 10)}>Load more engines</Button>) : null}
             </MarketSection>
           ) : null}
           <MarketSection title="Connectors">
