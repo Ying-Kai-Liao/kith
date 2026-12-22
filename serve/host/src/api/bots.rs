@@ -26,6 +26,12 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             "thread" => Some(room_post::thread(hub, person, &b).await?),
             "send" => Some(room_post::send(hub, person, &b).await?),
             "react" => Some(room_post::react(hub, person, &b).await?),
+            "readUpload" => Some(room_post::read_upload(hub, person, &b).await?),
+            // Only the room check is theirs; the chunk is written below, under their quota (`asMember`).
+            "upload" => {
+                room_post::may_upload(hub, person, &b).await?;
+                None
+            }
             _ => None,
         };
         if let Some(answer) = answer {

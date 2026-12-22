@@ -936,6 +936,9 @@ async fn launch_text(
 ///
 /// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
 ///
+/// `room_files`: the group room's upload folder when the run is a person's in it (made if missing, so a member who may work can leave
+/// outputs there); None for every other run, whose folders the kernel does not box.
+///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
 /// map, decisions) only when every one of them has it shared. None sets nothing, and the kernel then loads none of them.
 ///
@@ -955,6 +958,7 @@ pub async fn launch(
     room: &str,
     members: &Members,
     room_projects: Option<&[String]>,
+    room_files: Option<&Path>,
     access: Option<&(crate::runauth::RunGrant, Vec<(String, String)>)>,
     engine: Option<&ThreadEngine>,
 ) -> Result<Launch> {
@@ -968,6 +972,11 @@ pub async fn launch(
     let mut env = room_env(room, members);
     if let Some(projects) = room_projects {
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
+    }
+    // The room's own upload folder, for a run that is boxed (a person's): the kernel opens just that folder, for reading and, for a
+    // member who may work, writing (core/kernel launch settings, `room_files_dir`).
+    if let Some(dir) = room_files {
+        env.push((ROOM_FILES_ENV.to_owned(), dir.to_string_lossy().into_owned()));
     }
     let access = access.filter(|_| person.is_some());
     if let Some((_, vars)) = access {
@@ -1066,6 +1075,9 @@ pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
 /// The projects every person of [`MEMBERS_ENV`] has shared with them ([`room_projects`]); the kernel loads a project's
 /// start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
+/// The room's upload folder (`data/bots/<room>/uploads`) for a boxed run in that group room; the kernel takes it only when it lies
+/// at that place for the room named in `KITH_ROOM`.
+pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 
 /// The projects shared with every person in the room: `None` unless `members` lists people. A person the store has no
 /// row for (a bot guest, a failed read) has none, so one of them in the room leaves the list empty.

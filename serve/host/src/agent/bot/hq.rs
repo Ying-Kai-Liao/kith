@@ -140,9 +140,21 @@ pub(crate) async fn background_env(
     };
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
-    let launch =
-        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None, None)
-            .await?;
+    let launch = hq::launch(
+        &bin,
+        agent,
+        &cwd,
+        None,
+        backup.as_deref(),
+        None,
+        &room,
+        &hq::Members::Unknown,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await?;
     Ok(account_env(saved, &launch, backup.is_some()))
 }
 
@@ -724,6 +736,17 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
+            // A person's run in a group room opens the room's upload folder (the kernel boxes it to its own folders otherwise).
+            let room_files = self
+                .memory_room()
+                .filter(|_| person.is_some())
+                .and_then(|group| self.hub.store.bot(&group).ok().flatten())
+                .filter(|row| !row.deleted && row.config.is_group())
+                .map(|row| {
+                    let dir = crate::chat::uploads::root(&row.config);
+                    let _ = std::fs::create_dir_all(&dir);
+                    dir
+                });
             match hq::launch(
                 bin,
                 &agent,
@@ -734,6 +757,7 @@ impl Actor {
                 &room,
                 &members,
                 room_projects.as_deref(),
+                room_files.as_deref(),
                 access.as_ref(),
                 engine.as_ref(),
             )

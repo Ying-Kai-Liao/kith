@@ -246,6 +246,31 @@ fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>
     }
 }
 
+/// The upload folder of the group room a boxed run is in: `KITH_ROOM_FILES` when it is an existing folder at `bots/<room>/uploads`
+/// for the room `KITH_ROOM` names (real path; the host's word about where its data is, held to that shape so it can't name any
+/// other folder), else empty. Never another room's folder, nor `bots` itself.
+fn room_files_dir(env: &dyn Fn(&str) -> Option<String>) -> String {
+    let room = env("KITH_ROOM").unwrap_or_default();
+    let Some(dir) = env("KITH_ROOM_FILES").filter(|d| is_dir(d)) else {
+        return String::new();
+    };
+    if room.is_empty() || room.contains(['/', '\\']) || room.starts_with('.') {
+        return String::new();
+    }
+    let real = realpath(Path::new(&dir));
+    let named =
+        |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
+    let room_dir = real.parent();
+    if named(Some(&real), "uploads")
+        && named(room_dir, &room)
+        && named(room_dir.and_then(Path::parent), "bots")
+    {
+        s(&real)
+    } else {
+        String::new()
+    }
+}
+
 /// The folder of the `inbox:` file the role declares in capabilities.yaml (`~/` is the user's home), as written and
 /// resolved, once each: an owner's run writes it so it can clear the inbox once it has read it (personal's iCloud
 /// `hq/inbox.txt`). Nothing when there is no such line, the folder does not exist, or it is the home folder, holds it, or
@@ -729,6 +754,16 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
+    // A boxed run in a group room reads that room's files; one whose grant lets it edit without asking (the member preset's
+    // `acceptEdits`, "Can work") may also leave its outputs there. Another mode, "Can ask", only reads (a write is a card).
+    let room_files = if owner {
+        String::new()
+    } else {
+        room_files_dir(&env)
+    };
+    if !room_files.is_empty() && m.mode == "acceptEdits" {
+        writable.push(room_files.clone());
+    }
     let caps = fs::read(i.pkg.join("capabilities.yaml"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
@@ -812,6 +847,9 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         }
         if kith_real != kernel {
             dirs.push(kith_real.clone());
+        }
+        if !room_files.is_empty() {
+            dirs.push(room_files.clone());
         }
         if !i.project.is_empty()
             && room_project_shared(i.project, i.env)
