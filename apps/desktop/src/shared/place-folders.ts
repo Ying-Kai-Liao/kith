@@ -189,5 +189,5 @@ export function roomProjectsOrder(projects: ProjectInfo[], recent: RecentFolder[
 
 /** The footer under a group room's project picker; an agent's own place folder shares with nobody, so it gets none. */
 export function projectShareNote(isGroupRoom: boolean): string | null {
-  return isGroupRoom ? 'Everyone in this group can use this project with your agents, here and in their own chats, until they leave the group.' : null
+  return isGroupRoom ? 'Shared with everyone in this group, here and in 1:1 chats with your agents. Leaving the group ends it.' : null
 }
