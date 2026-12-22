@@ -26,6 +26,20 @@ public struct HostPersonDevice: Codable, Hashable, Sendable, Identifiable {
     public var lastSeen: Date? { lastSeenAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
 }
 
+/// A project a person reaches through a group room, from `people`'s `groupProjects`. Read-only: the host derives it live
+/// and it is never part of `projects` (the individual list the owner edits and `setPersonAccess` writes).
+public struct HostGroupProject: Codable, Hashable, Sendable {
+    public var project: String
+    public var room: String
+    public var roomName: String
+
+    public init(project: String, room: String, roomName: String) {
+        self.project = project
+        self.room = room
+        self.roomName = roomName
+    }
+}
+
 /// One invited person, from `people`.
 public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     public var personId: String
@@ -34,6 +48,8 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     /// Agents everyone holds (the `*` row): counted as held, never edited per person. Empty from an older host.
     public var everyoneAgents: [String: InviteRole]
     public var projects: [String]
+    /// Projects they hold through group rooms, shown "via <room>". Empty from an older host. Never written back.
+    public var groupProjects: [HostGroupProject]
     public var joined: Bool
     public var openInvites: Int
     public var devices: [HostPersonDevice]
@@ -45,13 +61,14 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     public var userId: String?
     public var id: String { personId }
 
-    public init(personId: String, name: String, agents: [String: InviteRole] = [:], everyoneAgents: [String: InviteRole] = [:], projects: [String] = [],
+    public init(personId: String, name: String, agents: [String: InviteRole] = [:], everyoneAgents: [String: InviteRole] = [:], projects: [String] = [], groupProjects: [HostGroupProject] = [],
                 joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil) {
         self.personId = personId
         self.name = name
         self.agents = agents
         self.everyoneAgents = everyoneAgents
         self.projects = projects
+        self.groupProjects = groupProjects
         self.joined = joined
         self.openInvites = openInvites
         self.devices = devices
@@ -60,7 +77,7 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         self.userId = userId
     }
 
-    private enum CodingKeys: String, CodingKey { case personId, name, agents, everyoneAgents, projects, joined, openInvites, devices, autoBots, revoked, userId }
+    private enum CodingKeys: String, CodingKey { case personId, name, agents, everyoneAgents, projects, groupProjects, joined, openInvites, devices, autoBots, revoked, userId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +87,7 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         agents = try c.decodeIfPresent([String: InviteRole].self, forKey: .agents) ?? [:]
         everyoneAgents = try c.decodeIfPresent([String: InviteRole].self, forKey: .everyoneAgents) ?? [:]
         projects = try c.decodeIfPresent([String].self, forKey: .projects) ?? []
+        groupProjects = try c.decodeIfPresent([HostGroupProject].self, forKey: .groupProjects) ?? []
         joined = try c.decodeIfPresent(Bool.self, forKey: .joined) ?? false
         openInvites = try c.decodeIfPresent(Int.self, forKey: .openInvites) ?? 0
         devices = try c.decodeIfPresent([HostPersonDevice].self, forKey: .devices) ?? []

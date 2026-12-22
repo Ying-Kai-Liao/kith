@@ -5,7 +5,7 @@ import SwiftUI
 enum RoomProjectText {
     static let none = "Each agent's folder"
     static let noneDetail = "As each agent works alone"
-    static let footer = "Every agent here works in it, and any you add later."
+    static let footer = "Everyone in this group can use this project with your agents, here and in their own chats, until they leave the group."
 
     /// "Switch the room to kith?", or back to each agent's folder.
     static func confirmTitle(_ project: String?) -> String {
