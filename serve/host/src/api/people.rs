@@ -559,19 +559,25 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
     }
     // The projects a person has through the groups they are in now: read-only, for the client to show "via group". Never
     // merged into `projects` (what setPersonAccess writes back) and never stored.
+    // One read of the core's people for every row, then the synchronous seat check ([`projects_now`]): the live check
+    // is for a launch, not for a list. A core that can't say leaves no group project listed.
     let mut group_projects: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for a in auth.iter().filter(|a| !a.owner && a.bot_of.is_empty()) {
-        let via = crate::agent::project_access::projects_of(&hub.store, &a.id).await;
-        let groups: Vec<Value> = via
-            .into_iter()
-            .filter_map(|(project, via)| match via {
-                crate::agent::project_access::Via::Group { room, name } => {
-                    Some(json!({"project": project, "room": room, "roomName": name}))
-                }
-                crate::agent::project_access::Via::Individual => None,
-            })
-            .collect();
-        group_projects.insert(a.id.clone(), groups);
+    if let Some(held_rows) = crate::remote::core_revokes::held_rows().await {
+        let access = crate::api::authority::HostData(&hub.store);
+        for a in auth.iter().filter(|a| !a.owner && a.bot_of.is_empty()) {
+            let ids = crate::remote::core_revokes::held_in_rows(&held_rows, &a.id).ids;
+            let via = crate::agent::project_access::projects_now(&access, &hub.store, &a.id, &ids);
+            let groups: Vec<Value> = via
+                .into_iter()
+                .filter_map(|(project, via)| match via {
+                    crate::agent::project_access::Via::Group { room, name } => {
+                        Some(json!({"project": project, "room": room, "roomName": name}))
+                    }
+                    crate::agent::project_access::Via::Individual => None,
+                })
+                .collect();
+            group_projects.insert(a.id.clone(), groups);
+        }
     }
     let rows: Vec<Value> = auth
         .iter()

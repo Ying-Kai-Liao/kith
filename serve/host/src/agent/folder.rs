@@ -193,6 +193,19 @@ pub fn for_room_person(target: &Target, shared: Option<&[String]>, fallback: &st
     }
 }
 
+/// `target` for a person's launch: in a group room (`room_projects`: what everyone in it has) or in their own chat
+/// (`own`: what they have, shared with them or through a group they are in). A saved pick of a project they no longer
+/// have starts in `fallback` with no project; the pick itself is never touched, so it works again with the access.
+pub fn for_person_run(
+    target: &Target,
+    in_group_room: bool,
+    room_projects: Option<&[String]>,
+    own: &[String],
+    fallback: &str,
+) -> Target {
+    for_room_person(target, if in_group_room { room_projects } else { Some(own) }, fallback)
+}
+
 /// The place's folder as clients read it: `{kind: project|folder|workspace, project?, path, name, inherited}`.
 /// `path` is null while the project's folder is unknown (no list yet), and `missing` is true when it has none here.
 pub fn describe(eff: &Effective, cfg: &BotConfig, projects: &[Project]) -> Value {
@@ -630,5 +643,18 @@ mod tests {
         assert_eq!(for_room_person(&site, Some(&both), "/agents/echo"), site_again);
         let folder = || Target { cwd: "/tmp/x".into(), project: None, explicit: true, notice: None };
         assert_eq!(for_room_person(&folder(), None, "/agents/echo"), folder(), "a picked folder is no project");
+    }
+
+    #[test]
+    fn a_person_s_own_chat_keeps_a_project_pick_only_while_they_have_it() {
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // no longer shared and in no group: the bot's default folder, no project
+        assert_eq!(for_person_run(&site, false, None, &ids(&["kith"]), "/agents/echo"), plain);
+        // through a group (or a share of their own): the pick works
+        assert_eq!(for_person_run(&site, false, None, &ids(&["kith", "site"]), "/agents/echo"), site);
+        // in a group room the room's list decides, not their own
+        assert_eq!(for_person_run(&site, true, Some(&ids(&["kith"])), &ids(&["site"]), "/agents/echo"), plain);
     }
 }

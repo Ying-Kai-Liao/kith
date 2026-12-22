@@ -686,15 +686,18 @@ impl Actor {
             // or through a group they are in); in their 1:1 only when they have it. Read at every launch, so a share or a
             // seat taken away applies to the next turn; the saved pick stays, so it comes back with the access.
             let room_target;
-            let target = if person.is_some() && room != hq::room_of(&agent, person.as_deref(), None) {
-                room_target = folder::for_room_person(target, room_projects.as_deref(), &self.cfg.cwd);
-                &room_target
-            } else if let Some(p) = person.as_deref().filter(|p| self.hub.store.person(p).is_some()) {
-                let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
-                room_target = folder::for_room_person(target, Some(&own), &self.cfg.cwd);
-                &room_target
-            } else {
-                target
+            let in_group = person.is_some() && room != hq::room_of(&agent, person.as_deref(), None);
+            let target = match person.as_deref() {
+                Some(_) if in_group => {
+                    room_target = folder::for_person_run(target, true, room_projects.as_deref(), &[], &self.cfg.cwd);
+                    &room_target
+                }
+                Some(p) if self.hub.store.person(p).is_some() => {
+                    let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
+                    room_target = folder::for_person_run(target, false, None, &own, &self.cfg.cwd);
+                    &room_target
+                }
+                _ => target,
             };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
