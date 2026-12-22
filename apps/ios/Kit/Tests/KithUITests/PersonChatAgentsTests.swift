@@ -30,7 +30,10 @@ private func system(_ of: String) -> HostContract.PersonChatSystem {
 @Test func aJoinLineOfTheSenderIsAJoinLine() {
     let seen = PersonChatTrust.resolve(PersonChatBody(text: "architect joined", ts: 1, system: system("user_kai")), sender: "user_kai", mine: false)
     #expect(seen.kind == .agentJoined)
-    #expect(seen.join == PersonChatItem.Join(agent: "architect", name: "architect", level: "ask"))
+    #expect(seen.join == PersonChatItem.Join(agent: "architect", name: "architect", level: "ask", byMe: false))
+    // A join line sealed by my own account is my agent's, which is what tells the two sides' joins apart.
+    let mine = PersonChatTrust.resolve(PersonChatBody(text: "architect joined", ts: 1, system: system("user_kai")), sender: "user_kai", mine: true)
+    #expect(mine.join?.byMe == true)
 }
 
 @Test func aJoinLineOfAnotherAccountIsPlainText() {

@@ -427,7 +427,7 @@ public struct PersonChatView: View {
                     shareChip
                 }
                 PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
-                                   agents: store.mentionable : [],
+                                   agents: store.mentionable,
                                    shareTitle: iOwnAgents ? "Share an agent with \(name)" : nil, onShare: { showShare = true },
                                    quote: replying.flatMap { item in
                                        ReplyQuote.line(ofText: item.text).map { line in
