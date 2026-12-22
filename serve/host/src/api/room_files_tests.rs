@@ -142,6 +142,13 @@ async fn a_file_that_is_not_theirs_cannot_be_attached_and_another_rooms_files_st
     let b = json!({"botId": room, "text": "hi", "stay": joined, "attachments": [theirs]});
     assert!(denied(&call(&r, &phone, "send", b).await.unwrap_err()));
     assert!(denied(&open(&r, &phone, &room, &theirs).await.unwrap_err()), "nor opened");
+    // Their ids are no way in: a chunk added to the owner's upload or to another person's is refused, and nothing changes.
+    for (id, at) in [(&owners, 5), (&theirs, 1)] {
+        let data = base64::engine::general_purpose::STANDARD.encode(b"x");
+        let b = json!({"botId": room, "uploadId": id, "name": "a.txt", "data": data, "offset": at, "done": true});
+        assert!(call(&r, &phone, "upload", b).await.is_err(), "appended to {id}");
+    }
+    assert_eq!(std::fs::read(uploads::resolve(&root(&r, &room), &owners).unwrap().0).unwrap(), b"kai's");
     // Another room, which they are not in, is closed whole.
     assert!(denied(&upload(&r, &phone, &other, &uuid::Uuid::new_v4().to_string(), b"x").await.unwrap_err()));
     assert!(denied(&open(&r, &phone, &other, &elsewhere).await.unwrap_err()));
