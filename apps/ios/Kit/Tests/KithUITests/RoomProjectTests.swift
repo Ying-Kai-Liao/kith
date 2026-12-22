@@ -51,6 +51,6 @@ private func hello(granted: String?) throws -> Hello {
 }
 
 @Test func footerSaysTheProjectIsSharedWithEveryoneInTheGroup() {
-    #expect(RoomProjectText.footer.hasPrefix("Everyone in this group can use this project with your agents"))
-    #expect(RoomProjectText.footer.contains("until they leave the group"))
+    #expect(RoomProjectText.footer.hasPrefix("Shared with everyone in this group"))
+    #expect(RoomProjectText.footer.contains("Leaving the group ends it"))
 }
