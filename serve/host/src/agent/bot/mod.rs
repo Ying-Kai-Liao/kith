@@ -112,6 +112,9 @@ pub enum Cmd {
         chat: String,
     },
     Stop,
+    /// A person's project access may have shrunk (a leave, a pause, an un-share, a room's project cleared or changed):
+    /// a turn or a warm process started in a project they no longer have ends. A no-op when nothing runs there.
+    RecheckProject,
     /// The gate wants memory back: how long this actor has been at rest with an agent it could stop, if it is.
     IdleFor(tokio::sync::oneshot::Sender<Option<Duration>>),
     /// Stops the agent if it is still at rest. Whether it did.
@@ -237,6 +240,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         conn_serving: None,
         conn_account: None,
         conn_room: String::new(),
+        conn_project: None,
         conn_members: crate::agent::hq::Members::Unknown,
         conn_gen: 0,
         conn_team: false,
@@ -479,6 +483,9 @@ struct Actor {
     conn_account: Option<String>,
     /// The room the agent process was started for (`KITH_ROOM`): another room starts it again.
     conn_room: String,
+    /// The project the process was started in (`KITH_PROJECT`): what [`Cmd::RecheckProject`] compares with the person's
+    /// access now.
+    conn_project: Option<String>,
     /// The room's members the process was started with (`KITH_ROOM_MEMBERS` / `KITH_ROOM_OWNER_ONLY`): any change
     /// starts it again, so a guest added to a room is never read by a process that thinks the room is the owner's.
     conn_members: crate::agent::hq::Members,

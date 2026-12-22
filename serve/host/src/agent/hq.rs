@@ -940,7 +940,7 @@ async fn launch_text(
 /// outputs there); None for every other run, whose folders the kernel does not box.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
-/// map, decisions) only when every one of them has it shared. None sets nothing, and the kernel then loads none of them.
+/// map, decisions) only when every one of them has it (shared with them, or through a group they are in). None sets nothing, and the kernel then loads none of them.
 ///
 /// `access`: that person's grant for this launch alone ([`crate::runauth::grant_for`] for the conversation the session
 /// will serve). With it the kernel asks the host for what the conversation was given beyond its box (a yes on an escape
@@ -1072,23 +1072,25 @@ pub const ROOM_AUTHOR_ENV: &str = "KITH_ROOM_AUTHOR";
 
 /// The kernel reads only this spelling (there was no `HQ_` one).
 pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
-/// The projects every person of [`MEMBERS_ENV`] has shared with them ([`room_projects`]); the kernel loads a project's
-/// start files in a room with people only when it is on this list.
+/// The projects every person of [`MEMBERS_ENV`] has, shared with them or through a group they are in
+/// ([`room_projects`]); the kernel loads a project's start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
 /// The room's upload folder (`data/bots/<room>/uploads`) for a boxed run in that group room; the kernel takes it only when it lies
 /// at that place for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 
-/// The projects shared with every person in the room: `None` unless `members` lists people. A person the store has no
-/// row for (a bot guest, a failed read) has none, so one of them in the room leaves the list empty.
-pub fn room_projects(store: &crate::store::Store, members: &Members) -> Option<Vec<String>> {
+/// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
+/// ([`super::project_access`]): `None` unless `members` lists people. A person the store has no row for (a bot guest, a
+/// failed read) has none, so one of them in the room leaves the list empty. A seated member of a group has the group's
+/// own project, so the group's runs work in it.
+pub async fn room_projects(store: &crate::store::Store, members: &Members) -> Option<Vec<String>> {
     let people = match members {
         Members::People(people) | Members::Room { people, .. } if !people.is_empty() => people,
         _ => return None,
     };
     let mut shared: Option<Vec<String>> = None;
     for id in people {
-        let theirs = store.person(id).map(|p| p.projects).unwrap_or_default();
+        let theirs = super::project_access::allowed(store, id).await;
         shared = Some(match shared {
             None => theirs,
             Some(acc) => acc.into_iter().filter(|p| theirs.contains(p)).collect(),
@@ -1513,8 +1515,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_room_with_people_lists_only_the_projects_every_one_of_them_has_shared() {
+    #[tokio::test]
+    async fn a_room_with_people_lists_only_the_projects_every_one_of_them_has_shared() {
         let store = crate::store::Store::open(Path::new(":memory:")).unwrap();
         store.put_person("ann", "Ann").unwrap();
         store.put_person("ben", "Ben").unwrap();
@@ -1522,12 +1524,12 @@ mod tests {
         store.set_person_projects("ben", &["site".to_owned()]).unwrap();
         let people = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
         let room = Members::Room { people: people(&["ann", "ben"]), author: "ann".to_owned(), room_gen: 1 };
-        assert_eq!(room_projects(&store, &room), Some(vec!["site".to_owned()]));
-        assert_eq!(room_projects(&store, &Members::People(people(&["ann"]))), Some(people(&["kith", "site"])));
+        assert_eq!(room_projects(&store, &room).await, Some(vec!["site".to_owned()]));
+        assert_eq!(room_projects(&store, &Members::People(people(&["ann"]))).await, Some(people(&["kith", "site"])));
         // a bot guest (no person row) shares nothing, so nothing is common
-        assert_eq!(room_projects(&store, &Members::People(people(&["ann", "bot-1"]))), Some(vec![]));
+        assert_eq!(room_projects(&store, &Members::People(people(&["ann", "bot-1"]))).await, Some(vec![]));
         for other in [Members::OwnerOnly, Members::Unknown, Members::People(vec![])] {
-            assert_eq!(room_projects(&store, &other), None, "{other:?}");
+            assert_eq!(room_projects(&store, &other).await, None, "{other:?}");
         }
     }
 

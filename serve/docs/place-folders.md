@@ -106,6 +106,28 @@ member's `bot` event fire. `updateBot` never changes a room's project. CLI: `kit
 
 Errors (HTTP 400): not a group, unknown project, a folder.
 
+#### Who has a group's project
+
+A group's project is the project of every person seated in the group now. Their access is derived at each launch and
+never stored: `projects_of(person) = their own shares (people.projects) ∪ the project of each group room they have an
+open stay in, are seated in (the live seat rule: not paused or revoked, and the core lets them run an agent of the room),
+and that has a project` (`agent::project_access`). So:
+
+- A member works in it in the group's runs with no share of their own, a member who joins gets it on joining, and in their
+  own 1:1 with any agent they hold: a person's 1:1 launch keeps a saved project pick only while they have it, otherwise
+  it starts in the bot's default folder (the kernel moves it to their files folder). The pick itself is kept, so it works
+  again when the access comes back. (This also applies to an individual un-share, which was never rechecked.)
+- It goes at once when the seat goes (leave, removal, pause, revoke, the room's last agent gone, an agent taken away),
+  when the room's project is cleared or changed, or when an individual share it came from is taken: the next launch is not
+  in it, and a turn running in it is stopped and its process dropped (`Hub::recheck_project_access`, to every bot of the
+  person, handled by the actor after any launch in flight, so a cut cannot be passed by a launch that read the access just
+  before it). An undo of a pause gives it back; the same project from two groups survives leaving one; a share the owner
+  gave is never touched by any of it. Nothing is said in the chat.
+- Never granted: the owner, `room-` ids and bot guests. An agent the person can only ask ("Can ask") stays read-only in
+  the project: the agent's level is not changed.
+- `people` lists it per person as `groupProjects: [{project, room, roomName}]`, read-only and apart from `projects`
+  (which `setPersonAccess` writes and is only their own shares).
+
 ### `registerProject`
 
 `{ "id", "path" }` -> `{ "project": <as in projects> }`

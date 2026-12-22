@@ -158,6 +158,11 @@ impl Hub {
             self.emit_bot(member);
         }
         self.emit_bot(room_id);
+        // A set, changed or cleared project reaches (or leaves) every person in the room, in their 1:1s too: their runs
+        // started in one they no longer have through this room end. Sent for any change, so none depends on a belief.
+        for person in self.store.room_open_people(room_id) {
+            self.recheck_project_access(&crate::remote::core_revokes::held_under(&person).await);
+        }
         Ok(project)
     }
 

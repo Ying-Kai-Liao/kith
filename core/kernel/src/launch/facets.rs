@@ -645,8 +645,8 @@ fn is_open_line(line: &str, agent: &str) -> bool {
         && line[10..].starts_with(&format!(" \u{b7} {agent} \u{b7} open:"))
 }
 
-/// The projects every person of a group room has shared with them (`KITH_ROOM_PROJECTS`, set by the host beside
-/// `KITH_ROOM_MEMBERS`): `None` when unset, which [`start_files`] reads as none of them.
+/// The projects every person of a group room has, shared with them or through a group they are in
+/// (`KITH_ROOM_PROJECTS`, set by the host beside `KITH_ROOM_MEMBERS`): `None` when unset, which [`start_files`] reads as none of them.
 pub fn env_room_projects(env: &dyn Fn(&str) -> Option<String>) -> Option<Vec<String>> {
     env("KITH_ROOM_PROJECTS").map(|raw| {
         raw.split(',')
@@ -661,8 +661,9 @@ pub fn env_room_projects(env: &dyn Fn(&str) -> Option<String>) -> Option<Vec<Str
 /// this agent's own open lines from before them.
 ///
 /// The project's own files (codebase map, decisions) carry no audience: in a group room they load only when the room
-/// is the owner's alone (`members` is `Some([])`) or every person in it has the project shared (`room_projects`, the
-/// host's word). Members unknown, or the list unset, is none of them: a client in a room never reads a project's map.
+/// is the owner's alone (`members` is `Some([])`) or every person in it has the project (`room_projects`, the
+/// host's word: shared with them, or through a group they are in). Members unknown, or the list unset, is none of
+/// them: a client in a room never reads a project's map.
 #[allow(clippy::too_many_arguments)]
 pub fn start_files(
     agent: &str,
