@@ -34,7 +34,7 @@ public struct MarketplaceView: View {
     @State private var viewingSkill: SkillRef?
     @State private var agent: Backend?
     @State private var addingNode = false
-    /// Agents shown before "Load more agents".
+    /// Agents shown before "Load more engines".
     @State private var agentLimit = 10
     @State private var route: ExtensionsRoute?
     /// The Composio apps behind the Apps page and the "Apps" section of a search, and the sheets their rows open.
@@ -197,7 +197,7 @@ public struct MarketplaceView: View {
 
     @ViewBuilder private var catalogue: some View {
         if !agents.isEmpty, preview > 1 {
-            PageSection("Agents", accessory: { if query.isEmpty { PageSeeAll { go(.agents) } } }) {
+            PageSection("Engines", accessory: { if query.isEmpty { PageSeeAll { go(.agents) } } }) {
                 PageCardCarousel {
                     ForEach(agents.prefix(query.isEmpty ? 6 : agentLimit)) { b in
                         AgentCard(backend: b, width: PageLayout.carouselCardWidth) { agent = b }
@@ -279,7 +279,7 @@ public struct MarketplaceView: View {
         case .installedConnectors, .installedSkills:
             InstalledView(focus: .all)
         case .agents:
-            addPage("Agents", icon: "sparkles") { agentsContent }
+            addPage("Engines", icon: "sparkles") { agentsContent }
         case .connectors:
             addPage("Connectors", icon: "point.3.connected.trianglepath.dotted") { connectorsContent }
         case .skills:
@@ -307,9 +307,9 @@ public struct MarketplaceView: View {
 
     @ViewBuilder private var agentsContent: some View {
         if agents.isEmpty {
-            PageSection("Agents") { PageEmptyLine(query.isEmpty ? "No agents to add." : "No agents match “\(query)”.") }
+            PageSection("Engines") { PageEmptyLine(query.isEmpty ? "No engines to add." : "No engines match “\(query)”.") }
         } else {
-            PageSection(query.isEmpty ? "Agents" : "Agents matching “\(query)”") {
+            PageSection(query.isEmpty ? "Engines" : "Engines matching “\(query)”") {
                 if model.hello?.backends.contains(where: \.needsNode) == true {
                     NodeNotice { addingNode = true }
                 }
@@ -317,7 +317,7 @@ public struct MarketplaceView: View {
                     ForEach(agents.prefix(agentLimit)) { b in agentCard(b) }
                 }
                 if agents.count > agentLimit {
-                    Button("Load more agents") {
+                    Button("Load more engines") {
                         withAnimation(Motion.fade) { agentLimit += 10 }
                     }
                     .buttonStyle(SecondaryButtonStyle())
@@ -390,7 +390,7 @@ public struct MarketplaceView: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondary)
-            TextField("Search agents, connectors and skills", text: $search)
+            TextField("Search engines, connectors and skills", text: $search)
                 .textFieldStyle(.plain)
                 .plainTextInput()
                 .onSubmit { searchToken += 1; Task { await loadConnectors(); await composio.load(search: query, model) } }
