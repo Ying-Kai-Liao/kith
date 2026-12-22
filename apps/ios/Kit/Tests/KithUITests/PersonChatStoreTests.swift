@@ -303,6 +303,8 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     #expect(PersonChatFooter.of(contact()) == .composer)
     #expect(PersonChatFooter.of(contact(live: false, endedBy: .me)) == .undoBar)
     #expect(PersonChatFooter.of(contact(live: false, role: .invitee, endedBy: .them)) == .readOnlyBar)
+    // The one who ended it undoes it, whichever side added whom.
+    #expect(PersonChatFooter.of(contact(live: false, role: .invitee, endedBy: .me)) == .undoBar)
     #expect(PersonChatFooter.of(contact(live: false, endedBy: .system)) == .readOnlyBar)
     #expect(PersonChatFooter.of(contact(), canRead: false) == .unavailable)
 }
@@ -316,10 +318,13 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     #expect(PersonChatCaption.of(b, in: [a, b, reply]) == nil)
 }
 
-@Test func aListedPersonMatchesOnlyOneInvitersContactOfThatName() {
+@Test func aListedPersonMatchesOnlyOneContactOfThatName() {
     let jas = HostPerson(personId: "p1", name: "jasmine")
     #expect(PersonChatMatch.contact(for: jas, in: [contact()])?.contactId == "ct_1")
-    #expect(PersonChatMatch.contact(for: jas, in: [contact(role: .invitee)]) == nil)
+    // Mutual: a contact the other side added is a contact all the same.
+    #expect(PersonChatMatch.contact(for: jas, in: [contact(role: .invitee)])?.contactId == "ct_1")
+    let byAccount = HostPerson(personId: "p2", name: "x", userId: "user_jas")
+    #expect(PersonChatMatch.contact(for: byAccount, in: [contact(role: .invitee)])?.contactId == "ct_1")
     #expect(PersonChatMatch.contact(for: jas, in: [contact(), contact()]) == nil)
 }
 
@@ -380,4 +385,32 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     await store.announceAdded(contact(), via: .scan, myName: nil)
     #expect(cloud.sent.count == 2)
     #expect(cloud.sent.first?.ct.hasSuffix("Someone added you") == true)
+}
+
+// MARK: sharing is by ownership, not role
+
+private let designer = PersonChatAgentChoice(agent: "designer", name: "Designer")
+
+@Test @MainActor func anInviteeWhoOwnsAgentsCanShareAndMention() async {
+    let (store, _, _, _) = make(contacts: [contact(role: .invitee)])
+    await store.refresh()
+    store.shareable = [designer]
+    #expect(store.ownsAgents)
+    #expect(store.takesAgents("ct_1"))
+}
+
+@Test @MainActor func anAccountWithNoAgentsHasNoShareEntryWhateverItsRole() async {
+    for role in [ContactRole.inviter, .invitee] {
+        let (store, _, _, _) = make(contacts: [contact(role: role)])
+        await store.refresh()
+        #expect(!store.ownsAgents)
+        #expect(!store.takesAgents("ct_1"))
+    }
+}
+
+@Test @MainActor func anEndedOrPausedChatTakesNoAgents() async {
+    let (store, _, _, _) = make(contacts: [contact(live: false, role: .invitee, endedBy: .them)])
+    await store.refresh()
+    store.mentionable = [designer]
+    #expect(!store.takesAgents("ct_1"))
 }
