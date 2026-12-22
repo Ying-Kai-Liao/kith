@@ -803,7 +803,7 @@ impl std::error::Error for StartCancelled {}
 /// the prompt goes, and the recheck then compares with the access as it is now (`recheck_project`). Every read of the
 /// access and the prompt send are inside one start, so no cut slips between them.
 async fn defer_while<R>(
-    start: impl std::future::Future<Output = R>,
+    start: impl Future<Output = R>,
     rx: &mut mpsc::UnboundedReceiver<Cmd>,
     stopping: impl Fn(&Cmd) -> bool,
 ) -> (Option<R>, Vec<Cmd>) {
