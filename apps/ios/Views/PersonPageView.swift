@@ -72,6 +72,7 @@ struct PersonPageView: View {
                     canUse(person)
                     limits(person)
                 }
+                if let person, !person.groupProjects.isEmpty { groupProjects(person) }
                 botsSection
                 if person != nil { activityRow }
                 removeButton
@@ -209,6 +210,19 @@ struct PersonPageView: View {
                                             source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
                     }
                     .disabled(disabled)
+                }
+            }
+        }
+    }
+
+    /// Projects reached through a group room: read-only, never part of the individual list `setRole` writes back.
+    private func groupProjects(_ person: HostPerson) -> some View {
+        PageSection("Projects") {
+            PageGrid {
+                ForEach(person.groupProjects, id: \.self) { item in
+                    PageRow(title: item.project, subtitle: "via \(item.roomName)", trailing: .none) {
+                        TileIcon(systemName: "folder")
+                    }
                 }
             }
         }
