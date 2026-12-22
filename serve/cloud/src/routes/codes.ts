@@ -95,6 +95,8 @@ export async function addContact(c: Ctx): Promise<Responses["addContact"]> {
   const owner = await ownerOf(c, code);
   if (!owner || owner.user_id === u.userId) throw noSuchCode();
 
+  // The inviter of a code contact is the code's owner (cc.user_id), never the caller: the inviter owns the pair (pause,
+  // resume, share, the email), and the person who scanned a code was not granted that.
   // One batch, one op token. Every condition sits in the WHERE of the statement that acts: the code is its owner's
   // CURRENT one (a reset since the read above makes it match nothing), the caller isn't the owner, and the pair is
   // either none (insert) or ended by the caller at the epoch the body names (a fresh re-live). The two are exclusive:
@@ -108,15 +110,17 @@ export async function addContact(c: Ctx): Promise<Responses["addContact"]> {
   const [inserted, relived] = await c.env.DB.batch([
     run(
       `INSERT INTO contacts(contact_id, user_lo, user_hi, inviter_user_id, epoch, base, live, made_via, created_at, updated_at)
-       SELECT ?1, min(cc.user_id, ?2), max(cc.user_id, ?2), ?2, 1, 1, 1, ?3, ?4, ?4
+       SELECT ?1, min(cc.user_id, ?2), max(cc.user_id, ?2), cc.user_id, 1, 1, 1, ?3, ?4, ?4
        FROM contact_codes cc JOIN accounts o ON o.user_id = cc.user_id
        WHERE cc.code = ?5 AND cc.user_id != ?2 AND o.status = 'active'
        ON CONFLICT(user_lo, user_hi) DO NOTHING`,
     ),
-    // The adder is who made this fresh start, so the notice and the email rule read it that way.
+    // The code's owner is the inviter again on a fresh start, as on the first add: the one who showed the code decides on
+    // access, the one who scanned it never becomes the owner (the other side of the pair is the code's, the guard below
+    // makes the caller one side of it).
     run(
       `UPDATE contacts SET live = 1, epoch = epoch + 1, base = epoch + 1, base_at = ?4, ended_by = NULL, ender_user_id = NULL, ended_at = NULL,
-         inviter_user_id = ?2, made_via = ?3, updated_at = ?4, op = ?7, pgen = pgen + 1
+         inviter_user_id = CASE WHEN user_lo = ?2 THEN user_hi ELSE user_lo END, made_via = ?3, updated_at = ?4, op = ?7, pgen = pgen + 1
        WHERE live = 0 AND ender_user_id = ?2 AND epoch = ?6 AND COALESCE(ended_by, '') != 'accountDeleted'
          AND ${codeIsCurrent} AND contacts.user_lo = min(cc.user_id, ?2) AND contacts.user_hi = max(cc.user_id, ?2))`,
     ),

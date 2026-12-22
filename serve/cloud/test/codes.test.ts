@@ -14,6 +14,7 @@ import { finishAlreadyEnded, type ContactRow } from "../src/routes/contacts";
 import type { Ctx } from "../src/routes/common";
 
 const migration = import.meta.glob<string>("../migrations/0016_contact_codes.sql", { query: "?raw", import: "default", eager: true });
+const inviterMigration = import.meta.glob<string>("../migrations/0020_code_contact_inviter.sql", { query: "?raw", import: "default", eager: true });
 
 let seq = 0;
 interface User {
@@ -114,7 +115,7 @@ async function giveDevice(member: User, host: TestHost) {
   expect((await call("POST", `/v1/host/access-requests/${req.body.requestId}/decision`, { key: host.sign, body: { decision: "approve" } })).status).toBe(200);
 }
 
-/** Kai owns the code; Jasmine scanned it. The contact is hers (she added it). */
+/** Kai owns the code; Jasmine scanned it. The contact is Kai's (the code's owner is the inviter, never the scanner). */
 async function codePair() {
   const kai = await newUser("kai");
   const jas = await newUser("jas");
@@ -211,17 +212,17 @@ describe("add", () => {
     const r = await add(jas, (await getCode(kai)).body.code, { via: "link" });
     expect(r).toMatchObject({
       status: 200,
-      body: { role: "inviter", epoch: 1, base: 1, live: true, via: "link", enderUserId: null, mayUndo: false, other: { userId: kai.userId, name: "kai" } },
+      body: { role: "invitee", epoch: 1, base: 1, live: true, via: "link", enderUserId: null, mayUndo: false, other: { userId: kai.userId, name: "kai" } },
     });
     expect(r.body.directory.devices.map((d: Json) => d.userId).sort()).toEqual([jas.userId, kai.userId].sort());
-    expect(await row(r.body.contactId)).toMatchObject({ inviter_user_id: jas.userId, made_via: "link", live: 1, epoch: 1, base: 1, made_rev: 0, ender_user_id: null });
+    expect(await row(r.body.contactId)).toMatchObject({ inviter_user_id: kai.userId, made_via: "link", live: 1, epoch: 1, base: 1, made_rev: 0, ender_user_id: null });
     // C0: the contact is the only thing that changed.
     expect([
       await count("SELECT COUNT(*) AS n FROM memberships"),
       await count("SELECT COUNT(*) AS n FROM invites"),
       await count("SELECT COUNT(*) AS n FROM grants"),
     ]).toEqual(before);
-    expect((await list(kai))[0]).toMatchObject({ role: "invitee", via: "link", other: { userId: jas.userId } });
+    expect((await list(kai))[0]).toMatchObject({ role: "inviter", via: "link", other: { userId: jas.userId } });
   });
 
   it("a double add changes nothing, and two people adding each other at once make one row", async () => {
@@ -230,7 +231,7 @@ describe("add", () => {
     expect(again).toMatchObject({ status: 200, body: { contactId, epoch: 1, via: "scan" } });
     // Kai adds Jasmine back: the pair is live, so it is returned as it is.
     const back = await add(kai, (await getCode(jas)).body.code);
-    expect(back.body).toMatchObject({ contactId, role: "invitee", via: "scan" });
+    expect(back.body).toMatchObject({ contactId, role: "inviter", via: "scan" });
     expect(await pairRows(kai, jas)).toBe(1);
 
     const a = await newUser("a");
@@ -301,8 +302,8 @@ describe("a fresh re-live (P5, B6, B8)", () => {
     expect((await row(contactId))!.live).toBe(0);
 
     const r = await add(jas, code, { via: "link", epoch: 1 });
-    expect(r).toMatchObject({ status: 200, body: { contactId, epoch: 2, base: 2, live: true, via: "link", role: "inviter" } });
-    expect(await row(contactId)).toMatchObject({ live: 1, epoch: 2, base: 2, ended_by: null, ender_user_id: null, ended_at: null, made_rev: 0, pgen: 2, inviter_user_id: jas.userId });
+    expect(r).toMatchObject({ status: 200, body: { contactId, epoch: 2, base: 2, live: true, via: "link", role: "invitee" } });
+    expect(await row(contactId)).toMatchObject({ live: 1, epoch: 2, base: 2, ended_by: null, ender_user_id: null, ended_at: null, made_rev: 0, pgen: 2, inviter_user_id: kai.userId });
     expect([await revocations(kai, jas), await revocations(jas, kai)]).toEqual([0, 0]);
     // C0 and P5: a fresh start grants nothing and brings nothing back.
     expect(await liveMemberships(jas)).toBe(0);
@@ -380,13 +381,13 @@ describe("either side removes; only the ender undoes", () => {
   });
 
   it("a Mac whose owner did not make the contact still ends it (the inviter test is gone)", async () => {
-    const { kai, jas, contactId, jasMac } = await lent();
-    // Jasmine added Kai; her own Mac removes him.
+    const { kai, jas, contactId, jasMac, kaiMac } = await lent();
+    // Jasmine scanned Kai's code (he is the inviter); her own Mac removes him all the same.
     const r = await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId, mode: "remove", epoch: 1 } });
     expect(r.body).toMatchObject({ ok: true, status: "ok", live: false });
     expect((await row(contactId))!.ender_user_id).toBe(jas.userId);
-    // No mode (an old host) is still a pause that can't end a contact: the owner here is the adder, so it is hers to pause.
-    const kaiMacState = await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId } });
+    // No mode (an old host) is still a pause that can't end a contact: Kai is the inviter, so it is his to pause.
+    const kaiMacState = await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId } });
     expect(kaiMacState.body).toMatchObject({ ok: false, status: "removed" });
   });
 
@@ -411,7 +412,7 @@ describe("either side removes; only the ender undoes", () => {
 
   it("a person paused before the remove stays paused through the undo (a made_rev bit per row)", async () => {
     const { kai, jas, contactId, kaiMac } = await lent();
-    // Kai pauses Jasmine from his Mac: his row exists, her memberships are cut. Kai is not the inviter, so this is the raw path.
+    // Kai pauses Jasmine from his Mac: his row exists, her memberships are cut. Kai is the code's owner, so this is the contact's pause.
     await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId } });
     expect(await revocations(kai, jas)).toBe(1);
     await end(jas, contactId, 1);
@@ -600,7 +601,7 @@ describe("bound invites (P4, B4, B5)", () => {
     const { kai, jas, contactId } = await codePair();
     const host = await mac(kai);
     await join(jas, host);
-    expect(await row(contactId)).toMatchObject({ live: 1, made_via: "scan", inviter_user_id: jas.userId });
+    expect(await row(contactId)).toMatchObject({ live: 1, made_via: "scan", inviter_user_id: kai.userId });
     expect(await pairRows(kai, jas)).toBe(1);
   });
 
@@ -658,6 +659,86 @@ describe("what a contact shows of the other side", () => {
     await join(jas, host);
     const m = (await call("GET", "/v1/host/state", { key: host.sign })).body.memberships[0];
     expect(m).toMatchObject({ userId: jas.userId, name: "jas" });
+  });
+});
+
+describe("the code's owner is the inviter, never the scanner", () => {
+  it("A's code added by B: A is the inviter, B the invitee; a re-add by the ender keeps it so", async () => {
+    const { kai, jas, code, contactId } = await codePair();
+    expect((await list(kai))[0]).toMatchObject({ contactId, role: "inviter" });
+    expect((await list(jas))[0]).toMatchObject({ contactId, role: "invitee" });
+    // Jasmine removes it and scans again at the ended epoch: still Kai's.
+    expect((await end(jas, contactId, 1)).body.status).toBe("ok");
+    expect((await add(jas, code, { via: "link", epoch: 1 })).body).toMatchObject({ epoch: 2, role: "invitee" });
+    expect(await row(contactId)).toMatchObject({ inviter_user_id: kai.userId, made_via: "link" });
+    expect((await list(kai))[0]).toMatchObject({ role: "inviter" });
+    expect((await list(jas))[0]).toMatchObject({ role: "invitee" });
+  });
+
+  it("the inviter's pause cuts the scanner's access to his computers, and the scanner's pause is no owner's pause", async () => {
+    const { kai, jas, contactId, kaiMac, jasMac } = await lent();
+    expect(await liveMemberships(jas)).toBe(1);
+    expect((await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "pause", pgen: 0 } })).status).toBe(200);
+    expect(await liveMemberships(jas)).toBe(0);
+    expect(await activeGrants(jas)).toBe(0);
+    expect((await list(kai))[0]).toMatchObject({ role: "inviter", paused: true });
+    // Jasmine pausing Kai from her Mac takes the raw path: her row and her own cuts only, no contact pause.
+    const before = await row(contactId);
+    expect((await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId, mode: "pause", pgen: before!.pgen } })).status).toBe(200);
+    expect(await row(contactId)).toMatchObject({ pgen: before!.pgen, live: 1 });
+    expect((await list(jas))[0]).toMatchObject({ role: "invitee", paused: false });
+  });
+
+  it("the code's owner sees the scanner's email, the scanner a name only, after a re-add too", async () => {
+    const { kai, jas, code, contactId } = await codePair();
+    await end(jas, contactId, 1);
+    await add(jas, code, { epoch: 1 });
+    expect((await list(kai))[0].other.email).toBe(`${jas.userId}@example.com`);
+    expect((await list(jas))[0].other.email).toBeNull();
+  });
+});
+
+describe("0020_code_contact_inviter.sql on old data", () => {
+  it("moves a scanner-inviter row to the code's owner and leaves invite rows and paused live rows alone", async () => {
+    const sql = Object.values(inviterMigration)[0]!;
+    const statements = sql
+      .split("\n")
+      .map((l) => l.replace(/--.*$/, ""))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(statements).toHaveLength(2);
+    const tag = ref.b64url(ref.random(4));
+    const acct = async (n: string) => {
+      const x = `m20_${n}_${tag}`;
+      await env.DB.prepare("INSERT INTO accounts(user_id, created_at) VALUES (?, 1)").bind(x).run();
+      return x;
+    };
+    const [a, b, c, d, e, f] = [await acct("a"), await acct("b"), await acct("c"), await acct("d"), await acct("e"), await acct("f")];
+    const mk = (n: string, x: string, y: string, inviter: string, via: string | null, live = 1) => {
+      const [l, h] = x < y ? [x, y] : [y, x];
+      return env.DB.prepare(
+        `INSERT INTO contacts(contact_id, user_lo, user_hi, inviter_user_id, epoch, base, live, ended_by, ended_at, made_via, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, 1, ?, ?, ?, ?, 1, 1)`,
+      )
+        .bind(`ct_${n}_${tag}`, l, h, inviter, live, live ? null : "owner:x", live ? null : 9, via)
+        .run();
+    };
+    await mk("scan", a, b, b, "scan"); // b scanned a's code
+    await mk("link", c, d, c, "link"); // c scanned d's code
+    await mk("invite", e, f, e, "invite");
+    await mk("old", a, c, a, null);
+    await mk("ended", a, d, d, "scan", 0); // ended, no ender recorded
+    await mk("paused", b, e, b, "scan"); // b scanned e's code, then paused e
+    await env.DB.prepare("INSERT INTO revocations(owner_user_id, user_id, revoked_at) VALUES (?, ?, 1)").bind(b, e).run();
+    for (const s of statements) await env.DB.prepare(s).run();
+    expect(await row(`ct_scan_${tag}`)).toMatchObject({ inviter_user_id: a });
+    expect(await row(`ct_link_${tag}`)).toMatchObject({ inviter_user_id: d });
+    expect(await row(`ct_invite_${tag}`)).toMatchObject({ inviter_user_id: e });
+    expect(await row(`ct_old_${tag}`)).toMatchObject({ inviter_user_id: a });
+    expect(await row(`ct_ended_${tag}`)).toMatchObject({ inviter_user_id: a, ender_user_id: d });
+    expect(await row(`ct_paused_${tag}`)).toMatchObject({ inviter_user_id: b });
   });
 });
 

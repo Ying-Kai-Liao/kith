@@ -153,8 +153,8 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
   const contacts: Contact[] = [];
   for (const k of results) {
     // An invite contact shows both sides the other's email, as before. A code contact shows it only to the code's owner
-    // (the side that did not add: he decides on access); the adder sees a name only (designer, 2026-12-06).
-    const showEmail = !k.made_via || k.made_via === "invite" || k.inviter_user_id !== userId;
+    // (the inviter, who decides on access); the one who scanned it sees a name only (designer, 2026-12-06).
+    const showEmail = !k.made_via || k.made_via === "invite" || k.inviter_user_id === userId;
     const ender = k.live || k.ended_by === "accountDeleted" ? null : (k.ender_user_id ?? k.inviter_user_id);
     contacts.push({
       contactId: k.contact_id,
