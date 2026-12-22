@@ -45,7 +45,7 @@ export function systemText(s: StoredSystem, c: Contact): string {
 
 export function failureCaption(m: StoredMessage, c: Contact): string {
   if (m.failure !== 'removed') return 'Not sent · Retry'
-  return c.role === 'inviter' ? `Not sent · ${nameOf(c)} was removed` : `Not sent · ${nameOf(c)} removed you`
+  return c.endedBy === 'me' ? `Not sent · ${nameOf(c)} was removed` : `Not sent · ${nameOf(c)} removed you`
 }
 
 export type ComposerMode =
@@ -184,3 +184,6 @@ export function personRow(c: Contact, items: readonly StoredItem[], readThrough:
 }
 
 export const sortRows = (rows: PersonRow[]): PersonRow[] => [...rows].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0) || a.name.localeCompare(b.name))
+
+/** Either side of a live contact may remove it: a connection is mutual, so the contact role grants nothing. */
+export const canRemove = (c: Contact): boolean => c.live

@@ -8,7 +8,7 @@ import { AgentFace } from '../views/people/AgentFace'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
 import {
-  COUNTER_FROM, ENCRYPTED_LINE, NO_BOX_LINE, OLDER_LINE, STORAGE_LINE, canSend, composerMode, counterText, deleteChatMessage,
+  COUNTER_FROM, ENCRYPTED_LINE, NO_BOX_LINE, OLDER_LINE, STORAGE_LINE, canRemove, canSend, composerMode, counterText, deleteChatMessage,
   nameOf, rowTime, threadEntries, type Caption,
 } from './person-chat-view.ts'
 
@@ -178,7 +178,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
       <header className="web-pc-head">
         <Face name={name} size={30} />
         <span className="web-pc-name">{name}</span>
-        {c.live && c.role === 'inviter' ? <button className="web-new" onClick={() => setConfirm('remove')}>Remove</button> : null}
+        {canRemove(c) ? <button className="web-new" onClick={() => setConfirm('remove')}>Remove</button> : null}
       </header>
       <div className="web-pc-thread" ref={scroller}>
         {items.length > 0 ? <p className="web-pc-system">{OLDER_LINE}</p> : null}

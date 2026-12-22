@@ -136,3 +136,12 @@ test('a switch that fails after the share says so; the share stands', async () =
 test('a host or screen without the switch has no row to show', () => {
   assert.equal(accountsRig(undefined).canOwnAccounts, false)
 })
+
+test('a contact I was added by (invitee) shares and undoes exactly like one I added: the role grants nothing', async () => {
+  const { model, calls, sent } = rig((n) => (n === 1 ? refusal : null), [ended({ role: 'invitee' })])
+  await model.share()
+  await model.addBack()
+  assert.deepEqual(calls, ['undo ct_1 3'])
+  assert.equal(sent.length, 2)
+  assert.equal(model.phase.kind, 'shared')
+})

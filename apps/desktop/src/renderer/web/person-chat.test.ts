@@ -6,8 +6,8 @@ import { b64url, signerFromSeed, text } from '../../shared/relay-core/crypto.ts'
 import { makeBoxSig, seal } from '../../shared/relay-core/pc.ts'
 import type { Kv, Store } from './keystore.ts'
 import { PersonChat, type PersonChatDeps } from './person-chat.ts'
-import { PersonChatHistory } from './person-chat-history.ts'
-import { composerMode, counterText, threadEntries } from './person-chat-view.ts'
+import { PersonChatHistory, type StoredMessage } from './person-chat-history.ts'
+import { canRemove, composerMode, counterText, failureCaption, threadEntries } from './person-chat-view.ts'
 
 const subtle = webcrypto.subtle as unknown as SubtleCrypto
 
@@ -136,4 +136,18 @@ test('the same event from a key that is not that computer shows its words, not a
   const entries = threadEntries(chat.thread(CONTACT), chat.contact(CONTACT)!, Date.now(), ME)
   assert.equal(entries.some((e) => e.kind === 'card'), false)
   assert.ok(entries.some((e) => e.kind === 'message' && e.message.text === 'hi'))
+})
+
+test('Remove is offered to either side of a live contact, whoever added whom', () => {
+  const base: Contact = { contactId: CONTACT, other: { userId: THEM, name: 'Kai' }, role: 'invitee', epoch: 1, base: 1, live: true }
+  assert.equal(canRemove(base), true)
+  assert.equal(canRemove({ ...base, role: 'inviter' }), true)
+  assert.equal(canRemove({ ...base, live: false }), false)
+})
+
+test('a failed send says who removed by endedBy, not by role', () => {
+  const base: Contact = { contactId: CONTACT, other: { userId: THEM, name: 'Kai' }, role: 'invitee', epoch: 1, base: 1, live: false }
+  const m = { failure: 'removed' } as StoredMessage
+  assert.equal(failureCaption(m, { ...base, endedBy: 'me' }), 'Not sent · Kai was removed')
+  assert.equal(failureCaption(m, { ...base, endedBy: 'them', role: 'inviter' }), 'Not sent · Kai removed you')
 })
