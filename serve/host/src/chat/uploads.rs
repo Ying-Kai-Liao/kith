@@ -52,6 +52,13 @@ pub enum Uploader<'a> {
 /// Marks who an upload folder belongs to (a hidden file, so `resolve` and file names never meet it).
 const OWNER_MARK: &str = ".by";
 
+/// Who the upload `upload` under `root` belongs to: the invited person that began it, `None` for the owner's (no mark) and
+/// for an upload that isn't there.
+pub fn uploaded_by(root: &Path, upload: &str) -> Option<String> {
+    let dir = dir(root, upload).ok()?;
+    std::fs::read_to_string(dir.join(OWNER_MARK)).ok()
+}
+
 /// Bytes the guest keeps under `root`: the files of every upload folder marked as theirs.
 fn used_by(root: &Path, person: &str) -> u64 {
     let Ok(dirs) = std::fs::read_dir(root) else { return 0 };
@@ -67,15 +74,15 @@ fn used_by(root: &Path, person: &str) -> u64 {
 
 /// `uploads/<id>/`, made without following a symlink: the root and the folder must be real folders and the folder must
 /// resolve to a direct child of the root, so a link planted there can't send a write elsewhere.
-fn safe_dir(root: &Path, dir: &Path) -> Result<()> {
+fn safe_dir(root: &Path, dir: &Path) -> Result<bool> {
     std::fs::create_dir_all(root).context("creating the upload folder")?;
     if std::fs::symlink_metadata(root).context("checking the upload folder")?.file_type().is_symlink() {
         bail!("the upload folder is a symlink");
     }
-    match std::fs::create_dir(dir) {
+    let fresh = match std::fs::create_dir(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e).context("creating the upload folder"),
-        _ => {}
-    }
+        made => made.is_ok(),
+    };
     if std::fs::symlink_metadata(dir).context("checking the upload folder")?.file_type().is_symlink() {
         bail!("the upload folder is a symlink");
     }
@@ -83,7 +90,7 @@ fn safe_dir(root: &Path, dir: &Path) -> Result<()> {
     if real_dir.parent() != Some(real_root.as_path()) {
         bail!("the upload folder is outside the uploads folder");
     }
-    Ok(())
+    Ok(fresh)
 }
 
 /// Appends one chunk at `offset`. A repeated chunk (a retry) is accepted as is.
@@ -101,7 +108,20 @@ pub fn append(
     use std::os::unix::fs::OpenOptionsExt as _;
     let dir = dir(root, upload)?;
     let path = dir.join(clean_name(name)?);
-    safe_dir(root, &dir)?;
+    let fresh = safe_dir(root, &dir)?;
+    // An invited person starts an upload folder or goes on with their own, never someone else's or the owner's (an unmarked one):
+    // the id of a file is shown to everyone who sees its message, so it is no proof that the file is theirs. The folder's mark is
+    // written as the folder is made, so two people naming one new id can't both win it.
+    if let Uploader::Guest(person) = who {
+        if fresh {
+            if let Err(e) = std::fs::write(dir.join(OWNER_MARK), person) {
+                let _ = std::fs::remove_dir(&dir);
+                return Err(e).context("marking the upload");
+            }
+        } else if std::fs::read_to_string(dir.join(OWNER_MARK)).ok().as_deref() != Some(person) {
+            bail!("That file isn't yours to add to.");
+        }
+    }
     // A link in the file's place is refused, whatever it points at.
     let (len, exists) = match std::fs::symlink_metadata(&path) {
         Ok(m) if !m.is_file() => bail!("the upload is not a regular file"),
@@ -116,6 +136,10 @@ pub fn append(
         if let Uploader::Guest(person) = who
             && used_by(root, person) + data.len() as u64 > GUEST_QUOTA
         {
+            // Nothing was kept: the folder this refusal made is not left marked as theirs.
+            if fresh {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
             bail!("Upload limit reached: you can keep up to {} MB of files here", GUEST_QUOTA / 1024 / 1024);
         }
         let mut opts = std::fs::OpenOptions::new();
@@ -137,9 +161,6 @@ pub fn append(
             bail!(
                 "the upload is a link or a cloud or placeholder file (reparse point), or can't be inspected; kith won't write to it"
             );
-        }
-        if let (true, Uploader::Guest(person)) = (created, who) {
-            let _ = std::fs::write(dir.join(OWNER_MARK), person);
         }
         if let Err(e) = file.write_all(data) {
             // Roll back the partial chunk so it isn't counted or half-kept.
@@ -244,6 +265,24 @@ mod tests {
         assert!(append(&root, &other, "a.txt", 0, b"hi", true, Uploader::Guest("p2")).is_ok(), "another person");
         let third = uuid::Uuid::new_v4().to_string();
         assert!(append(&root, &third, "a.txt", 0, b"hi", true, Uploader::Owner).is_ok(), "owner has no quota");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_person_goes_on_only_with_their_own_upload() {
+        let root = tmp();
+        let (owners, theirs) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        append(&root, &owners, "o.txt", 0, b"kai", true, Uploader::Owner).unwrap();
+        append(&root, &theirs, "t.txt", 0, b"ann", false, Uploader::Guest("ann")).unwrap();
+        for who in ["sam", "ann"] {
+            // Another name or the same one, at the end of the file: nothing is added to the owner's.
+            assert!(append(&root, &owners, "o.txt", 3, b"x", true, Uploader::Guest(who)).is_err(), "{who}");
+            assert!(append(&root, &owners, "evil.txt", 0, b"x", true, Uploader::Guest(who)).is_err(), "{who}");
+        }
+        assert!(append(&root, &theirs, "t.txt", 3, b"x", true, Uploader::Guest("sam")).is_err(), "another person's");
+        assert!(append(&root, &theirs, "t.txt", 3, b"yz", true, Uploader::Guest("ann")).is_ok(), "their own goes on");
+        assert_eq!(read(&root, &owners, 0, 10).unwrap().0, b"kai");
+        assert_eq!(read(&root, &theirs, 0, 10).unwrap().0, b"annyz");
         let _ = std::fs::remove_dir_all(&root);
     }
 

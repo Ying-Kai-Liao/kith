@@ -22,6 +22,8 @@ struct Tree {
     threads_bin: Option<&'static str>,
     /// What `KITH_RUN_OUTBOX` says (None: unset).
     run_outbox: Option<String>,
+    /// Other variables the launch environment holds (name, value).
+    env: Vec<(&'static str, String)>,
 }
 
 impl Tree {
@@ -45,6 +47,7 @@ impl Tree {
             permit_bin: Some("/usr/local/bin/kith"),
             threads_bin: None,
             run_outbox: None,
+            env: vec![],
         };
         t.put(
             "kith/agents/echo/role/agent.md",
@@ -173,6 +176,9 @@ impl Tree {
         let folders = settings::Folders::new(&p, &src_pkg, "echo", member);
         settings::prepare_folders(&p, &folders, member).unwrap();
         let env = |k: &str| {
+            if let Some((_, v)) = self.env.iter().find(|(n, _)| *n == k) {
+                return Some(v.clone());
+            }
             (k == "KITH_RUN_OUTBOX")
                 .then(|| self.run_outbox.clone())
                 .flatten()
@@ -1346,4 +1352,73 @@ fn the_owner_writes_the_folder_of_its_inbox_and_a_guest_never_does() {
             "{file}"
         );
     }
+}
+
+/// A room's upload folder as the host keeps it (`bots/<folder_of>/uploads`), named for a launch in room `room`.
+fn room_files(t: &mut Tree, room: &str, folder_of: &str) -> String {
+    let dir = t.root.join(format!("data/bots/{folder_of}/uploads"));
+    fs::create_dir_all(&dir).unwrap();
+    t.env = vec![
+        ("KITH_ROOM", room.to_owned()),
+        ("KITH_ROOM_FILES", dir.to_string_lossy().into_owned()),
+    ];
+    real(t, &format!("data/bots/{folder_of}/uploads"))
+}
+
+fn sandbox_lists(t: &Tree, mode: &str) -> (Vec<String>, Vec<String>) {
+    let s = t
+        .settings(&t.guest("sam", mode), "")
+        .unwrap()
+        .settings
+        .unwrap();
+    let f = &s["sandbox"]["filesystem"];
+    (strs(&f["allowRead"]), strs(&f["allowWrite"]))
+}
+
+#[test]
+fn a_boxed_run_in_a_room_reads_that_rooms_files_and_only_a_worker_writes_them() {
+    let mut t = Tree::new();
+    let dir = room_files(&mut t, "r1", "r1");
+    let (read, write) = sandbox_lists(&t, "default");
+    assert!(read.contains(&dir), "{dir} in {read:?}");
+    assert!(!write.contains(&dir), "Can ask only reads: {write:?}");
+    let (read, write) = sandbox_lists(&t, "acceptEdits");
+    assert!(
+        read.contains(&dir) && write.contains(&dir),
+        "Can work reads and writes"
+    );
+}
+
+#[test]
+fn a_boxed_run_never_gets_a_folder_that_is_not_its_own_rooms_uploads() {
+    // Another room's folder under this room's id, and a room id that is a path or a dot name.
+    for (room, folder_of) in [("r1", "r2"), ("../x", "x"), (".r", ".r")] {
+        let mut t = Tree::new();
+        let dir = room_files(&mut t, room, folder_of);
+        let (read, write) = sandbox_lists(&t, "acceptEdits");
+        assert!(
+            !read.contains(&dir) && !write.contains(&dir),
+            "{room} {folder_of}"
+        );
+    }
+    // Not under `bots`, or not named `uploads`.
+    for rel in ["data/rooms/r1/uploads", "data/bots/r1/files"] {
+        let mut t = Tree::new();
+        let dir = t.root.join(rel);
+        fs::create_dir_all(&dir).unwrap();
+        t.env = vec![
+            ("KITH_ROOM", "r1".to_owned()),
+            ("KITH_ROOM_FILES", dir.to_string_lossy().into_owned()),
+        ];
+        let (read, _) = sandbox_lists(&t, "acceptEdits");
+        assert!(!read.contains(&real(&t, rel)), "{rel}");
+    }
+}
+
+#[test]
+fn the_owners_run_takes_no_room_folder_from_the_environment() {
+    let mut t = Tree::new();
+    let dir = room_files(&mut t, "r1", "r1");
+    let out = t.settings(&Member::owner(), "").unwrap();
+    assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
 }
