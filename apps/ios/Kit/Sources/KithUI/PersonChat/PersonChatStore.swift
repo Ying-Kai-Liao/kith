@@ -80,7 +80,8 @@ public final class PersonChatStore {
     /// The owner's computer that keeps this chat, or nil (the invited person's phone, or no computer online). It runs the
     /// agents, so a message that @'s one goes through it and not straight to the cloud.
     public var hostFor: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
-    /// The owner's agents the composer can @; empty for the invited person.
+    /// The signed-in account's own agents the composer can @; empty when it owns none. A connection is mutual, so this has
+    /// nothing to do with who added whom.
     public var mentionable: [PersonChatAgentChoice] = []
     /// What the computer last said about the agents of each chat: agent id to its row.
     public internal(set) var agents: [String: [String: HostContract.PersonChatAgent]] = [:]
@@ -94,6 +95,10 @@ public final class PersonChatStore {
     public var shareHost: (@MainActor (_ contactId: String) async -> ShareHostOutcome)?
     /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.
     public var shareable: [PersonChatAgentChoice] = []
+
+    /// Whether this account owns agents it could share or @ here. Ownership is the safety line, not the contact's role: no
+    /// agents means no share entry (no dead button), whichever side added whom.
+    public var ownsAgents: Bool { !shareable.isEmpty || !mentionable.isEmpty }
 
     public init(cloud: any PersonChatCloud, sealer: any PersonChatSealer, disk: any PersonChatDisk,
                 now: @escaping @Sendable () -> Date = { .now },

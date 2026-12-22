@@ -59,9 +59,9 @@ public enum PersonChatLevel: String, CaseIterable, Sendable {
 }
 
 extension PersonChatStore {
-    /// Whether the chat takes agents at all: the contact is live and not paused, and this is the owner's phone.
+    /// Whether the chat takes agents at all: the contact is live and not paused, and this account owns agents to bring in.
     public func takesAgents(_ contactId: String) -> Bool {
-        guard let contact = contact(contactId), contact.role == .inviter else { return false }
+        guard let contact = contact(contactId), ownsAgents else { return false }
         return contact.live && contact.paused != true
     }
 
@@ -125,9 +125,9 @@ extension PersonChatStore {
 
     /// Sends a message that @'s an agent through the computer, which starts the agent's run. The computer seals it to the
     /// contact like any message, so the phone's copy comes back from the cloud under the same id. Nil when the message
-    /// doesn't need it (no @ of an agent of the owner's, or the invited person's phone).
+    /// doesn't need it (no @ of an agent of this account's own, or an account with no agents).
     func sendThroughComputer(_ item: PersonChatItem, contactId: String) async -> PersonChatItem.Delivery? {
-        guard contact(contactId)?.role == .inviter, !PersonChatMentions.agents(in: item.text, among: mentionable).isEmpty else { return nil }
+        guard ownsAgents, !PersonChatMentions.agents(in: item.text, among: mentionable).isEmpty else { return nil }
         guard let host = await hostFor?(contactId) else {
             error = "Couldn't reach your computer, so the agent can't answer. Try again."
             return .failed

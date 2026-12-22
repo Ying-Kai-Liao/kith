@@ -33,7 +33,9 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
         public var agent: String
         public var name: String
         public var level: String
-        public init(agent: String, name: String, level: String) { (self.agent, self.name, self.level) = (agent, name, level) }
+        /// Whether this account's own agent came in; nil on lines kept before connections were mutual.
+        public var byMe: Bool?
+        public init(agent: String, name: String, level: String, byMe: Bool? = nil) { (self.agent, self.name, self.level, self.byMe) = (agent, name, level, byMe) }
     }
 
     /// Where a message of mine is. Only `mine` messages have one.
@@ -86,7 +88,7 @@ public enum PersonChatTrust {
     public static func resolve(_ body: PersonChatBody, sender: String, mine: Bool)
         -> (kind: PersonChatItem.Kind, author: PersonChatItem.Agent?, join: PersonChatItem.Join?, via: String?) {
         if let system = body.trustedSystem(sender: sender), system.event == "agentJoined" {
-            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level), nil)
+            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level, byMe: mine), nil)
         }
         if let share = body.trustedShare(sender: sender), share.event == .contactAdded {
             return (.contactAdded, nil, nil, share.via == "scan" ? "scan" : "link")

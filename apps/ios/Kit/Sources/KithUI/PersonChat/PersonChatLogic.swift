@@ -46,8 +46,8 @@ public enum PersonChatFooter: Equatable, Sendable {
     public static func of(_ contact: Contact, canRead: Bool = true) -> PersonChatFooter {
         guard canRead else { return .unavailable }
         if contact.live { return .composer }
-        // Undo is the one who removed, from a native device; the other side only reads.
-        return contact.endedBy == .me && contact.role == .inviter ? .undoBar : .readOnlyBar
+        // Undo is the one who removed, whichever side added whom; the other side only reads.
+        return contact.endedBy == .me ? .undoBar : .readOnlyBar
     }
 }
 
@@ -176,28 +176,28 @@ public enum PersonChatRoute {
 }
 
 /// Which contact is a person of a computer's people list: the account id links them. A person without one (an older
-/// host, or not joined yet) falls back to the name: the one contact of the inviter's with that name, or none when it is
+/// host, or not joined yet) falls back to the name: the one contact with that name, or none when it is
 /// missing or ambiguous. The placeholder name never matches.
 public enum PersonChatMatch {
     public static func contact(for person: HostPerson, in contacts: [Contact]) -> Contact? {
         if let userId = person.userId, !userId.isEmpty {
             // A re-invite leaves an ended contact beside the live one: the live one, else the newest epoch.
-            return contacts.filter { $0.role == .inviter && $0.other.userId == userId }
+            return contacts.filter { $0.other.userId == userId }
                 .max { ($0.live ? 1 : 0, $0.epoch) < ($1.live ? 1 : 0, $1.epoch) }
         }
         let name = person.name.trimmingCharacters(in: .whitespaces).lowercased()
         guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased() else { return nil }
-        let found = contacts.filter { $0.role == .inviter && PersonChatNames.display($0).lowercased() == name }
+        let found = contacts.filter { PersonChatNames.display($0).lowercased() == name }
         return found.count == 1 ? found[0] : nil
     }
 
-    /// The contacts of the inviter's that no listed person claims: they get a row of their own.
+    /// The contacts that no listed person claims: they get a row of their own.
     public static func unmatched(_ contacts: [Contact], people: [HostPerson]) -> [Contact] {
         let claimedContacts = people.compactMap { contact(for: $0, in: contacts) }
         let claimed = Set(claimedContacts.map(\.contactId))
         // A second contact of the same account (a re-invite) is the same person, not another row.
-        let accounts = Set(claimedContacts.filter { $0.role == .inviter }.map(\.other.userId))
-        return contacts.filter { !claimed.contains($0.contactId) && !($0.role == .inviter && accounts.contains($0.other.userId)) }
+        let accounts = Set(claimedContacts.map(\.other.userId))
+        return contacts.filter { !claimed.contains($0.contactId) && !accounts.contains($0.other.userId) }
     }
 
     /// One entry per person: the same person on two of the owner's computers (same cloud account, or the same chat
