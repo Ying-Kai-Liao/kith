@@ -367,9 +367,9 @@ describe("ending a contact (owner route)", () => {
     const live = (await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0];
     expect(live).toMatchObject({ userId: jas.userId, contactId, live: true, mine: true });
     expect(live.directory).toEqual(await directory(kai, contactId));
-    // Her invite made it: it is hers to end, so it is not the owner's own contact to revoke.
+    // A connection is mutual: when she added him, the owner's pause and remove of her are still the owner's own.
     await env.DB.prepare("UPDATE contacts SET inviter_user_id = ? WHERE contact_id = ?").bind(jas.userId, contactId).run();
-    expect((await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0]).toMatchObject({ contactId, mine: false });
+    expect((await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0]).toMatchObject({ contactId, mine: true });
   });
 
   it("either side may end it, a stranger may not, and a repeat says alreadyEnded", async () => {
@@ -529,14 +529,14 @@ describe("a host's person revoke: pause keeps the chat, remove ends it", () => {
     await revoke(host, jas.userId); // paused, pgen 1
     expect((await end(kai, contactId, 1)).body.status).toBe("ok");
     // Kai's row was the pause's; the remove made only Jasmine's (the bit of revocations(jas, kai)).
-    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: jas.userId < kai.userId ? 1 : 2, pgen: 1 });
+    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: jas.userId < kai.userId ? 1 : 2, pgen: 2 });
     expect((await undo(kai, contactId, 1)).body).toMatchObject({ status: "ok", epoch: 2, live: true });
-    expect(await contactRow(contactId)).toMatchObject({ live: 1, epoch: 2, pgen: 1, made_rev: 0 });
+    expect(await contactRow(contactId)).toMatchObject({ live: 1, epoch: 2, pgen: 3, made_rev: 0 });
     const st = await stateOf(host);
     expect(st.revoked).toEqual([jas.userId]);
     expect(st.memberships).toEqual([]);
     expect((await listContacts(kai)).body.contacts[0].paused).toBe(true);
-    expect((await unrevoke(host, jas.userId, { mode: "pause", pgen: 1 })).body.status).toBe("ok");
+    expect((await unrevoke(host, jas.userId, { mode: "pause", pgen: 3 })).body.status).toBe("ok");
     expect((await stateOf(host)).memberships).toEqual([expect.objectContaining({ userId: jas.userId })]);
   });
 
