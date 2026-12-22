@@ -49,3 +49,8 @@ private func hello(granted: String?) throws -> Hello {
     store.hello = try hello(granted: #"[{"agent":"ada","role":"member"}]"#)
     #expect(store.roomFolder("launch") == nil)
 }
+
+@Test func footerSaysTheProjectIsSharedWithEveryoneInTheGroup() {
+    #expect(RoomProjectText.footer.hasPrefix("Shared with everyone in this group"))
+    #expect(RoomProjectText.footer.contains("Leaving the group ends it"))
+}
