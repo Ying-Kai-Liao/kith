@@ -154,3 +154,21 @@ test('the limit row words: no limit, a dollar amount, and the parse of a bad ans
   assert.equal(parsePersonCap({ budget: 'x', spent: 'y' }).budget, null)
   assert.equal(personCapUsed(parsePersonCap({ budget: 20, spent: 4.12, month: 'December' })), '$4.12 used in December, at API prices')
 })
+
+test('a save never sends group projects, and a host without the field reads as none', async () => {
+  const { PeopleModel } = await import('./people-store.ts')
+  const { parsePeople, groupProjectRows } = await import('@shared/people')
+  const [old] = parsePeople({ people: [{ personId: 'a', name: 'A', agents: {}, projects: ['own'] }] })
+  assert.deepEqual(old!.groupProjects, [])
+  const [p] = parsePeople({ people: [{ personId: 'lee', name: 'Lee', agents: { ada: 'member', zed: 'guest' }, projects: ['own'], groupProjects: [{ project: 'kith', room: 'g1', roomName: 'Run club' }, { project: 'kith', room: 'g2', roomName: 'Crit' }] }] })
+  assert.deepEqual(p!.projects, ['own'])
+  assert.deepEqual(groupProjectRows(p!), [{ project: 'kith', via: 'via Run club, Crit' }])
+  const sent: unknown[][] = []
+  const client = { people: async () => [p], invites: async () => [], setPersonAccess: async (...a: unknown[]) => { sent.push(a) } }
+  const model = new PeopleModel({ connection: { kind: 'online' }, client, ready: async () => client } as unknown as BotStore)
+  await model.load()
+  await model.removeAgent(model.people[0]!, 'zed')
+  await model.setAccess('lee', { ada: 'member' })
+  assert.equal(JSON.stringify(sent).includes('kith'), false)
+  assert.equal(sent.every((a) => a[2] === undefined), true)
+})

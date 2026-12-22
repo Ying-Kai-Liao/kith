@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomFolderOf, roomProjectsOrder, selectionOfRecent } from './place-folders.ts'
+import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomFolderOf, roomProjectsOrder, selectionOfRecent, projectShareNote } from './place-folders.ts'
 
 test('a folder name becomes a lowercase-kebab project id', () => {
   assert.equal(projectIdFromName('My Project_v2'), 'my-project-v2')
@@ -102,4 +102,9 @@ test('the room folder comes from the group project: none is each agent\'s folder
   // Before the projects load the pick shows plain, not as missing.
   assert.equal(roomFolderOf('kith', null).missing, undefined)
   assert.equal(roomChipOf(roomFolderOf('gone', projects)).tone, 'attention')
+})
+
+test('the share note shows for a group room only', () => {
+  assert.match(projectShareNote(true) ?? '', /Everyone in this group can use this project/)
+  assert.equal(projectShareNote(false), null)
 })
