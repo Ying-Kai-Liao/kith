@@ -357,7 +357,10 @@ impl Actor {
         }
         // Only projects the asker may know of: an invitee's are those shared with them, a bot guest's none.
         let person = self.cfg.person.clone();
-        let shared = person.as_deref().and_then(|p| self.hub.store.person(p)).map(|p| p.projects).unwrap_or_default();
+        let shared = match person.as_deref() {
+            Some(p) => crate::agent::project_access::allowed(&self.hub.store, p).await,
+            None => Vec::new(),
+        };
         let all = hq::projects_soon().await;
         if person.is_none() {
             project::remember(&all);
@@ -678,11 +681,17 @@ impl Actor {
             }
             let Some((bin, target)) = &prepared else { unreachable!("prepared above") };
             let room = self.run_room();
-            let room_projects = hq::room_projects(&self.hub.store, &members);
-            // A person's run in a group room works in its project only when everyone in the room has it shared.
+            let room_projects = hq::room_projects(&self.hub.store, &members).await;
+            // A person's run in a group room works in its project only when everyone in the room has it (shared with them,
+            // or through a group they are in); in their 1:1 only when they have it. Read at every launch, so a share or a
+            // seat taken away applies to the next turn; the saved pick stays, so it comes back with the access.
             let room_target;
             let target = if person.is_some() && room != hq::room_of(&agent, person.as_deref(), None) {
                 room_target = folder::for_room_person(target, room_projects.as_deref(), &self.cfg.cwd);
+                &room_target
+            } else if let Some(p) = person.as_deref().filter(|p| self.hub.store.person(p).is_some()) {
+                let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
+                room_target = folder::for_room_person(target, Some(&own), &self.cfg.cwd);
                 &room_target
             } else {
                 target
@@ -848,6 +857,7 @@ impl Actor {
             self.conn_serving.clone_from(&self.serving);
             self.conn_account.clone_from(&launch.account_id);
             self.conn_room = self.run_room();
+            self.conn_project = launch.env.get("KITH_PROJECT").cloned();
             self.conn_members.clone_from(&members);
             self.conn_gen = room_gen;
             self.conn_team = lead_room;

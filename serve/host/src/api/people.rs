@@ -557,6 +557,22 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             }
         }
     }
+    // The projects a person has through the groups they are in now: read-only, for the client to show "via group". Never
+    // merged into `projects` (what setPersonAccess writes back) and never stored.
+    let mut group_projects: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for a in auth.iter().filter(|a| !a.owner && a.bot_of.is_empty()) {
+        let via = crate::agent::project_access::projects_of(&hub.store, &a.id).await;
+        let groups: Vec<Value> = via
+            .into_iter()
+            .filter_map(|(project, via)| match via {
+                crate::agent::project_access::Via::Group { room, name } => {
+                    Some(json!({"project": project, "room": room, "roomName": name}))
+                }
+                crate::agent::project_access::Via::Individual => None,
+            })
+            .collect();
+        group_projects.insert(a.id.clone(), groups);
+    }
     let rows: Vec<Value> = auth
         .iter()
         .filter(|a| !a.owner && a.bot_of.is_empty())
@@ -583,6 +599,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 "personId": a.id, "name": name,
                 "agents": roles("own"), "everyoneAgents": roles("everyone"),
                 "projects": host.map(|p| p.projects.clone()).unwrap_or_default(),
+                "groupProjects": group_projects.get(&a.id),
                 // A pending person (shared with a contact who hasn't opened it yet) names the account they are for.
                 "joined": joined.is_some(),
                 "userId": joined.map(|m| m.user_id.clone()).or_else(|| hub.store.person_binding(&a.id).0),
@@ -649,7 +666,12 @@ pub(super) async fn invited_or_core_person(hub: &Hub, bin: &Path, id: &str) -> R
 /// room turn they are part of runs on the meet of everyone's grant, so one of them losing an agent ends it, and its
 /// cards go (adding an agent ends nothing). Changes no row, so it is safe to run again.
 async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
-    for held in crate::remote::core_revokes::held_under(id).await {
+    let ids = crate::remote::core_revokes::held_under(id).await;
+    // An agent taken away can unseat them from a group room, and with the seat goes its project.
+    if lost {
+        hub.recheck_project_access(&ids);
+    }
+    for held in ids {
         // A bot never has more than its owner: a turn on an agent the owner just lost stops now.
         super::botguests::enforce(hub, &held).await;
         // So does any other turn of theirs on an agent they may no longer use.
@@ -667,6 +689,7 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let changed_agents = !b["agents"].is_null();
     let mut warnings: Vec<String> = Vec::new();
     let mut lost_agent = false;
+    let mut projects_changed = false;
     {
         let _w = AUTH_WRITES.lock().await;
         if changed_agents {
@@ -738,7 +761,12 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             let projects: Vec<String> =
                 serde_json::from_value(b["projects"].clone()).context("`projects` is a list of project ids")?;
             hub.store.set_person_projects(id, &projects)?;
+            projects_changed = true;
         }
+    }
+    // An un-share cuts their runs in that project, the 1:1 ones too (their next launch drops it either way).
+    if projects_changed {
+        hub.recheck_project_access(&crate::remote::core_revokes::held_under(id).await);
     }
     if changed_agents {
         enforce_person_access(hub, id, lost_agent).await;

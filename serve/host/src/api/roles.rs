@@ -309,7 +309,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         _ => own_bot(hub, person, b["botId"].as_str().unwrap_or_default()).await?,
     }
     if method == "setThreadProjects" {
-        let shared = hub.store.person(person).map(|p| p.projects).unwrap_or_default();
+        let shared = crate::agent::project_access::allowed(&hub.store, person).await;
         let ids = b["projects"].as_array().into_iter().flatten().filter_map(Value::as_str);
         if ids.into_iter().any(|id| !shared.iter().any(|s| s == id)) {
             return Err(denied("That project isn't shared with you."));
@@ -322,12 +322,28 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
             return Err(denied("Folders on this computer can't be picked from this account."));
         }
         if let Some(project) = text("project")
-            && !hub.store.person(person).is_some_and(|p| p.projects.iter().any(|x| x == project))
+            && !crate::agent::project_access::allowed(&hub.store, person).await.iter().any(|x| x == project)
         {
             return Err(denied("That project isn't shared with you."));
         }
     }
     Ok(())
+}
+
+/// The `projects` answer cut to `allowed`, the projects the person may work in now (their shares and their groups'): an
+/// id and a name each; the folders behind a project are this computer's.
+pub fn shape_projects(mut v: Value, allowed: &[String]) -> Value {
+    if let Some(list) = v["projects"].as_array_mut() {
+        list.retain(|p| p["id"].as_str().is_some_and(|id| allowed.iter().any(|s| s == id)));
+        for p in list.iter_mut() {
+            *p = json!({"id": p["id"], "name": p["id"]});
+        }
+    }
+    // The error text can name this computer's folders.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("error");
+    }
+    v
 }
 
 /// What an allowed method returns to `person`.
@@ -359,19 +375,10 @@ pub fn shape(hub: &Hub, person: &str, method: &str, mut v: Value) -> Value {
                 }
             }
         }
+        // The person's own shares only: the call that answers it ([`shape_projects`]) knows their groups' too.
         "projects" => {
             let shared = hub.store.person(person).map(|p| p.projects).unwrap_or_default();
-            if let Some(list) = v["projects"].as_array_mut() {
-                list.retain(|p| p["id"].as_str().is_some_and(|id| shared.iter().any(|s| s == id)));
-                // An id and a name; the folders behind a project are this computer's.
-                for p in list.iter_mut() {
-                    *p = json!({"id": p["id"], "name": p["id"]});
-                }
-            }
-            // The error text can name this computer's folders.
-            if let Some(o) = v.as_object_mut() {
-                o.remove("error");
-            }
+            v = shape_projects(v, &shared);
         }
         // Where a chat works on this computer is not theirs to see.
         "history" | "thread" | "resolveCitation" => {

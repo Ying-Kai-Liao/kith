@@ -9,6 +9,9 @@
 #   check that no other conversation holds the session is all that keeps RG2; a rebind away from a session with a transcript is
 #   allowed), and a pulled schedule turn's own path; the load before a begin (the model loads under the claim); the old conversation row
 #   a person deleted by hand. RG4 is a temporal property: a refusal that changes nothing is a state the turn never leaves.
+#   No project: "no run is in a group project once the cut ran" (a launch reads access, the leave lands, the cut finds
+#   nothing running, the run starts in the project) is unmodelled; the host closes it by serializing the cut on the actor
+#   behind an in-flight launch (sketch: .claude/group-project-access/gpa/GroupProject.tla).
 #   (An allow answered after a take-back no longer re-seats the agent: PR #1938 writes it only if
 #   the room epoch read before the core call is unchanged; RoomSeat's AllowCall/AllowWrite and row seat-allownoepoch.)
 # variant	module	expected	what it is (the states TLC found when the model was checked, 2026-11-12/13)

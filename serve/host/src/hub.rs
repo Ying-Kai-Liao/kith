@@ -423,6 +423,9 @@ impl Hub {
             if row.config.members.iter().any(|m| !cfg.members.contains(m)) {
                 // An agent left: the sweep ends its open items (team agents T8 Revoke).
                 crate::team::poke();
+                // The last agent that seated a person may be gone, and the room's project with the seat. Their ids as the
+                // stay holds them: a launch reads the seat again whatever this misses (a renamed person's former id).
+                self.recheck_project_access(&self.store.room_open_people(&id));
             }
             crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
             // An agent that joins a room with a project works in it, though it had a pick of its own there before, and
