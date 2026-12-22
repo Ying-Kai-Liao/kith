@@ -180,6 +180,23 @@ impl Store {
             .flatten()
     }
 
+    /// Whether `room` has a message a person whose stay opened at `seat` is shown (the rows and gens of
+    /// [`Self::history_seen`]) that attaches the upload `upload` (compared without regard to case: the folder is lowercase,
+    /// an app may name the id in capitals).
+    pub fn seen_attachment(&self, room: &str, upload: &str, seat: i64) -> bool {
+        let c = self.db.locked();
+        let hit = c.query_row(
+            &format!(
+                "SELECT 1 FROM entries WHERE bot_id = ?1 AND {SEEN_ROWS_SQL} AND origin_gen >= ?3
+                   AND EXISTS (SELECT 1 FROM json_each(json_extract(entries.data, '$.attachments')) a
+                               WHERE lower(json_extract(a.value, '$.id')) = lower(?2)) LIMIT 1"
+            ),
+            params![room, upload, seat],
+            |_| Ok(()),
+        );
+        logged("seen attachment", hit.optional()).flatten().is_some()
+    }
+
     /// The gen of each of `ids` that has one (an unstamped entry is left out), in one read, for marking a page of a
     /// room's history for its owner.
     pub fn origin_gens(&self, ids: &[&str]) -> std::collections::HashMap<String, i64> {

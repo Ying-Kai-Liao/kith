@@ -52,6 +52,13 @@ pub enum Uploader<'a> {
 /// Marks who an upload folder belongs to (a hidden file, so `resolve` and file names never meet it).
 const OWNER_MARK: &str = ".by";
 
+/// Who the upload `upload` under `root` belongs to: the invited person that began it, `None` for the owner's (no mark) and
+/// for an upload that isn't there.
+pub fn uploaded_by(root: &Path, upload: &str) -> Option<String> {
+    let dir = dir(root, upload).ok()?;
+    std::fs::read_to_string(dir.join(OWNER_MARK)).ok()
+}
+
 /// Bytes the guest keeps under `root`: the files of every upload folder marked as theirs.
 fn used_by(root: &Path, person: &str) -> u64 {
     let Ok(dirs) = std::fs::read_dir(root) else { return 0 };
