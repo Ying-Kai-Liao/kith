@@ -12,7 +12,7 @@ mod table;
 mod tui;
 pub use boxed::CodexBox;
 pub use caps::{
-    HERMES_REFUSES_WITHOUT_BYPASS, allows_granted_mcp_asks, refusal, refuses_unbypassed,
+    HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, refusal, refuses_unbypassed,
     session_modes,
 };
 pub use table::ENGINES;
@@ -162,7 +162,6 @@ impl RolePrompt {
 
 /// What Kith can make an engine do for a run. A guest run needs the hooks; an engine without them is not offered to guests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // one yes/no per thing Kith can enforce; a flags type would say less
 pub struct Enforces {
     /// Tool hooks (`PreToolUse` deny, `PermissionDenied`, the ledger) written into the engine's settings.
     pub tool_hooks: bool,
@@ -171,8 +170,6 @@ pub struct Enforces {
     /// Per-run MCP servers (the ones an agent is granted).
     pub per_run_mcp: bool,
     pub role_prompt: RolePrompt,
-    /// `kith <agent>` in a terminal can start the engine's own TUI with the run's flags.
-    pub interactive: bool,
 }
 
 impl Enforces {
@@ -181,14 +178,12 @@ impl Enforces {
         permission_modes: false,
         per_run_mcp: false,
         role_prompt: RolePrompt::None,
-        interactive: false,
     };
     pub const CLAUDE: Self = Self {
         tool_hooks: true,
         permission_modes: true,
         per_run_mcp: true,
         role_prompt: RolePrompt::Flag,
-        interactive: true,
     };
 }
 
@@ -281,7 +276,12 @@ pub fn describe(e: &Engine, which: &dyn Fn(&str) -> Option<PathBuf>) -> Value {
             "permission_modes": e.enforces.permission_modes,
             "per_run_mcp": e.enforces.per_run_mcp,
             "role_prompt": e.enforces.role_prompt.name(),
-            "interactive": e.enforces.interactive,
+            "interactive": e.can(RunKind::Terminal),
+        },
+        "kinds": {
+            "terminal": e.can(RunKind::Terminal),
+            "oneshot": e.can(RunKind::OneShot),
+            "chat": e.can(RunKind::Chat),
         },
     })
 }
@@ -310,7 +310,7 @@ pub fn launch_spec(e: &Engine, which: &dyn Fn(&str) -> Option<PathBuf>) -> Value
         "registry": e.registry,
         "role_prompt": e.enforces.role_prompt.name(),
         "serves_guests": e.serves_guests(),
-        "interactive": e.enforces.interactive,
+        "interactive": e.can(RunKind::Terminal),
     })
 }
 
@@ -453,6 +453,20 @@ mod tests {
         assert_eq!(claude["oneshot"], "native");
         assert_eq!(claude["enforces"]["tool_hooks"], true);
         assert!(claude["signed_in"].is_null());
+        let pi = rows.iter().find(|r| r["id"] == "pi").unwrap();
+        assert_eq!(pi["enforces"]["interactive"], false);
+        assert_eq!(
+            pi["kinds"],
+            json!({"terminal": false, "oneshot": false, "chat": true})
+        );
+        assert_eq!(
+            launch_spec(find("pi").unwrap(), &which)["interactive"],
+            false
+        );
+        assert_eq!(
+            launch_spec(find("codex").unwrap(), &which)["interactive"],
+            true
+        );
         let agy = rows.iter().find(|r| r["id"] == "antigravity").unwrap();
         assert_eq!(agy["installed"], false);
         assert_eq!(agy["aliases"], json!(["agy"]));

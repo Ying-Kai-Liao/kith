@@ -1,6 +1,38 @@
-//! What an engine can be held to: its session modes, and which runs Kith refuses or lets through.
+//! What an engine can do and be held to: the kinds of run it takes, its session modes, and which runs Kith refuses
+//! or lets through.
 
-use super::Reach;
+use super::{Engine, Oneshot, Reach};
+
+/// A way to run an engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    /// `kith <agent>` in a terminal: the engine's own TUI.
+    Terminal,
+    /// One task, one answer (`kith ask`, a routine, a helper).
+    OneShot,
+    /// A conversation over ACP.
+    Chat,
+}
+
+impl Engine {
+    /// Whether Kith has a way to start this kind of run on the engine. The table only: not whether it is installed or
+    /// signed in here, and not whether a particular run is allowed (see [`refuses_unbypassed`]).
+    pub fn can(&self, kind: RunKind) -> bool {
+        match kind {
+            // Claude by its own launch; the rest are those `tui_argv` builds a command for.
+            RunKind::Terminal => matches!(self.id, "claude" | "codex" | "hermes"),
+            // Claude by its own command. Another engine over ACP, through its CLI's own mode, or else through a
+            // registry adapter only when Kith sets its session modes: any other would run in the adapter's default.
+            RunKind::OneShot => {
+                self.id == "claude"
+                    || (self.oneshot == Oneshot::Acp
+                        && (self.local.is_some()
+                            || !session_modes(self.id, Reach::Workspace).is_empty()))
+            }
+            RunKind::Chat => self.has_acp(),
+        }
+    }
+}
 
 /// The ACP session modes that hold `engine` to `reach`, the current adapter's id first. Empty: Kith doesn't know this
 /// engine's modes and leaves its session in the mode it starts in.
@@ -54,7 +86,41 @@ pub fn allows_granted_mcp_asks(engine: &str) -> bool {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::engines::{Oneshot, RolePrompt, find};
+    use crate::engines::{ENGINES, RolePrompt, RunInputs, find, tui_argv};
+
+    fn ids(kind: RunKind) -> Vec<&'static str> {
+        ENGINES
+            .iter()
+            .filter(|e| e.can(kind))
+            .map(|e| e.id)
+            .collect()
+    }
+
+    #[test]
+    fn each_kind_of_run_has_its_engines() {
+        assert_eq!(ids(RunKind::Terminal), ["claude", "codex", "hermes"]);
+        let every: Vec<&str> = ENGINES.iter().map(|e| e.id).collect();
+        assert_eq!(every.len(), 28);
+        assert_eq!(ids(RunKind::Chat), every);
+        let oneshot: Vec<&str> = every
+            .into_iter()
+            .filter(|id| !["pi", "amp", "vibe", "antigravity"].contains(id))
+            .collect();
+        assert_eq!(oneshot.len(), 24);
+        assert_eq!(ids(RunKind::OneShot), oneshot);
+    }
+
+    #[test]
+    fn a_terminal_run_is_what_tui_argv_builds() {
+        for e in ENGINES.iter().filter(|e| e.id != "claude") {
+            assert_eq!(
+                e.can(RunKind::Terminal),
+                tui_argv(e.id, &RunInputs::default()).is_some(),
+                "{}",
+                e.id
+            );
+        }
+    }
 
     #[test]
     fn hermes_is_an_owner_only_acp_row_with_its_three_session_modes() {

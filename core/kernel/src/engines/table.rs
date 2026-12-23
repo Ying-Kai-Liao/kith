@@ -51,7 +51,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: true,
             per_run_mcp: true,
             role_prompt: RolePrompt::Flag,
-            interactive: true,
         },
     },
     Engine {
@@ -95,7 +94,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: false,
             per_run_mcp: true,
             role_prompt: RolePrompt::Flag,
-            interactive: true,
         },
     },
     Engine {
@@ -139,7 +137,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: true,
             per_run_mcp: true,
             role_prompt: RolePrompt::Env,
-            interactive: true,
         },
     },
     Engine {
@@ -218,7 +215,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: true,
             per_run_mcp: false,
             role_prompt: RolePrompt::Flag,
-            interactive: true,
         },
     },
     Engine {
@@ -501,7 +497,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: true,
             per_run_mcp: false,
             role_prompt: RolePrompt::FirstMessage,
-            interactive: true,
         },
     },
     Engine {
@@ -562,7 +557,6 @@ pub const ENGINES: &[Engine] = &[
             permission_modes: false,
             per_run_mcp: true,
             role_prompt: RolePrompt::FirstMessage,
-            interactive: true,
         },
     },
 ];
