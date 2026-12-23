@@ -69,6 +69,23 @@ impl Setup {
         self.host.reply(&self.bot, text).await;
     }
 
+    /// Sends `text` and waits for the turn to end without an answer: a new error notice in the chat.
+    async fn ask_and_fail(&self, text: &str) {
+        let errors = || async {
+            let history = self.host.call("history", json!({"botId": self.bot})).await;
+            let all = history["entries"].as_array().unwrap().iter();
+            all.filter(|e| e["kind"] == "notice" && e["data"]["style"] == "error").count()
+        };
+        let before = errors().await;
+        let nonce = uuid::Uuid::new_v4().to_string();
+        self.host.call("send", json!({"botId": self.bot, "text": text, "clientNonce": nonce})).await;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while errors().await <= before {
+            assert!(Instant::now() < deadline, "{text:?} never failed: {:?}", self.requests());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// `account`'s next prompts run out of usage, for `resets_in` seconds.
     fn limit(&self, account: &str, resets_in: i64) {
         let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap();
@@ -189,7 +206,7 @@ async fn a_chat_that_moves_from_claude_to_a_codex_backup_and_back() {
     // Claude takes its model and effort in `_meta`: nothing is set on its session.
     let claude: Vec<String> = s.calls("primary", from).into_iter().map(|c| c.0).collect();
     assert_eq!(claude, ["load", "prompt"]);
-    assert!(s.calls(entry, from).is_empty());
+    assert_eq!(s.calls(entry, from), Vec::new());
 
     s.limit("primary", 3600);
     let from = s.requests().len();
@@ -200,4 +217,44 @@ async fn a_chat_that_moves_from_claude_to_a_codex_backup_and_back() {
     if started != ["prompt"] {
         set_up_then_prompted(&backup, started[0], &set);
     }
+}
+
+/// The backup's setup fails after `session/new`: what is forgotten is the backup's new session, never the agent's own.
+#[tokio::test]
+async fn a_failed_setup_on_a_backup_keeps_the_agents_own_session() {
+    let entry = "codex@gpt-b";
+    let s = start(&[], &[entry]).await;
+    s.ask("one").await;
+    let own = s.calls("primary", 0).last().unwrap().1.clone();
+    s.limit("primary", 3);
+    std::fs::write(s.home.join("die"), entry).unwrap();
+    let from = s.requests().len();
+    s.ask_and_fail("two").await;
+    let backup: Vec<String> = s.calls(entry, from).into_iter().map(|c| c.0).collect();
+    assert_eq!(backup, ["new", "mode=read-only", "model=gpt-b"]);
+
+    // The backup's next start makes its session again.
+    std::fs::remove_file(s.home.join("die")).unwrap();
+    let from = s.requests().len();
+    s.ask("three").await;
+    set_up_then_prompted(&s.calls(entry, from), "new", &["mode=read-only", "model=gpt-b"]);
+
+    s.unlimit();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let from = s.requests().len();
+    s.ask("four").await;
+    let (loaded, _) = set_up_then_prompted(&s.calls("primary", from), "load", &[]);
+    assert_eq!(loaded, own);
+}
+
+#[tokio::test]
+async fn a_new_session_whose_setup_failed_is_not_kept() {
+    let s = start(&CODEX, &[]).await;
+    std::fs::write(s.home.join("die"), "codex").unwrap();
+    s.ask_and_fail("one").await;
+
+    std::fs::remove_file(s.home.join("die")).unwrap();
+    let from = s.requests().len();
+    s.ask("two").await;
+    set_up_then_prompted(&s.calls("codex", from), "new", &["mode=read-only", "model=gpt-a", "reasoning_effort=max"]);
 }

@@ -126,7 +126,8 @@ mod tests {
     use crate::agent::acp::Incoming;
     use std::sync::Arc;
 
-    /// Answers `session/set_config_option` for a model or effort; a value `refused` gets an error, `silent` nothing.
+    /// Answers `session/set_config_option` for a model or effort; a value `refused` gets an error, `silent` nothing,
+    /// and on `exit` the agent goes away.
     const AGENT: &str = r#"
 import json, sys
 for line in sys.stdin:
@@ -135,6 +136,8 @@ for line in sys.stdin:
     open(sys.argv[1], "a").write(json.dumps([m["method"], p.get("configId"), p.get("value")]) + "\n")
     if p.get("value") == "silent":
         continue
+    if p.get("value") == "exit":
+        sys.exit(1)
     reply = {"jsonrpc": "2.0", "id": m["id"]}
     if p.get("value") == "refused":
         reply["error"] = {"code": -32602, "message": "Invalid params"}
@@ -150,7 +153,8 @@ for line in sys.stdin:
     struct Fake {
         acp: Arc<Acp>,
         dir: std::path::PathBuf,
-        _rx: tokio::sync::mpsc::UnboundedReceiver<Incoming>,
+        /// Kept open: the client stops reading once nobody listens.
+        _incoming: tokio::sync::mpsc::UnboundedReceiver<Incoming>,
     }
 
     impl Fake {
@@ -158,12 +162,13 @@ for line in sys.stdin:
             let dir = std::env::temp_dir().join(format!("kith-setup-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("agent.py"), AGENT).unwrap();
-            let (acp, _rx) = Acp::spawn("python3 -u agent.py calls", &dir.to_string_lossy(), &[]).unwrap();
-            Self { acp, dir, _rx }
+            let (acp, incoming) = Acp::spawn("python3 -u agent.py calls", &dir.to_string_lossy(), &[]).unwrap();
+            Self { acp, dir, _incoming: incoming }
         }
 
         async fn select(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
-            let cfg: BotConfig = serde_json::from_value(json!({"name": "house", "backend": "codex"})).unwrap();
+            let cfg: BotConfig =
+                serde_json::from_value(json!({"id": "b1", "name": "house", "backend": "codex"})).unwrap();
             let res = json!({"configOptions": [{"id": "model", "category": "model", "type": "select", "options": []}]});
             select(&self.acp, &res, "s1", &cfg, model, effort).await
         }
@@ -216,8 +221,15 @@ for line in sys.stdin:
     #[tokio::test]
     async fn nothing_named_selects_nothing() {
         let fake = Fake::start();
-        assert!(fake.select(None, Some("")).await.unwrap().is_empty());
-        assert!(fake.calls().is_empty());
+        assert_eq!(fake.select(None, Some("")).await.unwrap(), Vec::<String>::new());
+        assert_eq!(fake.calls(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_exits_is_an_error() {
+        let fake = Fake::start();
+        let error = fake.select(Some("exit"), Some("high")).await.unwrap_err();
+        assert!(gone(&error), "{error:#}");
     }
 
     #[tokio::test]
@@ -228,6 +240,7 @@ for line in sys.stdin:
         tokio::time::pause();
         let error = fake.select(Some("silent"), Some("high")).await.unwrap_err();
         assert!(super::super::launch::timed_out(&error), "{error:#}");
-        assert_eq!(fake.calls().len(), 2, "no effort is sent after it");
+        // The clock may fire before the agent logged the request, so only what came after it is asked.
+        assert!(fake.calls().iter().all(|c| c.0 == "model"), "no effort is sent after it");
     }
 }

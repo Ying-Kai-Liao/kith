@@ -8,7 +8,8 @@ Claude's `_claude/rateLimit` update with status `rejected` first, and then fails
 that and fails with the category (a spent plan as Claude's adapter reports it); `error` alone is a throttle. A prompt
 containing FILL95 answers, and reports the 5-hour window 97% used (resetting in 30 minutes). Every request is appended
 to `requests.jsonl` with the account that got it and the process id. Launched for Codex (KITH_PROVIDER), it answers as
-codex-acp does: its sessions list modes, a model option and effort levels.
+codex-acp does: its sessions list modes, a model option and effort levels. While the file `die` names its account, a Codex
+one exits instead of answering `session/set_config_option`.
 """
 import json
 import os
@@ -73,6 +74,8 @@ for line in sys.stdin:
     elif method == "session/load" and codex:
         send({"id": message["id"], "result": session_answer()})
     elif method == "session/set_config_option" and codex:
+        if os.path.exists("die") and open("die", encoding="utf-8").read() == account:
+            sys.exit(1)
         send({"id": message["id"], "result": {"configOptions": options()}})
     elif method == "session/prompt":
         sid = params["sessionId"]
