@@ -1,9 +1,10 @@
 //! A unit test's hub never reaches the Kith install of the machine it runs on (`kernel::folders`' test-only block). The proof
 //! needs a machine whose home HAS a live core that owns the schedules, so it is made: a temp folder is the "real home" of a
 //! child process (`HOME` of the test binary run again, nothing else in its environment), with a core daemon serving that
-//! home's folders, `schedules` switched. The child starts a hub with the default link and lets the runner pass; the daemon
-//! must have been asked nothing and the hub's gate must be `Own`. Without the block the child's folders ARE that home's,
-//! the gate is `Core`, and the runner's `schedule.tick` is recorded (`sched_tick`). Only the fake home is ever reachable.
+//! home's folders, `schedules` switched. The child starts a hub with the default link and lets the runner pass; the hub's gate
+//! must be `Own`. Without the block the child's folders ARE that home's and its gate is `Core`, which only that core's answer
+//! can give: that is the proof (the baseline run failed on it). The daemon's `sched_tick` count not rising is an extra check;
+//! it did not rise in the baseline run either. Only the fake home is ever reachable.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::switch::{CoreLink, Gate, Link};
 use serde_json::json;
@@ -67,7 +68,7 @@ fn a_hub_with_the_default_link_never_asks_the_core_of_the_real_home() {
         .unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 
-    // First, so a run without the block fails here, for the reason that matters: the fake live core was asked.
+    // The extra check: the fake live core got no tick. A run without the block fails at the next assertion (the child's gate).
     let asked = count(&folders, "SELECT count(*) FROM sched_tick") - before;
     daemon.stop();
     assert_eq!(asked, 0, "the hub asked the fake live core for {asked} schedule ticks: {text}");

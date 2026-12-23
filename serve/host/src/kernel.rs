@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_with_the_default_link_gets_no_core_even_when_the_real_home_has_an_install() {
+    fn the_confined_folders_do_not_see_a_switch_in_the_real_home() {
         // A faked real home with a switched module; the confinement keeps the host out of it.
         let fake = std::env::temp_dir().join(format!("kith-fake-real-{}", std::process::id()));
         let switch = fake.join(".kith/core/cutover/schedules.switch");
@@ -419,8 +419,6 @@ mod tests {
         let confined = unit_folders(&fake, Some(&fake)).unwrap();
         assert!(!confined.machine.starts_with(&fake));
         assert!(!crate::core_front::switch_file_exists(&confined, "schedules"));
-        let link = crate::detached::switch::CoreLink;
-        assert!(matches!(crate::detached::switch::Link::gate(&link), crate::detached::switch::Gate::Own));
         let _ = std::fs::remove_dir_all(&fake);
     }
 
