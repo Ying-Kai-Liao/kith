@@ -91,7 +91,6 @@ extension BotStore {
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
-            Self.cacheLocalPreviews(files)
         }
         let local = Entry(
             id: "local-\(nonce)", seq: Int64.max, botId: botId, threadId: thread, rev: 0, kind: "user",
@@ -99,7 +98,7 @@ extension BotStore {
         )
         upsert(local)
         // At once, not after `scheduleSave`'s wait: the draft is already cleared, so a kill would lose the message.
-        saveCache()
+        saveSoon()
         WelcomeLogic.markSent(botId)
         storage.lastComputerId = computer.id
         if let bot = bots[botId] { onSent?(bot, .sending) }
@@ -262,6 +261,7 @@ extension BotStore {
 
     /// A sent file's bytes: on disk after the first fetch (sent files never change).
     public func attachmentData(_ file: Attachment, bot botId: String) async -> Data? {
+        if let data = unsentData(file) { return data }
         guard let url = Self.attachmentCache(file.id) else { return nil }
         if let data = try? Data(contentsOf: url) { return data }
         guard !isLocalUpload(file, bot: botId) else { return nil }
@@ -275,7 +275,7 @@ extension BotStore {
         return URL.cachesDirectory.appending(path: "kith-attachments").appending(path: uuid.uuidString)
     }
 
-    static func cacheAttachment(_ id: String, _ data: Data) {
+    private static func cacheAttachment(_ id: String, _ data: Data) {
         guard let url = attachmentCache(id) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url)

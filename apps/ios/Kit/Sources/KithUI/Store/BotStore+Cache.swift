@@ -92,7 +92,7 @@ extension BotStore {
     private func finishLoad() {
         cacheLoaded = true
         // A send made while the file was being read could not be written yet.
-        if entries.all.values.joined().contains(where: { $0.id.hasPrefix("local-") }) { saveCache() }
+        if entries.all.values.joined().contains(where: { $0.id.hasPrefix("local-") }) { saveSoon() }
         if case .unauthorized = connection, inviteTokens?.stored(for: computer.id) != nil {
             hello = nil
             resetMirror()
@@ -111,6 +111,15 @@ extension BotStore {
             let url = cacheURL
             Self.writer.async { Self.write(cache, to: url) }
         }
+    }
+
+    /// Writes without the wait, still off this thread and in order: what must not be lost to a kill a moment later.
+    func saveSoon() {
+        guard !retired, cacheLoaded, !DemoScreens.active else { return }
+        saveTask?.cancel()
+        guard let cache = snapshot() else { return }
+        let url = cacheURL
+        Self.writer.async { Self.write(cache, to: url) }
     }
 
     private static let writer = DispatchQueue(label: "com.yingkailiao.kith.mirror-cache", qos: .utility)

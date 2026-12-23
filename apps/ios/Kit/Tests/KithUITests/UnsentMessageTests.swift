@@ -21,11 +21,15 @@ private func botEvent(_ id: String) -> String {
     store.setActive(true)
     #expect(await until { await fake.subscribed })
     await fake.emit(botEvent("b1"))
-    #expect(await until { store.connection == .online })
+    #expect(await until { store.connection == .online && store.bots["b1"] != nil })
+    // The delayed save the events scheduled would write the message too: without it, only `send` writes.
+    store.saveTask?.cancel()
     store.send("on its way", to: "b1")
     let nonce = try #require(store.chat("b1").first?.data.clientNonce)
 
-    // Killed now: nothing else gets to run in the old process, so the next launch reads what `send` itself wrote.
+    let file = URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(storage.id)-\(computer.id).json")
+    #expect(await untilSettled { (try? String(contentsOf: file, encoding: .utf8))?.contains("local-\(nonce)") == true })
+    // Killed now: the next launch reads what `send` wrote.
     let next = BotStore(computer: computer, storage: storage) { FakeRemote(.connecting) }
     defer { next.retire() }
     await next.cacheReady()
@@ -86,8 +90,11 @@ private func botEvent(_ id: String) -> String {
     let attachment = try #require(store.chat("b1").first?.data.attachments?.first)
     #expect(await store.attachmentData(attachment, bot: "b1") == bytes)
 
-    // The system may empty the cache: the computer still has no upload by this id to give back.
-    try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "kith-attachments/\(attachment.id)"))
+    // From memory: no second copy on disk.
+    #expect(!FileManager.default.fileExists(atPath: URL.cachesDirectory.appending(path: "kith-attachments/\(attachment.id)").path()))
+
+    // Without the bytes (a relaunch) the computer still has no upload by this id to give back.
+    store.outgoingFiles = [:]
     #expect(await store.attachmentData(attachment, bot: "b1") == nil)
     #expect(await !fake.calls.contains("readUpload"))
 }

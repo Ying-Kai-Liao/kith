@@ -3,9 +3,10 @@ import Foundation
 
 /// The files of a message the computer doesn't have yet.
 extension BotStore {
-    /// Keeps the bytes under the local entry's attachment ids, for its preview: `deliver` uploads under fresh ids.
-    static func cacheLocalPreviews(_ files: [OutgoingFile]) {
-        for file in files { cacheAttachment(file.id.uuidString, file.data) }
+    /// The bytes of a message still on its way, for its preview: the local entry's ids are these files' own, while
+    /// `deliver` uploads under fresh ones.
+    func unsentData(_ file: Attachment) -> Data? {
+        outgoingFiles.values.joined().first { $0.id.uuidString == file.id }?.data
     }
 
     /// A local entry's attachment: the computer has no upload by this id to give back.
