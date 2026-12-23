@@ -1731,9 +1731,11 @@ async fn cut_off_work_that_parks_after_the_replacement_is_not_resumed() {
     rig.until("the thread's actor retires", |r| !r.hub.has_actor(&key)).await;
     rig.hub.store.kv_set("host.retire_after_ms", "600000").unwrap();
     rig.hub.store.kv_set(&super::super::inflight_key(&key), &format!("{}\t{root}", crate::store::now_ms())).unwrap();
-    parks_after_the_replacement(&rig, &root).await;
+    let made = parks_after_the_replacement(&rig, &root).await;
     rig.send_thread("a", &root, "next").await;
     rig.until("the park", |r| r.w().turns.iter().any(|t| t.1 == "parked")).await;
+    // The new session can be loaded, so only the replacement the start remembers stops the cut-off work.
+    std::fs::write(rig.dir.join("a").join(format!("transcript-sess-a-{made}")), "").unwrap();
     rig.end_seeded();
     rig.until("the next message's reply", |r| r.replied_in("a", &root, "next")).await;
     rig.until("its end", |r| r.live_claims() == 0).await;
