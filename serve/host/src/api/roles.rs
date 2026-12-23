@@ -212,12 +212,12 @@ fn owned_bot_chat_agent(hub: &Hub, person: &str, chat: &str) -> Option<String> {
     row.config.hq_agent.map(String::from)
 }
 
-/// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`
-/// and `readUpload`, and `react` through its entry). `None` for every other call and every other chat. A file a person
-/// sends or opens in a room goes by the room rules too (`chat/room_post.rs`), never `own_bot`'s.
+/// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`,
+/// `readUpload` and `catchUp`, and `react` through its entry). `None` for every other call and every other chat. A file
+/// a person sends or opens in a room goes by the room rules too (`chat/room_post.rs`), never `own_bot`'s.
 pub fn room_named(hub: &Hub, method: &str, b: &Value) -> Option<String> {
     let id = match method {
-        "history" | "thread" | "send" | "upload" | "readUpload" => b["botId"].as_str()?.to_owned(),
+        "history" | "thread" | "send" | "upload" | "readUpload" | "catchUp" => b["botId"].as_str()?.to_owned(),
         "react" => hub.store.entry(b["entryId"].as_str()?)?.bot_id,
         _ => return None,
     };
