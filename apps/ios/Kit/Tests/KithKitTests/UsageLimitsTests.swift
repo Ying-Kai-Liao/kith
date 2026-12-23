@@ -118,7 +118,7 @@ private let guestAllCard = #"{"status":"pending","toolKind":"limit","approver":"
     @Test func aGuestsLimitOverAllAgentsIsAPersonsCardNotAnAgents() throws {
         let e = try entry(guestAllCard)
         let m = try #require(LimitCardModel(e))
-        #expect(m.heading == "Mia · monthly limit")
+        #expect(m.heading == "Monthly limit")
         #expect(m.footer == nil)
         #expect(m.left == "December at API prices")
         #expect(Spend.question(e) == "Mia reached the $20 limit for December.")
