@@ -176,8 +176,8 @@ pub async fn agent_signed_in(hub: &Hub, backend: &str) -> Result<()> {
             entry.data["status"] = "queued".into();
             hub.set_entry(&entry.id, &entry.data);
             let lane = Lane { chat: entry.bot_id.clone(), thread: entry.thread_id.clone() };
-            let send = Cmd::Send { lane, entry_id: entry.id, text: prompt, route: false };
-            if let Err(error) = hub.send_cmd(waiting, send) {
+            let command = Cmd::Send { lane, entry_id: entry.id, text: prompt, route: false };
+            if let Err(error) = hub.send_cmd(waiting, command) {
                 tracing::warn!(bot = waiting, error = format!("{error:#}"), "signed in, but couldn't send again");
             }
         }

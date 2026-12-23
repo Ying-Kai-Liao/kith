@@ -574,7 +574,7 @@ impl Actor {
 
     /// [`Self::notice`] for an invited person or a room, with a line that names the owner: the name has to be read, so
     /// the line is written from a task, in the lane and turn of now.
-    pub(super) fn tell_person(&self, style: NoticeStyle, line: impl FnOnce(&str) -> String + Send + 'static) {
+    pub(super) fn tell_person(&self, style: NoticeStyle, words: impl FnOnce(&str) -> String + Send + 'static) {
         let hub = self.hub.clone();
         let agent = self.cfg.hq_agent.as_deref().unwrap_or_default().to_owned();
         let mut data = json!({"style": style});
@@ -586,7 +586,7 @@ impl Actor {
         };
         tokio::spawn(async move {
             let owner = hub.owner_name(&agent).await.unwrap_or_else(|| "the owner".into());
-            data["text"] = line(&owner).into();
+            data["text"] = words(&owner).into();
             hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
         });
     }
