@@ -2802,7 +2802,7 @@ fn a_hosts_runtime() -> tokio::runtime::Runtime {
 fn settles_after_a_stopped_start(place: Place, restarts: usize) {
     let case = format!("{place:?}, {restarts} restarts");
     let mut host = a_hosts_runtime();
-    let (mut rig, room, root) = host.block_on(async {
+    let (mut rig, group, root) = host.block_on(async {
         let rig = test_rig();
         flag(&rig, "can-close");
         rig.distinct_sessions("a");
@@ -2812,7 +2812,7 @@ fn settles_after_a_stopped_start(place: Place, restarts: usize) {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut room = None;
+        let mut group = None;
         let mut root = None;
         match place {
             Place::Main | Place::Scheduled => {
@@ -2832,29 +2832,28 @@ fn settles_after_a_stopped_start(place: Place, restarts: usize) {
                 let say = json!({"botId": id, "text": "@a QUIET the blue door"});
                 crate::api::dispatch(&rig.hub, &Caller::Local, "send", say).await.unwrap();
                 rig.until("the first room turn's end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
-                room = Some(id);
+                group = Some(id);
             }
         }
-        (rig, room, root)
+        (rig, group, root)
     });
     let mut turn = 500;
     let mut say = |rig: &Rig, text: &str| {
         turn += 1;
         let (hub, text) = (rig.hub.clone(), text.to_owned());
-        match place {
-            Place::Scheduled => wake(rig, turn),
-            _ => {
-                let send = match (&root, &room) {
-                    (Some(root), _) => json!({"botId": "a", "text": text, "threadId": root}),
-                    (_, Some(id)) => json!({"botId": id, "text": format!("@a QUIET {text}")}),
-                    _ => json!({"botId": "a", "text": text}),
-                };
-                tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current()
-                        .block_on(crate::api::dispatch(&hub, &Caller::Local, "send", send))
-                        .unwrap();
-                });
-            }
+        if place == Place::Scheduled {
+            wake(rig, turn);
+        } else {
+            let send = match (&root, &group) {
+                (Some(root), _) => json!({"botId": "a", "text": text, "threadId": root}),
+                (_, Some(id)) => json!({"botId": id, "text": format!("@a QUIET {text}")}),
+                _ => json!({"botId": "a", "text": text}),
+            };
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current()
+                    .block_on(crate::api::dispatch(&hub, &Caller::Local, "send", send))
+                    .unwrap();
+            });
         }
         turn
     };
@@ -2890,7 +2889,7 @@ fn settles_after_a_stopped_start(place: Place, restarts: usize) {
             } else {
                 rig.until("the park", parked).await;
             }
-            let stop = match (&root, &room) {
+            let stop = match (&root, &group) {
                 (Some(root), _) => json!({"botId": "a", "threadId": root}),
                 (_, Some(id)) => json!({"botId": id}),
                 _ => json!({"botId": "a"}),
@@ -3081,14 +3080,16 @@ fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
         match place {
             CutIn::Room => {
                 std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+                }
                 rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
                 *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth.clone());
                 let cfg: BotConfig =
                     serde_json::from_value(json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]}))
                         .unwrap();
-                chat = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+                rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().clone_into(&mut chat);
                 let joined = json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
                 rig.hub.store.join_room_person(&chat, "ann", &joined).unwrap().unwrap();
                 let say = json!({"botId": chat, "text": "@a QUIET the blue door"});
@@ -3116,14 +3117,13 @@ fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
         if let Some(root) = &root {
             send["threadId"] = json!(root);
         }
-        match place {
-            CutIn::Wake => wake_saying(&rig, 501, "cut off here"),
-            _ => {
-                if place == CutIn::Room {
-                    send["text"] = json!("@a QUIET cut off here");
-                }
-                crate::api::dispatch(&rig.hub, &Caller::Local, "send", send).await.unwrap();
+        if place == CutIn::Wake {
+            wake_saying(&rig, 501, "cut off here");
+        } else {
+            if place == CutIn::Room {
+                send["text"] = json!("@a QUIET cut off here");
             }
+            crate::api::dispatch(&rig.hub, &Caller::Local, "send", send).await.unwrap();
         }
         let by = Instant::now() + Duration::from_secs(30);
         loop {
