@@ -29,8 +29,18 @@
 (*     has;                                                                *)
 (*   4 sync under the claim: a moved session is loaded again in the same  *)
 (*     P; if that fails the claim is given up (Left, P alive) and go to 1;*)
-(*   5 just before the prompt the claim must name S, P's pid and A, else  *)
-(*     give up and go to 1.                                                *)
+(*   5 just before the prompt the host checks the claim answer (running,  *)
+(*     names S, P's pid and A) and saves the send record "sending"; no    *)
+(*     core call marks the turn (the architect's ruling: redeemedBefore   *)
+(*     cancels a redeemed turn whose host is gone, and no host begins a   *)
+(*     turn it does not remember; row ts-broken-rebegin is the host that  *)
+(*     would). A host crash drops the item and shows what the send record *)
+(*     says: starting = "wasn't sent", sending = "may not have been      *)
+(*     sent", received = "resumed" (the engine outlives the host).        *)
+(*  The rebind names the session it replaces (`rebind: true, replaces`):  *)
+(*  bound to it: rebind; bound to another: refuse with that `have`; none: *)
+(*  insert. A wake sends no rebind (Keep): no row, answered with the      *)
+(*  session it offered.                                                    *)
 (*  Bounds per start: account refusals < chain length, process gone <= 2, *)
 (*  session refusals <= 2, session moves <= 2. Past one the turn parks    *)
 (*  (no prompt) and starts over after a backoff.                          *)
@@ -77,7 +87,11 @@ CONSTANTS
     RebindCas,               \* the rebind names the session it replaces and the core moves the binding only if that is still bound.
                              \* FALSE (broken): a bare `rebind=true`, taken at the host's word
     Idempotent,              \* the core answers a repeated claim of the same claim with that claim
-    ReapRequeuesSent,        \* BROKEN: the core requeues a turn whose claim ended after its prompt was taken
+    Rebegin,                 \* BROKEN: a host that finds its item after a crash begins it again, and the core requeues a redeemed turn
+                             \* (today redeemedBefore cancels it and no host pulls a turn it does not remember)
+    Wake,                    \* the turn is a wake: no bind, no refusal on the session, answered with the session it offered
+    WakeInserts,             \* BROKEN: a wake inserts the lane's session as the conversation's row
+    MaxLane,                 \* another lane of the same conversation (or a terminal) moves the binding to a session of its own
     SoftMark                 \* TRUE: a host-only mark is a preference. FALSE (broken): the host treats it as a skip
 
 Chain == 1..NA
@@ -95,10 +109,10 @@ Used(s) == {x \in Ids : s.mb[x] /= 0 \/ s.tx[x] \/ x = s.cb \/ x = s.hs \/ x = s
 Ours(s) == s.cl = "run" /\ s.clP = s.pp
 
 \* The claim ends, the turn stays queued (an exit before the prompt, a park).
-\* A claim that ends after the core marked the turn prompted never requeues it (the prompt may be out: a second would answer twice).
+\* A claim the host ends before the prompt was written keeps the turn queued.
 Unclaim(s) == [s EXCEPT !.cl = "none", !.rd = FALSE,
                         !.ts = IF s.ts = "cancelled" \/ s.ts = "done" THEN s.ts
-                               ELSE IF s.sn /\ ~ReapRequeuesSent THEN "done" ELSE IF s.ts = "active" THEN "queued" ELSE s.ts]
+                               ELSE IF s.ts = "active" THEN "queued" ELSE s.ts]
 Release(s) == IF Ours(s) THEN Unclaim(s) ELSE s
 \* Left: the claim given up with the process alive. A room turn or pulled schedule keeps its turn id; a plain turn is cancelled
 \* and the message makes a new turn.
@@ -123,7 +137,7 @@ Init == st = [
     cl |-> "none", clS |-> 0, clP |-> 0, clA |-> 0, rd |-> FALSE, cb |-> InitBound,
     tx |-> [s \in Ids |-> s = 1 /\ InitBound = 1 /\ InitTx],
     eng |-> [s \in Ids |-> InitEng], mb |-> [s \in Ids |-> 0],
-    lastp |-> IF InitBound = 1 /\ InitTx THEN 1 ELSE 0,
+    rec |-> "starting", nlane |-> 0, lastp |-> IF InitBound = 1 /\ InitTx THEN 1 ELSE 0,
     hp |-> "ens", skip |-> {}, hm |-> {}, nrf |-> 0, npg |-> 0, nsr |-> 0, nsm |-> 0, rb |-> 0,
     pp |-> 0, pa |-> 0, pl |-> 0, hs |-> 0, dead |-> {}, nxt |-> 1, mk |-> [p \in Pids |-> 0], wr |-> "none",
     took |-> 0, notices |-> 0, endk |-> "none", viol |-> {}, ev |-> {},
@@ -165,14 +179,14 @@ Enqueue ==
     /\ IF st.ts = "cancelled"
        THEN st' = [st EXCEPT !.hp = "end", !.endk = "stopped", !.ev = @ \cup {<<"stopped", 0>>}]
        ELSE IF st.ts = "done"
-       THEN st' = [st EXCEPT !.hp = "end", !.endk = IF st.sn THEN "prompted" ELSE "noticed", !.ev = @ \cup {<<"alreadydone", 0>>}]
+       THEN st' = [st EXCEPT !.hp = "end", !.endk = IF st.took > 0 THEN "prompted" ELSE "noticed", !.ev = @ \cup {<<"alreadydone", 0>>}]
        ELSE st' = [st EXCEPT !.hp = "clm", !.ts = IF @ = "none" THEN "queued" ELSE @]
 
 \* 2b. claim(A, S, accountElse, rebind) and the core's answer.
 Claim ==
     /\ st.hp = "clm"
     /\ \/ /\ st.ts \in {"cancelled", "done"}
-          /\ st' = [st EXCEPT !.hp = "end", !.endk = IF st.ts = "cancelled" THEN "stopped" ELSE IF st.sn THEN "prompted" ELSE "noticed",
+          /\ st' = [st EXCEPT !.hp = "end", !.endk = IF st.ts = "cancelled" THEN "stopped" ELSE IF st.took > 0 THEN "prompted" ELSE "noticed",
                               !.ev = @ \cup {<<"stopped", 0>>}]
        \/ /\ st.ts \in {"queued", "active"} /\ ~Held(st)
           /\ \/ \* the account is refused: data, nothing written
@@ -181,7 +195,7 @@ Claim ==
                    ELSE st' = [st EXCEPT !.hp = "ens", !.rb = 0, !.skip = @ \cup {st.pa}, !.nrf = @ + 1, !.ev = @ \cup {<<"refused", st.pa>>}]
              \/ \* `have`: another session is bound; load it, or keep P's and rebind
                 /\ ~(~CorePicks /\ Refuses(st))
-                /\ st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st)
+                /\ ~Wake /\ st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st)
                 /\ IF Over(st.nsr, 2) THEN st' = Park(st)
                    ELSE IF ReloadAlwaysNew
                    THEN \E f \in Ids \ Used(st) :
@@ -193,10 +207,11 @@ Claim ==
                    ELSE st' = [st EXCEPT !.nsr = @ + 1, !.rb = IF CanRebind THEN st.cb ELSE 0, !.ev = @ \cup {<<"have", 0>>}]
              \/ \* the claim: bind (or rebind) in its transaction; a lost reply leaves the claim there
                 /\ ~(~CorePicks /\ Refuses(st))
-                /\ ~(st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st))
-                /\ LET b == [st EXCEPT !.cb = st.pl, !.cl = "run", !.clS = st.pl, !.clP = st.pp, !.clA = CoreAccount(st),
+                /\ ~(~Wake /\ st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st))
+                /\ LET b == [st EXCEPT !.cb = IF Wake THEN (IF WakeInserts /\ st.cb = 0 THEN st.pl ELSE st.cb) ELSE st.pl,
+                                       !.viol = IF Wake /\ WakeInserts /\ st.cb = 0 THEN @ \cup {"wakerow"} ELSE @, !.cl = "run", !.clS = st.pl, !.clP = st.pp, !.clA = CoreAccount(st),
                                        !.ts = "active", !.rd = IF st.cl = "run" THEN @ ELSE FALSE,
-                                       !.ev = IF st.cb /= 0 /\ st.cb /= st.pl THEN @ \cup {<<"rebound", 0>>} ELSE @] IN
+                                       !.ev = IF ~Wake /\ st.cb /= 0 /\ st.cb /= st.pl THEN @ \cup {<<"rebound", 0>>} ELSE @] IN
                    \/ /\ st.nlost < MaxLost
                       /\ st' = [b EXCEPT !.nlost = @ + 1, !.ev = @ \cup {<<"lostreply", 0>>}]
                    \/ /\ CoreAccount(st) = st.pa
@@ -244,8 +259,8 @@ Ok5(s) ==
       [] Step5 = "nopid" -> s.cl = "run" /\ s.ts = "active" /\ s.clS = s.pl
       [] OTHER -> TRUE
 
-\* 5. just before the prompt: hostclaim.prompt {claim, session, pid, account}. The core checks that the claim is running and
-\* names them and, in the same step, marks the turn prompted. The host writes the prompt only on its ok.
+\* 5. just before the prompt: the host checks the claim answer (running, names S, P's pid and A) and saves the send record
+\* "sending" durably (SendRecord.tla). No core call marks the turn: redeemedBefore cancels a redeemed turn the host forgot.
 Prompt ==
     /\ st.hp = "p5"
     /\ \/ /\ ~Alive(st, st.pp)
@@ -254,35 +269,40 @@ Prompt ==
        \/ /\ Alive(st, st.pp) /\ ~Ok5(st) /\ LeftOK(st)
           /\ st' = [Left(st) EXCEPT !.hp = "ens", !.ev = @ \cup {<<"gaveup", 0>>}]
        \/ /\ Alive(st, st.pp) /\ Ok5(st)
-          /\ st' = [st EXCEPT !.sn = TRUE, !.hp = "p6", !.ev = @ \cup {<<"marked", 0>>}]
+          /\ st' = [st EXCEPT !.rec = "sending", !.hp = "p6", !.ev = @ \cup {<<"marked", 0>>}]
 
-\* 5b. the prompt is written. The engine takes it, or refuses it because the account is out (the exit report clears the mark).
+\* 5b. the prompt is written. The engine takes it ("received"), or refuses it empty because the account is out.
 PromptSend ==
     /\ st.hp = "p6"
-    /\ \/ /\ ~Alive(st, st.pp)   \* gone between the mark and the write: the turn stays marked, never prompted twice
-          /\ st' = [Release(st) EXCEPT !.hp = "ens", !.ev = @ \cup {<<"diedmarked", 0>>}]
+    /\ \/ /\ ~Alive(st, st.pp)   \* gone before the write: nothing was written, the record goes back to starting
+          /\ st' = [Release(st) EXCEPT !.rec = "starting", !.hp = "ens", !.ev = @ \cup {<<"diedmarked", 0>>}]
        \/ /\ Alive(st, st.pp)
           /\ LET g == ~(st.cl = "run" /\ st.ts = "active" /\ st.rd /\ st.clS = st.pl /\ st.clP = st.pp /\ st.clA = st.pa)
                  w == st.wr /= "none" \/ st.cl = "term"
-                 h == st.lastp /= 0 /\ st.pl /= st.lastp /\ Loadable(st, st.lastp, st.pp, st.pa)
+                 h == ~Wake /\ st.lastp /= 0 /\ st.pl /= st.lastp /\ Loadable(st, st.lastp, st.pp, st.pa)
                  v == st.viol \cup (IF g THEN {"guard"} ELSE {}) \cup (IF w THEN {"writer"} ELSE {})
                                \cup (IF h THEN {"history"} ELSE {})
              IN \/ /\ st.pa \in st.tOut   \* the engine refuses: the account is out
-                   /\ st' = [Release([st EXCEPT !.sn = FALSE]) EXCEPT !.viol = v, !.ran = @ \cup {st.pa}, !.skip = @ \cup {st.pa},
+                   /\ st' = [Release(st) EXCEPT !.rec = "starting", !.viol = v, !.ran = @ \cup {st.pa}, !.skip = @ \cup {st.pa},
                                                 !.hp = "ens", !.ev = @ \cup {<<"rejected", st.pa>>}]
                 \/ /\ st.pa \notin st.tOut
-                   /\ st' = [st EXCEPT !.viol = v, !.took = @ + 1, !.tx[st.pl] = TRUE, !.wr = "host", !.hp = "wrote",
+                   /\ st' = [st EXCEPT !.viol = v, !.took = @ + 1, !.tx[st.pl] = TRUE, !.rec = "received", !.wr = "host", !.hp = "wrote",
                                        !.ev = @ \cup {<<"prompted", 0>>}]
 
 \* the answer is written; the claim ends. A process that dies writing: the core does not requeue a turn whose prompt was taken.
 Finish ==
     /\ st.hp = "wrote"
     /\ \/ /\ Alive(st, st.pp)
-          /\ st' = [(IF Ours(st) THEN Unclaim(st) ELSE st) EXCEPT !.wr = "none", !.ts = "done", !.lastp = st.pl, !.hp = "end",
-                                                                   !.endk = "prompted"]
-       \/ /\ ~Alive(st, st.pp)
-          /\ st' = [Release(st) EXCEPT !.wr = "none", !.hp = "ens",
+          /\ st' = [(IF Ours(st) THEN Unclaim(st) ELSE st) EXCEPT !.wr = "none", !.ts = "done", !.rec = "none",
+                                                                   !.lastp = IF Wake THEN @ ELSE st.pl, !.hp = "end", !.endk = "prompted"]
+       \/ /\ ~Alive(st, st.pp)   \* the engine died writing: a visible failed end, never a second prompt
+          /\ st' = [Release(st) EXCEPT !.wr = "none", !.rec = "none", !.hp = "end", !.endk = "failed", !.ts = "done",
                                        !.ev = @ \cup {<<"diedwriting", 0>>}]
+
+\* An engine that outlives the host writes on and ends the turn; the host that crashed shows "resumed".
+OrphanFinish ==
+    /\ st.hp = "end" /\ st.wr = "host"
+    /\ st' = [(IF Ours(st) THEN Unclaim(st) ELSE st) EXCEPT !.wr = "none", !.ts = "done", !.lastp = IF Wake THEN @ ELSE st.pl]
 
 Unpark ==
     /\ st.hp = "park"
@@ -291,7 +311,8 @@ Unpark ==
 \* ------------------------------------------------------------------ core and world
 Reap ==   \* a running claim whose process is gone ends
     /\ st.cl = "run" /\ st.clP \in st.dead /\ st.wr /= "host"
-    /\ st' = Unclaim(st)
+    \* redeemedBefore: a redeemed turn whose host is gone is cancelled, not requeued
+    /\ st' = IF st.rd /\ ~Rebegin THEN [Unclaim(st) EXCEPT !.ts = "cancelled"] ELSE Unclaim(st)
 
 TermEnd ==
     /\ st.cl = "term"
@@ -326,21 +347,29 @@ CoreEnds ==   \* the core ends the claim while the process lives (a lease, a rea
 TermStart ==   \* a terminal claims the conversation between two steps of the start
     /\ st.hp /= "end" /\ st.nterm < MaxTerm /\ st.cl = "none" /\ st.wr = "none" /\ st.ts \notin {"done", "cancelled"}
     /\ st' = [st EXCEPT !.cl = "term", !.wr = "term", !.nterm = @ + 1]
-HostCrash ==
+HostCrash ==   \* the host process dies: its item is dropped (or, broken, begun again); an engine writing outlives it
     /\ st.hp /= "end" /\ st.ncr < MaxCrash
-    /\ st' = [st EXCEPT !.dead = IF Alive(st, st.pp) THEN @ \cup {st.pp} ELSE @, !.wr = IF @ = "host" THEN "none" ELSE @,
-                        !.hp = "ens", !.skip = {}, !.hm = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0,
-                        !.pp = 0, !.pa = 0, !.pl = 0, !.ncr = @ + 1, !.ev = @ \cup {<<"hostcrash", 0>>}]
+    /\ \/ /\ Rebegin
+          /\ st' = [st EXCEPT !.dead = IF Alive(st, st.pp) THEN @ \cup {st.pp} ELSE @, !.wr = IF @ = "host" THEN "none" ELSE @,
+                              !.hp = "ens", !.skip = {}, !.hm = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0,
+                              !.pp = 0, !.pa = 0, !.pl = 0, !.rec = "starting", !.ncr = @ + 1, !.ev = @ \cup {<<"hostcrash", 0>>}]
+       \/ /\ ~Rebegin
+          /\ st' = [st EXCEPT !.dead = IF Alive(st, st.pp) /\ st.wr /= "host" THEN @ \cup {st.pp} ELSE @,
+                              !.hp = "end", !.rec = "none", !.ncr = @ + 1, !.ev = @ \cup {<<"hostcrash", 0>>},
+                              !.endk = CASE st.rec = "starting" -> "notsent" [] st.rec = "sending" -> "maybe" [] OTHER -> "resumed"]
+LaneRebind == \E x \in Ids \ Used(st) :   \* another lane of the conversation (or a terminal) binds a session of its own
+    /\ st.hp /= "end" /\ st.nlane < MaxLane /\ st.cl = "none" /\ st.wr = "none" /\ st.ts \notin {"done", "cancelled"}
+    /\ st' = [st EXCEPT !.cb = x, !.nlane = @ + 1, !.ev = @ \cup {<<"lanerebind", 0>>}]
 
 HostSteps == EnsureProc \/ EnsureSession \/ Enqueue \/ Claim \/ Redeem \/ Sync \/ Prompt \/ PromptSend \/ Finish \/ Unpark
-CoreSteps == Reap \/ TermEnd
-World == GoOut \/ Recover \/ CoreLearn \/ HostLearn \/ HostMark \/ ProcDie \/ Stop \/ CoreEnds \/ TermStart \/ HostCrash
+CoreSteps == Reap \/ TermEnd \/ OrphanFinish
+World == GoOut \/ Recover \/ CoreLearn \/ HostLearn \/ HostMark \/ ProcDie \/ Stop \/ CoreEnds \/ TermStart \/ HostCrash \/ LaneRebind
 
 Next == HostSteps \/ CoreSteps \/ World
 
 Spec == Init /\ [][Next]_st
         /\ WF_st(EnsureProc) /\ WF_st(EnsureSession) /\ WF_st(Enqueue) /\ WF_st(Claim) /\ WF_st(Redeem)
-        /\ WF_st(Sync) /\ WF_st(Prompt) /\ WF_st(PromptSend) /\ WF_st(Finish) /\ WF_st(Unpark) /\ WF_st(Reap) /\ WF_st(TermEnd)
+        /\ WF_st(Sync) /\ WF_st(Prompt) /\ WF_st(PromptSend) /\ WF_st(Finish) /\ WF_st(Unpark) /\ WF_st(Reap) /\ WF_st(TermEnd) /\ WF_st(OrphanFinish)
 
 \* ------------------------------------------------------------------ what must hold
 TypeOK ==
@@ -348,7 +377,8 @@ TypeOK ==
     /\ st.hp \in {"ens", "ens2", "enq", "clm", "red", "syn", "p5", "p6", "wrote", "park", "end"}
     /\ st.cl \in {"none", "run", "term"} /\ st.wr \in {"none", "host", "term"}
     /\ st.ts \in {"none", "queued", "active", "done", "cancelled"} /\ st.tid \in 1..NT
-    /\ st.viol \subseteq {"guard", "writer", "history", "second"}
+    /\ st.viol \subseteq {"guard", "writer", "history", "second", "wakerow"}
+    /\ st.rec \in {"none", "starting", "sending", "received"}
 
 \* S1. A prompt goes out only under a running claim that names that session, that process and that account.
 PromptGuarded == "guard" \notin st.viol
@@ -360,9 +390,16 @@ OneWriter == "writer" \notin st.viol /\ (st.wr = "host" => (st.cl = "run" \/ st.
 OneNewSession == "second" \notin st.viol
 \* S5. A conversation's prompted session is loaded again whenever it can be (on a backup account too).
 HistoryKept == "history" \notin st.viol
-\* S6. One notice, and only when no account is safe; a start ends only prompted, stopped or noticed.
+\* S6. One notice, only when no account is safe. Never silent: every start ends prompted, stopped, noticed, failed or with a line the
+\* person sees ("wasn't sent", "may not have been sent", "resumed").
 EndsRight == /\ st.notices <= 1
-             /\ st.hp = "end" => (st.endk \in {"prompted", "stopped"} \/ (st.endk = "noticed" /\ Safe = {}))
+             /\ st.hp = "end" => (st.endk \in {"prompted", "stopped", "failed", "notsent", "maybe", "resumed"}
+                                 \/ (st.endk = "noticed" /\ Safe = {}))
+\* S7. "Wasn't sent" is never a lie, and "resumed" goes only to an agent that took the message.
+NotSentTrue == st.endk = "notsent" => st.took = 0
+ResumeKnown == st.endk = "resumed" => st.took = 1
+\* S8. A wake writes no session row.
+NoWakeRow == "wakerow" \notin st.viol
 \* L1. A start ends (prompted, stopped or noticed), whatever the host does in between.
 Progress == (st.hp /= "end") ~> (st.hp = "end")
 
@@ -393,5 +430,10 @@ NeverMarked == <<"marked", 0>> \notin st.ev
 NeverDiedMarked == <<"diedmarked", 0>> \notin st.ev
 NeverOut1 == <<"goout", 1>> \notin st.ev
 NeverOut2 == <<"goout", 2>> \notin st.ev
+NeverNotSent == st.endk /= "notsent"
+NeverMaybe == st.endk /= "maybe"
+NeverResumed == st.endk /= "resumed"
+NeverLaneRebind == <<"lanerebind", 0>> \notin st.ev
+NeverFailed == st.endk /= "failed"
 NeverStopped == <<"stopped", 0>> \notin st.ev
 =============================================================================
