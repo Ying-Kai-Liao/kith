@@ -3328,3 +3328,7 @@ fn a_cut_off_routine_run_has_its_own_notice_and_no_other() {
 #[cfg(test)]
 #[path = "writer_thread_backup_tests.rs"]
 mod thread_backup_tests;
+
+#[cfg(test)]
+#[path = "writer_cross_engine_tests.rs"]
+mod cross_engine_tests;

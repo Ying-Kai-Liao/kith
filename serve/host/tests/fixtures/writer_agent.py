@@ -9,7 +9,8 @@ anything else is echoed.
 
 A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
 `none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions (noted in closes.jsonl), or with `fail-close` says no. `fail-new` refuses the next `session/new`.
-What was done to which session is in events.jsonl.
+What was done to which session is in events.jsonl. All of that holds for a `codex` process too (below), which reports the same
+mode names.
 
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
@@ -19,6 +20,12 @@ A folder with a file `hang-once` holds the next prompt as HANG does.
 A folder with a file `limit-once` answers its next prompt as an account out of usage would (and removes the file).
 
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
+
+The engine a process runs as is the launch's `KITH_PROVIDER` (`codex`, else Claude), and its backup entry `KITH_BACKUP`: a process of the
+`codex` engine names its sessions `codex-...`, loads only those, and a Claude one loads only the others (a real engine cannot load
+another's session: "Resource not found"). Every `session/new`, `session/load` and `session/prompt` is appended to `calls.jsonl`
+with the engine, the entry, the process id and whether the request carried Claude's `_meta` (a Codex one takes ACP's own parameters).
+The stand-in kernel of the cross-engine tests (`kernel_engines.py`) is what puts those variables in a launch; the plain one puts none.
 
 A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
 `session/load` of one without is "Resource not found". Its `session/new` answers `sess-<folder>` first and `sess-<folder>-<n>` after.
@@ -33,7 +40,16 @@ import time
 lock = threading.Lock()
 cancel = threading.Event()
 folder = os.path.basename(os.getcwd())
-sid = "sess-" + folder
+engine = "codex" if os.environ.get("KITH_PROVIDER") == "codex" else "claude"
+backup = os.environ.get("KITH_BACKUP") or None
+# Only a codex process names its sessions apart from the rest, so a test that never launches one sees the same ids as before.
+sid = ("codex-" if engine == "codex" else "") + "sess-" + folder
+
+
+def note(method, m):
+    with open("calls.jsonl", "a") as log:
+        log.write(json.dumps({"method": method, "engine": engine, "backup": backup, "pid": os.getpid(),
+                              "session": m["params"].get("sessionId"), "meta": "_meta" in m["params"]}) + "\n")
 
 
 def send(value):
@@ -68,6 +84,7 @@ def event(what, session):
 
 def prompt(m):
     session = m["params"]["sessionId"]
+    note("session/prompt", m)
     text = "".join(p.get("text", "") for p in m["params"]["prompt"])
     with open("prompts.jsonl", "a") as log:
         log.write(json.dumps(text) + "\n")
@@ -122,6 +139,7 @@ for line in sys.stdin:
             can["sessionCapabilities"] = {"close": {}}
         send({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": can}})
     elif method == "session/new":
+        note("session/new", m)
         # Held while the file is there, so a test can look at the host before it has the new session.
         if os.path.exists("hold-new"):
             open("new-held", "w").close()
@@ -141,10 +159,13 @@ for line in sys.stdin:
         event("new", made)
         send({"id": m["id"], "result": {"sessionId": made, "modes": modes("wider-new")}})
     elif method == "session/load":
+        note("session/load", m)
         event("load", m["params"]["sessionId"])
         with open("loads.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["sessionId"]) + "\n")
-        if os.path.exists("strict-load") and not os.path.exists("transcript-" + m["params"]["sessionId"]):
+        if m["params"]["sessionId"].startswith("codex-") != (engine == "codex"):
+            send({"id": m["id"], "error": {"code": -32002, "message": "Resource not found"}})
+        elif os.path.exists("strict-load") and not os.path.exists("transcript-" + m["params"]["sessionId"]):
             send({"id": m["id"], "error": {"code": -32002, "message": "Resource not found"}})
         else:
             send({"id": m["id"], "result": {"modes": modes("wider-load")}})

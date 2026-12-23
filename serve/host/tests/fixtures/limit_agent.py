@@ -7,7 +7,9 @@ The account it runs as comes from KITH_BACKUP (the chain entry the stub kith lau
 Claude's `_claude/rateLimit` update with status `rejected` first, and then fails with no category at all; `both` does
 that and fails with the category (a spent plan as Claude's adapter reports it); `error` alone is a throttle. A prompt
 containing FILL95 answers, and reports the 5-hour window 97% used (resetting in 30 minutes). Every request is appended
-to `requests.jsonl` with the account that got it and the process id. Launched for Codex (KITH_PROVIDER), it answers as
+to `requests.jsonl` with the account that got it and the process id. A session is named `<account>-s<n>`, with any `:` as
+`-` (the core's lock key refuses one); with a file `uuid-ids` it is a UUID, logged to `sessions.jsonl` with its account.
+`modes.json` sets the modes sessions report and what `session/set_mode` does (see `control`). Launched for Codex (KITH_PROVIDER), it answers as
 codex-acp does: its sessions list modes, a model option and effort levels. While the file `die` names its account, a Codex
 one exits instead of answering `session/set_config_option`.
 """
@@ -15,6 +17,7 @@ import json
 import os
 import sys
 import time
+import uuid
 
 entry = os.environ.get("KITH_BACKUP", "")
 # The agent's main account when it isn't the default login (`claude:home`): named as itself.
@@ -82,7 +85,13 @@ for line in sys.stdin:
         send({"id": message["id"], "result": result})
     elif method == "session/new":
         sessions += 1
-        send({"id": message["id"], "result": {"sessionId": f"{account.replace(':', '-')}-s{sessions}", **session_answer("new")}})
+        made = f"{account.replace(':', '-')}-s{sessions}"
+        if os.path.exists("uuid-ids"):
+            # A real engine's ids (UUIDs). Which account made which is in `sessions.jsonl`.
+            made = str(uuid.uuid4())
+            with open("sessions.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps({"account": account, "session": made}) + "\n")
+        send({"id": message["id"], "result": {"sessionId": made, **session_answer("new")}})
     elif method == "session/set_mode" and control().get("exit") == account:
         sys.exit(1)
     elif method == "session/set_mode" and control().get("refuse"):
