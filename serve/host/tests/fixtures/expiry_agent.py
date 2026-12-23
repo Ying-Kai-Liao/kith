@@ -35,7 +35,8 @@ def ask(options):
 
 
 def turn(request):
-    text = request["params"]["prompt"][0]["text"]
+    # The host puts its own blocks (profile, context) around the message.
+    text = " ".join(block.get("text", "") for block in request["params"]["prompt"])
     if "PLAIN" in text:
         say("plain reply")
     else:

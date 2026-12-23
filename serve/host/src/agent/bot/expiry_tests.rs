@@ -1,4 +1,5 @@
-//! An approval card nobody answers, on a real actor with a fixture ACP agent (`tests/fixtures/expiry_agent.py`).
+//! An approval card nobody answers, on a real actor: a kith agent (a stand-in kernel, `tests/fixtures/kernel_agents.py`)
+//! whose ACP agent is a fixture (`tests/fixtures/expiry_agent.py`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -16,7 +17,11 @@ const NOTICE: &str = "Nobody answered this request in time, so it was turned dow
 
 struct Rig {
     hub: Arc<Hub>,
+    /// The bot's folder, where its agent process runs.
+    home: PathBuf,
     dir: PathBuf,
+    /// The stand-in kernel is the process's one (`hq::TEST_KERNEL_BIN`): held for the test.
+    _one: tokio::sync::MutexGuard<'static, ()>,
 }
 
 impl Drop for Rig {
@@ -35,19 +40,31 @@ impl Rig {
 
     /// A hub that has not started: no actor runs.
     fn cold() -> Self {
+        // Another test may hold the kernel (each test has its own runtime, so waiting on this thread is fine).
+        let one = loop {
+            match crate::remote::account::ONE_AT_A_TIME.try_lock() {
+                Ok(guard) => break guard,
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        *crate::agent::hq::TEST_KERNEL_BIN.lock().unwrap() =
+            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kernel_agents.py"));
         let dir = std::env::temp_dir().join(format!("kith-expiry-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let home = dir.join("bot");
+        std::fs::create_dir_all(&home).unwrap();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let agent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expiry_agent.py");
+        // The stand-in kernel puts an agent named `<test folder>.bot` in `<tmp>/<test folder>/bot`.
+        let name = format!("{}.bot", dir.file_name().unwrap().to_string_lossy());
         let cfg: BotConfig = serde_json::from_value(json!({
-            "id": "bot", "name": "bot", "backend": "fixture", "cwd": dir, "tasks": false,
+            "id": "bot", "name": "bot", "backend": "fixture", "cwd": home, "tasks": false, "hqAgent": name,
             "command": crate::shell::python(&agent), "notify": false,
         }))
         .unwrap();
         store.save_bot(&cfg).unwrap();
         let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
         let hub = Hub::new(store, "expiry-test".into(), identity, "test-token".into(), 19224);
-        Self { hub, dir }
+        Self { hub, home, dir, _one: one }
     }
 
     async fn send(&self, text: &str) {
@@ -152,7 +169,7 @@ async fn the_same_ask_after_the_deadline_turns_the_old_request_down() {
     let r = Rig::new();
     let old = r.asked("AGAIN").await;
     r.hub.store.card_lapse(&old.id);
-    std::fs::write(r.dir.join("again"), "").unwrap();
+    std::fs::write(r.home.join("again"), "").unwrap();
     r.until("the old request's notice", |r| r.notices() == 1).await;
     let new = r.card();
     assert_ne!(new.id, old.id);
