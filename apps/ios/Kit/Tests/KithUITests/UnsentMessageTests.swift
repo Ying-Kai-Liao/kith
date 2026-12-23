@@ -204,7 +204,8 @@ private func failedEntry(_ nonce: String, files: [String]) -> Entry {
     next.retry(failed)
     #expect(next.lastError == nil)
     #expect(await until { await second.uploadBodies.count == 2 })
-    let uploads = try await second.uploadBodies.map { try #require(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+    let bodies = await second.uploadBodies
+    let uploads = try bodies.map { try JSONSerialization.jsonObject(with: $0) as? [String: Any] ?? [:] }
     #expect(uploads.map { $0["name"] as? String } == ["clip.mov", "a.txt"])
     #expect(uploads.map { ($0["data"] as? String).flatMap { Data(base64Encoded: $0) } } == [shared, Data([1, 2, 3])])
     // Still on the phone while it is on its way, and gone once the computer has it.

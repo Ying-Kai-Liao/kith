@@ -422,7 +422,8 @@ public final class BotStore {
 
 /// A file picked in the composer, sent with the next message.
 public struct OutgoingFile: Identifiable, Sendable {
-    public let id = UUID()
+    /// Set again only for a file read back from `UnsentFiles`, which the saved entry names by this id.
+    public internal(set) var id = UUID()
     public let name: String
     public let data: Data
 
