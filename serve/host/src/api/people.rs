@@ -442,12 +442,16 @@ fn finish_invite(hub: &Arc<Hub>, agents: &BTreeMap<String, String>, reserved: Re
     let web_link = web_origin.map(|o| format!("{o}/join#c={cid}&i={invite_id}&t={token}"));
     // The cloud's page opens the app (or says how to get it); the token stays in the fragment here too.
     let page_link = cloud_url.map(|u| format!("{}/i/{cid}/{invite_id}#t={token}", cloud::links_base(&u)));
-    // `link` is what the share sheets show: the page link first, because it opens the installed app; the page offers the
-    // browser join to everyone else. Then the web link (a configured web client), else the app link.
-    let link = page_link.as_deref().or(web_link.as_deref()).unwrap_or(&app_link);
+    let link = shared_link(page_link.as_deref(), web_link.as_deref(), &app_link);
     Ok(json!({"inviteId": invite_id, "link": link, "appLink": app_link, "kithLink": app_link, "webLink": web_link,
         "pageLink": page_link,
         "expiresAt": invite.expires_at, "personId": person}))
+}
+
+/// What the share sheets show as `link`: the page link first, because it opens the installed app (the page offers the
+/// browser join to everyone else); then the web link (a configured web client); else the app link.
+pub(super) fn shared_link<'a>(page: Option<&'a str>, web: Option<&'a str>, app: &'a str) -> &'a str {
+    page.or(web).unwrap_or(app)
 }
 
 /// The invites, each with the rooms it names and whether each is done (joined, or the room was gone). A part not done

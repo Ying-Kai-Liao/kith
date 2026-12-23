@@ -1270,3 +1270,12 @@ async fn a_failing_step_card_is_the_owners_alone() {
     call(&r, &Caller::Local, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap();
     assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "answered");
 }
+
+#[test]
+fn shared_link_prefers_the_page_then_the_web_then_the_app() {
+    use super::people::shared_link;
+    assert_eq!(shared_link(Some("p"), Some("w"), "a"), "p");
+    assert_eq!(shared_link(None, Some("w"), "a"), "w");
+    assert_eq!(shared_link(Some("p"), None, "a"), "p");
+    assert_eq!(shared_link(None, None, "a"), "a");
+}
