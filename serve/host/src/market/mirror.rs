@@ -817,6 +817,9 @@ mod tests {
         sync(&target, &[], &[DRIVE.to_owned()]).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"kind":"mcp"}"#);
         assert!(!serves(&target, DRIVE), "so a guest can't be told it is on");
+        std::fs::remove_file(&file).unwrap();
+        sync(&target, &[], &[DRIVE.to_owned()]).unwrap();
+        assert!(serves(&target, DRIVE), "once the name is free the guest's file is written");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

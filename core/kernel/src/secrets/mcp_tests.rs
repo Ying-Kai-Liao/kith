@@ -694,6 +694,8 @@ fn a_file_written_for_a_guest_serves_that_guest_and_nobody_else() {
     let mut t = tables();
     t["people"]["pat"] = json!({"name": "Pat"});
     t["people"]["sam-bot"] = json!({"bot_of": "sam"});
+    // the owner's own bot, with no row of its own
+    t["people"]["kai-bot"] = json!({"bot_of": "kai"});
     t["members"]["echo"]["pat"] = json!({"own_accounts": true});
     t["profiles"]["composio-googledrive/g-1"] = json!({"person": "sam", "by_person": true});
     t["grants"]["echo@sam"] = json!({"composio-googledrive": "composio-googledrive/g-1"});
@@ -705,11 +707,11 @@ fn a_file_written_for_a_guest_serves_that_guest_and_nobody_else() {
         "connector": {"id": "composio-googledrive", "kind": "composio", "guestOnly": true},
         "mcp": {"command": "kith", "args": ["serve", "mcp", "composio", "--connector", "composio-googledrive"]}
     });
-    let run = |name: &str, person: Option<&str>| {
+    let run_on = |t: &Value, name: &str, person: Option<&str>| {
         let h = Home::new(name);
         h.agent("echo", &[]);
         h.service("composio-googledrive", &file);
-        h.tables(&t);
+        h.tables(t);
         let mut env = h.env();
         let mut c = h.ctx();
         if let Some(p) = person {
@@ -725,14 +727,29 @@ fn a_file_written_for_a_guest_serves_that_guest_and_nobody_else() {
             .cloned()
             .collect::<Vec<_>>()
     };
+    let run = |name: &str, person: Option<&str>| run_on(&t, name, person);
     assert_eq!(run("guest-only-sam", Some("sam")), ["composio-googledrive"]);
     for (name, person) in [
         ("guest-only-owner", None),
         ("guest-only-kai", Some("kai")),
         ("guest-only-pat", Some("pat")),
         ("guest-only-bot", Some("sam-bot")),
+        ("guest-only-kai-bot", Some("kai-bot")),
         ("guest-only-room", Some("room-1")),
     ] {
         assert_eq!(run(name, person), Vec::<String>::new(), "{person:?}");
     }
+    // the agent is taken away from sam while pat's account keeps the file there
+    let mut unshared = t.clone();
+    unshared["members"]["echo"] = json!({"pat": {"own_accounts": true}});
+    unshared["profiles"]["composio-googledrive/g-2"] = json!({"person": "pat", "by_person": true});
+    unshared["grants"]["echo@pat"] = json!({"composio-googledrive": "composio-googledrive/g-2"});
+    assert_eq!(
+        run_on(&unshared, "guest-only-unshared", Some("sam")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        run_on(&unshared, "guest-only-still-pat", Some("pat")),
+        ["composio-googledrive"]
+    );
 }

@@ -1021,3 +1021,25 @@ async fn a_use_is_refused_unless_the_guests_next_run_could_get_the_server() {
     let _gone = Fake::start(drive_fake("EXPIRED")).await;
     assert!(ready(&core, "designer").await.unwrap_err().contains("signed out"));
 }
+
+#[tokio::test]
+async fn the_app_stays_while_any_guest_holds_it_and_goes_with_the_last() {
+    let store = guest_store();
+    let mut tables = view();
+    for (n, who) in [(1, "ben-now"), (2, "amy"), (3, "cat")] {
+        let profile = format!("{CONNECTOR}/g-{n}");
+        tables["profiles"][profile.as_str()] = json!({"person": who, "by_person": true});
+        tables["profile_incs"][profile.as_str()] = json!("0123456789abcdef");
+    }
+    // cat was removed: their account is closing and counts no more
+    tables["closing_profiles"][format!("{CONNECTOR}/g-3").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables);
+    let apps = || store.kv_get("composio.guest_apps").unwrap_or_default();
+    let held = json!([CONNECTOR]).to_string();
+    own_accounts::sync_apps(&store, &core).await.unwrap();
+    assert_eq!(apps(), held);
+    own_accounts::disconnect(&store, &core, "ben-now", &format!("{CONNECTOR}/g-1")).await.unwrap();
+    assert_eq!(apps(), held, "amy still holds it");
+    own_accounts::disconnect(&store, &core, "amy", &format!("{CONNECTOR}/g-2")).await.unwrap();
+    assert_eq!(apps(), "[]", "only a closing account is left");
+}
