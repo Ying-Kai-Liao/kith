@@ -160,11 +160,17 @@ impl Actor {
         tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "off-turn send failed: {what}");
         // After a room, an ask or a routine there is no lane of the person's to tell.
         let Some(lane) = self.off_lane.as_ref() else { return };
-        let text = format!("{} tried to {what} but couldn't: {error}", self.cfg.name);
+        let text = off_turn_line(&self.cfg.name, what, error, self.cfg.person.is_some());
         let turn = self.hub.store.max_turn(&lane.chat);
         let data = json!({"text": text, "style": NoticeStyle::Error, "author": self.cfg.id});
         self.hub.add_entry(lane, EntryKind::Notice, turn, &data);
     }
+}
+
+/// The notice for a send that failed. The error can name the owner's paths: an invited person or a room reads none of it.
+fn off_turn_line(name: &str, what: &str, error: &anyhow::Error, person: bool) -> String {
+    let why = if person { String::new() } else { format!(": {error}") };
+    format!("{name} tried to {what} but couldn't{why}")
 }
 
 /// What `send_file` was asked to send, for a notice: the given name, else the files' names.
@@ -177,5 +183,20 @@ pub(super) fn file_label(sources: &[String], name: Option<&str>) -> String {
         (Some(name), _) => format!("send {name}"),
         (None, [one]) => format!("send {one}"),
         (None, many) => format!("send {}", many.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::off_turn_line;
+
+    #[test]
+    fn a_failed_send_shows_the_error_to_the_owner_alone() {
+        let error = anyhow::anyhow!("/Users/nobody/secret.pdf: no such file");
+        assert_eq!(off_turn_line("Shop", "send a.pdf", &error, true), "Shop tried to send a.pdf but couldn't");
+        assert_eq!(
+            off_turn_line("Shop", "send a.pdf", &error, false),
+            "Shop tried to send a.pdf but couldn't: /Users/nobody/secret.pdf: no such file"
+        );
     }
 }

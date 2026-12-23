@@ -408,11 +408,8 @@ impl Actor {
                             self.hub.routines.release(&self.cfg.id);
                         }
                         Err(error) => {
-                            self.finish_routine(
-                                crate::routines::Status::Failed,
-                                Some(format!("Could not start routine: {error:#}")),
-                                None,
-                            );
+                            let detail = self.routine_start_failure(&error);
+                            self.finish_routine(crate::routines::Status::Failed, Some(detail), None);
                         }
                     }
                     continue;
@@ -521,15 +518,24 @@ impl Actor {
             self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
-        self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
+        if self.active_routine.is_some() {
+            let detail = self.routine_start_failure(e);
+            self.finish_routine(status, Some(detail), None);
+        }
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
             self.notice("Stopped.", NoticeStyle::Info);
         } else if let Some(none) = e.downcast_ref::<crate::agent::backups::NoAccount>() {
-            self.notice(&none.0, NoticeStyle::Info);
+            let text = if self.cfg.person.is_some() {
+                tracing::warn!(bot = %self.cfg.id, error = %none.0, "out of usage");
+                none.0.for_person()
+            } else {
+                none.0.to_string()
+            };
+            self.notice(&text, NoticeStyle::Info);
         } else if let Some(refused) = e.downcast_ref::<crate::agent::hq::Refused>() {
             // The kernel said no for this person (not a member any more, or over their budget): it says why.
-            self.notice(&format!("Couldn't run this agent for you: {refused}"), NoticeStyle::Error);
+            self.notice(&crate::limits::refusal_notice(&self.hub.store, &self.cfg, &refused.0), NoticeStyle::Error);
             // At their budget: the owner gets a card in this chat to add to it.
             crate::limits::guest_refused(
                 self.hub.clone(),
@@ -543,8 +549,16 @@ impl Actor {
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
         } else if !self.invite_sign_in(e) {
-            // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
-            self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            if self.cfg.person.is_some() {
+                // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
+                tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start the agent");
+                self.tell_person(NoticeStyle::Error, |owner| {
+                    format!("Couldn't start the agent. Try again in a moment; if it keeps happening, tell {owner}.")
+                });
+            } else {
+                // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
+                self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            }
         }
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
         // A host-native bot's refusal is final, like a Stop: its wake is dropped and its cards withdrawn, not offered
@@ -612,6 +626,16 @@ impl Actor {
             data["text"] = words(&owner).into();
             hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
         });
+    }
+
+    /// A routine that couldn't start says why in its run's notice, which an invited person reads in their chat: for
+    /// them it carries none of the error.
+    fn routine_start_failure(&self, e: &anyhow::Error) -> String {
+        if self.cfg.person.is_none() {
+            return format!("Could not start routine: {e:#}");
+        }
+        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start a routine");
+        "Could not start routine.".into()
     }
 
     pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {

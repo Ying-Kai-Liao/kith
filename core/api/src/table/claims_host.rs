@@ -6,7 +6,7 @@
 //! A conversation here is the core's row. An older host names it by the Claude session id it names its claim files by; a
 //! room's conversation is the core's own (`hostclaim.ensure` with `room`), and the session a turn prompts is the one the
 //! row is bound to on the account (`hostclaim.turn`: `sessionId` and `rebind`). A turn claim is only made by
-//! `hostclaim.turn` (`claim_next`, which picks the account); `hostclaim.claim` makes the terminal and `external` kinds.
+//! `hostclaim.turn` (`claim_next`, which records the account the host's process runs as and may refuse it); `hostclaim.claim` makes the terminal and `external` kinds.
 
 use super::build::*;
 
@@ -236,7 +236,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     host(
         "hostclaim.turn",
-        "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account: the core picks the account once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
+        "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account). The account is the one the host's process already runs as (`account`), recorded as it is: the core may refuse it, never swap it. Refusals come after the claim's own checks (revoked, stopped, held, waiting, budget), inside the claim's transaction: when `account` ran out of usage on this turn, or is really out in the core's marks (a `usage_95` mark and a usage reading alone are not), and `accountElse` holds an account that is neither out nor ran out on this turn, the answer is `{refused: account, account, outUntil, reason, why}` and nothing is written (no claim, no session row; the turn stays queued, its requeues unchanged): the host starts its process on another account and asks again. A turn that ran out on `account` with every `accountElse` entry out or tried is failed: `{status: exhausted, text}`. Anything else, including a missing or empty `accountElse` (an older host) or an account outside the agent's chain (a guest's), is accepted. Without `account` the core picks from its own marks (an error until accounts are switched). Accounts are compared without their `@model`. A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
         &[
             need("conversation", "string", "The session id."),
             need("turn", "int", "The turn."),
@@ -265,7 +265,12 @@ pub(super) const ROWS: &[Method] = &[
             opt(
                 "account",
                 "string",
-                "The account the host's warm process runs as. Used and recorded while accounts are not switched (the core does not pick then); ignored once the core owns account state.",
+                "The account the host's process runs as. Recorded as it is (the core may refuse it, see above); without it the core picks.",
+            ),
+            opt(
+                "accountElse",
+                "[string]",
+                "The other account ids the host could start this turn on. Only with it can the core refuse `account`.",
             ),
             opt("kernel", "string", "The kernel folder."),
             HOME,
