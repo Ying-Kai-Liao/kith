@@ -145,8 +145,8 @@ impl Hub {
 
     /// A command for a bot, delivered to the actor of the place it concerns: a message or a room turn to that
     /// place (started if it isn't running yet), a card's answer to the actor whose turn shows it, a group's stop to
-    /// the bot's actors in that group. Stop, an expired card, tool and settings changes and shutdown reach all of its actors; the
-    /// rest (routines, other bots' requests, a new session) go to its own chat.
+    /// the bot's actors in that group. Stop, an expired card, tool and settings changes and shutdown reach all of its
+    /// actors; the rest (routines, other bots' requests, a new session) go to its own chat.
     pub fn send_cmd(&self, bot_id: &str, cmd: Cmd) -> Result<()> {
         match cmd {
             // To the actor already talking there (a routine run in a thread), so one session never runs twice.
