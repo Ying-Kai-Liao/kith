@@ -68,11 +68,12 @@ struct PersonPageView: View {
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if removed == nil {
                 notifications
-                if let person, !person.agents.isEmpty {
-                    canUse(person)
-                    limits(person)
+                if let person {
+                    if !person.agents.isEmpty { canUse(person) }
+                    // A person can reach a project through a group alone, with no agent shared one to one.
+                    if !person.groupProjects.isEmpty { groupProjects(person) }
+                    if !person.agents.isEmpty { limits(person) }
                 }
-                if let person, !person.groupProjects.isEmpty { groupProjects(person) }
                 botsSection
                 if person != nil { activityRow }
                 removeButton
@@ -219,9 +220,9 @@ struct PersonPageView: View {
     private func groupProjects(_ person: HostPerson) -> some View {
         PageSection("Projects") {
             PageGrid {
-                ForEach(person.groupProjects, id: \.self) { item in
-                    PageRow(title: item.project, subtitle: "via \(item.roomName)", trailing: .none) {
-                        TileIcon(systemName: "folder")
+                ForEach(person.groupProjectRows) { item in
+                    PageRow(title: item.project, subtitle: "via \(item.rooms.joined(separator: ", "))", trailing: .none) {
+                        TileIcon(systemName: "arrow.triangle.branch")
                     }
                 }
             }
