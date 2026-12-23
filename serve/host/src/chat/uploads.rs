@@ -6,6 +6,8 @@ use crate::service;
 use crate::store::BotConfig;
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -56,6 +58,8 @@ const OWNER_MARK: &str = ".by";
 /// for an upload that isn't there.
 pub fn uploaded_by(root: &Path, upload: &str) -> Option<String> {
     let dir = dir(root, upload).ok()?;
+    // A mark read through a link would be another folder's.
+    real_dir(root, &dir).ok()?;
     std::fs::read_to_string(dir.join(OWNER_MARK)).ok()
 }
 
@@ -72,24 +76,35 @@ fn used_by(root: &Path, person: &str) -> u64 {
         .sum()
 }
 
-/// `uploads/<id>/`, made without following a symlink: the root and the folder must be real folders and the folder must
-/// resolve to a direct child of the root, so a link planted there can't send a write elsewhere.
-fn safe_dir(root: &Path, dir: &Path) -> Result<bool> {
-    std::fs::create_dir_all(root).context("creating the upload folder")?;
-    if std::fs::symlink_metadata(root).context("checking the upload folder")?.file_type().is_symlink() {
+fn not_link(folder: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(folder).context("checking the upload folder")?.file_type().is_symlink() {
         bail!("the upload folder is a symlink");
     }
-    let fresh = match std::fs::create_dir(dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e).context("creating the upload folder"),
-        made => made.is_ok(),
-    };
-    if std::fs::symlink_metadata(dir).context("checking the upload folder")?.file_type().is_symlink() {
-        bail!("the upload folder is a symlink");
-    }
+    Ok(())
+}
+
+/// The rule for an upload folder, read or written: the root and the folder are real folders and the folder resolves to a
+/// direct child of the root, so a link planted there can't send the host elsewhere. Links above the root are fine.
+fn real_dir(root: &Path, dir: &Path) -> Result<()> {
+    not_link(root)?;
+    not_link(dir)?;
     let (real_root, real_dir) = (root.canonicalize()?, dir.canonicalize()?);
     if real_dir.parent() != Some(real_root.as_path()) {
         bail!("the upload folder is outside the uploads folder");
     }
+    Ok(())
+}
+
+/// `uploads/<id>/`, made without following a symlink ([`real_dir`]).
+fn safe_dir(root: &Path, dir: &Path) -> Result<bool> {
+    std::fs::create_dir_all(root).context("creating the upload folder")?;
+    // Before the folder is made, so nothing is made through a linked root.
+    not_link(root)?;
+    let fresh = match std::fs::create_dir(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e).context("creating the upload folder"),
+        made => made.is_ok(),
+    };
+    real_dir(root, dir)?;
     Ok(fresh)
 }
 
@@ -180,6 +195,7 @@ pub fn append(
 /// A finished upload: its path and chat metadata.
 pub fn resolve(root: &Path, upload: &str) -> Result<(PathBuf, Value)> {
     let dir = dir(root, upload)?;
+    real_dir(root, &dir).context("unknown upload")?;
     let file = std::fs::read_dir(&dir)
         .context("unknown upload")?
         .filter_map(Result::ok)
@@ -200,12 +216,60 @@ pub fn path_of(root: &Path, meta: &Value) -> Option<PathBuf> {
 pub fn read(root: &Path, upload: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64)> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let (path, _) = resolve(root, upload)?;
-    let mut file = std::fs::File::open(&path).context("opening the upload")?;
-    let size = file.metadata().context("reading the upload")?.len();
+    let name = path.file_name().context("empty upload")?;
+    let mut file = open_file(root, &dir(root, upload)?, name).context("opening the upload")?;
+    // Asked of the open handle: what `resolve` saw may have been swapped since.
+    let meta = file.metadata().context("reading the upload")?;
+    if !meta.is_file() {
+        bail!("the upload is not a regular file");
+    }
+    let size = meta.len();
     file.seek(SeekFrom::Start(offset)).context("reading the upload")?;
     let mut data = Vec::with_capacity(len);
     file.take(len as u64).read_to_end(&mut data).context("reading the upload")?;
     Ok((data, size))
+}
+
+/// Opens `dir/name` for reading, `dir` being a folder directly in `root`, following no link in any of the three: each is
+/// opened relative to the one before it, so a link swapped in after [`resolve`] looked is refused too.
+#[cfg(unix)]
+fn open_file(root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let root = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(root)?;
+    let dir = open_at(&root, dir.file_name().unwrap_or_default(), libc::O_DIRECTORY)?;
+    // Without O_NONBLOCK a pipe put in the file's place would hold the open forever.
+    open_at(&dir, name, libc::O_NONBLOCK)
+}
+
+/// `openat` for reading the entry `name` of the open folder `dir`, a link refused.
+#[cfg(unix)]
+fn open_at(dir: &File, name: &OsStr, flags: libc::c_int) -> std::io::Result<File> {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = std::ffi::CString::new(name.as_bytes())?;
+    let flags = flags | libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `name` is NUL-terminated and `dir` stays open for the call.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a descriptor just opened, owned by nothing else.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Windows has no `openat`: the file is opened itself if it is a link and refused on the open handle, as `append` does.
+/// The folders are as [`resolve`] checked them.
+#[cfg(windows)]
+fn open_file(_root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::hqmem::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir.join(name))?;
+    if crate::hqmem::is_reparse_point(&file.metadata()?) {
+        return Err(std::io::Error::other("the upload is a link or a placeholder file (reparse point)"));
+    }
+    Ok(file)
 }
 
 /// What the agent reads after the message text.
@@ -336,6 +400,27 @@ mod tests {
         std::os::unix::fs::symlink(other.join(&theirs).join("secret.txt"), root.join(&id).join("a.txt")).expect("link");
         assert!(resolve(&root, &id).is_err(), "resolve");
         assert!(read(&root, &id, 0, 100).is_err(), "read");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// What `read` opens with: a link that appears after `resolve` has looked is refused by the open itself.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_follows_no_link() {
+        let (other, theirs) = elsewhere();
+        let secret = OsStr::new("secret.txt");
+        assert!(open_file(&other, &other.join(&theirs), secret).is_ok(), "a normal file opens");
+        let root = tmp();
+        std::os::unix::fs::symlink(&other, &root).expect("root link");
+        assert!(open_file(&root, &root.join(&theirs), secret).is_err(), "linked root");
+        std::fs::remove_file(&root).expect("unlink");
+        std::fs::create_dir_all(root.join("real")).expect("dir");
+        std::os::unix::fs::symlink(other.join(&theirs), root.join("linked")).expect("folder link");
+        assert!(open_file(&root, &root.join("linked"), secret).is_err(), "linked folder");
+        std::os::unix::fs::symlink(other.join(&theirs).join("secret.txt"), root.join("real").join("a.txt"))
+            .expect("file link");
+        assert!(open_file(&root, &root.join("real"), OsStr::new("a.txt")).is_err(), "linked file");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&other);
     }
