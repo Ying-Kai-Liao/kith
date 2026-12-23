@@ -307,3 +307,51 @@ fn several_first_callers_make_one_ledger() {
     assert!(sql.contains("runs.person as person"), "{sql}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Two requests, more than the old file's megabyte of tool results, and a third: every one of them is new, and the first two
+/// lie far before the size last read.
+fn other_requests(ids: [&str; 3]) -> String {
+    let mut text = format!("{}\n{}\n", request(ids[0]), request(ids[1]));
+    for _ in 0..20 {
+        text += &format!("{}\n", filler(64 * 1024));
+    }
+    text + &format!("{}\n", request(ids[2]))
+}
+
+#[test]
+fn a_transcript_replaced_by_a_longer_one_is_read_whole() {
+    let (p, root, file) = synced("replaced");
+    let before = std::fs::metadata(&file).unwrap().len();
+    std::fs::write(&file, other_requests(["c1", "c2", "c3"])).unwrap();
+    assert!(std::fs::metadata(&file).unwrap().len() > before);
+    let out = run(&p, &fixed_clock(), &args(&["sync"]));
+    assert_eq!(out.stdout, "synced 2 transcripts, 3 requests updated\n");
+    // b1, which was already counted, and the three
+    assert_eq!(spent(&p).stdout, "8.0000\n");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_transcript_cut_back_and_grown_again_is_read_whole() {
+    let (p, root, file) = synced("regrown");
+    let before = std::fs::metadata(&file).unwrap().len();
+    std::fs::write(&file, format!("{}\n{}\n", prompt("the job"), request("b1"))).unwrap();
+    append(&file, &other_requests(["d1", "d2", "d3"]));
+    assert!(std::fs::metadata(&file).unwrap().len() > before);
+    assert_eq!(spent(&p).stdout, "8.0000\n");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_line_half_written_at_the_last_read_does_not_cost_a_whole_read() {
+    let (p, root, file) = synced("half-tail");
+    let line = request("b2");
+    let (head, rest) = line.split_at(line.len() / 2);
+    append(&file, head);
+    let out = run(&p, &fixed_clock(), &args(&["sync"]));
+    assert_eq!(out.stdout, "synced 2 transcripts, 0 requests updated\n");
+    append(&file, &format!("{rest}\n"));
+    let out = run(&p, &fixed_clock(), &args(&["sync"]));
+    assert_eq!(out.stdout, "synced 2 transcripts, 1 requests updated\n");
+    let _ = std::fs::remove_dir_all(root);
+}

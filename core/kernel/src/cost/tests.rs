@@ -220,7 +220,7 @@ pub(super) fn hook_env(pairs: &[(&str, &str)], stdin: &str) -> Env {
 }
 
 /// A `runs` row: session, agent, version, via, person.
-pub(super) type Run = (
+type Run = (
     String,
     Option<String>,
     Option<String>,
@@ -228,7 +228,7 @@ pub(super) type Run = (
     Option<String>,
 );
 
-pub(super) fn runs(p: &Paths) -> Vec<Run> {
+fn runs(p: &Paths) -> Vec<Run> {
     let c = super::ledger::open(p).unwrap();
     let mut st = c
         .prepare("select session, agent, version, via, person from runs order by session")
@@ -427,7 +427,7 @@ fn the_clock_takes_epoch_seconds_and_iso_text() {
 
 /// A kernel folder whose `bin/kith-auth` prints `body` and exits `code`, whatever it is asked.
 #[cfg(unix)]
-pub(super) fn kernel_with_auth(p: &Paths, code: i32, body: &str) {
+fn kernel_with_auth(p: &Paths, code: i32, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let bin = p.kernel.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
