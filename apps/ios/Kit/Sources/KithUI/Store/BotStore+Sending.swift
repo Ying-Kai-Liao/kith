@@ -91,6 +91,8 @@ extension BotStore {
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
+            // The preview reads these: the upload ids `deliver` mints are not the local entry's.
+            for file in files { Self.cacheAttachment(file.id.uuidString, file.data) }
         }
         let local = Entry(
             id: "local-\(nonce)", seq: Int64.max, botId: botId, threadId: thread, rev: 0, kind: "user",
@@ -267,6 +269,9 @@ extension BotStore {
     public func attachmentData(_ file: Attachment, bot botId: String) async -> Data? {
         guard let url = Self.attachmentCache(file.id) else { return nil }
         if let data = try? Data(contentsOf: url) { return data }
+        // A message not delivered yet: the computer has no upload by this id to give back.
+        let local = entries[botId]?.contains { $0.id.hasPrefix("local-") && $0.data.attachments?.contains { $0.id == file.id } == true }
+        guard local != true else { return nil }
         guard let client = live, let data = try? await client.readUpload(botId: botId, id: file.id) else { return nil }
         Self.cacheAttachment(file.id, data)
         return data

@@ -937,6 +937,29 @@ private func helloJSON(version: String, protocolLevel: Int? = nil, minProtocol: 
     #expect(await fake.sent.isEmpty)
 }
 
+@MainActor @Test func aPhotoShowsWhileSendingAndItsUploadIsNeverAskedFor() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.direct))
+    await fake.holdSends()
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire(); Task { await fake.releaseSends() } }
+    await store.cacheReady()
+    store.setActive(true)
+    #expect(await until { await fake.subscribed })
+    await fake.emit(botEvent("b1", name: "Bot", rev: 1))
+    #expect(await until { store.connection == .online })
+    let bytes = Data([1, 2, 3])
+    store.send("look", to: "b1", files: [OutgoingFile(name: "photo.jpg", data: bytes)])
+    let attachment = try #require(store.chat("b1").first?.data.attachments?.first)
+    #expect(await store.attachmentData(attachment, bot: "b1") == bytes)
+
+    // The system may empty the cache: the computer still has no upload by this id to give back.
+    try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "kith-attachments/\(attachment.id)"))
+    #expect(await store.attachmentData(attachment, bot: "b1") == nil)
+    #expect(await !fake.calls.contains("readUpload"))
+}
+
 private func entryEvent(_ id: String, seq: Int, rev: Int, turn: Int = 5, text: String = "hi") -> String {
     #"{"type":"entry","entry":{"id":"\#(id)","seq":\#(seq),"botId":"b1","rev":\#(rev),"kind":"agent","turn":\#(turn),"data":{"text":"\#(text)","final":true},"createdAt":1,"updatedAt":1}}"#
 }
