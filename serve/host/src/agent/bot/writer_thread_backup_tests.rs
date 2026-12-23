@@ -29,10 +29,15 @@ impl Rig {
 
     /// The agent's chain is known, and the main account is out of usage (the backup answers).
     fn main_out(&self) {
+        self.main_out_by(crate::agent::backups::RATE_LIMIT);
+    }
+
+    /// The same, the mark being `reason` (the host's own 95% mark, or a rate limit an engine reported).
+    fn main_out_by(&self, reason: &str) {
         // The scripted core answers as the account the host's process runs on.
         self.w().account = "claude:backup".into();
         self.hub.backups.set_chain(&self.agent_name(), chain());
-        self.hub.backups.mark_out("claude", Some(self.hub.backups.now() + 3600), "rate_limit");
+        self.hub.backups.mark_out("claude", Some(self.hub.backups.now() + 3600), reason);
     }
 
     /// The main account answers again.
@@ -202,4 +207,26 @@ async fn a_reset_of_the_thread_on_the_backup_begins_the_turn_again_on_a_new_sess
     assert_ne!(rig.claimed().pop().unwrap(), old, "not the session that was reset");
     assert_eq!(rig.turns_cancelled(), 1, "the first claim given up");
     assert_eq!(now.2 - before.2, 1, "prompted once");
+}
+
+/// The user's case: nothing of the agent ran yet, the main account is out only by the host's own 95% mark, and the first message
+/// of a thread, then a second one in it, are answered on the backup: one session for the thread, none for the second message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_thread_with_the_main_account_out_by_the_95_mark_runs_once_then_again_on_the_same_session() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    rig.main_out_by(crate::agent::backups::USAGE_95);
+    rig.send("a", "first").await;
+    rig.until("the first reply", |r| r.replied("a", "first")).await;
+    rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+    let root = rig.first_message("a");
+    let before = rig.counts();
+    rig.say(&root, "one in the thread").await;
+    let session = one_new_session_one_turn(&rig, before);
+    let before = rig.counts();
+    rig.say(&root, "two in the thread").await;
+    let now = rig.counts();
+    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "a claim and a prompt, no new session");
+    assert_eq!(rig.claimed().pop().unwrap(), session, "the same session");
+    assert_eq!(rig.turns_cancelled(), 0);
 }
