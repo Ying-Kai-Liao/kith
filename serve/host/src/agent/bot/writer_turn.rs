@@ -358,6 +358,10 @@ impl Actor {
             let t = self.writer_turn(&core, &sid, off, rebind).await?;
             // Read before the claim: what step 7 compares the thread's stored session with on a backup account.
             let stored = self.stored_before_claim(lane);
+            // The account is known now (`writer_turn` picked it): a terminal on the thread holds the turn before it begins.
+            if stored.is_some() {
+                self.backup_thread_waits(lane).await?;
+            }
             let opens = t.room.as_ref().is_some_and(|r| r.get("budget").is_some());
             // Named by its session: the conversation is the session's id, so another session is another conversation.
             let named = t.session.is_none();
@@ -399,7 +403,18 @@ impl Actor {
             self.writer.run = Some(Run { run: running, conversation: sid.clone() });
             self.writer.renewed = false;
             match self.writer_step7(lane, &sid, restarted, off, stored.as_deref()).await {
-                Ok(None) => return Ok(true),
+                Ok(None) => {
+                    // A terminal that took the thread since the check above: its claim is on the main session, which this one (the
+                    // backup's) does not see. The claim ends with the process alive and the turn waits, as the core's `held` does.
+                    if stored.is_some()
+                        && let Err(wait) = self.backup_thread_waits(lane).await
+                    {
+                        self.writer_give_up(Rel::Left).await;
+                        self.begin_again();
+                        return Err(wait);
+                    }
+                    return Ok(true);
+                }
                 Ok(Some(next)) => {
                     moves += 1;
                     if moves >= 3 {
@@ -540,6 +555,19 @@ impl Actor {
                 self.begin_again();
                 Ok(Some(next))
             }
+        }
+    }
+
+    /// A turn on a backup account in a thread of the bot's own chat waits while a terminal holds the thread. The core says `held`
+    /// only for the session the turn claims, and that is the backup's own, which no terminal can have: the terminal holds the
+    /// thread's stored (main account's) session, so the thread's own gate is asked. Tried again on the tick (`Why::Retry`): the
+    /// core never parked the turn, so nothing would unpark it (`Why::Terminal` waits for that).
+    async fn backup_thread_waits(&self, lane: &crate::store::Lane) -> Result<()> {
+        let (Some(_), Some(root)) = (self.serving.as_ref(), self.slot(lane)) else { return Ok(()) };
+        match crate::terminal::send_gate(&self.hub, &lane.chat, &root, true).await {
+            Ok(crate::terminal::SendGate::Free) => Ok(()),
+            // Held by a terminal, or by a claim the gate cannot read or that is a bot's own on the main session: not now.
+            Ok(crate::terminal::SendGate::Waits) | Err(_) => Err(WriterWait { why: Why::Retry, turn: None }.into()),
         }
     }
 

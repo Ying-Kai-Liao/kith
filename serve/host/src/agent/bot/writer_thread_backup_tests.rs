@@ -293,3 +293,105 @@ async fn a_thread_in_a_room_runs_once_on_the_backup() {
     assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "no session made, one claim, one prompt");
     assert_eq!(rig.turns_cancelled(), 0);
 }
+
+// MARK: a terminal holds the thread while the backup answers
+
+impl Rig {
+    /// Claims the core holds for turns of the host (a seeded terminal claim is not one).
+    fn host_claims(&self) -> usize {
+        self.w().claims.iter().filter(|c| c.id < 900).count()
+    }
+
+    /// A terminal's claim on `conv` appears right after the core answers `method` (once).
+    fn terminal_takes_after(&self, method: &'static str, conv: &str) {
+        let (world, conv) = (self.world.clone(), conv.to_owned());
+        self.after(method, move || {
+            let mut w = world.lock().unwrap();
+            let id = i64::try_from(w.claims.len()).unwrap() + 900;
+            w.claims.push(super::C {
+                id,
+                conv,
+                state: "running".into(),
+                kind: "external".into(),
+                pid: Some(1),
+                started: None,
+                instance: None,
+                turn: None,
+            });
+        });
+    }
+
+    /// The thread gate reads who holds a session from the core, as in Writer mode (the rig's state folder reads claim files).
+    fn gate_reads_the_core(&self) {
+        crate::terminal::core_claims::enable(&self.dir.join("state"), super::folders(&self.dir));
+    }
+}
+
+/// A terminal takes the thread's stored (main account's) session after the message was accepted: the turn on the backup does not
+/// run (no claim, no session made, no prompt) until the terminal lets go, then it runs once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_terminal_on_the_stored_session_holds_the_turn_on_the_backup_until_it_ends() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    let root = rig.started(true).await;
+    let stored = rig.thread_session("a", &root).unwrap();
+    rig.main_out();
+    rig.gate_reads_the_core();
+    // After the message was accepted (its turn reads the epoch first), before the claim.
+    rig.terminal_takes_after("hostclaim.epoch", &stored);
+    let (made, claims, prompts) = (rig.made(), rig.host_claims(), rig.prompts_made());
+    rig.send_thread("a", &root, "on the backup").await;
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    // The backup's session is made before the wait (the account is picked first), and not again by the retries.
+    assert_eq!((rig.host_claims(), rig.prompts_made()), (claims, prompts), "no claim, no prompt under the terminal");
+    assert!(rig.made() - made <= 1, "at most the one session: {}", rig.made() - made);
+    assert!(rig.texts("a", "agent").iter().all(|t| !t.contains("on the backup")));
+    rig.end_seeded();
+    rig.until("the reply", |r| r.replied_in("a", &root, "on the backup")).await;
+    rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 3).await;
+    assert_eq!((rig.made() - made, rig.host_claims() - claims, rig.prompts_made() - prompts), (1, 1, 1));
+    assert_eq!(rig.turns_cancelled(), 0);
+    assert_ne!(rig.claimed().pop().unwrap(), stored, "the backup's own session");
+    assert_eq!(rig.thread_session("a", &root).as_deref(), Some(stored.as_str()));
+}
+
+/// The terminal takes the BACKUP's session instead (it resumed it): the core says held at the claim, and the turn waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_terminal_on_the_backups_session_holds_the_turn_as_the_core_says() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.gate_reads_the_core();
+    let root = rig.started(true).await;
+    rig.main_out();
+    rig.say(&root, "one on the backup").await;
+    let backup = rig.claimed().pop().unwrap();
+    rig.seed(&backup, "external", None);
+    let (made, prompts) = (rig.made(), rig.prompts_made());
+    rig.send_thread("a", &root, "two on the backup").await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!((rig.made(), rig.prompts_made()), (made, prompts), "nothing ran under the terminal");
+    rig.end_seeded();
+    rig.until("the reply", |r| r.replied_in("a", &root, "two on the backup")).await;
+    // What the terminal wrote is loaded back into the session (`newer_claim`), which the fixture agent cannot do for a session it
+    // already ran: it then starts another, as on the main account. The turn is prompted once, and never while the terminal held it.
+    assert_eq!(rig.prompts_made() - prompts, 1);
+    assert_eq!(rig.turns_cancelled(), 1, "the held claim was put back once");
+}
+
+/// A terminal takes the stored session between the claim and the sync: the claim is given up, the turn waits and runs once after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_terminal_that_takes_the_thread_after_the_claim_holds_the_turn_on_the_backup() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    let root = rig.started(true).await;
+    rig.gate_reads_the_core();
+    let stored = rig.thread_session("a", &root).unwrap();
+    rig.main_out();
+    let (made, prompts) = (rig.made(), rig.prompts_made());
+    rig.terminal_takes_after("hostclaim.redeem", &stored);
+    rig.send_thread("a", &root, "on the backup").await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(rig.prompts_made(), prompts, "not prompted under the terminal");
+    rig.end_seeded();
+    rig.until("the reply", |r| r.replied_in("a", &root, "on the backup")).await;
+    assert_eq!(rig.prompts_made() - prompts, 1, "prompted once");
+    assert!(rig.made() - made <= 2, "no session made per wait: {}", rig.made() - made);
+}
