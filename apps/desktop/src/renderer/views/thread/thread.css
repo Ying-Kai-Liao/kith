@@ -270,7 +270,7 @@
 }
 .message.agent .message-body {
   align-items: flex-start;
-  max-width: max(80px, min((100cqw + 32px) * 0.8 - 32px, 100cqw - 40px));
+  max-width: max(80px, 100cqw - 40px);
 }
 .bubble {
   padding: 8px 10px;
@@ -287,7 +287,8 @@
   overflow-wrap: anywhere;
 }
 .bubble.agent {
-  background: var(--chat-agent);
+  padding: 4px 0;
+  background: transparent;
 }
 .file-message-cards {
   display: grid;

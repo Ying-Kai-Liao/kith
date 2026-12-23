@@ -61,10 +61,9 @@ public struct ChatDockAction: Identifiable {
     }
 }
 
-/// How the send button looks. Additive: Crew home greys the arrow while the typed words lead to a room and spells
-/// out "Send" when nothing matches; chats keep `.ink`.
+/// The home dock names its action. Chats keep the ink arrow.
 public enum ChatDockSendStyle: Sendable {
-    case ink, muted, word
+    case ink, muted, word, open
 }
 
 /// The chat box: a floating Liquid Glass pill (54 pt). `+` opens Photos / Camera / Files; a text field; mic when
@@ -98,6 +97,8 @@ public struct ChatDock<Accessory: View>: View {
     let turns: Binding<Int>?
     let focus: FocusState<Bool>.Binding?
     let accessory: Accessory
+    let tools: AnyView?
+    let queue: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(text: Binding<String>, placeholder: String, showsCall: Bool = true, hasAttachment: Bool = false,
@@ -105,7 +106,8 @@ public struct ChatDock<Accessory: View>: View {
                 onPhotos: @escaping () -> Void = {}, onCamera: @escaping () -> Void = {}, onFiles: @escaping () -> Void = {},
                 sendStyle: ChatDockSendStyle = .ink, extraActions: [ChatDockAction] = [], micListening: Bool = false,
                 micWithText: Bool = false, canSend: Bool = true, showsPlus: Bool = true, stop: ChatDockStop? = nil,
-                turns: Binding<Int>? = nil, focus: FocusState<Bool>.Binding? = nil, @ViewBuilder accessory: () -> Accessory) {
+                turns: Binding<Int>? = nil, focus: FocusState<Bool>.Binding? = nil, tools: AnyView? = nil, queue: Bool = false,
+                @ViewBuilder accessory: () -> Accessory) {
         _text = text
         self.placeholder = placeholder
         self.showsCall = showsCall
@@ -125,6 +127,8 @@ public struct ChatDock<Accessory: View>: View {
         self.stop = stop
         self.turns = turns
         self.focus = focus
+        self.tools = tools
+        self.queue = queue
         self.accessory = accessory()
     }
 
@@ -136,29 +140,27 @@ public struct ChatDock<Accessory: View>: View {
         HStack(alignment: .bottom, spacing: 8) {
             VStack(spacing: 0) {
                 accessory
-                HStack(spacing: 4) {
-                    if showsPlus { plusMenu }
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .kithText(.body)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1...5)
-                        .padding(.vertical, 8)
-                        // Without the + the words would sit against the pill's edge.
-                        .padding(.leading, showsPlus ? 0 : 12)
-                        .disabled(micListening)
-                        .modifier(OptionalFocus(binding: focus))
-                    if let turns, trailing.contains(.send), !micListening { TurnsChip(count: turns) }
-                    ForEach(trailing, id: \.self) { button in
-                        switch button {
-                        case .mic: micButton
-                        case .send: sendButton
-                        case .stop: if let stop { stopButton(stop) }
-                        case .stopRecording: stopRecordingButton
-                        }
+                if let tools {
+                    field
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                    HStack(spacing: 4) {
+                        if showsPlus { plusMenu }
+                        tools
+                        Spacer(minLength: 0)
+                        actions
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
+                } else {
+                    HStack(spacing: 4) {
+                        if showsPlus { plusMenu }
+                        field.padding(.leading, showsPlus ? 0 : 12)
+                        actions
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(minHeight: KithSize.chatBoxHeight)
                 }
-                .padding(.horizontal, 5)
-                .frame(minHeight: KithSize.chatBoxHeight)
             }
             .kithGlassPill()
             if callVisible {
@@ -177,6 +179,28 @@ public struct ChatDock<Accessory: View>: View {
         }
         .padding(.horizontal, KithSpacing.gutter)
         .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: callVisible)
+    }
+
+    private var field: some View {
+        TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(Palette.muted), axis: .vertical)
+            .kithText(.body)
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1...5)
+            .padding(.vertical, 8)
+            .disabled(micListening)
+            .modifier(OptionalFocus(binding: focus))
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let turns, trailing.contains(.send), !micListening { TurnsChip(count: turns) }
+        ForEach(trailing, id: \.self) { button in
+            switch button {
+            case .mic: micButton
+            case .send: sendButton
+            case .stop: if let stop { stopButton(stop) }
+            case .stopRecording: stopRecordingButton
+            }
+        }
     }
 
     private var plusMenu: some View {
@@ -203,9 +227,9 @@ public struct ChatDock<Accessory: View>: View {
 
     private var sendButton: some View {
             Button(action: onSend) {
-                switch sendStyle {
-                case .word:
-                    Text("Send").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.background)
+                switch queue ? .word : sendStyle {
+                case .word, .open:
+                    Text(queue ? "Queue" : sendStyle == .open ? "Open" : "Send").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.background)
                         .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44)
                         .background(Palette.ink, in: Capsule())
                         .contentShape(Capsule())
@@ -219,7 +243,7 @@ public struct ChatDock<Accessory: View>: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .opacity(canSend ? 1 : 0.4)
-            .accessibilityLabel(Text("Send"))
+            .accessibilityLabel(Text(queue ? "Queue" : sendStyle == .open ? "Open first match" : "Send"))
     }
 
     private var micButton: some View {

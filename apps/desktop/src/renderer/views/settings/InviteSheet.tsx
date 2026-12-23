@@ -74,26 +74,25 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
   useEffect(() => void gate?.load(), [gate])
   const rooms = gate?.enabled ? allRooms : []
   const existing = people.people
-  const start = room ? roomInviteStart(room) : null
   const [pick, setPick] = useState<string>(personId ?? '')
   const [name, setName] = useState('')
-  const [roles, setRoles] = useState<Record<string, Role>>(start?.roles ?? {})
-  const [ticked, setTicked] = useState<string[]>(start?.rooms ?? [])
-  const [made, setMade] = useState<CreatedInvite | null>(null)
   const chosen = existing.find((p) => p.personId === pick)
-  useEffect(() => {
-    // A known person starts from what they hold, plus this room's agents when the sheet came from a room.
-    if (chosen) setRoles({ ...chosen.agents, ...(start?.roles ?? {}) })
-  }, [chosen])
-  const ready = (pick !== '' || name.trim() !== '') && Object.keys(roles).length > 0
+  // Until the first edit, follow a preselected person whose access may still be loading.
+  const [draft, setDraft] = useState<ReturnType<typeof roomInviteStart> | null>(null)
+  const { roles, rooms: ticked } = draft ?? roomInviteStart(room, chosen?.agents)
+  const [made, setMade] = useState<CreatedInvite | null>(null)
+  const choose = (id: string) => {
+    setPick(id)
+    setDraft(null)
+  }
+  const ready = (pick ? !!chosen : !!name.trim()) && Object.keys(roles).length > 0 && (!room || !!gate?.enabled)
   // Rooms never switch agents on; switching a needed agent off turns its room off.
   const changeRoles = (next: Record<string, Role>) => {
-    setRoles(next)
-    setTicked((t) => followAgents(t, rooms, next))
+    setDraft({ roles: next, rooms: followAgents(ticked, rooms, next) })
   }
 
   const create = async () => {
-    if (people.busy) return
+    if (!ready || people.busy) return
     const result = await people.create(pick ? { personId: pick } : { name: name.trim() }, roles, followAgents(ticked, rooms, roles))
     if (result) setMade(result)
   }
@@ -108,14 +107,14 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
           {existing.length > 0 ? (
             <VStack gap={6}>
               <Text size="caption" tone="secondary">Who</Text>
-              <select className="settings-select" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Person">
+              <select className="settings-select" value={pick} disabled={people.busy} onChange={(e) => choose(e.target.value)} aria-label="Person">
                 <option value="">Someone new</option>
                 {existing.map((p) => <option key={p.personId} value={p.personId}>{p.name}</option>)}
               </select>
             </VStack>
           ) : null}
           {pick === '' ? (
-            <input className="settings-input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" autoFocus />
+            <input className="settings-input" placeholder="Their name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" autoFocus />
           ) : null}
           <VStack gap={6}>
             <Text size="caption" tone="secondary">Can use</Text>
@@ -127,12 +126,15 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
               {rooms.map((r) => {
                 const needs = roomNeeds(r, roles)
                 return (
-                  <Switch key={r.id} on={ticked.includes(r.id) && needs.length === 0} disabled={needs.length > 0} onChange={(on) => setTicked(on ? [...ticked, r.id] : ticked.filter((x) => x !== r.id))}>
+                  <Switch key={r.id} on={ticked.includes(r.id) && needs.length === 0} disabled={needs.length > 0} onChange={(on) => setDraft({ roles, rooms: on ? [...ticked, r.id] : ticked.filter((x) => x !== r.id) })}>
                     {r.name}{needs.length ? ` · Needs ${joinNames(needs.map((a) => a.name))}` : ''}
                   </Switch>
                 )
               })}
             </VStack>
+          ) : null}
+          {!ready && !people.busy && agents.length > 0 ? (
+            <Text size="footnote" tone="secondary">{room && !gate?.enabled ? 'Room invitations are unavailable right now.' : pick && !chosen ? 'Choose a person for this invite.' : !pick && !name.trim() ? 'Enter a name for this invite.' : 'Choose at least one agent to share.'}</Text>
           ) : null}
           {people.error ? <Text size="footnote" tone="danger">{people.error}</Text> : null}
           <HStack>
@@ -162,7 +164,7 @@ export function InviteLinkCard({ invite, joins }: { invite: CreatedInvite; joins
         <Button kind="secondary" onClick={() => { window.kith.app.copy(invite.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Button>
       </HStack>
       <Text size="callout" tone="secondary" className="settings-centered">
-        {inviteLife(invite.expiresAt, Date.now())} Send the link; sign-in is with Google, Apple or GitHub.
+        {inviteLife(invite.expiresAt, Date.now())} Send this link privately. They can sign in with Google, Apple or GitHub.
       </Text>
       {joins ? <Text size="callout" tone="text" className="settings-centered">{joins}</Text> : null}
     </VStack>

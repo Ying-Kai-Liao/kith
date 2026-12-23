@@ -1083,6 +1083,8 @@
         "attachments": "[string]?",
         "pasted": "[string]?",
         "newTask": "bool?",
+        "queueOnly": "bool?",
+        "steerEntryId": "string?",
         "from": "SendFrom?",
         "via": "MessageVia?",
         "project": "string?",
