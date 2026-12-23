@@ -275,6 +275,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn codex_home_names_the_sessions_folder_else_the_dot_codex_one() {
+        let home = Some(std::path::PathBuf::from("/h"));
+        assert_eq!(codex_sessions(Some("/c".into()), home.clone()), Some("/c/sessions".into()));
+        assert_eq!(codex_sessions(Some("".into()), home.clone()), Some("/h/.codex/sessions".into()));
+        assert_eq!(codex_sessions(None, home), Some("/h/.codex/sessions".into()));
+        assert_eq!(codex_sessions(None, None), None);
+    }
+
+    #[test]
     fn parses_codex_rollout_limits() {
         let x = parse_codex(
             &json!({"primary": {"used_percent": 3.0, "window_minutes": 300, "resets_in_seconds": 10},

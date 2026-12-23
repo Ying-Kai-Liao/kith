@@ -54,6 +54,8 @@ fn key_account(home: &Path) -> String {
 #[allow(dead_code)]
 pub fn forget_home(home: &Path) {
     let _ = std::fs::remove_dir_all(agents_dir(home));
+    let _ = std::fs::remove_dir_all(kith_home_dir(home));
+    let _ = std::fs::remove_dir_all(codex_home_dir(home));
     // Best effort; the service name is the core's (secrets/keystore.rs).
     let account = key_account(home);
     #[cfg(target_os = "macos")]
@@ -127,6 +129,41 @@ pub fn agents_dir(home: &Path) -> std::path::PathBuf {
     let mut name = home.file_name().unwrap_or_default().to_os_string();
     name.push("-agents");
     home.with_file_name(name)
+}
+
+/// The Kith folder (`KITH_HOME`) and Codex's folder (`CODEX_HOME`) of the test host `home`: beside its data folder, as
+/// [`agents_dir`] is. Never `~/kith` or `~/.codex` of the machine that runs the test, which a live install fills (an agent
+/// called `house` of its own, a Codex account at 95%).
+#[allow(dead_code)]
+pub fn kith_home_dir(home: &Path) -> std::path::PathBuf {
+    sibling(home, "-kith")
+}
+
+#[allow(dead_code)]
+pub fn codex_home_dir(home: &Path) -> std::path::PathBuf {
+    sibling(home, "-codex")
+}
+
+fn sibling(home: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = home.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    home.with_file_name(name)
+}
+
+/// The folder variables every test host gets unless the test passes its own: the Kith folder, its agents folder (the core
+/// reads `agent.md` there) and Codex's folder. `KITH_AGENTS` is left to follow a `KITH_HOME` the test passes.
+/// What the machine's shell may hold is cleared where the host is started (`serve_with`).
+pub fn isolated_env(home: &Path, env: &[(&str, &str)]) -> Vec<(&'static str, String)> {
+    let has = |name: &str| env.iter().any(|(k, _)| *k == name);
+    let kith = kith_home_dir(home);
+    let mut out = vec![("CODEX_HOME", codex_home_dir(home).to_string_lossy().into_owned())];
+    if !has("KITH_HOME") {
+        out.push(("KITH_HOME", kith.to_string_lossy().into_owned()));
+        if !has("KITH_AGENTS") {
+            out.push(("KITH_AGENTS", kith.join("agents").to_string_lossy().into_owned()));
+        }
+    }
+    out
 }
 
 /// The variables that make a test host's kernel `tests/fixtures/kernel_agents.py`: it lists the folders of
@@ -210,6 +247,15 @@ pub async fn serve_with(home: &Path, extra: &[&str], env: &[(&str, &str)]) -> (C
                 // Never this computer's state: the fake agents share a session id, and turn claims and terminal
                 // registries live under it. An explicit folder inside the test's home.
                 .env("KITH_STATE", machine_state(home))
+                // Never the folders of a live install on the machine that runs the test, nor what its shell holds.
+                .env_remove("KITH_KERNEL")
+                .env_remove("HQ_KERNEL")
+                .env_remove("KITH_MACHINE")
+                .env_remove("HQ_MACHINE")
+                .env_remove("HQ_STATE")
+                .env_remove("HQ_HOME")
+                .env_remove("HQ_AGENTS")
+                .envs(isolated_env(home, env))
                 // Never Kai's real master key item: a debug core reads this account name instead (see core keystore.rs).
                 .env("KITH_SECRETS_KEYSTORE_ACCOUNT", key_account(home))
                 .env("CLAUDE_CONFIG_DIR", home.join("claude-config"))
