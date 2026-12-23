@@ -1564,7 +1564,8 @@ fn a_boxed_run_opens_nothing_that_is_not_an_upload_folder_of_its_own_room() {
 #[test]
 fn the_most_folders_a_launch_names_fit_a_command_line() {
     let mut t = Tree::new();
-    let dirs: Vec<String> = (0..200)
+    // The host's `ROOM_FILES_MAX`, which its comment gives the reason for.
+    let dirs: Vec<String> = (0..500)
         .map(|n| upload(&t, "r1", &format!("00000000-0000-4000-8000-{n:012}")))
         .collect();
     name_files(&mut t, "r1", &dirs);

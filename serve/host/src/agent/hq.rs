@@ -1087,17 +1087,32 @@ pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 /// person's 1:1 with the run's agent.
 pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
 
-/// Most upload folders one launch names, the newest first: each becomes several rules on the engine's command line.
-pub const ROOM_FILES_MAX: usize = 200;
+/// Most upload folders one launch names, the newest first. There is a limit because every folder is written out on command
+/// lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
+/// is the one Claude Code starts for each Bash command, `sandbox-exec -p <profile>`: an estimate, made with its open-source
+/// `sandbox-runtime` 0.0.81 and not Claude Code itself, puts a folder at 625 to 770 bytes of profile (a path of 110 bytes),
+/// and sandbox-exec refused the profile between 1,000 and 1,200 folders (850 to 1,000 KB). 500 is about 400 KB, which leaves
+/// room for longer paths, the rest of the profile, the environment and the command itself. Each folder also costs every
+/// such command a few milliseconds (500: about 2 s) and the prompt one line. An older file is named to the run as too old
+/// to open (`chat::group::too_old_note`).
+pub const ROOM_FILES_MAX: usize = 500;
+
+/// The upload folders of a room a turn's people may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// `too_old` are left out, and the prompt says so. Both newest first.
+#[derive(Default)]
+pub struct RoomFiles {
+    pub open: Vec<PathBuf>,
+    pub too_old: Vec<PathBuf>,
+}
 
 /// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
 /// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
 /// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
-/// them. Only real folders (no links) named by a UUID. Never the upload folder itself; nothing without a room-level basis.
-pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
-    let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return Vec::new() };
+/// them. Nothing without a room-level basis.
+pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
+    let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
-    let Some(row) = row else { return Vec::new() };
+    let Some(row) = row else { return RoomFiles::default() };
     upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
 }
 
@@ -1116,19 +1131,26 @@ pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<P
         .flatten()
         .filter(|r| !r.deleted && !r.config.is_group() && r.config.person.as_deref() == Some(person));
     let Some(row) = row else { return Vec::new() };
-    upload_dirs(&row.config, store.chat_uploads(bot))
+    upload_dirs(&row.config, store.chat_uploads(bot)).open
 }
 
-/// The folders of the uploads `ids` of the chat `cfg`: only real folders (no links) named by a UUID, the first
-/// [`ROOM_FILES_MAX`].
-fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> Vec<PathBuf> {
+/// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`]. Only real folders (no
+/// links) named by a UUID count for either half; never the upload folder itself.
+fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
     let root = crate::chat::uploads::root(cfg);
-    ids.into_iter()
+    let mut open: Vec<PathBuf> = ids
+        .into_iter()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
         .map(|id| root.join(id))
         .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
-        .take(ROOM_FILES_MAX)
-        .collect()
+        .collect();
+    let too_old = open.split_off(open.len().min(ROOM_FILES_MAX));
+    RoomFiles { open, too_old }
+}
+
+/// The folders the launch names ([`split_room_files`]).
+pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
+    split_room_files(store, basis).open
 }
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
