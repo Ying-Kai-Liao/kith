@@ -682,6 +682,9 @@ fn nothing_to_check(m: &str) -> bool {
             | "linkCode"
             | "scheduleMessages"
             | "startChat"
+            // The caller's own device row only, by its key (`api/remote.rs`).
+            | "registerDevice"
+            | "unregisterDevice"
             | "callAccept"
             | "callDecline"
             | "callGreet"
