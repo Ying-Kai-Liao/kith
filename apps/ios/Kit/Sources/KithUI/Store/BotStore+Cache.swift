@@ -20,10 +20,7 @@ extension BotStore {
     /// The stamp uses appBuild, which may not change between dev builds.
     static let cacheSchema = "+v5"
 
-    /// Per app, context and computer (`SharedStore.Context.erase()` removes a context's files).
-    private var cacheURL: URL {
-        URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(storage.id)-\(computer.id).json")
-    }
+    private var cacheURL: URL { storage.mirrorCache(computer.id) }
 
     /// What a launch reads from disk, ready to apply.
     private struct Loaded: Sendable {
@@ -42,6 +39,7 @@ extension BotStore {
             cacheLoaded = true
             return
         }
+        UnsentFiles.removeSharedAttachmentCache()
         let url = cacheURL
         cacheLoad = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { Self.read(url) }.value
@@ -96,7 +94,12 @@ extension BotStore {
     private func finishLoad() {
         cacheLoaded = true
         // A send made while the file was being read could not be written yet.
-        if entries.all.values.joined().contains(where: { $0.id.hasPrefix("local-") }) { saveSoon() }
+        // A save also drops the files no message names; with nothing to save, they still go.
+        if entries.all.values.joined().contains(where: { $0.id.hasPrefix("local-") }) {
+            saveSoon()
+        } else if !retired {
+            sweepUnsentFiles(keeping: [])
+        }
         if case .unauthorized = connection, inviteTokens?.stored(for: computer.id) != nil {
             hello = nil
             resetMirror()
@@ -126,7 +129,7 @@ extension BotStore {
         Self.writer.async { Self.write(cache, to: url) }
     }
 
-    private static let writer = DispatchQueue(label: "com.yingkailiao.kith.mirror-cache", qos: .utility)
+    private static let writer = UnsentFiles.queue
 
     /// Writes now, on this thread (leaving for the background, where the app may be suspended next).
     public func saveCache() {
@@ -162,6 +165,8 @@ extension BotStore {
             Self.cacheWindow(list.filter { !$0.id.hasPrefix("local-") })
                 + list.filter { $0.id.hasPrefix("local-") && ["sending", "waiting", "delivering", "failed"].contains($0.data.status) }
         }
+        // Queued ahead of this snapshot's write, after any file write it depends on.
+        sweepUnsentFiles(keeping: kept)
         return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true)
     }
 }
