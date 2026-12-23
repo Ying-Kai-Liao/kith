@@ -25,6 +25,9 @@ set -euo pipefail
 # rebinds a session the process made, a pulled schedule's fire rebinds), which RoomBind.tla already described (BeginDesign, Ensure,
 # Reload, the have and mixed branches; its host may rebind on any turn, the code's only for a session it made or a fire). The
 # covered files that changed since the last SYNC: writer_turn.rs and core_writer.rs (this step); no other covered file.
+# TurnStart.tla (2026-12-23, account-switch-stable) is a design check of a protocol that is NOT coded yet: no file below
+# covers it and SYNC does not claim it. The host package that codes it adds the files it changes (writer_turn.rs and
+# core_writer.rs are already listed; hostclaim.rs and failover.rs too), reads TurnStart.tla against them, and only then moves SYNC.
 SYNC=90b2fcd6c7bdcf8821659d874b2c0cd589bb15f0
 
 FILES=(
