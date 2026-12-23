@@ -34,6 +34,12 @@ def launch(agent):
             account = f.read().strip() or "claude"
     except OSError:
         account = "claude"
+    # Likewise the mode (`<agent folder>/permission_mode`).
+    try:
+        with open(os.path.join(home, "permission_mode"), encoding="utf-8") as f:
+            mode = f.read().strip() or "default"
+    except OSError:
+        mode = "default"
     env = {"KITH_AGENT": agent, "HQ_AGENT": agent, "KITH_VIA": via, "HQ_VIA": via, "KITH_MODEL": model,
            "HQ_MODEL": model, "KITH_PROVIDER": "claude", "KITH_ACCOUNT": "", "KITH_ACCOUNT_ID": account,
            "KITH_BACKUP": ""}
@@ -42,7 +48,7 @@ def launch(agent):
         "backup": None, "provider": "claude", "account": None, "account_id": account, "env": env,
         "system_prompt": "You are " + agent + ".", "settings": {"hooks": {"SessionStart": []}},
         "mcp_servers": {}, "add_dirs": [], "allowed_tools": [], "disable_slash_commands": True,
-        "model": model, "effort": None, "project": project, "call_model": None, "permission_mode": "default",
+        "model": model, "effort": None, "project": project, "call_model": None, "permission_mode": mode,
         "cost_tag": {"agent": agent, "version": "v1", "model": model, "effort": None, "via": via or "cli",
                      "project": project, "person": os.environ.get("KITH_PERSON") or None},
         "claude_args": [],

@@ -517,6 +517,14 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_that_cannot_be_read_may_be_one() {
+        let store = crate::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+        assert!(!store.may_be_bot_guest("a"));
+        store.db.locked().execute("DROP TABLE bot_guests", []).unwrap();
+        assert!(store.bot_guest("a").is_none() && store.may_be_bot_guest("a"));
+    }
+
+    #[test]
     fn a_bot_ends_once_and_keeps_its_key_unique_only_while_live() {
         let s = temp_store();
         s.put_bot_guest(&guest("a", None)).unwrap();

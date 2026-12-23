@@ -340,6 +340,11 @@ impl Actor {
     }
 
     fn accepted(&self, slot: Option<&str>) -> Option<Value> {
+        // A test of what holds without the record.
+        #[cfg(test)]
+        if self.hub.store.kv_get("test.no-wider-record").is_some() {
+            return None;
+        }
         self.hub.store.kv_get(&self.accepted_key(slot)).and_then(|s| serde_json::from_str(&s).ok())
     }
 

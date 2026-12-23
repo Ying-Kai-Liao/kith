@@ -10,6 +10,9 @@ anything else is echoed.
 A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
 `none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions.
 
+`five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
+`hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
+
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
 
 A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
@@ -35,13 +38,16 @@ def send(value):
 
 def modes(which):
     """The mode a session reports: `default`, what the stand-in kernel asks for, or what the file `which` says."""
-    now = "default"
+    # As the Claude adapter: whatever was asked, a session says `auto`, offers all five and takes any of them.
+    five = os.path.exists("five-modes")
+    now = "auto" if five else "default"
     if os.path.exists(which):
         with open(which) as named:
             now = named.read().strip() or "bypassPermissions"
     if now == "none":
         return None
-    return {"currentModeId": now, "availableModes": [{"id": "default"}, {"id": "bypassPermissions"}]}
+    offered = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] if five else ["default", "bypassPermissions"]
+    return {"currentModeId": now, "availableModes": [{"id": m} for m in offered]}
 
 
 def chunk(session, text):
@@ -94,6 +100,11 @@ for line in sys.stdin:
             can["sessionCapabilities"] = {"close": {}}
         send({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": can}})
     elif method == "session/new":
+        # Held while the file is there, so a test can look at the host before it has the new session.
+        if os.path.exists("hold-new"):
+            open("new-held", "w").close()
+            while os.path.exists("hold-new"):
+                time.sleep(0.05)
         made = sid
         if os.path.exists("strict-load"):
             with open("news.jsonl", "a") as log:
@@ -111,6 +122,10 @@ for line in sys.stdin:
             send({"id": m["id"], "result": {"modes": modes("wider-load")}})
     elif method == "session/set_mode" and os.path.exists("hang-mode"):
         pass
+    elif method == "session/set_mode" and os.path.exists("five-modes"):
+        with open("set-modes.jsonl", "a") as log:
+            log.write(json.dumps(m["params"]["modeId"]) + "\n")
+        send({"id": m["id"], "result": {}})
     elif method == "session/set_mode":
         send({"id": m["id"], "error": {"code": -32602, "message": "Invalid params"}})
     elif method == "session/prompt":
@@ -119,3 +134,7 @@ for line in sys.stdin:
         cancel.set()
     elif "id" in m:
         send({"id": m["id"], "result": {}})
+
+# A process that does not end when its input does.
+if os.path.exists("linger"):
+    time.sleep(60)
