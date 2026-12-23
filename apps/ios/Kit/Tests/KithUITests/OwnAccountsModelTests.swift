@@ -174,7 +174,7 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
 
     @Test func kaiTurningItOffMidConnectIsSaidNotHidden() async {
         let host = FakeHost()
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         await host.failUse("coder")
         let m = model(host)
         await m.start { _ in }
@@ -206,19 +206,55 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         let m = model(host, polls: 3)
         await m.start { _ in }
         guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); return }
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         await m.start { _ in }
         #expect(await host.connects == 2)
         #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
+    /// Both hosts list the attempt as connecting. Once it ends without an account, today's drops it from the list and
+    /// the coming one keeps it as `failed`.
     @Test func anAbandonedSignInShowsFailed() async {
+        let dropped = HostContract.MyAccounts(accounts: [], agents: agents(("designer", true)))
+        let kept = HostContract.MyAccounts(accounts: [account(.failed, email: nil)], agents: agents(("designer", true)))
+        for ended in [dropped, kept] {
+            // Seen while waiting, and ended before the first look after the browser.
+            for script in [[connecting(), connecting(), ended], [connecting(), ended]] {
+                let host = FakeHost()
+                await host.setScript(script)
+                let m = model(host)
+                await m.start { _ in }
+                #expect(m.phase == .failed)
+                #expect(await host.uses.isEmpty)
+            }
+        }
+    }
+
+    @Test func anOlderAccountListedInsteadIsNeitherSuccessNorFailure() async {
+        // Today's host lists the older account and not the new attempt.
+        for older in [account(.signedOut), account(.failed)] {
+            let host = FakeHost()
+            await host.setScript([.init(accounts: [older], agents: agents(("designer", true)))])
+            let m = model(host, polls: 3)
+            await m.start { _ in }
+            guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); continue }
+            #expect(await host.uses.isEmpty)
+        }
         let host = FakeHost()
-        await host.setScript([.init(accounts: [account(.failed, email: nil)], agents: agents(("designer", true)))])
+        await host.setScript([connected()])
+        let m = model(host, polls: 3)
+        await m.start { _ in }
+        guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); return }
+        #expect(await host.uses.isEmpty)
+    }
+
+    /// The coming host shows the older account as connecting, then as it was.
+    @Test func aNewSignInThatEndsBesideAnOlderAccountShowsFailed() async {
+        let host = FakeHost()
+        await host.setScript([connecting(), .init(accounts: [account(.signedOut)], agents: agents(("designer", true)))])
         let m = model(host)
         await m.start { _ in }
         #expect(m.phase == .failed)
-        #expect(await host.uses.isEmpty)
     }
 
     @Test func theHostsRefusalOfAStartIsShownAsItCame() async {
@@ -233,7 +269,7 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
 
     @Test func tappingContinueTwiceMakesOneSignIn() async {
         let host = FakeHost()
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         let m = model(host)
         async let first: Void = m.start { _ in }
         async let second: Void = m.start { _ in }

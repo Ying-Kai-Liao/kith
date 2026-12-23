@@ -269,28 +269,42 @@ public final class OwnAccountConnectModel {
             return
         }
         guard let url = URL(string: link.url) else { phase = .failed; return }
+        // Looked at before the page opens, while the sign-in can't have ended: it tells whether the host lists this
+        // attempt or an older account in its place. A later look may be too late, the app sleeps behind the browser.
+        let before = (try? await host.myAccounts())?.accounts.first { $0.connector == service.connector }
         open(url)
         phase = .waiting(url)
-        await wait(url)
+        await wait(url, before: before?.state)
     }
 
     private var isTooLong: Bool { if case .tooLong = phase { true } else { false } }
 
-    /// Polls `myAccounts` (which finishes a completed sign-in) until the account is connected, failed, or it has been long enough.
-    private func wait(_ url: URL) async {
+    /// Polls `myAccounts` (which finishes a completed sign-in) until the account is connected, the attempt has ended
+    /// without one, or it has been long enough. An ended attempt is `failed`, or gone from the list on an older host.
+    /// An older account listed in its place says nothing about this attempt until the host has shown it as connecting.
+    private func wait(_ url: URL, before: HostContract.OwnAccountState?) async {
+        var listed = before == .connecting
         for _ in 0..<maxPolls {
             await pause()
             if Task.isCancelled { return }
-            guard let mine = try? await host.myAccounts(), let account = mine.accounts.first(where: { $0.connector == service.connector }) else { continue }
-            switch account.state {
-            case .connected:
-                await finish(email: account.email)
-                return
-            case .failed:
+            guard let mine = try? await host.myAccounts() else { continue }
+            guard let account = mine.accounts.first(where: { $0.connector == service.connector }) else {
                 phase = .failed
                 return
-            case .connecting, .signedOut:
-                continue
+            }
+            switch account.state {
+            case .connected:
+                // One that was connected before this sign-in is not its success.
+                if before == .connected && !listed { continue }
+                await finish(email: account.email)
+                return
+            case .connecting:
+                listed = true
+            case .failed, .signedOut:
+                if listed {
+                    phase = .failed
+                    return
+                }
             }
         }
         phase = .tooLong(url)
