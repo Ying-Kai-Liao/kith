@@ -93,7 +93,11 @@ async fn a_persons_own_chat_id_opens_nothing_of_another_chat() {
     let r = Rig::new().await;
     let house = r.owner_bot("house");
     let (sam, chat) = person(&r, "sam", "Sam").await;
-    let (_, bens) = person(&r, "ben", "Ben").await;
+    // Written straight to the store: a second invite's listing would replace Sam's and unpair their phone.
+    let config = json!({"id": "bens-chat", "name": "house", "backend": "claude", "cwd": r.dir, "hqAgent": "house",
+        "person": "ben", "permission": "default", "tasks": false, "connectors": [], "skills": []});
+    r.hub.store.save_bot(&serde_json::from_value(config).unwrap()).unwrap();
+    let bens = "bens-chat".to_owned();
     for other in [bens, house] {
         let file = shot(&other, "plan.txt", b"theirs");
         let entry = sent(&r, &other, std::slice::from_ref(&file));
@@ -129,7 +133,14 @@ async fn a_person_opens_only_the_files_that_message_lists() {
         basis: None,
         until: None,
     };
+    // No post may name an invited person's chat (`put_post`), so the chat is the owner's while this one is written:
+    // the worst an old or damaged store could hold.
+    let mut config = r.hub.store.bot(&chat).unwrap().unwrap().config;
+    let whose = config.person.take();
+    r.hub.store.save_bot(&config).unwrap();
     r.hub.store.put_post(&post).unwrap().unwrap();
+    config.person = whose;
+    r.hub.store.save_bot(&config).unwrap();
     let not_sent = "That file wasn't sent in this message.";
     for file in [&elsewhere, &loose, &page, &picture, &json!({"id": "../../serve.db", "name": "x"})] {
         refused(read(&r, &sam, &chat, &entry, file, 0).await, not_sent);
