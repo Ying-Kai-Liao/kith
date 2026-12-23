@@ -96,8 +96,8 @@ impl std::error::Error for Plain {}
 
 const NOT_NOW: &str = "That didn't work just now. Try again in a little while, or ask the owner.";
 
-fn plain(sentence: impl ToString) -> anyhow::Error {
-    anyhow::Error::new(Plain(sentence.to_string()))
+fn plain(sentence: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(Plain(sentence.into()))
 }
 
 /// An agent name as the tables hold it: one word, no `@`.
@@ -232,7 +232,7 @@ async fn my_accounts(hub: &Hub, core: &impl OwnCore, person: &str) -> Result<Val
 }
 
 async fn my_account_connect(hub: &Hub, core: &impl OwnCore, person: &str, connector: &str) -> Result<Value> {
-    guest::toolkit_of(connector).map_err(plain)?;
+    guest::toolkit_of(connector).map_err(|e| plain(e.to_string()))?;
     let first = first_of(person).await?;
     let view = core.view().await?;
     let canon = canonical(&view, &first);
@@ -252,7 +252,7 @@ async fn my_account_connect(hub: &Hub, core: &impl OwnCore, person: &str, connec
 }
 
 async fn my_account_disconnect(hub: &Hub, core: &impl OwnCore, person: &str, connector: &str) -> Result<Value> {
-    guest::toolkit_of(connector).map_err(plain)?;
+    guest::toolkit_of(connector).map_err(|e| plain(e.to_string()))?;
     let first = first_of(person).await?;
     // An unfinished sign-in goes first, under the lock a finish takes: a finish that began earlier has made its profile
     // before this runs (the view below sees it), and one that begins later finds no row and makes nothing. Its account is

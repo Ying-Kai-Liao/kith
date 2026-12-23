@@ -317,9 +317,10 @@ async fn consent_in_use(store: &Store, view: &Value, profile: &str, slot: &Slot)
     let mine = email_of(store, slot).await;
     for (other, inc) in others {
         let Ok(Some(theirs)) = guest::read_slot(store, &other, &inc) else { return true };
-        match (&mine, email_of(store, &theirs).await) {
-            (Some(a), Some(b)) if !a.eq_ignore_ascii_case(&b) => {}
-            _ => return true,
+        let theirs = email_of(store, &theirs).await;
+        let apart = mine.as_deref().zip(theirs.as_deref()).is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
+        if !apart {
+            return true;
         }
     }
     false
