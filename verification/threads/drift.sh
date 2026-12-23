@@ -42,7 +42,9 @@ set -euo pipefail
 # session), HostReplaceEarly (broken: replaced before the claim), StartsLeft (a start that does not ask the host and names the session a
 # chat left); rows core-replace-wider, core-replace-wider-no-warm, broken-replace-before-claim, core-stale-start. writer_turn.rs: a
 # backup's session is loaded only when a warm process loads it again for a changed guest profile. run.sh: 145 rows, every row as expected.
-SYNC=ddeeaa631d81c48a9e62f73115c30b8f284a8b23
+# Re-read 2026-12-24 at 1adcbd056: turn.rs only moved a comment back above its line; agent/bot/session_mode.rs joins FILES (the model
+# describes it). Model unchanged.
+SYNC=1adcbd056fff509be48de569ab82cedd1c3b54a4
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -61,6 +63,7 @@ FILES=(
   serve/host/src/agent/bot/turn.rs    # start_turn_inner: start_gate, claim_for_turn (the CAS), release_turn_claim
   serve/host/src/agent/bot/offturn.rs # adopt_off_turn: an agent that woke itself gets a turn behind start_gate + claim_for_turn
   serve/host/src/agent/bot/session.rs # forget_loaded
+  serve/host/src/agent/bot/session_mode.rs # on_wider_load, wait_for_claim, leave_wider_session, let_go: a session wider than the agent's mode, judged before and under the claim, and the order its replacement takes the claim (HostReplaceStore, HostReplaceGiveUp)
   serve/host/src/api/botguests.rs     # ask: terminal::bot_gate (the bot's writer gate)
   serve/host/src/cards/resume.rs      # handle: a waiting message's wake re-runs the send gate (terminal_holds); bot_door: Cmd::WakeBatch; run_door: kith --resume
   serve/host/src/terminal/claim.rs    # the writer claim: take_as, holder, is_live, Kind::Bot, Kind::Other (unknown kinds are live)
