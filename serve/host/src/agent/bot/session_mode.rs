@@ -42,7 +42,7 @@ impl Wider {
     pub(super) fn refusal(&self) -> String {
         format!(
             "This agent is set to the permission mode {}, but the engine would run this chat in {}, which allows more, \
-             so it was not started. The agent's owner can change its mode or engine.",
+             so the request was not run. The agent's owner can change its mode or engine.",
             self.asked,
             self.now()
         )
@@ -355,7 +355,7 @@ impl Actor {
 
     /// Says that `slot`'s session was dropped, if that is still to be said on the login account now served. In the
     /// store, so it outlives a parked start and a restart. Called when the new session is prompted, and when a turn
-    /// ends without that.
+    /// ends without that, except one refused as wider (`start_failed`): there it stays owed.
     pub(super) fn tell_dropped(&mut self, slot: Option<&str>) {
         let key = self.owed_key(slot);
         let owed = self.hub.store.kv_get(&key).and_then(|v| serde_json::from_str::<Value>(&v).ok());

@@ -505,7 +505,12 @@ impl Actor {
             return;
         }
         let slot = self.slot(&self.lane);
-        self.tell_dropped(slot.as_deref());
+        let wider = e.is::<super::session_mode::Wider>();
+        // A start refused as wider says the refusal alone; the note that a session was dropped stays owed to the next
+        // turn that prompts a new one.
+        if !wider {
+            self.tell_dropped(slot.as_deref());
+        }
         // A claim this start holds was never prompted on: it is given up (the turn cancelled), not reported done.
         if self.writer.run.is_some() {
             self.writer.end = Some(super::writer::Rel::Abandon);
@@ -567,9 +572,10 @@ impl Actor {
             }
         }
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
-        // A host-native bot's refusal is final, like a Stop: its wake is dropped and its cards withdrawn, not offered
-        // again (the retry would only post the same notice).
-        let final_refusal = self.cfg.is_native();
+        // A host-native bot's refusal and one of a wider session are final, like a Stop: the wake is dropped and its cards
+        // withdrawn, not offered again. A retry would meet the same refusal, post it again and make another session
+        // nothing prompts, and a core-queued turn refused before its claim would be retried without end.
+        let final_refusal = self.cfg.is_native() || wider;
         crate::cards::resume::not_started(&self.hub, &self.start_entries, !(stopped || final_refusal));
         self.release_turn_claim();
         self.turn = None;

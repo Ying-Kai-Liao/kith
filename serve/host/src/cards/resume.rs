@@ -907,7 +907,9 @@ pub fn actor_gone(hub: &Arc<Hub>, entry_ids: &[String]) {
 }
 
 /// A wake turn on a bot's actor failed to start for another reason. `again`: it is owed again (the queue pauses
-/// before it comes back); after a Stop it is dropped, and the stopped yes does not come back.
+/// before it comes back). Otherwise, after a Stop or a final refusal (a host-native bot's, or a session wider than the
+/// agent's mode), it is dropped: the stopped yes does not come back, and a turn the core queued is cancelled by the
+/// withdrawal when it has not started.
 pub fn not_started(hub: &Arc<Hub>, entry_ids: &[String], again: bool) {
     for entry in entry_ids {
         let Some(c) = lock(&ENTRIES).remove(entry) else { continue };

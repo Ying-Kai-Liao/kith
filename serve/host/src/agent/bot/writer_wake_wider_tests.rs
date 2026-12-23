@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{Rig, SWITCHED, drop_process, flag, prompts};
+use super::{Rig, SWITCHED, drop_process, flag, prompts, sessions_made};
 use crate::agent::bot::{Cmd, Pulled};
 use crate::cards::resume::tests_seen;
 use crate::core_front::Answer;
@@ -214,7 +214,7 @@ async fn a_guests_wake_refused_as_wider_is_final(case: Case) {
         .filter(|t| !said_before.contains(t) && shown.as_deref() != Some(t))
         .collect();
     assert_eq!(said.len(), 1, "one notice: {said:?}");
-    assert!(said[0].contains(REFUSED), "{said:?}");
+    assert!(said[0].contains(REFUSED) && said[0].contains("the request was not run"), "{said:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -230,4 +230,35 @@ async fn a_guests_wake_refused_where_the_engine_cannot_close_is_not_begun_again(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_wake_refused_under_its_claim_is_withdrawn_and_not_begun_again() {
     a_guests_wake_refused_as_wider_is_final(Case::UnderTheClaim).await;
+}
+
+/// A refused start says the refusal alone, also the second time. That the chat's session was dropped stays owed and is said
+/// once, by the next turn that prompts the new session, which is told the latest messages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_drop_note_of_a_refused_start_comes_once_with_the_next_turn_that_prompts() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some(GUEST));
+    rig.distinct_sessions("a");
+    rig.send("a", "hello").await;
+    rig.until("its end", |r| r.turn_state(1) == "done").await;
+    drop_process(&rig).await;
+    flag(&rig, "wider-load");
+    flag(&rig, "wider-new");
+    let said = |r: &Rig, what: &str| r.texts("a", "notice").iter().filter(|t| t.contains(what)).count();
+    for (n, text) in [(1, "two"), (2, "three")] {
+        rig.send("a", text).await;
+        rig.until("the refusal", |r| said(r, REFUSED) == n && r.live_claims() == 0).await;
+        assert_eq!(said(&rig, "so it was dropped"), 0, "the refusal alone: {:?}", rig.texts("a", "notice"));
+    }
+    // The stored session still loads wider; the one made in its place does not.
+    std::fs::remove_file(rig.dir.join("a/wider-new")).unwrap();
+    let made = sessions_made(&rig);
+    rig.send("a", "four").await;
+    rig.until("the reply", |r| r.replied("a", "four")).await;
+    assert_eq!(sessions_made(&rig), made + 1);
+    assert_eq!(said(&rig, "so it was dropped"), 1, "{:?}", rig.texts("a", "notice"));
+    let told = prompts(&rig).pop().unwrap();
+    assert!(told.contains("hello") && told.contains("four"), "told the latest messages: {told}");
+    rig.send("a", "five").await;
+    rig.until("the reply", |r| r.replied("a", "five")).await;
+    assert_eq!(said(&rig, "so it was dropped"), 1, "said once");
 }

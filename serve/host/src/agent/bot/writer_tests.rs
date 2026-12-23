@@ -1290,7 +1290,7 @@ async fn a_guests_start_stops_when_even_a_new_session_is_wider() {
     let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
     flag(&rig, "wider-new");
     rig.send("a", "one").await;
-    rig.until("the refusal", |r| r.noticed("a", "was not started")).await;
+    rig.until("the refusal", |r| r.noticed("a", "the request was not run")).await;
     let notices = rig.texts("a", "notice");
     assert!(notices.iter().any(|t| t.contains("mode default") && t.contains("in bypassPermissions")), "{notices:?}");
     assert!(!rig.prompted("a"), "never prompted");
@@ -1391,7 +1391,7 @@ async fn a_guests_session_replaced_under_the_claim_stops_with_the_plain_reason()
     rig.send_thread("a", &root, "go on").await;
     let refused = |r: &Rig| {
         let lines = r.hub.store.thread("a", &root, 500).unwrap();
-        lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("was not started")))
+        lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("the request was not run")))
     };
     rig.until("the refusal", refused).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
@@ -1418,7 +1418,7 @@ async fn a_turn_replaces_a_session_at_most_once() {
     rig.send_thread("a", &root, "go on").await;
     let refused = |r: &Rig| {
         let lines = r.hub.store.thread("a", &root, 500).unwrap();
-        lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("was not started")))
+        lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("the request was not run")))
     };
     rig.until("the refusal", refused).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
@@ -1446,7 +1446,7 @@ async fn another_wider_session_after_the_replacement(close: bool) {
     let ended = |r: &Rig| {
         let lines = r.hub.store.thread("a", &root, 500).unwrap();
         r.replied_in("a", &root, "go on")
-            || lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("was not started")))
+            || lines.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("the request was not run")))
     };
     rig.until("the turn's end", ended).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
@@ -1548,7 +1548,7 @@ async fn a_bot_guests_room_question_never_runs_wider() {
     let room = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
     flag(&rig, "wider-new");
     crate::chat::group::ask_agent(&rig.hub, &room, "a").unwrap();
-    rig.until("the refusal", |r| r.noticed(&room, "was not started")).await;
+    rig.until("the refusal", |r| r.noticed(&room, "the request was not run")).await;
     assert!(!rig.prompted("a"), "never prompted");
 }
 
@@ -1713,7 +1713,7 @@ async fn a_parked_start_remembers_that_it_replaced_a_session() {
     std::fs::write(rig.dir.join("a").join(format!("transcript-sess-a-{made}")), "").unwrap();
     say_mode(&rig, "wider-load", "bypassPermissions");
     rig.end_seeded();
-    rig.until("the refusal", |r| thread_says(r, &root, "was not started")).await;
+    rig.until("the refusal", |r| thread_says(r, &root, "the request was not run")).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
     assert_eq!(sessions_made(&rig), made + 1, "one replacement");
     assert_eq!(prompts(&rig).len(), asked_before);
@@ -1754,7 +1754,7 @@ async fn a_turn_replaces_at_most_once_without_the_owners_record() {
     let transcript = rig.dir.join("a").join(format!("transcript-sess-a-{made}"));
     moves_under_the_claim(&rig, &root, move || std::fs::write(transcript, "").unwrap());
     rig.send_thread("a", &root, "go on").await;
-    rig.until("the refusal", |r| thread_says(r, &root, "was not started")).await;
+    rig.until("the refusal", |r| thread_says(r, &root, "the request was not run")).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
     assert_eq!(sessions_made(&rig), made + 1, "one replacement");
     assert_eq!(prompts(&rig).len(), asked_before);
@@ -2690,7 +2690,7 @@ async fn a_kept_claim_is_given_up(how: &str, person: Option<&str>) {
     }
     let ended = match how {
         "new-fails" => "no session today",
-        "still-wider" => "was not started",
+        "still-wider" => "the request was not run",
         _ => "so it was dropped",
     };
     rig.until("the start's end", |r| thread_says(r, &root, ended)).await;
