@@ -249,3 +249,29 @@ async fn my_rooms_counts_what_a_member_has_not_read_and_a_leave_drops_the_marker
     call(&r, &phone, "leaveRoom", json!({"room": room})).await.unwrap();
     assert_eq!(r.hub.store.room_read_through(&room, "sam"), 0, "a leave drops the marker");
 }
+
+/// An owner's conversation can carry a person as the author of its turns (`room_author::author_of`: the latest person
+/// line shown, or whom the agent's session was marked with). A member's stop must still leave it alone.
+#[test]
+fn a_member_stop_covers_their_conversations_and_held_turns_not_an_owners_turn_authored_by_them() {
+    use crate::chat::group::{GroupTurn, OwnTurns};
+    let turn = |conversation: Option<&str>, author: &str| {
+        let (reply, _answer) = tokio::sync::oneshot::channel();
+        GroupTurn {
+            lane: Lane::main("room"),
+            prompt: String::new(),
+            epoch: 1,
+            conversation: conversation.map(str::to_owned),
+            basis: None,
+            author: author.to_owned(),
+            reply,
+        }
+    };
+    let own = OwnTurns { conversations: vec!["sams".into()], held_by: vec!["sam".into()] };
+    assert!(own.covers(&turn(Some("sams"), "sam")), "a turn of their own conversation");
+    assert!(!own.covers(&turn(Some("owners"), "sam")), "the owner's conversation, authored by Sam");
+    assert!(!own.covers(&turn(Some("toms"), "tom")));
+    assert!(own.covers(&turn(None, "sam")), "a turn held for them");
+    assert!(!own.covers(&turn(None, "tom")), "a turn held for someone else");
+    assert!(!own.covers(&turn(None, "owner")));
+}
