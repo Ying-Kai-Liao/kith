@@ -210,7 +210,9 @@ impl Actor {
             return Ok(false);
         }
         let Some(done) = self.replaced.clone() else {
-            self.leave_wider_session(slot, sid, wider).await?;
+            if !self.wait_for_claim(sid).await {
+                self.leave_wider_session(slot, sid, wider).await?;
+            }
             return Ok(true);
         };
         // The turn's one replacement is used: no further session is made.
@@ -218,7 +220,7 @@ impl Actor {
         let back = done.made.filter(|made| here && made != sid && !outsider);
         // Under a claim the error gives it up, which stops the process; without one the session is let go here.
         if back.is_some() || self.writer.run.is_none() {
-            self.let_go(sid, wider).await?;
+            self.let_go(sid, wider, false).await?;
         }
         // The process still holds the session it made, unless it was stopped for `sid` (a fork drops it from `loaded` only).
         let held =
@@ -240,6 +242,28 @@ impl Actor {
         }
     }
 
+    /// A wider load with no claim yet, in Writer mode: a terminal may hold `sid`, and only the core knows. So nothing
+    /// takes its place here. The session is closed (not left loaded to be woken while the start waits), the start goes
+    /// on to claim `sid`, waiting as any start does, and it is loaded and judged again under that claim
+    /// (`writer_step7`). `false`: replace it now. An engine that can't close it, or a close that failed, would hold it
+    /// loaded through the wait, so it is replaced at once and a terminal holding it is not asked (a known gap,
+    /// verification/threads/checks.tsv). The same for a backup's session, which the reload under a claim can't name.
+    async fn wait_for_claim(&mut self, sid: &str) -> bool {
+        let can = self.writer.run.is_none()
+            && self.serving.is_none()
+            && self.conn.as_ref().is_some_and(|c| c.writer.is_some() && c.sessions.close);
+        if !can {
+            return false;
+        }
+        self.close_session(sid).await;
+        if self.conn.as_ref().is_none_or(|c| c.loaded.contains_key(sid)) {
+            return false;
+        }
+        self.writer.judge = Some(sid.to_owned());
+        self.turn_session = Some(sid.to_owned());
+        true
+    }
+
     /// Why this turn may not replace a session again, when it already has.
     pub(super) fn replaced_this_turn(&self) -> Option<Replaced> {
         self.replaced.as_ref().map(|r| r.why)
@@ -247,15 +271,19 @@ impl Actor {
 
     /// Stops serving `sid`: closed when the engine can, else its process is stopped, since left loaded the engine can
     /// still wake on it in that mode. A claim the turn holds is given up with the lock never free while `sid` can still
-    /// write: a closed session before it, and a process that must stop inside [`Rel::Replaced`], before the lock is. An
-    /// error: the process did not stop, so the start fails and nothing takes the session's place.
-    async fn let_go(&mut self, sid: &str, wider: &Wider) -> Result<()> {
+    /// write: a closed session before it, and a process that must stop inside [`Rel::Replaced`], before the lock is.
+    /// `keep`: a closed session's claim stays, for the caller to give up once something has taken `sid`'s place; a
+    /// stopped process's claim can't (it names that process). An error: the process did not stop, so the start fails and
+    /// nothing takes the session's place.
+    async fn let_go(&mut self, sid: &str, wider: &Wider, keep: bool) -> Result<()> {
         if self.conn.as_ref().is_some_and(|c| c.sessions.close) {
             self.close_session(sid).await;
         }
-        let stop = self.conn.as_ref().is_some_and(|c| c.loaded.contains_key(sid));
-        let left =
-            self.writer.run.is_some() && self.writer_give_up(Rel::Replaced { stop }).await == Some(End::Abandoned);
+        // A process that went while it was asked to close counts as stopped: its claim is given up now.
+        let stop = self.conn.as_ref().is_none_or(|c| c.loaded.contains_key(sid));
+        let left = self.writer.run.is_some()
+            && (stop || !keep)
+            && self.writer_give_up(Rel::Replaced { stop }).await == Some(End::Abandoned);
         if stop {
             self.writer_kill_process().await;
         }
@@ -279,7 +307,7 @@ impl Actor {
     /// `forget_session_in` drops with an id goes now.
     async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
         tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = wider.now(), "session is wider than the agent's mode");
-        self.let_go(sid, wider).await?;
+        self.let_go(sid, wider, true).await?;
         match self.serving.clone() {
             None => {
                 self.forget_moved_off(slot);
@@ -307,15 +335,12 @@ impl Actor {
         });
         // Work a restart cut off is never sent to another session (`begin_prompt`).
         let hidden = self.turn.is_some() && self.turn_prompt.as_ref().is_some_and(|p| p.1);
-        let then = if hidden {
-            "so it was dropped. The interrupted work was not resumed."
-        } else if self.for_outsider() {
-            "so it was dropped."
-        } else {
-            "so it goes on in a new session."
-        };
+        // Nothing about what comes next: there is no new session yet, and there may be none.
+        let then = if hidden { " The interrupted work was not resumed." } else { "" };
         let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
-        let text = format!("This chat's session ran in {now}, which allows more than {name} has now ({asked}), {then}");
+        let text = format!(
+            "This chat's session ran in {now}, which allows more than {name} has now ({asked}), so it was dropped.{then}"
+        );
         self.notice(&text, NoticeStyle::Divider);
         Ok(())
     }

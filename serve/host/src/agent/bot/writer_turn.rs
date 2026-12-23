@@ -61,6 +61,8 @@ pub(super) struct State {
     pub parked: Option<super::writer_wait::Parked>,
     /// The wait a resumed start came from (why, tries, since), while that start runs: a park that follows continues it.
     pub waited: Option<(Why, u32, std::time::Instant)>,
+    /// A session found wider than the agent's mode before its claim (`Actor::wait_for_claim`): load it again under it.
+    pub judge: Option<String>,
     /// The session a parked start had already replaced, from its resume to the turn's start (`writer_park`).
     pub carried: Option<super::session_mode::Replacement>,
     /// The arguments of the start in progress, kept so a park can start it again.
@@ -476,7 +478,8 @@ impl Actor {
         off: bool,
     ) -> Result<Option<String>> {
         let claim = self.writer.run.as_ref().map(|r| r.run.claim);
-        if restarted {
+        let judge = !off && self.writer.judge.take_if(|s| s == sid).is_some();
+        if restarted || judge {
             // A new process has loaded nothing: its session loads under the lock, as a reload does.
             if let Some(next) = self.reload_under_claim(lane, sid, claim).await? {
                 return Ok(Some(next));
@@ -549,10 +552,16 @@ impl Actor {
             self.note_ran(sid, claim);
             return Ok(None);
         }
-        // Not given up already (a replaced session is, and a turn the core queued keeps its id there).
+        // Not given up already (a replaced session whose process was stopped is). A replaced one's claim was kept until
+        // here, when its place is taken; a turn the core queued keeps its id.
         if self.writer.run.is_some() {
-            self.writer_give_up(Rel::Left).await;
-            self.begin_again();
+            let slot = self.slot(lane);
+            if self.dropped_wider(slot.as_deref()) == Some(sid) {
+                self.writer_give_up(Rel::Replaced { stop: false }).await;
+            } else {
+                self.writer_give_up(Rel::Left).await;
+                self.begin_again();
+            }
         }
         Ok(Some(next))
     }
@@ -712,7 +721,8 @@ impl Actor {
         } else {
             self.writer.acc = None;
         }
-        let Some(proc) = self.conn.as_mut().and_then(|c| c.writer.as_mut()) else {
+        // Another process than the claim's has no lock of it to give back.
+        let Some(proc) = self.conn.as_mut().and_then(|c| c.writer.as_mut()).filter(|p| p.pid == run.run.pid) else {
             // The process is gone: nothing to release (the lock went with it); the end is reported.
             self.writer_report_only(run, how, room);
             return;

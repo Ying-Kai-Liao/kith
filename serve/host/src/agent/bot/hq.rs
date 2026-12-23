@@ -638,9 +638,10 @@ impl Actor {
         let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
         let mut again = false;
         self.judge_again_for_outsider(slot);
+        self.writer.judge = None;
         let mut started = self.ensure_hq_session_marked(slot, &mut marks, &mut again).await;
         // A loaded session was wider than the agent's mode and the place no longer names it: once more (`on_wider_load`).
-        if again && started.is_ok() {
+        if again && started.is_ok() && self.writer.judge.is_none() {
             started = self.ensure_hq_session_marked(slot, &mut marks, &mut false).await;
         }
         marks.finish(started.as_ref().err().map(|e| format!("{e:#}")).as_deref());
@@ -920,6 +921,10 @@ impl Actor {
                 current = None;
                 moved = true;
             }
+        }
+        // A replaced session's claim is never held while another process starts (`let_go`).
+        if self.conn.is_none() && self.dropped_wider(slot).is_some() {
+            self.writer_give_up(super::writer::Rel::Replaced { stop: false }).await;
         }
         if self.conn.is_none() {
             self.conn_started_as = Some(started_as);

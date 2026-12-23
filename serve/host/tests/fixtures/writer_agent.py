@@ -8,7 +8,7 @@ room member with nothing to add: the room's round ends there, where an echo woul
 anything else is echoed.
 
 A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
-`none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions.
+`none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions (noted in closes.jsonl), or with `fail-close` says no. `fail-new` refuses the next `session/new`.
 
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
@@ -105,6 +105,10 @@ for line in sys.stdin:
             open("new-held", "w").close()
             while os.path.exists("hold-new"):
                 time.sleep(0.05)
+        if os.path.exists("fail-new"):
+            os.remove("fail-new")
+            send({"id": m["id"], "error": {"code": -32603, "message": "no session today"}})
+            continue
         made = sid
         if os.path.exists("strict-load"):
             with open("news.jsonl", "a") as log:
@@ -120,6 +124,13 @@ for line in sys.stdin:
             send({"id": m["id"], "error": {"code": -32002, "message": "Resource not found"}})
         else:
             send({"id": m["id"], "result": {"modes": modes("wider-load")}})
+    elif method == "session/close":
+        with open("closes.jsonl", "a") as log:
+            log.write(json.dumps(m["params"]["sessionId"]) + "\n")
+        if os.path.exists("fail-close"):
+            send({"id": m["id"], "error": {"code": -32603, "message": "can't close"}})
+        else:
+            send({"id": m["id"], "result": {}})
     elif method == "session/set_mode" and os.path.exists("hang-mode"):
         pass
     elif method == "session/set_mode" and os.path.exists("five-modes"):
