@@ -4,6 +4,8 @@
 //! refused. It has no matcher, so it sees every call, and takes no arguments. The hook JSON comes on stdin; the output is a
 //! deny decision (one JSON line) or nothing. `kernel/lib/kith_toolfence.py` is the same rule for the bash launcher.
 
+use std::net::IpAddr;
+
 use serde_json::Value;
 
 use crate::readfence::deny;
@@ -85,6 +87,11 @@ fn allowed(tool: &str, input: Option<&Value>) -> bool {
 
 /// The hook JSON on stdin; the output is a deny decision (one JSON line) or nothing.
 pub fn run(stdin: &[u8]) -> String {
+    run_with(stdin, &webfence::system)
+}
+
+/// [`run`] with the name lookup of the web fence given by the caller, so a test never does a real one.
+pub fn run_with(stdin: &[u8], resolve: &dyn Fn(&str) -> Option<Vec<IpAddr>>) -> String {
     let payload: Option<Value> = serde_json::from_slice(stdin).ok();
     let call = payload.as_ref().and_then(Value::as_object);
     let Some((call, tool)) = call.and_then(|c| {
@@ -96,7 +103,7 @@ pub fn run(stdin: &[u8]) -> String {
     let input = call.get("tool_input");
     if !allowed(tool, input) {
         deny(&format!("{tool}{REFUSAL}"))
-    } else if tool == "WebFetch" && !webfence::allowed(input, &webfence::system) {
+    } else if tool == "WebFetch" && !webfence::allowed(input, resolve) {
         // A listed tool, but it fetches outside the sandbox: its address is judged too.
         deny(webfence::REFUSAL)
     } else {

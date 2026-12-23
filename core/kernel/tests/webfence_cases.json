@@ -1,6 +1,7 @@
 [
  {"why": "public name", "url": "https://example.com/path?q=1#x", "ok": true},
  {"why": "public name", "url": "http://example.com", "ok": true},
+ {"why": "path, query, port and upper case together", "url": "https://WWW.Example.COM:8443/a/b?q=1&r=%20#f", "ok": true, "asks": "www.example.com"},
  {"why": "public name", "url": "HTTPS://EXAMPLE.COM/", "ok": true},
  {"why": "public name", "url": "https://example.com:8443/a", "ok": true},
  {"why": "public name", "url": "https://example.com./", "ok": true},

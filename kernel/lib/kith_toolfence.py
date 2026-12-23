@@ -46,7 +46,7 @@ def allowed(tool, given):
     return tool in ALLOWED
 
 
-def check(payload):
+def check(payload, resolve=kith_webfence.system):
     tool = payload.get("tool_name") if isinstance(payload, dict) else None
     if not isinstance(tool, str) or not tool:
         return deny(COULD_NOT_RUN)
@@ -54,7 +54,7 @@ def check(payload):
     if not allowed(tool, given):
         return deny(tool + REFUSAL)
     # A listed tool, but it fetches outside the sandbox: its address is judged too.
-    if tool == "WebFetch" and not kith_webfence.allowed(given):
+    if tool == "WebFetch" and not kith_webfence.allowed(given, resolve):
         return deny(kith_webfence.REFUSAL)
     return None
 

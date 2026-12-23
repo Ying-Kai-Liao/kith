@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(unix)]
-//! `kith_kernel::webfence` against `kernel/lib/kith_webfence.py` over one table (`webfence_cases.json`): the same answer
-//! and the same names looked up. No real lookup: both get the table's answers. The hook scripts are compared too.
+//! `kith kernel toolfence` against `kernel/lib/kith_toolfence.py` for `WebFetch`, over one table (`webfence_cases.json`):
+//! the same bytes out of the two hooks and the same names looked up. No real lookup: both get the table's answers. The hook scripts are compared too.
 
 use std::cell::RefCell;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use kith_kernel::{toolfence, webfence};
+use kith_kernel::toolfence;
 use serde_json::{Value, json};
 
 const TABLE: &str = include_str!("webfence_cases.json");
@@ -33,19 +33,20 @@ fn py(args: &[&str], stdin: &[u8]) -> String {
 const DRIVER: &str = r#"
 import json, sys
 sys.path.insert(0, sys.argv[1])
-import kith_webfence
+import kith_toolfence
 out = []
 for case in json.loads(sys.stdin.buffer.read()):
     asked = []
     def resolve(host):
         asked.append(host)
         return case.get("dns", ["1.1.1.1"])
-    out.append([kith_webfence.allowed({"url": case["url"]}, resolve), asked])
+    decision = kith_toolfence.check({"tool_name": "WebFetch", "tool_input": {"url": case["url"]}}, resolve)
+    out.append([json.dumps(decision) + "\n" if decision else "", asked])
 print(json.dumps(out))
 "#;
 
 #[test]
-fn matches_the_python_for_every_url() {
+fn both_hooks_judge_the_table_alike() {
     let cases: Vec<Value> = serde_json::from_str(TABLE).unwrap();
     let lib = lib();
     let theirs: Vec<Value> = serde_json::from_str(&py(
@@ -56,7 +57,8 @@ fn matches_the_python_for_every_url() {
     assert_eq!(theirs.len(), cases.len());
     for (case, theirs) in cases.iter().zip(theirs) {
         let asked = RefCell::new(Vec::new());
-        let ok = webfence::allowed(Some(&json!({"url": case["url"]})), &|host| {
+        let payload = json!({"tool_name": "WebFetch", "tool_input": {"url": case["url"]}});
+        let out = toolfence::run_with(payload.to_string().as_bytes(), &|host| {
             asked.borrow_mut().push(host.to_owned());
             let answer = case.get("dns").cloned().unwrap_or(json!(["1.1.1.1"]));
             answer
@@ -65,8 +67,14 @@ fn matches_the_python_for_every_url() {
                 .map(|a| a.as_str()?.split('%').next()?.parse().ok())
                 .collect()
         });
-        assert_eq!(json!([ok, asked.into_inner()]), theirs, "{}", case["url"]);
-        assert_eq!(json!(ok), case["ok"], "{}: {}", case["why"], case["url"]);
+        assert_eq!(json!([out, asked.into_inner()]), theirs, "{}", case["url"]);
+        assert_eq!(
+            json!(out.is_empty()),
+            case["ok"],
+            "{}: {}",
+            case["why"],
+            case["url"]
+        );
     }
 }
 
