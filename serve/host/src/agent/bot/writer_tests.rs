@@ -1805,3 +1805,7 @@ async fn a_person_with_no_account_left_reads_no_account() {
     rig.until("the text", |r| r.noticed("a", "out of usage")).await;
     assert_eq!(rig.texts("a", "notice"), ["The agent is out of usage. Try again later."]);
 }
+
+#[cfg(test)]
+#[path = "writer_thread_backup_tests.rs"]
+mod thread_backup_tests;
