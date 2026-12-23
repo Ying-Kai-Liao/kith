@@ -185,6 +185,8 @@ public struct LimitCardData: Codable, Hashable, Sendable {
     public var raiseTo: Double?
     public var addTo: Double?
     public var at: String?
+    /// The day the limit starts again, "YYYY-MM-DD". Not every host sends it.
+    public var resets: String?
 
     /// One person's limit: on one agent (guest_card) or over all of them (person_all_card).
     public var isPerson: Bool { kind == "person" || isPersonAll }
@@ -208,11 +210,33 @@ public struct LimitCardModel: Equatable, Sendable {
     public var fullness: Double
     public var options: [Option]
     public var footer: String?
+    /// The line in place of the buttons while someone else answers, as shown ("Waiting for Kai").
+    public var waiting: String?
+    /// Seen by someone who can't answer it: the title says all of it, so no outcome line goes under the bar.
+    public var guest = false
 
-    /// nil when the entry isn't a limit card. `board`: shown on Board, away from its chat.
-    public init?(_ entry: Entry, personName: String? = nil, board: Bool = false) {
+    /// nil when the entry isn't a limit card. `board`: shown on Board, away from its chat. `waiting`: the chat's waiting
+    /// line (`GuestPrompt.waitingText`). `botChat`: in a bot guest's chat, where the reader isn't the one at the limit.
+    public init?(_ entry: Entry, personName: String? = nil, board: Bool = false, waiting: String? = nil, botChat: Bool = false) {
         guard let l = entry.data.limit else { return nil }
         let d = entry.data
+        self.waiting = waiting
+        // The card says who may answer it; the waiting line stands in only for a host that doesn't (`isOwner` is wrong
+        // until the computer answers, so it can't decide this on its own).
+        if l.isPerson || l.isBots, d.canAnswer == false || (d.canAnswer == nil && waiting != nil) {
+            let name = botChat ? d.personName ?? personName ?? "Someone" : nil
+            guest = true
+            heading = l.isBots ? "Monthly cap" : "Monthly limit"
+            title = Spend.guestLimit(entry, name: name)
+            left = "\(l.month) at API prices"
+            right = Spend.of(l.spent, l.limit, cents: true)
+            fullness = Spend.fullness(l.spent, l.limit)
+            options = []
+            footer = nil
+            let pending = d.status == "pending"
+            self.waiting = pending ? d.ownerName.flatMap { $0.isEmpty ? nil : "Waiting for \($0)" } ?? waiting ?? "Waiting for the owner" : nil
+            return
+        }
         options = (d.options ?? []).enumerated().map { i, o in
             Option(id: o.optionId, label: o.name, tone: o.optionId == "stop" || o.optionId == "leave" ? .plain : i == 0 ? .ink : .pair)
         }
@@ -345,9 +369,58 @@ public enum Spend {
         return top.effort.map { "\(name) · \($0)" } ?? name
     }
 
+    private static let fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                                     "October", "November", "December"]
+
+    /// "It resets on 1 January." from "2027-01-01", read as text so that no time zone can move the day.
+    static func resetSentence(_ resets: String?) -> String? {
+        let parts = (resets ?? "").split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m), (1...31).contains(d) else { return nil }
+        return "It resets on \(d) \(fullMonths[m - 1])."
+    }
+
+    private static func ownerName(_ d: EntryData) -> String {
+        d.ownerName.flatMap { $0.isEmpty ? nil : $0 } ?? "The owner"
+    }
+
+    /// The new limit an answer set, nil when it left the limit as it was.
+    private static func raisedTo(_ d: EntryData) -> Double? {
+        guard d.status == "answered" else { return nil }
+        return d.selected == "add" ? d.limit?.addTo : d.selected == "raise" ? d.limit?.raiseTo : nil
+    }
+
+    /// A person's or the bots' limit card as someone who can't answer it reads it. `name`: who reached it, when that
+    /// isn't the reader.
+    static func guestLimit(_ entry: Entry, name: String?) -> String {
+        let d = entry.data
+        guard let l = d.limit else { return "" }
+        let owner = ownerName(d)
+        let resets = resetSentence(l.resets)
+        let theLimit = l.isBots ? "the cap" : name == nil ? "your limit" : "the limit"
+        let unrun = name == nil && !l.isBots ? "Your message wasn't run." : "The message wasn't run."
+        let said: [String?]
+        switch d.status {
+        case "answered":
+            if let to = raisedTo(d) {
+                said = ["\(owner) raised \(theLimit) to \(money(to))."]
+            } else {
+                said = ["\(owner) didn't raise \(theLimit).", resets, unrun]
+            }
+        case "cancelled": said = ["The request was withdrawn.", resets, unrun]
+        case "expired": said = ["The request expired.", resets, unrun]
+        default:
+            let what = l.isBots ? "The bots reached the \(money(l.limit)) cap for \(l.month)."
+                : name.map { "\($0) reached the \(money(l.limit)) limit for \(l.month)." }
+                ?? "You've used your \(money(l.limit)) for \(l.month)."
+            said = [what, resets, "\(owner) has been asked to raise it."]
+        }
+        return said.compactMap { $0 }.joined(separator: " ")
+    }
+
     /// Board's line for a waiting limit card.
     public static func question(_ entry: Entry) -> String? {
         guard let l = entry.data.limit else { return nil }
+        if l.isBots, entry.data.canAnswer == false { return "The bots reached the \(money(l.limit)) cap for \(l.month)." }
         if l.isBots { return "Your bots reached their \(money(l.limit)) for \(l.month)." } // pronoun-ok: about bots, agents or things
         if !l.isPerson { return "\(l.agent) used its \(money(l.limit)) for \(l.month). One run is waiting." }
         return "\(entry.data.personName ?? l.person ?? "Someone") reached the \(money(l.limit)) limit for \(l.month)."
@@ -356,6 +429,13 @@ public enum Spend {
     /// The answered card's one line.
     public static func outcome(_ entry: Entry) -> String {
         let d = entry.data
+        // Someone who can't answer reads whether the limit went up, not the owner's choice.
+        if let l = d.limit, l.isPerson || l.isBots, d.canAnswer == false {
+            if d.status == "cancelled" { return "Request withdrawn" }
+            if d.status == "expired" { return "Request expired" }
+            let theLimit = l.isBots ? "the cap" : "the limit"
+            return raisedTo(d).map { "\(ownerName(d)) raised \(theLimit) to \(money($0))" } ?? "\(ownerName(d)) didn't raise \(theLimit)"
+        }
         if d.status == "cancelled" { return "Closed" }
         let chosen = d.options?.first { $0.optionId == d.selected }
         switch d.selected {

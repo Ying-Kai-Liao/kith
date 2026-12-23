@@ -123,4 +123,83 @@ private let guestAllCard = #"{"status":"pending","toolKind":"limit","approver":"
         #expect(m.left == "December at API prices")
         #expect(Spend.question(e) == "Mia reached the $20 limit for December.")
     }
+
+    /// The card as the host sends it, with what a newer host adds and with the owner's answer.
+    private func card(resets: String? = nil, owner: String? = nil, answered: String? = nil, status: String? = nil,
+                      kind: String = "personAll", canAnswer: String = #""canAnswer":false,"#) throws -> Entry {
+        var json = guestAllCard.replacingOccurrences(of: #""canAnswer":false,"#, with: canAnswer)
+            .replacingOccurrences(of: #""kind":"personAll""#, with: #""kind":"\#(kind)""#)
+        if let resets { json = json.replacingOccurrences(of: #""raiseTo":40}"#, with: #""raiseTo":40,"resets":"\#(resets)"}"#) }
+        if let owner { json = json.replacingOccurrences(of: #""toolKind""#, with: #""ownerName":"\#(owner)","toolKind""#) }
+        if let answered { json = json.replacingOccurrences(of: #""status":"pending""#, with: #""status":"answered","selected":"\#(answered)""#) }
+        if let status { json = json.replacingOccurrences(of: #""status":"pending""#, with: #""status":"\#(status)""#) }
+        return try entry(json)
+    }
+
+    @Test func aPendingCardSaysWhatHappenedWhenItResetsAndWhoWasAsked() throws {
+        let m = try #require(LimitCardModel(try card(resets: "2027-01-01", owner: "Kai")))
+        #expect(m.title == "You've used your $20 for December. It resets on 1 January. Kai has been asked to raise it.")
+        #expect(m.heading == "Monthly limit" && m.options.isEmpty && m.footer == nil && m.guest)
+        #expect(m.waiting == "Waiting for Kai")
+        let old = try #require(LimitCardModel(try card()))
+        #expect(old.title == "You've used your $20 for December. The owner has been asked to raise it.")
+        #expect(LimitCardModel(try card(resets: "soon"))?.title == old.title)
+        #expect(LimitCardModel(try card(kind: "person"))?.title == old.title)
+    }
+
+    @Test func theWaitingLineSaysWaitingForOnce() throws {
+        let e = try card()
+        let line = GuestPrompt.waitingText(for: e, activity: "Waiting for Kai", isOwner: false)
+        #expect(LimitCardModel(e, waiting: line)?.waiting == "Waiting for Kai")
+        #expect(LimitCardModel(e)?.waiting == "Waiting for the owner")
+    }
+
+    @Test func anOlderHostsCardIsAGuestsWhenTheViewIsWaiting() throws {
+        let e = try card(canAnswer: "")
+        #expect(LimitCardModel(e, waiting: "Waiting for the owner")?.options.isEmpty == true)
+        #expect(LimitCardModel(e)?.options.count == 3)
+    }
+
+    @Test func theOwnersCardKeepsItsContent() throws {
+        let e = try card(resets: "2027-01-01", owner: "Kai", canAnswer: #""canAnswer":true,"#)
+        let m = try #require(LimitCardModel(e))
+        #expect(m.heading == "Mia · monthly limit" && !m.guest && m.waiting == nil)
+        #expect(m.title == "Mia reached their $20 for December across all their agents. Their last message wasn't run.")
+        #expect(m.options.map(\.id) == ["add", "raise", "leave"])
+        #expect(Spend.outcome(try card(answered: "add", canAnswer: #""canAnswer":true,"#)) == "Added $10")
+    }
+
+    @Test func aBotsCapSeenByAnotherNeverSaysYour() throws {
+        let e = try card(owner: "Kai", kind: "bots")
+        let m = try #require(LimitCardModel(e))
+        #expect(m.heading == "Monthly cap")
+        #expect(m.title == "The bots reached the $20 cap for December. Kai has been asked to raise it.")
+        #expect(Spend.question(e) == "The bots reached the $20 cap for December.")
+        #expect(Spend.outcome(try card(answered: "leave", kind: "bots")) == "The owner didn't raise the cap")
+    }
+
+    @Test func aBotGuestsChatNamesWhoReachedTheLimit() throws {
+        let m = try #require(LimitCardModel(try card(owner: "Kai", kind: "person"), botChat: true))
+        #expect(m.title == "Mia reached the $20 limit for December. Kai has been asked to raise it.")
+    }
+
+    @Test func theAnsweredCardAndPillSayWhetherTheLimitWasRaised() throws {
+        let added = try card(owner: "Kai", answered: "add")
+        #expect(LimitCardModel(added)?.title == "Kai raised your limit to $30.")
+        #expect(LimitCardModel(added)?.waiting == nil)
+        #expect(CardFold.of(added) == CardFold(ok: true, text: "Kai raised the limit to $30"))
+        #expect(CardFold.of(try card(answered: "raise")) == CardFold(ok: true, text: "The owner raised the limit to $40"))
+        let left = try card(resets: "2027-01-01", owner: "Kai", answered: "leave")
+        #expect(LimitCardModel(left)?.title == "Kai didn't raise your limit. It resets on 1 January. Your message wasn't run.")
+        #expect(CardFold.of(left) == CardFold(ok: false, text: "Kai didn't raise the limit"))
+    }
+
+    @Test func aWithdrawnOrExpiredRequestSaysTheMessageWasNotRun() throws {
+        let gone = try card(status: "cancelled")
+        #expect(LimitCardModel(gone)?.title == "The request was withdrawn. Your message wasn't run.")
+        #expect(CardFold.of(gone) == CardFold(ok: false, text: "Request withdrawn"))
+        let late = try card(status: "expired")
+        #expect(LimitCardModel(late)?.title == "The request expired. Your message wasn't run.")
+        #expect(CardFold.of(late) == CardFold(ok: false, text: "Request expired"))
+    }
 }
