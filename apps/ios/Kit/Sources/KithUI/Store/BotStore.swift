@@ -157,6 +157,8 @@ public final class BotStore {
     public internal(set) var roomConversations = RoomConversations()
     /// Bots whose older history has been fully paged in.
     public internal(set) var historyComplete: Set<String> = []
+    /// Lost chats whose messages were dropped (see `applyAccess`).
+    @ObservationIgnored var wipedChats: Set<String> = []
     var composerDrafts: [String: String] = [:]
     var sendingTopics: Set<String> = []
     /// The owner's view of each group room's people (stays, and the names behind them), read when a room opens. Never persisted.

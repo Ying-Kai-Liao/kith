@@ -13,6 +13,8 @@ extension BotStore {
         var entries: [Entry]
         /// True for an invited person, so a launch with the Mac offline knows it even without an invite token here. Nil for the owner and in an older cache.
         var member: Bool?
+        /// Chats wiped because their agent was taken away, to be fetched from rev 0 once granted again. Nil when none and in an older cache.
+        var wiped: [String]?
     }
 
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
@@ -77,6 +79,7 @@ extension BotStore {
         // Only fills a gap: hello, the cloud or an invite may have answered while the file was read.
         if knownMember == nil, loaded.cache.member == true { knownMember = true }
         rev = max(rev, loaded.cache.rev)
+        wipedChats.formUnion(loaded.cache.wiped ?? [])
         bots = loaded.bots.merging(bots) { _, live in live }
         myRooms = loaded.rooms.merging(myRooms) { _, live in live }
         var merged = loaded.entries
@@ -167,6 +170,6 @@ extension BotStore {
         }
         // Queued ahead of this snapshot's write, after any file write it depends on.
         sweepUnsentFiles(keeping: kept)
-        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true)
+        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted())
     }
 }
