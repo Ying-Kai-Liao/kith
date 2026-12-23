@@ -1757,3 +1757,23 @@ fn a_marker_goes_only_with_a_session_closed_since_its_last_load() {
     // Never closed (a fork, forget_loaded): kept.
     assert!(super::unmarks(&mut HashSet::new(), &set(&["s", "t"]), &set(&["t"])).is_empty());
 }
+
+/// A start that fails on the owner's paths: an invited person or a room reads a fixed line, the owner reads the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_start_shows_the_error_to_the_owner_alone() {
+    let why = "starting /Users/nobody/.kith/cli/current/bin/kith: Resource temporarily unavailable (os error 35)";
+    for person in [None, Some("room-r-1")] {
+        let rig = Rig::new_as(&["a"], SWITCHED, person);
+        std::fs::write(rig.dir.join("a").join("refuse-start"), why).unwrap();
+        rig.send("a", "hi").await;
+        rig.until("the notice", |r| r.noticed("a", "Couldn't start the agent")).await;
+        let said = rig.texts("a", "notice");
+        if person.is_some() {
+            let plain = "Couldn't start the agent. Try again in a moment; if it keeps happening, tell the owner.";
+            assert!(said.iter().any(|t| t == plain), "{said:?}");
+            assert!(!said.iter().any(|t| t.contains("/Users") || t.contains("os error")), "{said:?}");
+        } else {
+            assert!(said.iter().any(|t| t.contains(why)), "{said:?}");
+        }
+    }
+}

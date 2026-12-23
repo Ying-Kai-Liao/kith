@@ -520,8 +520,16 @@ impl Actor {
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
         } else if !self.invite_sign_in(e) {
-            // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
-            self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            if self.cfg.person.is_some() {
+                // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
+                tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start the agent");
+                self.tell_person(NoticeStyle::Error, |owner| {
+                    format!("Couldn't start the agent. Try again in a moment; if it keeps happening, tell {owner}.")
+                });
+            } else {
+                // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
+                self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            }
         }
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
         // A host-native bot's refusal is final, like a Stop: its wake is dropped and its cards withdrawn, not offered
@@ -561,6 +569,25 @@ impl Actor {
                 |error| tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't ask to sign in"),
             )
             .is_ok()
+    }
+
+    /// [`Self::notice`] for an invited person or a room, with a line that names the owner: the name has to be read, so
+    /// the line is written from a task, in the lane and turn of now.
+    pub(super) fn tell_person(&self, style: NoticeStyle, line: impl FnOnce(&str) -> String + Send + 'static) {
+        let hub = self.hub.clone();
+        let agent = self.cfg.hq_agent.clone().unwrap_or_default();
+        let mut data = json!({"style": style});
+        let (lane, turn, stamp) = if let Some(turn) = self.turn {
+            data["author"] = self.cfg.id.clone().into();
+            (self.lane.clone(), turn, self.turn_stamp())
+        } else {
+            (self.home.clone(), hub.store.max_turn(&self.home.chat), None)
+        };
+        tokio::spawn(async move {
+            let owner = hub.owner_name(&agent).await.unwrap_or_else(|| "the owner".into());
+            data["text"] = line(&owner).into();
+            hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
+        });
     }
 
     pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {
