@@ -51,6 +51,8 @@ fn notices(hub: &Hub, bot: &str) -> Vec<String> {
         .into_iter()
         .filter(|e| e.kind == "notice")
         .filter_map(|e| e.data["text"].as_str().map(str::to_owned))
+        // The rig's own, from making the routine.
+        .filter(|t| !t.starts_with("Created routine"))
         .collect()
 }
 

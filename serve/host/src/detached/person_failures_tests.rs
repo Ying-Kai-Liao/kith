@@ -55,9 +55,7 @@ fn chats_of_sam(hub: &Hub) -> Vec<String> {
 fn said(hub: &Hub, chat: &str) -> Vec<(String, String, String)> {
     let mut all = hub.store.history(chat, i64::MAX, 100).unwrap();
     all.sort_by_key(|e| e.seq);
-    all.into_iter()
-        .map(|e| (e.id, e.kind, e.data["text"].as_str().unwrap_or_default().to_owned()))
-        .collect()
+    all.into_iter().map(|e| (e.id, e.kind, e.data["text"].as_str().unwrap_or_default().to_owned())).collect()
 }
 
 /// How often a push was asked for with this body.
@@ -138,10 +136,10 @@ fn a_share_that_is_gone_is_told_nothing_then_or_later() {
     r.hub.store.kv_set("test_access", "").unwrap();
     let turns = [ended(5, "news", "failed", false)];
     told(&r, &r.hub, &turns);
-    assert!(chats_of_sam(&r.hub).is_empty());
+    assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new());
     // Shared again: the old run is not brought up.
     r.hub.store.kv_set("test_access", "echo sam").unwrap();
     told(&r, &r.hub, &turns);
-    assert!(chats_of_sam(&r.hub).is_empty());
+    assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new());
     assert_eq!(said(&r.hub, &r.own), []);
 }

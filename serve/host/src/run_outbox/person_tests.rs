@@ -116,7 +116,7 @@ fn a_persons_run_makes_their_chat_posts_in_it_and_pushes_them_once() {
     let r = rig();
     let dir = sched(&r, "sched-echo-news-1", &sams("sam", "news"));
     said(&dir, "1", "the news");
-    assert!(chats_of(&r.hub, "sam").is_empty());
+    assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new());
     run(&r, &r.hub);
     run(&r, &r.hub);
 
@@ -126,7 +126,7 @@ fn a_persons_run_makes_their_chat_posts_in_it_and_pushes_them_once() {
     assert_eq!(pushed(&chats[0]), ["sam-phone"], "one push, to them");
     let made = r.hub.store.bot(&chats[0]).unwrap().unwrap().config;
     assert_eq!((made.hq_agent.as_deref(), made.name.as_str()), (Some("echo"), "Echo"));
-    assert!(!made.tasks && !made.is_group());
+    assert!(made.tasks != Some(true) && !made.is_group());
     owner_is_quiet(&r);
 }
 
@@ -160,7 +160,7 @@ fn a_person_who_may_no_longer_use_the_agent_gets_nothing_and_the_item_is_dropped
     let dir = sched(&r, "sched-echo-news-3", &sams("sam", "news"));
     said(&dir, "1", "too late");
     run(&r, &r.hub);
-    assert!(chats_of(&r.hub, "sam").is_empty(), "no chat for a share that is gone");
+    assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new(), "no chat for a share that is gone");
     assert!(!root_has(&r, "sched-echo-news-3"), "dropped");
     owner_is_quiet(&r);
 }
@@ -213,7 +213,7 @@ fn a_run_file_naming_a_room_or_anything_unknown_posts_nothing_anywhere() {
     run(&r, &r.hub);
     run(&r, &r.hub);
     owner_is_quiet(&r);
-    assert!(chats_of(&r.hub, "sam").is_empty(), "nor the person's");
+    assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new(), "nor the person's");
     for ((name, _), dir) in cases.iter().zip(dirs) {
         assert!(dir.join("1.json").exists(), "{name}: nothing was taken");
         assert!(!r.root.join(format!("{name}.json")).exists(), "{name}: set aside, not asked again");
@@ -244,7 +244,8 @@ fn a_persons_app_chat_item_and_the_owners_scheduled_run_send_no_push() {
     r.hub.store.save_bot(&cfg).unwrap();
     let app = make(&r.root, "echo", Some("sam")).unwrap();
     said(&app, "1", "a chat reply");
-    let owners = sched(&r, "sched-echo-mine-1", &json!({"agent": "echo", "person": null, "via": "schedule", "job": "m"}));
+    let owners =
+        sched(&r, "sched-echo-mine-1", &json!({"agent": "echo", "person": null, "via": "schedule", "job": "m"}));
     said(&owners, "1", "the owner's");
     run(&r, &r.hub);
     assert_eq!(texts(&r.hub, &cfg.id), ["a chat reply"]);

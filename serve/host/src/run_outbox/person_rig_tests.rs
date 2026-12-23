@@ -50,7 +50,7 @@ async fn the_chat_made_for_a_run_is_the_one_they_open_and_unsharing_stops_it() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].data["text"], "the news");
 
-    r.auth(&["revoke", "house", "sam"]);
+    r.auth(&["member", "house", "sam", "--rm"]);
     send(&r, "sched-house-news-2", "after").await;
     assert_eq!(r.hub.store.history(&chat, i64::MAX, 10).unwrap().len(), 1, "nothing after the share is gone");
 }
