@@ -1172,7 +1172,7 @@ async fn a_main_chat_session_resolves_idle_with_the_answer_the_kernel_claims_by(
     assert!(v["threadId"].is_null(), "a main chat has no thread");
     assert_eq!(v["sessionId"], "m1", "the kernel claims it like a thread's, not as a raw session id");
     assert_eq!(v["agent"], "builder");
-    assert!(!v["cwd"].as_str().unwrap().is_empty());
+    assert_ne!(v["cwd"].as_str().unwrap(), "");
     assert_eq!(v["hostBusy"], false);
     assert_eq!(v["claims"], 1);
 }
