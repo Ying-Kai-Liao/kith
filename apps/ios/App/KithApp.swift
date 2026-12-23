@@ -410,7 +410,7 @@ private struct DebugHooks: ViewModifier {
                     youScreen = screen
                 case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
-                case "invitee-accounts-you": youScreen = screen
+                case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
