@@ -42,6 +42,8 @@ export interface Env {
   CLERK_WEBHOOK_SECRET?: string;
   /** Comma list of origins that host the web client: the only ones that get CORS, and the only ones a web socket may come from. */
   WEB_ORIGINS?: string;
+  /** Where "Get Kith" sends an iPhone or iPad (routes/pages.ts iosUrl). Unset: the pages say it is by invitation. */
+  KITH_IOS_URL?: string;
   /** Seconds a web socket stays open before the DO closes it with 4100 (default 3600). */
   WEB_SOCKET_MAX_AGE?: string;
   /** Tests only: check every JSON answer against the cloud contract (strictProblems). */

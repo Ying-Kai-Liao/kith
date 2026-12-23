@@ -1082,13 +1082,8 @@ impl Hub {
         }
     }
 
-    /// Any person's phone app is connected (a chat alert is held while one is: it shows the chat itself).
-    pub fn phone_connected(&self) -> bool {
-        !self.phone_clients.locked().is_empty()
-    }
-
-    /// This person's own phone app is connected. A call rings only its person's devices, so another person's open
-    /// app must not hold it back.
+    /// This person's own phone app is connected. A chat alert for them is held while it is (the app shows the chat
+    /// itself); another person's open app holds nothing of theirs. A call rings anyway.
     pub fn phone_connected_for(&self, person: Option<&str>) -> bool {
         self.phone_clients.locked().contains_key(&person.map(str::to_owned))
     }

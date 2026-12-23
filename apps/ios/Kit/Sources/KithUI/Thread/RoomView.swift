@@ -60,6 +60,7 @@ struct RoomView: View {
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 RoomComposer(topicId: topicId, entries: entries, topicAgents: topic?.agents ?? []) { sent in room.merge([sent]) }
+                    .id(topicId)
             }
             .askChatHost(chat: nil)
             .task { await room.load() }
@@ -274,15 +275,44 @@ struct RoomComposer: View {
     let topicAgents: [String]
     let sent: (Entry) -> Void
     @Environment(BotStore.self) private var model
-    @State private var draft = ""
-    @State private var tags: [String] = []
-    @State private var swapped = false
+    @State private var message = RoomDraft()
+    @State private var dictation = Dictation()
     @FocusState private var focused: Bool
 
+    private var draft: String { message.text }
+    private var sending: Bool { model.sendingTopics.contains(topicId) }
     private var defaultTag: String? { RoomSend.defaultTag(entries: entries, topicAgents: topicAgents) }
-    private var shownTags: [String] { tags.isEmpty ? defaultTag.map { [$0] } ?? [] : tags }
+    private var shownTags: [String] { message.recipients(defaultTag: defaultTag) }
     private var from: HostContract.SendFrom? { RoomSend.root(in: entries) }
-    private var canSend: Bool { !shownTags.isEmpty && from != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool {
+        !sending && model.connection == .online && !shownTags.isEmpty && from != nil && choices.isEmpty &&
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func restore() {
+        let stored = model.composerDraft(for: "topic:" + topicId)
+        message = (try? JSONDecoder().decode(RoomDraft.self, from: Data(stored.utf8))) ?? RoomDraft()
+    }
+
+    private func save() {
+        guard let bytes = try? JSONEncoder().encode(message) else { return }
+        model.setComposerDraft(message == RoomDraft() ? "" : String(decoding: bytes, as: UTF8.self), for: "topic:" + topicId)
+    }
+
+    private func edit(_ text: String) {
+        message.edit(text, defaultTag: defaultTag)
+        save()
+    }
+
+    private func toggleMic() {
+        if dictation.listening {
+            dictation.stop()
+            focused = true
+        } else {
+            let before = draft
+            Task { await dictation.start { said in edit(Dictation.join(before, said)) } }
+        }
+    }
 
     /// The agents who spoke in this room, in order, then the topic's.
     private var inRoom: [String] {
@@ -296,7 +326,7 @@ struct RoomComposer: View {
     }
 
     private var everyone: [String] {
-        model.bots.values.filter { !$0.isGroup && $0.botGuest == nil && !$0.hidden }.sorted { $0.name < $1.name }.map(\.id)
+        model.bots.values.filter { !$0.isGroup && $0.botGuest == nil && !$0.hidden && !$0.isFlagged }.sorted { $0.name < $1.name }.map(\.id)
     }
 
     /// The `@partial` being typed at the end, if any.
@@ -315,8 +345,9 @@ struct RoomComposer: View {
     }
 
     private var placeholder: String {
-        let names = shownTags.map { model.authorName($0) }
-        return names.isEmpty ? "Message…" : "Tell \(names.joined(separator: " and "))…"
+        if sending { return "Sending…" }
+        if shownTags.isEmpty { return "Choose an agent below" }
+        return shownTags.count == 1 ? "Message " + model.authorName(shownTags[0]) + "…" : "Message selected agents…"
     }
 
     var body: some View {
@@ -325,7 +356,7 @@ struct RoomComposer: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(choices, id: \.id) { choice in
-                            Button { pick(choice.id) } label: {
+                            Button { pick(choice.id, typed: true) } label: {
                                 HStack(spacing: 6) {
                                     if let bot = model.bots[choice.id] { CharacterAvatar(bot: bot, size: 18, animated: false) }
                                     VStack(alignment: .leading, spacing: 0) {
@@ -343,52 +374,130 @@ struct RoomComposer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            ChatDock(text: $draft, placeholder: placeholder, showsCall: false, onSend: submit, canSend: canSend,
-                     showsPlus: false, focus: $focused) { tagRow }
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            ChatDock(text: Binding(get: { draft }, set: { edit($0) }), placeholder: placeholder, showsCall: false,
+                     onSend: submit, onMic: toggleMic, micListening: dictation.listening, micWithText: true,
+                     canSend: canSend, showsPlus: false, focus: $focused, tools: AnyView(recipientMenu)) {
+                tagRow
+            }
+            .disabled(sending)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
         }
+        .onAppear { restore() }
+        .onChange(of: sending) { if !sending { restore() } }
+        .onDisappear { dictation.stop() }
         .animation(Motion.layout, value: choices.map(\.id))
     }
 
-    /// The tag over the field: a chip per agent the message goes to.
-    private var tagRow: some View {
-        HStack(spacing: 6) {
-            ForEach(shownTags, id: \.self) { id in
-                HStack(spacing: 5) {
-                    if let bot = model.bots[id] { CharacterAvatar(bot: bot, size: 16, animated: false) }
-                    Text("@\(model.authorName(id))").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+    private var recipientMenu: some View {
+        Menu {
+            ForEach(RoomSend.choices(inRoom: inRoom, all: everyone), id: \.id) { choice in
+                Button {
+                    pick(choice.id, adding: true)
+                } label: {
+                    if shownTags.contains(choice.id) {
+                        Label(model.authorName(choice.id), systemImage: "checkmark")
+                    } else {
+                        Text(model.authorName(choice.id))
+                    }
                 }
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Palette.panel, in: Capsule())
+                .disabled(shownTags == [choice.id])
             }
-            Spacer(minLength: 0)
+        } label: {
+            Label("Recipients", systemImage: "at")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1).frame(minHeight: 44).padding(.horizontal, 10)
         }
-        .padding(.leading, 14)
-        .padding(.top, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Sending to \(shownTags.map { model.authorName($0) }.joined(separator: " and "))")
+        .foregroundStyle(Palette.ink)
     }
 
-    private func pick(_ agent: String) {
-        let result = RoomSend.pick(agent, tags: shownTags, swapped: swapped)
-        tags = result.tags
-        swapped = result.swapped
-        if let at = draft.lastIndex(of: "@") { draft = String(draft[..<at]) }
+    private var tagRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(shownTags, id: \.self) { id in
+                        tagButton(id)
+                    }
+                }.padding(.horizontal, 12)
+            }
+            if model.connection != .online || from == nil || shownTags.count > 1 || !message.nonces.isEmpty {
+                Text(statusLine).font(.footnote).foregroundStyle(Palette.muted).padding(.horizontal, 16)
+            }
+        }.padding(.top, 6)
+    }
+
+    @ViewBuilder private func tagButton(_ id: String) -> some View {
+        if shownTags.count > 1 {
+            Button { pick(id, adding: true) } label: { tagLabel(id, removing: true) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Remove " + model.authorName(id)))
+        } else {
+            Menu { alternatives(to: id) } label: { tagLabel(id, removing: false) }
+                .accessibilityLabel(Text("Change recipient, " + model.authorName(id)))
+        }
+    }
+
+    private func alternatives(to current: String) -> some View {
+        let ids = RoomSend.choices(inRoom: inRoom, all: everyone).map(\.id)
+        return ForEach(ids, id: \.self) { id in
+            Button(model.authorName(id)) {
+                message.replace(with: id)
+                save()
+                focused = true
+            }
+            .disabled(current == id)
+        }
+    }
+
+    private func tagLabel(_ id: String, removing: Bool) -> some View {
+        HStack(spacing: 5) {
+            if let bot = model.bots[id] { CharacterAvatar(bot: bot, size: 20, animated: false) }
+            Text("@" + model.authorName(id)).font(.subheadline.weight(.medium))
+            Image(systemName: removing ? "xmark" : "chevron.down").font(.caption2)
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Palette.panel, in: Capsule())
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var statusLine: String {
+        if sending { return "Sending…" }
+        if model.connection != .online { return "Reconnect to send. Your draft is saved." }
+        if from == nil { return "Waiting for a conversation in this room." }
+        if !message.nonces.isEmpty { return "Only unsent recipients are selected. Send again to retry." }
+        return "Sends separately to \(shownTags.count) agents."
+    }
+
+    private func pick(_ agent: String, typed: Bool = false, adding: Bool = false) {
+        guard !sending else { return }
+        message.pick(agent, defaultTag: defaultTag, adding: adding)
+        if typed, let at = draft.lastIndex(of: "@") { edit(String(draft[..<at])) }
+        save()
         focused = true
     }
 
     private func submit() {
+        guard canSend else { return }
+        dictation.stop()
         let plans = RoomSend.plans(text: draft, tags: shownTags, from: from)
         guard !plans.isEmpty else { return }
-        let text = draft
-        draft = ""
+        if message.tags.isEmpty, let id = shownTags.first { message.pick(id, defaultTag: defaultTag) }
+        model.sendingTopics.insert(topicId)
+        message.begin()
+        save()
         Task {
-            var failed = false
+            defer { model.sendingTopics.remove(topicId) }
             for plan in plans {
-                do { sent(try await model.sendFromRoom(plan)) } catch { failed = true; model.lastError = "Couldn't send: \(error.localizedDescription)" }
+                guard let nonce = message.nonces[plan.botId] else { continue }
+                do {
+                    sent(try await model.sendFromRoom(plan, nonce: nonce))
+                    message.delivered(plan.botId)
+                    save()
+                } catch {
+                    model.lastError = "Couldn't send to \(model.authorName(plan.botId)). \(error.localizedDescription)"
+                }
             }
-            if failed, draft.isEmpty { draft = text }
         }
     }
 }

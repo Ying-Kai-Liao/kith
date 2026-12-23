@@ -399,6 +399,10 @@ export interface EntryData {
   reactions?: string[]
   /** agent, a fired follow-up's reply: which follow-up it answers and the promise it quotes (see `FollowUpReplyLine`). */
   followUp?: { id: string; job?: string; quote?: string | null }
+  pasted?: string[]
+  /** Delivery choices retained on local rows for Retry. */
+  newTask?: boolean
+  followUpDelivery?: { queueOnly: true } | { steerEntryId: string }
   attachments?: Attachment[]
   files?: SharedFile[]
   callSeconds?: number

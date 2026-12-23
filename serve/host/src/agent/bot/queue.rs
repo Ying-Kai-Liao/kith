@@ -45,7 +45,25 @@ impl Actor {
                 }
                 let acc = self.accept(&[]).await;
                 let topic = self.topic_of(std::slice::from_ref(&entry_id));
-                self.queue.push_back(Queued::User { lane, entry_id, text, alone: false, topic, acc });
+                let correction = !route
+                    && self.turn.is_some()
+                    && !self.stop_requested
+                    && self.hub.store.entry(&entry_id).is_some_and(|e| {
+                        e.data["steerEntryId"]
+                            .as_str()
+                            .is_some_and(|id| steers_current(id, &self.turn_entries, self.lane == lane))
+                    });
+                self.queue.push_back(Queued::User {
+                    lane,
+                    entry_id: entry_id.clone(),
+                    text,
+                    alone: correction,
+                    topic,
+                    acc,
+                });
+                if correction {
+                    self.apply_route(&entry_id, Route::Interrupt).await;
+                }
                 if self.turn.is_none() {
                     self.next_in_queue(done_tx).await;
                 }
@@ -309,12 +327,12 @@ impl Actor {
                 if self.turn.is_none() || !running_here {
                     return;
                 }
-                let Some(Queued::User { lane, entry_id, text, topic, acc, .. }) = self.queue.remove(p) else {
+                let Some(Queued::User { lane, entry_id, text, topic, acc, alone }) = self.queue.remove(p) else {
                     unreachable!("position found a user message")
                 };
                 // The same work again, corrected, before anything else that waits.
                 let text = router::redo(&task, &text);
-                self.queue.push_front(Queued::User { lane, entry_id, text, alone: false, topic, acc });
+                self.queue.push_front(Queued::User { lane, entry_id, text, alone, topic, acc });
                 self.notice("Stopping to start again with your correction.", NoticeStyle::Info);
                 self.cancel_turn().await;
             }
@@ -680,10 +698,24 @@ fn take_batch(queue: &mut std::collections::VecDeque<Queued>) -> Option<Batch> {
     Some((lane, batch, acc))
 }
 
+// If the preceding turn already ended, keep the follow-up queued without interrupting its successor.
+fn steers_current(target: &str, running: &[String], same_lane: bool) -> bool {
+    same_lane && running.iter().any(|id| id == target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn a_correction_only_interrupts_the_request_it_was_written_for() {
+        let running = vec!["first".to_string(), "second".to_string()];
+        assert!(steers_current("second", &running, true));
+        assert!(!steers_current("earlier", &running, true));
+        assert!(!steers_current("first", &running, false));
+        assert!(!steers_current("first", &[], true));
+    }
 
     fn user(lane: &Lane, id: &str, alone: bool) -> Queued {
         Queued::User {

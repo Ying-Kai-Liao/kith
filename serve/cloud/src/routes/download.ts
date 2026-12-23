@@ -1,10 +1,11 @@
 // The download page at https://kithbot.app/download and its one-click links under /download/*.
 // People see and share kithbot.app links; each one 302s to GitHub's latest-release redirect for a fixed asset
 // name (no version in it), so nothing here needs a redeploy for a new release. The page works without
-// JavaScript; its script only picks the main button. It sits in the site's shared frame (routes/site.ts), which
+// JavaScript; its script only picks the main button (on an iPhone or iPad the store, or the words pages.ts gives). It sits in the site's shared frame (routes/site.ts), which
 // names the script's hash in the CSP.
 
 import type { Ctx } from "../api";
+import { DEVICE_SRC, IOS_INVITE_ONLY, iosUrl } from "./pages";
 import { sitePage, type SitePage } from "./site";
 
 const BASE = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/";
@@ -30,8 +31,8 @@ export async function downloadRedirect(_c: Ctx, [key]: string[]): Promise<Respon
 
 /** Static, so one CSP hash covers it. Only shows the main button for the visitor's OS; the lists stay as they are. */
 export const DOWNLOAD_SCRIPT = `(function(){
-var n=navigator,p=((n.userAgentData&&n.userAgentData.platform)||"")+" "+(n.userAgent||"");
-var os=/Android|iPhone|iPad|iPod/i.test(p)?"":/Mac/i.test(p)?(n.maxTouchPoints>1?"":"mac"):/Linux|X11/i.test(p)?"linux":"";
+${DEVICE_SRC}
+var os=device(navigator);
 if(!os){document.getElementById("unavailable").hidden=false;return;}
 document.getElementById("main").hidden=false;
 document.getElementById("main-"+os).hidden=false;
@@ -48,7 +49,7 @@ const STYLE = `
 pre code{user-select:all}
 `;
 
-export const PAGE: SitePage = {
+const page = (ios: string | null): SitePage => ({
   path: "/download",
   title: "Download Kith",
   description: "Download the Kith app for macOS, or install the kith command line tool.",
@@ -56,6 +57,7 @@ export const PAGE: SitePage = {
   lede: "The Kith app for your Mac. It carries the <code>kith</code> command and the host that runs your agents.",
   body: `<div id="main" class="pick" hidden>
 <div id="main-mac" class="pick" hidden><a class="btn" href="/download/mac">Download for macOS</a><p>Disk image (.dmg) for Apple silicon and Intel Macs.</p></div>
+<div id="main-ios" class="pick" hidden>${ios ? `<a class="btn" href="${ios.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">Get Kith</a>` : `<p class="note">${IOS_INVITE_ONLY}</p>`}</div>
 <div id="main-linux" class="pick" hidden><a class="btn" href="/download/linux">Download for Linux</a><p>AppImage for x64. It is a client: your agents run on a Mac.</p></div>
 </div>
 <p id="unavailable" class="note" hidden>Kith runs on a Mac. Open this page on your Mac, or pick a download below.</p>
@@ -78,8 +80,10 @@ ${link("linux/tar.gz", "Archive (.tar.gz)")}
 <p>The <a href="/install">install guide</a> covers versions, updates and uninstalling. Every build is on GitHub under <a href="${ALL_RELEASES}">all releases</a>.</p>`,
   style: STYLE,
   script: DOWNLOAD_SCRIPT,
-};
+});
 
-export async function downloadPage(_c: Ctx): Promise<Response> {
-  return sitePage(PAGE);
+export const PAGE: SitePage = page(null);
+
+export async function downloadPage(c: Ctx): Promise<Response> {
+  return sitePage(page(iosUrl(c.env)));
 }

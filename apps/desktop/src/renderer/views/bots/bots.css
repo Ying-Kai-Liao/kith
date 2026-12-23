@@ -227,6 +227,19 @@ textarea.field-box {
 }
 
 /* The new message page's To: row (NewChatView). */
+.compose-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.compose-box .compose-action {
+  flex: none;
+  align-self: center;
+  margin-left: 8px;
+  border-radius: 999px;
+  min-height: 36px;
+}
 .compose-to {
   padding: 12px 22px;
   font-size: var(--text-title3);

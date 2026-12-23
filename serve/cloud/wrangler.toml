@@ -72,6 +72,8 @@ ratelimits = [{ name = "REGISTER_LIMITER", namespace_id = "1003", simple = { lim
 name = "kith-cloud"
 routes = [{ pattern = "api.kithbot.app", custom_domain = true }, { pattern = "kithbot.app", custom_domain = true }]
 workers_dev = false
+# The iPhone download address is set here and nowhere else: add KITH_IOS_URL = "https://testflight.apple.com/join/..."
+# (or an apps.apple.com page) to these vars. Unset for now.
 vars = { CLERK_ISSUER = "https://clerk.kithbot.app", WEB_ORIGINS = "https://kithbot.app" }
 d1_databases = [{ binding = "DB", database_name = "kith", database_id = "1afedb14-ed5c-488c-af33-901e9aa0d123", migrations_dir = "migrations" }]
 durable_objects.bindings = [{ name = "RELAY", class_name = "ComputerRelay" }]

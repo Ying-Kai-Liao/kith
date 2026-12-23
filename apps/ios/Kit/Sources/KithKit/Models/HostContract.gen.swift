@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a"
+    public static let sha256 = "b883d572d2a96c6c7220db1396d72b3f77575767efa031d2d4973a1d061676d5"
 }
 
 extension HostContract {
@@ -2737,6 +2737,8 @@ extension HostContract {
         public var attachments: [String]?
         public var pasted: [String]?
         public var newTask: Bool?
+        public var queueOnly: Bool?
+        public var steerEntryId: String?
         public var from: SendFrom?
         public var via: MessageVia?
         public var project: String?
@@ -2747,7 +2749,7 @@ extension HostContract {
         public var engine: String?
         public var engineModel: String?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, queueOnly: Bool? = nil, steerEntryId: String? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -2755,6 +2757,8 @@ extension HostContract {
             self.attachments = attachments
             self.pasted = pasted
             self.newTask = newTask
+            self.queueOnly = queueOnly
+            self.steerEntryId = steerEntryId
             self.from = from
             self.via = via
             self.project = project

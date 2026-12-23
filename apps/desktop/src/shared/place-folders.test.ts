@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomFolderOf, roomProjectsOrder, selectionOfRecent, projectShareNote } from './place-folders.ts'
+import { chipOf, middleEllipsis, defaultFolderOf, needsConfirm, normalizeFolder, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomFolderOf, roomProjectsOrder, selectionOfRecent, roomProjectNote, roomJoiningNote } from './place-folders.ts'
 
 test('a folder name becomes a lowercase-kebab project id', () => {
   assert.equal(projectIdFromName('My Project_v2'), 'my-project-v2')
@@ -104,7 +104,12 @@ test('the room folder comes from the group project: none is each agent\'s folder
   assert.equal(roomChipOf(roomFolderOf('gone', projects)).tone, 'attention')
 })
 
-test('the share note shows for a group room only', () => {
-  assert.equal(projectShareNote(true), 'Shared with everyone in this group, here and in 1:1 chats with your agents. Leaving the group ends it.')
-  assert.equal(projectShareNote(false), null)
+test('the room project note says who can use the project, by whether people are seated', () => {
+  assert.equal(roomProjectNote(false), 'Every agent here works in it, and any you add later.')
+  assert.equal(roomProjectNote(true), 'Every agent here works in it. People in the group can use it too, here and in 1:1 chats with your agents, while in the group.')
+})
+
+test('the room joining note names the project when the room has one', () => {
+  assert.equal(roomJoiningNote(null), "People see only what's said after joining. Every card comes to you.")
+  assert.equal(roomJoiningNote('Run club'), "People see only what's said after joining, and can use Run club with your agents. Every card comes to you.")
 })
