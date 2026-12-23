@@ -161,7 +161,8 @@ impl Drop for Rig {
 
 /// Whether a tapped bot was told to check its project again since the last look.
 pub fn rechecked(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> bool {
-    std::iter::from_fn(|| commands.try_recv().ok()).fold(false, |seen, cmd| seen || matches!(cmd, Cmd::RecheckProject))
+    // Counted, not `any`: every waiting command is taken, so the next look starts from here.
+    std::iter::from_fn(|| commands.try_recv().ok()).filter(|cmd| matches!(cmd, Cmd::RecheckProject)).count() > 0
 }
 
 async fn fake_cloud(fake: Arc<FakeCloud>) -> String {

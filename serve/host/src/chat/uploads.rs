@@ -58,9 +58,15 @@ const OWNER_MARK: &str = ".by";
 /// for an upload that isn't there.
 pub fn uploaded_by(root: &Path, upload: &str) -> Option<String> {
     let dir = dir(root, upload).ok()?;
-    // A mark read through a link would be another folder's.
+    // A mark read through a link would be another folder's, so neither the folders nor the mark may be one.
     real_dir(root, &dir).ok()?;
-    std::fs::read_to_string(dir.join(OWNER_MARK)).ok()
+    let mut mark = open_file(root, &dir, OsStr::new(OWNER_MARK)).ok()?;
+    if !mark.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut by = String::new();
+    std::io::Read::read_to_string(&mut mark, &mut by).ok()?;
+    Some(by)
 }
 
 /// Bytes the guest keeps under `root`: the files of every upload folder marked as theirs.
@@ -400,6 +406,20 @@ mod tests {
         std::os::unix::fs::symlink(other.join(&theirs).join("secret.txt"), root.join(&id).join("a.txt")).expect("link");
         assert!(resolve(&root, &id).is_err(), "resolve");
         assert!(read(&root, &id, 0, 100).is_err(), "read");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_owner_mark_is_not_read() {
+        let (other, theirs) = elsewhere();
+        let root = tmp();
+        let id = uuid::Uuid::new_v4().to_string();
+        std::fs::create_dir_all(root.join(&id)).expect("dir");
+        std::os::unix::fs::symlink(other.join(&theirs).join(OWNER_MARK), root.join(&id).join(OWNER_MARK))
+            .expect("link");
+        assert_eq!(uploaded_by(&root, &id), None);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&other);
     }
