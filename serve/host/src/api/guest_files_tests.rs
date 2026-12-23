@@ -78,7 +78,7 @@ async fn a_person_opens_the_files_their_agent_sent_in_their_chat() {
     let r = Rig::new().await;
     r.owner_bot("house");
     let (sam, chat) = person(&r, "sam", "Sam").await;
-    let long: Vec<u8> = (0..CHUNK_SIZE + 13).map(|i| (i % 251) as u8).collect();
+    let long: Vec<u8> = (0..CHUNK_SIZE + 13).map(|i| u8::try_from(i % 251).unwrap()).collect();
     let bytes: [(&str, &[u8]); 3] =
         [("report.txt", &long), ("picture.png", b"\x89PNG\r\n\x1a\n"), ("page.html", b"<!doctype html><p>hi</p>")];
     let files: Vec<Value> = bytes.iter().map(|(name, b)| shot(&chat, name, b)).collect();
