@@ -119,6 +119,8 @@ fn switch_accounts(paths: &Paths, own: Own) {
     };
     std::fs::write(paths.machine.join("settings.json"), settings.to_string()).unwrap();
     if matches!(own, Own::Codex) {
+        // The named account `claude:main` exists (its folder; the pick does not ask Claude whether it is logged in).
+        std::fs::create_dir_all(paths.machine.join("accounts/claude/main")).unwrap();
         let role = paths.agents.join("house");
         std::fs::create_dir_all(&role).unwrap();
         std::fs::write(role.join("agent.md"), "---\nharness: codex\n---\nA synthetic agent.\n").unwrap();
