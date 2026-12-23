@@ -385,11 +385,8 @@ impl Actor {
                             self.hub.routines.release(&self.cfg.id);
                         }
                         Err(error) => {
-                            self.finish_routine(
-                                crate::routines::Status::Failed,
-                                Some(format!("Could not start routine: {error:#}")),
-                                None,
-                            );
+                            let detail = self.routine_start_failure(&error);
+                            self.finish_routine(crate::routines::Status::Failed, Some(detail), None);
                         }
                     }
                     continue;
@@ -498,7 +495,10 @@ impl Actor {
             self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
-        self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
+        if self.active_routine.is_some() {
+            let detail = self.routine_start_failure(e);
+            self.finish_routine(status, Some(detail), None);
+        }
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
             self.notice("Stopped.", NoticeStyle::Info);
@@ -594,6 +594,16 @@ impl Actor {
             data["text"] = line(&owner).into();
             hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
         });
+    }
+
+    /// A routine that couldn't start says why in its run's notice, which an invited person reads in their chat: for
+    /// them it carries none of the error.
+    fn routine_start_failure(&self, e: &anyhow::Error) -> String {
+        if self.cfg.person.is_none() {
+            return format!("Could not start routine: {e:#}");
+        }
+        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start a routine");
+        "Could not start routine.".into()
     }
 
     pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {
