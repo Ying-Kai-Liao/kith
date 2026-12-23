@@ -490,3 +490,11 @@ pub fn set_schedule_messages(store: &crate::store::Store, person: Option<&str>, 
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod person_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod person_rig_tests;

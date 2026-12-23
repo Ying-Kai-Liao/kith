@@ -675,3 +675,8 @@ mod tests;
 #[cfg(test)]
 #[path = "hostclaim_bind_tests.rs"]
 mod bind_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+#[path = "hostclaim_ended_tests.rs"]
+mod ended_tests;
