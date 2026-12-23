@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a"
+    public static let sha256 = "c4b5e0a4e0ff8ea2339b63be7143358a38b7b9770509efb31427dd5422eba6cc"
 }
 
 extension HostContract {
@@ -2837,6 +2837,31 @@ extension HostContract {
         }
     }
 
+    /// What `registerDevice` takes.
+    public struct RegisterDeviceParams: Codable, Hashable, Sendable {
+        public var ticket: String
+        public var voipTicket: String?
+        public var relay: String?
+        public var name: String?
+        public var pushKey: String?
+        public var ctx: String?
+
+        public init(ticket: String, voipTicket: String? = nil, relay: String? = nil, name: String? = nil, pushKey: String? = nil, ctx: String? = nil) {
+            self.ticket = ticket
+            self.voipTicket = voipTicket
+            self.relay = relay
+            self.name = name
+            self.pushKey = pushKey
+            self.ctx = ctx
+        }
+    }
+
+    /// What `unregisterDevice` takes.
+    public struct UnregisterDeviceParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
     /// What `upload` takes.
     public struct UploadParams: Codable, Hashable, Sendable {
         public var botId: String
@@ -3806,6 +3831,8 @@ extension HostContract {
         case unsend
         case markRead
         case stop
+        case registerDevice
+        case unregisterDevice
         case upload
         case readUpload
         case react
@@ -3901,7 +3928,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4069,6 +4096,8 @@ extension HostContract {
         case "UnsendParams": _ = try d.decode(UnsendParams.self, from: data)
         case "MarkReadParams": _ = try d.decode(MarkReadParams.self, from: data)
         case "StopParams": _ = try d.decode(StopParams.self, from: data)
+        case "RegisterDeviceParams": _ = try d.decode(RegisterDeviceParams.self, from: data)
+        case "UnregisterDeviceParams": _ = try d.decode(UnregisterDeviceParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)
