@@ -1,0 +1,27 @@
+{
+  "method": "roomRoles",
+  "type": "RoomRoles",
+  "body": {
+    "room": "room1",
+    "roles": [
+      {
+        "id": "lead",
+        "name": "Lead",
+        "holder": "bot-planner",
+        "reserved": true
+      },
+      {
+        "id": "reporter",
+        "name": "Reporter",
+        "holder": "bot-scribe",
+        "reserved": false
+      },
+      {
+        "id": "reviewer",
+        "name": "Reviewer",
+        "holder": "bot-scribe",
+        "reserved": false
+      }
+    ]
+  }
+}

@@ -155,6 +155,16 @@
         "failed"
       ],
       "unknown": "failed"
+    },
+    "RoutineRunState": {
+      "doc": "Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over.",
+      "values": ["queued", "running", "done", "failed", "skipped", "stopped", "interrupted"],
+      "unknown": "unknown"
+    },
+    "RoomRoutineOp": {
+      "doc": "What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it.",
+      "values": ["pause", "resume", "run", "remove"],
+      "unknown": "pause"
     }
   },
   "types": {
@@ -1051,6 +1061,59 @@
         "ownAccounts": "bool",
         "dropped": "int"
       }
+    },
+    "RoomRole": {
+      "doc": "A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).",
+      "fields": { "id": "string", "name": "string", "holder": "string?", "reserved": "bool" }
+    },
+    "RoomRoles": {
+      "doc": "The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list.",
+      "fields": { "room": "string", "roles": "[RoomRole]" }
+    },
+    "RoutineSchedule": {
+      "doc": "When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone.",
+      "fields": { "cron": "string?", "trigger": "json?", "tz": "string?" }
+    },
+    "RoutineScheduleDraft": {
+      "doc": "What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both.",
+      "fields": { "cron": "string?", "tz": "string?", "draft": "json?" }
+    },
+    "RoutineLastRun": {
+      "doc": "The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted).",
+      "fields": { "state": "RoutineRunState", "at": "int", "detail": "string?" },
+      "mayOmit": ["detail"]
+    },
+    "RoomRoutine": {
+      "doc": "A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run.",
+      "fields": {
+        "id": "string",
+        "room": "string",
+        "role": "string",
+        "holder": "string?",
+        "name": "string",
+        "task": "string",
+        "schedule": "RoutineSchedule",
+        "paused": "bool",
+        "nextAt": "int?",
+        "lastRun": "RoutineLastRun?"
+      }
+    },
+    "RoomRoutines": {
+      "doc": "The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made.",
+      "fields": { "routines": "[RoomRoutine]" }
+    },
+    "RoomRoutineAnswer": {
+      "doc": "A routine after roomRoutineSave or roomRoutine; null after a remove.",
+      "fields": { "routine": "RoomRoutine?" }
+    },
+    "RoomRoutineRun": {
+      "doc": "One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms).",
+      "fields": { "id": "string", "state": "RoutineRunState", "at": "int", "agent": "string?", "entry": "string?", "detail": "string?" },
+      "mayOmit": ["detail"]
+    },
+    "RoomRoutineRuns": {
+      "doc": "The runs of one group routine, newest first.",
+      "fields": { "runs": "[RoomRoutineRun]" }
     }
   },
   "methods": {
@@ -1728,6 +1791,42 @@
         "on": "bool"
       },
       "result": "GuestAccountsSet"
+    },
+    "setRoomRole": {
+      "doc": "Seats an agent in a role of a group room, or (agent null) leaves the role without a holder. role is a name of 1 to 40 characters, trimmed, unique in the room whatever its case; the agent is one of the room's own Kith agents (its bot id, its agent name or its name). One holder per role; an agent may hold several roles. The role lead is the room's lead and goes through the rules of setRoomLead (refused while the room has a goal in progress). Answers the room's roles. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "role": "string", "agent": "string?" },
+      "result": "RoomRoles"
+    },
+    "roomRoles": {
+      "doc": "The roles of a group room and who holds them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string" },
+      "result": "RoomRoles"
+    },
+    "roomRoutines": {
+      "doc": "Group routines with their last runs, for one room or (no room) every room: group info and You > Routines. Until the host runs group routines this fails with 'Group routines are not available yet', and an app hides the section on that answer. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string?" },
+      "result": "RoomRoutines"
+    },
+    "roomRoutineSave": {
+      "doc": "Makes a group routine (no id) or changes one (its id): the role it is for, a name (1 to 80 characters), the task (what the agent is asked, 1 to 4000 characters) and its schedule, a draft as kithScheduleSave takes. Answers the routine. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string?", "role": "string", "name": "string", "task": "string", "schedule": "RoutineScheduleDraft" },
+      "result": "RoomRoutineAnswer"
+    },
+    "roomRoutine": {
+      "doc": "Pauses, resumes, runs now or removes a group routine. Answers the routine, null after a remove. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string", "op": "RoomRoutineOp" },
+      "result": "RoomRoutineAnswer"
+    },
+    "roomRoutineRuns": {
+      "doc": "The runs of one group routine, newest first (limit defaults to 20, at most 100). Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string", "limit": "int?" },
+      "result": "RoomRoutineRuns"
     }
   }
 }
