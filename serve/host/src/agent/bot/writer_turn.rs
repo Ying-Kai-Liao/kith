@@ -356,6 +356,8 @@ impl Actor {
         loop {
             self.sync_warm().await?;
             let t = self.writer_turn(&core, &sid, off, rebind).await?;
+            // Read before the claim: what step 7 compares the thread's stored session with on a backup account.
+            let stored = self.stored_before_claim(lane);
             let opens = t.room.as_ref().is_some_and(|r| r.get("budget").is_some());
             // Named by its session: the conversation is the session's id, so another session is another conversation.
             let named = t.session.is_none();
@@ -396,7 +398,7 @@ impl Actor {
             };
             self.writer.run = Some(Run { run: running, conversation: sid.clone() });
             self.writer.renewed = false;
-            match self.writer_step7(lane, &sid, restarted, off).await {
+            match self.writer_step7(lane, &sid, restarted, off, stored.as_deref()).await {
                 Ok(None) => return Ok(true),
                 Ok(Some(next)) => {
                     moves += 1;
@@ -468,6 +470,7 @@ impl Actor {
         sid: &str,
         restarted: bool,
         off: bool,
+        stored: Option<&str>,
     ) -> Result<Option<String>> {
         let claim = self.writer.run.as_ref().map(|r| r.run.claim);
         if restarted {
@@ -476,7 +479,19 @@ impl Actor {
                 return Ok(Some(next));
             }
         }
-        let mut synced = crate::terminal::sync_for_turn(&self.hub, lane, sid).await?;
+        // On a backup account `sid` is the backup's session, which only this actor holds: the thread's stored session is the main
+        // account's (or none), so it is compared with what it was when the start began, and what a terminal wrote to it
+        // is not the backup session's to reload.
+        let mut synced = match stored {
+            None => crate::terminal::sync_for_turn(&self.hub, lane, sid).await?,
+            Some(stored) => match crate::terminal::sync_for_turn(&self.hub, lane, stored).await? {
+                crate::terminal::Synced::Moved => crate::terminal::Synced::Unchanged,
+                // A fork of the main session leaves the backup's alone; a reset of the thread (no session stored now) is the
+                // thread starting over, as on the main account.
+                crate::terminal::Synced::Forked { session } if !session.is_empty() => crate::terminal::Synced::Unchanged,
+                other => other,
+            },
+        };
         // A claim of someone else on this conversation above the last this process ran under (a lock-only `--direct` run leaves no
         // transcript line the sync above could see) means the same: the session loads again, on any lane. For an off-turn turn too:
         // its engine is then stopped below, not left on stale context.
@@ -510,6 +525,10 @@ impl Actor {
                 if let Some(root) = lane.thread.as_deref() {
                     self.thread_sessions.remove(root);
                 }
+                // On a backup the thread was reset (a fork never gets here): its session there is gone too.
+                if let Some(entry) = self.serving.clone() {
+                    self.backup_sessions.remove(&(entry, self.slot(lane).unwrap_or_default()));
+                }
                 if let Some(c) = self.conn.as_mut() {
                     c.loaded.remove(sid);
                 }
@@ -519,6 +538,13 @@ impl Actor {
                 Ok(Some(next))
             }
         }
+    }
+
+    /// The thread's stored session as it is now, when a backup account answers and the lane is a thread (step 7 compares with it).
+    fn stored_before_claim(&self, lane: &crate::store::Lane) -> Option<String> {
+        self.serving.as_ref()?;
+        lane.thread.as_ref()?;
+        Some(self.hub.store.kv_get(&crate::store::lane_key("session", &lane.chat, lane)).unwrap_or_default())
     }
 
     /// The session loads again under the claim `sid` was begun with. A load that could not load it (a session no turn has prompted
