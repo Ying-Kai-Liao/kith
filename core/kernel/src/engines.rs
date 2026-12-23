@@ -7,8 +7,10 @@
 //! terminal; `kith engines install|login <id>` prints them.
 
 mod boxed;
+mod effort;
 mod tui;
 pub use boxed::CodexBox;
+pub use effort::effort_for;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
 
 use serde_json::{Value, json};

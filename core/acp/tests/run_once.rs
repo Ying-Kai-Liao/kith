@@ -380,6 +380,25 @@ async fn effort_goes_through_a_thought_level_option_when_the_agent_has_one() {
     );
 }
 
+/// `max` is judged against the levels of the model the run switched to, not of the one the session started on.
+#[tokio::test]
+async fn effort_is_chosen_from_the_options_the_model_change_returned() {
+    for (after, sent) in [("low,xhigh", "xhigh"), ("low,max", "max")] {
+        let log = log_of(&format!("effort-after-{sent}"));
+        let mut s = spec(&[
+            ("FAKE_ACP_EFFORT", "low"),
+            ("FAKE_ACP_EFFORT_AFTER_MODEL", after),
+            ("FAKE_ACP_LOG", log.to_str().unwrap()),
+        ]);
+        s.model = Some("m2".into());
+        s.effort = Some("max".into());
+        run_once(s).await.unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        let _ = std::fs::remove_file(&log);
+        assert!(text.contains(&format!(r#""value": "{sent}""#)), "{text}");
+    }
+}
+
 #[tokio::test]
 async fn a_stop_ends_the_run_and_the_engine_with_it() {
     let pidfile = log_of("stop-pid");
