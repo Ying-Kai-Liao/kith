@@ -132,7 +132,7 @@ public struct ThreadView: View {
             }
             .kithSheet(isPresented: $addToGroup) { MemberGroupAddSheet(roomId: botId) }
             .memberRoomRefresh(botId)
-            .overlay { if let name = model.closedRooms[botId] { MemberRoomClosed(name: name) } }
+            .overlay { ChatClosedCover(botId: botId) }
             .kithSheet(item: Binding<FileDownloads.Export?>(get: {
                 guard let item = model.fileDownloads.export, item.botId == botId else { return nil }
                 return item

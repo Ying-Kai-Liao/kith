@@ -31,9 +31,21 @@ extension BotStore {
         scheduleSave()
     }
 
-    func lostAccess(_ botId: String) -> Bool { false }
+    /// The owner took this chat's agent away from an invited person: `hello` no longer grants it. Computed, so giving
+    /// the agent back brings the chat back by itself. The bot and its cached chat stay, as the host may not send them
+    /// again. Never a room (its list may be stale; see `closeRoom`), and never before a hello or for the owner.
+    func lostAccess(_ botId: String) -> Bool {
+        guard let granted = hello?.grantedAgents, let bot = bots[botId], !bot.isGroup,
+              let agent = bot.hqAgent, !agent.isEmpty else { return false }
+        return !granted.contains { $0.agent == agent }
+    }
 
-    func closedLine(_ botId: String) -> String? { nil }
+    /// The line over an open chat that has ended for this person; nil while it goes on.
+    func closedLine(_ botId: String) -> String? {
+        if let room = closedRooms[botId] { return MemberRoomLogic.closedLine(room: room) }
+        if lostAccess(botId), let name = bots[botId]?.name { return "\(name) is no longer shared with you." }
+        return nil
+    }
 
     /// The room is gone for this person (left, removed, closed): the cache is dropped and the view says so.
     func closeRoom(_ id: String) {
