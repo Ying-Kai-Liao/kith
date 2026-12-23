@@ -459,6 +459,8 @@ impl Hub {
             let _ =
                 self.events.send(json!({"type": "bot", "rev": rev, "bot": {"id": id, "deleted": true, "rev": rev}}));
         }
+        // A room it led has no lead now: the lead is stored by agent name.
+        crate::team::scope::clear_gone_leads(self);
         // Its shared files are unreachable once the bot is deleted.
         // The owner's own Delete also takes a host-native row's old memory files and its export bundle (C5 itself
         // deletes nothing).
