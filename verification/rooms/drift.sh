@@ -32,7 +32,7 @@ set -euo pipefail
 # read: room project sharing (room_projects, KITH_ROOM_FILES), a person's files in a room (room_post.rs), the leave's cards and
 # project cut (room_people.rs), a revoke's cut, and the New session rebinds (writer_turn.rs, core_writer.rs): none of them reads
 # an author, a grant or a seat's level, so RoomGrants is unchanged by them; RoomBind's rows are not re-read here (model unchanged: RoomBind).
-SYNC=f71d9baa04b015b12505e56365bd2cdb5c8999bd
+SYNC=fe8098b171fe23eb0a50be41070945bc161bc945
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
