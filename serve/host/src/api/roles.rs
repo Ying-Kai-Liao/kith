@@ -303,6 +303,24 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
             }
             own_bot(hub, person, &entry.bot_id).await?;
         }
+        // A sent file: judged by its message's chat alone (a `botId` in the body says nothing). A message that does not
+        // exist, one of another chat and a secret card answer in the same words, so none of them shows it is there.
+        "readFile" => {
+            let id = b["entryId"].as_str().unwrap_or_default();
+            let entry = hub.store.entry(id).ok_or_else(|| denied("That chat isn't yours."))?;
+            if secret_card(&entry.data)
+                || hub.store.card_by_entry(id).is_some_and(|c| c.tool == crate::cards::secret::TOOL)
+            {
+                return Err(denied("That chat isn't yours."));
+            }
+            own_bot(hub, person, &entry.bot_id).await?;
+            // Only what a finished reply lists. A page post's own page and picture are not listed there: they stay the
+            // owner's (api/files.rs).
+            let listed = entry.data["files"].as_array().into_iter().flatten().any(|f| f["id"] == b["fileId"]);
+            if !(listed && entry.kind == crate::store::EntryKind::Agent.as_str() && entry.data["final"] == true) {
+                return Err(denied("That file wasn't sent in this message."));
+            }
+        }
         // Reading the chat of a bot guest they own (docs/kith-bot-guests.md 6.1); every other method, writes included,
         // falls to `own_bot`, which refuses a chat that is not the person's own.
         "history" | "thread" | "kithInfo" | "threadProjects"

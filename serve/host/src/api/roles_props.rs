@@ -671,7 +671,7 @@ impl CallSpec {
 
 /// Method names that name their chat through an entry, not a `botId`.
 fn by_entry(m: &str) -> bool {
-    matches!(m, "respondPermission" | "react" | "editHandoff" | "keepConversation")
+    matches!(m, "respondPermission" | "react" | "editHandoff" | "keepConversation" | "readFile")
 }
 
 fn nothing_to_check(m: &str) -> bool {
