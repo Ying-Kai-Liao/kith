@@ -264,6 +264,17 @@ impl Hub {
         self.bots.locked().get(bot_of(key)).is_some_and(|a| a.places.contains_key(key))
     }
 
+    /// The commands sent to `bot_id`'s running actors from now on, which get none of them: for tests of who is told what.
+    #[cfg(test)]
+    pub(crate) fn tap(&self, bot_id: &str) -> mpsc::UnboundedReceiver<Cmd> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut bots = self.bots.locked();
+        for (_, handle) in bots.get_mut(bot_id).expect("a running bot").places.values_mut() {
+            handle.tx = tx.clone();
+        }
+        rx
+    }
+
     /// Tells every bot of these people (any of their ids) to end what runs in a project they may no longer have
     /// ([`Cmd::RecheckProject`]): the turn stops and the warm process goes. Sent to all of their bots, not only those
     /// believed to be in a project, so a launch in flight is reached too: the actor handles it behind its start and
