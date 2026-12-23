@@ -341,6 +341,15 @@ impl Actor {
         }
         // Writer mode: a thread a terminal forked moves the turn to the session the lane follows now (step 7).
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
+        // Closed to be judged again under its claim (`wait_for_claim`), and no claim did: the core stopped being the writer
+        // mid-start, and the files path judges nothing. The process goes too, or its stub has the next start wait again.
+        if self.writer.judge.as_deref() == Some(sid.as_str()) {
+            self.release_turn_claim();
+            if let Some(c) = self.conn.take() {
+                c.acp.kill().await;
+            }
+            bail!("this chat's session was not judged again, so the request was not run");
+        }
         // Never a session the claim does not name: a claim and a prompt that part ways are what left a room's conversation wedged.
         if let Some(run) = self.writer.run.as_ref().filter(|r| r.conversation != sid) {
             bail!("the turn's claim names session {} but {sid} would be prompted", run.conversation);

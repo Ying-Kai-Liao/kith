@@ -1297,6 +1297,32 @@ async fn a_guests_start_stops_when_even_a_new_session_is_wider() {
     assert_eq!(rig.chat_session("a"), None, "the session is not kept");
 }
 
+/// The core stops being the writer between the close of a wider session and the claim it was to be judged again under: the
+/// files path judges nothing, so it is not prompted, and the next turn starts on a process of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_closed_to_be_judged_again_is_never_prompted_unjudged() {
+    let rig = test_rig();
+    rig.distinct_sessions("a");
+    flag(&rig, "can-close");
+    rig.send("a", "one").await;
+    rig.until("its end", |r| r.turn_state(1) == "done").await;
+    drop_process(&rig).await;
+    flag(&rig, "wider-load");
+    let (world, closed) = (rig.world.clone(), rig.dir.join("a/closes.jsonl"));
+    let switched_back: Fake = Arc::new(move |method, p| {
+        if method == "cutover.mayServe" && closed.exists() {
+            return crate::core_front::Answer::Done(json!({"ok": false}));
+        }
+        world.lock().unwrap().answer(method, p)
+    });
+    register(&rig.dir.join("state"), switched_back);
+    rig.send("a", "two").await;
+    rig.until("the failure", |r| r.noticed("a", "was not judged again")).await;
+    assert_eq!(prompts(&rig).len(), 1);
+    rig.send("a", "three").await;
+    rig.until("the reply", |r| r.replied("a", "three")).await;
+}
+
 fn say_mode(rig: &Rig, name: &str, mode: &str) {
     std::fs::write(rig.dir.join("a").join(name), mode).unwrap();
 }
