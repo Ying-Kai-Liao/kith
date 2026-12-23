@@ -73,10 +73,13 @@ export class BotStore extends BotSync {
   threadFolder(botId: string, root: string) { return this.threadFolders.get(`${botId}:${root}`) ?? null }
 
   /** `newTask`: in a bot's chat, start a task rather than go on with the current one. */
-  send(text: string, botId: string, thread: string | null = null, files: OutgoingFile[] = [], nonce: string = crypto.randomUUID(), pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null) {
+  send(text: string, botId: string, thread: string | null = null, files: OutgoingFile[] = [], nonce: string = crypto.randomUUID(), pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null, followUp?: { queueOnly: true } | { steerEntryId: string }) {
     const trimmed = text.trim()
     if ((!trimmed && !files.length) || this.retired) return
     const data: Entry['data'] = { text: trimmed, status: 'sending', clientNonce: nonce }
+    if (newTask) data.newTask = true
+    if (followUp) data.followUpDelivery = followUp
+    if (pasted.length) data.pasted = pasted
     if (place) this.outgoingPlaces.set(nonce, place)
     if (budget !== null) this.outgoingBudgets.set(nonce, budget)
     if (engine) this.outgoingEngines.set(nonce, engine)
@@ -105,8 +108,10 @@ export class BotStore extends BotSync {
             }
           }
           // A person's room takes neither pasted marks nor a turn budget (the host refuses them).
-          const room = this.myRooms.has(botId)
-          return client.send(botId, trimmed, nonce, thread, ids, room ? [] : pasted, newTask, place, via, room ? null : budget, this.outgoingEngines.get(nonce) ?? null, this.myRooms.get(botId)?.stay ?? null)
+          const room = this.myRooms.get(botId)
+          const quickEngine = this.outgoingEngines.get(nonce) ?? null
+          if (room) return client.send(botId, trimmed, nonce, thread, ids, [], newTask, place, via, null, quickEngine, room.stay)
+          return client.send(botId, trimmed, nonce, thread, ids, pasted, newTask, place, via, budget, quickEngine, null, null, followUp)
         }, true)
         this.outgoingFiles.delete(nonce)
         this.outgoingPlaces.delete(nonce)
@@ -131,7 +136,7 @@ export class BotStore extends BotSync {
     const place = (entry.data.clientNonce && this.outgoingPlaces.get(entry.data.clientNonce)) || null
     const budget = (entry.data.clientNonce ? this.outgoingBudgets.get(entry.data.clientNonce) : undefined) ?? null
     const engine = (entry.data.clientNonce ? this.outgoingEngines.get(entry.data.clientNonce) : undefined) ?? null
-    this.send(text, entry.botId, entry.threadId ?? null, files, entry.data.clientNonce ?? crypto.randomUUID(), [], !!engine, place, null, budget, engine)
+    this.send(text, entry.botId, entry.threadId ?? null, files, entry.data.clientNonce ?? crypto.randomUUID(), entry.data.pasted ?? [], !!engine || !!entry.data.newTask, place, null, budget, engine, entry.data.followUpDelivery)
   }
 
   discard(entry: Entry) {
@@ -144,6 +149,20 @@ export class BotStore extends BotSync {
     this.entries.set(entry.botId, this.allEntries(entry.botId).filter((e) => e.id !== entry.id))
     this.changed()
     this.scheduleSave()
+  }
+
+  /** Restore a queued draft only once the host confirms it never reached the agent. */
+  async editQueued(entry: Entry) {
+    try {
+      const res = await this.withLink((c) => c.callHost('unsend', { botId: entry.botId, entryId: entry.id }))
+      if (!res.entry || asEntry(res.entry).data.status !== 'cancelled') throw new Error('This message is no longer queued.')
+      this.upsert(asEntry(res.entry))
+      this.setRoutineDraft(entry.botId, entry.data.text ?? '')
+      return true
+    } catch (error) {
+      this.setError(error instanceof Error ? error.message : String(error))
+      return false
+    }
   }
 
   /** Takes back a message that still waits for its turn; the host marks it cancelled. */

@@ -31,6 +31,7 @@ test('results come in Agents, Groups, Threads, best first', () => {
   assert.deepEqual(r.groups.map((h) => h.title), ['Swap team'])
   assert.deepEqual(r.threads.map((h) => h.title), ['Swap alert', 'Why is swap high'])
   assert.equal(r.threads[0]!.room, 'coder')
+  assert.equal(r.threads[0]!.entryId, 'u')
   assert.equal(resultList(r)[0]!.kind, 'agent')
 })
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
+import { agentInviteEmail, invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
 import type { Contact } from '@shared/cloud-contract.gen'
 import { isGroup, type Bot } from '@shared/models'
 import type { CreatedInvite, PendingInvite, Person, Role } from '@shared/people'
@@ -196,7 +196,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
     return (
       <SheetPage>
         <ModalHeader title={`Share ${name}`} subtitle="Link ready" />
-        <SomeoneNewLink invite={made} onDone={() => { setMade(null); setPick(null) }} />
+        <SomeoneNewLink agent={name} invite={made} onDone={() => { setMade(null); setPick(null) }} />
       </SheetPage>
     )
   }
@@ -236,15 +236,15 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   )
 }
 
-/** Someone new's link: the /i/ link as a QR, Share link and Copy, and how long it works. */
-export function SomeoneNewLink({ invite, onDone }: { invite: CreatedInvite; onDone: () => void }) {
+/** Someone new's link: the /i/ link as a QR, email draft and Copy, and how long it works. */
+export function SomeoneNewLink({ agent, invite, onDone }: { agent: string; invite: CreatedInvite; onDone: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
     <VStack gap={12} align="center" className="people-body">
       <QrImage value={invite.link} label="Invite QR code" size={180} />
-      {/* Electron has no share sheet; the mail composer takes the link. The link stays out of any log. */}
-      <InkButton onClick={() => window.kith.app.openExternal(`mailto:?body=${encodeURIComponent(invite.link)}`)}>Share link</InkButton>
-      <TextButton onClick={() => { window.kith.app.copy(invite.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</TextButton>
+      <Text size="callout" tone="secondary" className="settings-centered">Share privately with one person. They can ask {agent} questions.</Text>
+      <InkButton onClick={() => window.kith.app.openExternal(agentInviteEmail(agent, invite.link))}>Invite by email</InkButton>
+      <TextButton onClick={() => { window.kith.app.copy(invite.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy link'}</TextButton>
       <Text size="callout" tone="secondary" className="settings-centered">{inviteLife(invite.expiresAt, Date.now())}</Text>
       <TextButton onClick={onDone}>Done</TextButton>
     </VStack>

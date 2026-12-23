@@ -252,6 +252,8 @@ export function MenuPanel({ items, reactions, dismiss, maxHeight }: { items: Men
   const [highlight, setHighlight] = useState(-1)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A dismissed menu may still be fading when the composer handles Return.
+      if (e.defaultPrevented) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         setHighlight((h) => (h + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length)

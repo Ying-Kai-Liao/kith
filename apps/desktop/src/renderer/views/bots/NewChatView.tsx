@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
-import { Hairline, IconButton } from '../../components/Controls'
+import { Button, Hairline, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SheetPage } from '../../components/Overlay'
 import { parseLabels } from '@shared/room-labels'
@@ -41,15 +41,17 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   const toField = useRef<HTMLInputElement>(null)
   const chips = useRef<HTMLDivElement>(null)
 
-  // Bots not picked yet; a group can only be opened on its own, so groups go once someone's picked.
+  const [starting, setStarting] = useState(false)
+  // Guest copies are read-only. Only offer writable recipients; a group can only be opened on its own, so groups go once someone's picked.
   const q = query.trim().toLowerCase()
-  const matches = store.roster.filter((b) => !recipients.includes(b.id) && !b.builtin && !(isGroup(b) && (group || recipients.length > 0)) && (!q || b.name.toLowerCase().includes(q)))
   const picked = recipients.map((id) => store.bots.get(id)).filter((b): b is Bot => !!b)
+  const groupPicked = picked.some(isGroup)
+  const matches = groupPicked ? [] : store.roster.filter((b) => !recipients.includes(b.id) && !b.builtin && !b.botGuest && !(isGroup(b) && (group || recipients.length > 0)) && (!q || b.name.toLowerCase().includes(q)))
 
   const toPrompt = group ? (recipients.length < 2 ? 'Add agents to the group' : 'Add another agent') : recipients.length ? 'Add another agent' : 'Search or make an agent'
   const placeholder = group
     ? picked.length < 2
-      ? 'Pick at least two bots'
+      ? picked.length === 1 ? 'Choose one more agent' : 'Choose at least two agents'
       : 'Message the group'
     : picked.length === 0
       ? 'Message an agent'
@@ -95,9 +97,10 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
     onClose()
   }
 
-  // A bot becomes a chip; a group (with nobody picked) opens right away.
+  // Selecting a destination must never send a draft. An empty group chat can open immediately.
   const choose = (bot: Bot) => {
-    if (isGroup(bot)) return open(bot.id)
+    if (starting) return
+    if (isGroup(bot) && !draft.trim()) return open(bot.id)
     setRecipients((list) => [...list, bot.id])
     setQuery('')
     toField.current?.focus()
@@ -109,16 +112,21 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   }
 
   // One bot: its chat. Several: their group chat.
+  const canStart = !starting && picked.length === recipients.length && picked.length >= (group ? 2 : 1)
   const start = () => {
-    if (recipients.length === 0) return
+    if (!canStart) return
     if (recipients.length === 1) {
       if (!group) open(recipients[0]!, startFolder)
       return
     }
+    setStarting(true)
     store
       .createGroup(picked.map((b) => b.name).join(', '), '', recipients, parseLabels(labels))
       .then((g) => open(g.id))
-      .catch((e: unknown) => store.setError(errorText(e)))
+      .catch((e: unknown) => {
+        setStarting(false)
+        store.setError(errorText(e))
+      })
   }
 
   // "New agent" asks for a name and a line first, then makes a kith agent; the sheet reports what kith refuses.
@@ -126,7 +134,7 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   const create = () => setMaking(true)
   const made = (bot: Bot) => {
     setMaking(false)
-    if (recipients.length === 0 && !group) return open(bot.id)
+    if (recipients.length === 0 && !group && !draft.trim()) return open(bot.id)
     // Stay here and add it to the others.
     store.setSelection(null)
     choose(bot)
@@ -143,12 +151,12 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   }
 
   // ⌘1 creates, ⌘2…⌘9 pick the matches; Escape closes.
-  const keys = useRef({ create, choose, matches, onClose, making })
-  keys.current = { create, choose, matches, onClose, making }
+  const keys = useRef({ create, choose, matches, onClose, making, starting, groupPicked })
+  keys.current = { create, choose, matches, onClose, making, starting, groupPicked }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The new-agent sheet has the keys while it is open.
-      if (keys.current.making) return
+      if (keys.current.making || keys.current.starting) return
       if (e.key === 'Escape') {
         e.preventDefault()
         keys.current.onClose()
@@ -158,6 +166,7 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
       const n = Number(e.key)
       if (!Number.isInteger(n) || n < 1 || n > 9) return
       e.preventDefault()
+      if (keys.current.groupPicked) return
       if (n === 1) keys.current.create()
       else {
         const bot = keys.current.matches[n - 2]
@@ -170,85 +179,90 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
 
   return (
     <SheetPage>
-      <HStack gap={8} className="drag compose-to">
-        <Text tone="secondary" className="compose-to-label">To:</Text>
-        <div ref={chips} className="chip-row no-drag">
-          {picked.map((bot) => (
-            <BotChip key={bot.id} bot={bot} onRemove={() => remove(bot.id)} />
+      <div className="compose-content" inert={starting} aria-busy={starting}>
+        <HStack gap={8} className="drag compose-to">
+          <Text tone="secondary" className="compose-to-label">To:</Text>
+          <div ref={chips} className="chip-row no-drag">
+            {picked.map((bot) => (
+              <BotChip key={bot.id} bot={bot} onRemove={() => remove(bot.id)} />
+            ))}
+            {!groupPicked ? <input
+              ref={toField}
+              value={query}
+              placeholder={toPrompt}
+              className="compose-to-input"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  submitTo()
+                } else if (e.key === 'Backspace' && !query && recipients.length) {
+                  // Backspace in an empty field takes the last chip back out.
+                  e.preventDefault()
+                  remove(recipients[recipients.length - 1]!)
+                }
+              }}
+            /> : null}
+          </div>
+          <IconButton title="Close" icon="xmark" className="no-drag" onClick={onClose} />
+        </HStack>
+        <Hairline />
+
+        {!groupPicked ? <div className="compose-list">
+          <PickRow shortcut={1} onClick={create} icon={
+            <span className="compose-create-icon">
+              <Icon name="plus" size={13} weight="medium" />
+            </span>
+          }>
+            {query ? `New agent “${query}”` : 'New agent'}
+          </PickRow>
+          {matches.map((bot, i) => (
+            <PickRow key={bot.id} shortcut={i + 2 <= 9 ? i + 2 : null} onClick={() => choose(bot)} icon={isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} animated={false} /> : <BotAvatar bot={bot} size={26} animated={false} />}>
+              {bot.name}
+            </PickRow>
           ))}
-          <input
-            ref={toField}
-            value={query}
-            placeholder={toPrompt}
-            className="compose-to-input"
-            onChange={(e) => setQuery(e.target.value)}
+        </div> : null}
+
+        <Spacer />
+
+        {/* One bot, not a group: the folder its first message starts in. */}
+        {!group && picked.length === 1 && !isGroup(picked[0]!) ? (
+          <div className="place-chip-row compose-folder">
+            <StartingFolderChip key={picked[0]!.id} inherited={picked[0]!.folder} value={startFolder} onChange={setStartFolder} />
+          </div>
+        ) : null}
+        {!group && picked.length === 1 && picked[0]!.builtin ? (
+          <HStack gap={8} className="compose-engine">
+            <select className="field-box" value={engine} aria-label="Engine" onChange={(e) => setEngine(e.target.value)}>
+              {engines.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+            {enginesError ? <Text size="footnote" tone="secondary">{enginesError}</Text> : null}
+            <input className="field-box" value={model} placeholder="Model (optional)" aria-label="Model" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
+          </HStack>
+        ) : null}
+        {group ? (
+          <input className="field-box compose-labels" value={labels} placeholder="Labels (optional): launch, q4 plan" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />
+        ) : null}
+        <div className="compose-box">
+          <AutoTextArea
+            value={draft}
+            onChange={setDraft}
+            placeholder={placeholder}
+            minRows={1}
+            maxRows={6}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if (e.key === 'Enter') {
+              // Return sends, Shift-Return adds a line; an input method's Return picks its candidate.
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault()
-                submitTo()
-              } else if (e.key === 'Backspace' && !query && recipients.length) {
-                // Backspace in an empty field takes the last chip back out.
-                e.preventDefault()
-                remove(recipients[recipients.length - 1]!)
+                start()
               }
             }}
           />
+          <Button disabled={!canStart} onClick={start} className="compose-action">
+            {starting ? 'Creating…' : draft.trim() ? 'Send' : group || picked.length > 1 ? 'Create group' : 'Open chat'}
+          </Button>
         </div>
-        <IconButton title="Close" icon="xmark" className="no-drag" onClick={onClose} />
-      </HStack>
-      <Hairline />
-
-      <div className="compose-list">
-        <PickRow shortcut={1} onClick={create} icon={
-          <span className="compose-create-icon">
-            <Icon name="plus" size={13} weight="medium" />
-          </span>
-        }>
-          {query ? `New agent “${query}”` : 'New agent'}
-        </PickRow>
-        {matches.map((bot, i) => (
-          <PickRow key={bot.id} shortcut={i + 2 <= 9 ? i + 2 : null} onClick={() => choose(bot)} icon={isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} animated={false} /> : <BotAvatar bot={bot} size={26} animated={false} />}>
-            {bot.name}
-          </PickRow>
-        ))}
-      </div>
-
-      <Spacer />
-
-      {/* One bot, not a group: the folder its first message starts in. */}
-      {!group && picked.length === 1 && !isGroup(picked[0]!) ? (
-        <div className="place-chip-row compose-folder">
-          <StartingFolderChip key={picked[0]!.id} inherited={picked[0]!.folder} value={startFolder} onChange={setStartFolder} />
-        </div>
-      ) : null}
-      {!group && picked.length === 1 && picked[0]!.builtin ? (
-        <HStack gap={8} className="compose-engine">
-          <select className="field-box" value={engine} aria-label="Engine" onChange={(e) => setEngine(e.target.value)}>
-            {engines.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>
-          {enginesError ? <Text size="footnote" tone="secondary">{enginesError}</Text> : null}
-          <input className="field-box" value={model} placeholder="Model (optional)" aria-label="Model" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
-        </HStack>
-      ) : null}
-      {group ? (
-        <input className="field-box compose-labels" value={labels} placeholder="Labels (optional): launch, q4 plan" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />
-      ) : null}
-      <div className="compose-box">
-        <AutoTextArea
-          value={draft}
-          onChange={setDraft}
-          placeholder={placeholder}
-          minRows={1}
-          maxRows={6}
-          onKeyDown={(e) => {
-            // Return sends, Shift-Return adds a line; an input method's Return picks its candidate.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-              e.preventDefault()
-              start()
-            }
-          }}
-        />
       </div>
       <NewAgentSheet open={making} initialName={query} onClose={() => setMaking(false)} onMade={made} />
     </SheetPage>
