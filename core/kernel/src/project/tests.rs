@@ -506,3 +506,20 @@ fn a_git_that_cannot_answer_is_could_not_check() {
     let gone = root.join("gone");
     assert!(folder(&c, Some(&gone.to_string_lossy())).is_err());
 }
+
+#[test]
+fn the_folder_verb_fails_on_a_project_named_none() {
+    let root = scratch("folder-none");
+    let c = ctx(&root);
+    let dir = root.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        c.state.join("projects.json"),
+        serde_json::json!({"projects": {"none": {"paths": [dir]}}}).to_string(),
+    )
+    .unwrap();
+    let out = go(&c, &["--folder", &dir.to_string_lossy()]);
+    assert_eq!((out.code, out.stdout.as_str()), (1, ""), "{}", out.stderr);
+    let out = go(&c, &["--folder", &root.to_string_lossy()]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "none\n"));
+}

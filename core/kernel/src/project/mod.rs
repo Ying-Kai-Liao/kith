@@ -650,6 +650,11 @@ pub fn run(ctx: &Ctx, argv: &[String]) -> Out {
     }
     if argv.first().map(String::as_str) == Some("--folder") {
         match folder(ctx, argv.get(1).map(String::as_str)) {
+            // "none" is also an id `--register` accepts: its folder must not read as no project.
+            Ok(Some(id)) if id == "none" => {
+                out.err("project-id: the project \"none\" could not be told apart from no project");
+                out.code = 1;
+            }
             Ok(id) => out.say(id.as_deref().unwrap_or("none")),
             Err(e) => {
                 out.err(format!("project-id: {e}"));
