@@ -192,7 +192,7 @@ struct ChatRow: View {
             // An agent at its monthly limit (the owner's message waits under it), or a person at theirs.
             LimitCardView(entry: entry, tint: tint, answering: model.answering[entry.id],
                           waiting: GuestPrompt.waitingText(for: entry, activity: chat?.activity, isOwner: model.isOwner),
-                          time: Self.clock(entry.date),
+                          time: Self.clock(entry.date), botChat: chat?.botGuest != nil,
                           respond: { option in model.respond(entry, option: option) })
         } else {
             PermissionCard(entry: entry, hostName: model.hostName, tint: tint, agent: chat, answering: model.answering[entry.id],

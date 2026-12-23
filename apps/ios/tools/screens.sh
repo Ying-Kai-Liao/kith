@@ -99,6 +99,7 @@ modes=(
   "demo-inner-page-states|-kithDemoScreens inner-page-states"
   "demo-usage|-kithDemoScreens usage"
   "demo-done-marks|-kithDemoScreens done-marks"
+  "demo-limit-cards|-kithDemoScreens limit-cards"
   "demo-connect-signin|-kithDemoScreens connect-signin"
   "demo-connect-grant|-kithDemoScreens connect-grant"
   "demo-connect-connecting|-kithDemoScreens connect-connecting"
