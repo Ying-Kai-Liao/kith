@@ -1216,6 +1216,65 @@ mod tests {
         room.shutdown().await;
     }
 
+    /// An upload folder of `group` holding `name`: its id.
+    fn attach(group: &BotConfig, name: &str) -> String {
+        use crate::chat::uploads;
+        let id = uuid::Uuid::new_v4().to_string();
+        uploads::append(&uploads::root(group), &id, name, 0, b"x", true, uploads::Uploader::Owner).unwrap();
+        id
+    }
+
+    /// The prompt of a turn with a person, whose newest join is 10, in a room where an owner message stamped `old_at`
+    /// carries `old.txt` and a later one carries `newer` more files; with it, `old.txt`'s path.
+    fn prompt_with_files(room: &Room, old_at: i64, newer: usize) -> (String, String) {
+        let hub = &room.hub;
+        let group = hub.store.bot(&room.group).unwrap().unwrap().config;
+        let lane = Lane::main(&room.group);
+        let say = |files: &[(String, &str)], origin: i64| {
+            let files: Vec<_> = files.iter().map(|(id, name)| json!({"id": id, "name": name, "size": 1})).collect();
+            let data = json!({"text": "t", "attachments": files});
+            hub.store.insert_entry_from_gen(&lane, EntryKind::User, 1, &data, 1, origin).unwrap();
+        };
+        let old = attach(&group, "old.txt");
+        say(&[(old.clone(), "old.txt")], old_at);
+        let files: Vec<_> = (0..newer).map(|_| (attach(&group, "new.txt"), "new.txt")).collect();
+        say(&files, 10);
+        let basis =
+            RoomBasis { room: room.group.clone(), people: vec!["sam".into()], room_gen: 10, join_gen: 10, floor: 10 };
+        let members = members(hub, &group);
+        let prompt = member_prompt(hub, &group, &members, &members[0], &lane, &basis, &[]).unwrap();
+        let path = crate::chat::uploads::root(&group).join(old).join("old.txt");
+        (prompt, path.display().to_string())
+    }
+
+    #[tokio::test]
+    async fn files_within_the_limit_are_all_named_by_path_with_no_note() {
+        let room = Room::new();
+        let (prompt, old) = prompt_with_files(&room, 10, crate::agent::hq::ROOM_FILES_MAX - 1);
+        assert!(prompt.contains(&old), "{prompt}");
+        assert!(!prompt.contains("too old"), "{prompt}");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_past_the_limit_is_named_as_too_old_and_the_agent_is_told_what_to_say() {
+        let room = Room::new();
+        let (prompt, old) = prompt_with_files(&room, 10, crate::agent::hq::ROOM_FILES_MAX);
+        assert!(!prompt.contains(&old), "{prompt}");
+        assert!(prompt.contains("- old.txt: too old to open here"), "{prompt}");
+        assert!(prompt.contains("say \"that file is too old to open here\""), "{prompt}");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_the_person_is_not_shown_is_not_called_too_old() {
+        let room = Room::new();
+        let (prompt, _) = prompt_with_files(&room, 9, crate::agent::hq::ROOM_FILES_MAX);
+        assert!(!prompt.contains("old.txt"), "{prompt}");
+        assert!(!prompt.contains("too old"), "{prompt}");
+        room.shutdown().await;
+    }
+
     #[test]
     fn mentions_pick_responders_and_no_mention_means_everyone() {
         let members = [bot("a", "Alice Chen"), bot("b", "Bob"), bot("c", "尼采課")];
