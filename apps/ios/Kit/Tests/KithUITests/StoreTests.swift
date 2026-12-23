@@ -877,6 +877,66 @@ private func helloJSON(version: String, protocolLevel: Int? = nil, minProtocol: 
     #expect(cache["rev"] as? Int == 77)
 }
 
+@MainActor @Test func aSendingMessageSurvivesTheAppBeingKilled() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let computer = randomComputer("Mac")
+    let fake = FakeRemote(.ready(.direct))
+    await fake.holdSends()
+    let store = BotStore(computer: computer, storage: storage) { fake }
+    defer { store.retire(); Task { await fake.releaseSends() } }
+    await store.cacheReady()
+    store.setActive(true)
+    #expect(await until { await fake.subscribed })
+    await fake.emit(botEvent("b1", name: "Bot", rev: 1))
+    #expect(await until { store.connection == .online })
+    store.send("on its way", to: "b1")
+    let nonce = try #require(store.chat("b1").first?.data.clientNonce)
+
+    // Killed now: nothing else gets to run in the old process, so the next launch reads what `send` itself wrote.
+    let next = BotStore(computer: computer, storage: storage) { FakeRemote(.connecting) }
+    defer { next.retire() }
+    await next.cacheReady()
+    let kept = next.chat("b1")
+    #expect(kept.map(\.id) == ["local-\(nonce)"])
+    #expect(kept.first?.data.status == "failed")
+    #expect(kept.first?.data.text == "on its way")
+
+    // The host did get it: its copy takes the place of the local one.
+    var data = EntryData(text: "on its way")
+    data.clientNonce = nonce
+    next.upsert(Entry(id: "e1", seq: 1, botId: "b1", threadId: nil, rev: 2, kind: "user", turn: 1, data: data, createdAt: 1, updatedAt: 1))
+    #expect(next.chat("b1").map(\.id) == ["e1"])
+}
+
+@MainActor @Test func resendWithoutTheFilesSendsNothingAndAsksForThemAgain() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let computer = randomComputer("Mac")
+    let fake = FakeRemote(.ready(.direct))
+    let store = BotStore(computer: computer, storage: storage) { fake }
+    defer { store.retire() }
+    await store.cacheReady()
+    store.setActive(true)
+    #expect(await until { await fake.subscribed })
+    await fake.emit(botEvent("b1", name: "Bot", rev: 1))
+    #expect(await until { store.connection == .online })
+    // As a relaunch leaves it: the message and its attachment names, not the bytes. With words, and files alone.
+    for (nonce, text) in [("n1", "see these"), ("n2", "")] {
+        var data = EntryData(text: text, status: "failed", clientNonce: nonce)
+        data.attachments = [Attachment(id: UUID().uuidString, name: "photo.jpg", size: 3)]
+        let local = Entry(id: "local-\(nonce)", seq: Int64.max, botId: "b1", threadId: nil, rev: 0, kind: "user", turn: 0,
+                          data: data, createdAt: 1, updatedAt: 0)
+        store.upsert(local)
+        store.lastError = nil
+        store.retry(local)
+        #expect(store.lastError?.contains("Attach") == true)
+        #expect(store.chat("b1").first { $0.id == local.id }?.data.status == "failed")
+    }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await fake.sent.isEmpty)
+}
+
 private func entryEvent(_ id: String, seq: Int, rev: Int, turn: Int = 5, text: String = "hi") -> String {
     #"{"type":"entry","entry":{"id":"\#(id)","seq":\#(seq),"botId":"b1","rev":\#(rev),"kind":"agent","turn":\#(turn),"data":{"text":"\#(text)","final":true},"createdAt":1,"updatedAt":1}}"#
 }

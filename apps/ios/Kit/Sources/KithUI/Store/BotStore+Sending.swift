@@ -97,6 +97,8 @@ extension BotStore {
             turn: 0, data: data, createdAt: Int64(Date.now.timeIntervalSince1970 * 1000), updatedAt: 0
         )
         upsert(local)
+        // At once, not after `scheduleSave`'s wait: the draft is already cleared, so a kill would lose the message.
+        saveCache()
         WelcomeLogic.markSent(botId)
         storage.lastComputerId = computer.id
         if let bot = bots[botId] { onSent?(bot, .sending) }
@@ -246,6 +248,11 @@ extension BotStore {
 
     public func retry(_ entry: Entry) {
         let files = entry.data.clientNonce.flatMap { outgoingFiles[$0] } ?? []
+        // The bytes live in memory only: after a relaunch they are gone, and a resend without them is another message.
+        guard files.count >= entry.data.attachments?.count ?? 0 else {
+            lastError = "The files are no longer on this phone. Attach them again and send a new message."
+            return
+        }
         guard let text = entry.data.text, !text.isEmpty || !files.isEmpty else { return }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         // The same clientNonce: if the computer got it after all, it won't run twice (the host
