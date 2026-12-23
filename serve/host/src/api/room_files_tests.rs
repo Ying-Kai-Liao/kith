@@ -319,6 +319,7 @@ async fn a_launch_in_a_persons_own_chat_names_only_what_was_attached_to_their_me
         chat_message(&r, &Lane::main(&bots), EntryKind::User, &[&id]);
         assert!(hq::chat_files(&r.hub.store, &bots, "bot-rex").is_empty(), "a bot guest gets none");
         assert!(hq::chat_files(&r.hub.store, &chat, "bot-rex").is_empty(), "nor its owner's chat's files");
+        assert!(hq::split_chat_files(&r.hub.store, &bots, "bot-rex").too_old.is_empty(), "so no note either");
     }
     r.hub.delete_bot(&chat).unwrap();
     assert!(hq::chat_files(&r.hub.store, &chat, "sam").is_empty(), "a deleted chat");
@@ -338,4 +339,6 @@ async fn the_newest_files_of_a_persons_own_chat_are_the_ones_named() {
     let named = hq::chat_files(&r.hub.store, &chat, "sam");
     let want: Vec<_> = ids.iter().rev().take(hq::ROOM_FILES_MAX).map(|id| root(&r, &chat).join(id)).collect();
     assert_eq!(named, want, "the file just sent is named, the oldest is not");
+    let left = hq::split_chat_files(&r.hub.store, &chat, "sam").too_old;
+    assert_eq!(left, vec![root(&r, &chat).join(&ids[0])]);
 }

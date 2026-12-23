@@ -1097,7 +1097,7 @@ pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
 /// to open (`chat::group::too_old_note`).
 pub const ROOM_FILES_MAX: usize = 500;
 
-/// The upload folders of a room a turn's people may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// The upload folders of a room or a 1:1 chat a run may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
 /// `too_old` are left out, and the prompt says so. Both newest first.
 #[derive(Default)]
 pub struct RoomFiles {
@@ -1119,19 +1119,24 @@ pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) 
 /// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
 /// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one. A bot guest gets none:
 /// default-deny, nobody asked for it.
-pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+pub fn split_chat_files(store: &crate::store::Store, bot: &str, person: &str) -> RoomFiles {
     // A failed read here answers None, so it lets a bot guest through to its own chat's files only: the
     // `config.person` check below still holds.
     if store.bot_guest_of_person(person).is_some() {
-        return Vec::new();
+        return RoomFiles::default();
     }
     let row = store
         .bot(bot)
         .ok()
         .flatten()
         .filter(|r| !r.deleted && !r.config.is_group() && r.config.person.as_deref() == Some(person));
-    let Some(row) = row else { return Vec::new() };
-    upload_dirs(&row.config, store.chat_uploads(bot)).open
+    let Some(row) = row else { return RoomFiles::default() };
+    upload_dirs(&row.config, store.chat_uploads(bot))
+}
+
+/// The folders the launch names ([`split_chat_files`]).
+pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+    split_chat_files(store, bot, person).open
 }
 
 /// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`]. Only real folders (no

@@ -1730,7 +1730,7 @@ fn guest_sandbox(
 
     // Writes: rule W and the secrets are denied on top, also below the folders that are allowed (deny beats allow).
     // The room's upload folders are left out of the per-folder rules: one tree over each's `uploads` (below) covers all
-    // of them, and there may be 200, each rule one more on the engine's command line.
+    // of them, and there may be as many as the host's `ROOM_FILES_MAX`, each rule one more on the engine's command line.
     let folders: Vec<String> = allow_write
         .iter()
         .cloned()
