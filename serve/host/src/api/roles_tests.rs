@@ -99,7 +99,7 @@ async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_s
 async fn a_resync_naming_people_finds_a_former_id_and_never_a_bot() {
     let r = Rig::new().await;
     let store = &r.hub.store;
-    let access = super::authority::Selected::from_env();
+    let access = super::authority::HostData(store);
     let ids = ["sam".to_owned(), "sam-old".to_owned()];
     let named = json!({"type": "resync", "persons": ["sam-old"]});
     let plain = json!({"type": "resync"});
