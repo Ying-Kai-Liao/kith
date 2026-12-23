@@ -4,12 +4,12 @@ use super::{Env, Now, Out, Paths, pyfmt, run};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-fn args(a: &[&str]) -> Vec<String> {
+pub(super) fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| (*s).to_owned()).collect()
 }
 
 /// A throwaway machine and home, with one transcript of two requests.
-fn world(name: &str) -> (Paths, PathBuf) {
+pub(super) fn world(name: &str) -> (Paths, PathBuf) {
     let root = std::env::temp_dir().join(format!("kith-cost-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (machine, home) = (root.join("machine"), root.join("home"));
@@ -50,7 +50,7 @@ fn world(name: &str) -> (Paths, PathBuf) {
     )
 }
 
-fn fixed_clock() -> Env {
+pub(super) fn fixed_clock() -> Env {
     Env {
         now: Some("2026-11-05T12:00:00+00:00".to_owned()),
         ..Env::default()
@@ -208,7 +208,7 @@ fn a_line_the_core_does_not_know_is_usage_or_not_ported() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-fn hook_env(pairs: &[(&str, &str)], stdin: &str) -> Env {
+pub(super) fn hook_env(pairs: &[(&str, &str)], stdin: &str) -> Env {
     Env {
         vars: pairs
             .iter()
@@ -220,7 +220,7 @@ fn hook_env(pairs: &[(&str, &str)], stdin: &str) -> Env {
 }
 
 /// A `runs` row: session, agent, version, via, person.
-type Run = (
+pub(super) type Run = (
     String,
     Option<String>,
     Option<String>,
@@ -228,7 +228,7 @@ type Run = (
     Option<String>,
 );
 
-fn runs(p: &Paths) -> Vec<Run> {
+pub(super) fn runs(p: &Paths) -> Vec<Run> {
     let c = super::ledger::open(p).unwrap();
     let mut st = c
         .prepare("select session, agent, version, via, person from runs order by session")
@@ -427,7 +427,7 @@ fn the_clock_takes_epoch_seconds_and_iso_text() {
 
 /// A kernel folder whose `bin/kith-auth` prints `body` and exits `code`, whatever it is asked.
 #[cfg(unix)]
-fn kernel_with_auth(p: &Paths, code: i32, body: &str) {
+pub(super) fn kernel_with_auth(p: &Paths, code: i32, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let bin = p.kernel.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
