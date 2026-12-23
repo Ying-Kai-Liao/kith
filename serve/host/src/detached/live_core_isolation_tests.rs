@@ -4,6 +4,7 @@
 //! home's folders, `schedules` switched. The child starts a hub with the default link and lets the runner pass; the daemon
 //! must have been asked nothing and the hub's gate must be `Own`. Without the block the child's folders ARE that home's,
 //! the gate is `Core`, and the runner's `schedule.tick` is recorded (`sched_tick`). Only the fake home is ever reachable.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::switch::{CoreLink, Gate, Link};
 use serde_json::json;
 use std::path::PathBuf;
@@ -31,7 +32,10 @@ fn mark_schedules_switched(folders: &kith_kernel::paths::Paths) {
     std::fs::write(core.join("cutover/schedules.switch"), format!("state=switched\nat={at}\n")).unwrap();
     rusqlite::Connection::open(core.join("core.db"))
         .unwrap()
-        .execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('cutover:schedules', ?1)", [format!("at={at};digest=")])
+        .execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('cutover:schedules', ?1)",
+            [format!("at={at};digest=")],
+        )
         .unwrap();
 }
 
@@ -62,10 +66,12 @@ fn a_hub_with_the_default_link_never_asks_the_core_of_the_real_home() {
         .output()
         .unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && text.contains("1 passed"), "the child ran: {text}");
 
-    assert_eq!(count(&folders, "SELECT count(*) FROM sched_tick"), before, "the hub asked the live core for no tick");
+    // First, so a run without the block fails here, for the reason that matters: the fake live core was asked.
+    let asked = count(&folders, "SELECT count(*) FROM sched_tick") - before;
     daemon.stop();
+    assert_eq!(asked, 0, "the hub asked the fake live core for {asked} schedule ticks: {text}");
+    assert!(out.status.success() && text.contains("1 passed"), "the child ran: {text}");
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -73,12 +79,24 @@ fn a_hub_with_the_default_link_never_asks_the_core_of_the_real_home() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by a_hub_with_the_default_link_never_asks_the_core_of_the_real_home, with the fake real home as HOME"]
 async fn the_child_with_the_fake_real_home() {
-    let home = PathBuf::from(std::env::var_os(MARK).expect("run by the parent test"));
+    // Without the marker this is a plain ignored test that does nothing: it never starts a hub on a machine's own home.
+    let Some(home) = std::env::var_os(MARK).map(PathBuf::from) else { return };
+    assert!(
+        std::env::vars_os().all(|(k, _)| {
+            let k = k.to_string_lossy();
+            let own = k == "HOME" || k == MARK;
+            own || !(k.starts_with("KITH_") || k.starts_with("HQ_") || k == "CODEX_HOME" || k == "CLAUDE_CONFIG_DIR")
+        }),
+        "the child's environment is only HOME and the marker"
+    );
+    assert!(home.starts_with("/tmp/kfh-"), "the marker names a fake home, not a machine's own");
     assert_eq!(kith_kernel::paths::process_home(), home, "HOME is the fake real home");
     let hub = super::switch_tests::hub();
     hub.start().unwrap();
-    // A few passes of the runner (one a second).
+    // A few passes of the runner (one a second); the proof is that it made them, not that nothing went wrong.
     tokio::time::sleep(Duration::from_secs(4)).await;
+    let passes = super::runner::PASSES.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(passes >= 2, "the runner made {passes} passes");
     let gate = tokio::task::spawn_blocking(|| CoreLink.gate()).await.unwrap();
     assert_eq!(gate, Gate::Own, "the default link found no core in a unit test");
     assert!(

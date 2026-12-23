@@ -31,9 +31,9 @@ mod core_runs;
 #[cfg(test)]
 mod core_runs_tests;
 #[cfg(all(test, unix))]
-mod live_core_isolation_tests;
-#[cfg(all(test, unix))]
 mod launch_turn_e2e_tests;
+#[cfg(all(test, unix))]
+mod live_core_isolation_tests;
 pub(crate) mod run_door;
 mod runner;
 mod sched_launch;
