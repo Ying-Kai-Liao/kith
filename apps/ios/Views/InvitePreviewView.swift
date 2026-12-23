@@ -87,7 +87,7 @@ struct InvitePreviewView: View {
     private var usedActions: some View {
         InviteBottomBar {
             if signedIn {
-                Button("Join", action: join).buttonStyle(.primary)
+                InviteWideButton(title: "Join", action: join)
                 InviteSignedInAs(email: demoEmail ?? account.email)
             } else {
                 InviteSignInError(message: demoError ?? account.errorMessage)
@@ -112,7 +112,7 @@ struct InvitePreviewView: View {
     private func actions(owner: String?) -> some View {
         InviteBottomBar {
             if signedIn {
-                Button("Join", action: join).buttonStyle(.primary)
+                InviteWideButton(title: "Join", action: join)
             } else {
                 InviteSignIn(others: $others, showsApple: showsApple, error: demoError ?? account.errorMessage)
             }
@@ -204,6 +204,17 @@ struct InviteBottomBar<Content: View>: View {
     }
 }
 
+/// The bar's one button, as wide as the sign-in buttons it stands in for.
+struct InviteWideButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 26) }
+            .buttonStyle(.primary)
+    }
+}
+
 /// Why the last sign-in didn't finish, above the buttons that retry it. Nothing after a cancel.
 struct InviteSignInError: View {
     let message: String?
@@ -276,7 +287,7 @@ struct InviteOtherAccountView: View {
                     SignInButtons()
                     InviteSeesLine(owner: inviter)
                 } else {
-                    Button("Use another account") { withAnimation(Motion.fade) { choosing = true } }.buttonStyle(.primary)
+                    InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }
                     InviteSignedInAs(email: email)
                 }
             }
