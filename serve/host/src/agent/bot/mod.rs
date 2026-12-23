@@ -33,6 +33,7 @@ mod queue;
 mod room;
 mod room_turn;
 mod run_events;
+mod sendrec;
 mod session;
 mod start_marks;
 mod team;
@@ -56,6 +57,7 @@ use crate::store::{BotConfig, Entry, EntryKind, Lane, lane_key};
 use anyhow::{Result, anyhow};
 use place::inflight_key;
 pub use place::{actor_key, actor_key_as, bot_of, forget_inflight, interrupted_places, person_of, place_of};
+pub use sendrec::{recover as recover_sends, retry as retry_send, room_may_rerun, room_turn_done, room_turn_state};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -262,6 +264,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         turn_tried: HashSet::new(),
         limit_seen: None,
         attempt_effects: false,
+        send_rec: None,
         exhausted: None,
         tools_changed: false,
         idle_checked: Instant::now(),
@@ -524,8 +527,10 @@ struct Actor {
     turn_tried: HashSet<String>,
     /// A `rejected` rate-limit update in this turn, with the reset time it carried.
     limit_seen: Option<acp::Depleted>,
-    /// A tool call completed in this attempt of the turn: it did something that can't be run again.
+    /// A tool call started, failed or completed in this attempt of the turn: it may have done something that can't be run again.
     attempt_effects: bool,
+    /// The send record of the running turn (see `sendrec`).
+    send_rec: Option<sendrec::Live>,
     /// Set when the turn ended out of usage with nowhere left to go: what to tell the user.
     exhausted: Option<String>,
     /// Connectors changed: restart the agent before the next turn so the
@@ -565,10 +570,19 @@ impl Actor {
         let mut flush_tick = tokio::time::interval(Duration::from_millis(300));
         // Routines run in the bot's own chat actor.
         let recovered = if self.is_main() { self.hub.routines.recovery(&self.cfg.id) } else { None };
+        // A turn with no message of a person's (a routine, an ask) cut off before the engine surely had its prompt.
+        let lost = self.take_lost();
         if let Some(run) = recovered {
             self.active_routine = Some(run.id.clone());
             self.routine_deadline = Some(Instant::now() + self.hub.routines.timeout(&run.id));
-            if let Some(root) = run.root_id {
+            if lost.is_some() {
+                // Never run again by itself: a new session must not repeat an interrupted routine.
+                self.finish_routine(
+                    crate::routines::Status::Interrupted,
+                    Some("A restart cut this run off before it was surely sent; inspect before retrying".into()),
+                    None,
+                );
+            } else if let Some(root) = run.root_id {
                 self.resume_interrupted(Lane::in_thread(&self.cfg.id, &root), &done_tx).await;
             } else {
                 self.finish_routine(
@@ -728,3 +742,6 @@ mod tests {
         assert_eq!(super::activity("Terminal"), "Terminal");
     }
 }
+
+#[cfg(test)]
+mod sendrec_tests;

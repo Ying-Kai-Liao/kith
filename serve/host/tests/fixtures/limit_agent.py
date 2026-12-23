@@ -61,8 +61,10 @@ for line in sys.stdin:
         if limit:
             if "TOOL" in text:
                 # It did something before the limit hit.
+                # TOOLSTART: the call only began; TOOLFAIL: it failed. Either may have changed something.
+                status = "failed" if "TOOLFAIL" in text else "in_progress" if "TOOLSTART" in text else "completed"
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit", "kind": "edit",
-                             "status": "completed"})
+                             "status": status})
             if limit.get("via") in ("rejected", "both"):
                 info = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": limit.get("resetsAt")}
                 update(sid, {"sessionUpdate": "usage_update", "used": 1, "size": 200000}, {"_claude/rateLimit": info})

@@ -417,11 +417,13 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         conv.queue.waiting = runnable(hub, conv, &group, &members, &basis, &stays, waiting, &[], false).await;
         // The speaker a restart interrupted goes first, already charged. Otherwise the next in the queue, charged now:
         // a turn that is sent costs one even if the member passes, times out or fails.
+        let mut cut_off = false;
         let member_id = if let Some(id) = conv.queue.current.clone() {
             // Written before the turn is sent: a restart from here on resumes this speaker without charging again.
             if !hub.store.save_queue(&conv.id, &conv.queue)? {
                 return Ok(());
             }
+            cut_off = true;
             id
         } else {
             if conv.queue.waiting.is_empty() {
@@ -499,7 +501,20 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             conv.queue.current = None;
             continue;
         };
-        let text = if let Some(guest) = guest_member(hub, &member.id) {
+        // The speaker a restart cut off runs again only when its send record says the prompt was never written (or there is
+        // none: the turn was not begun yet). Otherwise the engine may have it, and a second prompt would be said twice: the
+        // turn counts as passed and the room is told.
+        let written = cut_off && {
+            let step = crate::agent::bot::room_turn_state(&hub.store, &conv.id, &member.id);
+            crate::agent::bot::room_turn_done(&hub.store, &conv.id, &member.id);
+            !crate::agent::bot::room_may_rerun(step)
+        };
+        let text = if written {
+            let said = format!("{} was cut off by a restart and may have answered. Ask again to run it.", member.name);
+            let data = json!({"notice": "interruptedTurn", "style": "info", "text": said, "conversation": conv.id});
+            hub.add_entry(&lane, EntryKind::Notice, hub.store.max_turn(&lane.chat), &data);
+            None
+        } else if let Some(guest) = guest_member(hub, &member.id) {
             bot_turn(hub, conv, &group, &guest).await?
         } else if member.is_native() {
             // C5: the host no longer runs a host-native bot. It passes, and the room is told why; the rest of the
@@ -1587,6 +1602,59 @@ mod tests {
         let first = std::fs::read_to_string(room.dir.join("a/prompts.jsonl")).unwrap();
         assert_eq!(first.lines().count(), 1, "the interrupted speaker went first");
         room.shutdown().await;
+    }
+
+    /// What a host that died with `a`'s turn in `step` left: the open conversation as in the test above, and a send record.
+    fn cut_off_speaker(room: &Room, step: &str) -> Conversation {
+        let main = Lane::main(&room.group);
+        room.hub.add_entry(&main, EntryKind::User, 1, &json!({"text": "CHATTY @all go", "status": "sent"})).unwrap();
+        let conv = room.hub.store.open_conversation(&main, 3, "owner").unwrap();
+        let queue = crate::store::RoomQueue {
+            waiting: vec!["b".into()],
+            current: Some("a".into()),
+            round: 1,
+            spoke: 0,
+            ..Default::default()
+        };
+        assert!(room.hub.store.save_conversation(&conv.id, 2, &queue).unwrap());
+        let record = json!({"step": step, "chat": room.group, "thread": null, "turn": 1, "session": null, "pid": null,
+            "entries": [], "at": now_ms()});
+        room.hub.store.kv_set(&format!("sendrec.room.{}.a", conv.id), &record.to_string()).unwrap();
+        conv
+    }
+
+    #[tokio::test]
+    async fn a_restart_runs_the_cut_off_speaker_again_when_its_prompt_was_never_written() {
+        let room = Room::new();
+        let conv = cut_off_speaker(&room, "starting");
+        resume(&room.hub).unwrap();
+        room.closed().await;
+        room.settle().await;
+        let first = std::fs::read_to_string(room.dir.join("a/prompts.jsonl")).unwrap();
+        assert_eq!(first.lines().count(), 1, "nothing had been written, so the speaker ran once now");
+        assert!(room.hub.store.kv_get(&format!("sendrec.room.{}.a", conv.id)).is_none(), "its record is dealt with");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_restart_does_not_prompt_a_cut_off_speaker_whose_prompt_may_have_been_written() {
+        // Before this change a restart ran the interrupted speaker again whatever the engine had, a second prompt.
+        for step in ["sending", "received"] {
+            let room = Room::new();
+            let conv = cut_off_speaker(&room, step);
+            resume(&room.hub).unwrap();
+            room.closed().await;
+            room.settle().await;
+            // Rerun, the 2 charges left would have made 3 turns with the interrupted one (the test above).
+            assert!(room.member_turns() < 3, "{step}: the engine may have it, so it is not prompted again");
+            let told = room.hub.store.history_owner(&room.group, i64::MAX, 50).unwrap();
+            assert!(
+                told.iter()
+                    .any(|e| e.data["notice"] == "interruptedTurn" && e.data["conversation"] == conv.id.as_str()),
+                "{step}: the room is told"
+            );
+            room.shutdown().await;
+        }
     }
 
     #[tokio::test]

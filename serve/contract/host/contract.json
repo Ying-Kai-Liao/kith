@@ -1120,6 +1120,12 @@
       "params": { "botId": "string", "entryId": "string" },
       "result": "MaybeEntry"
     },
+    "retrySend": {
+      "doc": "Sends again a message the host lost before the agent surely had it (its data.send says so: state notSent or maybeSent, with the text to show). One new turn with the same text and attachments, however many devices ask; the answer is the message, queued again, or unchanged when another device got there first. A person retries their own message only.",
+      "who": ["member"],
+      "params": { "botId": "string", "entryId": "string" },
+      "result": "MaybeEntry"
+    },
     "markRead": {
       "doc": "Marks the chat read, or the thread threadId; all marks every place.",
       "who": ["member"],

@@ -467,6 +467,14 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             }
             json!({"entry": hub.store.entry(entry_id)})
         }
+        // Sends again a message the host lost before the agent surely had it (`agent::bot::sendrec`): a compare-and-set on the
+        // held record, so two devices make one turn. The owner may retry any; a person only their own (`asPerson` is set by
+        // `member_call` alone).
+        "retrySend" => {
+            let (bot, entry_id) = (str_arg(&b, "botId")?, str_arg(&b, "entryId")?);
+            crate::agent::bot::retry_send(hub, b["asPerson"].as_str(), bot, entry_id).await?;
+            json!({"entry": hub.store.entry(entry_id)})
+        }
         "newSession" => {
             hub.send_cmd(str_arg(&b, "botId")?, Cmd::NewSession)?;
             json!({})

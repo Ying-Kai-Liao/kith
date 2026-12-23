@@ -231,6 +231,8 @@ impl Hub {
     pub fn start(self: &Arc<Self>) -> Result<()> {
         // Approval cards and queued sends from a previous run can't be honored anymore.
         self.store.expire_pending()?;
+        // Turns the last process left before the engine surely had their prompt: shown with a retry, before any actor resumes.
+        bot::recover_sends(self);
         crate::chat::room_pointer::sweep(self);
         self.routines.restore(&self.store)?;
         crate::market::turn_on_installed_once(&self.store)?;
@@ -953,6 +955,24 @@ impl Hub {
             crate::chat::room_pointer::after_set(self, e);
         }
         updated
+    }
+
+    /// [`Self::set_entry`] for several entries at once, with key-value writes in the same transaction (`Store::commit_entries_kv`).
+    /// Nothing is written on an error, and nothing is announced.
+    pub fn set_entries_kv(&self, entries: &[(String, Value)], kv: &[(String, Option<String>)]) -> Result<()> {
+        let updated = {
+            let _g = self.emit_lock.locked();
+            let updated = self.store.commit_entries_kv(entries, kv)?;
+            for e in &updated {
+                let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
+            }
+            updated
+        };
+        for e in &updated {
+            self.update_thread_summary(e);
+            crate::chat::room_pointer::after_set(self, e);
+        }
+        Ok(())
     }
 
     /// Toggles the user's `emoji` reaction on a chat message (`data.reactions`, oldest first).

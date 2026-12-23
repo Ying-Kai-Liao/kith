@@ -215,6 +215,11 @@ impl Routines {
             let job = t["job"].as_str();
             let where_ = place(hub, self, agent, job);
             if t["redeemedBefore"] == true {
+                tracing::warn!(
+                    turn,
+                    agent,
+                    "routines: a restart cut a scheduled run off after its claim ran; it is cancelled"
+                );
                 if ops.cancel(turn, INTERRUPTED)
                     && let Some((bot, name, _)) = where_
                 {

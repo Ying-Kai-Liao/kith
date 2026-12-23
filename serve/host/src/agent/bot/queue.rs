@@ -553,6 +553,7 @@ impl Actor {
         crate::cards::resume::not_started(&self.hub, &self.start_entries, !(stopped || final_refusal));
         self.release_turn_claim();
         self.turn = None;
+        self.rec_end();
         self.end_turn_topic();
         if self.routine_completion.is_none() {
             self.set_inflight(false);

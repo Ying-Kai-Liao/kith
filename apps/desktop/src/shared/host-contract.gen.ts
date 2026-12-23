@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'c32943c2a1fe5b2cf9dc280eac5a841ba8cbfa9d44bbe9fd8a3777bc6f108c52'
+export const CONTRACT_SHA256 = '682158f54f88d216928dd61b82d5309201b74a5688af048e43f4fa7ac7e9765a'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1442,6 +1442,12 @@ export interface UnsendParams {
   entryId: string
 }
 
+/** What `retrySend` takes. */
+export interface RetrySendParams {
+  botId: string
+  entryId: string
+}
+
 /** What `markRead` takes. */
 export interface MarkReadParams {
   botId: string
@@ -2134,6 +2140,7 @@ export interface Types {
   HistoryParams: HistoryParams
   NewSessionParams: NewSessionParams
   UnsendParams: UnsendParams
+  RetrySendParams: RetrySendParams
   MarkReadParams: MarkReadParams
   StopParams: StopParams
   RegisterDeviceParams: RegisterDeviceParams
@@ -2259,6 +2266,7 @@ export const METHODS = {
   history: { who: ['member'], params: 'HistoryParams', result: 'Entries' },
   newSession: { who: ['member'], params: 'NewSessionParams', result: 'Empty' },
   unsend: { who: ['member'], params: 'UnsendParams', result: 'MaybeEntry' },
+  retrySend: { who: ['member'], params: 'RetrySendParams', result: 'MaybeEntry' },
   markRead: { who: ['member'], params: 'MarkReadParams', result: 'Empty' },
   stop: { who: ['member'], params: 'StopParams', result: 'Empty' },
   registerDevice: { who: ['member'], params: 'RegisterDeviceParams', result: 'Empty' },
@@ -2365,6 +2373,7 @@ export interface Params {
   history: HistoryParams
   newSession: NewSessionParams
   unsend: UnsendParams
+  retrySend: RetrySendParams
   markRead: MarkReadParams
   stop: StopParams
   registerDevice: RegisterDeviceParams
@@ -2470,6 +2479,7 @@ export interface Results {
   history: Entries
   newSession: Empty
   unsend: MaybeEntry
+  retrySend: MaybeEntry
   markRead: Empty
   stop: Empty
   registerDevice: Empty
@@ -2569,7 +2579,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'retrySend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2777,6 +2787,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HistoryParams: { fields: { botId: 'string', beforeSeq: 'int?', limit: 'int?' } },
     NewSessionParams: { fields: { botId: 'string' } },
     UnsendParams: { fields: { botId: 'string', entryId: 'string' } },
+    RetrySendParams: { fields: { botId: 'string', entryId: 'string' } },
     MarkReadParams: { fields: { botId: 'string', threadId: 'string?', all: 'bool?' } },
     StopParams: { fields: { botId: 'string', threadId: 'string?', all: 'bool?' } },
     RegisterDeviceParams: { fields: { ticket: 'string', voipTicket: 'string?', relay: 'string?', name: 'string?', pushKey: 'string?', ctx: 'string?' } },

@@ -87,6 +87,8 @@ impl Actor {
             self.writer_settle_end().await;
         }
         self.drop_attempt();
+        // The refusal was no sign and nothing was done: the next account's prompt is a first write again.
+        self.rec_back();
         self.reuse_prompt = true;
         self.limit_seen = None;
         self.attempt_effects = false;

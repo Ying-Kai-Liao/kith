@@ -249,8 +249,18 @@ async fn begin(hub: &Arc<Hub>, core: &Arc<CoreWriter>, state: &Path, t: &Value) 
         return;
     }
     // Its earlier claim ran (a restart cut it off): its prompt may have gone out, so it is never begun again. R4 settles it.
+    // The run ends failed, visibly: its messages and cards say so, and it is never counted answered on a transcript that may
+    // not hold it.
     if t["redeemedBefore"] == true {
-        return cancel(core, turn, INTERRUPTED).await;
+        tracing::warn!(
+            turn,
+            run,
+            "wake: a restart cut this run off after its claim ran; it is cancelled and shown failed"
+        );
+        cancel(core, turn, INTERRUPTED).await;
+        let (state, run) = (state.to_path_buf(), run.to_owned());
+        wake::spawn(move || wake::done(&state, &run, "failed"));
+        return;
     }
     let st = (state.to_path_buf(), run.to_owned(), note.to_owned());
     let Some(Some(carried)) = wake::blocking(move || wake::turn_of(&st.0, &st.1, &st.2)).await else {
