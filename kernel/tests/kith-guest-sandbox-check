@@ -417,6 +417,42 @@ expect "agent-access --rm of a missing host is quiet" "$("$AUTH" agent-access ec
 rm -f "$KITH_HOME/agents/echo/role/capabilities.yaml"
 expect "no capabilities and nothing kept: no allowedDomains again" "$(doms guest)" "None"
 
+# --- A guest's project is the one named, never one guessed from the folder ------------------------------------------------------
+# The Kith folder lies inside a registered project's repo, so every agent's folder is that project to the folder lookup. A
+# person's run takes a project only from -p (the host's pick, or the owner's word); the owner's run still guesses.
+"$AUTH" person visitor name=Visitor >/dev/null 2>&1; "$AUTH" member echo visitor mode=default >/dev/null 2>&1
+mkdir -p "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side"
+echo SHOP-CODEBASE-MARKER > "$KITH_STATE/projects/shop/codebase.md"
+printf '{"projects":{"shop":{"remotes":[],"paths":["%s"]},"side":{"remotes":[],"paths":["%s"]}}}\n' "$KITH_HOME" "$T/side" > "$KITH_STATE/projects.json"
+# seen DIR [ARGS]: what a launch from DIR holds of project shop: its codebase map, its shared folder (added, readable), KITH_PROJECT.
+# The working folder, readable too, is checked by `moved`.
+seen() { local d=$1; shift; (cd "$d" && "$KITH" echo "$@" --launch-json 2>/dev/null) | SHOP=$KITH_STATE/projects/shop python3 -c '
+import json,os,sys
+j=json.load(sys.stdin); shop=os.path.realpath(os.environ["SHOP"])
+has=lambda ds: any(os.path.realpath(d)==shop for d in ds)
+read=(j.get("settings") or {}).get("sandbox",{}).get("filesystem",{}).get("allowRead",[])
+print("SHOP-CODEBASE-MARKER" in j["system_prompt"], has(j["add_dirs"]), has(read), j["env"].get("KITH_PROJECT") or "-")'; }
+moved() { (cd "$1" && shift && "$KITH" echo "$@" --launch-json 2>/dev/null) | python3 -c '
+import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"; }
+AD=$KITH_HOME/agents/echo
+for room in 1:1:echo:visitor "" group-1; do
+  expect "guest, room '$room', no project named: none of the folder's project" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD")" "False False False -"
+done
+for room in 1:1:echo:visitor ""; do
+  expect "guest, room '$room', -p shop: the project is theirs as before" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD" -p shop)" "True True True shop"
+done
+expect "guest, group room everyone has shop in, -p shop: the project as before" "$(KITH_PERSON=visitor KITH_ROOM=group-1 KITH_ROOM_MEMBERS=visitor KITH_ROOM_PROJECTS=shop seen "$AD" -p shop)" "True True True shop"
+expect "owner, no project named: still the folder's" "$(seen "$AD" | cut -d' ' -f1,4)" "True shop"
+VF=agents/echo/files/people/visitor
+expect "guest, a plain folder inside another project, none named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor seen "$KITH_HOME/notes")" "$VF False False False -"
+expect "guest, a folder inside another project than the one named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p side)" "$VF"
+expect "guest, a folder inside the project named: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p shop)" notes
+mkdir -p "$KITH_HOME/$VF/sub"
+expect "guest, a folder of their own files (inside the project's repo): stays, no project" "$(KITH_PERSON=visitor moved "$KITH_HOME/$VF/sub") $(KITH_PERSON=visitor seen "$KITH_HOME/$VF/sub")" "$VF/sub False False False -"
+expect "owner: works where it was started" "$(moved "$KITH_HOME/notes")" notes
+rm -rf "$KITH_STATE/projects.json" "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side" "$KITH_HOME/$VF/sub"
+"$AUTH" person visitor --rm >/dev/null 2>&1
+
 # --- The real thing (KITH_REAL_SANDBOX=1, macOS, a logged-in claude): a guest run under Claude Code's own sandbox ------------
 # Everything above reads the generated JSON; this runs a real `claude -p` as the guest (the model is told to run one probe
 # script) and checks what the OS let the shell do. Throwaway KITH_HOME / KITH_STATE; the real home folder is only the
