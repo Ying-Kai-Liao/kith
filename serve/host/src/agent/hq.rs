@@ -1115,7 +1115,7 @@ pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<P
 
 /// The folders of the uploads `ids` of the chat `cfg`: only real folders (no links) named by a UUID, the first
 /// [`ROOM_FILES_MAX`].
-fn upload_dirs(cfg: &crate::store::BotConfig, ids: Vec<String>) -> Vec<PathBuf> {
+fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> Vec<PathBuf> {
     let root = crate::chat::uploads::root(cfg);
     ids.into_iter()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
