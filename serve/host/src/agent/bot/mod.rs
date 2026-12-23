@@ -20,6 +20,8 @@
 
 mod call_model;
 mod compaction;
+#[cfg(test)]
+mod expiry_tests;
 mod failover;
 mod files;
 mod hq;
@@ -122,6 +124,10 @@ pub enum Cmd {
     Permission {
         entry_id: String,
         option_id: Option<String>,
+    },
+    /// The card behind `entry_id` passed its deadline unanswered: the actor still holding its request answers it.
+    CardExpired {
+        entry_id: String,
     },
     NewSession,
     /// A new session for one thread of the bot's own chat (the task a plain message goes on with; see `Hub::send_cmd`).
