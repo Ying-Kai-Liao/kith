@@ -34,6 +34,7 @@ src/api/group_project_tests.rs	api::group_project_tests::
 src/api/welcome_tests.rs	api::welcome_tests::
 src/api/room_files_tests.rs	api::room_files_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
+src/api/catch_up_tests.rs	api::catch_up_tests::
 src/api/room_hold_tests.rs	api::room_hold_tests::
 src/api/room_invite_tests.rs	api::room_invite_tests::
 src/api/room_turn_tests.rs	api::room_turn_tests::
