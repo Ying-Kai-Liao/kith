@@ -375,7 +375,8 @@ async fn an_owners_chat_goes_on_when_even_a_new_session_is_wider_and_says_so() {
 
     let from = s.reload().await;
     s.ask("two").await;
-    assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default", "new", "mode=default", "prompt"]);
+    // The session it was let go on with is kept, with its context: asked into the mode again, and said again.
+    assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default", "prompt"]);
     assert_eq!(s.notices(said).await, 2);
 }
 

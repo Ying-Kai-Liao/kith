@@ -1,25 +1,30 @@
-//! A chat never quietly runs with more access than its agent has now. Once a Claude or unboxed Codex session exists the
-//! host asks it into the agent's permission mode, then judges the mode it is in (`engines::mode_no_wider`):
+//! A session with more access than its agent has now is never used without saying so. Each time a process loads or
+//! makes a Claude or unboxed Codex session the host asks it into the agent's permission mode, then judges the mode it is
+//! in (`engines::mode_no_wider`). A warm session is not asked again: a changed mode applies when a process next starts.
 //!
 //! - no wider than asked: it goes on, whether or not the ask was taken;
 //! - a loaded session that is wider, or whose mode can't be told: it is dropped and one new session is made, which is
-//!   told the latest messages with its first prompt;
-//! - a new session that is still wider: [`Actor::still_wider`].
+//!   told the latest messages with its first prompt. A turn does this at most once ([`Replaced`]);
+//! - a new session that is still wider: [`Actor::still_wider`]. What the owner was let go on with is kept, so a later
+//!   load of that session keeps it, and says so again.
 //!
 //! Other runs never get here: a boxed Codex one starts in its profile or not at all, Hermes starts only in bypass, and
 //! Kith knows no modes of the other engines, so it asks them for none.
 
+use super::writer::Rel;
 use super::{Actor, NoticeStyle, session_owner};
 use crate::agent::acp::{self, FailureKind};
 use crate::agent::hq;
 use crate::store::lane_key;
 use anyhow::{Result, bail};
 use kith_kernel::engines;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::time::Instant;
 
 /// A mode the session is in that allows more than the one the agent asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Wider {
+    engine: &'static str,
     /// The engine's id for the agent's mode.
     asked: &'static str,
     /// What the session reports; `None`: nothing.
@@ -67,7 +72,35 @@ pub(super) fn wider(launch: &hq::Launch, now: Option<&str>) -> Option<Wider> {
     if asked.iter().any(|asked| engines::mode_no_wider(engine, now, asked)) {
         return None;
     }
-    Some(Wider { asked: asked.first().copied()?, now: now.map(str::to_owned) })
+    Some(Wider { engine, asked: asked.first().copied()?, now: now.map(str::to_owned) })
+}
+
+/// Why a turn has already dropped one session for another, and may not again ([`Actor::replaced_this_turn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Replaced {
+    WiderMode,
+}
+
+/// The one replacement of a turn, from [`Actor::leave_wider_session`] to the turn's end.
+#[derive(Debug, Clone)]
+pub(super) struct Replacement {
+    why: Replaced,
+    /// The login entry and place whose session was dropped, and the session made for it.
+    backup: Option<String>,
+    slot: Option<String>,
+    made: Option<String>,
+}
+
+/// Whether what the owner was let go on with (`kept`) covers session `sid` reporting `wider`: the same session and mode
+/// asked, and a mode that allows no more than the one accepted (or still none).
+fn covers(kept: &Value, sid: &str, wider: &Wider) -> bool {
+    kept["sid"] == sid
+        && kept["asked"] == wider.asked
+        && match (wider.now.as_deref(), kept["now"].as_str()) {
+            (None, None) => true,
+            (Some(now), Some(accepted)) => engines::mode_no_wider(wider.engine, Some(now), accepted),
+            _ => false,
+        }
 }
 
 /// The environment that starts an unboxed Codex adapter in the agent's mode. It wins over the mode a loaded session
@@ -86,10 +119,8 @@ impl Actor {
     /// mode it is in as far as the host can tell. An error ends the start and the process with it.
     pub(super) async fn hold_mode(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<Option<String>> {
         let done = self.ask_mode(sid, res, launch).await;
-        if done.is_err()
-            && let Some(conn) = self.conn.take()
-        {
-            conn.acp.kill().await;
+        if done.is_err() {
+            self.writer_kill_process().await;
         }
         done
     }
@@ -115,51 +146,122 @@ impl Actor {
     /// goes to [`Self::still_wider`].
     pub(super) async fn hold_new_mode(
         &mut self,
+        slot: Option<&str>,
         sid: &str,
         res: &Value,
         launch: &hq::Launch,
     ) -> Result<Option<String>> {
         let now = self.hold_mode(sid, res, launch).await?;
         if let Some(wider) = wider(launch, now.as_deref())
-            && let Err(stopped) = self.still_wider(&wider)
+            && let Err(stopped) = self.still_wider(slot, sid, &wider)
         {
             // Never prompted, and not left in the process to be woken in that mode.
-            if let Some(conn) = self.conn.take() {
-                conn.acp.kill().await;
-            }
+            self.writer_kill_process().await;
             return Err(stopped);
         }
         Ok(now)
     }
 
-    /// A new session that is still wider than the agent's mode: a guest's chat does not start; the owner's goes on and
-    /// is told. The owner's half is a default that waits for Kai: without the `person` condition it stops too.
-    fn still_wider(&mut self, wider: &Wider) -> Result<()> {
-        if self.cfg.person.is_some() {
+    /// Whether this chat is not the owner's alone. An invited person's, a room person's and a bot guest's conversations
+    /// run on actors with that `person`. A bot guest asking in a room runs on the owner's actor (`chat::group::ask_agent`),
+    /// so a room with an outside bot in it counts too.
+    pub(super) fn for_outsider(&self) -> bool {
+        let guest_in = |members: &[String]| members.iter().any(|m| self.hub.store.bot_guest(m).is_some());
+        self.cfg.person.is_some()
+            || match self.hub.store.bot(&self.lane.chat) {
+                Ok(row) => row.is_some_and(|r| r.config.is_group() && guest_in(&r.config.members)),
+                Err(_) => true,
+            }
+    }
+
+    /// A new session that is still wider than the agent's mode: an outsider's chat does not start; the owner's goes on,
+    /// is told, and is remembered. The owner's half is a default that waits for Kai: without the first condition it
+    /// stops too.
+    fn still_wider(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
+        if self.for_outsider() {
             bail!(wider.clone());
         }
+        let kept = json!({"sid": sid, "asked": wider.asked, "now": wider.now});
+        self.set_lane_note(&self.accepted_key(slot), &kept.to_string());
+        self.tell_wider(wider);
+        Ok(())
+    }
+
+    fn tell_wider(&self, wider: &Wider) {
         let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
         let text = format!(
             "{name} is set to the permission mode {asked}, but this chat runs in {now}, which allows more. It goes on. \
              To hold it to {asked}, choose a mode this engine offers for {name}, or move {name} to another engine."
         );
         self.notice(&text, NoticeStyle::Divider);
-        Ok(())
     }
 
-    /// Drops the loaded session `sid` of `slot` for being wider than the agent's mode. It is closed, or the process is
-    /// stopped when the engine can't close it: left loaded, the engine can still wake on it in that mode. The stored id
-    /// goes where `hq_set_session` put it, so a backup's leaves the agent's own alone.
-    pub(super) async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) {
-        tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = wider.now(), "session is wider than the agent's mode");
+    /// The session `sid`, just loaded for `slot`, is wider than the agent's mode. `true`: it was dropped, or the place
+    /// was pointed back at this turn's new session, and the place is to be loaded again. `false`: the owner was let go on
+    /// with it before, and still is.
+    pub(super) async fn on_wider_load(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<bool> {
+        let outsider = self.for_outsider();
+        if !outsider && self.accepted(slot).is_some_and(|kept| covers(&kept, sid, wider)) {
+            self.tell_wider(wider);
+            return Ok(false);
+        }
+        let Some(done) = self.replaced.clone() else {
+            self.leave_wider_session(slot, sid, wider).await;
+            return Ok(true);
+        };
+        // The turn's one replacement is used: no further session is made.
+        let here = done.backup == self.serving && done.slot.as_deref() == slot;
+        let back = done.made.filter(|made| here && made != sid && !outsider);
+        // Under a claim the error gives it up, which stops the process; without one the session is let go here.
+        if back.is_some() || self.writer.run.is_none() {
+            self.let_go(sid).await;
+        }
+        // The process still holds the session it made, unless it was stopped for `sid` (a fork drops it from `loaded` only).
+        let held =
+            |made: &String| self.conn.as_ref().is_some_and(|c| c.loaded.contains_key(made)) || self.made_here(made);
+        match back.filter(held) {
+            Some(made) => {
+                if let Some(conn) = self.conn.as_mut() {
+                    conn.loaded.insert(made.clone(), Instant::now());
+                }
+                match self.serving.clone() {
+                    None => self.set_session(slot, Some(&made)),
+                    Some(entry) => {
+                        self.backup_sessions.insert((entry, slot.unwrap_or_default().to_owned()), made);
+                    }
+                }
+                Ok(true)
+            }
+            None => Err(wider.clone().into()),
+        }
+    }
+
+    /// Why this turn may not replace a session again, when it already has.
+    pub(super) fn replaced_this_turn(&self) -> Option<Replaced> {
+        self.replaced.as_ref().map(|r| r.why)
+    }
+
+    /// Stops serving `sid`: closed when the engine can, else its process is stopped, since left loaded the engine can
+    /// still wake on it in that mode. A claim the turn holds is given up with the lock never free while `sid` can still
+    /// write: a closed session before it, and a process that must stop inside [`Rel::Replaced`], before the lock is.
+    async fn let_go(&mut self, sid: &str) {
         if self.conn.as_ref().is_some_and(|c| c.sessions.close) {
             self.close_session(sid).await;
         }
-        if self.conn.as_ref().is_some_and(|c| c.loaded.contains_key(sid))
-            && let Some(conn) = self.conn.take()
-        {
-            conn.acp.kill().await;
+        let stop = self.conn.as_ref().is_some_and(|c| c.loaded.contains_key(sid));
+        if self.writer.run.is_some() {
+            self.writer_give_up(Rel::Replaced { stop }).await;
         }
+        if stop {
+            self.writer_kill_process().await;
+        }
+    }
+
+    /// Drops the loaded session `sid` of `slot` for being wider than the agent's mode. The stored id goes where
+    /// `hq_set_session` put it, so a backup's leaves the agent's own alone.
+    async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) {
+        tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = wider.now(), "session is wider than the agent's mode");
+        self.let_go(sid).await;
         match self.serving.clone() {
             None => drop(self.forget_session_in(slot)),
             Some(entry) => {
@@ -169,12 +271,50 @@ impl Actor {
             }
         }
         self.set_moved_off(slot, "*");
+        self.replaced = Some(Replacement {
+            why: Replaced::WiderMode,
+            backup: self.serving.clone(),
+            slot: slot.map(str::to_owned),
+            made: None,
+        });
+        // Work a restart cut off is never sent to another session (`begin_prompt`).
+        let hidden = self.turn.is_some() && self.turn_prompt.as_ref().is_some_and(|p| p.1);
+        let then = if hidden {
+            "so it was dropped. The interrupted work was not resumed."
+        } else if self.for_outsider() {
+            "so it was dropped."
+        } else {
+            "so it goes on in a new session."
+        };
         let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
-        let text = format!(
-            "This chat's session ran in {now}, which allows more than {name} has now ({asked}), so it goes on in a new \
-             session."
-        );
+        let text = format!("This chat's session ran in {now}, which allows more than {name} has now ({asked}), {then}");
         self.notice(&text, NoticeStyle::Divider);
+    }
+
+    /// Where what the owner was let go on with in `slot` is kept, apart for each login entry.
+    fn accepted_key(&self, slot: Option<&str>) -> String {
+        let what = format!("wider-ok.{}", self.serving.as_deref().unwrap_or_default());
+        lane_key(&what, &session_owner(&self.cfg), &self.lane_of(slot))
+    }
+
+    fn accepted(&self, slot: Option<&str>) -> Option<Value> {
+        self.hub.store.kv_get(&self.accepted_key(slot)).and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    /// A session the owner was let go on with is judged again before an outsider's turn uses it.
+    pub(super) fn judge_again_for_outsider(&mut self, slot: Option<&str>) {
+        if self.for_outsider()
+            && let Some(kept) = self.accepted(slot)
+            && let (Some(sid), Some(conn)) = (kept["sid"].as_str(), self.conn.as_mut())
+        {
+            conn.loaded.remove(sid);
+        }
+    }
+
+    fn set_lane_note(&self, key: &str, value: &str) {
+        if let Err(error) = self.hub.store.kv_set(key, value) {
+            tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't store the session's mode note");
+        }
     }
 
     /// Where it is kept that `slot`'s chat was moved off a wider session and the new one has not been prompted: `*`
@@ -188,9 +328,7 @@ impl Actor {
     }
 
     fn set_moved_off(&self, slot: Option<&str>, value: &str) {
-        if let Err(error) = self.hub.store.kv_set(&self.moved_off_key(slot), value) {
-            tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't store the moved session");
-        }
+        self.set_lane_note(&self.moved_off_key(slot), value);
     }
 
     /// The chat starts over (New session, another folder): nothing of the old one is told to what comes next.
@@ -198,10 +336,19 @@ impl Actor {
         if self.moved_off(slot).is_some() {
             self.set_moved_off(slot, "");
         }
+        if self.accepted(slot).is_some() {
+            self.set_lane_note(&self.accepted_key(slot), "");
+        }
     }
 
     /// Whether the session `sid`, just made for `slot`, takes the place of a wider one.
-    pub(super) fn succeeds_wider(&self, slot: Option<&str>, sid: Option<&str>) -> bool {
+    pub(super) fn succeeds_wider(&mut self, slot: Option<&str>, sid: Option<&str>) -> bool {
+        if let Some(done) = self.replaced.as_mut()
+            && done.backup == self.serving
+            && done.slot.as_deref() == slot
+        {
+            done.made = sid.map(str::to_owned);
+        }
         let Some(sid) = sid.filter(|_| self.moved_off(slot).is_some()) else { return false };
         self.set_moved_off(slot, sid);
         true

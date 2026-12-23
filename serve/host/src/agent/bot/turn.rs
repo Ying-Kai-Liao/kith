@@ -1,5 +1,6 @@
 //! Starting a turn and wrapping it up: final reply, notices, replies to waiters, alerts and memory.
 
+use super::writer::Rel;
 use super::{Actor, Cmd, Done, NoticeStyle, Queued, Seg};
 use crate::agent::acp::{self, Incoming};
 use crate::analytics::{self, TurnOutcome, TurnSource};
@@ -237,6 +238,31 @@ impl Actor {
         self.begin_prompt(&lane, text, hidden, done_tx).await
     }
 
+    /// The end of a turn that goes on with work a restart cut off, when the session it was in can't be used.
+    fn end_session_lost(&mut self) {
+        // A new session must never silently repeat an interrupted routine.
+        self.finish_routine(
+            crate::routines::Status::Interrupted,
+            Some("The agent could not reload this run's saved session; inspect before retrying".into()),
+            None,
+        );
+        self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
+        self.release_turn_claim();
+        self.turn = None;
+        self.end_turn_topic();
+        if self.routine_completion.is_none() {
+            self.set_inflight(false);
+        }
+        self.hub.set_runtime(&self.rt, |r| {
+            r.status = BotStatus::Idle;
+            r.activity = String::new();
+            r.started_at = None;
+            r.lane = None;
+            r.message = None;
+            r.session = None;
+        });
+    }
+
     /// Everything of a turn from getting its session on: a failed-over turn comes back here on the next entry (see
     /// `failover`).
     pub(super) async fn begin_prompt(
@@ -265,27 +291,7 @@ impl Actor {
             self.sync_call_model(&sid).await;
         }
         if hidden && self.session_fresh {
-            // A new session must never silently repeat an interrupted routine.
-            self.finish_routine(
-                crate::routines::Status::Interrupted,
-                Some("The agent could not reload this run's saved session; inspect before retrying".into()),
-                None,
-            );
-            self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
-            self.release_turn_claim();
-            self.turn = None;
-            self.end_turn_topic();
-            if self.routine_completion.is_none() {
-                self.set_inflight(false);
-            }
-            self.hub.set_runtime(&self.rt, |r| {
-                r.status = BotStatus::Idle;
-                r.activity = String::new();
-                r.started_at = None;
-                r.lane = None;
-                r.message = None;
-                r.session = None;
-            });
+            self.end_session_lost();
             return Ok(());
         }
         // Session-start chatter (banners, command lists) isn't part of the reply.
@@ -302,6 +308,12 @@ impl Actor {
         }
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         self.claim_for_turn(&sid, lane).await?;
+        // A session replaced under the claim is new as well: the cut-off work is not sent to it either.
+        if hidden && self.replaced_this_turn().is_some() {
+            self.writer_give_up(Rel::Abandon).await;
+            self.end_session_lost();
+            return Ok(());
+        }
         // Writer mode: a thread a terminal forked moves the turn to the session the lane follows now (step 7).
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         // Never a session the claim does not name: a claim and a prompt that part ways are what left a room's conversation wedged.
@@ -427,6 +439,7 @@ impl Actor {
     pub(super) fn end_turn_topic(&mut self) {
         self.end_team_turn();
         self.next_topic = None;
+        self.replaced = None;
         if let Some(lane) = self.topic_lane.take() {
             self.hub.set_turn_topic(&lane, None, false);
         }

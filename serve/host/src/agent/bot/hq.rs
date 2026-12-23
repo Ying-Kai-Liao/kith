@@ -637,8 +637,9 @@ impl Actor {
         // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
         let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
         let mut again = false;
+        self.judge_again_for_outsider(slot);
         let mut started = self.ensure_hq_session_marked(slot, &mut marks, &mut again).await;
-        // A loaded session was wider than the agent's mode and is dropped: once more, which makes a new one.
+        // A loaded session was wider than the agent's mode and the place no longer names it: once more (`on_wider_load`).
         if again && started.is_ok() {
             started = self.ensure_hq_session_marked(slot, &mut marks, &mut false).await;
         }
@@ -861,7 +862,7 @@ impl Actor {
         // The process carries kith's env (KITH_PROJECT, the cost tag) and its folder: a place that needs others gets a
         // process of its own, started again here (the sessions it held load again on their next turn).
         let mut started_as = (launch.env(), launch.cwd(&self.cfg).to_owned());
-        // Codex takes the mode at its start too, so a changed one starts the process again.
+        // Codex takes the mode at its start too. A warm process is reused as it is: the next one started gets the new mode.
         started_as.0.extend(initial_mode_env(&launch));
         if person.is_some() {
             // The membership's mode is set when a session starts: a changed one starts the process again.
@@ -1088,9 +1089,10 @@ impl Actor {
                         conn.session_started(&sid, &res);
                         // Decided before the once grants are taken: none is recorded on a session that is dropped.
                         let mode = self.hold_mode(&sid, &res, &launch).await?;
-                        if let Some(wider) = wider(&launch, mode.as_deref()) {
+                        if let Some(wider) = wider(&launch, mode.as_deref())
+                            && self.on_wider_load(slot, &sid, &wider).await?
+                        {
                             drop(reservation);
-                            self.leave_wider_session(slot, &sid, &wider).await;
                             *again = true;
                             return Ok(());
                         }
@@ -1140,7 +1142,7 @@ impl Actor {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        let mode = match self.hold_new_mode(&sid, &res, &launch).await {
+        let mode = match self.hold_new_mode(slot, &sid, &res, &launch).await {
             Ok(mode) => mode,
             Err(error) => {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.
@@ -1169,7 +1171,7 @@ impl Actor {
         }
         self.session_fresh = true;
         self.turn_session = Some(sid);
-        if self.succeeds_wider(slot, self.turn_session.as_deref()) {
+        if self.succeeds_wider(slot, self.turn_session.clone().as_deref()) {
             // What it is told of the chat is made with its first prompt (`moved_off_preface`), which may be a later start's.
             self.preface = None;
         } else if backup.is_some() {

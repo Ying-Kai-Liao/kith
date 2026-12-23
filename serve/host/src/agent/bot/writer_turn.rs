@@ -83,7 +83,7 @@ pub(super) fn end_for(how: Option<Rel>, gone: bool, room: bool) -> End {
         Some(Rel::Killed) => End::Killed,
         Some(Rel::Died) if gone => End::Died,
         Some(Rel::OutOfUsage) => End::OutOfUsage,
-        Some(Rel::Left) => End::Left,
+        Some(Rel::Left | Rel::Replaced { .. }) => End::Left,
         Some(Rel::Abandon) => End::Abandoned,
         _ if room => End::Room,
         _ => End::Done,
@@ -98,7 +98,7 @@ const DIED_WITHIN: Duration = Duration::from_secs(2);
 /// it is waited for, briefly, and a zombie counts as gone. A process still there after that ended an ordinary failed turn. The
 /// other ends are decided as before.
 pub(super) fn gone_for(how: Option<Rel>, pid: u32) -> bool {
-    if how != Some(Rel::Died) {
+    if !matches!(how, Some(Rel::Died | Rel::Replaced { stop: true })) {
         return !pid_runs(pid);
     }
     let gone = || matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone);
@@ -449,7 +449,7 @@ impl Actor {
     }
 
     /// Whether the process made `sid` itself (`session/new`): no conversation can hold it yet, and the core grants a rebind to it.
-    fn made_here(&self, sid: &str) -> bool {
+    pub(super) fn made_here(&self, sid: &str) -> bool {
         self.conn.as_ref().and_then(|c| c.writer.as_ref()).is_some_and(|p| p.made.contains(sid))
     }
 
@@ -530,14 +530,24 @@ impl Actor {
         sid: &str,
         claim: Option<i64>,
     ) -> Result<Option<String>> {
-        self.writer_reload(lane).await?;
+        if let Err(error) = self.writer_reload(lane).await {
+            // Given up for a replacement that then failed: a turn the core queued was put back, and nothing runs it.
+            let queued = self.writer.acc.as_ref().filter(|a| a.pulled.is_some()).and_then(|a| a.turn);
+            if let (None, Some(turn), Some(core)) = (&self.writer.run, queued, core(&self.hub)) {
+                self.writer_cancel_turn_now(&core, turn).await;
+            }
+            return Err(error);
+        }
         let next = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         if next == sid {
             self.note_ran(sid, claim);
             return Ok(None);
         }
-        self.writer_give_up(Rel::Left).await;
-        self.begin_again();
+        // Not given up already (a replaced session is, and a turn the core queued keeps its id there).
+        if self.writer.run.is_some() {
+            self.writer_give_up(Rel::Left).await;
+            self.begin_again();
+        }
         Ok(Some(next))
     }
 
@@ -569,7 +579,7 @@ impl Actor {
 
     /// Gives up the claim the turn holds without having prompted: the lock back, the claim ended, the turn cancelled (`how`: [`Rel::Abandon`]
     /// stops the claim, which has the core kill its process; [`Rel::Left`] reports `exit` and leaves the process alone).
-    async fn writer_give_up(&mut self, how: Rel) {
+    pub(super) async fn writer_give_up(&mut self, how: Rel) {
         if self.writer.run.is_some() {
             self.writer.end = Some(how);
             self.release_turn_claim();
@@ -685,9 +695,10 @@ impl Actor {
         // requeued it), and nothing cancels it. A fork (`Left`) of a pulled run still drops the id: its next begin fails, and the
         // turn is cancelled as any forked turn is; the run reports it could not finish.
         let pulled = self.writer.acc.as_ref().is_some_and(|a| a.pulled.is_some());
-        if how == Some(Rel::OutOfUsage) && pulled {
+        let replaced = matches!(how, Some(Rel::Replaced { .. }));
+        if (how == Some(Rel::OutOfUsage) || replaced) && pulled {
             run.run.keep = true;
-        } else if matches!(how, Some(Rel::OutOfUsage | Rel::Left)) {
+        } else if replaced || matches!(how, Some(Rel::OutOfUsage | Rel::Left)) {
             if let Some(acc) = self.writer.acc.as_mut() {
                 acc.turn = None;
                 acc.key = new_turn_key();
@@ -705,6 +716,11 @@ impl Actor {
         let (tx, rx) = oneshot::channel();
         let (r, conv, abandon) = (run.run.clone(), run.conversation.clone(), how == Some(Rel::Abandon));
         tokio::task::spawn_blocking(move || {
+            if how == Some(Rel::Replaced { stop: true })
+                && let Some(stub) = stub.as_ref()
+            {
+                stub.kill_group();
+            }
             let gone = gone_for(how, r.pid);
             let end = end_for(how, gone, room);
             let Some(mut stub) = stub else {

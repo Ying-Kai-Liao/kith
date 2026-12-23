@@ -7,7 +7,8 @@ and then writes by itself half a second later (the agent waking itself), STUBBOR
 room member with nothing to add: the room's round ends there, where an echo would start the next round until the budget is spent),
 anything else is echoed.
 
-A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in bypass, and refuses `session/set_mode`; with `hang-mode` it never answers it.
+A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
+`none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions.
 
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
 
@@ -33,8 +34,13 @@ def send(value):
 
 
 def modes(which):
-    """The mode a session reports: `default`, what the stand-in kernel asks for, or bypass while the file `which` is there."""
-    now = "bypassPermissions" if os.path.exists(which) else "default"
+    """The mode a session reports: `default`, what the stand-in kernel asks for, or what the file `which` says."""
+    now = "default"
+    if os.path.exists(which):
+        with open(which) as named:
+            now = named.read().strip() or "bypassPermissions"
+    if now == "none":
+        return None
     return {"currentModeId": now, "availableModes": [{"id": "default"}, {"id": "bypassPermissions"}]}
 
 
@@ -83,7 +89,10 @@ for line in sys.stdin:
         with open("refuse-start") as why:
             send({"id": m["id"], "error": {"code": -32603, "message": why.read()}})
     elif method == "initialize":
-        send({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+        can = {"loadSession": True}
+        if os.path.exists("can-close"):
+            can["sessionCapabilities"] = {"close": {}}
+        send({"id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": can}})
     elif method == "session/new":
         made = sid
         if os.path.exists("strict-load"):
