@@ -1017,6 +1017,8 @@ if [[ $p_owner == 0 ]]; then
   cv=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1) || cv=""   # (no claude: set -e would end the run without the line below)
   [[ -n $cv && $(printf '%s\n2.1.295\n' "$cv" | sort -V | head -1) == 2.1.295 ]] \
     || { echo "kith: runs for anyone but the owner need Claude Code 2.1.295 or newer (read limits); Claude Code is ${cv:+version $cv}${cv:-missing or gives no version}" >&2; exit $([[ -n $backup ]] && echo 4 || echo 3); }
+  # Built-in tools the model is not even offered; the toolfence hook refuses them and every other unlisted one.
+  p_deny+=$'\n'"$(python3 -I "$KITH/lib/kith_toolfence.py" --hidden)"
   # They see this agent's own life only: every other agent's folder and the owner's user.md are denied by path
   # (logical and resolved), on top of the narrower directories below.
   for d in "$KITH_AGENTS"/*/; do
@@ -1502,6 +1504,13 @@ fence = "out=$(%s -I %s/lib/kith_readfence.py %s) || out=%s; printf %%s \"$out\"
     shlex.quote(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                    "permissionDecisionReason": "the read check could not run, so this read is refused"}})))
 s["hooks"].setdefault("PreToolUse", []).append({"matcher": "Read|Grep|Glob|LS|NotebookRead", "hooks": [{"type": "command", "command": fence, "timeout": 30, "onFailure": "block"}]})
+# The run uses the owner Claude login, so a second hook with no matcher keeps it to a fixed list of tools
+# (lib/kith_toolfence.py). A deny from any hook wins over an allow from another.
+tools = "out=$(%s -I %s/lib/kith_toolfence.py) || out=%s; printf %%s \"$out\"" % (
+    shlex.quote(py3), shlex.quote(os.environ["KITH_ROOT"]),
+    shlex.quote(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                   "permissionDecisionReason": "the tool check could not run, so this call is refused"}})))
+s["hooks"]["PreToolUse"].append({"hooks": [{"type": "command", "command": tools, "timeout": 30, "onFailure": "block"}]})
 # The tool reads the owner global config (name, email, credential helpers), which sits in the closed home folder and
 # makes it fail outright when it cannot be read: point it at nothing instead.
 s.setdefault("env", {})["GIT_CONFIG_GLOBAL"] = "/dev/null"
@@ -1563,8 +1572,8 @@ print(json.dumps({"mcpServers": servers}))' "${f[@]}"
 }
 # The launch JSON for kith serve, from the lists built above: dirs[] holds --add-dir pairs; the arguments are the argv to give
 # claude (none for Codex, which the host builds itself: settings and claude_args are then null).
-# Claude Code turns the Artifact tools off under the SDK and -p; every Claude run gets them, guests' included (a guest's
-# artifacts publish to the owner's claude.ai account, which is accepted).
+# Claude Code turns the Artifact tools off under the SDK and -p; every Claude run gets this, guests' included, though a
+# guest's run may not call them: they act on the owner's claude.ai account (the tool fence above refuses them).
 [[ $harness == claude ]] && export CLAUDE_CODE_ARTIFACT=1
 export KITH_OWNER=$p_owner   # the plugin's answer to "is this run the owner's": KITH_PERSON can name the owner too
 emit_launch() {

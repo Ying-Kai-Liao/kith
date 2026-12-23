@@ -26,6 +26,28 @@ public struct HostPersonDevice: Codable, Hashable, Sendable, Identifiable {
     public var lastSeen: Date? { lastSeenAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
 }
 
+/// One project with every group that gives it to the person: one row on their page, "via Run club, Crit".
+public struct GroupProjectRow: Identifiable, Hashable, Sendable {
+    public var project: String
+    public var rooms: [String]
+    public var id: String { project }
+}
+
+extension HostPerson {
+    /// `groupProjects` folded to one row per project, in the order each project first appears.
+    public var groupProjectRows: [GroupProjectRow] {
+        var rows: [GroupProjectRow] = []
+        for item in groupProjects {
+            if let at = rows.firstIndex(where: { $0.project == item.project }) {
+                if !rows[at].rooms.contains(item.roomName) { rows[at].rooms.append(item.roomName) }
+            } else {
+                rows.append(GroupProjectRow(project: item.project, rooms: [item.roomName]))
+            }
+        }
+        return rows
+    }
+}
+
 /// A project a person reaches through a group room, from `people`'s `groupProjects`. Read-only: the host derives it live
 /// and it is never part of `projects` (the individual list the owner edits and `setPersonAccess` writes).
 public struct HostGroupProject: Codable, Hashable, Sendable {

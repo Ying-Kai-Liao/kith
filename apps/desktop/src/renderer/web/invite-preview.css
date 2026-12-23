@@ -26,9 +26,22 @@
 .web-preview-items li > .web-fine {
   grid-column: 2;
 }
+.web-preview-note {
+  align-self: stretch;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tertiary) 25%, transparent);
+  font-size: var(--text-callout);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .web-preview-name {
   font-size: var(--text-callout);
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .web-preview-primary {
   display: flex;

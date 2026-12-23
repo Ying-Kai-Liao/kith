@@ -1,4 +1,5 @@
 import type { InviteLink } from '../../shared/invite.ts'
+import type { InvitePreviewResult } from '../../shared/invite-preview.ts'
 import type { Unsupported } from './detect.ts'
 import type { PersonChat } from './person-chat.ts'
 
@@ -13,6 +14,8 @@ export interface WebSession {
   support(): Promise<Unsupported | null>
   /** The invite waiting to be joined: which computer it is for, and the same invite as an app link (its token stays on this page). Null when none. */
   pendingLink(): Promise<{ computerId: string; appLink?: string; link?: InviteLink } | null>
+  /** What the invite opens, as the cloud holds it and this device opens it; null when the cloud has nothing to say. */
+  invitePreview(link: InviteLink): Promise<InvitePreviewResult | null>
   /** Drops the waiting invite once the join ended or the person closed it. */
   discardPending(): Promise<void>
   /** "Sign in again": ends the Clerk session only. The key and the kept invite stay, so nothing is proven twice. */
@@ -34,6 +37,7 @@ export const webSession: WebSession = {
   ready: () => need().ready(),
   support: () => need().support(),
   pendingLink: () => need().pendingLink(),
+  invitePreview: (link) => need().invitePreview(link),
   discardPending: () => need().discardPending(),
   signInAgain: () => need().signInAgain(),
   personChat: () => need().personChat(),

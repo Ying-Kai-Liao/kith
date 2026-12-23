@@ -18,6 +18,8 @@ export interface CrewSearchSource {
 }
 
 export interface CrewHit {
+  /** Root message to focus when opening a thread. */
+  entryId?: string
   key: string
   ref: CrewRef
   /** The room's name; for a thread, the thread's title. */
@@ -57,7 +59,7 @@ export function searchCrew(sources: CrewSearchSource[], query: string): CrewResu
     if (rank >= 0) (s.isGroup ? groups : agents).push({ rank, hit: { key, ref: s.ref, title: s.name, room: s.name, kind: s.isGroup ? 'group' : 'agent' } })
     for (const t of [...s.threads].sort((a, b) => b.at - a.at)) {
       const r = matchRank(query, t.title)
-      if (r >= 0) threads.push({ rank: r, hit: { key: `${key}/${t.id}`, ref: s.ref, title: t.title, room: s.name, kind: 'thread' } })
+      if (r >= 0) threads.push({ rank: r, hit: { key: `${key}/${t.id}`, ref: s.ref, entryId: t.id, title: t.title, room: s.name, kind: 'thread' } })
     }
   }
   return { agents: ranked(agents), groups: ranked(groups), threads: ranked(threads) }

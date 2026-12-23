@@ -287,7 +287,13 @@ html:not([data-platform='darwin']) .cs-profile {
   color: var(--kith-muted);
   font-size: calc(11px * var(--scale));
 }
+.cs-empty strong {
+  display: block;
+  color: var(--kith-ink);
+  margin-bottom: 6px;
+}
 .cs-empty {
+  line-height: 1.45;
   padding: 24px 12px;
   color: var(--kith-muted);
   font-size: calc(13px * var(--scale));
@@ -335,12 +341,16 @@ html:not([data-platform='darwin']) .cs-profile {
   color: var(--kith-ink);
   background: color-mix(in srgb, var(--kith-ink) 10%, transparent);
 }
-/* Grey: Return opens the top match. */
+/* The arrow sends, independently of the selected search result. */
 .cs-box-send {
   width: 30px;
   height: 30px;
   background: var(--cs-select);
   color: var(--kith-muted);
+}
+.cs-box-send:enabled {
+  background: var(--kith-ink);
+  color: var(--kith-ground);
 }
 .cs-box-send:disabled {
   opacity: 0.5;

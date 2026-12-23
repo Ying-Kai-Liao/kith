@@ -136,8 +136,9 @@ function JoinPanel() {
   const join = useModel(inviteJoin)
   const state = join.state
   const busy = state !== null && ['signingIn', 'joining', 'asking', 'connecting', 'proving'].includes(state.step)
-  const preview = useInvitePreview(join.link)
-  const first = preview.kind === 'ready' ? preview.preview.items[0] : undefined
+  // Read again after the accept, when the invite is "used": the items still name what was opened.
+  const items = useInvitePreview(join.link)?.preview?.items ?? []
+  const first = items[0]
   const close = () => {
     void webSession.discardPending()
     inviteJoin.dismiss()
@@ -146,7 +147,7 @@ function JoinPanel() {
   const openFirst = () => {
     const computerId = state?.computerId ?? join.link?.computerId
     const store = computerId ? app.store(computerId) : null
-    const botId = preview.kind === 'ready' && computerId ? pickDoneTarget(preview.preview.items, store?.roster ?? []) : null
+    const botId = computerId ? pickDoneTarget(items, store?.roster ?? []) : null
     if (computerId && botId) app.select({ computerId, botId })
     close()
   }
@@ -160,13 +161,13 @@ function JoinPanel() {
         {state?.message ? <p className={state.step === 'failed' ? 'web-error' : 'web-text'} role={state.step === 'failed' ? 'alert' : undefined}>{state.message}</p> : null}
         {state?.step === 'asking' && state.code ? <p className="web-text" data-code={state.code}>Your code: <span className="web-code">{spaced(state.code)}</span>. {CODE_HINT}</p> : null}
         {state?.step === 'waiting' ? <Button kind="secondary" onClick={() => void inviteJoin.run()}>Try again</Button> : null}
-        {state?.step === 'done' && preview.kind === 'ready' ? (
+        {state?.step === 'done' && items.length ? (
           <ul className="web-preview-items" data-screen="joined-items">
-            {preview.preview.items.map((item) => (
-              <li key={`${item.kind}/${item.id}`}>
-                <Icon name={item.kind === 'agent' ? 'person.crop.circle' : 'person.2'} size={18} color="var(--secondary)" />
+            {items.map((item, n) => (
+              <li key={n}>
+                <Icon name={item.kind === 'group' ? 'person.2' : 'person.crop.circle'} size={18} color="var(--secondary)" />
                 <span className="web-preview-name">{item.name}</span>
-                <span className="web-fine">{item.suitableFor}</span>
+                <span className="web-fine">{item.line}</span>
               </li>
             ))}
           </ul>

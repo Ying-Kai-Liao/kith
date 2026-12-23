@@ -333,6 +333,52 @@ fn guest_sandbox_is_closed_and_fails_closed() {
     assert!(hook.starts_with("out=$(") && hook.contains("permissionDecision"));
 }
 
+/// The toolfence hook of a settings file: its command line, when it is there with no matcher.
+fn tool_fence(s: &Value) -> Option<&str> {
+    s["hooks"]["PreToolUse"].as_array()?.iter().find_map(|h| {
+        let c = h["hooks"][0]["command"].as_str()?;
+        (c.contains(" kernel toolfence)") && h.get("matcher").is_none()).then_some(c)
+    })
+}
+
+#[test]
+fn every_run_but_the_owners_has_the_tool_fence() {
+    let mut t = Tree::new();
+    let hidden = |s: &Value| {
+        let deny = strs(&s["permissions"]["deny"]);
+        crate::toolfence::HIDDEN
+            .iter()
+            .filter(|n| deny.contains(&(**n).to_owned()))
+            .count()
+    };
+    // a 1:1 guest and a bot guest, then a person in a group room: the settings step tells them apart from the owner only
+    for (room, id) in [
+        (None, "sam"),
+        (None, "bot:helper"),
+        (Some("telegram:-1001"), "room-sam"),
+    ] {
+        t.env = room
+            .map(|r| vec![("KITH_ROOM", r.to_owned()), ("KITH_PERSON", id.to_owned())])
+            .unwrap_or_default();
+        let s = t
+            .settings(&t.guest(id, "default"), "")
+            .unwrap()
+            .settings
+            .unwrap();
+        let c = tool_fence(&s).unwrap_or_else(|| panic!("{id}: no tool fence"));
+        assert!(
+            c.starts_with("out=$(/usr/local/bin/kith kernel toolfence) || out=")
+                && c.contains("the tool check could not run"),
+            "{c}"
+        );
+        assert_eq!(hidden(&s), crate::toolfence::HIDDEN.len(), "{id}");
+    }
+    t.env = vec![];
+    let s = t.settings(&Member::owner(), "").unwrap().settings.unwrap();
+    assert!(tool_fence(&s).is_none());
+    assert_eq!(hidden(&s), 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn guest_may_read_the_kith_program_and_every_link_on_the_way_to_it() {
