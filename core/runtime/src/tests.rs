@@ -1098,6 +1098,7 @@ mod embedded_authority {
             "people.secretReopen",
             "people.secretBrowser",
             "people.ownAccounts",
+            "people.routines",
             "people.ownProfileCreate",
             "people.ownAccountUse",
             "people.ownAccountUnuse",

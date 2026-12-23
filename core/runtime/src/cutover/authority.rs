@@ -78,6 +78,7 @@ const MEMBER_KEYS: &[&str] = &[
     "access_since",
     "helper_since",
     "own_accounts",
+    "routines",
 ];
 const PRESET_KEYS: &[&str] = &["mode", "trusted", "deny"];
 /// Tables `export_back` writes even when no old copy has them (a file `kith-auth` can load).
