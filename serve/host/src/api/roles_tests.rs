@@ -78,20 +78,21 @@ async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_s
     let owner = r.device("owner-phone", None);
     let set = |agents: Value| ("setPersonAccess", json!({"personId": "sam", "agents": agents}));
     let one = [json!({"type": "resync"})];
+    let none: [Value; 0] = [];
     // Given, then only its role changed, then asked for again as it is.
     assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "member"}))).await, one);
     assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await, one);
-    assert!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await.is_empty());
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await, none);
     // Taken away: nobody else hears it.
     for other in [&lee, &owner, &Caller::Local] {
-        assert!(resyncs(&r, other, set(json!({"house": "member"}))).await.is_empty());
+        assert_eq!(resyncs(&r, other, set(json!({"house": "member"}))).await, none);
         call(&r, &Caller::Local, "setPersonAccess", set(json!({"house": "member", "money": "guest"})).1).await.unwrap();
     }
     // `kith people grant|revoke`: the CLI writes, then asks the host, which cannot know what it was before.
     r.auth(&["member", "money", "sam", "--rm"]);
     let enforce = ("enforcePersonAccess", json!({"personId": "sam", "lost": true}));
     assert_eq!(resyncs(&r, &sam, enforce.clone()).await, one);
-    assert!(resyncs(&r, &lee, enforce).await.is_empty());
+    assert_eq!(resyncs(&r, &lee, enforce).await, none);
 }
 
 /// A stream reads its person's ids once, so one opened under a former id is still named; a bot's stream never is.
