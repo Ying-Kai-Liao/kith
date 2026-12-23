@@ -82,7 +82,7 @@ for line in sys.stdin:
         send({"id": message["id"], "result": result})
     elif method == "session/new":
         sessions += 1
-        send({"id": message["id"], "result": {"sessionId": f"{account}-s{sessions}", **session_answer("new")}})
+        send({"id": message["id"], "result": {"sessionId": f"{account.replace(':', '-')}-s{sessions}", **session_answer("new")}})
     elif method == "session/set_mode" and control().get("exit") == account:
         sys.exit(1)
     elif method == "session/set_mode" and control().get("refuse"):

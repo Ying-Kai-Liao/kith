@@ -308,7 +308,7 @@ async fn a_loaded_session_that_is_no_wider_is_kept_though_the_mode_is_refused() 
     s.ask("two").await;
     let (loaded, _) = set_up_then_prompted(&s.calls("primary", from), "load", &["mode=default"]);
     assert_eq!(loaded, own);
-    assert_eq!(s.notices("new session").await, 0);
+    assert_eq!(s.notices("so it was dropped").await, 0);
 }
 
 /// An engine that can close a session: the wide one is closed and the process goes on.
@@ -326,7 +326,7 @@ async fn a_loaded_session_that_is_wider_gets_one_fresh_session_told_the_latest_m
     assert_eq!(calls[4].2, calls[0].2, "the same process");
     let prompt = &s.prompts("primary", from)[0];
     assert!(prompt.contains(MOVED) && prompt.contains("remember the blue door") && prompt.ends_with("two"), "{prompt}");
-    assert_eq!(s.notices("so it goes on in a new session").await, 1);
+    assert_eq!(s.notices("so it was dropped").await, 1);
 
     // Told once.
     let from = s.requests().len();
@@ -388,7 +388,7 @@ async fn an_agent_that_exits_on_set_mode_ends_the_start() {
     let from = s.reload().await;
     s.ask_and_fail("two").await;
     assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default"], "no prompt, and no new session");
-    assert_eq!(s.notices("new session").await, 0);
+    assert_eq!(s.notices("so it was dropped").await, 0);
 }
 
 /// A backup whose mode step fails: its own new session is forgotten, the agent's own is loaded as before.

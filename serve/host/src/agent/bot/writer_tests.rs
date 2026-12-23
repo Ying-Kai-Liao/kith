@@ -1577,7 +1577,6 @@ async fn cut_off_work_is_not_sent_to_a_new_session(under_the_claim: bool) {
     let told = lines.iter().filter_map(|e| e.data["text"].as_str()).collect::<Vec<_>>();
     assert_eq!(told.iter().filter(|t| **t == UNFINISHED).count(), 1, "{told:?}");
     assert!(!told.iter().any(|t| t.contains("so it was dropped")), "it stands in for that: {told:?}");
-    assert!(!told.iter().any(|t| t.contains("goes on in a new session")), "{told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
