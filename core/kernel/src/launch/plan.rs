@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 
 use super::assemble::{
     AGENT_ACCESS_TIMEOUT, Env, Sys, assignments, call_model, claude_version, cost_core,
-    cost_hook_bin, field, get, guest_mcp_arg, guest_setting, guest_tmp_ready, in_guest_sandbox,
-    knows_module, knows_readfence, ledger_hook_bin, lists_module, parse_args, permit_hook_bin,
+    cost_hook_bin, fence_program, field, get, guest_mcp_arg, guest_setting, guest_tmp_ready,
+    in_guest_sandbox, knows_module, ledger_hook_bin, lists_module, parse_args, permit_hook_bin,
     pj_indent1, plain_number, pyrepr, pystr, random_hex, s, sync_env, threads_hook_bin, truthy,
     usable_kith_bin, which_in,
 };
@@ -1223,11 +1223,8 @@ pub fn plan_in(
             .filter(|b| lists_module(Path::new(b), "project-guest"))
             .or_else(|| std::env::current_exe().ok().map(|e| s(&e)))
     };
-    // An older kith has no `kernel readfence`; this program always has it.
-    let fence_bin = kith_bin
-        .clone()
-        .filter(|b| knows_readfence(Path::new(b)))
-        .or_else(|| std::env::current_exe().ok().map(|e| s(&e)));
+    // An older kith has no `kernel readfence` or `toolfence`; this program always has both.
+    let fence_bin = fence_program(kith_bin.as_deref());
     let ledger_bin = ledger_hook_bin(kernel, &env, kith_bin.as_deref());
     let cost_bin = cost_hook_bin(kith_bin.as_deref());
     let permit_bin = permit_hook_bin(kernel, &env, kith_bin.as_deref());
