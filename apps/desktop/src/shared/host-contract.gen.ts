@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a'
+export const CONTRACT_SHA256 = 'b9d43a9406342e6523d6ba21641c995a93060644a5ed55561fabf8347198fb3f'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1471,6 +1471,13 @@ export interface ReadUploadParams {
   offset?: number | null
 }
 
+/** What `readFile` takes. */
+export interface ReadFileParams {
+  entryId: string
+  fileId: string
+  offset: number
+}
+
 /** What `react` takes. */
 export interface ReactParams {
   entryId: string
@@ -2123,6 +2130,7 @@ export interface Types {
   StopParams: StopParams
   UploadParams: UploadParams
   ReadUploadParams: ReadUploadParams
+  ReadFileParams: ReadFileParams
   ReactParams: ReactParams
   RespondPermissionParams: RespondPermissionParams
   EditHandoffParams: EditHandoffParams
@@ -2246,6 +2254,7 @@ export const METHODS = {
   stop: { who: ['member'], params: 'StopParams', result: 'Empty' },
   upload: { who: ['member'], params: 'UploadParams', result: 'Uploaded' },
   readUpload: { who: ['member'], params: 'ReadUploadParams', result: 'UploadChunk' },
+  readFile: { who: ['member'], params: 'ReadFileParams', result: 'UploadChunk' },
   react: { who: ['member'], params: 'ReactParams', result: 'EntryAnswer' },
   respondPermission: { who: ['member'], params: 'RespondPermissionParams', result: 'PermissionAnswered' },
   editHandoff: { who: ['member'], params: 'EditHandoffParams', result: 'MaybeEntry' },
@@ -2350,6 +2359,7 @@ export interface Params {
   stop: StopParams
   upload: UploadParams
   readUpload: ReadUploadParams
+  readFile: ReadFileParams
   react: ReactParams
   respondPermission: RespondPermissionParams
   editHandoff: EditHandoffParams
@@ -2453,6 +2463,7 @@ export interface Results {
   stop: Empty
   upload: Uploaded
   readUpload: UploadChunk
+  readFile: UploadChunk
   react: EntryAnswer
   respondPermission: PermissionAnswered
   editHandoff: MaybeEntry
@@ -2546,7 +2557,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'readFile', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2758,6 +2769,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     StopParams: { fields: { botId: 'string', threadId: 'string?', all: 'bool?' } },
     UploadParams: { fields: { botId: 'string', uploadId: 'string', name: 'string', data: 'string', offset: 'int?', done: 'bool?' } },
     ReadUploadParams: { fields: { botId: 'string', uploadId: 'string', offset: 'int?' } },
+    ReadFileParams: { fields: { entryId: 'string', fileId: 'string', offset: 'int' } },
     ReactParams: { fields: { entryId: 'string', emoji: 'string' } },
     RespondPermissionParams: { fields: { entryId: 'string', optionId: 'string?' } },
     EditHandoffParams: { fields: { entryId: 'string', text: 'string' } },

@@ -1149,6 +1149,12 @@
       "params": { "botId": "string", "uploadId": "string", "offset": "int?" },
       "result": "UploadChunk"
     },
+    "readFile": {
+      "doc": "A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
+      "who": ["member"],
+      "params": { "entryId": "string", "fileId": "string", "offset": "int" },
+      "result": "UploadChunk"
+    },
     "react": {
       "doc": "Toggles one emoji on an entry of their own chat, or on a message they are shown in a group room they are in.",
       "who": ["member"],
