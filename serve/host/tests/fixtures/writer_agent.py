@@ -9,6 +9,7 @@ anything else is echoed.
 
 A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
 `none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions (noted in closes.jsonl), or with `fail-close` says no. `fail-new` refuses the next `session/new`.
+What was done to which session is in events.jsonl.
 
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
@@ -55,11 +56,18 @@ def chunk(session, text):
         "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
 
 
+def event(what, session):
+    """What was done to which session, in order."""
+    with open("events.jsonl", "a") as log:
+        log.write(json.dumps("%s %s" % (what, session)) + "\n")
+
+
 def prompt(m):
     session = m["params"]["sessionId"]
     text = "".join(p.get("text", "") for p in m["params"]["prompt"])
     with open("prompts.jsonl", "a") as log:
         log.write(json.dumps(text) + "\n")
+    event("prompt", session)
     open("transcript-" + session, "a").close()
     if "DIE" in text:
         os._exit(3)
@@ -116,8 +124,10 @@ for line in sys.stdin:
             with open("news.jsonl") as log:
                 n = len(log.readlines()) - 1
             made = sid if n == 0 else "%s-%d" % (sid, n)
+        event("new", made)
         send({"id": m["id"], "result": {"sessionId": made, "modes": modes("wider-new")}})
     elif method == "session/load":
+        event("load", m["params"]["sessionId"])
         with open("loads.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["sessionId"]) + "\n")
         if os.path.exists("strict-load") and not os.path.exists("transcript-" + m["params"]["sessionId"]):
@@ -125,6 +135,7 @@ for line in sys.stdin:
         else:
             send({"id": m["id"], "result": {"modes": modes("wider-load")}})
     elif method == "session/close":
+        event("close", m["params"]["sessionId"])
         with open("closes.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["sessionId"]) + "\n")
         if os.path.exists("fail-close"):
