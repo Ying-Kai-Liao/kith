@@ -194,6 +194,7 @@ impl Tree {
             claude,
             caller_mode,
             project: "",
+            folder_project: "",
             project_dirs,
             cwd: &cwd,
             user_home: &home,

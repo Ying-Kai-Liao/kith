@@ -435,21 +435,29 @@ print("SHOP-CODEBASE-MARKER" in j["system_prompt"], has(j["add_dirs"]), has(read
 moved() { (cd "$1" && shift && "$KITH" echo "$@" --launch-json 2>/dev/null) | python3 -c '
 import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"; }
 AD=$KITH_HOME/agents/echo
+# Both launchers: the script's (KITH_BIN is the stand-in) and the program's, on the one a test run names (KITH_DIFFTEST_BIN) or,
+# in CI, the built one the shards have on PATH. An installed kith on a developer's Mac is some older release, so it is not used.
+PROGRAM=${KITH_DIFFTEST_BIN:-}; [ -n "$PROGRAM" ] || [ -z "${CI:-}" ] || PROGRAM=$RUST_KITH
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
 for room in 1:1:echo:visitor "" group-1; do
-  expect "guest, room '$room', no project named: none of the folder's project" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD")" "False False False -"
+  expect "$lname: guest, room '$room', no project named: none of the folder's project" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD")" "False False False -"
 done
 for room in 1:1:echo:visitor ""; do
-  expect "guest, room '$room', -p shop: the project is theirs as before" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD" -p shop)" "True True True shop"
+  expect "$lname: guest, room '$room', -p shop: the project is theirs as before" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD" -p shop)" "True True True shop"
 done
-expect "guest, group room everyone has shop in, -p shop: the project as before" "$(KITH_PERSON=visitor KITH_ROOM=group-1 KITH_ROOM_MEMBERS=visitor KITH_ROOM_PROJECTS=shop seen "$AD" -p shop)" "True True True shop"
-expect "owner, no project named: still the folder's" "$(seen "$AD" | cut -d' ' -f1,4)" "True shop"
+expect "$lname: guest, group room everyone has shop in, -p shop: the project as before" "$(KITH_PERSON=visitor KITH_ROOM=group-1 KITH_ROOM_MEMBERS=visitor KITH_ROOM_PROJECTS=shop seen "$AD" -p shop)" "True True True shop"
+expect "$lname: owner, no project named: still the folder's" "$(seen "$AD" | cut -d' ' -f1,4)" "True shop"
 VF=agents/echo/files/people/visitor
-expect "guest, a plain folder inside another project, none named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor seen "$KITH_HOME/notes")" "$VF False False False -"
-expect "guest, a folder inside another project than the one named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p side)" "$VF"
-expect "guest, a folder inside the project named: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p shop)" notes
+expect "$lname: guest, a plain folder inside another project, none named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor seen "$KITH_HOME/notes")" "$VF False False False -"
+expect "$lname: guest, a folder inside another project than the one named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p side)" "$VF"
+expect "$lname: guest, a folder inside the project named: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p shop)" notes
 mkdir -p "$KITH_HOME/$VF/sub"
-expect "guest, a folder of their own files (inside the project's repo): stays, no project" "$(KITH_PERSON=visitor moved "$KITH_HOME/$VF/sub") $(KITH_PERSON=visitor seen "$KITH_HOME/$VF/sub")" "$VF/sub False False False -"
-expect "owner: works where it was started" "$(moved "$KITH_HOME/notes")" notes
+expect "$lname: guest, a folder of their own files (inside the project's repo): stays, no project" "$(KITH_PERSON=visitor moved "$KITH_HOME/$VF/sub") $(KITH_PERSON=visitor seen "$KITH_HOME/$VF/sub")" "$VF/sub False False False -"
+expect "$lname: owner: works where it was started" "$(moved "$KITH_HOME/notes")" notes
+done
+export KITH_BIN=$T/bin/kith-fake-host
 rm -rf "$KITH_STATE/projects.json" "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side" "$KITH_HOME/$VF/sub"
 "$AUTH" person visitor --rm >/dev/null 2>&1
 
