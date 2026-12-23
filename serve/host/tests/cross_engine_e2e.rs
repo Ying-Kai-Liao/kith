@@ -1,6 +1,6 @@
 //! A thread that changes ENGINE (a Codex agent answered by Claude, a Claude agent answered by Codex) on a real host in Writer mode
 //! against its real core (the host's own core daemon with its holder, a throwaway state folder marked switched for `claims` by hand,
-//! as `direct_park_e2e.rs` does), with the account chain and one launch per entry of `backups_e2e.rs` (`stub_hq_engines.py`, the ACP
+//! as `direct_park_e2e.rs` does), with the account chain and one launch per entry of `backups_e2e.rs` (`stub_hq.py`, the ACP
 //! agent `limit_agent.py`). What is real: the host, its actor, the resident `kith-stub`, the core's claims, turns and conversations
 //! (the core refuses a conversation whose stored agent or engine differs from the turn's: `conversations/claims.rs`), one agent
 //! process per launch. What is a stand-in: the kernel (`kith`) and both engines' agent (one script, which names the account it
@@ -90,13 +90,6 @@ enum Own {
 }
 
 impl Own {
-    fn engine(self) -> &'static str {
-        match self {
-            Self::Codex => "codex",
-            Self::Claude => "claude",
-        }
-    }
-
     /// The account `limit_agent.py` names for the agent's own launch.
     fn account(self) -> &'static str {
         match self {
@@ -155,7 +148,7 @@ impl Rig {
         mark_switched(&paths);
         let acp = common::python_agent(&fixtures.join("limit_agent.py"));
         let host = Host::start_env(&[
-            ("KITH_KERNEL_BIN", &fixtures.join("stub_hq_engines.py").to_string_lossy()),
+            ("KITH_KERNEL_BIN", &fixtures.join("stub_hq.py").to_string_lossy()),
             ("STUB_HQ_HOME", &home.to_string_lossy()),
             ("KITH_SERVE_HQ_ACP_COMMAND", &acp),
             ("KITH_STATE", &given),
@@ -179,7 +172,9 @@ impl Rig {
             assert!(Instant::now() < end, "house never appeared");
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        assert_eq!(bot["backend"], own.engine(), "the host takes the bot's engine from the kernel's listing: {bot}");
+        // Every kith agent's bot is `claude` to the host, whatever engine its launches run (`hub/hq.rs` `new_bot`): that is the engine
+        // `turn_engine()` names to the core, so a thread that changes engine never meets a conversation of another one.
+        assert_eq!(bot["backend"], "claude", "{bot}");
         let bot = bot["id"].as_str().unwrap().to_owned();
         host.call("updateBot", json!({"id": bot, "tasks": false})).await;
         Self {
@@ -289,21 +284,32 @@ impl Rig {
     }
 
     fn dump(&self) -> String {
+        let file = |name: &str| std::fs::read_to_string(self.host.home.join(name)).unwrap_or_default();
+        let launches = std::fs::read_to_string(self.home.join("calls.jsonl")).unwrap_or_default();
+        let launches: Vec<&str> = launches.lines().filter(|l| l.contains("--launch-json")).collect();
+        let requests = std::fs::read_to_string(self.home.join("requests.jsonl")).unwrap_or_default();
+        let requests: Vec<String> = requests
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .map(|r| format!("{} {} {}", r["account"], r["method"], r["params"]["sessionId"]))
+            .collect();
         format!(
-            "\nconversations {:?}\nturns {:?}",
+            "\nbackups.json {}\nlaunches {launches:?}\nrequests {requests:?}\nthe host's log: {}\nconversations {:?}\nturns {:?}",
+            file("backups.json"),
+            self.host.log_tail(),
             self.core("SELECT id, agent, engine FROM conversations"),
             self.core("SELECT id, state, conversation, parked_reason FROM turns")
         )
     }
 
     /// What the core holds, after the thread's turns: every turn finished, none given up, and every conversation is the agent's, on
-    /// the engine the host names (`turn_engine`: the bot's own, whatever account answered).
+    /// the engine the host names (`turn_engine`: `claude`, whatever engine answered).
     fn core_is_whole(&self, turns: usize) {
         let states = self.core("SELECT state FROM turns");
         assert_eq!(states.len(), turns, "one turn per message: {}", self.dump());
         assert!(states.iter().all(|s| s.contains("done")), "every turn done: {}", self.dump());
         for row in self.core("SELECT engine FROM conversations") {
-            assert!(row.contains(self.own.engine()), "the conversation's engine is the agent's: {}", self.dump());
+            assert!(row.contains("claude"), "the conversation's engine is the one the host names: {}", self.dump());
         }
     }
 }
@@ -323,7 +329,7 @@ async fn a_new_thread(own: Own) {
     let other = own.other();
     let answers = s.answers(Some(&root)).await;
     assert_eq!(answers.len(), 2, "{answers:?}");
-    assert!(answers.iter().all(|a| a.1 == json!(other)), "both answered by {other}: {answers:?}");
+    assert!(answers.iter().all(|a| a.1 == json!(other)), "both answered by {other}: {answers:?}{}", s.dump());
     assert_eq!(s.requests(other, "session/new").len(), 1, "one session/new for the switch");
     let made = &s.requests(other, "session/new")[0];
     assert_eq!(
