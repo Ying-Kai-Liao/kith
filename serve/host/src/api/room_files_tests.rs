@@ -306,6 +306,20 @@ async fn a_launch_in_a_persons_own_chat_names_only_what_was_attached_to_their_me
     assert!(hq::chat_files(&r.hub.store, &anns, "sam").is_empty(), "not their chat");
     assert!(hq::chat_files(&r.hub.store, &owners, "sam").is_empty(), "the owner's chat");
     assert!(hq::chat_files(&r.hub.store, &room, "sam").is_empty(), "a group room");
+    // A bot guest of Sam's with a chat of its own with the same agent and a file posted there.
+    #[cfg(unix)]
+    {
+        let bot = super::roles_props::bot_guest("rex", "bot-rex", Some("sam".into()));
+        r.hub.store.put_bot_guest(&bot).unwrap();
+        let cfg = json!({"id": "", "name": "house", "backend": "claude", "cwd": r.dir.to_string_lossy(),
+            "hqAgent": "house", "person": "bot-rex"});
+        let made = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap();
+        let bots = made["id"].as_str().unwrap().to_owned();
+        let id = put(&r, &bots);
+        chat_message(&r, &Lane::main(&bots), EntryKind::User, &[&id]);
+        assert!(hq::chat_files(&r.hub.store, &bots, "bot-rex").is_empty(), "a bot guest gets none");
+        assert!(hq::chat_files(&r.hub.store, &chat, "bot-rex").is_empty(), "nor its owner's chat's files");
+    }
     r.hub.delete_bot(&chat).unwrap();
     assert!(hq::chat_files(&r.hub.store, &chat, "sam").is_empty(), "a deleted chat");
 }
