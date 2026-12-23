@@ -103,7 +103,7 @@
 #
 # Same prompt the Claude Code plugin gives kith:<agent>: agent.md + PROTOCOL.md (the core; the rest is in
 # kernel/skills/), plus the agent's memory, the project's start files and the project:
-# -p ID, else the project whose remote/path matches the current directory, else none.
+# -p ID, else (the owner's runs only) the project whose remote/path matches the current directory, else none.
 # agents/<name>/settings.json is merged over your global Claude Code settings.
 # Model and effort: `model:` and `effort:` in agent.md's frontmatter (the same fields the kith:<name> subagent uses),
 # overridden by -m/-e or KITH_MODEL/KITH_EFFORT; unset means your global setting. Every session is tagged in the cost
