@@ -1,6 +1,6 @@
 //! Phones and accounts: push/activity registration, pairing, devices, cloud access and claims.
 
-use super::devices::Caller;
+use super::devices::{Caller, NotAllowed, Principal, principal};
 use super::str_arg;
 use crate::LockExt;
 use crate::hub::{BotStatus, Hub};
@@ -15,22 +15,35 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
     Ok(ControlFlow::Break(match method {
         "registerDevice" => {
             let ticket = str_arg(&b, "ticket")?;
-            if let Some(relay) = b["relay"].as_str().filter(|r| r.starts_with("https://")) {
-                hub.store.kv_set("relay_url", relay.trim_end_matches('/'))?;
-            }
             let push_key = b["pushKey"].as_str();
             if let Some(k) = push_key {
                 crypto::unb64_n::<32>(k).context("`pushKey` must be a 32-byte X25519 key")?;
             }
             let name = b["name"].as_str().unwrap_or("iPhone");
-            hub.store.add_push_ticket(ticket, caller.device_key(), push_key, b["ctx"].as_str(), name)?;
             // The PushKit ticket comes with or after the alert one; empty or missing leaves the stored one alone.
             let voip = b["voipTicket"].as_str().filter(|v| !v.is_empty());
-            if let Some(voip) = voip {
-                hub.store.set_voip_ticket(caller.device_key(), voip)?;
+            let (key, ctx) = (caller.device_key(), b["ctx"].as_str());
+            match principal(&hub.store, caller) {
+                Principal::Owner => {
+                    // Where this computer's pushes go, so only the owner's phone says it: a member's `relay` is ignored.
+                    if let Some(relay) = b["relay"].as_str().filter(|r| r.starts_with("https://")) {
+                        hub.store.kv_set("relay_url", relay.trim_end_matches('/'))?;
+                    }
+                    hub.store.add_push_ticket(ticket, key, push_key, ctx, name)?;
+                    if let Some(voip) = voip {
+                        hub.store.set_voip_ticket(key, voip)?;
+                    }
+                }
+                Principal::Member(person) => {
+                    if !hub.store.add_member_push_ticket(&person, ticket, voip, key, push_key, ctx, name)? {
+                        return Err(NotAllowed("This phone can't register for alerts.".into()).into());
+                    }
+                }
+                // Access ended between the guard and here.
+                _ => return Err(super::devices::Forbidden.into()),
             }
             tracing::info!(
-                device = caller.device_key().chars().take(8).collect::<String>(),
+                device = key.chars().take(8).collect::<String>(),
                 voip = voip.is_some(),
                 "push ticket registered"
             );

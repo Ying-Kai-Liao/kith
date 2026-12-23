@@ -147,11 +147,12 @@ impl Actor {
         let stays = store.room_stays(&room.id);
         let readable = crate::chat::room_input::readable_for(&self.hub, basis, &stays, &self.cfg.id, all);
         let lines = entries(&readable);
-        Some(
-            self.quote(&lines, |e| {
-                acp::truncate(&crate::chat::group::line(&self.hub, &room, e, &self.cfg), PREFACE_QUOTE)
-            }),
-        )
+        // Files named as the room's prompt names them: one the person was not given a path to stays without it.
+        let too_old: std::collections::HashSet<std::path::PathBuf> =
+            crate::agent::hq::split_room_files(&self.hub.store, Some(basis)).too_old.into_iter().collect();
+        Some(self.quote(&lines, |e| {
+            acp::truncate(&crate::chat::group::line(&self.hub, &room, e, &self.cfg, &too_old), PREFACE_QUOTE)
+        }))
     }
 
     /// `lines` as quoted lines, without the ones this turn is answering.

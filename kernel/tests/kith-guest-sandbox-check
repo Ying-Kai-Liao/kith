@@ -63,9 +63,11 @@ expect "bot guest: kith-permit is the only MCP server" "$(KITH_PERSON=bot-3f9a1c
 expect "owner: MCP servers unchanged (no kith-permit forced)" "$(mcp_servers)" "[]"
 expect "owner: no rule W denyWrite, no Edit deny on the home shell files" "$(q "$OWNER" "not any('.zshrc' in r for r in s['permissions']['deny'])")" True
 expect "owner: no sandbox key" "$(q "$OWNER" '"sandbox" in s')" False
+expect "owner: no tool fence and no hidden tools" "$(q "$OWNER" '"toolfence" in json.dumps(s.get("hooks", {})) or "Artifact" in s["permissions"]["deny"]')" False
 expect "owner: settings not empty" "$(q "$OWNER" 'bool(s.get("permissions"))')" True
 
-# The Artifact tools are off under the SDK and -p unless CLAUDE_CODE_ARTIFACT=1: every Claude launch carries it, guests' included (they publish to the owner's account).
+# The Artifact tools are off under the SDK and -p unless CLAUDE_CODE_ARTIFACT=1: every Claude launch carries it, guests' included,
+# though a guest's run may not call them (the tool fence: they would act on the owner's account).
 launch_env() { (cd "$KITH_HOME/agents/echo" && "$KITH" echo --launch-json 2>/dev/null) | python3 -c '
 import json,sys
 print(json.load(sys.stdin).get("env",{}).get("CLAUDE_CODE_ARTIFACT","unset"))'; }
@@ -180,6 +182,19 @@ print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow
   expect "$who: read fence: a hook that cannot run (script missing) denies" "$(printf '{}' | (cd "$T" && /bin/sh -c "$BROKEN") | grep -c 'permissionDecision')" 1
   # python3 by absolute path: a PATH with no python (a guest's shell can change it) does not stop the fence, which still checks
   expect "$who: read fence: python3 is an absolute path, so an emptied PATH does not break it" "$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}' "$HOME/.ssh/id_rsa" "$WD" | (cd "$T" && PATH=/nonexistent /bin/sh -c "$FENCE") | grep -c 'deny')" 1
+  # A second hook with no matcher keeps the run to a fixed list of tools (lib/kith_toolfence.py).
+  TOOLS=$(q "$S" '[h["hooks"][0]["command"] for h in s["hooks"]["PreToolUse"] if "matcher" not in h and ("kith_toolfence.py" in h["hooks"][0]["command"] or " kernel toolfence)" in h["hooks"][0]["command"])][0]')
+  tool() { printf '{"tool_name":"%s","tool_input":{}}' "$1" | (cd "$T" && sh -c "$TOOLS") | python3 -c '
+import json,sys
+t=sys.stdin.read().strip()
+print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
+  expect "$who: tool fence: an unknown tool, the artifact tools and cloud tasks are refused; Read passes" "$(tool BrandNewTool) $(tool Artifact) $(tool RemoteTrigger) $(tool Read)" "deny deny deny allow"
+  # WebFetch passes the list and is then judged by its address (literal ones, so nothing is looked up).
+  web() { printf '{"tool_name":"WebFetch","tool_input":{"url":"%s"}}' "$1" | (cd "$T" && sh -c "$TOOLS") | grep -c '"deny"'; }
+  expect "$who: web fence: WebFetch of a local address is refused, of a public one passes" "$(web http://127.0.0.1:8080/) $(web http://192.168.1.1/) $(web https://1.1.1.1/)" "1 1 0"
+  BROKEN=${TOOLS//kith_toolfence.py/no-such-toolfence.py}; BROKEN=${BROKEN// kernel toolfence/ kernel no-such-toolfence}
+  expect "$who: tool fence: a hook that cannot run refuses" "$(printf '{"tool_name":"Read"}' | (cd "$T" && /bin/sh -c "$BROKEN") | grep -c '"deny"')" 1
+  expect "$who: the account tools are not even offered" "$(q "$S" 'all(t in s["permissions"]["deny"] for t in ["Artifact", "RemoteTrigger", "ListAgents", "SendMessage", "CronCreate"])')" True
   expect "$who: read fence: the hook's python3 is an absolute path" "$(printf '%s' "$FENCE" | grep -c '^out=$(/')" 1
   expect "$who: the denies stay on top of the allowlist (index not allowed)" "$(q "$S" "not any(a == '$T/real state/index' or a == '$T/real state' for a in fs['allowRead'])")" True
   expect "$who: global config of the owner is not read" "$(q "$S" 's["env"]["GIT_CONFIG_GLOBAL"]')" /dev/null

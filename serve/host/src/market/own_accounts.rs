@@ -14,7 +14,7 @@ use super::composio::guest::{self, Pending, Slot};
 use crate::api::authority::{CoreRefused, owner_call, secrets_view};
 use crate::api::people::AUTH_WRITES;
 use crate::store::Store;
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 /// What the host asks of the core: its tables, and its marked writes. The real one is the owner socket; the tests stand in.
@@ -166,7 +166,79 @@ pub async fn disconnect(store: &Store, core: &impl OwnCore, canon: &str, profile
             Err(e) => return Err(e),
         }
     }
-    close(store, core, profile).await
+    close(store, core, profile).await?;
+    // The account is gone either way; a file this leaves behind starts nothing and the next pass takes it.
+    if let Err(e) = sync_apps(store, core).await {
+        tracing::warn!(error = format!("{e:#}"), "couldn't update the guests' apps");
+    }
+    Ok(())
+}
+
+/// One reader of the tables writes the list at a time, so an older view never lands over a newer one.
+static APPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Tells the mirror which apps guests hold a live account of, so each has its service file (level-triggered from the
+/// core's tables: a crash between a profile and its file is put right by the next pass).
+pub async fn sync_apps(store: &Store, core: &impl OwnCore) -> Result<()> {
+    let _one = APPS.lock().await;
+    let view = core.view().await?;
+    let mut apps: Vec<String> = guest_profiles(&view, None)
+        .into_iter()
+        .filter(|(profile, _)| view["closing_profiles"].get(profile.as_str()).is_none())
+        .filter_map(|(profile, _)| Some(profile.split_once('/')?.0.to_owned()))
+        .collect();
+    apps.sort();
+    apps.dedup();
+    super::mirror::set_guest_apps(store, &apps)
+}
+
+/// What `myAccountUse` checks before it turns an account on: that the guest's next run of `agent` can really get the
+/// server (the share and its switch, their own live read-only sign-in under the key in use, and the service file). Each
+/// refusal is a sentence for the guest.
+pub async fn ready_for_use(
+    store: &Store,
+    core: &impl OwnCore,
+    first: &str,
+    agent: &str,
+    connector: &str,
+) -> Result<()> {
+    let view = core.view().await?;
+    let canon = crate::market::access::canonical(&view, first);
+    let app = super::mirror::app_name(connector);
+    if crate::market::access::cut_off(&view, &canon) {
+        bail!("This isn't available to this account.");
+    }
+    let share = &view["members"][agent][canon.as_str()];
+    if !share.is_object() {
+        bail!("{agent} isn't shared with you.");
+    }
+    if share["own_accounts"].as_bool() != Some(true) {
+        bail!("The owner has turned off using your own accounts on {agent}.");
+    }
+    let Some((profile, inc)) = own_profiles(&view, &canon, connector).pop() else {
+        bail!("Connect your {app} first, then turn it on for {agent}.");
+    };
+    let Some(key) = guest::current_fp(store) else {
+        bail!("{app} isn't set up yet. The owner needs to set it up first.");
+    };
+    let slot = guest::read_slot(store, &profile, &inc)?.filter(|s| s.key_fp.is_empty() || s.key_fp == key);
+    let Some(slot) = slot else {
+        bail!("Your {app} sign-in no longer works here. Disconnect it and connect it again.");
+    };
+    let seen = guest::seen(store, &slot.account_id, &slot.key_fp).await.map_err(|e| {
+        tracing::warn!(error = format!("{e:#}"), "couldn't check a guest's account before turning it on");
+        anyhow!("Kith couldn't check your {app} just now. Try again in a moment.")
+    })?;
+    if !seen.is_some_and(|s| s.status == "active" && s.read_only) {
+        bail!("Your {app} is signed out. Connect it again.");
+    }
+    sync_apps(store, core).await?;
+    if !super::mirror::guest_ready(connector) {
+        bail!(
+            "{app} can't be used by agents on this computer yet. Ask the person who shared {agent} with you to check it."
+        );
+    }
+    Ok(())
 }
 
 fn profile_known(view: &Value, profile: &str) -> bool {
@@ -395,6 +467,7 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
         note(finish(store, core, &p).await.map(drop));
     }
     note(close_stale(store, core).await);
+    note(sync_apps(store, core).await);
     if first.is_none() {
         // Keys kept only for what is owed under them go once nothing names them: no debt, no open sign-in, no guest account
         // (live or closing). Under the lock a start takes, so one that keeps its key and then writes its row is not cut.

@@ -3,6 +3,7 @@
 //! of Kith's to such a bot, so the agent runs with its own prompt, memory, skills, servers and settings.
 
 use crate::LockExt as _;
+use crate::chat::room_turn::{Level, RoomBasis};
 use crate::store::BotConfig;
 use anyhow::{Context, Result, anyhow, bail};
 use kith_wire::kernel::{self, command};
@@ -936,8 +937,7 @@ async fn launch_text(
 ///
 /// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
 ///
-/// `room_files`: the group room's upload folder when the run is a person's in it (made if missing, so a member who may work can leave
-/// outputs there); None for every other run, whose folders the kernel does not box.
+/// `room_files`: the upload folders a person's run in a group room may read ([`room_files`]); empty for every other run.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
 /// map, decisions) only when every one of them has it (shared with them, or through a group they are in). None sets nothing, and the kernel then loads none of them.
@@ -958,7 +958,7 @@ pub async fn launch(
     room: &str,
     members: &Members,
     room_projects: Option<&[String]>,
-    room_files: Option<&Path>,
+    room_files: &[PathBuf],
     access: Option<&(crate::runauth::RunGrant, Vec<(String, String)>)>,
     engine: Option<&ThreadEngine>,
 ) -> Result<Launch> {
@@ -973,10 +973,11 @@ pub async fn launch(
     if let Some(projects) = room_projects {
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
-    // The room's own upload folder, for a run that is boxed (a person's): the kernel opens just that folder, for reading and, for a
-    // member who may work, writing (core/kernel launch settings, `room_files_dir`).
-    if let Some(dir) = room_files {
-        env.push((ROOM_FILES_ENV.to_owned(), dir.to_string_lossy().into_owned()));
+    // The upload folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
+    // (core/kernel launch settings, `room_files_dirs`).
+    if !room_files.is_empty() {
+        let dirs: Vec<_> = room_files.iter().map(|d| d.to_string_lossy()).collect();
+        env.push((ROOM_FILES_ENV.to_owned(), dirs.join("\n")));
     }
     let access = access.filter(|_| person.is_some());
     if let Some((_, vars)) = access {
@@ -1075,9 +1076,52 @@ pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
 /// The projects every person of [`MEMBERS_ENV`] has, shared with them or through a group they are in
 /// ([`room_projects`]); the kernel loads a project's start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
-/// The room's upload folder (`data/bots/<room>/uploads`) for a boxed run in that group room; the kernel takes it only when it lies
-/// at that place for the room named in `KITH_ROOM`.
+/// The upload folders (`data/bots/<room>/uploads/<id>`, one a line) a boxed run in that group room may read; the kernel takes each
+/// only when it is a folder at that place for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
+
+/// Most upload folders one launch names, the newest first. There is a limit because every folder is written out on command
+/// lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
+/// is the one Claude Code starts for each Bash command, `sandbox-exec -p <profile>`: an estimate, made with its open-source
+/// `sandbox-runtime` 0.0.81 and not Claude Code itself, puts a folder at 625 to 770 bytes of profile (a path of 110 bytes),
+/// and sandbox-exec refused the profile between 1,000 and 1,200 folders (850 to 1,000 KB). 500 is about 400 KB, which leaves
+/// room for longer paths, the rest of the profile, the environment and the command itself. Each folder also costs every
+/// such command a few milliseconds (500: about 2 s) and the prompt one line. An older file is named to the run as too old
+/// to open (`chat::group::too_old_note`).
+pub const ROOM_FILES_MAX: usize = 500;
+
+/// The upload folders of a room a turn's people may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// `too_old` are left out, and the prompt says so. Both newest first.
+#[derive(Default)]
+pub struct RoomFiles {
+    pub open: Vec<PathBuf>,
+    pub too_old: Vec<PathBuf>,
+}
+
+/// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
+/// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
+/// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
+/// them. Only real folders (no links) named by a UUID. Never the upload folder itself; nothing without a room-level basis.
+pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
+    let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
+    let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
+    let Some(row) = row else { return RoomFiles::default() };
+    let root = crate::chat::uploads::root(&row.config);
+    let mut open: Vec<PathBuf> = store
+        .attached_uploads(&basis.room, basis.floor, basis.room_gen)
+        .into_iter()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| root.join(id))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .collect();
+    let too_old = open.split_off(open.len().min(ROOM_FILES_MAX));
+    RoomFiles { open, too_old }
+}
+
+/// The folders the launch names ([`split_room_files`]).
+pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
+    split_room_files(store, basis).open
+}
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
 /// ([`super::project_access`]): `None` unless `members` lists people. A person the store has no row for (a bot guest, a
