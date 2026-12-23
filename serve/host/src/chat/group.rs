@@ -22,7 +22,7 @@
 use super::room_access;
 use super::room_author::{self, OWNER};
 use super::room_hold;
-use super::room_input::{readable, unanswered_note, unreadable};
+use super::room_input::{readable, readable_for, unanswered_note, unreadable};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -939,9 +939,7 @@ fn mentions(text: &str, handle: &str) -> bool {
 /// held for it (`room_hold`: the owner has not said yes to it yet).
 fn new_lines(hub: &Hub, lane: &Lane, me: &BotConfig, basis: &RoomBasis, stays: &[Stay]) -> Result<Vec<Entry>> {
     let seen = hub.store.last_spoke(lane, &me.id);
-    let mut lines = readable(hub, basis, stays, hub.store.messages_after(lane, seen, HISTORY_LINES)?);
-    lines.retain(|e| !room_hold::held_for(e, &me.id));
-    Ok(lines)
+    Ok(readable_for(hub, basis, stays, &me.id, hub.store.messages_after(lane, seen, HISTORY_LINES)?))
 }
 
 /// Whose turn the next turn of `me` is (`room_author`): the owner's at owner level, else from what it will be shown.
@@ -1123,7 +1121,7 @@ pub(crate) fn too_old_note() -> &'static str {
 }
 
 /// One entry as a member reads it. A file in a `too_old` folder is named without its path.
-fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
+pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
