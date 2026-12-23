@@ -516,6 +516,20 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     r.hub.phone_left(Some("sam"));
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_call_is_not_pushed_to_a_ticket_whose_device_has_no_row() {
+    let r = Rig::new().await;
+    let mine = r.owner_bot("house");
+    let owner = r.device("owner-phone", None);
+    rpc(&r, &owner, "registerDevice", json!({"ticket": "owner-alert"})).await.unwrap();
+    // A ticket left behind by a removed device must not read as the owner's.
+    r.hub.store.add_push_ticket("gone-alert", "gone-phone", None, None, "Phone").unwrap();
+    let id = ring_for(&r, &mine, "owner only")["id"].as_str().unwrap().to_owned();
+    assert_eq!(rung_for(&id), [("owner-phone".to_owned(), false)]);
+    decline_now(&r, &id);
+}
+
 /// No follow-up gate and, in the owner's chat, no gap: a call rings whatever run it comes from, and a second one right
 /// after goes through.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

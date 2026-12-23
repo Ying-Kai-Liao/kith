@@ -263,14 +263,14 @@ mod tests {
             19222,
         );
         let desktop = events_stream(&hub, 0, Some("macos"), &Caller::Local).expect("desktop events");
-        assert!(!hub.phone_connected());
+        assert!(!hub.phone_connected_for(None));
         let android = events_stream(&hub, 0, Some("android"), &Caller::Local).expect("Android events");
         let ios = events_stream(&hub, 0, Some("ios"), &Caller::Local).expect("iOS events");
-        assert!(hub.phone_connected());
+        assert!(hub.phone_connected_for(None));
         drop(android);
-        assert!(hub.phone_connected(), "the iPhone remains connected");
+        assert!(hub.phone_connected_for(None), "the iPhone remains connected");
         drop(ios);
-        assert!(!hub.phone_connected(), "desktop streams do not hold phone alerts");
+        assert!(!hub.phone_connected_for(None), "desktop streams do not hold phone alerts");
         drop(desktop);
         let _ = std::fs::remove_dir_all(dir);
     }
