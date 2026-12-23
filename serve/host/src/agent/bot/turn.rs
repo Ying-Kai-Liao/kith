@@ -218,13 +218,13 @@ impl Actor {
         self.last_agent = None;
         self.files.summary = None;
         self.files.cancel();
-        // A group turn has no live waiter after a host restart. Its persisted
-        // notices are marked interrupted instead of silently repeating work.
         // A cut-off turn going on, or a parked start run again, keeps what was noted of it.
         if !hidden && self.writer.waited.is_none() {
             let slot = self.slot(&lane);
             self.note_turn_unsent(slot.as_deref(), entry_ids);
         }
+        // A group turn has no live waiter after a host restart. Its persisted
+        // notices are marked interrupted instead of silently repeating work.
         self.set_inflight(self.active_group.is_none() && self.active_routine.is_none());
         self.hub.set_runtime(&self.rt, |r| {
             r.status = BotStatus::Working;
