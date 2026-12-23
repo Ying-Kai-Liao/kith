@@ -38,6 +38,8 @@ public final class AccountStore {
         didSet { if let id = selection?.computerId, !retired { storage.lastComputerId = id } }
     }
 
+    func closeChat(_ botId: String, on computerId: ComputerID) {}
+
     public var onBotUpdated: (@MainActor (BotReference, Bot) -> Void)?
     public var onConnected: (@MainActor (BotStore) -> Void)?
     public var onSent: (@MainActor (BotReference, Bot, SendProgress) -> Void)?

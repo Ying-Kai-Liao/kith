@@ -31,6 +31,10 @@ extension BotStore {
         scheduleSave()
     }
 
+    func lostAccess(_ botId: String) -> Bool { false }
+
+    func closedLine(_ botId: String) -> String? { nil }
+
     /// The room is gone for this person (left, removed, closed): the cache is dropped and the view says so.
     func closeRoom(_ id: String) {
         if let name = bots[id]?.name ?? myRooms[id]?.name { closedRooms[id] = name }
