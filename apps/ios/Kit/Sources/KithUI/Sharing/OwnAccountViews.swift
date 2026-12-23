@@ -513,6 +513,8 @@ public struct YourAccountsSection: View {
                         }
                     }
                 }
+                // A choice kept from a closed sheet can be refused: say the host's sentence.
+                if let error = model.error { PageErrorLine(error) }
             }
         }
     }

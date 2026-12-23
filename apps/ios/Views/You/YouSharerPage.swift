@@ -200,7 +200,7 @@ struct YouSharerPage: View {
 
     private func startConnect(_ service: OwnService) {
         guard let own, let ownHost else { return }
-        connecting = OwnAccountConnectModel(host: ownHost, service: service, agents: own.allowedAgents)
+        connecting = OwnAccountConnectModel(host: ownHost, service: service, agents: own.allowedAgents, kept: store?.ownAccountKept)
         showConnect = true
     }
 
@@ -211,7 +211,7 @@ struct YouSharerPage: View {
         #endif
         guard let client = store?.client else { return }
         ownHost = client
-        let mine = OwnAccountsModel(host: client)
+        let mine = OwnAccountsModel(host: client, kept: store?.ownAccountKept)
         await mine.load()
         own = mine.unsupported ? nil : mine
     }

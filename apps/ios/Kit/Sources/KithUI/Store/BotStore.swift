@@ -115,6 +115,8 @@ public final class BotStore {
     public internal(set) var knownMember: Bool?
     /// Bots from outside (Grok and others) on this computer; see `BotGuestStore`.
     @ObservationIgnored public private(set) lazy var botGuests = BotGuestStore(store: self)
+    /// "Use with" choices of Drive sheets closed while Google's page was open; see `OwnAccountKept`.
+    @ObservationIgnored public let ownAccountKept = OwnAccountKept()
     /// The owner's Feed (see `FeedStore`), loaded when its screen appears. Never persisted.
     @ObservationIgnored public private(set) lazy var feed = FeedStore(host: { [weak self] in self?.client }, chats: { [weak self] in self.map { Array($0.bots.values) } ?? [] })
     /// The demos answer a room's reads themselves (and page it small), so nothing talks to a computer.

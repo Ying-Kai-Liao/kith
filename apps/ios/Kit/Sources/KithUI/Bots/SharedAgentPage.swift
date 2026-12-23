@@ -56,7 +56,7 @@ struct SharedAgentPage: View {
 
     private func startConnect(_ service: OwnService) {
         guard let accounts, let accountsHost else { return }
-        let sheet = OwnAccountConnectModel(host: accountsHost, service: service, agents: accounts.allowedAgents)
+        let sheet = OwnAccountConnectModel(host: accountsHost, service: service, agents: accounts.allowedAgents, kept: model.ownAccountKept)
         #if DEBUG
         if let phase = DemoScreens.ownAccounts?.phase { sheet.demoSet(phase) }
         #endif
@@ -132,7 +132,7 @@ struct SharedAgentPage: View {
         #endif
         guard let client = try? await model.ready() else { return }
         accountsHost = client
-        let mine = OwnAccountsModel(host: client)
+        let mine = OwnAccountsModel(host: client, kept: model.ownAccountKept)
         await mine.load()
         accounts = mine.unsupported ? nil : mine
         if let card = try? await client.agentCard(agent: agent) { ownerFromCard = card.ownerName }
