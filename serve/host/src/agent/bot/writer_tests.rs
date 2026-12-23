@@ -1809,3 +1809,7 @@ async fn a_person_with_no_account_left_reads_no_account() {
 #[cfg(test)]
 #[path = "writer_thread_backup_tests.rs"]
 mod thread_backup_tests;
+
+#[cfg(test)]
+#[path = "writer_cross_engine_tests.rs"]
+mod cross_engine_tests;
