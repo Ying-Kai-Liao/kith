@@ -79,6 +79,52 @@ fn mark_switched(paths: &Paths) {
         .unwrap();
 }
 
+/// Whether the `accounts` module is switched to the core besides `claims` (the user's install has both).
+#[derive(Clone, Copy, PartialEq)]
+enum Switched {
+    Claims,
+    Accounts,
+}
+
+/// Switches the `accounts` module in the temp core as the real step leaves it where the gate looks (`cutover/same_answer.rs`
+/// `may_serve`): the switch file, the marker row in this core.db with the same `at`, and the tombstone over `state.json`; and puts
+/// the chain in the core's own settings (`<machine>/settings.json`, the agent's `agent.md`), which is what its pick reads.
+/// Left out: the import (the core's `account_state` is empty: no mark, no usage, which is the live state of a fresh account set),
+/// the snapshot, the seed beside the marker, and the stopped host. `meta.accounts_core_writes` is NOT set: the real step does not
+/// set it, `core_writes` is true by the switch alone. Only ever in a throwaway folder.
+fn switch_accounts(paths: &Paths, own: Own) {
+    assert!(paths.machine.to_string_lossy().starts_with("/tmp/kce-"), "never mark a real Mac's modules");
+    let at = 1_800_000_000_i64;
+    let core = paths.machine.join("core");
+    std::fs::write(core.join("cutover/accounts.switch"), format!("state=switched\nat={at}\n")).unwrap();
+    rusqlite::Connection::open(core.join("core.db"))
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('cutover:accounts', ?1)",
+            [format!("at={at};digest=")],
+        )
+        .unwrap();
+    let state = kith_kernel::accounts::state_file(&paths.machine);
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    let note = json!({"kith_tombstone": 1, "module": "accounts", "message": "this data moved to the Kith core (module accounts)",
+                      "rollback": "kith rollback accounts"});
+    std::fs::write(state, note.to_string()).unwrap();
+    // The chain in the core's own settings: policy fill, cross-harness on, the agent's accounts as the user's configuration has them.
+    let settings = match own {
+        Own::Codex => json!({"account_policy": "fill", "account_cross_harness": true,
+                             "agents": {"house": {"accounts": ["claude:main", "codex"]}}}),
+        Own::Claude => {
+            json!({"account_policy": "fill", "account_cross_harness": true, "accounts": ["claude", "codex"]})
+        }
+    };
+    std::fs::write(paths.machine.join("settings.json"), settings.to_string()).unwrap();
+    if matches!(own, Own::Codex) {
+        let role = paths.agents.join("house");
+        std::fs::create_dir_all(&role).unwrap();
+        std::fs::write(role.join("agent.md"), "---\nharness: codex\n---\nA synthetic agent.\n").unwrap();
+    }
+}
+
 fn now() -> i64 {
     i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap()
 }
@@ -91,6 +137,14 @@ enum Own {
 
 impl Own {
     /// The account `limit_agent.py` names for the agent's own launch.
+    /// The id the kernel's launch gives the agent's own account (`account_id` of the plain launch), which the host names to the core.
+    fn own_id(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+        }
+    }
+
     fn account(self) -> &'static str {
         match self {
             Self::Codex => "codex",
@@ -127,7 +181,7 @@ struct Rig {
 }
 
 impl Rig {
-    async fn start(own: Own) -> Self {
+    async fn start(own: Own, switched: Switched) -> Self {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let home = std::env::temp_dir().join(format!("kith-cross-e2e-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
@@ -148,6 +202,9 @@ impl Rig {
         let paths = kith_kernel::paths::paths(&state, &state.join("kernel"), &env);
         drop(kith_core::start(&paths).expect("the core starts"));
         mark_switched(&paths);
+        if switched == Switched::Accounts {
+            switch_accounts(&paths, own);
+        }
         let acp = common::python_agent(&fixtures.join("limit_agent.py"));
         let host = Host::start_env(&[
             ("KITH_KERNEL_BIN", &fixtures.join("stub_hq.py").to_string_lossy()),
@@ -201,6 +258,13 @@ impl Rig {
         all.filter(|e| e["kind"] == "agent" && e["data"]["final"] == true)
             .map(|e| (e["data"]["text"].as_str().unwrap().to_owned(), e["data"]["answeredBy"].clone()))
             .collect()
+    }
+
+    /// The notices of the thread `root` (a failed start shows there, not in the chat).
+    async fn thread_notices(&self, root: &str) -> Vec<String> {
+        let body = self.host.call("thread", json!({"botId": self.bot, "rootId": root})).await;
+        let all = body["entries"].as_array().unwrap().iter();
+        all.filter(|e| e["kind"] == "notice").filter_map(|e| e["data"]["text"].as_str().map(str::to_owned)).collect()
     }
 
     async fn notices(&self) -> Vec<String> {
@@ -279,6 +343,33 @@ impl Rig {
             .collect()
     }
 
+    fn ask_core(&self, method: &str, params: &Value) -> Value {
+        match kith_core::reach(&self.paths, method, params, true) {
+            kith_core::Reached::Answered(v) => v,
+            other => panic!("{method} was not answered: {other:?}"),
+        }
+    }
+
+    /// The accounts module is the core's here and the core's own settings hold the chain: its pick is the live one.
+    fn assert_core_owns_accounts(&self) {
+        let served = self.ask_core("cutover.mayServe", &json!({"module": "accounts"}));
+        assert_eq!(served["ok"], true, "the accounts module is switched: {served}");
+        let pick = self.ask_core("account.pick", &json!({"agent": "house"}));
+        assert_eq!(
+            pick["candidates"],
+            json!([self.own.own_id(), self.own.other()]),
+            "the core's chain is the agent's own account, then the other engine's: {pick}"
+        );
+    }
+
+    /// The accounts the core recorded on its turn claims, in order.
+    fn claim_accounts(&self) -> Vec<String> {
+        self.core("SELECT account FROM claims WHERE kind = 'turn' ORDER BY claim_id")
+            .into_iter()
+            .map(|r| r.trim_start_matches("Text(\"").trim_end_matches("\")").to_owned())
+            .collect()
+    }
+
     /// A query of the core's database, rows as text.
     fn core(&self, sql: &str) -> Vec<String> {
         let db = rusqlite::Connection::open(self.paths.machine.join("core/core.db")).unwrap();
@@ -354,8 +445,11 @@ enum When {
 }
 
 /// A new thread (nothing stored for it): its first message arrives while the other engine's account answers; then a second one.
-async fn a_new_thread(own: Own, when: When) {
-    let mut s = Rig::start(own).await;
+async fn a_new_thread(own: Own, when: When, switched: Switched) {
+    let mut s = Rig::start(own, switched).await;
+    if switched == Switched::Accounts {
+        s.assert_core_owns_accounts();
+    }
     if when == When::Before {
         s.own_out(false).await;
     }
@@ -419,27 +513,30 @@ async fn a_new_thread(own: Own, when: When) {
         vec![other.to_owned(); 1 + early],
         "hq was asked for the entry once per session started"
     );
-    let notices = s.notices().await;
-    assert!(notices.iter().all(|n| !n.contains("moved under the turn")), "{notices:?}");
+    let notices = [s.notices().await, s.thread_notices(&root).await].concat();
+    assert!(notices.is_empty(), "no notice in the chat or the thread: {notices:?}");
     s.core_is_whole(3);
+    // The account the core recorded on each turn's claim is the entry that answered it.
+    let expected = if when == When::Before { vec![other; 3] } else { vec![own.own_id(), other, other] };
+    assert_eq!(s.claim_accounts(), expected, "claims.account{}", s.dump(Some(&root)));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_codex_agent_that_starts_on_claude_runs_once_on_a_real_core() {
-    a_new_thread(Own::Codex, When::Before).await;
+macro_rules! cases {
+    ($($name:ident: $own:expr, $when:expr, $switched:expr;)*) => {$(
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn $name() {
+            a_new_thread($own, $when, $switched).await;
+        }
+    )*};
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once_on_a_real_core() {
-    a_new_thread(Own::Claude, When::Before).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once_on_a_real_core() {
-    a_new_thread(Own::Codex, When::After).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once_on_a_real_core() {
-    a_new_thread(Own::Claude, When::After).await;
+cases! {
+    a_new_thread_of_a_codex_agent_that_starts_on_claude_runs_once_on_a_real_core: Own::Codex, When::Before, Switched::Claims;
+    a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once_on_a_real_core: Own::Claude, When::Before, Switched::Claims;
+    a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once_on_a_real_core: Own::Codex, When::After, Switched::Claims;
+    a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once_on_a_real_core: Own::Claude, When::After, Switched::Claims;
+    accounts_switched_a_new_thread_of_a_codex_agent_that_starts_on_claude_runs_once: Own::Codex, When::Before, Switched::Accounts;
+    accounts_switched_a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once: Own::Claude, When::Before, Switched::Accounts;
+    accounts_switched_a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once: Own::Codex, When::After, Switched::Accounts;
+    accounts_switched_a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once: Own::Claude, When::After, Switched::Accounts;
 }
