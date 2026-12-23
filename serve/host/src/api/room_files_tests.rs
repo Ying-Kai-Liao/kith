@@ -235,7 +235,7 @@ async fn a_launch_names_only_the_folders_every_person_of_the_turn_may_read() {
 #[tokio::test]
 async fn a_launch_names_no_link_at_most_the_newest_folders_and_nothing_without_a_room_basis() {
     let (r, room, _, joined) = rig().await;
-    let ids: Vec<String> = (0..hq::ROOM_FILES_MAX + 1).map(|_| put(&r, &room)).collect();
+    let ids: Vec<String> = (0..=hq::ROOM_FILES_MAX).map(|_| put(&r, &room)).collect();
     for id in &ids {
         owner_message(&r, &room, &[id], joined);
     }
