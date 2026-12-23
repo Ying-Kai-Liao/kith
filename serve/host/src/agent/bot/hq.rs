@@ -1640,6 +1640,19 @@ mod permit_entry_tests {
         let _ = std::fs::remove_dir_all(&kernel);
     }
 
+    /// A reader on codex under a Mac-wide bypass is launched in `auto` (the kernel's reader cap): its box stands.
+    /// Bypass has no box.
+    #[test]
+    fn a_boxed_codex_launch_in_auto_keeps_its_box() {
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let launch = |mode: &str| {
+            let env = json!({(CodexBox::ENV): boxed.to_env()});
+            printed_launch(json!({"harness": "codex", "permission_mode": mode, "env": env}))
+        };
+        assert!(launch("auto").codex_box().is_some());
+        assert!(launch("bypassPermissions").codex_box().is_none());
+    }
+
     /// A non-reader's launch (no box) and a Claude lane never take the box's env, whatever `run_network` says.
     #[test]
     fn a_launch_without_a_box_has_no_codex_box() {
