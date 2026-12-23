@@ -134,6 +134,8 @@ impl Rig {
         if matches!(own, Own::Codex) {
             std::fs::write(home.join("harness"), "codex").unwrap();
         }
+        // UUID session ids, as the real engines' (the core's lock key refuses the `:` of `claude:main-s1`).
+        std::fs::write(home.join("uuid-ids"), "").unwrap();
         let (harness, account) = own.other().split_once(':').map_or((own.other(), None), |(h, a)| (h, Some(a)));
         let chain =
             json!([{"id": own.other(), "harness": harness, "account": account, "kind": "subscription", "ready": true}]);
@@ -222,7 +224,7 @@ impl Rig {
                 Instant::now() < end,
                 "no answer to {text:?} in {WAIT:?}; notices {:?}; the core:{}\nthe host's log: {}",
                 self.notices().await,
-                self.dump(),
+                self.dump(root),
                 self.host.log_tail()
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -236,16 +238,26 @@ impl Rig {
         user["id"].as_str().unwrap().to_owned()
     }
 
-    /// The own account is out by the host's 95% mark and the other engine answers from the next turn on.
-    async fn own_out(&mut self) {
-        match self.own {
-            // The turn that said so was the agent's own (`FILL95`); the host marked the account from its usage.
-            Own::Claude => {}
-            Own::Codex => {
-                let out = json!({"codex": {"out_until": now() + 3600, "reason": "usage_95", "since": now()}});
-                self.host.restart(|home| std::fs::write(home.join("backups.json"), out.to_string()).unwrap()).await;
-            }
+    /// The own account is out by the host's 95% mark (the value the host writes for it, `backups.json`), and the other engine answers
+    /// from the next turn on. `restart`: the host is started again to read it, as it must when it has read the file already (a turn ran).
+    async fn own_out(&mut self, restart: bool) {
+        let id = match self.own {
+            Own::Codex => "codex",
+            Own::Claude => "claude",
+        };
+        let out = json!({id: {"out_until": now() + 3600, "reason": "usage_95", "since": now()}});
+        if restart {
+            self.host.restart(|home| std::fs::write(home.join("backups.json"), out.to_string()).unwrap()).await;
+        } else {
+            std::fs::write(self.host.home.join("backups.json"), out.to_string()).unwrap();
         }
+    }
+
+    /// The sessions `account`'s process made (`sessions.jsonl` of `limit_agent.py`).
+    fn made_by(&self, account: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(self.home.join("sessions.jsonl")).unwrap_or_default();
+        let all = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
+        all.filter(|r| r["account"] == account).map(|r| r["session"].as_str().unwrap().to_owned()).collect()
     }
 
     fn requests(&self, account: &str, method: &str) -> Vec<Value> {
@@ -283,7 +295,7 @@ impl Rig {
         .collect()
     }
 
-    fn dump(&self) -> String {
+    fn dump(&self, root: Option<&str>) -> String {
         let file = |name: &str| std::fs::read_to_string(self.host.home.join(name)).unwrap_or_default();
         let launches = std::fs::read_to_string(self.home.join("calls.jsonl")).unwrap_or_default();
         let launches: Vec<&str> = launches.lines().filter(|l| l.contains("--launch-json")).collect();
@@ -293,8 +305,27 @@ impl Rig {
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
             .map(|r| format!("{} {} {}", r["account"], r["method"], r["params"]["sessionId"]))
             .collect();
+        let all = |body: Value| -> Vec<String> {
+            body["entries"]
+                .as_array()
+                .map(|a| {
+                    a.iter().map(|e| format!("{} {} {}", e["kind"], e["data"]["text"], e["data"]["error"])).collect()
+                })
+                .unwrap_or_default()
+        };
+        let chat = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(self.host.call("history", json!({"botId": self.bot})))
+        });
+        let thread = root.map(|root| {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current()
+                    .block_on(self.host.call("thread", json!({"botId": self.bot, "rootId": root})))
+            })
+        });
         format!(
-            "\nbackups.json {}\nlaunches {launches:?}\nrequests {requests:?}\nthe host's log: {}\nconversations {:?}\nturns {:?}",
+            "\nthe thread's entries {:?}\nthe chat's entries {:?}\nbackups.json {}\nlaunches {launches:?}\nrequests {requests:?}\nthe host's log: {}\nconversations {:?}\nturns {:?}",
+            thread.map(all),
+            all(chat),
             file("backups.json"),
             self.host.log_tail(),
             self.core("SELECT id, agent, engine FROM conversations"),
@@ -306,53 +337,80 @@ impl Rig {
     /// the engine the host names (`turn_engine`: `claude`, whatever engine answered).
     fn core_is_whole(&self, turns: usize) {
         let states = self.core("SELECT state FROM turns");
-        assert_eq!(states.len(), turns, "one turn per message: {}", self.dump());
-        assert!(states.iter().all(|s| s.contains("done")), "every turn done: {}", self.dump());
+        assert_eq!(states.len(), turns, "one turn per message: {}", self.dump(None));
+        assert!(states.iter().all(|s| s.contains("done")), "every turn done: {}", self.dump(None));
         for row in self.core("SELECT engine FROM conversations") {
-            assert!(row.contains("claude"), "the conversation's engine is the one the host names: {}", self.dump());
+            assert!(row.contains("claude"), "the conversation's engine is the one the host names: {}", self.dump(None));
         }
     }
 }
 
+/// When the own account's mark is made: before the chat's first message (the incident: the first turn already starts on the other
+/// engine) or after the own account answered it (the host is started again to read the mark).
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Before,
+    After,
+}
+
 /// A new thread (nothing stored for it): its first message arrives while the other engine's account answers; then a second one.
-async fn a_new_thread(own: Own) {
+async fn a_new_thread(own: Own, when: When) {
     let mut s = Rig::start(own).await;
-    let first = if matches!(own, Own::Claude) { "FILL95 first" } else { "first" };
-    s.say(None, first).await;
-    assert_eq!(s.answers(None).await[0].1, Value::Null, "the agent's own account answered the chat's first message");
-    s.own_out().await;
+    if when == When::Before {
+        s.own_out(false).await;
+    }
+    s.say(None, "first").await;
+    let other = own.other();
+    let first = s.answers(None).await.remove(0).1;
+    if when == When::After {
+        assert_eq!(first, Value::Null, "the agent's own account answered the chat's first message");
+        s.own_out(true).await;
+    } else {
+        assert_eq!(first, json!(other), "the mark was read: the other engine answered the chat's first message");
+    }
     let root = s.root().await;
 
     s.say(Some(&root), "one in the thread").await;
     s.say(Some(&root), "two in the thread").await;
 
-    let other = own.other();
+    // The chat's own first message ran on the other engine too when the mark came first: one more session and prompt there.
+    let early = usize::from(when == When::Before);
     let answers = s.answers(Some(&root)).await;
     assert_eq!(answers.len(), 2, "{answers:?}");
-    assert!(answers.iter().all(|a| a.1 == json!(other)), "both answered by {other}: {answers:?}{}", s.dump());
-    assert_eq!(s.requests(other, "session/new").len(), 1, "one session/new for the switch");
-    let made = &s.requests(other, "session/new")[0];
+    assert!(
+        answers.iter().all(|a| a.1 == json!(other)),
+        "both answered by {other}: {answers:?}{}",
+        s.dump(Some(&root))
+    );
+    assert_eq!(s.requests(other, "session/new").len(), 1 + early, "one session/new for the switch (and the chat's)");
+    let made = s.requests(other, "session/new").pop().unwrap();
     assert_eq!(
         made["params"].get("_meta").is_some(),
         own.other_engine() == "claude",
         "the engine's own session parameters: {made}"
     );
     let prompts = s.requests(other, "session/prompt");
-    assert_eq!(prompts.len(), 2, "one prompt per message, none cancelled and retried");
+    assert_eq!(prompts.len(), 2 + early, "one prompt per message, none cancelled and retried");
+    let n = prompts.len();
     assert_eq!(
-        prompts[0]["params"]["sessionId"], prompts[1]["params"]["sessionId"],
+        prompts[n - 2]["params"]["sessionId"],
+        prompts[n - 1]["params"]["sessionId"],
         "the second message on the same session"
     );
     assert!(
-        prompts[0]["params"]["sessionId"].as_str().unwrap().starts_with(&format!("{other}-")),
+        s.made_by(other).contains(&prompts[n - 1]["params"]["sessionId"].as_str().unwrap().to_owned()),
         "the session the other engine's process made: {prompts:?}"
     );
     assert_eq!(s.requests(other, "session/load"), Vec::<Value>::new(), "nothing loaded on the other engine");
-    assert_eq!(s.requests(own.account(), "session/prompt").len(), 1, "the own account answered the first message only");
+    assert_eq!(
+        s.requests(own.account(), "session/prompt").len(),
+        1 - early,
+        "the own account answered the first message only, if at all"
+    );
     assert!(
         s.requests(own.account(), "session/load")
             .iter()
-            .all(|l| !l["params"]["sessionId"].as_str().unwrap().starts_with(other)),
+            .all(|l| !s.made_by(other).iter().any(|m| *l["params"]["sessionId"].as_str().unwrap() == **m)),
         "no session of the other engine was loaded by the own"
     );
     assert_eq!(s.backup_launches(), vec![other.to_owned()], "hq was asked for the entry once");
@@ -362,11 +420,21 @@ async fn a_new_thread(own: Own) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_codex_agent_answered_by_claude_runs_once_on_a_real_core() {
-    a_new_thread(Own::Codex).await;
+async fn a_new_thread_of_a_codex_agent_that_starts_on_claude_runs_once_on_a_real_core() {
+    a_new_thread(Own::Codex, When::Before).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_new_thread_of_a_claude_agent_answered_by_codex_runs_once_on_a_real_core() {
-    a_new_thread(Own::Claude).await;
+async fn a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once_on_a_real_core() {
+    a_new_thread(Own::Claude, When::Before).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once_on_a_real_core() {
+    a_new_thread(Own::Codex, When::After).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once_on_a_real_core() {
+    a_new_thread(Own::Claude, When::After).await;
 }
