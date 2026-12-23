@@ -6,9 +6,13 @@ use serde_json::{Value, json};
 
 use super::agent_rename::{NEW, OLD, folder, rename, rig_of, unfolder, world as rename_world};
 use super::writes::Rig;
+use crate::authority::revoke::Life;
 use crate::authority::routines::routines_ok;
 use crate::authority::store;
+use crate::conversations::claims;
+use crate::cutover::state::{self, Phase, Switch};
 use crate::error::Error;
+use crate::layout::Layout;
 
 fn world() -> Value {
     json!({
@@ -24,6 +28,19 @@ fn world() -> Value {
             "garden": {"sam": {}},
         },
     })
+}
+
+/// A core that is the authority: the switch is one of kith-auth's routed writes (`viaSwitch`).
+fn switched(auth: &Value) -> Rig {
+    let rig = Rig::new(auth);
+    let layout = Layout::new(&Life::beside(&rig.c).machine);
+    let s = Switch {
+        phase: Phase::Switched,
+        snapshot: None,
+        at: 1,
+    };
+    state::write(&layout, "authority", &s).unwrap();
+    rig
 }
 
 /// The tables as the core reads them, numbers and all.
@@ -62,7 +79,7 @@ fn distinct(mut all: Vec<i64>) -> bool {
 fn switch(rig: &mut Rig, agent: &str, person: &str, on: bool) -> Result<Value, String> {
     rig.call(
         "people.routines",
-        &json!({"agent": agent, "person": person, "off": !on}),
+        &json!({"agent": agent, "person": person, "off": !on, "viaSwitch": true}),
     )
 }
 
@@ -83,7 +100,7 @@ fn give(rig: &mut Rig, agent: &str, person: &str) {
 
 /// sam's switch is on for `house`.
 fn on() -> Rig {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     switch(&mut rig, "house", "sam", true).unwrap();
     rig
 }
@@ -92,7 +109,7 @@ fn on() -> Rig {
 
 #[test]
 fn every_persons_own_row_has_a_number_of_its_own_and_the_everyone_row_none() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     let all = numbers(&mut rig);
     assert_eq!(all.len(), 5);
     assert!(distinct(all));
@@ -187,7 +204,7 @@ fn an_agent_rename_is_no_loss() {
 
 #[test]
 fn routines_are_ok_only_for_an_own_row_that_is_on_live_and_the_same_share() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     let n = share(&mut rig, "house", "sam");
     assert!(!ok(&mut rig, "house", "sam", n), "off by default");
     switch(&mut rig, "house", "sam", true).unwrap();
@@ -215,7 +232,7 @@ fn routines_are_ok_only_for_an_own_row_that_is_on_live_and_the_same_share() {
 
 #[test]
 fn the_switch_is_refused_for_the_owner_a_bot_everyone_and_who_has_no_row() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     for who in ["kai", "bot-a", "*", "nobody"] {
         for on in [true, false] {
             assert!(switch(&mut rig, "house", who, on).is_err(), "{who} {on}");
@@ -230,14 +247,14 @@ fn the_switch_is_refused_for_the_owner_a_bot_everyone_and_who_has_no_row() {
 
 #[test]
 fn only_the_owner_turns_the_switch() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     rig.c.person = Some("sam".to_owned());
     assert!(switch(&mut rig, "house", "sam", true).is_err());
 }
 
 #[test]
 fn the_switch_shows_where_own_accounts_shows_and_only_when_on() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     let row = |rig: &mut Rig| {
         let rows = rig
             .call("people.list", &json!({"agent": "house", "person": "sam"}))
@@ -389,14 +406,23 @@ fn every_state(rig: &Rig, person: &str) -> Work {
     }
 }
 
-fn check(rig: &Rig, work: &Work) {
+/// `revoked`: a suspension or a removal runs the revoke order after the write, which names every `ending` claim its own
+/// kill.
+fn check(rig: &Rig, work: &Work, revoked: bool) {
     for (id, want) in &work.turns {
         assert_eq!(turn_state(rig, *id), *want, "turn {id}");
     }
     for (id, state, reason) in &work.claims {
         assert_eq!(
             claim_state(rig, *id),
-            ((*state).to_owned(), Some((*reason).to_owned())),
+            (
+                (*state).to_owned(),
+                Some(if revoked && *state == "ending" {
+                    "revoked".to_owned()
+                } else {
+                    (*reason).to_owned()
+                })
+            ),
             "claim {id}"
         );
     }
@@ -408,7 +434,7 @@ fn every_way_to_lose_the_right_stops_the_pairs_scheduled_work() {
     let ways: [(&str, Value); 4] = [
         (
             "people.routines",
-            json!({"agent": "house", "person": "sam", "off": true}),
+            json!({"agent": "house", "person": "sam", "off": true, "viaSwitch": true}),
         ),
         ("people.revoke", json!({"agent": "house", "person": "sam"})),
         ("people.suspend", json!({"id": "sam"})),
@@ -419,11 +445,12 @@ fn every_way_to_lose_the_right_stops_the_pairs_scheduled_work() {
         let work = every_state(&rig, "sam");
         rig.call(method, &params)
             .unwrap_or_else(|e| panic!("{method}: {e}"));
-        check(&rig, &work);
+        let revoked = method == "people.suspend" || method == "people.removePerson";
+        check(&rig, &work, revoked);
         // again, and back on, brings nothing back
         let _ = rig.call(method, &params);
         let _ = switch(&mut rig, "house", "sam", true);
-        check(&rig, &work);
+        check(&rig, &work, revoked);
     }
 }
 
@@ -438,7 +465,45 @@ fn a_share_made_again_in_one_write_stops_the_work_of_the_one_before() {
     })
     .unwrap();
     assert_ne!(share(&mut rig, "house", "sam"), n);
-    check(&rig, &work);
+    check(&rig, &work, false);
+}
+
+/// A report that comes after the stop, a usage limit among them, neither queues the turn again nor takes the reason.
+#[test]
+fn a_late_report_leaves_the_stop_and_its_reason() {
+    for (kind, out_of_usage) in [("exit", true), ("exit", false), ("done", false)] {
+        let mut rig = on();
+        // attached (an `external` claim), and spawned but not attached yet (a `turn` claim with a pid)
+        let attached = job(&rig, "attached", "house", "sam", "running");
+        let c_attached = claim(&rig, attached, "running", Some(31), None);
+        let spawned = job(&rig, "spawned", "house", "sam", "claimed");
+        let c_spawned = claim(&rig, spawned, "claimed", Some(32), None);
+        exec(
+            &rig,
+            &format!("UPDATE claims SET kind = 'turn' WHERE claim_id = {c_spawned}"),
+        );
+        switch(&mut rig, "house", "sam", false).unwrap();
+        for (c, pid) in [(c_attached, 31), (c_spawned, 32)] {
+            let body = json!({"pid": pid, "out_of_usage": out_of_usage}).to_string();
+            claims::report(&mut rig.core, c, kind, &body, 9).unwrap();
+        }
+        let case = format!("{kind} {out_of_usage}");
+        let share_off = Some("share_off".to_owned());
+        assert_eq!(
+            claim_state(&rig, c_attached),
+            ("ending".to_owned(), share_off.clone()),
+            "{case}"
+        );
+        // its own report says this process is over, so the claim ends
+        assert_eq!(
+            claim_state(&rig, c_spawned),
+            ("ended".to_owned(), share_off),
+            "{case}"
+        );
+        for t in [attached, spawned] {
+            assert_eq!(turn_state(&rig, t), "cancelled", "{case}");
+        }
+    }
 }
 
 #[test]
@@ -505,7 +570,7 @@ fn a_dry_run_and_a_write_that_fails_stop_nothing() {
 
 #[test]
 fn the_numbers_are_no_part_of_the_revision() {
-    let mut rig = Rig::new(&world());
+    let mut rig = switched(&world());
     let mut t = raw(&mut rig);
     let with = store::tables_digest(&t);
     crate::authority::routines::without_shares(&mut t);
