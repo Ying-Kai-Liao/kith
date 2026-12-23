@@ -194,7 +194,10 @@ private actor FailingDownloadWriter: FileDownloadWriting {
     let client = HostClient(transport: ControlledFileRead())
     let file = emptyFile("passing")
     downloads.save(client: client, entry: fileEntry(), file: file)
-    let failed = await downloadEventually { downloads.states[file.id] != nil && await writer.tries == 1 }
+    let failed = await downloadEventually {
+        let tries = await writer.tries
+        return tries == 1 && downloads.states[file.id] != nil
+    }
     try #require(failed)
     guard case let .failed(message, retry) = downloads.states[file.id] else { throw CancellationError() }
     #expect(retry)
@@ -208,7 +211,10 @@ private actor FailingDownloadWriter: FileDownloadWriting {
     let client = HostClient(transport: ControlledFileRead())
     let file = emptyFile("refused")
     downloads.save(client: client, entry: fileEntry(), file: file)
-    let failed = await downloadEventually { await writer.tries == 1 && downloads.states[file.id] != nil }
+    let failed = await downloadEventually {
+        let tries = await writer.tries
+        return tries == 1 && downloads.states[file.id] != nil
+    }
     try #require(failed)
     guard case let .failed(message, retry) = downloads.states[file.id] else { throw CancellationError() }
     #expect(!retry)
