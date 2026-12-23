@@ -154,10 +154,21 @@ pub struct OutText {
     owner: String,
     /// The local time the first account is back; None when that isn't known.
     back_at: Option<String>,
+    /// What anyone else reads when the cause is not "no account is left" (see [`OutText::with_person`]).
+    person: Option<String>,
 }
 
 impl OutText {
+    /// A text whose owner and person wordings are both given: for a turn that ends without being out of accounts, where the
+    /// generic out-of-usage sentence would be false for the person.
+    pub fn with_person(owner: impl Into<String>, person: impl Into<String>) -> Self {
+        Self { owner: owner.into(), back_at: None, person: Some(person.into()) }
+    }
+
     pub fn for_person(&self) -> String {
+        if let Some(person) = &self.person {
+            return person.clone();
+        }
         match &self.back_at {
             Some(time) => format!("The agent is out of usage until {time}. Try again after that."),
             None => "The agent is out of usage. Try again later.".into(),
@@ -168,7 +179,7 @@ impl OutText {
 /// A text with no known end, as the core's own.
 impl From<String> for OutText {
     fn from(owner: String) -> Self {
-        Self { owner, back_at: None }
+        Self { owner, back_at: None, person: None }
     }
 }
 
@@ -747,7 +758,7 @@ impl Backups {
         } else {
             let owner =
                 format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first));
-            OutText { owner, back_at: Some(back_at(first, now)) }
+            OutText { owner, back_at: Some(back_at(first, now)), person: None }
         }
     }
 }
@@ -1082,6 +1093,18 @@ mod tests {
         b.mark_out("claude", Some(rig.now() + 7200), RATE_LIMIT);
         let outs: Vec<_> = b.out().into_iter().map(|(id, o)| (id, o.out_until)).collect();
         assert!(b.all_out_text(&outs[..1]).contains("claude (back in 2h)"));
+    }
+
+    /// The part-way case: the owner reads what happened to their work, anyone else a line that is true for them too (the
+    /// next message runs now) and names no account.
+    #[test]
+    fn a_turn_cut_short_by_the_limit_reads_differently_to_the_owner_and_to_a_person() {
+        let text = OutText::with_person("owner words on claude:work", "person words");
+        assert_eq!(&*text, "owner words on claude:work");
+        assert_eq!(text.to_string(), "owner words on claude:work");
+        assert_eq!(text.for_person(), "person words");
+        // The plain text keeps the generic person line.
+        assert_eq!(OutText::from("x".to_owned()).for_person(), "The agent is out of usage. Try again later.");
     }
 
     #[test]

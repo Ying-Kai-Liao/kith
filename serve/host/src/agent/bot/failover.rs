@@ -4,7 +4,7 @@
 
 use super::{Actor, Done, Seg};
 use crate::agent::acp::{self, Depleted};
-use crate::agent::backups::{Backups, MAX_MOVES, Pick, RATE_LIMIT};
+use crate::agent::backups::{Backups, MAX_MOVES, OutText, Pick, RATE_LIMIT};
 use crate::store::{Entry, EntryKind};
 use tokio::sync::mpsc;
 
@@ -13,6 +13,10 @@ const PREFACE_MESSAGES: usize = 6;
 const PREFACE_QUOTE: usize = 800;
 /// Said when the account ran out of usage after the turn had started acting.
 pub(super) const PART_WAY: &str = "This account ran out of usage part-way through, so the work may be half done. Your next message continues on another account.";
+/// What a guest, a room or a group chat reads for [`PART_WAY`]: no account wording, and not "out of usage, try later", which
+/// would be false (the next message runs now).
+pub(super) const PART_WAY_PERSON: &str =
+    "The agent ran out of usage part-way through, so the work may be half done. Send a message to have it carry on.";
 
 impl Actor {
     /// Whether `done` is the end of a turn that ran out of usage, and when the limit lifts if the agent said. From the
@@ -68,7 +72,7 @@ impl Actor {
             // when another account can really start; otherwise the out-of-usage text says who is back when).
             self.exhausted = Some(match self.hub.backups.pick(&agent, &chain, &self.turn_tried) {
                 Pick::AllOut(outs) => self.hub.backups.all_out_text(&outs),
-                Pick::Primary | Pick::Backup(_) => PART_WAY.into(),
+                Pick::Primary | Pick::Backup(_) => OutText::with_person(PART_WAY, PART_WAY_PERSON),
             });
             return false;
         }
@@ -197,5 +201,20 @@ impl Actor {
                 lines.join("\n")
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the guest, the room or the group chat reads when the turn stopped part-way: true for them, no account named.
+    #[test]
+    fn the_part_way_text_for_a_person_names_no_account_and_does_not_claim_none_is_left() {
+        let text = OutText::with_person(PART_WAY, PART_WAY_PERSON);
+        assert_eq!(text.for_person(), PART_WAY_PERSON);
+        assert_eq!(text.to_string(), PART_WAY, "the owner reads the account sentence");
+        assert!(!PART_WAY_PERSON.contains("account") && !PART_WAY_PERSON.contains("Try again later"));
+        assert!(PART_WAY_PERSON.contains("half done") && PART_WAY_PERSON.contains("Send a message"));
     }
 }
