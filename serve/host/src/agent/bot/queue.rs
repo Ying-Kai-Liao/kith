@@ -498,12 +498,16 @@ impl Actor {
             self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
-        self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
+        // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
+        let person = self.cfg.person.is_some();
+        let detail = if person { "Could not start routine.".into() } else { format!("Could not start routine: {e:#}") };
+        self.finish_routine(status, Some(detail), None);
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
             self.notice("Stopped.", NoticeStyle::Info);
         } else if let Some(none) = e.downcast_ref::<crate::agent::backups::NoAccount>() {
-            self.notice(&none.0, NoticeStyle::Info);
+            let text = if person { none.0.for_person() } else { none.0.to_string() };
+            self.notice(&text, NoticeStyle::Info);
         } else if let Some(refused) = e.downcast_ref::<crate::agent::hq::Refused>() {
             // The kernel said no for this person (not a member any more, or over their budget): it says why.
             self.notice(&format!("Couldn't run this agent for you: {refused}"), NoticeStyle::Error);
@@ -519,7 +523,12 @@ impl Actor {
             // `start_turn` already put the notice in the thread. A card's resume that was behind this turn is owed
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
-        } else if !self.invite_sign_in(e) {
+        } else if !self.invite_sign_in(e) && person {
+            tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start the agent");
+            self.tell_person(NoticeStyle::Error, |owner| {
+                format!("Couldn't start the agent. Try again in a moment; if it keeps happening, tell {owner}.")
+            });
+        } else if !person && !self.invite_sign_in(e) {
             // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
             self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
         }
@@ -547,20 +556,51 @@ impl Actor {
     }
 
     /// When `e` asks for signing in: marks the harness signed out and puts a sign-in card in the
-    /// chat, which sends this turn's messages again once the user has signed in. Whether it did.
+    /// owner's chat (`requests::invite_agent_sign_in`), which sends this turn's messages again once the owner has
+    /// signed in. An invited person or a room is told it waits on the owner, once per wait. Whether it did.
     pub(super) fn invite_sign_in(&self, e: &anyhow::Error) -> bool {
         let backend = &self.cfg.backend;
         let Some(h) = crate::agent::backends::harness(backend).filter(|_| crate::agent::acp::needs_sign_in(e)) else {
             return false;
         };
         crate::agent::backends::set_signed_in(backend, Some(false));
-        let invited =
-            requests::invite_agent_sign_in(&self.hub, &self.cfg.id, &self.lane, backend, h.name, &self.turn_entries);
-        invited
-            .inspect_err(
-                |error| tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't ask to sign in"),
-            )
-            .is_ok()
+        // A room's turns hold no messages, so nothing of theirs goes out again.
+        let entries: &[String] = if self.is_room_actor() { &[] } else { &self.turn_entries };
+        match requests::invite_agent_sign_in(&self.hub, &self.cfg, &self.lane, backend, h.name, entries) {
+            Ok(new) => {
+                if new && self.cfg.person.is_some() {
+                    let (name, again) = (h.name, !entries.is_empty());
+                    self.tell_person(NoticeStyle::Info, move |owner| {
+                        let after = if again { " Your message goes out again after that." } else { "" };
+                        format!("Waiting for {owner} to sign in to {name}.{after}")
+                    });
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't ask to sign in");
+                false
+            }
+        }
+    }
+
+    /// [`Self::notice`] for an invited person or a room, with a line that names the owner: the name has to be read, so
+    /// the line is written from a task, in the lane and turn of now.
+    pub(super) fn tell_person(&self, style: NoticeStyle, line: impl FnOnce(&str) -> String + Send + 'static) {
+        let hub = self.hub.clone();
+        let agent = self.cfg.hq_agent.clone().unwrap_or_default();
+        let mut data = json!({"style": style});
+        let (lane, turn, stamp) = if let Some(turn) = self.turn {
+            data["author"] = self.cfg.id.clone().into();
+            (self.lane.clone(), turn, self.turn_stamp())
+        } else {
+            (self.home.clone(), hub.store.max_turn(&self.home.chat), None)
+        };
+        tokio::spawn(async move {
+            let owner = hub.owner_name(&agent).await.unwrap_or_else(|| "the owner".into());
+            data["text"] = line(&owner).into();
+            hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
+        });
     }
 
     pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {

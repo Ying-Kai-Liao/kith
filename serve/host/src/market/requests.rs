@@ -5,12 +5,13 @@ use crate::{
     LockExt,
     agent::bot::Cmd,
     hub::Hub,
-    store::{Entry, EntryKind, Lane, now_ms},
+    remote::push::AlertKind,
+    store::{BotConfig, Entry, EntryKind, Lane, now_ms},
 };
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -40,19 +41,28 @@ static MUTATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Agent sign-in cards change from bot actors and API calls alike (no `.await` while held).
 static SIGN_IN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// `bot`'s turn failed because agent `backend` (`name`) needs signing in: a card in `lane`
-/// asks the user to, and `entries` (the user messages it couldn't answer) go out again once
-/// they have. A bot keeps one such card; messages that fail later join it.
+/// `bot`'s turn failed because agent `backend` (`name`) needs signing in: a card asks the owner to, and `entries` (the
+/// user messages it couldn't answer) go out again once they have. In the owner's chat the card is in `lane`. For an
+/// invited person or a room the card is in a chat of the owner's own, with a push: the login is the owner's. One card
+/// per bot, backend and who waits; messages that fail later join it. Whether this is a new wait.
 pub fn invite_agent_sign_in(
     hub: &Hub,
-    bot: &str,
+    bot: &BotConfig,
     lane: &Lane,
     backend: &str,
     name: &str,
     entries: &[String],
-) -> Result<()> {
+) -> Result<bool> {
     let _guard = SIGN_IN.locked();
-    if let Some(card) = hub.store.pending_sign_ins(backend)?.into_iter().find(|card| card.bot_id == bot) {
+    let waiting = bot.person.as_deref();
+    // A card past `MAX_AGE` can't be finished or send anything again, so it is not joined.
+    let open = hub.store.pending_sign_ins(backend)?.into_iter().find(|card| {
+        let request = &card.data["connectionRequest"];
+        request["botId"] == bot.id.as_str()
+            && request["waiting"].as_str() == waiting
+            && now_ms() - card.created_at <= MAX_AGE
+    });
+    if let Some(card) = open {
         let mut data = card.data;
         let mut ids = data["connectionRequest"]["entryIds"].as_array().cloned().unwrap_or_default();
         for id in entries {
@@ -62,36 +72,89 @@ pub fn invite_agent_sign_in(
         }
         data["connectionRequest"]["entryIds"] = Value::Array(ids);
         hub.set_entry(&card.id, &data).ok_or_else(|| anyhow!("Could not update the sign-in request"))?;
-        return Ok(());
+        return Ok(false);
     }
-    let request = json!({"kind": RequestKind::Agent, "status": RequestStatus::Pending, "title": name, "botId": bot,
-        "backend": backend, "entryIds": entries});
-    // The card's title names the agent.
-    let text = "Needs you to sign in. Your message goes out again once you're signed in.";
+    let mut request = json!({"kind": RequestKind::Agent, "status": RequestStatus::Pending, "title": name,
+        "botId": bot.id, "backend": backend, "entryIds": entries});
+    // The card's title names the agent. The apps show two lines of the text.
+    let (owner_chat, lane, text) = match waiting {
+        None => (None, lane.clone(), "Needs you to sign in. Your message goes out again once you're signed in.".into()),
+        Some(person) => {
+            request["waiting"] = json!(person);
+            let mut chat = crate::cards::chat_for(hub, "", bot.hq_agent.as_deref().unwrap_or("kith"));
+            // The agent has no chat of the owner's here: the apps show a sign-in card in a real chat, so kith's.
+            if hub.store.bot(&chat.id)?.is_none() {
+                chat = crate::cards::chat_for(hub, "", "kith");
+            }
+            let text = if crate::chat::room_turn::is_room_person(person) {
+                "A group room is waiting for you to sign in.".into()
+            } else {
+                let who = hub.store.person(person).map(|p| p.name).filter(|n| !n.is_empty());
+                let who = who.unwrap_or_else(|| person.to_owned());
+                format!("{who} is waiting. Their message goes out again once you sign in.")
+            };
+            (Some(chat.clone()), Lane::main(&chat.id), text)
+        }
+    };
     hub.add_entry(
-        lane,
+        &lane,
         EntryKind::Notice,
-        hub.store.max_turn(bot),
+        hub.store.max_turn(&lane.chat),
         &json!({"text": text, "connectionRequest": request}),
     )
     .ok_or_else(|| anyhow!("Could not save the sign-in request"))?;
-    Ok(())
+    if let Some(chat) = owner_chat {
+        let title = format!("Sign in to {name}");
+        crate::remote::push::notify(hub, &chat, Some(&chat.id), &title, &text, AlertKind::NeedsInput);
+    }
+    Ok(true)
+}
+
+/// Marks `backend`'s pending sign-in cards ready and hands them back: under the lock, so each is taken once.
+fn take_sign_ins(hub: &Hub, backend: &str) -> Result<Vec<Entry>> {
+    let _guard = SIGN_IN.locked();
+    let cards = hub.store.pending_sign_ins(backend)?;
+    for card in &cards {
+        let mut data = card.data.clone();
+        data["connectionRequest"]["status"] = serde_json::to_value(RequestStatus::Ready)?;
+        hub.set_entry(&card.id, &data).ok_or_else(|| anyhow!("Could not complete the sign-in request"))?;
+    }
+    Ok(cards)
+}
+
+/// Whether `person` still gets `agent`. A no, or nobody to ask, sends nothing for them.
+async fn still_holds(hub: &Hub, person: &str, agent: Option<&str>) -> bool {
+    let Some(agent) = agent else { return false };
+    let held = crate::remote::core_revokes::held_under(person).await;
+    if hub.store.suspended_people().is_ok_and(|s| held.iter().any(|id| s.contains(id))) {
+        return false;
+    }
+    crate::api::roles::may_use_checked(person, agent).await == Some(true)
 }
 
 /// Agent `backend` is signed in now: its sign-in cards complete, and the messages they hold go
 /// out again (a card older than a day only completes).
-pub fn agent_signed_in(hub: &Hub, backend: &str) -> Result<()> {
-    let _guard = SIGN_IN.locked();
-    for card in hub.store.pending_sign_ins(backend)? {
-        let mut data = card.data.clone();
-        data["connectionRequest"]["status"] = serde_json::to_value(RequestStatus::Ready)?;
-        hub.set_entry(&card.id, &data).ok_or_else(|| anyhow!("Could not complete the sign-in request"))?;
-        let Some(bot) = hub.store.bot(&card.bot_id)?.filter(|b| !b.deleted) else { continue };
-        if now_ms() - card.created_at > MAX_AGE {
+pub async fn agent_signed_in(hub: &Hub, backend: &str) -> Result<()> {
+    let mut sent = HashSet::new();
+    for card in take_sign_ins(hub, backend)? {
+        let request = &card.data["connectionRequest"];
+        // The bot that waits; the card itself may be in the owner's chat.
+        let Some(waiting) = request["botId"].as_str() else { continue };
+        let Some(bot) = hub.store.bot(waiting)?.filter(|b| !b.deleted) else { continue };
+        let ids = request["entryIds"].as_array().cloned().unwrap_or_default();
+        if ids.is_empty() || now_ms() - card.created_at > MAX_AGE {
             continue;
         }
-        let ids = data["connectionRequest"]["entryIds"].as_array().cloned().unwrap_or_default();
+        if let Some(person) = bot.config.person.as_deref()
+            && !still_holds(hub, person, bot.config.hq_agent.as_deref()).await
+        {
+            tracing::warn!(bot = waiting, "signed in, but the person's messages are not sent again: no access");
+            continue;
+        }
         for mut entry in ids.iter().filter_map(Value::as_str).filter_map(|id| hub.store.entry(id)) {
+            if !sent.insert(entry.id.clone()) {
+                continue;
+            }
             let attachments = entry.data["attachments"].as_array().cloned().unwrap_or_default();
             let text = entry.data["text"].as_str().unwrap_or_default();
             let call = entry.data["via"] == "call";
@@ -99,7 +162,7 @@ pub fn agent_signed_in(hub: &Hub, backend: &str) -> Result<()> {
             entry.data["status"] = "queued".into();
             hub.set_entry(&entry.id, &entry.data);
             let lane = Lane { chat: entry.bot_id.clone(), thread: entry.thread_id.clone() };
-            hub.send_cmd(&card.bot_id, Cmd::Send { lane, entry_id: entry.id, text: prompt, route: false })?;
+            hub.send_cmd(waiting, Cmd::Send { lane, entry_id: entry.id, text: prompt, route: false })?;
         }
     }
     Ok(())
@@ -143,7 +206,7 @@ pub async fn finish(hub: &Arc<Hub>, args: &Value) -> Result<Value> {
         if crate::agent::auth::check(&hub.store, backend).await?["signedIn"] != true {
             bail!("{} isn't signed in yet.", request["title"].as_str().unwrap_or("The agent"));
         }
-        agent_signed_in(hub, backend)?;
+        agent_signed_in(hub, backend).await?;
         return Ok(json!({"entry": hub.store.entry(id)}));
     }
     if kind == RequestKind::Login {
@@ -417,7 +480,7 @@ mod tests {
         let cards = hub.store.pending_sign_ins("fixture").unwrap();
         assert_eq!(cards.len(), 1, "a bot keeps one sign-in card");
         assert_eq!(cards[0].data["connectionRequest"]["entryIds"], json!([first, second]));
-        agent_signed_in(&hub, "fixture").unwrap();
+        agent_signed_in(&hub, "fixture").await.unwrap();
         assert_eq!(hub.store.entry(&cards[0].id).unwrap().data["connectionRequest"]["status"], "ready");
         let prompts = dir.join("bot/prompts.jsonl");
         let sent = tokio::time::timeout(std::time::Duration::from_secs(20), async {

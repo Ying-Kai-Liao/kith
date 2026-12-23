@@ -147,9 +147,47 @@ pub struct Out {
     pub since: i64,
 }
 
-/// A turn that has no account to run on: the text is the notice for the user.
+/// What a turn with no account to run on says. The text names the owner's accounts, so it is the owner's alone; anyone
+/// else gets [`OutText::for_person`].
+#[derive(Debug, Clone)]
+pub struct OutText {
+    owner: String,
+    /// How long until the first account is back; None when that isn't known.
+    back_in: Option<String>,
+}
+
+impl OutText {
+    pub fn for_person(&self) -> String {
+        match &self.back_in {
+            Some(wait) => format!("The agent is out of usage. Try again in {wait}."),
+            None => "The agent can't run right now. Try again later.".into(),
+        }
+    }
+}
+
+impl From<String> for OutText {
+    fn from(owner: String) -> Self {
+        Self { owner, back_in: None }
+    }
+}
+
+impl std::ops::Deref for OutText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.owner
+    }
+}
+
+impl std::fmt::Display for OutText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.owner)
+    }
+}
+
+/// A turn that has no account to run on: the notice for the user.
 #[derive(Debug)]
-pub struct NoAccount(pub String);
+pub struct NoAccount(pub OutText);
 
 impl std::fmt::Display for NoAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -681,12 +719,13 @@ impl Backups {
 
     /// The notice for a turn with nothing to run on: who is out and when the first is back. An end we only guessed is
     /// said as a time to look again, not as a promise.
-    pub fn all_out_text(&self, outs: &[(String, i64)]) -> String {
+    pub fn all_out_text(&self, outs: &[(String, i64)]) -> OutText {
         let (now, guessed) = (self.now(), self.with(|inner, _| inner.guessed.clone()));
         let is_guess = |id: &str, until: i64| guessed.get(id) == Some(&until);
         let when = |until: i64| humanize(until - now);
         if outs.is_empty() {
             return "No account is ready to run this agent: none of its backup accounts is signed in and available."
+                .to_owned()
                 .into();
         }
         let list = outs
@@ -702,11 +741,12 @@ impl Backups {
             .join(", ");
         let (first_id, first) =
             outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
-        if is_guess(first_id, first) {
+        let owner = if is_guess(first_id, first) {
             format!("Every account for this agent is out of usage: {list}.")
         } else {
             format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first))
-        }
+        };
+        OutText { owner, back_in: Some(when(first)) }
     }
 }
 
