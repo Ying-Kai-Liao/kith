@@ -91,10 +91,19 @@ CONSTANTS
                              \* (today redeemedBefore cancels it and no host pulls a turn it does not remember)
     Wake,                    \* the turn is a wake: no bind, no refusal on the session, answered with the session it offered
     WakeInserts,             \* BROKEN: a wake inserts the lane's session as the conversation's row
+    Owner, InitWide, NewWide, MaxWiden,
+    NeedsHistory,            \* a turn that needs its history (the resume of interrupted work)
+    HistCheck,               \* "late": the check is just before the prompt, after the last load. "early" (BROKEN): before the first claim only
+    Pulled,                  \* the turn was queued by the core (schedule, wake): the host cannot make a new turn for it
+    WakeClears,              \* BROKEN: a wake's begin clears the host's "the next begin may rebind" flag
+    MaxWake,                 \* a wake begins between two turns
+    ReplPerLoad,             \* BROKEN: the replacement of a too-wide session is remembered per load, and the new one is offered without `replaces`
+    ReplaceHeld,             \* BROKEN: the process is replaced while the claim is still held
     MaxLane,                 \* another lane of the same conversation (or a terminal) moves the binding to a session of its own
     SoftMark                 \* TRUE: a host-only mark is a preference. FALSE (broken): the host treats it as a skip
 
 Chain == 1..NA
+WS == CASE NewWide = "no" -> {FALSE} [] NewWide = "maybe" -> BOOLEAN [] OTHER -> {TRUE}
 EngOf == [a \in 1..NA |-> IF a <= Split THEN 1 ELSE 2]
 Ids == 1..NS
 Pids == 1..NP
@@ -118,7 +127,8 @@ Release(s) == IF Ours(s) THEN Unclaim(s) ELSE s
 \* and the message makes a new turn.
 LeftOK(s) == Keep \/ ~Ours(s) \/ s.tid < NT
 Left(s) == IF Keep \/ ~Ours(s) THEN Release(s)
-           ELSE [Unclaim(s) EXCEPT !.ts = "none", !.tid = @ + 1, !.ran = {}, !.sn = FALSE]
+           ELSE IF Pulled THEN [Unclaim(s) EXCEPT !.ts = "cancelled", !.endk = "lostid"]   \* the turn id is lost: nothing can begin it again
+           ELSE [Unclaim(s) EXCEPT !.ts = "none", !.tid = @ + 1, !.ran = {}, !.sn = FALSE, !.nrp = 0, !.repl = 0]
 Park(s) == [Release(s) EXCEPT !.hp = "park", !.ev = @ \cup {<<"parked", 0>>}]
 Over(c, b) == Bounded /\ c >= b
 Pick(s) == LET c == Chain \ s.skip IN
@@ -129,7 +139,8 @@ Refuses(s) == (s.pa \in s.out \/ s.pa \in s.ran) /\ \E x \in Else(s) : x \notin 
 CoreAccount(s) == IF CorePicks
                   THEN (IF Chain \ (s.out \cup s.ran) = {} THEN 1 ELSE Min(Chain \ (s.out \cup s.ran)))
                   ELSE s.pa
-RebindOk(s) == CanRebind /\ s.rb /= 0 /\ (~RebindCas \/ s.rb = s.cb)
+RbArg(s) == IF s.rb /= 0 THEN s.rb ELSE s.rpl
+RebindOk(s) == CanRebind /\ RbArg(s) /= 0 /\ (~RebindCas \/ RbArg(s) = s.cb)
 Held(s) == s.cl = "term" \/ (s.cl = "run" /\ ~(Idempotent /\ s.clP = s.pp /\ s.clS = s.pl /\ s.clA = CoreAccount(s)))
 
 Init == st = [
@@ -137,7 +148,8 @@ Init == st = [
     cl |-> "none", clS |-> 0, clP |-> 0, clA |-> 0, rd |-> FALSE, cb |-> InitBound,
     tx |-> [s \in Ids |-> s = 1 /\ InitBound = 1 /\ InitTx],
     eng |-> [s \in Ids |-> InitEng], mb |-> [s \in Ids |-> 0],
-    rec |-> "starting", nlane |-> 0, lastp |-> IF InitBound = 1 /\ InitTx THEN 1 ELSE 0,
+    rec |-> "starting", nlane |-> 0, rpl |-> 0, dr |-> {}, nwake |-> 0, nclaimed |-> 0, nrp |-> 0, repl |-> 0, ret |-> "enq", nwiden |-> 0,
+    wd |-> [s \in Ids |-> s = 1 /\ InitBound = 1 /\ InitWide], lastp |-> IF InitBound = 1 /\ InitTx THEN 1 ELSE 0,
     hp |-> "ens", skip |-> {}, hm |-> {}, nrf |-> 0, npg |-> 0, nsr |-> 0, nsm |-> 0, rb |-> 0,
     pp |-> 0, pa |-> 0, pl |-> 0, hs |-> 0, dead |-> {}, nxt |-> 1, mk |-> [p \in Pids |-> 0], wr |-> "none",
     took |-> 0, notices |-> 0, endk |-> "none", viol |-> {}, ev |-> {},
@@ -166,10 +178,12 @@ EnsureSession ==
           /\ IF Over(st.npg, 2) THEN st' = Park(st)
              ELSE st' = [st EXCEPT !.hp = "ens", !.npg = @ + 1, !.ev = @ \cup {<<"gone", 0>>}]
        \/ /\ Alive(st, st.pp) /\ st.hs /= 0 /\ Loadable(st, st.hs, st.pp, st.pa)
-          /\ st' = [st EXCEPT !.pl = st.hs, !.hp = "enq"]
+          /\ IF HistCheck = "early" /\ NeedsHistory /\ st.nclaimed = 0 /\ st.lastp /= 0 /\ st.hs /= st.lastp
+             THEN st' = [Release(st) EXCEPT !.hp = "end", !.endk = "nohistory", !.rec = "none", !.ev = @ \cup {<<"nohistory", 0>>}]
+             ELSE st' = [st EXCEPT !.pl = st.hs, !.hp = "wchk", !.ret = "enq"]
        \/ /\ Alive(st, st.pp) /\ ~(st.hs /= 0 /\ Loadable(st, st.hs, st.pp, st.pa))
-          /\ \E f \in Ids \ Used(st) :
-               st' = [st EXCEPT !.pl = f, !.hs = f, !.hp = "enq", !.mb[f] = st.pp, !.eng[f] = EngOf[st.pa],
+          /\ \E f \in Ids \ Used(st), w \in WS :
+               st' = [st EXCEPT !.pl = f, !.hs = f, !.hp = "wchk", !.ret = "enq", !.wd[f] = w, !.mb[f] = st.pp, !.eng[f] = EngOf[st.pa],
                                 !.mk[st.pp] = @ + 1,
                                 !.viol = IF st.mk[st.pp] >= 1 THEN @ \cup {"second"} ELSE @]
 
@@ -177,7 +191,7 @@ EnsureSession ==
 Enqueue ==
     /\ st.hp = "enq"
     /\ IF st.ts = "cancelled"
-       THEN st' = [st EXCEPT !.hp = "end", !.endk = "stopped", !.ev = @ \cup {<<"stopped", 0>>}]
+       THEN st' = [st EXCEPT !.hp = "end", !.endk = IF @ = "lostid" THEN @ ELSE "stopped", !.ev = @ \cup {<<"stopped", 0>>}]
        ELSE IF st.ts = "done"
        THEN st' = [st EXCEPT !.hp = "end", !.endk = IF st.took > 0 THEN "prompted" ELSE "noticed", !.ev = @ \cup {<<"alreadydone", 0>>}]
        ELSE st' = [st EXCEPT !.hp = "clm", !.ts = IF @ = "none" THEN "queued" ELSE @]
@@ -186,7 +200,7 @@ Enqueue ==
 Claim ==
     /\ st.hp = "clm"
     /\ \/ /\ st.ts \in {"cancelled", "done"}
-          /\ st' = [st EXCEPT !.hp = "end", !.endk = IF st.ts = "cancelled" THEN "stopped" ELSE IF st.took > 0 THEN "prompted" ELSE "noticed",
+          /\ st' = [st EXCEPT !.hp = "end", !.endk = IF st.ts = "cancelled" THEN (IF st.endk = "lostid" THEN "lostid" ELSE "stopped") ELSE IF st.took > 0 THEN "prompted" ELSE "noticed",
                               !.ev = @ \cup {<<"stopped", 0>>}]
        \/ /\ st.ts \in {"queued", "active"} /\ ~Held(st)
           /\ \/ \* the account is refused: data, nothing written
@@ -198,27 +212,27 @@ Claim ==
                 /\ ~Wake /\ st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st)
                 /\ IF Over(st.nsr, 2) THEN st' = Park(st)
                    ELSE IF ReloadAlwaysNew
-                   THEN \E f \in Ids \ Used(st) :
-                          st' = [st EXCEPT !.nsr = @ + 1, !.pl = f, !.hs = f, !.rb = st.cb, !.mb[f] = st.pp, !.eng[f] = EngOf[st.pa],
+                   THEN \E f \in Ids \ Used(st), w \in WS :
+                          st' = [st EXCEPT !.nsr = @ + 1, !.pl = f, !.hs = f, !.rb = st.cb, !.wd[f] = w, !.mb[f] = st.pp, !.eng[f] = EngOf[st.pa],
                                            !.mk[st.pp] = @ + 1, !.ev = @ \cup {<<"have", 0>>},
                                            !.viol = IF st.mk[st.pp] >= 1 THEN @ \cup {"second"} ELSE @]
                    ELSE IF Loadable(st, st.cb, st.pp, st.pa)
-                   THEN st' = [st EXCEPT !.nsr = @ + 1, !.pl = st.cb, !.hs = st.cb, !.rb = 0, !.ev = @ \cup {<<"have", 0>>}]
+                   THEN st' = [st EXCEPT !.nsr = @ + 1, !.pl = st.cb, !.hs = st.cb, !.rb = 0, !.hp = "wchk", !.ret = "clm", !.ev = @ \cup {<<"have", 0>>}]
                    ELSE st' = [st EXCEPT !.nsr = @ + 1, !.rb = IF CanRebind THEN st.cb ELSE 0, !.ev = @ \cup {<<"have", 0>>}]
              \/ \* the claim: bind (or rebind) in its transaction; a lost reply leaves the claim there
                 /\ ~(~CorePicks /\ Refuses(st))
                 /\ ~(~Wake /\ st.cb /= 0 /\ st.cb /= st.pl /\ ~RebindOk(st))
                 /\ LET b == [st EXCEPT !.cb = IF Wake THEN (IF WakeInserts /\ st.cb = 0 THEN st.pl ELSE st.cb) ELSE st.pl,
                                        !.viol = IF Wake /\ WakeInserts /\ st.cb = 0 THEN @ \cup {"wakerow"} ELSE @, !.cl = "run", !.clS = st.pl, !.clP = st.pp, !.clA = CoreAccount(st),
-                                       !.ts = "active", !.rd = IF st.cl = "run" THEN @ ELSE FALSE,
+                                       !.ts = "active", !.nclaimed = 1, !.rd = IF st.cl = "run" THEN @ ELSE FALSE,
                                        !.ev = IF ~Wake /\ st.cb /= 0 /\ st.cb /= st.pl THEN @ \cup {<<"rebound", 0>>} ELSE @] IN
                    \/ /\ st.nlost < MaxLost
                       /\ st' = [b EXCEPT !.nlost = @ + 1, !.ev = @ \cup {<<"lostreply", 0>>}]
                    \/ /\ CoreAccount(st) = st.pa
-                      /\ st' = [b EXCEPT !.hp = "red", !.rb = 0]
+                      /\ st' = [b EXCEPT !.hp = "red", !.rb = 0, !.rpl = 0]
                    \/ /\ CoreAccount(st) /= st.pa /\ LeftOK(b)
                       \* the claim names another account than P's: the host gives it up and restarts
-                      /\ st' = [Left(b) EXCEPT !.hp = "ens", !.rb = 0, !.skip = IF RestartSame THEN @ ELSE @ \cup {st.pa},
+                      /\ st' = [Left(b) EXCEPT !.hp = "ens", !.rb = 0, !.rpl = 0, !.skip = IF RestartSame THEN @ ELSE @ \cup {st.pa},
                                                !.ev = @ \cup {<<"mismatch", 0>>}]
 
 \* 3. lock and redeem
@@ -252,7 +266,7 @@ Sync ==
                    ELSE st' = [Left(st) EXCEPT !.hp = "ens", !.nmv = @ + 1, !.nlf = @ + 1, !.nsm = @ + 1, !.ev = @ \cup {<<"left", 0>>}]
              \/ /\ Loadable(st, st.clS, st.pp, st.pa)
                 /\ IF Over(st.nsm, 2) THEN st' = Park(st)
-                   ELSE st' = [st EXCEPT !.hp = "p5", !.nmv = @ + 1, !.nsm = @ + 1, !.ev = @ \cup {<<"reloaded", 0>>}]
+                   ELSE st' = [st EXCEPT !.hp = "wchk", !.ret = "p5", !.nmv = @ + 1, !.nsm = @ + 1, !.ev = @ \cup {<<"reloaded", 0>>}]
 
 Ok5(s) ==
     CASE Step5 = "full" -> s.cl = "run" /\ s.ts = "active" /\ s.rd /\ s.clS = s.pl /\ s.clP = s.pp /\ s.clA = s.pa
@@ -261,14 +275,22 @@ Ok5(s) ==
 
 \* 5. just before the prompt: the host checks the claim answer (running, names S, P's pid and A) and saves the send record
 \* "sending" durably (SendRecord.tla). No core call marks the turn: redeemedBefore cancels a redeemed turn the host forgot.
+NoHist(s) == NeedsHistory /\ HistCheck = "late" /\ s.lastp /= 0 /\ s.pl /= s.lastp
+
 Prompt ==
     /\ st.hp = "p5"
     /\ \/ /\ ~Alive(st, st.pp)
           /\ IF Over(st.npg, 2) THEN st' = Park(st)
              ELSE st' = [Release(st) EXCEPT !.hp = "ens", !.npg = @ + 1, !.ev = @ \cup {<<"gone", 0>>}]
-       \/ /\ Alive(st, st.pp) /\ ~Ok5(st) /\ LeftOK(st)
+       \/ \* the host learnt its account is out while it held the claim: an account move under the claim, the claim is given up
+          /\ Alive(st, st.pp) /\ st.pa \in st.skip /\ LeftOK(st)
+          /\ st' = [Left(st) EXCEPT !.hp = "ens", !.ev = @ \cup {<<"acctmove", 0>>}]
+       \/ \* a turn that needs its history is never prompted on a session that does not hold it (the check is after the last load)
+          /\ Alive(st, st.pp) /\ st.pa \notin st.skip /\ NoHist(st)
+          /\ st' = [Release(st) EXCEPT !.hp = "end", !.endk = "nohistory", !.rec = "none", !.ev = @ \cup {<<"nohistory", 0>>}]
+       \/ /\ Alive(st, st.pp) /\ st.pa \notin st.skip /\ ~NoHist(st) /\ ~Ok5(st) /\ LeftOK(st)
           /\ st' = [Left(st) EXCEPT !.hp = "ens", !.ev = @ \cup {<<"gaveup", 0>>}]
-       \/ /\ Alive(st, st.pp) /\ Ok5(st)
+       \/ /\ Alive(st, st.pp) /\ st.pa \notin st.skip /\ ~NoHist(st) /\ Ok5(st)
           /\ st' = [st EXCEPT !.rec = "sending", !.hp = "p6", !.ev = @ \cup {<<"marked", 0>>}]
 
 \* 5b. the prompt is written. The engine takes it ("received"), or refuses it empty because the account is out.
@@ -279,8 +301,8 @@ PromptSend ==
        \/ /\ Alive(st, st.pp)
           /\ LET g == ~(st.cl = "run" /\ st.ts = "active" /\ st.rd /\ st.clS = st.pl /\ st.clP = st.pp /\ st.clA = st.pa)
                  w == st.wr /= "none" \/ st.cl = "term"
-                 h == ~Wake /\ st.lastp /= 0 /\ st.pl /= st.lastp /\ Loadable(st, st.lastp, st.pp, st.pa)
-                 v == st.viol \cup (IF g THEN {"guard"} ELSE {}) \cup (IF w THEN {"writer"} ELSE {})
+                 h == ~Wake /\ st.lastp /= 0 /\ ~st.wd[st.lastp] /\ st.pl /= st.lastp /\ Loadable(st, st.lastp, st.pp, st.pa)
+                 v == st.viol \cup (IF NeedsHistory /\ st.lastp /= 0 /\ st.pl /= st.lastp THEN {"nohist"} ELSE {}) \cup (IF ~Wake /\ st.cb /= st.pl THEN {"unbound"} ELSE {}) \cup (IF g THEN {"guard"} ELSE {}) \cup (IF w THEN {"writer"} ELSE {})
                                \cup (IF h THEN {"history"} ELSE {})
              IN \/ /\ st.pa \in st.tOut   \* the engine refuses: the account is out
                    /\ st' = [Release(st) EXCEPT !.rec = "starting", !.viol = v, !.ran = @ \cup {st.pa}, !.skip = @ \cup {st.pa},
@@ -306,7 +328,7 @@ OrphanFinish ==
 
 Unpark ==
     /\ st.hp = "park"
-    /\ st' = [st EXCEPT !.hp = "ens", !.skip = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0]
+    /\ st' = [st EXCEPT !.hp = "ens", !.skip = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0, !.rpl = 0]
 
 \* ------------------------------------------------------------------ core and world
 Reap ==   \* a running claim whose process is gone ends
@@ -316,8 +338,8 @@ Reap ==   \* a running claim whose process is gone ends
 
 TermEnd ==
     /\ st.cl = "term"
-    /\ \E x \in Ids \ Used(st), e \in Engs :
-         st' = [st EXCEPT !.cl = "none", !.wr = "none", !.cb = x, !.tx[x] = TRUE, !.eng[x] = e, !.lastp = x]
+    /\ \E x \in Ids \ Used(st), e \in Engs, w \in WS :
+         st' = [st EXCEPT !.cl = "none", !.wr = "none", !.wd[x] = w, !.cb = x, !.tx[x] = TRUE, !.eng[x] = e, !.lastp = x]
 
 GoOut == \E a \in Chain \ Safe :
     /\ st.hp /= "end" /\ st.nouts < MaxOuts /\ a \notin st.tOut
@@ -351,7 +373,7 @@ HostCrash ==   \* the host process dies: its item is dropped (or, broken, begun 
     /\ st.hp /= "end" /\ st.ncr < MaxCrash
     /\ \/ /\ Rebegin
           /\ st' = [st EXCEPT !.dead = IF Alive(st, st.pp) THEN @ \cup {st.pp} ELSE @, !.wr = IF @ = "host" THEN "none" ELSE @,
-                              !.hp = "ens", !.skip = {}, !.hm = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0,
+                              !.hp = "ens", !.skip = {}, !.hm = {}, !.nrf = 0, !.npg = 0, !.nsr = 0, !.nsm = 0, !.rb = 0, !.rpl = 0, !.nrp = 0,
                               !.pp = 0, !.pa = 0, !.pl = 0, !.rec = "starting", !.ncr = @ + 1, !.ev = @ \cup {<<"hostcrash", 0>>}]
        \/ /\ ~Rebegin
           /\ st' = [st EXCEPT !.dead = IF Alive(st, st.pp) /\ st.wr /= "host" THEN @ \cup {st.pp} ELSE @,
@@ -361,23 +383,65 @@ LaneRebind == \E x \in Ids \ Used(st) :   \* another lane of the conversation (o
     /\ st.hp /= "end" /\ st.nlane < MaxLane /\ st.cl = "none" /\ st.wr = "none" /\ st.ts \notin {"done", "cancelled"}
     /\ st' = [st EXCEPT !.cb = x, !.nlane = @ + 1, !.ev = @ \cup {<<"lanerebind", 0>>}]
 
-HostSteps == EnsureProc \/ EnsureSession \/ Enqueue \/ Claim \/ Redeem \/ Sync \/ Prompt \/ PromptSend \/ Finish \/ Unpark
+\* After any load (before the claim, on `have`, under the claim) the session may turn out wider than the agent's permission mode.
+\* The host drops it and makes a fresh one in the same process, or in a new one when the engine cannot close it. At most one
+\* replacement per turn. The fresh one is bound with `replaces: <the dropped one>`. Under a claim the claim is given up (Left)
+\* BEFORE the process is replaced. A session that is still too wide: an owner's turn goes on with it, a guest's ends visibly.
+WideCheck ==
+    /\ st.hp = "wchk"
+    /\ LET s == IF ReplPerLoad THEN [st EXCEPT !.nrp = 0] ELSE st
+           held == Ours(s) /\ s.ret = "p5"
+           tag == IF s.ret = "enq" THEN "replpre" ELSE IF s.ret = "clm" THEN "replhave" ELSE "replheld"
+       IN \/ /\ ~s.wd[s.pl]
+             /\ st' = [s EXCEPT !.hp = s.ret]
+          \/ /\ s.wd[s.pl] /\ s.nrp >= 1 /\ Owner
+             /\ st' = [s EXCEPT !.hp = s.ret, !.ev = @ \cup {<<"stillwide", 0>>}]
+          \/ /\ s.wd[s.pl] /\ s.nrp >= 1 /\ ~Owner
+             /\ st' = [Release(s) EXCEPT !.hp = "end", !.endk = "refusedwide", !.rec = "none", !.ev = @ \cup {<<"refusedwide", 0>>}]
+          \/ \* same process
+             /\ s.wd[s.pl] /\ s.nrp = 0 /\ (~held \/ LeftOK(s))
+             /\ \E f \in Ids \ Used(s), w \in WS :
+                  st' = [(IF held THEN Left(s) ELSE s) EXCEPT !.wd[f] = w, !.mb[f] = s.pp, !.eng[f] = EngOf[s.pa], !.pl = f, !.hs = f,
+                              !.rb = 0, !.rpl = IF ReplPerLoad THEN 0 ELSE s.pl, !.nrp = 1, !.repl = @ + 1, !.dr = @ \cup {s.pl},
+                              !.viol = IF s.pl \in s.dr THEN @ \cup {"rereplace"} ELSE @,
+                              !.hp = IF held THEN "ens" ELSE "wchk", !.ret = IF held THEN "enq" ELSE s.ret,
+                              !.ev = @ \cup {<<tag, 0>>}]
+          \/ \* a new process (the engine cannot close the session)
+             /\ s.wd[s.pl] /\ s.nrp = 0 /\ s.nxt <= NP /\ (~held \/ ReplaceHeld \/ LeftOK(s))
+             /\ \E f \in Ids \ Used(s), w \in WS :
+                  st' = [(IF held /\ ~ReplaceHeld THEN Left(s) ELSE s) EXCEPT
+                              !.dead = IF Alive(s, s.pp) THEN @ \cup {s.pp} ELSE @, !.pp = s.nxt, !.nxt = @ + 1,
+                              !.mb[f] = s.nxt, !.mk[s.nxt] = 1, !.eng[f] = EngOf[s.pa], !.wd[f] = w, !.pl = f, !.hs = f,
+                              !.rb = 0, !.rpl = IF ReplPerLoad THEN 0 ELSE s.pl, !.nrp = 1, !.repl = @ + 1, !.dr = @ \cup {s.pl},
+                              !.viol = IF s.pl \in s.dr THEN @ \cup {"rereplace"} ELSE @,
+                              !.hp = "wchk", !.ret = IF held /\ ReplaceHeld THEN "p5" ELSE IF held THEN "enq" ELSE s.ret,
+                              !.ev = @ \cup {<<tag, 0>>, <<"replnew", 0>>}]
+
+WakeBegin ==   \* a wake begins between two turns: a turn boundary; its begin binds no session, so it must keep the rebind flag
+    /\ st.hp \in {"enq", "clm"} /\ st.nwake < MaxWake /\ st.rpl /= 0
+    /\ st' = [st EXCEPT !.nrp = 0, !.repl = 0, !.rpl = IF WakeClears THEN 0 ELSE @, !.nwake = @ + 1, !.ev = @ \cup {<<"wakebegin", 0>>}]
+
+Widen ==   \* the session in use turns out wider than the mode (found at the next load)
+    /\ st.hp /= "end" /\ st.nwiden < MaxWiden /\ st.pl /= 0 /\ ~st.wd[st.pl]
+    /\ st' = [st EXCEPT !.wd[st.pl] = TRUE, !.nwiden = @ + 1]
+
+HostSteps == WideCheck \/ EnsureProc \/ EnsureSession \/ Enqueue \/ Claim \/ Redeem \/ Sync \/ Prompt \/ PromptSend \/ Finish \/ Unpark
 CoreSteps == Reap \/ TermEnd \/ OrphanFinish
-World == GoOut \/ Recover \/ CoreLearn \/ HostLearn \/ HostMark \/ ProcDie \/ Stop \/ CoreEnds \/ TermStart \/ HostCrash \/ LaneRebind
+World == WakeBegin \/ Widen \/ GoOut \/ Recover \/ CoreLearn \/ HostLearn \/ HostMark \/ ProcDie \/ Stop \/ CoreEnds \/ TermStart \/ HostCrash \/ LaneRebind
 
 Next == HostSteps \/ CoreSteps \/ World
 
 Spec == Init /\ [][Next]_st
-        /\ WF_st(EnsureProc) /\ WF_st(EnsureSession) /\ WF_st(Enqueue) /\ WF_st(Claim) /\ WF_st(Redeem)
+        /\ WF_st(WideCheck) /\ WF_st(EnsureProc) /\ WF_st(EnsureSession) /\ WF_st(Enqueue) /\ WF_st(Claim) /\ WF_st(Redeem)
         /\ WF_st(Sync) /\ WF_st(Prompt) /\ WF_st(PromptSend) /\ WF_st(Finish) /\ WF_st(Unpark) /\ WF_st(Reap) /\ WF_st(TermEnd) /\ WF_st(OrphanFinish)
 
 \* ------------------------------------------------------------------ what must hold
 TypeOK ==
-    /\ st.rb \in 0..NS
-    /\ st.hp \in {"ens", "ens2", "enq", "clm", "red", "syn", "p5", "p6", "wrote", "park", "end"}
+    /\ st.rb \in 0..NS /\ st.rpl \in 0..NS /\ st.nrp \in 0..1
+    /\ st.hp \in {"ens", "ens2", "enq", "clm", "red", "syn", "p5", "p6", "wchk", "wrote", "park", "end"}
     /\ st.cl \in {"none", "run", "term"} /\ st.wr \in {"none", "host", "term"}
     /\ st.ts \in {"none", "queued", "active", "done", "cancelled"} /\ st.tid \in 1..NT
-    /\ st.viol \subseteq {"guard", "writer", "history", "second", "wakerow"}
+    /\ st.viol \subseteq {"guard", "writer", "history", "second", "wakerow", "unbound", "nohist", "rereplace"}
     /\ st.rec \in {"none", "starting", "sending", "received"}
 
 \* S1. A prompt goes out only under a running claim that names that session, that process and that account.
@@ -393,11 +457,21 @@ HistoryKept == "history" \notin st.viol
 \* S6. One notice, only when no account is safe. Never silent: every start ends prompted, stopped, noticed, failed or with a line the
 \* person sees ("wasn't sent", "may not have been sent", "resumed").
 EndsRight == /\ st.notices <= 1
-             /\ st.hp = "end" => (st.endk \in {"prompted", "stopped", "failed", "notsent", "maybe", "resumed"}
+             /\ st.hp = "end" => (st.endk \in {"prompted", "stopped", "failed", "notsent", "maybe", "resumed", "refusedwide", "nohistory"}
                                  \/ (st.endk = "noticed" /\ Safe = {}))
 \* S7. "Wasn't sent" is never a lie, and "resumed" goes only to an agent that took the message.
 NotSentTrue == st.endk = "notsent" => st.took = 0
 ResumeKnown == st.endk = "resumed" => st.took = 1
+\* S9. At most one replacement of a too-wide session per turn, whatever number of loads the turn does.
+OneReplace == st.repl <= 1
+\* S11. A session that was replaced is never loaded and replaced again, across turns.
+NoRereplace == "rereplace" \notin st.viol
+\* S12. A turn that needs its history is never prompted on a session without it.
+HistoryNeeded == "nohist" \notin st.viol
+\* S13. A turn the core queued keeps its id over a Left: it never ends because the id was lost.
+NoLostId == st.endk /= "lostid"
+\* S10. A prompt goes to the session the conversation is bound to (a wake: its own).
+NamedPrompt == "unbound" \notin st.viol
 \* S8. A wake writes no session row.
 NoWakeRow == "wakerow" \notin st.viol
 \* L1. A start ends (prompted, stopped or noticed), whatever the host does in between.
@@ -435,5 +509,14 @@ NeverMaybe == st.endk /= "maybe"
 NeverResumed == st.endk /= "resumed"
 NeverLaneRebind == <<"lanerebind", 0>> \notin st.ev
 NeverFailed == st.endk /= "failed"
+NeverReplPre == <<"replpre", 0>> \notin st.ev
+NeverReplHave == <<"replhave", 0>> \notin st.ev
+NeverReplHeld == <<"replheld", 0>> \notin st.ev
+NeverReplNew == <<"replnew", 0>> \notin st.ev
+NeverStillWide == <<"stillwide", 0>> \notin st.ev
+NeverRefusedWide == <<"refusedwide", 0>> \notin st.ev
+NeverAcctMove == <<"acctmove", 0>> \notin st.ev
+NeverNoHistory == st.endk /= "nohistory"
+NeverWakeBegin == <<"wakebegin", 0>> \notin st.ev
 NeverStopped == <<"stopped", 0>> \notin st.ev
 =============================================================================
