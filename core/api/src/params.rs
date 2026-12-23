@@ -77,4 +77,34 @@ mod tests {
         );
         assert!(validate(m, &json!([])).is_err());
     }
+
+    /// `replaces` belongs to `hostclaim.turn` (a rebind that names the session it replaces), not to any other row: the check
+    /// refuses unknown params, so a host sending it to the wrong row would never reach the core.
+    #[test]
+    fn replaces_is_a_param_of_hostclaim_turn_alone() {
+        let turn = method("hostclaim.turn").unwrap();
+        let base = |extra: Value| {
+            let mut p = json!({"conversation": "c", "turn": 1, "person": "", "revokeSeen": 0, "cwd": "/w",
+                "sessionId": "s", "rebind": true});
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            p
+        };
+        assert!(validate(turn, &base(json!({"replaces": "old"}))).is_ok());
+        assert!(
+            validate(turn, &base(json!({"replaces": 7})))
+                .unwrap_err()
+                .contains("not a string")
+        );
+        let claim = method("hostclaim.claim").unwrap();
+        assert!(
+            validate(
+                claim,
+                &json!({"conversation": "c", "kind": "terminal", "replaces": "old"})
+            )
+            .unwrap_err()
+            .contains("unknown param replaces")
+        );
+    }
 }

@@ -17300,14 +17300,6 @@
           }
         },
         {
-          "name": "replaces",
-          "summary": "With `rebind: true`: the session the caller believes the conversation is bound to. The rebind happens only if the row still holds it, else the answer is `{refused: session, have}`.",
-          "required": false,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
           "name": "holderInstance",
           "summary": "The holder instance the spawn goes to.",
           "required": false,
@@ -17350,9 +17342,6 @@
             "kind": "caller"
           },
           "started": {
-            "kind": "caller"
-          },
-          "replaces": {
             "kind": "caller"
           },
           "holderInstance": {
@@ -17855,6 +17844,14 @@
           }
         },
         {
+          "name": "replaces",
+          "summary": "With `rebind: true`: the session the caller believes the conversation is bound to. The rebind happens only if the row still holds it, else the answer is `{refused: session, have}`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
           "name": "holderInstance",
           "summary": "The holder instance the spawn goes to.",
           "required": false,
@@ -17943,6 +17940,9 @@
             "kind": "caller"
           },
           "rebind": {
+            "kind": "caller"
+          },
+          "replaces": {
             "kind": "caller"
           },
           "holderInstance": {

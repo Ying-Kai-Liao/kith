@@ -108,11 +108,6 @@ pub(super) const ROWS: &[Method] = &[
             opt("pid", "int", "The external run's process."),
             opt("started", "string", "That process's start stamp."),
             opt(
-                "replaces",
-                "string",
-                "With `rebind: true`: the session the caller believes the conversation is bound to. The rebind happens only if the row still holds it, else the answer is `{refused: session, have}`.",
-            ),
-            opt(
                 "holderInstance",
                 "string",
                 "The holder instance the spawn goes to.",
@@ -261,6 +256,11 @@ pub(super) const ROWS: &[Method] = &[
                 "rebind",
                 "bool",
                 "Send it, true or false, to speak the bind protocol. True: move a conversation bound to another session onto `sessionId`, if no conversation holds that one.",
+            ),
+            opt(
+                "replaces",
+                "string",
+                "With `rebind: true`: the session the caller believes the conversation is bound to. The rebind happens only if the row still holds it, else the answer is `{refused: session, have}`.",
             ),
             opt(
                 "holderInstance",
