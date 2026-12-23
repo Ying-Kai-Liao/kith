@@ -91,8 +91,7 @@ extension BotStore {
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
-            // The preview reads these: the upload ids `deliver` mints are not the local entry's.
-            for file in files { Self.cacheAttachment(file.id.uuidString, file.data) }
+            Self.cacheLocalPreviews(files)
         }
         let local = Entry(
             id: "local-\(nonce)", seq: Int64.max, botId: botId, threadId: thread, rev: 0, kind: "user",
@@ -250,11 +249,7 @@ extension BotStore {
 
     public func retry(_ entry: Entry) {
         let files = entry.data.clientNonce.flatMap { outgoingFiles[$0] } ?? []
-        // The bytes live in memory only: after a relaunch they are gone, and a resend without them is another message.
-        guard files.count >= entry.data.attachments?.count ?? 0 else {
-            lastError = "The files are no longer on this phone. Attach them again and send a new message."
-            return
-        }
+        guard stillHasFiles(files, of: entry) else { return }
         guard let text = entry.data.text, !text.isEmpty || !files.isEmpty else { return }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         // The same clientNonce: if the computer got it after all, it won't run twice (the host
@@ -269,9 +264,7 @@ extension BotStore {
     public func attachmentData(_ file: Attachment, bot botId: String) async -> Data? {
         guard let url = Self.attachmentCache(file.id) else { return nil }
         if let data = try? Data(contentsOf: url) { return data }
-        // A message not delivered yet: the computer has no upload by this id to give back.
-        let local = entries[botId]?.contains { $0.id.hasPrefix("local-") && $0.data.attachments?.contains { $0.id == file.id } == true }
-        guard local != true else { return nil }
+        guard !isLocalUpload(file, bot: botId) else { return nil }
         guard let client = live, let data = try? await client.readUpload(botId: botId, id: file.id) else { return nil }
         Self.cacheAttachment(file.id, data)
         return data
@@ -282,7 +275,7 @@ extension BotStore {
         return URL.cachesDirectory.appending(path: "kith-attachments").appending(path: uuid.uuidString)
     }
 
-    private static func cacheAttachment(_ id: String, _ data: Data) {
+    static func cacheAttachment(_ id: String, _ data: Data) {
         guard let url = attachmentCache(id) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url)
