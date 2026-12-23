@@ -997,6 +997,7 @@ mac_mode=""
 [[ -z $perm_mode ]] && { perm_mode=$(python3 "$KITH/lib/kith_settings.py" permission_mode "$agent"); mac_mode=$perm_mode; }
 # An owner's run of an agent that reads other people's text never starts in bypass (capabilities.yaml reads_others: false
 # lifts that for agents on the owner's own files); the cap wins over the caller and this Mac, the conservative side.
+# The cap covers the Mac-wide mode too, on every engine (the settings' defaultMode for Claude, emit_launch for the rest).
 # Only the owner's own word at their own terminal wins over it: --bypass (or --permission-mode bypassPermissions) typed on
 # this command line, or this Mac's choice of bypass for the agent when nothing was typed; never for a run another run
 # started (KITH_AGENT), an entry point (KITH_VIA other than terminal) or an entry point's KITH_PERMISSION_MODE.
@@ -1591,7 +1592,7 @@ emit_launch() {
   local work_env=""; [[ $p_owner == 1 ]] || work_env="CLAUDE_CODE_TMPDIR KITH_WORK CLAUDE_ENV_FILE${guest_kbin:+ KITH_BIN}"
   ENV_NAMES="$(printf '%s\n' "$kith_paths_sh" | sed -n 's/^export \([A-Z_]*\)=.*/\1/p' | paste -sd' ' -) KITH_ROOT KITH_AGENT KITH_AGENT_DIR KITH_AGENT_HOME KITH_AGENT_VERSION KITH_MODEL KITH_EFFORT KITH_PROJECT KITH_PERSON KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_CORE_RUN_SOCKET KITH_ROOM KITH_ROOM_MEMBERS KITH_ROOM_PROJECTS KITH_ROOM_GEN KITH_ROOM_OWNER_ONLY KITH_VIA KITH_PROVIDER KITH_ACCOUNT KITH_ACCOUNT_ID KITH_ACCOUNT_VAR KITH_OWNER CLAUDE_CODE_ARTIFACT $backup_cfg_var $p_env_names $work_env HQ_ROOT HQ_AGENT HQ_AGENT_DIR HQ_AGENT_HOME HQ_AGENT_VERSION HQ_MODEL HQ_EFFORT HQ_PROJECT HQ_PERSON HQ_VIA" \
     ADD_DIRS=$add_dirs ALLOWED=$allowed_tools SETTINGS=$settings MCP=$(merged_mcp) PROMPT=$prompt PERM_MODE=$perm_mode NO_SLASH=$no_slash CALL_MODEL=$call_model \
-    BACKUP=$backup HARNESS=$harness KITH_LIB=$KITH/lib ENGINE_SPEC=$engine_spec \
+    BACKUP=$backup HARNESS=$harness CAP_BYPASS=$([[ $p_owner == 1 && $reads_others == 1 ]] && echo 1 || echo 0) KITH_LIB=$KITH/lib ENGINE_SPEC=$engine_spec \
     python3 -I -c '
 import json, os
 e = os.environ.get
@@ -1602,6 +1603,10 @@ env = {k: os.environ[k] for k in e("ENV_NAMES").split() if k in os.environ}
 settings = json.loads(e("SETTINGS"))
 nz = lambda k: e(k) or None
 claude = e("HARNESS") == "claude"
+# Another engine takes no settings, so the Mac-wide mode is applied here, under the same reader cap as for Claude.
+def mac_wide():
+    mode = get("permission_mode")
+    return "auto" if e("CAP_BYPASS") == "1" and mode == "bypassPermissions" else mode
 # Another engine (not claude, not codex): its table row, so the host can start it over ACP. Additive; claude and codex print
 # what they always printed.
 spec = json.loads(e("ENGINE_SPEC") or "null")
@@ -1612,7 +1617,7 @@ print(json.dumps({
     "add_dirs": [d for d in e("ADD_DIRS").split("\n") if d], "allowed_tools": [a for a in e("ALLOWED").split("\n") if a],
     "disable_slash_commands": e("NO_SLASH") == "true", "model": nz("KITH_MODEL"), "effort": nz("KITH_EFFORT"),
     "project": nz("KITH_PROJECT"), "call_model": nz("CALL_MODEL"),
-    "permission_mode": e("PERM_MODE") or (settings or {}).get("permissions", {}).get("defaultMode") or (None if claude else get("permission_mode")),
+    "permission_mode": e("PERM_MODE") or (settings or {}).get("permissions", {}).get("defaultMode") or (None if claude else mac_wide()),
     "cost_tag": {"agent": e("KITH_AGENT"), "version": e("KITH_AGENT_VERSION"), "model": nz("KITH_MODEL"), "effort": nz("KITH_EFFORT"),
                  "via": e("KITH_VIA"), "project": nz("KITH_PROJECT"), "person": nz("KITH_PERSON")},
     "claude_args": sys.argv[1:] if claude else None,
