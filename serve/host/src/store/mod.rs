@@ -73,7 +73,6 @@ pub use person_chats::{BAD as PC_BAD, OK as PC_OK, PcMessage};
 pub use posts::{Ended, Post, topic_of};
 pub use room_bots::RoomPoint;
 pub use room_people::Stay;
-pub use room_roles::RoomRole;
 pub use room_secrets::{RoomSecret, SecretTo};
 pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;

@@ -4,7 +4,7 @@
 //!
 //! The room's lead is the reserved role `lead` and stays `config.lead` (stored by agent name, as the team code reads it):
 //! reading offers it with the other roles, and setting it is `setRoomLead`'s call, with its refusal while a goal is live.
-//! The others are rows of `room_roles` (store/room_roles.rs), which `save_bot` and `delete_bot` clear when their holder leaves.
+//! The others are rows of `room_roles` (`store/room_roles.rs`), which `save_bot` and `delete_bot` clear when their holder leaves.
 
 use crate::hub::Hub;
 use crate::store::{BotConfig, Store};

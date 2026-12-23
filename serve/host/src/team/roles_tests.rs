@@ -69,7 +69,7 @@ fn the_role_lead_is_the_rooms_lead_with_its_refusals() {
     let v = set(&hub, ROOM, " Lead ", Some("b-coder")).unwrap();
     assert_eq!(lead().as_deref(), Some("coder"), "stored once, as the lead");
     assert_eq!(v["roles"], json!([{"id": "lead", "name": "Lead", "holder": "b-coder", "reserved": true}]));
-    assert!(hub.store.room_roles(ROOM).is_empty(), "no second copy in room_roles");
+    assert_eq!(hub.store.room_roles(ROOM), vec![], "no second copy in room_roles");
     assert!(set(&hub, ROOM, "lead", Some("nobody")).is_err());
     assert_eq!(set(&hub, ROOM, "lead", None).unwrap()["roles"], json!([]));
     assert_eq!(lead(), None);
@@ -108,7 +108,7 @@ async fn deleting_the_agent_or_the_room_drops_its_roles() {
     hub.delete_bot("b-coder").unwrap();
     assert_eq!(roles(&hub), [pair("lead", "b-pm"), pair("editor", "b-designer")]);
     hub.delete_bot(ROOM).unwrap();
-    assert!(hub.store.room_roles(ROOM).is_empty());
+    assert_eq!(hub.store.room_roles(ROOM), vec![]);
 }
 
 #[tokio::test]
