@@ -506,7 +506,9 @@ impl Actor {
                 crate::terminal::Synced::Moved => crate::terminal::Synced::Unchanged,
                 // A fork of the main session leaves the backup's alone; a reset of the thread (no session stored now) is the
                 // thread starting over, as on the main account.
-                crate::terminal::Synced::Forked { session } if !session.is_empty() => crate::terminal::Synced::Unchanged,
+                crate::terminal::Synced::Forked { session } if !session.is_empty() => {
+                    crate::terminal::Synced::Unchanged
+                }
                 other => other,
             },
         };

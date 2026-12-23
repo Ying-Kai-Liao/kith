@@ -22,7 +22,23 @@ fn chain() -> Vec<ChainEntry> {
         .collect()
 }
 
+/// Clears the main account's out mark when the test ends, also by a panic: the marks are written to the data folder's
+/// `backups.json`, which every hub of this test process reads, so a mark left behind has the next test's turns start on a backup.
+struct OutGuard(std::sync::Arc<crate::agent::backups::Backups>);
+
+impl Drop for OutGuard {
+    fn drop(&mut self) {
+        self.0.clear_local("claude");
+    }
+}
+
 impl Rig {
+    /// Starts clean (a test that was killed left no guard) and clears the mark at the end.
+    fn out_guard(&self) -> OutGuard {
+        self.hub.backups.clear_local("claude");
+        OutGuard(self.hub.backups.clone())
+    }
+
     fn agent_name(&self) -> String {
         format!("{}.a", self.dir.file_name().unwrap().to_string_lossy())
     }
@@ -108,6 +124,7 @@ fn one_new_session_one_turn(rig: &Rig, before: (usize, usize, usize)) -> String 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_with_a_main_session_runs_once_on_the_backup() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     let stored = rig.thread_session("a", &root);
     assert!(stored.is_some());
@@ -124,6 +141,7 @@ async fn a_thread_with_a_main_session_runs_once_on_the_backup() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_thread_starts_once_on_the_backup_and_its_second_message_goes_on_the_same_session() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(false).await;
     assert_eq!(rig.thread_session("a", &root), None);
     rig.main_out();
@@ -133,7 +151,11 @@ async fn a_new_thread_starts_once_on_the_backup_and_its_second_message_goes_on_t
     let before = rig.counts();
     rig.say(&root, "two on the backup").await;
     let now = rig.counts();
-    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "a claim and a prompt, no new session");
+    assert_eq!(
+        (now.0 - before.0, now.1 - before.1, now.2 - before.2),
+        (0, 1, 1),
+        "a claim and a prompt, no new session"
+    );
     assert_eq!(rig.claimed().pop().unwrap(), session, "the same session");
     assert_eq!(rig.turns_cancelled(), 0);
 }
@@ -142,6 +164,7 @@ async fn a_new_thread_starts_once_on_the_backup_and_its_second_message_goes_on_t
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_second_message_in_a_thread_on_the_backup_makes_no_session() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     rig.main_out();
     rig.say(&root, "one on the backup").await;
@@ -157,6 +180,7 @@ async fn a_second_message_in_a_thread_on_the_backup_makes_no_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn when_the_main_account_is_back_the_thread_loads_its_stored_session() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     let stored = rig.thread_session("a", &root).unwrap();
     rig.main_out();
@@ -177,6 +201,7 @@ async fn when_the_main_account_is_back_the_thread_loads_its_stored_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fork_of_the_main_session_leaves_the_backups_session_alone() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     rig.main_out();
     let before = rig.counts();
@@ -193,6 +218,7 @@ async fn a_fork_of_the_main_session_leaves_the_backups_session_alone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reset_of_the_thread_on_the_backup_begins_the_turn_again_on_a_new_session() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     rig.main_out();
     rig.say(&root, "one on the backup").await;
@@ -214,6 +240,7 @@ async fn a_reset_of_the_thread_on_the_backup_begins_the_turn_again_on_a_new_sess
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_thread_with_the_main_account_out_by_the_95_mark_runs_once_then_again_on_the_same_session() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     rig.distinct_sessions("a");
     rig.main_out_by(crate::agent::backups::USAGE_95);
     rig.send("a", "first").await;
@@ -226,7 +253,11 @@ async fn a_new_thread_with_the_main_account_out_by_the_95_mark_runs_once_then_ag
     let before = rig.counts();
     rig.say(&root, "two in the thread").await;
     let now = rig.counts();
-    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "a claim and a prompt, no new session");
+    assert_eq!(
+        (now.0 - before.0, now.1 - before.1, now.2 - before.2),
+        (0, 1, 1),
+        "a claim and a prompt, no new session"
+    );
     assert_eq!(rig.claimed().pop().unwrap(), session, "the same session");
     assert_eq!(rig.turns_cancelled(), 0);
 }
@@ -235,11 +266,17 @@ impl Rig {
     /// A group chat of the agent `a` (no room people: the owner's own chat with it), and its first message, a thread's root.
     async fn group_with_a_root(&self) -> (String, String) {
         let cfg: crate::store::BotConfig =
-            serde_json::from_value(serde_json::json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]})).unwrap();
+            serde_json::from_value(serde_json::json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]}))
+                .unwrap();
         let group = self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
-        crate::api::dispatch(&self.hub, &crate::api::devices::Caller::Local, "send", serde_json::json!({"botId": group, "text": "@a QUIET root"}))
-            .await
-            .unwrap();
+        crate::api::dispatch(
+            &self.hub,
+            &crate::api::devices::Caller::Local,
+            "send",
+            serde_json::json!({"botId": group, "text": "@a QUIET root"}),
+        )
+        .await
+        .unwrap();
         self.until("the root's turn", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
         let root = self.first_message(&group);
         (group, root)
@@ -264,15 +301,18 @@ impl Rig {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_in_a_room_runs_once_on_the_main_account() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     rig.distinct_sessions("a");
     let (group, root) = rig.group_with_a_root().await;
-    let before = rig.counts();
     rig.say_in_group(&group, &root, "one").await;
-    let now = rig.counts();
     let before = rig.counts();
     rig.say_in_group(&group, &root, "two").await;
     let now = rig.counts();
-    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "no session made, one claim, one prompt");
+    assert_eq!(
+        (now.0 - before.0, now.1 - before.1, now.2 - before.2),
+        (0, 1, 1),
+        "no session made, one claim, one prompt"
+    );
     assert_eq!(rig.turns_cancelled(), 0);
 }
 
@@ -280,6 +320,7 @@ async fn a_thread_in_a_room_runs_once_on_the_main_account() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_in_a_room_runs_once_on_the_backup() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     rig.distinct_sessions("a");
     let (group, root) = rig.group_with_a_root().await;
     rig.main_out();
@@ -290,7 +331,11 @@ async fn a_thread_in_a_room_runs_once_on_the_backup() {
     let before = rig.counts();
     rig.say_in_group(&group, &root, "two").await;
     let now = rig.counts();
-    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "no session made, one claim, one prompt");
+    assert_eq!(
+        (now.0 - before.0, now.1 - before.1, now.2 - before.2),
+        (0, 1, 1),
+        "no session made, one claim, one prompt"
+    );
     assert_eq!(rig.turns_cancelled(), 0);
 }
 
@@ -332,6 +377,7 @@ impl Rig {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_terminal_on_the_stored_session_holds_the_turn_on_the_backup_until_it_ends() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     let stored = rig.thread_session("a", &root).unwrap();
     rig.main_out();
@@ -358,6 +404,7 @@ async fn a_terminal_on_the_stored_session_holds_the_turn_on_the_backup_until_it_
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_terminal_on_the_backups_session_holds_the_turn_as_the_core_says() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     rig.gate_reads_the_core();
     let root = rig.started(true).await;
     rig.main_out();
@@ -381,6 +428,7 @@ async fn a_terminal_on_the_backups_session_holds_the_turn_as_the_core_says() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_terminal_that_takes_the_thread_after_the_claim_holds_the_turn_on_the_backup() {
     let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
     let root = rig.started(true).await;
     rig.gate_reads_the_core();
     let stored = rig.thread_session("a", &root).unwrap();
@@ -394,4 +442,43 @@ async fn a_terminal_that_takes_the_thread_after_the_claim_holds_the_turn_on_the_
     rig.until("the reply", |r| r.replied_in("a", &root, "on the backup")).await;
     assert_eq!(rig.prompts_made() - prompts, 1, "prompted once");
     assert!(rig.made() - made <= 2, "no session made per wait: {}", rig.made() - made);
+}
+
+/// The engine answers the limit during the turn, with nothing done yet: the turn moves to the backup (the old claim ends and the turn
+/// is cancelled, the moved one is a new turn) and runs once there, in a thread with a stored main session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_turn_that_meets_the_limit_moves_to_the_backup_and_runs_once() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
+    let root = rig.started(true).await;
+    let stored = rig.thread_session("a", &root).unwrap();
+    rig.hub.backups.set_chain(&rig.agent_name(), chain());
+    std::fs::write(rig.dir.join("a").join("limit-once"), "").unwrap();
+    // The core's account follows the process that answers: the backup's once the old turn is cancelled.
+    let world = rig.world.clone();
+    rig.after("hostclaim.cancel", move || world.lock().unwrap().account = "claude:backup".into());
+    let turns = rig.w().turns.len();
+    let before = rig.counts();
+    rig.send_thread("a", &root, "meets the limit").await;
+    rig.until("the reply", |r| r.replied_in("a", &root, "meets the limit")).await;
+    rig.until("its end", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 3).await;
+    let w = rig.w();
+    let moved: Vec<_> = w.turns[turns..].iter().map(|t| (t.0, t.1.clone())).collect();
+    assert_eq!(moved.len(), 2, "the old turn and the moved one: {moved:?}");
+    assert_eq!(moved[0].1, "cancelled", "the old turn is given up");
+    assert_eq!(moved[1].1, "done");
+    assert_ne!(moved[0].0, moved[1].0, "a new turn");
+    let claims: Vec<_> = w.claims[before.1..].iter().map(|c| (c.conv.clone(), c.state.clone())).collect();
+    assert_eq!(claims.len(), 2, "one claim per attempt: {claims:?}");
+    assert_eq!(claims[0], (stored.clone(), "ended".to_owned()), "the old claim ended");
+    assert_ne!(claims[1].0, stored, "the moved turn claims the backup's session");
+    drop(w);
+    assert_eq!(rig.made() - before.0, 1, "one session for the switch");
+    assert_eq!(rig.prompts_made() - before.2, 2, "the refused prompt and the answered one");
+    assert!(rig.texts("a", "notice").is_empty(), "no notice: {:?}", rig.texts("a", "notice"));
+    assert_eq!(
+        rig.thread_session("a", &root).as_deref(),
+        Some(stored.as_str()),
+        "the stored session stays the main account's"
+    );
 }
