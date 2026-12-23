@@ -176,10 +176,10 @@ impl Hub {
                 let key = if self.has_place(bot_id, &place_of(&key)) { key } else { bot_id.to_owned() };
                 self.send_to_actor(&key, cmd)
             }
-            Cmd::CancelGroup { chat, conversation } => self.each_actor(
+            Cmd::CancelGroup { chat, authors } => self.each_actor(
                 bot_id,
                 |home| home.chat == chat,
-                || Cmd::CancelGroup { chat: chat.clone(), conversation: conversation.clone() },
+                || Cmd::CancelGroup { chat: chat.clone(), authors: authors.clone() },
             ),
             Cmd::Stop => {
                 crate::cards::resume::stopped_bot(self, bot_id);

@@ -44,6 +44,10 @@ impl Hub {
         };
         if let Some(e) = &written {
             let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
+            // A person out of the room keeps no read marker (a later stay starts unread).
+            if !join {
+                self.store.forget_room_read(room, &held.ids);
+            }
         }
         Ok(written)
     }

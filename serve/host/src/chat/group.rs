@@ -108,13 +108,15 @@ pub fn stop(hub: &Hub, group: &str) {
     cancel_bot_turns(|t| t.lane.chat == group);
     let Ok(Some(row)) = hub.store.bot(group) else { return };
     for member in &row.config.members {
-        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned(), conversation: None });
+        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned(), authors: None });
     }
 }
 
 /// Stop for a person in the room: ends only the open conversations a message of theirs (under any of their `ids`) opened
-/// and cancels only those conversations' turns. The owner's and other people's go on (the whole-room [`stop`] is the
-/// owner's). Nothing open of theirs (it finished, or was stopped) is a no-op, so a repeat is fine.
+/// and cancels only turns of theirs: those conversations' and one held for them (`run_held`), all authored by them. The
+/// owner's and other people's go on (the whole-room [`stop`] is the owner's), and so does everything on the lane that is
+/// not a turn of theirs: the owner's waiting messages and approved cards are never withdrawn here (the lane-wide
+/// `cards::resume::stopped_lane` would). Nothing of theirs running is a no-op, so a repeat is fine.
 pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
     let stopped = match hub.store.stop_conversations_opened_by(group, ids) {
         Ok(stopped) => stopped,
@@ -123,15 +125,14 @@ pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
             return;
         }
     };
-    let Ok(Some(row)) = hub.store.bot(group) else { return };
     for conv in &stopped {
-        crate::cards::resume::stopped_lane(hub, group, &conv.lane);
         emit_conversation(hub, &conv.id);
-        cancel_bot_turns(|t| t.lane == conv.lane);
-        for member in &row.config.members {
-            let cmd = Cmd::CancelGroup { chat: group.to_owned(), conversation: Some(conv.id.clone()) };
-            let _ = hub.send_cmd(member, cmd);
-        }
+    }
+    cancel_bot_turns(|t| stopped.iter().any(|c| c.id == t.conversation));
+    let Ok(Some(row)) = hub.store.bot(group) else { return };
+    for member in &row.config.members {
+        let cmd = Cmd::CancelGroup { chat: group.to_owned(), authors: Some(ids.to_vec()) };
+        let _ = hub.send_cmd(member, cmd);
     }
 }
 

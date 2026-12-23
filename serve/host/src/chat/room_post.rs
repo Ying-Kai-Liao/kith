@@ -307,17 +307,25 @@ fn written_by(seat: &Seat, entry: &Entry) -> bool {
 pub async fn stop(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     let room = b["botId"].as_str().unwrap_or_default();
     let seat = seat_of(hub, person, room).await?;
+    // The stay is checked again under the membership lock the stop is made under, as a post's and a read marker's are.
+    let _members = super::group::membership_lock();
+    if hub.store.room_open_seat(room, &seat.under) != Some(seat.joined) {
+        return Err(not_in_room());
+    }
     super::group::stop_own(hub, room, &seat.ids);
     Ok(json!({}))
 }
 
-/// `person` takes back a message of their own that has not gone to an agent yet (the owner's `unsend` rule, a repeat is
-/// fine). Another's message, and one with no sender, are refused in the same words.
+/// `person` takes back a message of their own, on exactly the owner's terms (`api::bots::take_back`): one that still waits
+/// for its turn, or is already taken back (a repeat is fine). A room post is written "sent" at once, so the owner cannot
+/// take one back either and a member is refused the same way. Another's message, one with no sender and one from before
+/// their stay are refused in the same words.
 pub async fn unsend(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     let room = b["botId"].as_str().unwrap_or_default();
     let seat = seat_of(hub, person, room).await?;
     let id = b["entryId"].as_str().unwrap_or_default();
-    let Some(entry) = hub.store.entry(id).filter(|e| e.bot_id == room && written_by(&seat, e)) else {
+    let mine = |e: &Entry| e.bot_id == room && written_by(&seat, e) && sees(seat.joined, hub.store.origin_gen(&e.id));
+    let Some(entry) = hub.store.entry(id).filter(mine) else {
         return Err(NotAllowed("That isn't your message.".to_owned()).into());
     };
     let unsent = crate::api::bots::take_back(hub, &entry).await?;
@@ -451,7 +459,8 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             owner = Some(name);
         }
         let stay = seat.joined;
-        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay});
+        let unread = hub.store.room_unread(&row.config.id, &seat.under, stay);
+        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread});
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }

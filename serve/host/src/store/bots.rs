@@ -88,6 +88,8 @@ impl Store {
         let rev = next_rev(&c)?;
         c.execute("UPDATE bots SET rev = ?2, deleted = 1, session_id = NULL WHERE id = ?1", params![id, rev])?;
         c.execute("DELETE FROM kv WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1)", [id])?;
+        // The people's read markers of a room (`Store::mark_room_read`).
+        c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roomread.' || ?1 || '.'", [id])?;
         // Its threads' summaries go with it, and stay gone (a late write is refused).
         let mut threads: Vec<String> = c
             .prepare("SELECT DISTINCT thread_id FROM entries WHERE bot_id = ?1 AND thread_id IS NOT NULL")?

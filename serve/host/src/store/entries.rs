@@ -456,6 +456,27 @@ impl Store {
         self.kv_get(&format!("roomread.{room}.{under}")).and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
+    /// The agent messages in the room's main chat that `under` (the stay opened at `seat`) is shown and has not read: past
+    /// their marker ([`Self::room_read_through`]). What `myRooms` says as `unread`.
+    pub fn room_unread(&self, room: &str, under: &str, seat: i64) -> i64 {
+        let through = self.room_read_through(room, under);
+        let c = self.db.locked();
+        let n = c.query_row(
+            "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND kind = 'agent' AND seq > ?2
+               AND origin_gen >= ?3",
+            params![room, through, seat],
+            |r| r.get(0),
+        );
+        logged("room unread", n).unwrap_or(0)
+    }
+
+    /// Drops the read markers of `ids` in `room` (they left or were taken out: a later stay starts unread).
+    pub fn forget_room_read(&self, room: &str, ids: &[String]) {
+        for id in ids {
+            let _ = self.kv_delete(&format!("roomread.{room}.{id}"));
+        }
+    }
+
     /// Moves the marker to the newest main-chat line `seat` is shown (see [`Self::history_seen`]); it never moves back.
     pub fn mark_room_read(&self, room: &str, under: &str, seat: i64) -> Result<i64> {
         let newest: Option<i64> = {

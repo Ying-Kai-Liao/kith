@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'b883d572d2a96c6c7220db1396d72b3f77575767efa031d2d4973a1d061676d5'
+export const CONTRACT_SHA256 = '73f080af51a49e9ffbd6ddc06501cc4002fb10df3e48388d71adac60308e4a67'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -745,7 +745,7 @@ export interface MyRoomMember {
   you: boolean
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). */
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). */
 export interface MyRoom {
   id: string
   name: string
@@ -755,6 +755,7 @@ export interface MyRoom {
   stay: number
   members?: MyRoomMember[] | null
   welcome?: Welcome | null
+  unread?: number | null
 }
 
 /** The group rooms a person is in right now. */
@@ -2672,7 +2673,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Welcome: { fields: { ownerName: 'string?', items: '[WelcomeItem]', starters: '[string]' }, mayOmit: ['ownerName'] },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
     MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool' } },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome'] },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
     RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },

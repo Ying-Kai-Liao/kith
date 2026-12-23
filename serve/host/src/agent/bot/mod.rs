@@ -110,8 +110,9 @@ pub enum Cmd {
     /// The group's room turns stopped: drop its queued turns, stop a running one.
     CancelGroup {
         chat: String,
-        /// Only this conversation's turns (a member stopping their own); `None` is the whole group's.
-        conversation: Option<String>,
+        /// Only the turns these people's messages started or asked for (a member stopping their own: every id of theirs;
+        /// a conversation's turns and a held turn both carry the person as `author`); `None` is the whole group's.
+        authors: Option<Vec<String>>,
     },
     Stop,
     /// A person's project access may have shrunk (a leave, a pause, an un-share, a room's project cleared or changed):

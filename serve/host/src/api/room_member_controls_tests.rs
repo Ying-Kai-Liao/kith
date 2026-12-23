@@ -188,3 +188,64 @@ async fn a_new_session_in_a_room_stays_the_owners_and_an_unseated_person_gets_no
     call(&r, &Caller::Local, "stop", json!({"botId": room})).await.unwrap();
     call(&r, &Caller::Local, "markRead", json!({"botId": room})).await.unwrap();
 }
+
+/// Tom, a second person let into the room with the same agent (a real seat, not a name written on a row).
+async fn tom_joins(r: &Rig, room: &str) -> Caller {
+    let made =
+        call(r, &Caller::Local, "createInvite", json!({"name": "Tom", "agents": {"house": "member"}})).await.unwrap();
+    let listed = [Listed {
+        membership_id: "mem_tom".into(),
+        user_id: "user_tom".into(),
+        invite_id: made["inviteId"].as_str().unwrap().to_owned(),
+        ..Default::default()
+    }];
+    members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
+    let phone = r.device("tom-phone", Some("tom"));
+    call(r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "tom"})).await.unwrap();
+    phone
+}
+
+fn stamped(r: &Rig, room: &str, kind: EntryKind, data: &Value, from_gen: i64) -> String {
+    r.hub.store.insert_entry_from_gen(&Lane::main(room), kind, 1, data, 1, from_gen).unwrap().id
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn another_seated_member_can_not_stop_unsend_or_mark_read_for_them() {
+    let (r, room, sam, stay) = rig().await;
+    let tom = tom_joins(&r, &room).await;
+    // Sam's turn is open in the main chat, and he has a message that can be taken back.
+    let sams_turn = r.hub.store.open_conversation(&Lane::main(&room), 10, "sam").unwrap().id;
+    let note = json!({"text": "mine", "status": "cancelled", "sender": {"person": "sam", "name": "Sam"}});
+    let mine = stamped(&r, &room, EntryKind::User, &note, stay);
+
+    call(&r, &tom, "stop", json!({"botId": room})).await.unwrap();
+    assert_eq!(state(&r, &sams_turn), ConvState::Open, "Tom's stop is not Sam's");
+    let e = call(&r, &tom, "unsend", json!({"botId": room, "entryId": mine})).await.unwrap_err();
+    assert!(denied(&e), "{e}");
+    call(&r, &sam, "unsend", json!({"botId": room, "entryId": mine})).await.unwrap();
+
+    let first = stamped(&r, &room, EntryKind::Agent, &json!({"text": "one", "final": true}), stay);
+    call(&r, &sam, "markRead", json!({"botId": room})).await.unwrap();
+    let sams = r.hub.store.room_read_through(&room, "sam");
+    assert_eq!(sams, r.hub.store.entry(&first).unwrap().seq);
+    let second = stamped(&r, &room, EntryKind::Agent, &json!({"text": "two", "final": true}), stay);
+    call(&r, &tom, "markRead", json!({"botId": room})).await.unwrap();
+    assert_eq!(r.hub.store.room_read_through(&room, "sam"), sams, "Tom's mark is his own");
+    assert_eq!(r.hub.store.room_read_through(&room, "tom"), r.hub.store.entry(&second).unwrap().seq);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn my_rooms_counts_what_a_member_has_not_read_and_a_leave_drops_the_marker() {
+    let (r, room, phone, stay) = rig().await;
+    let unread = |v: &Value| v["rooms"][0]["unread"].as_i64().unwrap();
+    stamped(&r, &room, EntryKind::Agent, &json!({"text": "a", "final": true}), stay);
+    // From before their stay: never theirs to count.
+    stamped(&r, &room, EntryKind::Agent, &json!({"text": "old", "final": true}), stay - 1);
+    assert_eq!(unread(&call(&r, &phone, "myRooms", json!({})).await.unwrap()), 1);
+    call(&r, &phone, "markRead", json!({"botId": room})).await.unwrap();
+    assert_eq!(unread(&call(&r, &phone, "myRooms", json!({})).await.unwrap()), 0);
+    call(&r, &phone, "leaveRoom", json!({"room": room})).await.unwrap();
+    assert_eq!(r.hub.store.room_read_through(&room, "sam"), 0, "a leave drops the marker");
+}

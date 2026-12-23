@@ -588,9 +588,9 @@
       "fields": { "name": "string", "owner": "bool", "you": "bool" }
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?" },
-      "mayOmit": ["agentList", "ownerName", "members", "welcome"]
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).",
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
@@ -1073,7 +1073,7 @@
       "result": "BotAnswer"
     },
     "send": {
-      "doc": "A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.",
+      "doc": "A message in their own chat, or in a group room they are in (text, their own uploads as attachments, a reply in a thread of the room (threadId, a message of the main chat they are shown), and pasted; newTask is accepted and means nothing there, a room has no tasks; no project or folder). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.",
       "who": ["member"],
       "params": {
         "botId": "string",
@@ -1109,25 +1109,25 @@
       "result": "Entries"
     },
     "newSession": {
-      "doc": "The agent starts a new session.",
+      "doc": "The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.",
       "who": ["member"],
       "params": { "botId": "string" },
       "result": "Empty"
     },
     "unsend": {
-      "doc": "Takes back a message that still waits for its turn.",
+      "doc": "Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).",
       "who": ["member"],
       "params": { "botId": "string", "entryId": "string" },
       "result": "MaybeEntry"
     },
     "markRead": {
-      "doc": "Marks the chat read, or the thread threadId; all marks every place.",
+      "doc": "Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.",
       "who": ["member"],
       "params": { "botId": "string", "threadId": "string?", "all": "bool?" },
       "result": "Empty"
     },
     "stop": {
-      "doc": "Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere.",
+      "doc": "Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere. In a group room they are in: only the turns their own messages started (or asked of an agent for them); the owner's and other people's go on.",
       "who": ["member"],
       "params": { "botId": "string", "threadId": "string?", "all": "bool?" },
       "result": "Empty"
