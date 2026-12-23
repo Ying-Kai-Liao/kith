@@ -289,6 +289,8 @@ public final class OwnAccountConnectModel {
         // Looked at before the page opens, while the sign-in can't have ended: it tells whether the host lists this
         // attempt or an older account in its place. A later look may be too late, the app sleeps behind the browser.
         let before = (try? await host.myAccounts())?.accounts.first { $0.connector == service.connector }
+        // The sheet was closed while the page was being made: don't send the person to a browser they didn't ask for.
+        if Task.isCancelled { phase = .intro; return }
         open(url)
         phase = .waiting(url)
         await wait(url, before: before?.state)
