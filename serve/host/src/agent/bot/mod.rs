@@ -20,6 +20,8 @@
 
 mod call_model;
 mod compaction;
+#[cfg(test)]
+mod expiry_tests;
 mod failover;
 mod files;
 mod hq;
@@ -123,6 +125,10 @@ pub enum Cmd {
     Permission {
         entry_id: String,
         option_id: Option<String>,
+    },
+    /// The card behind `entry_id` passed its deadline unanswered: the actor still holding its request answers it.
+    CardExpired {
+        entry_id: String,
     },
     NewSession,
     /// A new session for one thread of the bot's own chat (the task a plain message goes on with; see `Hub::send_cmd`).
@@ -522,7 +528,7 @@ struct Actor {
     /// A tool call completed in this attempt of the turn: it did something that can't be run again.
     attempt_effects: bool,
     /// Set when the turn ended out of usage with nowhere left to go: what to tell the user.
-    exhausted: Option<String>,
+    exhausted: Option<crate::agent::backups::OutText>,
     /// Connectors changed: restart the agent before the next turn so the
     /// session is resumed with the new MCP servers.
     tools_changed: bool,

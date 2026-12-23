@@ -40,6 +40,13 @@ final class InviteJoinModel: Identifiable {
         }
     }
 
+    /// Back to the invite, as before the person accepted: another account has to tap Join itself.
+    func reset() {
+        cancel()
+        accepted = false
+        state = InviteJoinState(.joining, computerId: link.computerId)
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
@@ -94,13 +101,22 @@ struct InviteJoinView: View {
 
     var body: some View {
         Group {
-            if model.accepted {
+            if model.accepted, state.step == .failed, InvitePreviewModel.refusedAsUsed(state.message) {
+                InviteOtherAccountView(
+                    items: model.preview.preview?.items ?? [],
+                    inviter: owner == "the owner" ? nil : owner,
+                    email: account.email, error: account.errorMessage)
+                    .onAppear { account.errorMessage = nil }
+                    // Switching accounts leaves `isSignedIn` as it was; only the id changes.
+                    .onChange(of: account.userID) { _, id in if id != nil { model.reset() } }
+            } else if model.accepted {
                 progressBody
             } else {
                 InvitePreviewView(model: model.preview, signedIn: account.isSignedIn, join: { model.accept() })
             }
         }
         .onChange(of: account.isSignedIn) { _, signedIn in
+            // A used invite waits for the person's tap on Join: it may not be theirs.
             if case .problem = model.preview.phase { return }
             if InviteJoin.shouldStart(signedIn: signedIn, started: model.accepted) { model.accept() }
         }

@@ -56,6 +56,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     Err(e) => tracing::warn!(error = format!("{e:#}"), person = id, "couldn't refresh the people copy"),
                 }
             }
+            // What it was before the CLI's write is not known here, so always sent.
+            resync_persons(hub, id).await;
             hub.auth_changed();
             json!({})
         }
@@ -442,11 +444,16 @@ fn finish_invite(hub: &Arc<Hub>, agents: &BTreeMap<String, String>, reserved: Re
     let web_link = web_origin.map(|o| format!("{o}/join#c={cid}&i={invite_id}&t={token}"));
     // The cloud's page opens the app (or says how to get it); the token stays in the fragment here too.
     let page_link = cloud_url.map(|u| format!("{}/i/{cid}/{invite_id}#t={token}", cloud::links_base(&u)));
-    // `link` is what the share sheets show: the web link (a configured web client), else the page link, else the app link.
-    let link = web_link.as_deref().or(page_link.as_deref()).unwrap_or(&app_link);
+    let link = shared_link(page_link.as_deref(), web_link.as_deref(), &app_link);
     Ok(json!({"inviteId": invite_id, "link": link, "appLink": app_link, "kithLink": app_link, "webLink": web_link,
         "pageLink": page_link,
         "expiresAt": invite.expires_at, "personId": person}))
+}
+
+/// What the share sheets show as `link`: the page link first, because it opens the installed app (the page offers the
+/// browser join to everyone else); then the web link (a configured web client); else the app link.
+pub(super) fn shared_link<'a>(page: Option<&'a str>, web: Option<&'a str>, app: &'a str) -> &'a str {
+    page.or(web).unwrap_or(app)
 }
 
 /// The invites, each with the rooms it names and whether each is done (joined, or the room was gone). A part not done
@@ -688,6 +695,14 @@ async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
     }
 }
 
+/// Tells `id`'s open apps to read again: after a change of their agents, the events that would say so (a stopped run's
+/// last state included) are no longer theirs to hear. `persons` picks the streams (`roles::route`) and is never sent.
+async fn resync_persons(hub: &Hub, id: &str) {
+    let persons = crate::remote::core_revokes::held_under(id).await;
+    // No open stream is fine.
+    let _ = hub.events.send(json!({"type": "resync", "persons": persons}));
+}
+
 async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let id = str_arg(b, "personId")?;
     let bin = auth_bin().await?;
@@ -695,11 +710,15 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let changed_agents = !b["agents"].is_null();
     let mut warnings: Vec<String> = Vec::new();
     let mut lost_agent = false;
+    // What their apps were told they may use differs, so they are told to read again.
+    let mut tell = false;
     let mut projects_changed = false;
     {
         let _w = AUTH_WRITES.lock().await;
         if changed_agents {
             let want = roles_of(&b["agents"])?;
+            let copy = || hub.store.person(id).map(|p| p.agents);
+            let before = copy();
             // What kith-auth says they hold by their own row, whoever made it (the owner may have added one with the
             // CLI): a read that fails stops here, before anything is changed. Until the switch the file is the
             // truth and the core a copy of it; on a switched host this read goes to the core.
@@ -762,6 +781,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
                 }
             }
             hub.store.set_person_made(id, &made)?;
+            // A role change shows only in the copy; an agent the `*` row still reaches, only in `lost_agent`.
+            tell = lost_agent || copy() != before;
         }
         if !b["projects"].is_null() {
             let projects: Vec<String> =
@@ -776,6 +797,10 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     if changed_agents {
         enforce_person_access(hub, id, lost_agent).await;
+        // After the rows are written and the runs stopped, so what they read again is the new state.
+        if tell {
+            resync_persons(hub, id).await;
+        }
         // The cards of what was shared hear the change (shareChanged, shareStopped), and an invite nobody can use goes.
         super::share::after_access_change(hub, id).await;
     }

@@ -346,7 +346,14 @@ impl Core {
                 Pick::Primary => (None, Backups::primary(&chain).map(|e| e.id.clone()).unwrap_or_default()),
                 Pick::Backup(entry) => (Some(entry.id.clone()), entry.id),
                 Pick::AllOut(outs) => {
-                    let text = format!("⚠️ {}", self.backups.all_out_text(&outs));
+                    let out = self.backups.all_out_text(&outs);
+                    // The full text names accounts: only for the owner's own one-to-one, which nobody else reads.
+                    let text = if owner && private_flag == Some(true) {
+                        format!("⚠️ {out}")
+                    } else {
+                        tracing::warn!(agent, error = %out, "out of usage");
+                        format!("⚠️ {}", out.for_person())
+                    };
                     self.say(ad, conv, agent, &text, None).await;
                     return Ok(Ended::Done);
                 }

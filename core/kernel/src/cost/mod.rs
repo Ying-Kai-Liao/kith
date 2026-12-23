@@ -21,6 +21,8 @@ mod ledger;
 pub(crate) mod pyfmt;
 mod rekey;
 mod reports;
+#[cfg(test)]
+mod sync_tests;
 mod tag;
 #[cfg(test)]
 mod tests;

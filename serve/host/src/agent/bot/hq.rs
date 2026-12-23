@@ -150,7 +150,7 @@ pub(crate) async fn background_env(
         &room,
         &hq::Members::Unknown,
         None,
-        None,
+        &[],
         None,
         None,
     )
@@ -704,12 +704,11 @@ impl Actor {
                     room_target = folder::for_person_run(target, true, room_projects.as_deref(), &[], &self.cfg.cwd);
                     &room_target
                 }
-                Some(p) if self.hub.store.person(p).is_some() => {
-                    let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
-                    room_target = folder::for_person_run(target, false, None, &own, &self.cfg.cwd);
+                Some(p) => {
+                    room_target = folder::for_own_chat(&self.hub.store, target, p, &self.cfg.cwd).await;
                     &room_target
                 }
-                _ => target,
+                None => target,
             };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
@@ -748,17 +747,12 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
-            // A person's run in a group room opens the room's upload folder (the kernel boxes it to its own folders otherwise).
-            let room_files = self
-                .memory_room()
-                .filter(|_| person.is_some())
-                .and_then(|group| self.hub.store.bot(&group).ok().flatten())
-                .filter(|row| !row.deleted && row.config.is_group())
-                .map(|row| {
-                    let dir = crate::chat::uploads::root(&row.config);
-                    let _ = std::fs::create_dir_all(&dir);
-                    dir
-                });
+            // A person's run in a group room reads the room files its turn's people may see (the kernel boxes it to its own
+            // folders otherwise). From the turn's own basis, never the room as it is by now.
+            let room_files = match person.as_deref() {
+                Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
+                None => Vec::new(),
+            };
             match hq::launch(
                 bin,
                 &agent,
@@ -769,7 +763,7 @@ impl Actor {
                 &room,
                 &members,
                 room_projects.as_deref(),
-                room_files.as_deref(),
+                &room_files,
                 access.as_ref(),
                 engine.as_ref(),
             )

@@ -126,10 +126,11 @@ mod tests {
     use crate::agent::acp::Incoming;
     use std::sync::Arc;
 
-    /// Answers `session/set_config_option` for a model or effort; a value `refused` gets an error, `silent` nothing,
-    /// and on `exit` the agent goes away.
+    /// Answers `session/set_config_option` for a model or effort; a value `refused` or `high` for the model `stubborn`
+    /// gets an error, `silent` nothing, and on `exit` the agent goes away.
     const AGENT: &str = r#"
 import json, sys
+model = None
 for line in sys.stdin:
     m = json.loads(line)
     p = m.get("params", {})
@@ -139,7 +140,9 @@ for line in sys.stdin:
     if p.get("value") == "exit":
         sys.exit(1)
     reply = {"jsonrpc": "2.0", "id": m["id"]}
-    if p.get("value") == "refused":
+    if p.get("configId") == "model":
+        model = p.get("value")
+    if p.get("value") == "refused" or (model == "stubborn" and p.get("value") == "high"):
         reply["error"] = {"code": -32602, "message": "Invalid params"}
     else:
         levels = ["low", "xhigh"] if p.get("value") == "small" else ["low", "high", "max"]
@@ -167,9 +170,26 @@ for line in sys.stdin:
         }
 
         async fn select(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+            self.select_listing(&[], model, effort).await
+        }
+
+        /// [`Self::select`] on a session whose own answer lists these effort levels (none: no effort option).
+        async fn select_listing(
+            &self,
+            levels: &[&str],
+            model: Option<&str>,
+            effort: Option<&str>,
+        ) -> Result<Vec<String>> {
             let cfg: BotConfig =
                 serde_json::from_value(json!({"id": "b1", "name": "house", "backend": "codex"})).unwrap();
-            let res = json!({"configOptions": [{"id": "model", "category": "model", "type": "select", "options": []}]});
+            let mut res =
+                json!({"configOptions": [{"id": "model", "category": "model", "type": "select", "options": []}]});
+            if !levels.is_empty()
+                && let Some(options) = res["configOptions"].as_array_mut()
+            {
+                let values: Vec<Value> = levels.iter().map(|v| json!({"value": v})).collect();
+                options.push(json!({"id": "reasoning_effort", "category": "thought_level", "options": values}));
+            }
             select(&self.acp, &res, "s1", &cfg, model, effort).await
         }
 
@@ -203,19 +223,27 @@ for line in sys.stdin:
     #[tokio::test]
     async fn a_refused_model_is_a_notice_and_the_effort_is_still_set_if_offered() {
         let fake = Fake::start();
-        let notices = fake.select(Some("refused"), Some("high")).await.unwrap();
+        let notices = fake.select_listing(&["low", "high"], Some("refused"), Some("high")).await.unwrap();
         assert_eq!(notices.len(), 1);
         assert!(notices[0].starts_with("Couldn't select model refused"), "{notices:?}");
-        // The session's answer listed no effort option, so none is sent.
-        assert_eq!(fake.calls(), [call("model", "refused")]);
+        assert_eq!(fake.calls(), [call("model", "refused"), call("reasoning_effort", "high")]);
     }
 
     #[tokio::test]
-    async fn a_refused_effort_is_a_notice() {
+    async fn an_effort_the_model_does_not_list_is_a_notice_and_is_not_sent() {
         let fake = Fake::start();
-        let notices = fake.select(Some("big"), Some("refused")).await.unwrap();
-        assert_eq!(notices, ["This model has no effort refused. This chat goes on without it."]);
+        let notices = fake.select(Some("big"), Some("medium")).await.unwrap();
+        assert_eq!(notices, ["This model has no effort medium. This chat goes on without it."]);
         assert_eq!(fake.calls(), [call("model", "big")]);
+    }
+
+    #[tokio::test]
+    async fn a_listed_effort_the_agent_refuses_is_a_notice() {
+        let fake = Fake::start();
+        let notices = fake.select(Some("stubborn"), Some("high")).await.unwrap();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].starts_with("Couldn't set effort high"), "{notices:?}");
+        assert_eq!(fake.calls(), [call("model", "stubborn"), call("reasoning_effort", "high")]);
     }
 
     #[tokio::test]

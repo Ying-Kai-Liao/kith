@@ -98,12 +98,13 @@ async function resolvePackages($: EngineInterface, kith: string): Promise<Record
 
 // One line on where this session sits among the user's projects (bin/project-id --info, --children), or '' for a
 // project with no parent, home or children. In a repo: its parents and their files. At a parent: what it holds.
+// The project is the folder's for the owner; anyone else's run has only its own (KITH_PROJECT).
 async function projectContext($: EngineInterface, kith: string, cwd: string): Promise<string> {
   const run = async (...args: string[]) => {
     const r = await $.process.run([`${kith}/bin/project-id`, ...args], { timeoutMs: 10_000 })
     return r.exitCode === 0 ? r.stdout.trim() : null
   }
-  const id = await run(cwd)
+  const id = (await runPerson($)) === '' ? await run(cwd) : await $.env.get('KITH_PROJECT')
   if (!id) return ''
   const rows = (out: string | null) => (out ? out.split('\n').map((l) => l.split('\t')) : [])
   const chain = rows(await run('--info', id))
@@ -311,7 +312,13 @@ export const register: Register = (on, options) => {
 
     const named = /^<(?:kith|hq) project="([a-z0-9][a-z0-9._-]*)"\/>\n?/.exec(e.prompt)
     let project = named?.[1] ?? ''
-    if (!project) {
+    // Anyone but the owner: the only project a helper may get is the run's own (KITH_PROJECT, which bin/kith sets from what
+    // the host or owner named). This hook runs outside their sandbox, so neither a name in the prompt nor the folder counts.
+    const who = await runPerson($)
+    if (who !== '') {
+      const own = (await $.env.get('KITH_PROJECT')) ?? ''
+      project = !project || project === own ? own : ''
+    } else if (!project) {
       const found = await $.process.run([`${kith}/bin/project-id`, cwd], { timeoutMs: 10_000 })
       project = found.exitCode === 0 ? found.stdout.trim() : ''
     }
@@ -327,7 +334,6 @@ export const register: Register = (on, options) => {
     // Whose memory the helper gets: what kith_facets.py loads (memory and the project's start files), as bin/kith does
     // for the same run. The owner's: kind owner, or the agent's MEMORY.md alone when the load fails. Anyone else's: that
     // person (a bot guest, bot-*, is a guest), failing closed: no memory, never the owner's.
-    const who = await runPerson($)
     let memoryBlock = ''
     let sessionsDir = who === null ? '' : `${layout(agent, kith, who).mem}/sessions`
     if (who === '') {
@@ -380,7 +386,7 @@ export const register: Register = (on, options) => {
     const startedMs = Date.now()   // before the spawn: a spawn that waits for the run must not date its files before it
     const started = await next({ ...e, prompt })
     if (started.agentId) {
-      spawned.set(started.agentId, { agent, project, isNamed: !!named, cwd, task, startedMs, sessionsDir })
+      spawned.set(started.agentId, { agent, project, isNamed: !!named || who !== '', cwd, task, startedMs, sessionsDir })
       const effort = agentEffort.get(agent)
       if (effort) runningEffort.set(started.agentId, effort)
     }
@@ -446,11 +452,15 @@ export const register: Register = (on, options) => {
     const agents = Object.keys(installed).sort()
 
     if (words.length === 0) {
-      const project = await $.process.run([`${kith}/bin/project-id`, await $.session.cwd()])
+      let here = (await $.env.get('KITH_PROJECT')) ?? ''
+      if ((await runPerson($)) === '') {
+        const found = await $.process.run([`${kith}/bin/project-id`, await $.session.cwd()])
+        here = found.exitCode === 0 ? found.stdout.trim() : ''
+      }
       return {
         text:
           `kith agents: ${agents.join(', ')}\n` +
-          `project here: ${project.exitCode === 0 ? project.stdout.trim() : 'none'}\n` +
+          `project here: ${here || 'none'}\n` +
           'Delegate with /kith <agent> [-p project] <task>.',
       }
     }

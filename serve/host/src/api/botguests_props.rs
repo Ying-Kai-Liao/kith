@@ -1410,10 +1410,15 @@ fn a_bot_is_sent_only_its_own_conversations() {
                 "botId": chat_id, "threadId": thread_id,
             });
             let kind = KINDS[e.kind];
-            let v = json!({"type": kind, "rev": 4, "entry": entry, "bot": {"id": chat_id, "cwd": SECRET}, "call": {"botId": chat_id}});
+            let mut v = json!({"type": kind, "rev": 4, "entry": entry, "bot": {"id": chat_id, "cwd": SECRET}, "call": {"botId": chat_id}});
+            // Half the resyncs name people (their agents changed): those are never a bot's.
+            let named = kind == "resync" && secret % 2 == 1;
+            if named {
+                v["persons"] = json!(["p1"]);
+            }
             let out = roles::event_for_bot(&feed.store, bot_id, v.clone());
             match kind {
-                "resync" => prop_assert_eq!(out, Some(v)),
+                "resync" => prop_assert_eq!(out, (!named).then_some(v)),
                 "entry" => {
                     let own = chat_id == own_chat && thread_id == own_thread;
                     let active = e.to != 2;

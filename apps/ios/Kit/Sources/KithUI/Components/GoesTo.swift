@@ -36,6 +36,13 @@ public struct GoesTo: Sendable {
     /// A message needs words; an unknown @name goes nowhere (it would otherwise reach the wrong agent).
     public var canSend: Bool { target != nil && !text.isEmpty }
 
+    public var searchHint: String {
+        if how == .unknown { return "Check the agent name after @." }
+        guard let target else { return "No matches. Try another name or thread title." }
+        guard !text.isEmpty else { return "Type a message after the agent name." }
+        return "No matches. Tap Send to start a new session with \(target.name)."
+    }
+
     /// Pick order: @mention > the agent of the selected chat > the most recent chat's agent > the first agent.
     /// `agents` must be the owner's own agents only (no groups, no outside bots). Alternatives are the next two most
     /// recent distinct agents after the pick. `override` is an agent the user tapped in the pill.
@@ -66,8 +73,7 @@ public struct GoesTo: Sendable {
     }
 }
 
-/// "Goes to: coder · new session", in the home box while text is typed. Tapping it offers the two next most recent
-/// agents and then everyone. An @name picks the agent on its own; an unknown @name shows no pill.
+/// Show each destination once, in recency order. A typed @name fixes the recipient.
 public struct GoesToPill: View {
     let route: GoesTo
     let onPick: (String) -> Void
@@ -82,10 +88,6 @@ public struct GoesToPill: View {
     public var body: some View {
         if let target = route.target {
             Menu {
-                ForEach(route.alternatives, id: \.key) { agent in
-                    Button(agent.name) { onPick(agent.key) }
-                }
-                Divider()
                 ForEach(route.all, id: \.key) { agent in
                     Button { onPick(agent.key) } label: {
                         if agent.key == target.key { Label(agent.name, systemImage: "checkmark") } else { Text(agent.name) }

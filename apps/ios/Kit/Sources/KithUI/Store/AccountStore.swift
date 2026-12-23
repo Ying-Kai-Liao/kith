@@ -193,6 +193,7 @@ public final class AccountStore {
             let list = try await cloud.computers()
             guard !retired else { return }
             if list != cloudComputers { Motion.animate { cloudComputers = list } }
+            noteRoles()
             restoreCloudRoutes()
             // Signed in, ask every account computer this device can't use yet for access, without
             // a tap. Computers set to auto-approve let it straight in; the others show the code.
@@ -376,6 +377,7 @@ public final class AccountStore {
     public func keepInvite(_ invite: StoredInvite, for id: ComputerID) throws {
         try inviteTokens.keep(invite, for: id)
         memberComputers.insert(id)
+        noteRole(id)
     }
 
     /// Asks a computer the account just joined for access. Returns false while the computer is offline: it is asked
@@ -385,6 +387,7 @@ public final class AccountStore {
         let list = try await cloud.computers()
         guard !retired else { throw CancellationError() }
         if list != cloudComputers { Motion.animate { cloudComputers = list } }
+        noteRoles()
         restoreCloudRoutes()
         guard let target = list.first(where: { $0.computerId == id }) else {
             throw CloudError(status: 404, code: "notFound", message: "That computer isn't in your account yet. Try the link again in a moment.")
@@ -484,8 +487,20 @@ public final class AccountStore {
         if inviteTokens.stored(for: id) != nil { memberComputers.insert(id) }
         store.inviteTokens = inviteTokens
         stores[id] = store
+        noteRole(id)
         store.cloudName = cloudComputers.first { $0.computerId == id }?.name
         if isActive { store.setActive(true) }
+    }
+
+    /// Hands a computer's store the role for the time it has no hello to ask. Where neither the cloud nor an invite
+    /// says anything it is left alone, so the cached role stands.
+    private func noteRole(_ id: ComputerID) {
+        guard memberComputers.contains(id) || cloudComputers.contains(where: { $0.computerId == id }) else { return }
+        stores[id]?.knownMember = role(for: id) == .member
+    }
+
+    private func noteRoles() {
+        for id in stores.keys { noteRole(id) }
     }
 
     private func close(_ id: ComputerID) {

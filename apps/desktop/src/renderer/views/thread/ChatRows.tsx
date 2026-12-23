@@ -393,6 +393,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
 
 function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking: boolean; hovering: boolean }) {
   const store = useStore()
+  const [editing, setEditing] = useState(false)
   switch (entry.data.status) {
     case 'sending':
       return <Text size="caption2" tone="tertiary">Sending…</Text>
@@ -400,6 +401,14 @@ function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking:
       return (
         <HStack as="span" gap={2}>
           <Text size="caption2" tone="tertiary">{queuedLine(entry.data.waitsFor, botWorking)}</Text>
+          {store.isOwner && entry.data.text && !entry.data.attachments?.length && !entry.data.pasted?.length && !store.composerDrafts.get(entry.botId) && (
+            <button className="queued-edit" disabled={editing} onClick={async () => {
+              if (store.composerDrafts.get(entry.botId)) return store.setError('Finish your current draft before editing a queued message.')
+              setEditing(true)
+              if (await store.editQueued(entry)) targetsOf(store).set(entry.botId, entry.data.task ? 'new' : taskOf(entry))
+              setEditing(false)
+            }}>Edit</button>
+          )}
           <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} />
         </HStack>
       )

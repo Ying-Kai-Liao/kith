@@ -132,7 +132,7 @@ function Gallery() {
         </Frame>
         <Frame id="someone-new" title="Share Designer · Someone new">
           <ModalHeader title="Share Designer" subtitle="Link ready" />
-          <SomeoneNewLink invite={{ inviteId: 'inv', link: 'https://kithbot.app/i/mac-1/inv_1#t=abcdefghijkl', expiresAt: Date.now() + 7 * 86_400_000, personId: 'guest-1a2b3c' }} onDone={() => {}} />
+          <SomeoneNewLink agent="Designer" invite={{ inviteId: 'inv', link: 'https://kithbot.app/i/mac-1/inv_1#t=abcdefghijkl', expiresAt: Date.now() + 7 * 86_400_000, personId: 'guest-1a2b3c' }} onDone={() => {}} />
         </Frame>
       </div>
       <div>

@@ -174,7 +174,6 @@ public struct OwnAccountConnectSheet: View {
     let done: () -> Void
     @Environment(\.openURL) private var openURL
     @Environment(\.dismissModal) private var dismiss
-    @State private var polling: Task<Void, Never>?
 
     public init(model: OwnAccountConnectModel, owner: String, computer: String, name: @escaping (String) -> String, done: @escaping () -> Void) {
         self.model = model
@@ -194,12 +193,12 @@ public struct OwnAccountConnectSheet: View {
             switch model.phase {
             case .intro, .starting: intro
             case .waiting(let url), .tooLong(let url): waiting(url)
-            case .done(let email, let refused): finished(email: email, refused: refused)
+            case .done(let email, let failed): finished(email: email, failures: failed)
             case .failed: failed
             }
         }
         .background(Palette.background)
-        .onDisappear { polling?.cancel(); done() }
+        .onDisappear { model.stop(); done() }
     }
 
     private var starting: Bool { model.phase == .starting }
@@ -262,19 +261,19 @@ public struct OwnAccountConnectSheet: View {
         }
     }
 
-    private func begin() {
-        polling?.cancel()
-        polling = Task { await model.start { openURL($0) } }
-    }
+    private func begin() { model.begin { openURL($0) } }
 
     private func waiting(_ url: URL) -> some View {
         let long: Bool = { if case .tooLong = model.phase { true } else { false } }()
         return CardForm {
             CardSection(footer: long ? nil : "This updates by itself when you're done.") {
-                Text(long ? "Still waiting. Open the sign-in page again, or close this and try later." : "Sign in to \(service.name) in your browser.")
+                Text(long ? OwnAccountWords.stillWaiting : "Sign in to \(service.name) in your browser.")
                     .foregroundStyle(Palette.text)
-                Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
-                if !long {
+                if long {
+                    // A new page: the old address may be spent, and the host makes a fresh one on every start.
+                    Button("Try again", systemImage: "arrow.clockwise") { begin() }.buttonStyle(.secondary)
+                } else {
+                    Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
                     HStack(spacing: 8) {
                         Spinner()
                         Text("Waiting for Google…").foregroundStyle(Palette.secondary)
@@ -284,23 +283,49 @@ public struct OwnAccountConnectSheet: View {
         }
     }
 
-    private func finished(email: String?, refused: [String]) -> some View {
-        let used = model.chosen.filter { !refused.contains($0) }
+    private func finished(email: String?, failures: [OwnUseFailure]) -> some View {
+        let used = model.chosen.filter { agent in !failures.contains { $0.agent == agent } }
+        // Never a done mark while nobody can use it.
+        let nobody = used.isEmpty && !failures.isEmpty
+        let canRetry = failures.contains { $0.refusal == nil }
         return VStack(spacing: 0) {
             CardForm {
                 CardSection {
-                    Label {
-                        Text(used.isEmpty ? "Connected." : "Connected. \(OwnAccountWords.list(used.map(name))) can read your Drive now.").foregroundStyle(Palette.text)
-                    } icon: { DoneMark() }
+                    if nobody {
+                        Label {
+                            Text(OwnAccountWords.connectedNoAgent).foregroundStyle(Palette.text)
+                        } icon: { Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.attention) }
+                    } else {
+                        Label {
+                            Text(OwnAccountWords.connected(used.map(name))).foregroundStyle(Palette.text)
+                        } icon: { DoneMark() }
+                    }
                     Text("\(email ?? service.name) · read only").font(.subheadline).foregroundStyle(Palette.secondary)
-                    ForEach(refused, id: \.self) { agent in
-                        Text("\(name(agent)): \(owner) turned this off").font(.subheadline).foregroundStyle(Palette.attention)
+                    ForEach(failures, id: \.agent) { failure in
+                        Text("\(name(failure.agent)): \(failure.refusal ?? OwnAccountWords.notReached(computer: computer))")
+                            .font(.subheadline).foregroundStyle(Palette.attention)
                     }
                 }
             }
-            Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
-                .buttonStyle(.ink)
-                .padding(.horizontal, 20).padding(.bottom, 8)
+            VStack(spacing: 8) {
+                if canRetry {
+                    Button { Task { await model.retryUse() } } label: {
+                        ZStack {
+                            Text("Try again").opacity(model.retrying ? 0 : 1)
+                            if model.retrying { Spinner(size: 18) }
+                        }
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.ink)
+                    .disabled(model.retrying)
+                    Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.secondary)
+                } else {
+                    Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
+                        .buttonStyle(.ink)
+                }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 8)
         }
     }
 

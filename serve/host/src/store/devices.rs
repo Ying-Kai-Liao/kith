@@ -63,6 +63,34 @@ pub struct PushTicket {
 const DEVICE_COLS: &str =
     "key, name, platform, source, grant_id, scopes, lease_until, created_at, last_seen_at, person_id";
 
+/// The device's one alert ticket row, inside the caller's transaction.
+fn insert_push_ticket(
+    tx: &rusqlite::Transaction,
+    ticket: &str,
+    device_key: &str,
+    push_key: Option<&str>,
+    ctx: Option<&str>,
+    name: &str,
+) -> Result<()> {
+    // Relay tickets use a random nonce; registering again must replace this device's old ticket, but not the
+    // PushKit one next to it: that arrives in a call of its own.
+    let voip: Option<String> = tx
+        .query_row(
+            "SELECT voip_ticket FROM push_tickets WHERE device_key = ?1 AND voip_ticket IS NOT NULL LIMIT 1",
+            [device_key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    tx.execute("DELETE FROM push_tickets WHERE device_key = ?1", [device_key])?;
+    tx.execute(
+        "INSERT INTO push_tickets(ticket, device_key, push_key, ctx, name, created_at, voip_ticket)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(ticket) DO UPDATE SET device_key = ?2, push_key = ?3, ctx = ?4, name = ?5, voip_ticket = ?7",
+        params![ticket, device_key, push_key, ctx, name, now_ms(), voip],
+    )?;
+    Ok(())
+}
+
 fn row_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
     let source: String = r.get(3)?;
     let scopes: String = r.get(5)?;
@@ -280,24 +308,52 @@ impl Store {
     ) -> Result<()> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
-        // Relay tickets use a random nonce; registering again must replace this device's old ticket, but not the
-        // PushKit one next to it: that arrives in a call of its own.
-        let voip: Option<String> = tx
-            .query_row(
-                "SELECT voip_ticket FROM push_tickets WHERE device_key = ?1 AND voip_ticket IS NOT NULL LIMIT 1",
-                [device_key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        tx.execute("DELETE FROM push_tickets WHERE device_key = ?1", [device_key])?;
-        tx.execute(
-            "INSERT INTO push_tickets(ticket, device_key, push_key, ctx, name, created_at, voip_ticket)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(ticket) DO UPDATE SET device_key = ?2, push_key = ?3, ctx = ?4, name = ?5, voip_ticket = ?7",
-            params![ticket, device_key, push_key, ctx, name, now_ms(), voip],
-        )?;
+        insert_push_ticket(&tx, ticket, device_key, push_key, ctx, name)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A member's registration, both tickets at once. False, with nothing written, when the device row is no longer
+    /// `person`'s (revoked while the call ran) or another device holds one of the tickets: a member must not move or
+    /// overwrite someone else's row. Activity tickets count, because a dead ticket takes its activity rows with it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_member_push_ticket(
+        &self,
+        person: &str,
+        ticket: &str,
+        voip: Option<&str>,
+        device_key: &str,
+        push_key: Option<&str>,
+        ctx: Option<&str>,
+        name: &str,
+    ) -> Result<bool> {
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        let theirs: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE key = ?1 AND person_id = ?2)",
+            [device_key, person],
+            |r| r.get(0),
+        )?;
+        if !theirs {
+            return Ok(false);
+        }
+        for t in std::iter::once(ticket).chain(voip) {
+            let held: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM push_tickets WHERE (ticket = ?1 OR voip_ticket = ?1) AND device_key != ?2)
+                     OR EXISTS(SELECT 1 FROM activity_tickets WHERE ticket = ?1 AND device_key != ?2)",
+                [t, device_key],
+                |r| r.get(0),
+            )?;
+            if held {
+                return Ok(false);
+            }
+        }
+        insert_push_ticket(&tx, ticket, device_key, push_key, ctx, name)?;
+        if let Some(voip) = voip {
+            tx.execute("UPDATE push_tickets SET voip_ticket = ?2 WHERE device_key = ?1", [device_key, voip])?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Keeps the `PushKit` ticket for a device that has an alert ticket row (registered first).

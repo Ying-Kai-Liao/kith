@@ -119,6 +119,20 @@ check "connectors available: state, missing and connected" \
 
 OUT=$(KITH_PERSON=somebody "$KITH" auth mcp-names echo); check "a guest's run gets the agent's needs only, not the owner's connects" "is \"d['mcpServers']\" '{}'"
 
+# a file the host writes for a guest's own account alone: nothing of the owner's runs or listings reads it
+cat > "$M/services/guestapp.json" <<'EOF2'
+{"description": "Guest app", "kind": "mcp",
+ "connector": {"id": "guestapp", "name": "Guest app", "kind": "composio", "auth": "signedIn", "guestOnly": true},
+ "mcp": {"command": "kith", "args": ["serve", "mcp", "composio", "--connector", "guestapp"]}, "secrets": []}
+EOF2
+"$KITH" echo connect guestapp >/dev/null 2>&1; check "guest-only file: the owner can't connect it" "[ $? != 0 ]"
+OUT=$("$KITH" connectors --json); check "guest-only file: not in the owner's available connectors" "is \"[r for r in d if r['name']=='guestapp']\" '[]'"
+# a row the owner was left with from a connection of their own that is gone
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["grants"]["echo"]["guestapp"]="guestapp/host"; json.dump(d,open(p,"w"))' "$KITH_AUTH"
+OUT=$("$KITH" auth mcp-config echo 2>"$T/err"); check "guest-only file: an owner run starts nothing on it" "is \"'guestapp' in d['mcpServers']\" False && grep -q 'guestapp left out' '$T/err'"
+OUT=$("$KITH" auth mcp-names echo); check "guest-only file: ... nor names it" "is \"'guestapp' in d['mcpServers']\" False"
+"$KITH" echo disconnect guestapp >/dev/null 2>&1; rm "$M/services/guestapp.json"
+
 # a service whose command resolves through the helper hook: the Mac folder is known to it
 OUT=$(echo '{"tool_name":"mcp__gmail__search"}' | "$KITH" auth helper-mcp mute ask)
 check "helper-mcp: a Mac connector's tool is gated for an agent without the grant" "echo '$OUT' | grep -q permissionDecision"
