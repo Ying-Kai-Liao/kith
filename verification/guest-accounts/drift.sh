@@ -13,7 +13,10 @@ set -euo pipefail
 # then DropOld (own_accounts.rs replace_older), with NoAccessLost and the broken row brk-replace-drop; MaxMine = 1 keeps
 # design-ren2 as it was. Not modelled: which of the two is kept when the newer one does not work (no account expires
 # here), and the remembered failed sign-in (it grants nothing).
-SYNC=dc90fa2f1d709de9718ce3fe9e3d52d14d72df0f
+# Re-read after merging main (ab7b3d6d1, model unchanged): the check before a Use (ready_for_use) is only stricter than
+# RequestGrant and takes an account RequestGrant may take; the guests' service file, `guestOnly` owner runs, the guest
+# tool and web fences and the apps' resync events are not modelled and write no row.
+SYNC=ab7b3d6d17752af40abfdbc03ee448b1d8c47410
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
