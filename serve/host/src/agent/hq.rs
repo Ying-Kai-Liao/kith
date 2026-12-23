@@ -1091,7 +1091,15 @@ pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return Vec::new() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return Vec::new() };
-    vec![crate::chat::uploads::root(&row.config)]
+    let root = crate::chat::uploads::root(&row.config);
+    store
+        .attached_uploads(&basis.room, basis.floor, basis.room_gen)
+        .into_iter()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| root.join(id))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .take(ROOM_FILES_MAX)
+        .collect()
 }
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
