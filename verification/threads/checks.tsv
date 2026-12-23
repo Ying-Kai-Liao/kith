@@ -9,6 +9,11 @@
 #   ReloadFresh (2026-12-14): the load under the claim ends on another session once per run; a session no turn has prompted is not tracked
 #   (the process loaded it or not is `ld`), and the conversation is the session, so the core's binding of a conversation to a session
 #   (a room's R-g conversation of an epoch) is RoomBind.tla's (verification/rooms), not this model's.
+#   STALE STARTS, an open gap in the code (core-stale-start OneWriter, a finding): a start that takes the claim without asking
+#   the host may name the session its chat has left, a raw session id for a main chat or a backup session (`kith <agent>
+#   --resume`: resolve does not know it) and `kith-sessions claim` / `terminal` (claim.external checks the claims, take-overs
+#   and warm processes of the id it is given, not where the chat is now). Every row but that one lets a start name `cur` only.
+#   The fix is planned in the core.
 #   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
@@ -35,6 +40,9 @@ atomic-takeover	PROPERTY	TakeoverOnlyWhenIdle	pass
 atomic-takeover	INVARIANT	NoForeignSignal	pass
 code-no-fork	PROPERTY	ResumeNeverWhileSendPending	fail
 code-no-fork	PROPERTY	CacheNeverStale	fail
+# a chat that left a session (main's own one-step reload, HostReloadFresh) and a start that names the one it left: it takes that
+# session's free claim while the host writes the new one (the known gap STALE STARTS above)
+core-stale-start	INVARIANT	OneWriter	fail
 # --- design: a bot gate that reads the summary field liveWriter -----------------
 design-bot-field	PROPERTY	BotRefusedWhileHeld	fail
 # --- what-if: the fixes the findings point at --------------------------------

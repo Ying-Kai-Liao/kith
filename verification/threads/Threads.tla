@@ -72,6 +72,8 @@ CONSTANTS
                            \* reload_under_claim); FALSE (broken): the prompt goes to that session, the claim names the old one
     ReloadFresh,           \* W reload_under_claim: the load under the claim may end on a session no turn has prompted (the claimed one has no
                            \* transcript, a restart made a new process): the lane moves to that session. FALSE in the rows that do not look at it
+    StartsLeft,            \* a start that takes the claim without asking the host (a raw session id, `kith-sessions claim` /
+                           \* `terminal`) may name the session the chat left in a reload, not only `cur`
     LostStop,              \* W abandon / End::Room: the stop may not reach the core (core down, a refusal) and the host forgets the
                            \* turn before its resend lands: FALSE in the rows that do not look at that gap (state space)
     CoreReaps,             \* X claims.rs end_gone (the daemon's tick): a running host turn claim whose process and group are gone
@@ -715,12 +717,13 @@ TermResolve(t) ==
 \* A fresh id or a fork at launch is a new session no thread names yet: it joins one only through the hook (TermHook).
 TermLaunch(t) ==
     /\ TS[t] = "fresh"
-    /\ \/ /\ FreshClaims => (Free(cur) /\ to = "none" /\ WarmOK(cur))
-          /\ cl' = IF FreshClaims /\ TermRegistersClaim THEN [cl EXCEPT ![cur] = t] ELSE cl
-          /\ UNCHANGED <<na, ev, ld, eng, ot>>
-       \/ /\ CoreWriter /\ OwnerNoAnswer /\ TermTakesLock /\ gate = "held"   \* kith-sessions claim / terminal, core_take NoAnswer
-          /\ na' = na \cup {t} /\ EarlyClear(cur) /\ UNCHANGED cl
-    /\ sidOf' = [sidOf EXCEPT ![t] = cur]
+    /\ \E x \in {cur} \cup (IF StartsLeft /\ "reloaded" \in ev THEN Sids \ {cur} ELSE {}) :
+          /\ \/ /\ FreshClaims => (Free(x) /\ to = "none" /\ WarmOK(x))
+                /\ cl' = IF FreshClaims /\ TermRegistersClaim THEN [cl EXCEPT ![x] = t] ELSE cl
+                /\ UNCHANGED <<na, ev, ld, eng, ot>>
+             \/ /\ CoreWriter /\ OwnerNoAnswer /\ TermTakesLock /\ gate = "held"   \* kith-sessions claim / terminal, core_take NoAnswer
+                /\ na' = na \cup {t} /\ EarlyClear(x) /\ UNCHANGED cl
+          /\ sidOf' = [sidOf EXCEPT ![t] = x]
     /\ TS' = [TS EXCEPT ![t] = Up]
     /\ UNCHANGED <<lk, gate, again, pend, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, H, taking, to, lw, sig, n, C>>
 

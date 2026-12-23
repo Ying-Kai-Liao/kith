@@ -38,6 +38,7 @@ AbandonKeepsLock = TRUE
 AbandonSettlesEarly = FALSE
 PromptFollowsClaim = TRUE
 ReloadFresh = FALSE
+StartsLeft = FALSE
 LostStop = FALSE
 CoreReaps = FALSE
 ReapChecksGroup = TRUE
