@@ -12,6 +12,15 @@ pub fn over_text(person: &str, spent: f64, cap: &str) -> String {
     )
 }
 
+/// The line for a person whose spend can't be read, under either limit. It reaches them in the app after "Couldn't run this
+/// agent for you: " (the host drops "kith: "), so it is plain words and names no cause. It must not hold " has used $",
+/// which the host reads as a limit (`limits.rs`, `refused_at`).
+pub(super) fn unread_text(person: &str) -> String {
+    format!(
+        "kith: {person}'s spending this month can't be checked right now, so this message was not run; try again in a minute"
+    )
+}
+
 /// What the check says, and whether it ends the launch.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Said {
@@ -40,24 +49,14 @@ pub(super) fn check(
             stops: true,
         });
     }
+    let unread = || Said {
+        text: unread_text(person),
+        stops: true,
+    };
     let spent = match spent() {
         None if owner => "0".to_owned(),
-        None => {
-            return Some(Said {
-                text: format!(
-                    "kith: can't read what {person} has spent this month (kith-cost failed); not running without the budget check"
-                ),
-                stops: true,
-            });
-        }
-        Some(t) if !owner && !plain_number(&t) => {
-            return Some(Said {
-                text: format!(
-                    "kith: can't read what {person} has spent this month (kith-cost gave '{t}'); not running without the budget check"
-                ),
-                stops: true,
-            });
-        }
+        None => return Some(unread()),
+        Some(t) if !owner && !plain_number(&t) => return Some(unread()),
         Some(t) => t,
     };
     let f = |x: &str| x.trim().parse::<f64>().ok();
@@ -110,10 +109,13 @@ mod tests {
 
     #[test]
     fn a_spend_that_cant_be_read_stops_a_guest_but_not_the_owner() {
-        let said = check("sam", false, "20", || None).unwrap();
-        assert!(said.stops && said.text.contains("kith-cost failed"));
-        let said = check("sam", false, "20", spent("oops")).unwrap();
-        assert!(said.stops && said.text.contains("kith-cost gave 'oops'"));
+        // the words a guest reads in the app: no cause, and nothing the host takes for a limit
+        let words = Said {
+            text: "kith: sam's spending this month can't be checked right now, so this message was not run; try again in a minute".to_owned(),
+            stops: true,
+        };
+        assert_eq!(check("sam", false, "20", || None).as_ref(), Some(&words));
+        assert_eq!(check("sam", false, "20", spent("oops")), Some(words));
         assert_eq!(check("kai", true, "20", || None), None);
         assert_eq!(check("kai", true, "20", spent("oops")), None);
     }
