@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import time
+import uuid
 
 entry = os.environ.get("KITH_BACKUP", "")
 # The agent's main account when it isn't the default login (`claude:home`): named as itself.
@@ -70,7 +71,14 @@ for line in sys.stdin:
         send({"id": message["id"], "result": result})
     elif method == "session/new":
         sessions += 1
-        send({"id": message["id"], "result": {"sessionId": f"{account}-s{sessions}", **session_answer()}})
+        made = f"{account}-s{sessions}"
+        if os.path.exists("uuid-ids"):
+            # A real engine's ids (UUIDs), which the core's lock key takes: `claude:work-s1` has a `:` it refuses. Which account made
+            # which is in `sessions.jsonl`.
+            made = str(uuid.uuid4())
+            with open("sessions.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps({"account": account, "session": made}) + "\n")
+        send({"id": message["id"], "result": {"sessionId": made, **session_answer()}})
     elif method == "session/load" and codex:
         send({"id": message["id"], "result": session_answer()})
     elif method == "session/set_config_option" and codex:
