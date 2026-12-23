@@ -140,3 +140,8 @@ private final class AccountListStub: URLProtocol, @unchecked Sendable {
     #expect(all.store(for: theirs.id)?.isOwner == false)
     #expect(all.store(for: back.id)?.isOwner == true)
 }
+
+@Test func onlyTheOwnerGetsALiveActivity() {
+    #expect(LiveActivityGate.follows(isOwner: true))
+    #expect(!LiveActivityGate.follows(isOwner: false))
+}
