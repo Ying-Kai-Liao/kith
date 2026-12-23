@@ -37,6 +37,8 @@ impl Rig {
 
     /// The main account answers again.
     fn main_back(&self) {
+        // The scripted core answers as the account the host's process runs on (the main one again).
+        self.w().account = "claude".into();
         self.hub.backups.clear_local("claude");
     }
 
