@@ -19,7 +19,11 @@ impl Actor {
         // behind background work. Only what the agent itself sends, and answers to its questions, go on inside it.
         if self.off_turn.is_some() {
             match &cmd {
-                Cmd::SendFile { .. } | Cmd::Permission { .. } | Cmd::IdleFor(_) | Cmd::StopIdle(_) => {}
+                Cmd::SendFile { .. }
+                | Cmd::Permission { .. }
+                | Cmd::CardExpired { .. }
+                | Cmd::IdleFor(_)
+                | Cmd::StopIdle(_) => {}
                 Cmd::Stop => {
                     self.stop().await;
                     self.end_off_turn();
@@ -114,6 +118,7 @@ impl Actor {
                 let _ = reply.send(self.stop_idle().await);
             }
             Cmd::Permission { entry_id, option_id } => self.answer_permission(&entry_id, option_id).await,
+            Cmd::CardExpired { entry_id } => self.expire_permission(&entry_id).await,
             // A group lane's (see `Hub::send_cmd`): a room turn that runs finishes; the next one starts afresh.
             Cmd::NewSession if !self.is_main() => self.new_session_here(),
             Cmd::NewSession => {

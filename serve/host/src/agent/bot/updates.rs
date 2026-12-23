@@ -1,13 +1,13 @@
 //! Agent → client: `session/update`s, permission requests and streamed text mapped onto entries.
 
-use super::{Actor, Seg, SegKind};
+use super::{Actor, NoticeStyle, Seg, SegKind};
 use crate::access::{self, Ask, Request};
 use crate::agent::acp::{self, Incoming};
 use crate::cards::autoallow;
 use crate::chat::tasks::TaskState;
 use crate::hub::BotStatus;
 use crate::remote::push::{self, AlertKind};
-use crate::store::{EntryKind, NewCard, Opened};
+use crate::store::{CardState, EntryKind, NewCard, Opened};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -527,6 +527,8 @@ impl Actor {
             reply_to: None,
             asked_by: None,
         };
+        // `card_open` would close a past-deadline card of this ask by itself, leaving its request unanswered.
+        crate::cards::expire(&self.hub, now);
         let opened = self.hub.store.card_open(&card, now);
         if let Ok(Opened::Granted(_)) = &opened
             && let Some(o) = params["options"].as_array().and_then(|all| all.iter().find(|o| o["kind"] == "allow_once"))
@@ -657,7 +659,10 @@ impl Actor {
         } else {
             crate::cards::undelivered(&self.hub.store, entry_id);
         }
-        if let Some(mut e) = self.hub.store.entry(entry_id) {
+        // An expired card says so still: the no its agent heard was nobody's answer.
+        if let Some(mut e) = self.hub.store.entry(entry_id)
+            && e.data["status"] != "expired"
+        {
             e.data["status"] = if option_id.is_some() { "answered" } else { "cancelled" }.into();
             e.data["selected"] = option_id.into();
             self.hub.set_entry(entry_id, &e.data);
@@ -669,6 +674,31 @@ impl Actor {
                 r.activity = "Continuing…".into();
             });
         }
+    }
+
+    /// The card of a request this actor waits on ran out unanswered: silence is no (A1), and the agent hears it so its
+    /// turn goes on. With no request here (the turn is over, the card parked, another actor's) there is nothing to do,
+    /// nor with a yes on its way: the sweep also returns an approved card past its deadline.
+    pub(super) async fn expire_permission(&mut self, entry_id: &str) {
+        let expired = self.hub.store.card_by_entry(entry_id).is_some_and(|c| c.state == CardState::Expired);
+        let Some(entry) = self.hub.store.entry(entry_id) else { return };
+        if !expired || entry.data["status"] == "answered" || !self.perms.contains_key(entry_id) {
+            return;
+        }
+        let no = entry.data["options"]
+            .as_array()
+            .and_then(|all| all.iter().find(|o| o["kind"] == "reject_once"))
+            .and_then(|o| o["optionId"].as_str())
+            .map(str::to_owned);
+        // The slot comes back first, also when there is no "no" to pick and the request is cancelled.
+        if let Some(parked) = self.parked_prompts.remove(entry_id) {
+            parked.resume().await;
+        }
+        self.notice(
+            "Nobody answered this request in time, so it was turned down. Ask again if you still need it.",
+            NoticeStyle::Info,
+        );
+        self.answer_permission(entry_id, no).await;
     }
 
     /// "Always allow: <rule>" on an owner's card: saves the rule derived when the card opened, the way an auto-mode

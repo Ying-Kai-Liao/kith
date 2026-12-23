@@ -176,6 +176,11 @@ impl Hub {
                 let key = if self.has_place(bot_id, &place_of(&key)) { key } else { bot_id.to_owned() };
                 self.send_to_actor(&key, cmd)
             }
+            // Every running actor, so a room person's or a routine's is reached; only the one holding the request acts.
+            // None is started: with none running there is no request left to answer.
+            Cmd::CardExpired { ref entry_id } => {
+                self.each_actor(bot_id, |_| true, || Cmd::CardExpired { entry_id: entry_id.clone() })
+            }
             Cmd::CancelGroup { chat } => {
                 self.each_actor(bot_id, |home| home.chat == chat, || Cmd::CancelGroup { chat: chat.clone() })
             }
