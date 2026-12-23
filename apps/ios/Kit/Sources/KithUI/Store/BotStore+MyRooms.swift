@@ -32,12 +32,49 @@ extension BotStore {
     }
 
     /// The owner took this chat's agent away from an invited person: `hello` no longer grants it. Computed, so giving
-    /// the agent back brings the chat back by itself. The bot and its cached chat stay, as the host may not send them
-    /// again. Never a room (its list may be stale; see `closeRoom`), and never before a hello or for the owner.
+    /// the agent back brings the chat back by itself (what `applyAccess` dropped is fetched again). Never a room (its list may be stale; see `closeRoom`), and never before a hello or for the owner.
     func lostAccess(_ botId: String) -> Bool {
         guard let granted = hello?.grantedAgents, let bot = bots[botId], !bot.isGroup,
               let agent = bot.hqAgent, !agent.isEmpty else { return false }
         return !granted.contains { $0.agent == agent }
+    }
+
+    /// Run on every hello. A lost chat's messages leave the phone, but only what the computer can send again: the grant
+    /// list also misses an agent whose access check went unanswered. Unsent messages ("local-"), their files and drafts
+    /// stay, hidden, and so does the bot, which names the cover. The host sends only changes since `rev`, so a lost
+    /// chat's id is kept with the mirror (`wipedChats`), and once it is granted again everything is fetched from rev 0.
+    func applyAccess() {
+        let lost = Set(bots.keys.filter(lostAccess))
+        let back = wipedChats.subtracting(lost)
+        var changed = false
+        for id in lost {
+            if let list = entries[id] {
+                let unsent = list.filter { $0.id.hasPrefix("local-") }
+                if unsent.count != list.count {
+                    entries[id] = unsent
+                    changed = true
+                }
+            }
+            historyComplete.remove(id)
+            replyQuotes[id] = nil
+            feed.dropAsks(chat: id)
+            if var bot = bots[id], bot.lastMessage != nil || bot.lastSummary != nil || !bot.activity.isEmpty {
+                bot.lastMessage = nil
+                bot.lastSummary = nil
+                bot.activity = ""
+                bots[id] = bot
+                changed = true
+            }
+            if wipedChats.insert(id).inserted { changed = true }
+        }
+        if !back.isEmpty {
+            wipedChats.subtract(back)
+            refetchAll()
+            changed = true
+        }
+        guard changed else { return }
+        onRosterChanged?()
+        saveSoon()
     }
 
     /// The line over an open chat that has ended for this person; nil while it goes on.
