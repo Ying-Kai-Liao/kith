@@ -4,6 +4,7 @@
 
 use crate::client::{Acp, Failure, FailureKind, Incoming, content_text};
 use anyhow::{Result, anyhow, bail};
+use kith_kernel::engines::effort_for;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -327,11 +328,13 @@ async fn session(
     if !spec.modes.is_empty() {
         select_mode(acp, &created, &sid, &spec.modes, spec.approve).await?;
     }
+    // The effort is chosen from what the model change returned: each model lists its own levels.
+    let mut options = created;
     if let Some(model) = spec.model.as_deref().filter(|m| !m.is_empty()) {
-        select_model(acp, &created, &sid, model).await?;
+        options = select_model(acp, options, &sid, model).await?;
     }
     if let Some(effort) = spec.effort.as_deref().filter(|e| !e.is_empty()) {
-        select_effort(acp, &created, &sid, effort).await?;
+        select_effort(acp, &options, &sid, effort).await?;
     }
     let task = match (&spec.fresh_task, resumed) {
         (Some(fresh), None) => fresh,
@@ -415,8 +418,9 @@ async fn select_mode(
     .map_err(|e| e.context(format!("Couldn't set session mode {mode}")))
 }
 
-/// The agent's model list may be a config option (`category: model`) or the older `session/set_model`.
-async fn select_model(acp: &Acp, created: &Value, sid: &str, model: &str) -> Result<()> {
+/// The agent's model list may be a config option (`category: model`) or the older `session/set_model`. Returns what
+/// holds the session's config options now: the change's answer when it lists them, else `created`.
+async fn select_model(acp: &Acp, created: Value, sid: &str, model: &str) -> Result<Value> {
     let option = created["configOptions"].as_array().and_then(|options| {
         let is_select = |v: &&Value| v["type"] == "select" || v.get("type").is_none();
         options
@@ -440,30 +444,38 @@ async fn select_model(acp: &Acp, created: &Value, sid: &str, model: &str) -> Res
             json!({"sessionId": sid, "modelId": model}),
         ),
     };
-    acp.request(method, params)
+    let answer = acp
+        .request(method, params)
         .await
-        .map(|_| ())
-        .map_err(|e| e.context(format!("Couldn't select model {model}")))
+        .map_err(|e| e.context(format!("Couldn't select model {model}")))?;
+    Ok(if answer["configOptions"].is_array() {
+        answer
+    } else {
+        created
+    })
 }
 
-/// Sets the effort through the agent's `thought_level` config option when it has one that takes the value; otherwise says
-/// on stderr that the run is without it.
-async fn select_effort(acp: &Acp, created: &Value, sid: &str, effort: &str) -> Result<()> {
-    let option = created["configOptions"]
+/// Sets the effort through the agent's `thought_level` config option when it has one that takes the value
+/// ([`effort_for`]); otherwise says on stderr that the run is without it.
+async fn select_effort(acp: &Acp, options: &Value, sid: &str, effort: &str) -> Result<()> {
+    let option = options["configOptions"]
         .as_array()
         .and_then(|o| o.iter().find(|o| o["category"] == "thought_level"));
-    let takes = |o: &Value| {
-        // Flat `{value}` entries, or groups of them; an option that lists none takes any value.
-        let mut values = Vec::new();
-        for item in o["options"].as_array().into_iter().flatten() {
-            match item["options"].as_array() {
-                Some(group) => values.extend(group.iter().filter_map(|g| g["value"].as_str())),
-                None => values.extend(item["value"].as_str()),
-            }
+    // Flat `{value}` entries, or groups of them; an option that lists none takes any value.
+    let mut values = Vec::new();
+    for item in option
+        .and_then(|o| o["options"].as_array())
+        .into_iter()
+        .flatten()
+    {
+        match item["options"].as_array() {
+            Some(group) => values.extend(group.iter().filter_map(|g| g["value"].as_str())),
+            None => values.extend(item["value"].as_str()),
         }
-        values.is_empty() || values.contains(&effort)
-    };
-    match option.filter(|o| takes(o)).and_then(|o| o["id"].as_str()) {
+    }
+    let effort = effort_for(effort, &values);
+    let takes = values.is_empty() || values.contains(&effort);
+    match option.filter(|_| takes).and_then(|o| o["id"].as_str()) {
         Some(id) => acp
             .request(
                 "session/set_config_option",

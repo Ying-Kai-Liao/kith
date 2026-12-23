@@ -1042,13 +1042,11 @@ impl Actor {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
-                        if launch.codex_box().is_some() {
-                            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-                        } else if launch.other_engine().is_none() {
+                        if launch.other_engine().is_some() {
+                            self.set_up_session(&sid, &res, &launch).await?;
+                        } else {
                             self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
                                 .await;
-                        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-                            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
                         }
                         self.turn_session = Some(sid);
                         // The agent's own account came back to a session that missed what a backup answered.
@@ -1087,19 +1085,19 @@ impl Actor {
             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
         }
-        // The model and effort are hq's (launch-json): the host sets neither again. The permission mode is set once,
-        // below, because the adapter starts every session in "default".
+        // Claude's model and effort are hq's in `_meta`; only its mode is set below, because the adapter starts every
+        // session in "default". Other engines take all three in `session_setup`.
         if backup.is_none() {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        if launch.codex_box().is_some() {
-            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-        } else if launch.is_codex() {
-            self.set_codex_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
-        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
-        } else if launch.other_engine().is_none() {
+        if launch.other_engine().is_some() {
+            if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
+                // Never prompted: the next start makes it again, with the instructions a first message carries.
+                self.forget_new_session(slot);
+                return Err(error);
+            }
+        } else {
             let mode = self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
             if let Some(entry) = &backup {
                 // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a

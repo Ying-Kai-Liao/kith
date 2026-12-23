@@ -103,7 +103,7 @@ When a move takes model-covered code to a new file, that PR adds the file to the
 
 | Package | What | Waits for | Models to re-read |
 |---|---|---|---|
-| E5a | chats send mode, model, effort (section 3) | this doc only | team |
+| E5a | chats send mode, model, effort (section 3); **built** (#2188) | this doc only | team |
 | E1 | the table: split, kinds, truthful `interactive` | nothing | none |
 | E2 | callers outside contested files; follow-ups; `set harness` from the table | E1 | revoke, threads, follow-ups |
 | E3 | split `plan.rs`, its callers, the guard test | E1; #2151, #2161, #2169, #2172 | revoke, threads, guest-accounts |
@@ -275,6 +275,8 @@ three new `Why`s. `grep HERMES_REFUSES_WITHOUT_BYPASS` finds reads in `engines/`
 ## 3. Models (E5a, E5b)
 
 ### E5a: every non-Claude chat selects mode, model, effort (no tiers needed)
+
+**Built** (#2188). On codex-acp 2.16.1 all three take effect after `session/new` and after `session/load`.
 
 The launch object already carries all three; the host applies only some of the modes and neither of the others.
 
@@ -481,8 +483,7 @@ Guests: the pickers are the owner's. A guest's run of a Codex agent still switch
   | | `core_ask.rs` `engine_of` (starts a run) | `wake_clock.rs` `way_of` (continues a session) |
   |---|---|---|
   | first | the turn's `engine`, if not Claude | a session id with no prefix is Claude's |
-  | then | the agent's harness | the agent's harness, else the turn's `engine`: Claude resumes as Claude; the same as
-  the prefix launches; another is refused |
+  | then | the agent's harness | the agent's harness, else the turn's `engine`: Claude resumes as Claude; the same as the prefix launches; another is refused |
   | last | the turn's `engine` (unreadable file) | |
 
   The engine column is not true yet either: `schedules/fire.rs` (about 405) and `sched_turn.rs` (about 174) label a job

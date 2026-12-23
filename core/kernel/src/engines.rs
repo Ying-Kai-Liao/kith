@@ -8,6 +8,7 @@
 
 mod boxed;
 mod caps;
+mod effort;
 mod table;
 mod tui;
 pub use boxed::CodexBox;
@@ -15,6 +16,7 @@ pub use caps::{
     HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, refusal, refuses_unbypassed,
     session_modes,
 };
+pub use effort::effort_for;
 pub use table::ENGINES;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
 

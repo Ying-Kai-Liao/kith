@@ -7,7 +7,9 @@ The account it runs as comes from KITH_BACKUP (the chain entry the stub kith lau
 Claude's `_claude/rateLimit` update with status `rejected` first, and then fails with no category at all; `both` does
 that and fails with the category (a spent plan as Claude's adapter reports it); `error` alone is a throttle. A prompt
 containing FILL95 answers, and reports the 5-hour window 97% used (resetting in 30 minutes). Every request is appended
-to `requests.jsonl` with the account that got it.
+to `requests.jsonl` with the account that got it and the process id. Launched for Codex (KITH_PROVIDER), it answers as
+codex-acp does: its sessions list modes, a model option and effort levels. While the file `die` names its account, a Codex
+one exits instead of answering `session/set_config_option`.
 """
 import json
 import os
@@ -19,6 +21,18 @@ entry = os.environ.get("KITH_BACKUP", "")
 main = os.environ.get("KITH_ACCOUNT_ID", "claude")
 account = entry or ("primary" if main in ("", "claude") else main)
 sessions = 0
+codex = os.environ.get("KITH_PROVIDER") == "codex"
+
+
+def options():
+    levels = [{"value": v} for v in ("low", "medium", "high", "xhigh", "max")]
+    return [{"id": "model", "category": "model", "type": "select", "options": []},
+            {"id": "reasoning_effort", "category": "thought_level", "type": "select", "options": levels}]
+
+
+def session_answer():
+    modes = {"availableModes": [{"id": "read-only"}, {"id": "auto"}, {"id": "full-access"}]}
+    return {"modes": modes, "configOptions": options()} if codex else {"modes": modes}
 
 
 def send(value):
@@ -46,14 +60,23 @@ for line in sys.stdin:
     if "id" not in message or method is None:
         continue
     with open("requests.jsonl", "a", encoding="utf-8") as log:
-        log.write(json.dumps({"account": account, "method": method, "params": params}) + "\n")
+        log.write(json.dumps({"account": account, "method": method, "params": params, "pid": os.getpid()}) + "\n")
     if method == "initialize":
         capabilities = {"loadSession": True, "sessionCapabilities": {}, "_meta": {"claudeCode": {}}}
-        send({"id": message["id"], "result": {"protocolVersion": 1, "agentCapabilities": capabilities}})
+        result = {"protocolVersion": 1, "agentCapabilities": capabilities}
+        if codex:
+            del capabilities["_meta"]
+            result["agentInfo"] = {"name": "@agentclientprotocol/codex-acp", "version": "0"}
+        send({"id": message["id"], "result": result})
     elif method == "session/new":
         sessions += 1
-        modes = {"availableModes": [{"id": "read-only"}, {"id": "auto"}, {"id": "full-access"}]}
-        send({"id": message["id"], "result": {"sessionId": f"{account}-s{sessions}", "modes": modes}})
+        send({"id": message["id"], "result": {"sessionId": f"{account}-s{sessions}", **session_answer()}})
+    elif method == "session/load" and codex:
+        send({"id": message["id"], "result": session_answer()})
+    elif method == "session/set_config_option" and codex:
+        if os.path.exists("die") and open("die", encoding="utf-8").read() == account:
+            sys.exit(1)
+        send({"id": message["id"], "result": {"configOptions": options()}})
     elif method == "session/prompt":
         sid = params["sessionId"]
         text = " ".join(b.get("text", "") for b in params["prompt"])
