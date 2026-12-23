@@ -68,10 +68,11 @@ struct PersonPageView: View {
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if removed == nil {
                 notifications
-                if let person, !person.agents.isEmpty {
-                    canUse(person)
+                if let person {
+                    if !person.agents.isEmpty { canUse(person) }
+                    // A person can reach a project through a group alone, with no agent shared one to one.
                     if !person.groupProjects.isEmpty { groupProjects(person) }
-                    limits(person)
+                    if !person.agents.isEmpty { limits(person) }
                 }
                 botsSection
                 if person != nil { activityRow }
