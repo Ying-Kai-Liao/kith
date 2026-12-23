@@ -2,10 +2,13 @@
 //! rule `routines_ok`, and the stop of the pair's scheduled work in the transaction that takes the right away.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::agent_rename::{NEW, OLD, folder, rename, rig_of, unfolder, world as rename_world};
 use super::writes::Rig;
+use crate::authority::call;
 use crate::authority::revoke::Life;
 use crate::authority::routines::routines_ok;
 use crate::authority::store;
@@ -33,14 +36,17 @@ fn world() -> Value {
 /// A core that is the authority: the switch is one of kith-auth's routed writes (`viaSwitch`).
 fn switched(auth: &Value) -> Rig {
     let rig = Rig::new(auth);
-    let layout = Layout::new(&Life::beside(&rig.c).machine);
+    record_switched(&Life::beside(&rig.c).machine);
+    rig
+}
+
+fn record_switched(machine: &Path) {
     let s = Switch {
         phase: Phase::Switched,
         snapshot: None,
         at: 1,
     };
-    state::write(&layout, "authority", &s).unwrap();
-    rig
+    state::write(&Layout::new(machine), "authority", &s).unwrap();
 }
 
 /// The tables as the core reads them, numbers and all.
@@ -245,11 +251,45 @@ fn the_switch_is_refused_for_the_owner_a_bot_everyone_and_who_has_no_row() {
     assert!(raw(&mut rig)["members"]["garden"].get("amy").is_none());
 }
 
+/// Through the daemon's own entry, where who asks is read from the params `kith-auth` sends (`env.KITH_PERSON`). A
+/// helper started by a guest's run carries the guest's `KITH_PERSON`, so it is the guest's own case here.
 #[test]
 fn only_the_owner_turns_the_switch() {
     let mut rig = switched(&world());
-    rig.c.person = Some("sam".to_owned());
-    assert!(switch(&mut rig, "house", "sam", true).is_err());
+    let home = tempfile::tempdir().unwrap();
+    let kernel = rig.c.kernel.clone();
+    let params = |who: Option<&str>, person: &str, on: bool| {
+        let env = who.map_or_else(|| json!({}), |w| json!({ "KITH_PERSON": w }));
+        json!({"agent": "house", "person": person, "off": !on, "dies": true, "viaSwitch": true,
+               "kernel": kernel, "home": home.path(), "env": env})
+    };
+    let machine = call::life_of(&rig.core, &params(None, "sam", true))
+        .unwrap()
+        .machine;
+    record_switched(&machine);
+    let ask = |rig: &mut Rig, p: &Value| call::call(&mut rig.core, "people.routines", p).unwrap();
+    for on in [true, false] {
+        // the owner's own call goes through the same way, and leaves the switches opposite to what is asked next
+        for person in ["sam", "amy"] {
+            assert_eq!(ask(&mut rig, &params(None, person, !on))["ok"], true);
+        }
+        let before = raw(&mut rig);
+        // a guest for their own share, a guest for another's, and a guest's bot
+        for (who, person) in [
+            ("sam", "sam"),
+            ("sam", "amy"),
+            ("bot-a", "sam"),
+            ("bot-a", "amy"),
+        ] {
+            let said = ask(&mut rig, &params(Some(who), person, on));
+            assert_eq!(
+                (said["why"].as_str(), said["died"].as_i64()),
+                (Some("refused: not available to this run"), Some(2)),
+                "{who} for {person}, on {on}: {said}"
+            );
+            assert_eq!(raw(&mut rig), before, "{who} for {person}, on {on}");
+        }
+    }
 }
 
 #[test]

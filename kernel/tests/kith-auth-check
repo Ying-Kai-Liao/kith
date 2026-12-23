@@ -32,6 +32,8 @@ cp "$KITH_AUTH" "$T/routines.before"
 A routines house bob on >/dev/null 2>&1; file_rc=$?
 check "routines takes on or off only" "[ $usage_rc = 2 ]"
 check "routines needs the core: exit 3 and auth.json untouched" "[ $file_rc = 3 ] && cmp -s $KITH_AUTH $T/routines.before"
+KITH_PERSON=bob A routines house bob on >/dev/null 2>&1; guest_rc=$?
+check "routines from a guest's run fails and changes nothing" "[ $guest_rc != 0 ] && cmp -s $KITH_AUTH $T/routines.before"
 check "room- ids are reserved: a person can't be added with one" "! A person room-kai"
 check "room- ids are reserved: a bot can't be added with one" "! A bot room-b1 --of bob"
 check "room- ids are reserved: a person can't be renamed to one" "! A person bob id=room-bob"
