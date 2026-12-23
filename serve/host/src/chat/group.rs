@@ -22,7 +22,7 @@
 use super::room_access;
 use super::room_author::{self, OWNER};
 use super::room_hold;
-use super::room_input::{readable, unanswered_note, unreadable};
+use super::room_input::{readable, readable_for, unanswered_note, unreadable};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -938,9 +938,7 @@ fn mentions(text: &str, handle: &str) -> bool {
 /// held for it (`room_hold`: the owner has not said yes to it yet).
 fn new_lines(hub: &Hub, lane: &Lane, me: &BotConfig, basis: &RoomBasis, stays: &[Stay]) -> Result<Vec<Entry>> {
     let seen = hub.store.last_spoke(lane, &me.id);
-    let mut lines = readable(hub, basis, stays, hub.store.messages_after(lane, seen, HISTORY_LINES)?);
-    lines.retain(|e| !room_hold::held_for(e, &me.id));
-    Ok(lines)
+    Ok(readable_for(hub, basis, stays, &me.id, hub.store.messages_after(lane, seen, HISTORY_LINES)?))
 }
 
 /// Whose turn the next turn of `me` is (`room_author`): the owner's at owner level, else from what it will be shown.

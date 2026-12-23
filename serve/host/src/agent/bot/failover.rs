@@ -145,7 +145,7 @@ impl Actor {
         let (room, basis) = (room?, self.turn_basis.as_ref()?);
         // Filtered before anything is chosen from it, so a line this turn may not read neither shows nor counts.
         let stays = store.room_stays(&room.id);
-        let readable = crate::chat::room_input::readable(&self.hub, basis, &stays, all);
+        let readable = crate::chat::room_input::readable_for(&self.hub, basis, &stays, &self.cfg.id, all);
         let lines = entries(&readable);
         Some(
             self.quote(&lines, |e| {
@@ -162,6 +162,7 @@ impl Actor {
     /// Whether the preface speaks of a room: what comes after its messages names the prompt, not "the user's message".
     fn in_room(&self) -> bool {
         self.active_group.is_some()
+            || self.hub.store.bot(&self.lane.chat).ok().flatten().is_some_and(|r| r.config.is_group())
     }
 
     /// The latest messages of the lane, for a new session that knows nothing of them, after `why`.
@@ -195,12 +196,15 @@ impl Actor {
     /// The agent's own account, back after its limit, loads its old session, which missed what the backup answered:
     /// those messages, if there are any.
     pub(super) fn recovery_preface(&self) -> Option<String> {
-        let answered_by_backup = |e: &Entry| e.kind == EntryKind::Agent.as_str() && !e.data["answeredBy"].is_null();
+        // In a room the lane holds every agent's replies: only this agent's own count as its last reply or as a backup's
+        // answer for it. A 1:1 lane holds nobody else's, and its entries may carry no author.
+        let in_room = self.in_room();
+        let mine = |e: &Entry| e.kind == EntryKind::Agent.as_str() && (!in_room || e.data["author"] == self.cfg.id);
+        let answered_by_backup = |e: &Entry| mine(e) && !e.data["answeredBy"].is_null();
         let lines = self.lane_lines(|all| {
             // Everything after the agent's own last reply.
-            let own_last = all.iter().rposition(|e| {
-                e.kind == EntryKind::Agent.as_str() && e.data["answeredBy"].is_null() && e.data["final"] == true
-            });
+            let own_last =
+                all.iter().rposition(|e| mine(e) && e.data["answeredBy"].is_null() && e.data["final"] == true);
             let after = own_last.map_or(all, |i| &all[i + 1..]);
             if after.iter().any(answered_by_backup) { after.to_vec() } else { Vec::new() }
         })?;
