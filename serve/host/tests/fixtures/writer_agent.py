@@ -9,8 +9,13 @@ anything else is echoed.
 
 A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in the mode the file names (empty: bypass;
 `none`: no mode), and refuses `session/set_mode`; with `hang-mode` it never answers it. With `can-close` the agent closes sessions (noted in closes.jsonl), or with `fail-close` says no. `fail-new` refuses the next `session/new`.
-What was done to which session is in events.jsonl. All of that holds for a `codex` process too (below), which reports the same
-mode names.
+What was done to which session is in events.jsonl. All of that holds for a `codex` process too (below), by Codex's mode names
+(the widest is `agent-full-access`).
+
+A `codex` process reports and takes modes as the installed codex-acp 2.16.1 does: `read-only`, `workspace-write`, `agent`,
+`agent-full-access`; a session starts in the one `INITIAL_AGENT_MODE` names, else in `agent`; `session/set_mode` takes those
+four and no other id. Not modelled: without that variable the adapter loads a session in the mode it ended in. The host names
+the variable whenever it has a mode for Codex. The next paragraph is about a Claude process only.
 
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
@@ -57,17 +62,26 @@ def send(value):
         print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
 
 
+# codex-acp 2.16.1's modes (its `AgentMode`), narrow to wide, and the one a session starts in.
+CODEX_MODES = ["read-only", "workspace-write", "agent", "agent-full-access"]
+CODEX_START = os.environ.get("INITIAL_AGENT_MODE") if os.environ.get("INITIAL_AGENT_MODE") in CODEX_MODES else "agent"
+
+
 def modes(which):
-    """The mode a session reports: `default`, what the stand-in kernel asks for, or what the file `which` says."""
+    """The mode a session reports: what its engine starts in (Claude: `default`, what the stand-in kernel asks for), or what
+    the file `which` says."""
     # As the Claude adapter: whatever was asked, a session says `auto`, offers all five and takes any of them.
     five = os.path.exists("five-modes")
-    now = "auto" if five else "default"
+    if engine == "codex":
+        now, offered, widest = CODEX_START, CODEX_MODES, CODEX_MODES[-1]
+    else:
+        now, widest = "auto" if five else "default", "bypassPermissions"
+        offered = ["default", "acceptEdits", "plan", "auto", widest] if five else ["default", widest]
     if os.path.exists(which):
         with open(which) as named:
-            now = named.read().strip() or "bypassPermissions"
+            now = named.read().strip() or widest
     if now == "none":
         return None
-    offered = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] if five else ["default", "bypassPermissions"]
     return {"currentModeId": now, "availableModes": [{"id": m} for m in offered]}
 
 
@@ -179,6 +193,12 @@ for line in sys.stdin:
             send({"id": m["id"], "result": {}})
     elif method == "session/set_mode" and os.path.exists("hang-mode"):
         pass
+    elif method == "session/set_mode" and engine == "codex":
+        # The files that make a session wider also make it refuse, as for Claude below.
+        if m["params"]["modeId"] in CODEX_MODES and not any(map(os.path.exists, ("wider-new", "wider-load"))):
+            send({"id": m["id"], "result": {}})
+        else:
+            send({"id": m["id"], "error": {"code": -32602, "message": "Invalid params"}})
     elif method == "session/set_mode" and os.path.exists("five-modes"):
         with open("set-modes.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["modeId"]) + "\n")
