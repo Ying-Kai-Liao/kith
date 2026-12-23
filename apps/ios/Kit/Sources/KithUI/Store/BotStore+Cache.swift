@@ -11,6 +11,8 @@ extension BotStore {
         /// An invited person's rooms with their stay: the first list after a launch closes what is gone and drops what a new stay replaced. Nil in an older cache.
         var rooms: [HostContract.MyRoom]?
         var entries: [Entry]
+        /// True for an invited person, so a launch with the Mac offline knows it even without an invite token here. Nil for the owner and in an older cache.
+        var member: Bool?
     }
 
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
@@ -68,6 +70,8 @@ extension BotStore {
     private func apply(_ loaded: Loaded) {
         cacheStamp = loaded.cache.stamp ?? ""
         hostId = loaded.cache.hostId
+        // Only fills a gap: hello, the cloud or an invite may have answered while the file was read.
+        if knownMember == nil, loaded.cache.member == true { knownMember = true }
         rev = max(rev, loaded.cache.rev)
         bots = loaded.bots.merging(bots) { _, live in live }
         myRooms = loaded.rooms.merging(myRooms) { _, live in live }
@@ -141,6 +145,6 @@ extension BotStore {
             Self.cacheWindow(list.filter { !$0.id.hasPrefix("local-") })
                 + list.filter { $0.id.hasPrefix("local-") && ["waiting", "delivering", "failed"].contains($0.data.status) }
         }
-        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept)
+        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true)
     }
 }
