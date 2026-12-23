@@ -142,6 +142,10 @@ final class AccountSession {
         case github = "GitHub"
     }
 
+    private static func unfinished(_ provider: SignInProvider) -> String {
+        "Couldn't finish signing in with \(provider.rawValue). Try again, or pick another way."
+    }
+
     func signIn(provider: SignInProvider = .google) async {
         guard !isBusy else { return }
         guard let clerk else {
@@ -165,11 +169,11 @@ final class AccountSession {
             switch result {
             case .signIn(let signIn):
                 if signIn.status != .complete {
-                    errorMessage = "\(provider.rawValue) sign-in needs additional verification. Your account is not signed in yet."
+                    errorMessage = Self.unfinished(provider)
                 }
             case .signUp(let signUp):
                 if signUp.status != .complete {
-                    errorMessage = "\(provider.rawValue) sign-up needs additional account information. Your account is not signed in yet."
+                    errorMessage = Self.unfinished(provider)
                 }
             }
             if errorMessage == nil { Analytics.shared.capture(.signedIn) }

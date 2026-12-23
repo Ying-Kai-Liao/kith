@@ -103,6 +103,8 @@ extension BotStore {
         Task { [weak self] in await self?.refreshMyRooms() }
         if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
         noteHostVersion(HostVersion(version: h.version, protocolLevel: h.protocolLevel, minProtocol: h.minProtocol))
+        // Before `runEvents` reads `rev`: a chat given back is asked for from the start.
+        applyAccess()
     }
 
     private func noteHostVersion(_ new: HostVersion) {
@@ -298,6 +300,7 @@ extension BotStore {
         rev = 0
         hostId = nil
         historyComplete = []
+        wipedChats = []
         roomConversations = RoomConversations()
         windowFloors = [:]
         feed.resetAsks()
@@ -311,7 +314,7 @@ extension BotStore {
     /// Fetches everything again from rev 0. That catch-up brings only each chat's newest entries, so
     /// the main-chat ones held now go too: an older one kept would hide the gap from `loadOlder`, which
     /// pages from the oldest one held. Threads (loaded whole when opened) and messages still sending stay.
-    private func refetchAll() {
+    func refetchAll() {
         rev = 0
         entries.transform { $0.filter { $0.threadId != nil || $0.id.hasPrefix("local-") } }
         historyComplete = []

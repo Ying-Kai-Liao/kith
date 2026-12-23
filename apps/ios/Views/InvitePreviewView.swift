@@ -10,9 +10,13 @@ struct InvitePreviewView: View {
     let signedIn: Bool
     /// The demo shots force the Apple state; a real device asks the account.
     var showsApple: Bool?
+    /// The demo shots' sign-in error and signed-in address; a real device asks the account.
+    var demoError: String?
+    var demoEmail: String?
     let join: () -> Void
 
     @State private var others = false
+    @Environment(AccountSession.self) private var account
 
     var body: some View {
         ScrollView {
@@ -37,6 +41,8 @@ struct InvitePreviewView: View {
                     InviteHero(items: [])
                     Text("You're invited")
                         .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
+                case .problem(.used):
+                    InviteUsedText(items: model.preview?.items ?? [], title: Self.words(for: .used), line: usedLine)
                 case .problem(let problem):
                     InviteHero(items: [])
                     Text(Self.words(for: problem))
@@ -58,10 +64,37 @@ struct InvitePreviewView: View {
             switch model.phase {
             case .loaded(let preview): actions(owner: preview.isMinimal ? nil : Self.owner(of: preview))
             case .generic: actions(owner: nil)
-            case .loading, .problem: EmptyView()
+            case .loading: EmptyView()
+            case .problem:
+                if model.mayJoin { usedActions }
             }
         }
+        // An error left by a sign-in elsewhere in the app is not about this invite.
+        .onAppear { account.errorMessage = nil }
         .task { await model.load() }
+    }
+
+    private var inviter: String? {
+        model.preview.flatMap { $0.inviterName.isEmpty ? nil : $0.inviterName }
+    }
+
+    private var usedLine: String {
+        let way = signedIn ? "tap Join" : "sign in with the same account"
+        return "If that was you, \(way) to carry on. If not, ask \(inviter ?? "the person who invited you") for a new one."
+    }
+
+    /// Under a used invite: all the sign-in buttons, since the person has to pick the account they used before.
+    private var usedActions: some View {
+        InviteBottomBar {
+            if signedIn {
+                InviteWideButton(title: "Join", action: join)
+                InviteSignedInAs(email: demoEmail ?? account.email)
+            } else {
+                InviteSignInError(message: demoError ?? account.errorMessage)
+                SignInButtons()
+                InviteSeesLine(owner: inviter)
+            }
+        }
     }
 
     /// The owner's note: their face at the bottom left, the bubble's corner next to it squared off.
@@ -77,18 +110,14 @@ struct InvitePreviewView: View {
 
     /// The sign-in buttons and the line on what the owner sees; "Join" when the person is already signed in.
     private func actions(owner: String?) -> some View {
-        VStack(spacing: 12) {
+        InviteBottomBar {
             if signedIn {
-                Button("Join", action: join).buttonStyle(.primary)
+                InviteWideButton(title: "Join", action: join)
             } else {
-                InviteSignIn(others: $others, showsApple: showsApple)
+                InviteSignIn(others: $others, showsApple: showsApple, error: demoError ?? account.errorMessage)
             }
-            Text("\(owner ?? "The person who invited you") sees your name and email. Kith never sees your password.")
-                .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
+            InviteSeesLine(owner: owner)
         }
-        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
-        .background(Palette.background)
     }
 
     /// The owner's name; never the computer's.
@@ -127,14 +156,17 @@ struct InvitePreviewView: View {
 private struct InviteSignIn: View {
     @Binding var others: Bool
     let showsApple: Bool?
+    let error: String?
     @Environment(AccountSession.self) private var account
+    @Environment(\.signInReport) private var report
 
     private var offersApple: Bool { showsApple ?? account.showsAppleSignIn }
 
     var body: some View {
         VStack(spacing: 10) {
+            InviteSignInError(message: error)
             if offersApple {
-                Button { Task { await account.signIn(provider: .apple) } } label: {
+                Button { account.signInTapped(.apple, report: report) } label: {
                     ZStack {
                         HStack(spacing: 10) {
                             Image(systemName: "apple.logo").font(.system(size: 20))
@@ -148,14 +180,131 @@ private struct InviteSignIn: View {
                 }
                 .buttonStyle(.primary)
                 .disabled(account.isBusy)
-                if !others {
+                if !others, error == nil {
                     Button("Google or GitHub instead") { withAnimation(Motion.fade) { others = true } }
                         .font(.subheadline).foregroundStyle(Palette.secondary)
                 }
             }
-            if others || !offersApple {
+            if others || !offersApple || error != nil {
                 GoogleSignInButton()
                 GitHubSignInButton()
+            }
+        }
+    }
+}
+
+/// The sheet's buttons and the small print under them, on the sheet's own background.
+struct InviteBottomBar<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 12) { content }
+            .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .background(Palette.background)
+    }
+}
+
+/// The bar's one button, as wide as the sign-in buttons it stands in for.
+struct InviteWideButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 26) }
+            .buttonStyle(.primary)
+    }
+}
+
+/// Why the last sign-in didn't finish, above the buttons that retry it. Nothing after a cancel.
+struct InviteSignInError: View {
+    let message: String?
+
+    var body: some View {
+        if let message {
+            Text(message).font(.footnote).foregroundStyle(Palette.danger).multilineTextAlignment(.center)
+        }
+    }
+}
+
+struct InviteSeesLine: View {
+    let owner: String?
+
+    var body: some View {
+        Text("\(owner ?? "The person who invited you") sees your name and email. Kith never sees your password.")
+            .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
+    }
+}
+
+struct InviteSignedInAs: View {
+    let email: String?
+
+    var body: some View {
+        if let email {
+            Text("You're signed in as \(email).").font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
+        }
+    }
+}
+
+/// A used invite's faces (the envelope when the cloud sent none), what happened and what to do about it.
+struct InviteUsedText: View {
+    let items: [InvitePreviewItem]
+    let title: String
+    let line: String
+
+    var body: some View {
+        InviteHero(items: items, scale: 0.8)
+        Text(title).font(.title3.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
+        Text(line).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+    }
+}
+
+/// The cloud refused the join: another account used this invite. Not an error to retry, only another account to try.
+struct InviteOtherAccountView: View {
+    let items: [InvitePreviewItem]
+    /// Nil when the invite's preview didn't say.
+    let inviter: String?
+    let email: String?
+    var error: String?
+    /// The person asked for the sign-in buttons.
+    @State private var choosing = false
+    @Environment(AccountSession.self) private var account
+
+    private var canAdd: Bool {
+        #if DEBUG
+        if DemoScreens.active { return true }
+        #endif
+        return account.supportsMultipleAccounts
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                InviteUsedText(
+                    items: items, title: "This invite was used with another account",
+                    line: "If that was you, sign in with that account. If not, ask \(inviter ?? "the person who invited you") for a new one.")
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Palette.background)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            InviteBottomBar {
+                if choosing {
+                    InviteSignInError(message: error)
+                    SignInButtons()
+                    InviteSeesLine(owner: inviter)
+                } else {
+                    if canAdd {
+                        InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }
+                    } else {
+                        // A second sign-in would be refused, so say the way there is.
+                        Text("To use another account, sign out in You first, then open the link again.")
+                            .font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+                    }
+                    InviteSignedInAs(email: email)
+                }
             }
         }
     }

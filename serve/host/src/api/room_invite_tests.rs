@@ -10,7 +10,7 @@
 use super::access_core_tests::Core;
 use super::devices::{Caller, NotAllowed};
 use super::dispatch;
-use super::rig::Rig;
+use super::rig::{Rig, rechecked};
 use super::roles;
 use crate::chat::room_access::{self, Standing};
 use crate::chat::room_invite::CAP;
@@ -274,7 +274,9 @@ async fn a_seat_by_an_allow_goes_when_the_allowed_agent_leaves_the_room() {
     // A live check that read the core before the owner takes the allow back can't write it back (its epoch moved).
     let taken = room_access::epoch(&room);
     let remove = json!({"room": room, "person": ben, "agent": "house", "remove": true});
+    let mut bens = r.tapped_bot(&ben);
     call(&r, &Caller::Local, "roomGrants", remove).await.unwrap();
+    assert!(rechecked(&mut bens), "taking the allow back ends what runs in the room's project");
     assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none(), "taken back");
     let house: std::collections::BTreeSet<String> = ["house".to_owned()].into();
     room_access::note_allowed(&room, &ids, &house, taken);
