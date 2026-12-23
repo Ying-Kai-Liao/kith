@@ -1102,8 +1102,14 @@ pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec
 }
 
 /// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
-/// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one.
+/// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one. A bot guest gets none:
+/// default-deny, nobody asked for it.
 pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+    // A failed read here answers None, so it lets a bot guest through to its own chat's files only: the
+    // `config.person` check below still holds.
+    if store.bot_guest_of_person(person).is_some() {
+        return Vec::new();
+    }
     let row = store
         .bot(bot)
         .ok()
