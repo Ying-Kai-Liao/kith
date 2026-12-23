@@ -260,6 +260,8 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         | "linkCode"
         | "scheduleMessages"
         | "startChat"
+        | "registerDevice"
+        | "unregisterDevice"
         | "callAccept"
         | "callDecline"
         | "callGreet"
