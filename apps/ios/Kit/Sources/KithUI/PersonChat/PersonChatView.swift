@@ -1,20 +1,20 @@
 import KithKit
 import SwiftUI
 
-/// A chat with one person, for the one who invited them and for the invited person (spec §3). The header opens the
+/// A chat with one person, for the side that owns agents and for the side that doesn't (spec §3). The header opens the
 /// person page (or the contact sheet); the footer is the composer while the contact is live and a bar once it is over.
 public struct PersonChatView: View {
     let store: PersonChatStore
     let contactId: String
-    /// Tap on the face or name: Kai's person page, Jasmine's contact sheet.
+    /// Tap on the face or name: the agent owner's person page, the other side's contact sheet.
     let openPage: () -> Void
     let back: () -> Void
     /// The header's second line while the contact is live ("Uses architect, coder"); nil shows none.
     var subline: String?
     var focusComposer = false
-    /// The owner's way to let the person use an agent on her own; nil for the invited person.
+    /// The owner's way to let the person use an agent on her own; nil for the side that owns no agents.
     var agentAccess: PersonChatAgentAccess?
-    /// The invited person's Open on a share card; nil where nothing can be opened (previews).
+    /// The non-owning side's Open on a share card; nil where nothing can be opened (previews).
     var shareOpening: ShareOpening?
     @FocusState private var focused: Bool
     @State private var draft = ""
@@ -97,7 +97,7 @@ public struct PersonChatView: View {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
-                    message: "It's removed from this \(Self.deviceWord). \(name)'s copy stays with \(name).") {
+                    message: "It's removed from this \(Self.deviceWord). \(OwnAccountWords.possessive(name)) copy stays with \(name).") {
             [DialogAction("Delete", destructive: true) { store.deleteChat(contactId); back() }]
         }
     }
@@ -134,7 +134,7 @@ public struct PersonChatView: View {
         }
     }
 
-    /// Jasmine's header has no second line; Kai's names what is shared, or says Removed.
+    /// The side that owns no agents has no second line; the owner's names what is shared, or says Removed.
     private var headerLine: String? {
         guard let contact else { return nil }
         if !contact.live { return "Removed" }
@@ -265,7 +265,7 @@ public struct PersonChatView: View {
 
     private func open(_ agent: String, _ name: String, mine: Bool) { agentSheet = AgentTarget(agent: agent, name: name, mine: mine) }
 
-    /// "You brought in architect" with the level, for the owner; "Kai's architect joined for this question" for the invited person.
+    /// "You brought in architect" with the level, for the owner; "Kai's architect joined for this question" for the side that owns no agents.
     @ViewBuilder private func joinLine(_ item: PersonChatItem) -> some View {
         if let join = item.join {
             if join.byMe ?? iOwnAgents {
@@ -276,7 +276,7 @@ public struct PersonChatView: View {
                 .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
             } else {
                 Button { open(join.agent, join.name, mine: false) } label: {
-                    systemLine("\(name)'s \(join.name) joined for this question · sees this chat only")
+                    systemLine("\(OwnAccountWords.possessive(name)) \(join.name) joined for this question · sees this chat only")
                 }
                 .buttonStyle(.plain)
             }
@@ -328,10 +328,10 @@ public struct PersonChatView: View {
         let broken = caption == .notSentRetry || caption == .notSentRemoved
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
             if startsRun, !mine, hasAgents {
-                // "architect · Kai's" for the invited person, the agent's name for the owner, "Kai" over the owner's own words.
+                // "architect · Kai's" for the side that owns no agents, the agent's name for the owner, "Kai" over the owner's own words.
                 if let agent {
                     Button { open(agent.agent, agent.name, mine: item.kind == .mine) } label: {
-                        Text(item.kind == .mine ? agent.name : "\(agent.name) · \(name)'s").kithText(.secondary).foregroundStyle(Palette.muted)
+                        Text(item.kind == .mine ? agent.name : "\(agent.name) · \(OwnAccountWords.possessive(name))").kithText(.secondary).foregroundStyle(Palette.muted)
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 34)
