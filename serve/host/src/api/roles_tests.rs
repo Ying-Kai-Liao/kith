@@ -95,6 +95,63 @@ async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_s
     assert_eq!(resyncs(&r, &lee, enforce).await, none);
 }
 
+/// The `resync`s each caller's stream, opened before `change`, hears.
+async fn resyncs_each<const N: usize>(
+    r: &Rig,
+    callers: [&Caller; N],
+    change: impl std::future::Future<Output = ()>,
+) -> [Vec<Value>; N] {
+    let streams = callers.map(|c| events_stream(&r.hub, 0, None, c).unwrap());
+    change.await;
+    let mut heard = Vec::new();
+    for s in streams {
+        let all: Vec<Value> = Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await;
+        heard.push(all.into_iter().filter(|v| v["type"] == "resync").collect::<Vec<_>>());
+    }
+    heard.try_into().unwrap()
+}
+
+/// A change made with `kith-auth member` reaches the host only through the mirror, which is what tells their apps:
+/// by the 10 s look, or by whichever call mirrors first.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_change_made_outside_the_app_is_told_to_that_person_once_by_whoever_mirrors_it() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    r.auth(&["person", "lee"]);
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    let lee = r.device("lee-phone", Some("lee"));
+    let owner = r.device("owner-phone", None);
+    let all = [&sam, &lee, &owner, &Caller::Local];
+    let look = || members::refresh_mirror(&r.hub);
+    let list = || async {
+        call(&r, &Caller::Local, "people", json!({})).await.unwrap();
+    };
+    let one = vec![json!({"type": "resync"})];
+    let none: Vec<Value> = Vec::new();
+    let to_sam = [one.clone(), none.clone(), none.clone(), none.clone()];
+    let to_nobody = [none.clone(), none.clone(), none.clone(), none.clone()];
+    look().await;
+
+    r.auth(&["member", "money", "sam", "--rm"]);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_sam);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_nobody);
+
+    // The People list mirrors too: it uses the change up, so it has to tell them itself.
+    r.auth(&["member", "money", "sam", "preset=guest"]);
+    assert_eq!(resyncs_each(&r, all, list()).await, to_sam);
+    assert_eq!(resyncs_each(&r, all, list()).await, to_nobody);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_nobody);
+
+    // So does an access change of somebody else.
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let enforce = || async {
+        call(&r, &Caller::Local, "enforcePersonAccess", json!({"personId": "lee"})).await.unwrap();
+    };
+    assert_eq!(resyncs_each(&r, [&sam, &lee], enforce()).await, [one.clone(), one]);
+}
+
 /// A stream reads its person's ids once, so one opened under a former id is still named; a bot's stream never is.
 #[tokio::test]
 async fn a_resync_naming_people_finds_a_former_id_and_never_a_bot() {
