@@ -140,11 +140,14 @@ private let everyAgent = ["coder", "house"]
     first.saveCache()
     first.retire()
 
-    // Nothing goes before a hello.
+    // Nothing goes before a hello. Retiring saves a cache with no host version, which would refetch everything at
+    // the next launch, so the file is put back.
+    let saved = try Data(contentsOf: phone.mirror)
     let offline = BotStore(computer: phone.computer, storage: phone.storage) { FakeRemote(.connecting) }
     await offline.cacheReady()
     #expect(offline.allEntries("coder").map(\.id) == ["c1", "c2"])
     offline.retire()
+    try saved.write(to: phone.mirror)
 
     let (lost, _) = await phone.launch(granted: ["house"])
     await expectWiped(lost, phone)
