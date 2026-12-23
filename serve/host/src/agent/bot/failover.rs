@@ -11,6 +11,8 @@ use tokio::sync::mpsc;
 /// How many of the latest messages a backup's new session is told.
 const PREFACE_MESSAGES: usize = 6;
 const PREFACE_QUOTE: usize = 800;
+/// Said when the account ran out of usage after the turn had started acting.
+pub(super) const PART_WAY: &str = "This account ran out of usage part-way through, so the work may be half done. Your next message continues on another account.";
 
 impl Actor {
     /// Whether `done` is the end of a turn that ran out of usage, and when the limit lifts if the agent said. From the
@@ -62,6 +64,12 @@ impl Actor {
         // What the attempt already did can't be done twice: the entry is out for the next turn, this one ends here.
         if self.attempt_effects {
             tracing::info!(bot = %self.cfg.id, entry = %failed, "turn ran out of usage after acting; not repeating it");
+            // Said plainly, with no account names: the work may be half done, and the next message goes on elsewhere (only
+            // when another account can really start; otherwise the out-of-usage text says who is back when).
+            self.exhausted = Some(match self.hub.backups.pick(&agent, &chain, &self.turn_tried) {
+                Pick::AllOut(outs) => self.hub.backups.all_out_text(&outs),
+                Pick::Primary | Pick::Backup(_) => PART_WAY.into(),
+            });
             return false;
         }
         let Some((text, hidden)) = self.turn_prompt.clone() else { return false };

@@ -50,6 +50,12 @@ impl Rig {
 
     /// What a dead host left: a message the person sent, marked `sent`, and a send record in `step`.
     fn cut_off(&self, step: &str, pid: Option<u32>) -> String {
+        let start = pid.and_then(crate::terminal::proc_start);
+        self.cut_off_started(step, pid, start.as_deref())
+    }
+
+    /// [`Self::cut_off`] with the engine process's start time as the record says it.
+    fn cut_off_started(&self, step: &str, pid: Option<u32>, pid_start: Option<&str>) -> String {
         let lane = Lane::main("a");
         let data = json!({"text": "please do the thing", "status": "sent", "attachments": []});
         let id = {
@@ -57,7 +63,7 @@ impl Rig {
             hub_less.insert_entry(&lane, EntryKind::User, 1, &data).unwrap().id
         };
         let record = json!({"step": step, "chat": "a", "thread": null, "turn": 1, "session": null, "pid": pid,
-            "entries": [id], "at": now_ms()});
+            "pid_start": pid_start, "entries": [id], "at": now_ms()});
         self.store().kv_set("sendrec.turn.a", &record.to_string()).unwrap();
         self.store().kv_set("turn.inflight.a", &now_ms().to_string()).unwrap();
         id
@@ -274,4 +280,76 @@ async fn a_routine_cut_off_before_its_prompt_was_written_is_lost_and_one_that_ma
         rig.store = Some(again);
         rig.shutdown().await;
     }
+}
+
+/// A retry whose request is dropped while it waits for the old engine changes nothing: the message is still held and a
+/// later retry works (before this, the held record was taken first and a stop in the wait lost it).
+#[tokio::test]
+async fn a_retry_dropped_while_it_waits_leaves_the_message_held() {
+    let mut rig = Rig::new();
+    let mut old = std::process::Command::new("sleep").arg("3").spawn().unwrap();
+    let id = rig.cut_off("sending", Some(old.id()));
+    let hub = rig.start();
+    let (h, body) = (hub.clone(), json!({"botId": "a", "entryId": id}));
+    let task = tokio::spawn(async move { crate::api::dispatch(&h, &Caller::Local, "retrySend", body).await });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    task.abort();
+    let _ = task.await;
+    let e = entry_of(&hub, &id);
+    assert_eq!((e["status"].as_str(), e["send"]["state"].as_str()), (Some("failed"), Some("maybeSent")));
+    assert!(hub.store.kv_get(&format!("sendrec.held.{id}")).is_some(), "the held record is still there");
+    let _ = old.wait();
+    crate::api::dispatch(&hub, &Caller::Local, "retrySend", json!({"botId": "a", "entryId": id})).await.unwrap();
+    rig.until("answered", || rig.prompts().iter().any(|p| p.contains("please do the thing"))).await;
+    rig.shutdown().await;
+}
+
+/// A host that stops after a retry queued the message but before an actor took it: `expire_pending` fails queued messages
+/// at start, and the message comes back as not sent with a retry that works.
+#[tokio::test]
+async fn a_host_stopped_after_a_retry_queued_the_message_shows_it_not_sent_with_a_retry() {
+    let mut rig = Rig::new();
+    let id = rig.cut_off("starting", None);
+    // What the retry's one write left: the message queued, no held record, a pending one.
+    let mut data = rig.store().entry(&id).unwrap().data;
+    data["status"] = "queued".into();
+    rig.store().update_entry(&id, &data).unwrap();
+    let pending = rig.store().kv_get("sendrec.turn.a").unwrap();
+    rig.store().kv_delete("sendrec.turn.a").unwrap();
+    rig.store().kv_set("turn.inflight.a", "").unwrap();
+    rig.store().kv_set(&format!("sendrec.pending.{id}"), &pending).unwrap();
+    let hub = rig.start();
+    let e = entry_of(&hub, &id);
+    assert_eq!((e["status"].as_str(), e["send"]["state"].as_str()), (Some("failed"), Some("notSent")), "{e}");
+    assert!(hub.store.kv_get(&format!("sendrec.held.{id}")).is_some());
+    assert!(hub.store.kv_get(&format!("sendrec.pending.{id}")).is_none());
+    crate::api::dispatch(&hub, &Caller::Local, "retrySend", json!({"botId": "a", "entryId": id})).await.unwrap();
+    rig.until("answered", || rig.prompts().iter().any(|p| p.contains("please do the thing"))).await;
+    rig.shutdown().await;
+}
+
+/// A pid that is another process now (a reboot reused it) must not block a retry; one that is the engine does.
+#[tokio::test]
+async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {
+    let mut old = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+    let real = crate::terminal::proc_start(old.id());
+    assert!(real.is_some(), "the start time of a live process can be read");
+    let mut rec = super::sendrec::SendRec {
+        step: super::sendrec::Step::Sending,
+        chat: "a".into(),
+        thread: None,
+        turn: 1,
+        session: None,
+        pid: Some(old.id()),
+        pid_start: real.clone(),
+        entries: vec![],
+        at: 0,
+    };
+    assert!(super::sendrec::old_engine_runs(&rec), "the same process");
+    rec.pid_start = Some("another time".into());
+    assert!(!super::sendrec::old_engine_runs(&rec), "a live pid that began at another time is not the engine");
+    rec.pid_start = None;
+    assert!(!super::sendrec::old_engine_runs(&rec), "an older record with no start time never blocks");
+    let _ = old.kill();
+    let _ = old.wait();
 }

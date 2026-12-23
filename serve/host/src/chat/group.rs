@@ -328,11 +328,30 @@ fn end(hub: &Hub, id: &str, state: ConvState, why: EndedWhy) -> Result<()> {
     Ok(())
 }
 
+/// The room is told a member's turn was cut off by a restart and its prompt may have reached the agent, so it is not run
+/// again by itself. The person's message stays in the room, and the agent's next turn is given every line since it last
+/// spoke (`new_lines`: only a finished reply moves that point), so a short mention is enough.
+fn cut_off_notice(hub: &Hub, lane: &Lane, conversation: &str, name: &str) {
+    let said = format!(
+        "{name} was cut off by a restart and may not have finished. Mention {name} to have it carry on; your message is still here."
+    );
+    let data = json!({"notice": "interruptedTurn", "style": "info", "text": said, "conversation": conversation});
+    hub.add_entry(lane, EntryKind::Notice, hub.store.max_turn(&lane.chat), &data);
+}
+
 /// After a host restart: every conversation still open goes on where it stopped.
 pub fn resume(hub: &Arc<Hub>) -> Result<()> {
     for conv in hub.store.open_conversations()? {
         let gone = hub.store.bot(&conv.lane.chat)?.is_none_or(|r| r.deleted);
         if gone || now_ms() - conv.last_at > IDLE_MS {
+            // A speaker the restart cut off is not lost in silence because the conversation went idle meanwhile.
+            if let Some(id) = conv.queue.current.as_deref().filter(|_| !gone) {
+                let step = crate::agent::bot::room_turn_state(&hub.store, &conv.id, id);
+                crate::agent::bot::room_turn_done(&hub.store, &conv.id, id);
+                if !crate::agent::bot::room_may_rerun(step) {
+                    cut_off_notice(hub, &conv.lane, &conv.id, &hub.bot_name(id));
+                }
+            }
             if gone {
                 end(hub, &conv.id, ConvState::Stopped, EndedWhy::Stopped)?;
             } else {
@@ -511,9 +530,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             !crate::agent::bot::room_may_rerun(step)
         };
         let text = if written {
-            let said = format!("{} was cut off by a restart and may have answered. Ask again to run it.", member.name);
-            let data = json!({"notice": "interruptedTurn", "style": "info", "text": said, "conversation": conv.id});
-            hub.add_entry(&lane, EntryKind::Notice, hub.store.max_turn(&lane.chat), &data);
+            cut_off_notice(hub, &lane, &conv.id, &member.name);
             None
         } else if let Some(guest) = guest_member(hub, &member.id) {
             bot_turn(hub, conv, &group, &guest).await?
@@ -1684,8 +1701,12 @@ mod tests {
 
     /// What a host that died with `a`'s turn in `step` left: the open conversation as in the test above, and a send record.
     fn cut_off_speaker(room: &Room, step: &str) -> Conversation {
+        cut_off_speaker_saying(room, step, "CHATTY @all go")
+    }
+
+    fn cut_off_speaker_saying(room: &Room, step: &str, said: &str) -> Conversation {
         let main = Lane::main(&room.group);
-        room.hub.add_entry(&main, EntryKind::User, 1, &json!({"text": "CHATTY @all go", "status": "sent"})).unwrap();
+        room.hub.add_entry(&main, EntryKind::User, 1, &json!({"text": said, "status": "sent"})).unwrap();
         let conv = room.hub.store.open_conversation(&main, 3, "owner").unwrap();
         let queue = crate::store::RoomQueue {
             waiting: vec!["b".into()],
@@ -1733,6 +1754,63 @@ mod tests {
             );
             room.shutdown().await;
         }
+    }
+
+    fn interrupted_notices(room: &Room) -> Vec<String> {
+        let told = room.hub.store.history_owner(&room.group, i64::MAX, 100).unwrap();
+        told.into_iter()
+            .filter(|e| e.data["notice"] == "interruptedTurn")
+            .map(|e| e.data["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn after_the_notice_a_short_mention_gives_the_agent_the_original_message() {
+        for step in ["sending", "received"] {
+            let room = Room::new();
+            cut_off_speaker_saying(&room, step, "ORIGINAL please summarize the plan");
+            resume(&room.hub).unwrap();
+            room.closed().await;
+            room.settle().await;
+            let notices = interrupted_notices(&room);
+            assert_eq!(notices.len(), 1, "{step}: told once: {notices:?}");
+            assert!(
+                notices[0].contains("Mention a to have it carry on") && notices[0].contains("still here"),
+                "{step}"
+            );
+            // The cut-off turn finished no reply, so the point the agent last spoke at did not move.
+            assert_eq!(room.hub.store.last_spoke(&Lane::main(&room.group), "a"), 0, "{step}");
+            room.send("@a carry on", None).await;
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let log = std::fs::read_to_string(room.dir.join("a/prompts.jsonl")).unwrap_or_default();
+                    if log.contains("carry on") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("a is prompted");
+            let log = std::fs::read_to_string(room.dir.join("a/prompts.jsonl")).unwrap();
+            let prompt = log.lines().find(|l| l.contains("carry on")).unwrap();
+            assert!(prompt.contains("ORIGINAL please summarize the plan"), "{step}: the original is shown: {prompt}");
+            assert_eq!(interrupted_notices(&room).len(), 1, "{step}: not told again");
+            room.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_speaker_of_a_conversation_that_went_idle_is_still_told() {
+        let room = Room::new();
+        let conv = cut_off_speaker_saying(&room, "received", "ORIGINAL please summarize the plan");
+        room.hub.store.set_last_at_for_test(&conv.id, now_ms() - IDLE_MS - 1000);
+        resume(&room.hub).unwrap();
+        assert_eq!(room.conversations()[0].state, ConvState::Ended);
+        assert_eq!(room.member_turns(), 0, "nobody is prompted");
+        assert_eq!(interrupted_notices(&room).len(), 1);
+        assert!(room.hub.store.kv_get(&format!("sendrec.room.{}.a", conv.id)).is_none());
+        room.shutdown().await;
     }
 
     #[tokio::test]

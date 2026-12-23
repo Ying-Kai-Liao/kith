@@ -31,6 +31,7 @@ const TURN: &str = "sendrec.turn.";
 const HELD: &str = "sendrec.held.";
 const ROOM: &str = "sendrec.room.";
 const LOST: &str = "sendrec.lost.";
+const PENDING: &str = "sendrec.pending.";
 
 /// `data.send.state` of a message whose prompt was never written.
 pub const NOT_SENT: &str = "notSent";
@@ -59,6 +60,9 @@ pub struct SendRec {
     pub session: Option<String>,
     /// The engine process the prompt was written to (from `sending` on): a retry waits until it is gone.
     pub pid: Option<u32>,
+    /// When that process began (`terminal::proc_start`): a pid alone may be another process after a reboot.
+    #[serde(default)]
+    pub pid_start: Option<String>,
     /// The person's messages this turn carries, in order; none for a routine, an ask or a room turn.
     pub entries: Vec<String>,
     pub at: i64,
@@ -76,6 +80,10 @@ fn turn_key(actor: &str) -> String {
 
 fn room_key(conversation: &str, member: &str) -> String {
     format!("{ROOM}{conversation}.{member}")
+}
+
+fn pending_key(group: &str) -> String {
+    format!("{PENDING}{group}")
 }
 
 fn held_key(group: &str) -> String {
@@ -131,11 +139,15 @@ impl Actor {
             turn,
             session: None,
             pid: None,
+            pid_start: None,
             entries: carried(&self.hub.store, entry_ids),
             at: now_ms(),
         };
         let value = serde_json::to_string(&rec)?;
-        self.hub.set_entries_kv(updates, &[(key.clone(), Some(value))]).context("couldn't save the message as sent")?;
+        // The messages are the actor's now: a retry's pending record for them goes with this write.
+        let mut kv = vec![(key.clone(), Some(value))];
+        kv.extend(rec.entries.iter().map(|id| (pending_key(id), None)));
+        self.hub.set_entries_kv(updates, &kv).context("couldn't save the message as sent")?;
         self.send_rec = Some(Live { key, rec });
         Ok(())
     }
@@ -148,6 +160,7 @@ impl Actor {
         live.rec.step = Step::Sending;
         live.rec.session = session;
         live.rec.pid = pid;
+        live.rec.pid_start = pid.and_then(crate::terminal::proc_start);
         let value = serde_json::to_string(&live.rec)?;
         if let Err(error) = self.hub.store.kv_set(&live.key, &value) {
             live.rec.step = Step::Starting;
@@ -175,6 +188,7 @@ impl Actor {
         live.rec.step = Step::Starting;
         live.rec.session = None;
         live.rec.pid = None;
+        live.rec.pid_start = None;
         let saved = serde_json::to_string(&live.rec)
             .map_err(anyhow::Error::from)
             .and_then(|v| self.hub.store.kv_set(&live.key, &v));
@@ -213,6 +227,7 @@ impl Actor {
 /// At host start, before any actor: every record of a turn the last host process left.
 pub fn recover(hub: &Hub) {
     let store = &hub.store;
+    recover_pending(hub);
     for key in store.kv_prefix(TURN) {
         let Some(rec) = store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()) else {
             let _ = store.kv_delete(&key);
@@ -234,6 +249,19 @@ pub fn recover(hub: &Hub) {
                 }
             }
             step => hold(hub, &key, &rec, step),
+        }
+    }
+}
+
+/// A message queued again by a retry that no actor took before the host stopped: held again as not sent, so it
+/// shows with a working retry (`expire_pending` has already failed it).
+fn recover_pending(hub: &Hub) {
+    for key in hub.store.kv_prefix(PENDING) {
+        match hub.store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()) {
+            Some(rec) => hold(hub, &key, &rec, Step::Starting),
+            None => {
+                let _ = hub.store.kv_delete(&key);
+            }
         }
     }
 }
@@ -327,24 +355,19 @@ pub async fn retry(hub: &Hub, person: Option<&str>, bot: &str, entry_id: &str) -
     let key = held_key(&group);
     let Some(held) = hub.store.kv_read(&key)? else { return Ok(false) };
     let rec: SendRec = serde_json::from_str(&held).context("the held record is unreadable")?;
-    // The compare-and-set: one of two devices retrying at once wins.
-    if !hub.store.kv_delete_if(&key, &held)? {
-        return Ok(false);
-    }
-    // The engine of the lost turn may still run (a host that crashed can leave it): its words must not land under the new turn.
-    if let Some(pid) = rec.pid {
-        let deadline = tokio::time::Instant::now() + OLD_ENGINE_WAIT;
-        while crate::terminal::pid_runs(pid) {
-            if tokio::time::Instant::now() >= deadline {
-                let _ = hub.store.kv_claim(&key, &held);
-                bail!("The agent from before the restart is still running. Try again in a moment.");
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+    // The engine of the lost turn may still run (a host that crashed can leave it): its words must not land under the new
+    // turn. Waited for before anything is changed, so a request dropped or a host stopped meanwhile loses nothing.
+    let deadline = tokio::time::Instant::now() + OLD_ENGINE_WAIT;
+    while old_engine_runs(&rec) {
+        if tokio::time::Instant::now() >= deadline {
+            bail!("The agent from before the restart is still running. Try again in a moment.");
         }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
     let lane = Lane { chat: rec.chat.clone(), thread: rec.thread.clone() };
     let mut items = Vec::new();
     let mut updates = Vec::new();
+    let mut ids = Vec::new();
     for id in &rec.entries {
         let Some(mut e) = hub.store.entry(id).filter(|e| e.data["send"]["group"].as_str() == Some(group.as_str()))
         else {
@@ -356,14 +379,21 @@ pub async fn retry(hub: &Hub, person: Option<&str>, bot: &str, entry_id: &str) -
             data.remove("send");
         }
         updates.push((id.clone(), e.data));
+        ids.push(id.clone());
     }
     if items.is_empty() {
         return Ok(false);
     }
-    hub.set_entries_kv(&updates, &[])?;
+    // One write: the compare-and-set on the held record (one of two devices retrying at once wins), the messages queued, and
+    // a `pending` record. A host that stops before the actor takes them expires queued messages at start; `recover` turns the
+    // pending record back into a held one, so the message returns as not sent with a working retry.
+    let pending = SendRec { step: Step::Starting, entries: ids, pid: None, pid_start: None, ..rec.clone() };
+    let pending_kv = (pending_key(&group), Some(serde_json::to_string(&pending)?));
+    if !hub.set_entries_kv_if(Some((&key, &held)), &updates, &[pending_kv])? {
+        return Ok(false);
+    }
     if let Err(error) = hub.send_cmd(bot, Cmd::WakeBatch { lane, items, by_id: None }) {
-        // The actor is gone: the held record comes back so the person can try again.
-        let _ = hub.store.kv_claim(&key, &held);
+        // The actor is gone: the message goes back to held, as it was, so the person can try again.
         let mut back = Vec::new();
         for id in &rec.entries {
             if let Some(mut e) = hub.store.entry(id) {
@@ -373,10 +403,17 @@ pub async fn retry(hub: &Hub, person: Option<&str>, bot: &str, entry_id: &str) -
                 back.push((id.clone(), e.data));
             }
         }
-        let _ = hub.set_entries_kv(&back, &[]);
+        let _ = hub.set_entries_kv(&back, &[(key, Some(held)), (pending_key(&group), None)]);
         return Err(error);
     }
     Ok(true)
+}
+
+/// Whether the engine process a held record names is still there: its pid exists and began when the record says. A record with
+/// no start time (an older one) cannot tell a reused pid from the engine, so it never blocks.
+pub(super) fn old_engine_runs(rec: &SendRec) -> bool {
+    let (Some(pid), Some(started)) = (rec.pid, rec.pid_start.as_deref()) else { return false };
+    crate::terminal::pid_runs(pid) && crate::terminal::proc_start(pid).as_deref() == Some(started)
 }
 
 #[cfg(test)]

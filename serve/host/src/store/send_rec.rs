@@ -9,16 +9,22 @@ use rusqlite::params;
 use serde_json::Value;
 
 impl Store {
-    /// Saves `entries` (id, new data) and every `kv` write in one transaction: a `Some` value sets the key, `None` deletes
-    /// it. Returns the updated entries (those that exist), for the caller to announce. Nothing is written when any step
-    /// fails.
-    pub fn commit_entries_kv(
+    /// Saves `entries` (id, new data) and every `kv` write in one transaction (a `Some` value sets the key, `None` deletes it),
+    /// only while `expect` (a key and the exact value it holds, if given) still stands; that key is deleted in the same transaction. `None` when it does not (someone else took it), with nothing written: the compare-and-set
+    /// two devices retrying at once race on.
+    pub fn commit_entries_kv_if(
         &self,
+        expect: Option<(&str, &str)>,
         entries: &[(String, Value)],
         kv: &[(String, Option<String>)],
-    ) -> Result<Vec<Entry>> {
+    ) -> Result<Option<Vec<Entry>>> {
         let c = self.db.locked();
         let tx = c.unchecked_transaction()?;
+        if let Some((k, v)) = expect
+            && tx.execute("DELETE FROM kv WHERE k = ?1 AND v = ?2", params![k, v])? == 0
+        {
+            return Ok(None);
+        }
         let mut saved = Vec::new();
         for (id, data) in entries {
             let rev = next_rev(&tx)?;
@@ -48,6 +54,6 @@ impl Store {
             }
         }
         tx.commit()?;
-        Ok(saved)
+        Ok(Some(saved))
     }
 }

@@ -957,22 +957,33 @@ impl Hub {
         updated
     }
 
-    /// [`Self::set_entry`] for several entries at once, with key-value writes in the same transaction (`Store::commit_entries_kv`).
+    /// [`Self::set_entry`] for several entries at once, with key-value writes in the same transaction (`Store::commit_entries_kv_if`).
     /// Nothing is written on an error, and nothing is announced.
     pub fn set_entries_kv(&self, entries: &[(String, Value)], kv: &[(String, Option<String>)]) -> Result<()> {
+        self.set_entries_kv_if(None, entries, kv).map(|_| ())
+    }
+
+    /// [`Self::set_entries_kv`] only while `expect` (key, exact value) still stands, deleting it in the same write. Whether it did.
+    pub fn set_entries_kv_if(
+        &self,
+        expect: Option<(&str, &str)>,
+        entries: &[(String, Value)],
+        kv: &[(String, Option<String>)],
+    ) -> Result<bool> {
         let updated = {
             let _g = self.emit_lock.locked();
-            let updated = self.store.commit_entries_kv(entries, kv)?;
-            for e in &updated {
+            let updated = self.store.commit_entries_kv_if(expect, entries, kv)?;
+            for e in updated.iter().flatten() {
                 let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
             }
             updated
         };
+        let Some(updated) = updated else { return Ok(false) };
         for e in &updated {
             self.update_thread_summary(e);
             crate::chat::room_pointer::after_set(self, e);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Toggles the user's `emoji` reaction on a chat message (`data.reactions`, oldest first).
