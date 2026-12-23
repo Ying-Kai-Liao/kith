@@ -222,6 +222,7 @@ pub fn print_settings(a: &Args) -> Result<()> {
     let cost_bin = kith_kernel::launch::assemble::cost_hook_bin(kith_bin.as_deref());
     let permit_bin = kith_kernel::launch::assemble::permit_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
     let threads_bin = kith_kernel::launch::assemble::threads_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
+    let fence_bin = kith_kernel::launch::assemble::fence_program(kith_bin.as_deref());
     let input = settings::Input {
         agent: &a.agent,
         paths: &c.p,
@@ -236,7 +237,7 @@ pub fn print_settings(a: &Args) -> Result<()> {
         cwd: &cwd,
         user_home: &c.home,
         kith_bin: kith_bin.as_deref(),
-        fence_bin: kith_bin.as_deref(),
+        fence_bin: fence_bin.as_deref(),
         ledger_bin: ledger_bin.as_deref(),
         cost_bin: cost_bin.as_deref(),
         permit_bin: permit_bin.as_deref(),

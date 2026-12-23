@@ -48,7 +48,7 @@ fn param_of(tool: &str) -> Option<&'static str> {
 }
 
 /// `json.dumps` of a deny decision (ASCII only, `", "` and `": "` separators), with the newline `print` adds.
-fn deny(why: &str) -> String {
+pub(crate) fn deny(why: &str) -> String {
     let mut s = String::from(
         "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"",
     );

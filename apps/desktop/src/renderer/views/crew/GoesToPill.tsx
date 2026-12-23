@@ -3,19 +3,14 @@ import type { GoesTo } from '@shared/goes-to'
 import { Icon } from '../../components/Icon'
 import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
 
-/**
- * "Goes to: coder · new session", over the home box while text is typed. Tapping it offers the two next most recent
- * agents and then everyone. An @name picks the agent on its own, so there is nothing to choose; an unknown @name shows
- * no pill at all.
- */
+/** Show each destination once, in recency order. A typed @name fixes the recipient. */
 export function GoesToPill({ route, onPick }: { route: GoesTo; onPick: (key: string) => void }) {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   if (!route.target) return null
-  const items = (): MenuItem[] => [
-    ...route.alternatives.map((a) => ({ title: a.name, action: () => onPick(a.key) })),
-    ...route.all.map((a, i) => ({ title: a.name, selected: a.key === route.target?.key, divider: i === 0 && route.alternatives.length > 0, action: () => onPick(a.key) })),
-  ]
+  const items = (): MenuItem[] => route.all.map((a) => ({
+    title: a.name, selected: a.key === route.target?.key, action: () => onPick(a.key),
+  }))
   const pickable = route.how === 'auto' && route.all.length > 1
   return (
     <div className="cs-goes no-drag">

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a"
+    public static let sha256 = "c32943c2a1fe5b2cf9dc280eac5a841ba8cbfa9d44bbe9fd8a3777bc6f108c52"
 }
 
 extension HostContract {
@@ -2737,6 +2737,8 @@ extension HostContract {
         public var attachments: [String]?
         public var pasted: [String]?
         public var newTask: Bool?
+        public var queueOnly: Bool?
+        public var steerEntryId: String?
         public var from: SendFrom?
         public var via: MessageVia?
         public var project: String?
@@ -2747,7 +2749,7 @@ extension HostContract {
         public var engine: String?
         public var engineModel: String?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, queueOnly: Bool? = nil, steerEntryId: String? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -2755,6 +2757,8 @@ extension HostContract {
             self.attachments = attachments
             self.pasted = pasted
             self.newTask = newTask
+            self.queueOnly = queueOnly
+            self.steerEntryId = steerEntryId
             self.from = from
             self.via = via
             self.project = project
@@ -2834,6 +2838,31 @@ extension HostContract {
             self.botId = botId
             self.threadId = threadId
             self.all = all
+        }
+    }
+
+    /// What `registerDevice` takes.
+    public struct RegisterDeviceParams: Codable, Hashable, Sendable {
+        public var ticket: String
+        public var voipTicket: String?
+        public var relay: String?
+        public var name: String?
+        public var pushKey: String?
+        public var ctx: String?
+
+        public init(ticket: String, voipTicket: String? = nil, relay: String? = nil, name: String? = nil, pushKey: String? = nil, ctx: String? = nil) {
+            self.ticket = ticket
+            self.voipTicket = voipTicket
+            self.relay = relay
+            self.name = name
+            self.pushKey = pushKey
+            self.ctx = ctx
+        }
+    }
+
+    /// What `unregisterDevice` takes.
+    public struct UnregisterDeviceParams: Codable, Hashable, Sendable {
+        public init() {
         }
     }
 
@@ -3806,6 +3835,8 @@ extension HostContract {
         case unsend
         case markRead
         case stop
+        case registerDevice
+        case unregisterDevice
         case upload
         case readUpload
         case react
@@ -3901,7 +3932,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4069,6 +4100,8 @@ extension HostContract {
         case "UnsendParams": _ = try d.decode(UnsendParams.self, from: data)
         case "MarkReadParams": _ = try d.decode(MarkReadParams.self, from: data)
         case "StopParams": _ = try d.decode(StopParams.self, from: data)
+        case "RegisterDeviceParams": _ = try d.decode(RegisterDeviceParams.self, from: data)
+        case "UnregisterDeviceParams": _ = try d.decode(UnregisterDeviceParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)

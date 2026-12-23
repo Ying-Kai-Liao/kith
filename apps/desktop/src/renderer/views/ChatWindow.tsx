@@ -22,6 +22,7 @@ import type { BotStore } from '../store/bot-store'
 import { useComputerRoster } from '../store/computer-roster'
 import { CrewSidebar, RosterEmpty } from './crew/CrewSidebar'
 import { ComputerFilterHeader, computerSelection } from './ComputerFilterHeader'
+import { FreshChat } from './thread/FreshChat'
 import { ThreadView } from './thread/ThreadView'
 import { ProjectView } from './project/ProjectView'
 import { FeedPane } from './feed/FeedPane'
@@ -198,6 +199,7 @@ function ChatSplitView() {
   const [hidden, setHidden] = usePref(prefs.hiddenComputers)
   const [searching, setSearching] = useState(false)
   const [composing, setComposing] = useState(false)
+  const [fresh, setFresh] = useState(false)
   const [composingGroup, setComposingGroup] = useState(false)
   const [composingQuick, setComposingQuick] = useState(false)
   const [composeComputer, setComposeComputer] = useState<string | null>(null)
@@ -236,7 +238,8 @@ function ChatSplitView() {
   const roster = useComputerRoster(app, shown)
   const visibleRoster = roster.items
 
-  const compose = (group = false, quick = false) => {
+  const compose = (group = false, quick = false, startFresh = false) => {
+    setFresh(startFresh)
     setComposingGroup(group)
     setComposingQuick(quick)
     // The selected bot's computer if it's online, else this computer, else any online one.
@@ -257,7 +260,7 @@ function ChatSplitView() {
   useEffect(
     () =>
       window.kith.app.onCommand((c) => {
-        if (c.kind === 'newChat' && onlineStores.length) compose()
+        if (c.kind === 'newChat' && onlineStores.length) compose(false, false, true)
         // ⌘F: the sidebar's box, or the palette while only the rail shows.
         if (c.kind === 'search') {
           if (prefs.sidebarCompact.get()) setSearching(true)
@@ -308,6 +311,7 @@ function ChatSplitView() {
   })
 
   const newItems = (): MenuItem[] => newChatMenu({
+    chat: () => compose(false, false, true),
     agent: () => compose(),
     person: () => setAddingPeople(true),
     bot: () => setSettings('bots'),
@@ -351,7 +355,7 @@ function ChatSplitView() {
   ]
 
   // ↑/↓ in the roster move the selection; Alt+↑/↓ moves the selected bot itself.
-  const onListKey = (e: React.KeyboardEvent) => {
+  const onListKey = (e: React.KeyboardEvent, visible?: BotRef[]) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     if (e.target instanceof HTMLElement && e.target.closest('.computer-roster-heading')) return
     if (e.altKey) {
@@ -359,7 +363,7 @@ function ChatSplitView() {
       if (app.selection) roster.moveBot(app.selection, e.key === 'ArrowUp' ? -1 : 1)
       return
     }
-    const refs = roster.navigable.map((i) => i.ref)
+    const refs = visible ?? roster.navigable.map((i) => i.ref)
     if (!refs.length) return
     e.preventDefault()
     const current = refs.findIndex((r) => sameRef(r, app.selection))
@@ -383,20 +387,26 @@ function ChatSplitView() {
 
   let detail: ReactNode
   if (composing && composeStore) {
+    const closeCompose = () => {
+      setComposing(false)
+      if (!app.selection) app.select(previousSelection.current)
+    }
     detail = (
       <div className="detail-column" key={`${composeStore.computer.id}-${composingGroup}-${composingQuick}`}>
         {onlineStores.length > 1 ? (
           <ComputerPicker stores={onlineStores} value={composeStore.computer.id} onChange={setComposeComputer} />
         ) : null}
         <StoreContext.Provider value={composeStore}>
-          {composeStore.isOwner ? (
+          {composeStore.isOwner && fresh ? (
+            <FreshChat
+              preferred={previousSelection.current?.computerId === composeStore.computer.id ? previousSelection.current.botId : undefined}
+              close={closeCompose} create={() => setFresh(false)}
+            />
+          ) : composeStore.isOwner ? (
             <NewChatView
               group={composingGroup}
               quick={composingQuick}
-              onClose={() => {
-                setComposing(false)
-                if (!app.selection) app.select(previousSelection.current)
-              }}
+              onClose={closeCompose}
             />
           ) : (
             <GrantedAgentsChat onClose={() => setComposing(false)} />

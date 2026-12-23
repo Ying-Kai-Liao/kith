@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentsWithout, invitesOnly, inviteAgents, openInvitesFor, sharedWith } from './agent-share.ts'
+import { agentInviteEmail, agentsWithout, invitesOnly, inviteAgents, openInvitesFor, sharedWith } from './agent-share.ts'
 import type { PendingInvite, Person } from './people.ts'
 
 const person = (personId: string, agents: Person['agents']): Person => ({ personId, name: personId, agents, everyoneAgents: {}, createdAt: 1, projects: ['p'], joined: true, openInvites: 0, devices: [], autoBots: false, revoked: false })
@@ -38,4 +38,14 @@ test('invitesOnly drops invites of people already listed as holders', () => {
   const holders = sharedWith([person('a', { house: 'guest' })], 'house')
   const open = [invite('1', { house: 'guest' }, { personId: 'a' }), invite('2', { house: 'guest' }, { personId: 'b' })]
   assert.deepEqual(invitesOnly(open, holders).map((i) => i.inviteId), ['2'])
+})
+
+test('email invitation explains the access and keeps the complete secret link in the body', () => {
+  const link = 'https://kithbot.app/i/id#t=secret&x=1'
+  const url = new URL(agentInviteEmail('Sam & Jo\r\nBcc: hi', link))
+  assert.equal(url.protocol, 'mailto:')
+  assert.deepEqual([...url.searchParams.keys()], ['subject', 'body'])
+  assert.doesNotMatch(url.searchParams.get('subject')!, /[\r\n]|secret/)
+  assert.ok(url.searchParams.get('body')!.includes(link))
+  assert.match(url.searchParams.get('body')!, /ask/i)
 })

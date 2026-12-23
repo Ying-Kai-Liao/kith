@@ -68,7 +68,7 @@ describe("GET /i/:cid/:iid", () => {
     expect(INVITE_SCRIPT).toContain("navigator.clipboard.writeText(location.href)");
     // A failed copy still opens the store.
     expect(INVITE_SCRIPT).toContain(".then(go,go)");
-    expect(INVITE_SCRIPT).toContain("location.href=d.store");
+    expect(INVITE_SCRIPT).toContain("location.href=store");
     // The token is read from the fragment only; nothing sends it anywhere.
     expect(INVITE_SCRIPT).not.toMatch(/XMLHttpRequest|sendBeacon|cookie|location\.search/);
   });

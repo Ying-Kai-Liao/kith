@@ -8,6 +8,7 @@ import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { parseLabels } from '@shared/room-labels'
+import { roomJoiningNote } from '@shared/place-folders'
 import { answerRule, inTheRoom, invitedRows } from '@shared/room-people'
 import { AddPersonSheet } from '../thread/AddPersonSheet'
 import { seenLine } from '../thread/RoomPeople'
@@ -148,6 +149,9 @@ function RoomRule({ group }: { group: Bot }) {
  */
 function PeopleSection({ group }: { group: Bot }) {
   const f = useRoomFacts(group)
+  const store = useStore()
+  const folder = store.roomFolder(group.id)
+  const project = folder && !folder.inherited ? (folder.project ?? folder.name) : null
   const [adding, setAdding] = useState(false)
   const members = inTheRoom(f.model.stays, f.people.people, f.agents)
   const invited = invitedRows(f.people.invites, f.people.people, group.id, f.agents, Date.now())
@@ -193,7 +197,7 @@ function PeopleSection({ group }: { group: Bot }) {
         </button>
       ) : null}
       {members.length + invited.length ? (
-        <Text as="div" size="caption" tone="tertiary" className="group-note">People see only what's said after joining. Every card comes to you.</Text>
+        <Text as="div" size="caption" tone="tertiary" className="group-note">{roomJoiningNote(project)}</Text>
       ) : null}
       <Sheet open={adding} onClose={close} width={420} height={620}>
         <AddPersonSheet group={group} preset={null} />

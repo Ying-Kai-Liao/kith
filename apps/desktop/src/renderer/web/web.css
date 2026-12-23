@@ -82,6 +82,10 @@
   gap: 8px;
   margin: 6px 0;
 }
+/* The flex above would otherwise show what the page hid. */
+.web-buttons[hidden] {
+  display: none;
+}
 .web-wide {
   width: 100%;
   min-height: 44px;

@@ -107,7 +107,12 @@ public final class BotStore {
     public internal(set) var incomingCalls: [IncomingCall] = []
     /// Accepted calls already told to greet, so the agent speaks first only once.
     @ObservationIgnored var greeted: Set<String> = []
-    public internal(set) var hello: Hello?
+    public internal(set) var hello: Hello? {
+        didSet { if let hello { knownMember = hello.grantedAgents != nil } }
+    }
+    /// What this phone last learned the account is on this computer (hello, the cloud's list, a kept invite, the cache);
+    /// nil when nothing says. `isOwner` reads it only while there is no hello, so a guest is one before the Mac answers.
+    public internal(set) var knownMember: Bool?
     /// Bots from outside (Grok and others) on this computer; see `BotGuestStore`.
     @ObservationIgnored public private(set) lazy var botGuests = BotGuestStore(store: self)
     /// The owner's Feed (see `FeedStore`), loaded when its screen appears. Never persisted.
@@ -151,6 +156,7 @@ public final class BotStore {
     /// Bots whose older history has been fully paged in.
     public internal(set) var historyComplete: Set<String> = []
     var composerDrafts: [String: String] = [:]
+    var sendingTopics: Set<String> = []
     /// The owner's view of each group room's people (stays, and the names behind them), read when a room opens. Never persisted.
     public internal(set) var roomStays: [String: [RoomStay]] = [:]
     public internal(set) var roomPeopleEnabled: [String: Bool] = [:]
