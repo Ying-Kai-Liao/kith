@@ -338,8 +338,10 @@ def installed(agent):
     from kith_paths import paths
     kernel = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     agents = str(paths()['KITH_AGENTS'])
-    return any(os.path.isfile(os.path.join(*d, 'agent.md'))
-               for d in ((agents, agent, 'role'), (agents, agent), (kernel, 'agents', agent)))
+    # listed under exactly this name: a case-insensitive volume would open another agent's folder for it
+    return any(os.path.isdir(root) and agent in os.listdir(root)
+               and any(os.path.isfile(os.path.join(root, agent, *d, 'agent.md')) for d in (('role',), ()))
+               for root in (agents, os.path.join(kernel, 'agents')))
 
 
 def helper_card(person, caller, agent, task, env):

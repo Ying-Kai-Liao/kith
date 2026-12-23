@@ -712,7 +712,8 @@ fn ask_helper_starts_only_an_installed_agent_whatever_may_says() {
     let k = kernel(&root, "", "echo ran $1");
     script(&k.join("bin/kith-auth"), "#!/bin/sh\nexit 0\n");
     assert_eq!(asked(&k, &root, "third"), "ran third");
-    for name in ["ls", "delegations", "cards", "nothing"] {
+    // "Third" opens third's folder on a case-insensitive volume: not the installed name
+    for name in ["ls", "delegations", "cards", "nothing", "Third"] {
         // the card (no host here), never kith-ask
         let said = asked(&k, &root, name);
         assert!(!said.starts_with("ran"), "{said}");

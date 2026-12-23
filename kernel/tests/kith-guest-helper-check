@@ -89,6 +89,7 @@ kp.run_helper = lambda argv, env: subprocess.CompletedProcess(argv, 0, "STARTED"
 print(kp.ask_helper({"agent": sys.argv[3], "task": "x"}))' "$KERNEL/bin/kith-permit" "$2" "$3"
 }
 not_started() { case $2 in *STARTED*) echo "FAIL $1 (started: $2)"; fails=$((fails + 1)) ;; *) echo "ok   $1" ;; esac; }
+not_started "another spelling of an installed agent starts nothing" "$(gate guest wide Third)"
 for name in ls delegations cards third nothing; do
   [[ $name == third ]] || not_started "$name: a wide grant starts nothing that is not installed" "$(gate guest wide "$name")"
   not_started "$name: no answer from kith-auth starts nothing" "$(gate guest silent "$name")"

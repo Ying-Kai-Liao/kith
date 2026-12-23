@@ -9,6 +9,7 @@ use super::decide::{allowed, decide, message_of};
 use super::proc::{Failed, run};
 use super::pyval::strip;
 use crate::launch::prompt::agent_dir;
+use crate::paths::Paths;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -25,6 +26,19 @@ fn is_agent(s: &str) -> bool {
         && b[1..]
             .iter()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+/// Whether there is an agent listed under exactly this name (a case-insensitive volume would open another agent's folder).
+fn installed(p: &Paths, kernel: &Path, agent: &str) -> bool {
+    agent_dir(p, kernel, agent).is_some()
+        && [p.agents.clone(), kernel.join("agents")]
+            .iter()
+            .any(|root| {
+                std::fs::read_dir(root).is_ok_and(|l| {
+                    l.flatten()
+                        .any(|e| e.file_name() == std::ffi::OsStr::new(agent))
+                })
+            })
 }
 
 /// The last `n` characters of `s`.
@@ -124,7 +138,7 @@ fn helper_card(
     };
     // asked on its own: a grant may say yes to any word, and `kith ask` or `kith` would take a word that is no agent for one
     // of their own commands
-    let there = agent_dir(&child.paths(kernel), kernel, agent).is_some();
+    let there = installed(&child.paths(kernel), kernel, agent);
     if there && may(&[person, agent, "--via", caller, "--once"]) {
         return None;
     }
