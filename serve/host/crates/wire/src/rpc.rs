@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "a9d477bdab0a1d1699154a96ea382590d96eefcea234cf75851912018d3f3f16";
+pub const CONTRACT_SHA256: &str = "2c662dbea17711a0e8171f8948c3d2569216afe78b07d68db2d76ea5e6e911dd";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2576,6 +2576,27 @@ pub struct StopParams {
     pub all: Option<bool>,
 }
 
+/// What `registerDevice` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterDeviceParams {
+    pub ticket: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voip_ticket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<String>,
+}
+
+/// What `unregisterDevice` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct UnregisterDeviceParams {}
+
 /// What `upload` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3345,6 +3366,10 @@ pub mod method {
     pub const MARK_READ: &str = "markRead";
     /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere.
     pub const STOP: &str = "stop";
+    /// Stores this phone's push tickets on its own device row. A member needs it or their phone can't be alerted: the key is the caller's, relay is ignored (where pushes go is the owner's), and a ticket another device holds is refused.
+    pub const REGISTER_DEVICE: &str = "registerDevice";
+    /// Forgets this phone's own alert and call tickets (its notification switch is off). A member needs it to turn alerts off; it touches no other device's row.
+    pub const UNREGISTER_DEVICE: &str = "unregisterDevice";
     /// One chunk of a file for a later send, through the chat's own upload folder: base64 data at offset.
     pub const UPLOAD: &str = "upload";
     /// A sent file, back in chunks (chat previews on other devices).
@@ -3531,7 +3556,7 @@ pub mod method {
 pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -3729,6 +3754,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "UnsendParams", fields: &[("botId", "string"), ("entryId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MarkReadParams", fields: &[("botId", "string"), ("threadId", "string?"), ("all", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StopParams", fields: &[("botId", "string"), ("threadId", "string?"), ("all", "bool?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RegisterDeviceParams", fields: &[("ticket", "string"), ("voipTicket", "string?"), ("relay", "string?"), ("name", "string?"), ("pushKey", "string?"), ("ctx", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "UnregisterDeviceParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("name", "string"), ("data", "string"), ("offset", "int?"), ("done", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReadUploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("offset", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReadFileParams", fields: &[("entryId", "string"), ("fileId", "string"), ("offset", "int")], may_omit: &[] },
@@ -3833,6 +3860,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "unsend", who: &["member"], params: "UnsendParams", result: "MaybeEntry" },
         crate::check::MethodSchema { name: "markRead", who: &["member"], params: "MarkReadParams", result: "Empty" },
         crate::check::MethodSchema { name: "stop", who: &["member"], params: "StopParams", result: "Empty" },
+        crate::check::MethodSchema { name: "registerDevice", who: &["member"], params: "RegisterDeviceParams", result: "Empty" },
+        crate::check::MethodSchema { name: "unregisterDevice", who: &["member"], params: "UnregisterDeviceParams", result: "Empty" },
         crate::check::MethodSchema { name: "upload", who: &["member"], params: "UploadParams", result: "Uploaded" },
         crate::check::MethodSchema { name: "readUpload", who: &["member"], params: "ReadUploadParams", result: "UploadChunk" },
         crate::check::MethodSchema { name: "readFile", who: &["member"], params: "ReadFileParams", result: "UploadChunk" },
@@ -4080,6 +4109,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "UnsendParams" => serde_json::from_value::<UnsendParams>(value).map(drop),
         "MarkReadParams" => serde_json::from_value::<MarkReadParams>(value).map(drop),
         "StopParams" => serde_json::from_value::<StopParams>(value).map(drop),
+        "RegisterDeviceParams" => serde_json::from_value::<RegisterDeviceParams>(value).map(drop),
+        "UnregisterDeviceParams" => serde_json::from_value::<UnregisterDeviceParams>(value).map(drop),
         "UploadParams" => serde_json::from_value::<UploadParams>(value).map(drop),
         "ReadUploadParams" => serde_json::from_value::<ReadUploadParams>(value).map(drop),
         "ReadFileParams" => serde_json::from_value::<ReadFileParams>(value).map(drop),

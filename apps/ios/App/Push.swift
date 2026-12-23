@@ -278,6 +278,8 @@ final class LiveActivities {
             }
             return
         }
+        // After the switch: a failed or cancelled send still ends one an older version started.
+        guard LiveActivityGate.follows(isOwner: store.isOwner) else { return }
         let state = BotActivityAttributes.ContentState(status: status, activity: "", startedAt: progress == .delivered ? .now : nil)
         // A mailbox message may wait hours for its computer: that isn't a delayed update.
         let staleDate: Date? = progress == .queued ? nil : .now + 15 * 60
@@ -300,6 +302,20 @@ final class LiveActivities {
 
     /// Reattach token observers after a relaunch or connection replacement.
     func resume(with store: BotStore) {
+        guard LiveActivityGate.follows(isOwner: store.isOwner) else {
+            // Left over from a version that started them for a guest: nothing would ever finish it.
+            let computerId = store.computer.id
+            for activity in Activity<BotActivityAttributes>.activities where activity.attributes.computerId == computerId {
+                requests.removeValue(forKey: activity.id)?.cancel()
+            }
+            clients[computerId] = nil
+            Task.detached {
+                for activity in Activity<BotActivityAttributes>.activities where activity.attributes.computerId == computerId {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+            return
+        }
         guard UserDefaults.standard.object(forKey: "liveActivitiesEnabled") as? Bool ?? true else { return }
         guard let client = store.client else { return }
         for activity in Activity<BotActivityAttributes>.activities

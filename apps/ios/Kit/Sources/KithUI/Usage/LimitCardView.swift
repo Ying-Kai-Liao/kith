@@ -41,12 +41,14 @@ public struct LimitCardView: View {
     var leading: AnyView?
     var time: String?
     var personName: String?
+    /// In a bot guest's chat: a limit there is named, never "your".
+    var botChat = false
     /// Shown on Board, away from its chat.
     var board = false
     let respond: (String) -> Void
 
     public init(entry: Entry, tint: AgentTint, answering: String?, waiting: String? = nil, leading: AnyView? = nil, time: String? = nil,
-                personName: String? = nil, board: Bool = false, respond: @escaping (String) -> Void) {
+                personName: String? = nil, botChat: Bool = false, board: Bool = false, respond: @escaping (String) -> Void) {
         self.entry = entry
         self.tint = tint
         self.answering = answering
@@ -54,12 +56,13 @@ public struct LimitCardView: View {
         self.leading = leading
         self.time = time
         self.personName = personName
+        self.botChat = botChat
         self.board = board
         self.respond = respond
     }
 
     public var body: some View {
-        if let m = LimitCardModel(entry, personName: personName, board: board) {
+        if let m = LimitCardModel(entry, personName: personName, board: board, waiting: waiting, botChat: botChat) {
             let pending = entry.data.status == "pending"
             VStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -78,11 +81,11 @@ public struct LimitCardView: View {
                     }
                     .kithText(.secondary)
                     LimitBar(value: m.fullness, ink: true)
-                    if !pending {
+                    if !pending, !m.guest {
                         Text(Spend.outcome(entry)).kithText(.secondary).fontWeight(.medium).foregroundStyle(Palette.muted)
-                    } else if let waiting {
-                        Text("Waiting for \(waiting)").kithText(.secondary).fontWeight(.medium).foregroundStyle(Palette.muted)
-                    } else {
+                    } else if pending, let line = m.waiting {
+                        Text(line).kithText(.secondary).fontWeight(.medium).foregroundStyle(Palette.muted)
+                    } else if pending {
                         buttons(m.options)
                     }
                 }
@@ -94,7 +97,7 @@ public struct LimitCardView: View {
                 )
                 .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(tint.b.opacity(0.3)))
                 .accessibilityElement(children: .contain)
-                if let footer = m.footer, pending, waiting == nil {
+                if let footer = m.footer, pending, m.waiting == nil {
                     Text(footer).kithText(.secondary).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 }
             }

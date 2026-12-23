@@ -54,6 +54,7 @@ src/api/room_points_props.rs	api::room_points_props::
 src/api/peers_tests.rs	api::peers_tests::
 src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
+src/api/push_tests.rs	api::push_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
 src/api/share_tests.rs	api::share_tests::
 src/api/leave_tests.rs	api::leave_tests::
@@ -84,3 +85,5 @@ src/api/migrate_core_tests.rs	api::migrate_core_tests::
 src/api/my_accounts_tests.rs	api::my_accounts_tests::
 src/agent/bot/writer_source_tests.rs	agent::bot::writer_turn::source_tests::
 src/runauth/ask_agent.rs	runauth::ask_agent::tests::
+# Runs kith agents on the stand-in kernel (tests/fixtures/kernel_agents.py).
+src/agent/bot/expiry_tests.rs	agent::bot::expiry_tests::

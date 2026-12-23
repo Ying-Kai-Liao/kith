@@ -13,7 +13,8 @@ extension FileDownload: FileDownloadWriting {}
 @MainActor @Observable
 public final class FileDownloads {
     public enum State {
-        case downloading(Int64), saved, failed(String)
+        /// `retry` is false when the host refused for good; trying again would get the same answer.
+        case downloading(Int64), saved, failed(String, retry: Bool)
     }
     public struct Export: Identifiable {
         public let id: String
@@ -41,14 +42,14 @@ public final class FileDownloads {
     public func save(client: HostClient?, entry: Entry, file: SharedFile) {
         guard !retired else { return }
         guard tasks.isEmpty else {
-            if tasks[file.id] == nil { states[file.id] = .failed("Finish the current download first.") }
+            if tasks[file.id] == nil { states[file.id] = .failed("Finish the current download first.", retry: true) }
             return
         }
         // This file's export sheet is already waiting in its chat.
         if export?.id == file.id { return }
         // Another file's export whose chat was left never showed its sheet; this tap replaces it.
         dismissExport()
-        guard let client else { states[file.id] = .failed("Connect to this computer to download the file."); return }
+        guard let client else { states[file.id] = .failed("Connect to this computer to download the file.", retry: true); return }
         states[file.id] = .downloading(0)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("KithDownloads", isDirectory: true)
         tasks[file.id] = Task {
@@ -65,7 +66,7 @@ public final class FileDownloads {
             } catch is CancellationError {
                 states[file.id] = nil
             } catch {
-                if !Task.isCancelled, !retired { states[file.id] = .failed(error.localizedDescription) }
+                if !Task.isCancelled, !retired { states[file.id] = .failed(error.localizedDescription, retry: Self.canRetry(error)) }
             }
         }
     }
@@ -82,6 +83,22 @@ public final class FileDownloads {
         states[id] = .downloading(received)
     }
 
+    /// Whether the same download can work on another try. A lasting refusal is shown as the host's sentence alone.
+    static func canRetry(_ error: Error) -> Bool {
+        switch error {
+        case let host as HostError:
+            switch host {
+            case .http(let status, _): return status >= 500
+            case .upgradeRequired, .unauthorized: return false
+            case .unreachable, .computerOffline: return true
+            }
+        case let file as FileDownloadError:
+            // The integrity and truncation errors say to retry, and a retry downloads the bytes again.
+            return file != .invalidMetadata
+        default: return true
+        }
+    }
+
     public func cancel(_ id: String) { tasks[id]?.cancel(); states[id] = nil }
 
     /// The native share sheet has finished using the verified temporary file.
@@ -89,7 +106,7 @@ public final class FileDownloads {
         export = nil
         guard let item = exported else { return }
         exported = nil
-        Task { do { try await writer.remove(item.url) } catch { states[item.id] = .failed(error.localizedDescription) } }
+        Task { do { try await writer.remove(item.url) } catch { states[item.id] = .failed(error.localizedDescription, retry: true) } }
     }
 
     public func retire() {
