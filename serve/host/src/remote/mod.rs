@@ -17,5 +17,7 @@ pub mod peer_asks;
 pub mod peers;
 pub mod person_chat;
 pub mod push;
+#[cfg(test)]
+mod push_recipient_tests;
 pub mod relay;
 pub mod sync_lease;

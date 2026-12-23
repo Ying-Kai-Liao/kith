@@ -279,6 +279,25 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             // A group has no agent of its own to queue behind: its message is simply sent.
             let status = if row.config.is_group() { "sent" } else { "queued" };
             let mut data = json!({"text": text, "clientNonce": nonce, "status": status, "attachments": attachments});
+            // Explicit follow-ups bypass the automatic router. Only an owner's own typed message
+            // can correct a turn, and the actor rechecks its id after the message reaches the queue.
+            let explicit_queue = b["queueOnly"] == true;
+            let steer = b["steerEntryId"].as_str();
+            if let Some(id) = steer {
+                ensure!(
+                    !explicit_queue
+                        && !id.is_empty()
+                        && b["asMember"].is_null()
+                        && row.config.person.is_none()
+                        && !row.config.is_group()
+                        && !call
+                        && !starts_task
+                        && !waits
+                        && start_in.is_none(),
+                    "This turn cannot be steered. Send a follow-up instead."
+                );
+                data["steerEntryId"] = json!(id);
+            }
             if call {
                 data["via"] = "call".into();
             }
@@ -362,7 +381,15 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 let budget = crate::chat::group::budget_of(b["budget"].as_i64());
                 crate::chat::group::start(hub, &lane, budget, b["asMember"].as_str().unwrap_or("owner"), &e.id)?;
             } else {
-                hub.send_cmd(bot, Cmd::Send { lane: turn_lane, entry_id: e.id.clone(), text: prompt, route: true })?;
+                hub.send_cmd(
+                    bot,
+                    Cmd::Send {
+                        lane: turn_lane,
+                        entry_id: e.id.clone(),
+                        text: prompt,
+                        route: !explicit_queue && steer.is_none(),
+                    },
+                )?;
             }
             json!({"entry": e})
         }

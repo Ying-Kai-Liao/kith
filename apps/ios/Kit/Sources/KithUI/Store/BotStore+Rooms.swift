@@ -17,9 +17,9 @@ extension BotStore {
     /// One message from a room's box. No optimistic row: the host files it aside, so it never shows in the chat it is
     /// stored in, and the room draws it from the answer.
     @discardableResult
-    public func sendFromRoom(_ plan: RoomSend.Plan) async throws -> Entry {
+    public func sendFromRoom(_ plan: RoomSend.Plan, nonce: String = UUID().uuidString) async throws -> Entry {
         let client = try await ready()
-        let entry = try await client.send(botId: plan.botId, text: plan.text, clientNonce: UUID().uuidString, from: plan.from)
+        let entry = try await client.send(botId: plan.botId, text: plan.text, clientNonce: nonce, from: plan.from)
         upsert(entry)
         return entry
     }

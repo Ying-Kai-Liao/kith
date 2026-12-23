@@ -61,6 +61,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 word(agent)?;
                 guest::toolkit_of(connector)?;
                 let first = first_of(&person).await?;
+                if on {
+                    own_accounts::ready_for_use(&hub.store, &core, &first, agent, connector).await?;
+                }
                 own_accounts::use_account(&hub.store, &core, &first, agent, connector, on).await?;
                 Ok(json!({"ok": true}))
             }

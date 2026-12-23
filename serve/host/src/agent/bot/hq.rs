@@ -150,7 +150,7 @@ pub(crate) async fn background_env(
         &room,
         &hq::Members::Unknown,
         None,
-        None,
+        &[],
         None,
         None,
     )
@@ -748,17 +748,12 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
-            // A person's run in a group room opens the room's upload folder (the kernel boxes it to its own folders otherwise).
-            let room_files = self
-                .memory_room()
-                .filter(|_| person.is_some())
-                .and_then(|group| self.hub.store.bot(&group).ok().flatten())
-                .filter(|row| !row.deleted && row.config.is_group())
-                .map(|row| {
-                    let dir = crate::chat::uploads::root(&row.config);
-                    let _ = std::fs::create_dir_all(&dir);
-                    dir
-                });
+            // A person's run in a group room reads the room files its turn's people may see (the kernel boxes it to its own
+            // folders otherwise). From the turn's own basis, never the room as it is by now.
+            let room_files = match person.as_deref() {
+                Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
+                None => Vec::new(),
+            };
             match hq::launch(
                 bin,
                 &agent,
@@ -769,7 +764,7 @@ impl Actor {
                 &room,
                 &members,
                 room_projects.as_deref(),
-                room_files.as_deref(),
+                &room_files,
                 access.as_ref(),
                 engine.as_ref(),
             )

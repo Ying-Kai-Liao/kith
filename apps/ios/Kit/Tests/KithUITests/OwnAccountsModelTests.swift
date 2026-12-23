@@ -9,9 +9,13 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     /// Answers `myAccounts` returns in turn (the last repeats), for a sign-in that finishes while polled.
     var script: [HostContract.MyAccounts] = []
     var useFails: Set<String> = []
+    /// Agents whose next `myAccountUse` finds the link gone.
+    var useDrops: Set<String> = []
     var connectError: Error?
     var uses: [String] = []
     var connects = 0
+    /// How many sign-in pages were handed out, each its own address.
+    func link() -> String { "https://connect.example.com/\(connects)" }
     var disconnected: [String] = []
     var sets: [String] = []
     var shares: [HostContract.GuestShare] = []
@@ -19,6 +23,7 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     func setMine(_ value: HostContract.MyAccounts) { mine = value }
     func setScript(_ value: [HostContract.MyAccounts]) { script = value }
     func failUse(_ agent: String) { useFails.insert(agent) }
+    func dropUse(_ agent: String) { useDrops.insert(agent) }
     func failConnect(_ error: Error) { connectError = error }
     func setShares(_ value: [HostContract.GuestShare]) { shares = value }
 
@@ -29,10 +34,11 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     func myAccountConnect(connector: String) async throws -> HostContract.MyAccountLink {
         if let connectError { throw connectError }
         connects += 1
-        return .init(connector: connector, url: "https://connect.example.com/x")
+        return .init(connector: connector, url: link())
     }
     func myAccountUse(agent: String, connector: String, on: Bool) async throws {
         if useFails.contains(agent) { throw HostError.http(400, "No.") }
+        if useDrops.remove(agent) != nil { throw HostError.unreachable }
         uses.append("\(agent)/\(on)")
     }
     func myAccountDisconnect(connector: String) async throws { disconnected.append(connector) }
@@ -163,19 +169,37 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         m.use["coder"] = false
         var opened: URL?
         await m.start { opened = $0 }
-        #expect(opened?.absoluteString == "https://connect.example.com/x")
+        #expect(opened?.absoluteString == "https://connect.example.com/1")
         #expect(await host.uses == ["designer/true"])
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: []))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
     @Test func kaiTurningItOffMidConnectIsSaidNotHidden() async {
         let host = FakeHost()
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         await host.failUse("coder")
         let m = model(host)
         await m.start { _ in }
         #expect(await host.uses == ["designer/true"])
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: ["coder"]))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "coder", refusal: "No.")]))
+    }
+
+    @Test func aDroppedLinkIsOfferedAgainAndARefusalIsNot() async {
+        let host = FakeHost()
+        await host.setScript([connecting(), connected()])
+        await host.failUse("designer")
+        await host.dropUse("coder")
+        let m = model(host)
+        await m.start { _ in }
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "designer", refusal: "No."), .init(agent: "coder", refusal: nil)]))
+        async let first: Void = m.retryUse()
+        async let second: Void = m.retryUse()
+        _ = await (first, second)
+        #expect(await host.uses == ["coder/true"])
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "designer", refusal: "No.")]))
+        // Only a refusal left: nothing to try again.
+        await m.retryUse()
+        #expect(await host.uses == ["coder/true"])
     }
 
     @Test func aSignInThatNeverFinishesBecomesTooLongThenCanStartAgain() async {
@@ -184,19 +208,55 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         let m = model(host, polls: 3)
         await m.start { _ in }
         guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); return }
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         await m.start { _ in }
         #expect(await host.connects == 2)
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: []))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
+    /// Both hosts list the attempt as connecting. Once it ends without an account, today's drops it from the list and
+    /// the coming one keeps it as `failed`.
     @Test func anAbandonedSignInShowsFailed() async {
+        let dropped = HostContract.MyAccounts(accounts: [], agents: agents(("designer", true)))
+        let kept = HostContract.MyAccounts(accounts: [account(.failed, email: nil)], agents: agents(("designer", true)))
+        for ended in [dropped, kept] {
+            // Seen while waiting, and ended before the first look after the browser.
+            for script in [[connecting(), connecting(), ended], [connecting(), ended]] {
+                let host = FakeHost()
+                await host.setScript(script)
+                let m = model(host)
+                await m.start { _ in }
+                #expect(m.phase == .failed)
+                #expect(await host.uses.isEmpty)
+            }
+        }
+    }
+
+    @Test func anOlderAccountListedInsteadIsNeitherSuccessNorFailure() async {
+        // Today's host lists the older account and not the new attempt.
+        for older in [account(.signedOut), account(.failed)] {
+            let host = FakeHost()
+            await host.setScript([.init(accounts: [older], agents: agents(("designer", true)))])
+            let m = model(host, polls: 3)
+            await m.start { _ in }
+            guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); continue }
+            #expect(await host.uses.isEmpty)
+        }
         let host = FakeHost()
-        await host.setScript([.init(accounts: [account(.failed, email: nil)], agents: agents(("designer", true)))])
+        await host.setScript([connected()])
+        let m = model(host, polls: 3)
+        await m.start { _ in }
+        guard case .tooLong = m.phase else { Issue.record("expected tooLong, got \(m.phase)"); return }
+        #expect(await host.uses.isEmpty)
+    }
+
+    /// The coming host shows the older account as connecting, then as it was.
+    @Test func aNewSignInThatEndsBesideAnOlderAccountShowsFailed() async {
+        let host = FakeHost()
+        await host.setScript([connecting(), .init(accounts: [account(.signedOut)], agents: agents(("designer", true)))])
         let m = model(host)
         await m.start { _ in }
         #expect(m.phase == .failed)
-        #expect(await host.uses.isEmpty)
     }
 
     @Test func theHostsRefusalOfAStartIsShownAsItCame() async {
@@ -209,9 +269,37 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         #expect(await host.connects == 0)
     }
 
+    @Test func tryAgainAfterWaitingTooLongOpensANewPage() async {
+        let host = FakeHost()
+        await host.setScript([connecting()])
+        let m = model(host, polls: 2)
+        var opened: [String] = []
+        await m.start { opened.append($0.absoluteString) }
+        await m.start { opened.append($0.absoluteString) }
+        #expect(opened == ["https://connect.example.com/1", "https://connect.example.com/2"])
+        // The host's hourly limit says so in its own words.
+        await host.failConnect(HostError.http(400, "Too many sign-ins started in the last hour; try again later."))
+        await m.start { opened.append($0.absoluteString) }
+        #expect(m.phase == .intro)
+        #expect(m.refusal == "Too many sign-ins started in the last hour; try again later.")
+        #expect(opened.count == 2)
+    }
+
+    /// The buttons call `begin()`: both taps land before the first sign-in has run at all.
+    @Test func aDoubleTapStartsOneSignIn() async {
+        let host = FakeHost()
+        await host.setScript([connecting(), connected()])
+        let m = model(host)
+        m.begin { _ in }
+        m.begin { _ in }
+        await m.signIn?.value
+        #expect(await host.connects == 1)
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
+    }
+
     @Test func tappingContinueTwiceMakesOneSignIn() async {
         let host = FakeHost()
-        await host.setScript([connected()])
+        await host.setScript([connecting(), connected()])
         let m = model(host)
         async let first: Void = m.start { _ in }
         async let second: Void = m.start { _ in }
@@ -280,6 +368,10 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
                 == "designer and coder leave your Kith, and your Google Drive sign-in is deleted from Kai's side. Your chat with Kai stays.")
         #expect(OwnAccountWords.removedLine(owner: "Kai", service: "Google Drive")
                 == "Any Google Drive sign-in connected for Kai's agents was deleted.")
+        #expect(OwnAccountWords.connected(["designer"]) == "Connected. designer can read your Drive now.")
+        #expect(OwnAccountWords.stillWaiting == "Still waiting. Try again for a new sign-in page, or close this and try later.")
+        #expect(OwnAccountWords.connectedNoAgent == "Connected, but no agent can use it yet.")
+        #expect(OwnAccountWords.notReached(computer: "Studio Mac") == "Couldn't reach Studio Mac.")
     }
 }
 

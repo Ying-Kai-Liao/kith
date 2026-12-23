@@ -22,6 +22,11 @@ public struct EntryData: Codable, Hashable, Sendable {
     /// user: queued | sent | cancelled | failed · tool: pending | in_progress | completed | failed · permission: pending | answered | cancelled | expired
     public var status: String?
     public var clientNonce: String?
+    public var pasted: [String]?
+    public var localDelivery: ChatDelivery?
+    /// A local, unsent message only: it starts a new session, and the turns it gives a group. A resend needs both.
+    public var localNewTask: Bool?
+    public var localBudget: Int?
     /// user, queued: what the message waits for. `terminal`: a terminal holds the thread and the message goes out
     /// when it lets go (host `cards/resume.rs`). Nil otherwise, and from an older host.
     public var waitsFor: String?
