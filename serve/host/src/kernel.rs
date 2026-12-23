@@ -149,16 +149,35 @@ pub fn folders(home: &Path) -> kith_kernel::paths::Paths {
 /// shared by its tests as `service::default_data_dir` is, and the variables that would point back out of it are not read.
 #[cfg(test)]
 fn unit_folders(home: &Path, real: Option<&Path>) -> Option<kith_kernel::paths::Paths> {
-    if real != Some(home) {
+    let tmp = unit_home();
+    if real != Some(home) && home != tmp {
         return None;
     }
-    let tmp = std::env::temp_dir().join(format!("kith-unit-home-{}", std::process::id()));
-    let own = |name: &str| {
-        let hidden = ["STATE", "HOME", "AGENTS", "MACHINE", "KERNEL", "BIN"];
-        let from_folder_var = hidden.iter().any(|h| name == format!("KITH_{h}") || name == format!("HQ_{h}"));
-        if from_folder_var { None } else { kith_kernel::paths::process_env(name) }
-    };
-    Some(kith_kernel::paths::paths(&tmp, &tmp.join("kith/kernel"), &own))
+    Some(kith_kernel::paths::paths(&tmp, &tmp.join("kith/kernel"), &unit_env))
+}
+
+/// The folder of this test process that stands for the machine's home.
+#[cfg(test)]
+fn unit_home() -> PathBuf {
+    std::env::temp_dir().join(format!("kith-unit-home-{}", std::process::id()))
+}
+
+/// The variables that would point back out of [`unit_home`] are not read.
+#[cfg(test)]
+fn unit_env(name: &str) -> Option<String> {
+    let hidden = ["STATE", "HOME", "AGENTS", "MACHINE", "KERNEL", "BIN"];
+    let from_folder_var = hidden.iter().any(|h| name == format!("KITH_{h}") || name == format!("HQ_{h}"));
+    if from_folder_var { None } else { kith_kernel::paths::process_env(name) }
+}
+
+/// The view a test's `CoreData::from_process` sends and resolves with: the confined home and the environment without the
+/// folder variables, so what it sends and what `folders` resolves are the same folders.
+#[cfg(test)]
+pub(crate) fn unit_view(
+    env: serde_json::Map<String, serde_json::Value>,
+) -> (PathBuf, serde_json::Map<String, serde_json::Value>) {
+    let env = env.into_iter().filter(|(k, _)| unit_env(k).is_some()).collect();
+    (unit_home(), env)
 }
 
 /// The Kith folder: `KITH_HOME`/`HQ_HOME`, else `~/kith`, else `~/hq`.
