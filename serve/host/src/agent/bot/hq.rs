@@ -1092,7 +1092,10 @@ impl Actor {
                     Ok(res) => {
                         conn.loaded.insert(sid.clone(), Instant::now());
                         conn.session_started(&sid, &res);
-                        // Decided before the once grants are taken: none is recorded on a session that is dropped.
+                        // Decided before the once grants are taken: none is recorded on a session that is dropped. A
+                        // backup's session too: today one is loaded only by a warm process's reload (a backup otherwise
+                        // starts a new one), and once backup sessions are saved and loaded after a restart, that is this
+                        // same load.
                         let mode = self.hold_mode(&sid, &res, &launch).await?;
                         if let Some(wider) = wider(&launch, mode.as_deref())
                             && self.on_wider_load(slot, &sid, &wider).await?

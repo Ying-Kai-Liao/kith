@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{Lane, Rig, SWITCHED};
+use super::{Lane, Rig, SWITCHED, events, flag, prompts, say_mode};
 use crate::agent::backups::ChainEntry;
 
 /// The two accounts of the rig's agent: `claude` (the main one) and `claude:backup`.
@@ -522,4 +522,211 @@ async fn a_replacement_waiting_on_the_main_account_is_left_to_it_by_a_backup_tur
     assert_eq!(rig.hub.store.kv_get(&key).as_deref(), Some("\tsess-of-the-main-account"));
     let prompts = std::fs::read_to_string(rig.dir.join("a/prompts.jsonl")).unwrap();
     assert!(!prompts.lines().last().unwrap().contains("more access than the agent has now"), "{prompts}");
+}
+
+// MARK: a guest on a backup
+//
+// The one path that loads a backup's session is the reload of a warm process for a changed guest profile.
+
+/// A guest's chat (`thread`: a thread of it) with one turn answered on the backup, its process warm. Returns the
+/// thread root and the backup's session.
+async fn a_guest_on_the_backup(rig: &Rig, thread: bool) -> (Option<String>, String) {
+    rig.distinct_sessions("a");
+    flag(rig, "five-modes");
+    say_mode(rig, "permission_mode", "acceptEdits");
+    rig.send("a", "first").await;
+    rig.until("the first reply", |r| r.replied("a", "first")).await;
+    rig.until("its end", |r| r.live_claims() == 0 && r.done_turns() == 1).await;
+    let root = thread.then(|| rig.first_message("a"));
+    if let Some(root) = &root {
+        rig.say(root, "in thread").await;
+    }
+    rig.main_out();
+    guest_says(rig, root.as_deref(), "on the backup").await;
+    let session = rig.claimed().pop().unwrap();
+    assert!(!rig.w().procs.is_empty(), "the case under test: a warm process");
+    (root, session)
+}
+
+async fn guest_says(rig: &Rig, root: Option<&str>, text: &str) {
+    let before = rig.done_turns();
+    match root {
+        Some(root) => rig.send_thread("a", root, text).await,
+        None => rig.send("a", text).await,
+    }
+    let replied = |r: &Rig| match root {
+        Some(root) => r.replied_in("a", root, text),
+        None => r.replied("a", text),
+    };
+    rig.until(text, replied).await;
+    rig.until("its end", |r| r.live_claims() == 0 && r.done_turns() == before + 1).await;
+}
+
+/// The chat's stored session, the main account's.
+fn guests_stored(rig: &Rig, root: Option<&str>) -> Option<String> {
+    root.map_or_else(|| rig.chat_session("a"), |root| rig.thread_session("a", root))
+}
+
+fn notices(rig: &Rig, root: Option<&str>) -> Vec<String> {
+    let lines = match root {
+        Some(root) => rig.hub.store.thread("a", root, 500).unwrap(),
+        None => rig.hub.store.history("a", i64::MAX, 300).unwrap(),
+    };
+    lines.iter().filter(|e| e.kind == "notice").filter_map(|e| e.data["text"].as_str().map(str::to_owned)).collect()
+}
+
+/// The guest's mode is narrowed between two turns: the warm process goes (its mode is part of how it was started), and
+/// a backup starts a new session, so the one that ran in the wider mode is neither loaded nor prompted.
+async fn a_narrowed_guest_starts_anew_on_the_backup(thread: bool) {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
+    let _out = rig.out_guard();
+    let (root, old) = a_guest_on_the_backup(&rig, thread).await;
+    let root = root.as_deref();
+    let stored = guests_stored(&rig, root);
+    let (asked, seen) = (prompts(&rig).len(), events(&rig).len());
+    say_mode(&rig, "permission_mode", "default");
+    say_mode(&rig, "wider-load", "bypassPermissions");
+    guest_says(&rig, root, "go on").await;
+    let now = rig.claimed().pop().unwrap();
+    assert_ne!(now, old);
+    assert_eq!(events(&rig)[seen..], [format!("new {now}"), format!("prompt {now}")]);
+    assert_eq!(prompts(&rig).len(), asked + 1, "answered once");
+    assert_eq!(guests_stored(&rig, root), stored);
+    assert!(notices(&rig, root).is_empty(), "{:?}", notices(&rig, root));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_narrowed_main_chat_on_the_backup_never_prompts_the_wider_session() {
+    a_narrowed_guest_starts_anew_on_the_backup(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_narrowed_thread_on_the_backup_never_prompts_the_wider_session() {
+    a_narrowed_guest_starts_anew_on_the_backup(true).await;
+}
+
+/// The guest's profile changes and the mode does not, so the warm session is loaded again: it comes back wider.
+/// `taken`: the engine takes the mode then, and the session goes on. Else it is replaced before any prompt.
+async fn a_guests_reload_on_the_backup_comes_back_wider(thread: bool, taken: bool) {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
+    let _out = rig.out_guard();
+    let (root, old) = a_guest_on_the_backup(&rig, thread).await;
+    let root = root.as_deref();
+    let stored = guests_stored(&rig, root);
+    let (asked, seen) = (prompts(&rig).len(), events(&rig).len());
+    let dir = rig.dir.join("a");
+    if !taken {
+        // Without it the engine offers two modes and refuses `session/set_mode`.
+        std::fs::remove_file(dir.join("five-modes")).unwrap();
+        say_mode(&rig, "permission_mode", "acceptEdits");
+    }
+    say_mode(&rig, "allowed_tools", "Read");
+    say_mode(&rig, "wider-load", "bypassPermissions");
+    if !taken {
+        // The new session is as asked.
+        say_mode(&rig, "wider-new", "acceptEdits");
+    }
+    let lane = root.map_or_else(|| Lane::main("a"), |root| Lane::in_thread("a", root));
+    let moved_off = crate::store::lane_key("moved-off", "a", &lane);
+    if taken {
+        guest_says(&rig, root, "go on").await;
+    } else {
+        // Looked at while the new session is being made: the drop is noted as the backup account's.
+        flag(&rig, "hold-new");
+        let looked = async {
+            let held = dir.join("new-held");
+            rig.until("a new session or a prompt", |r| held.exists() || prompts(r).len() > asked).await;
+            assert!(held.exists(), "the wider session was prompted: {:?}", &events(&rig)[seen..]);
+            assert_eq!(rig.hub.store.kv_get(&moved_off).as_deref(), Some("claude:backup\t*"));
+            std::fs::remove_file(dir.join("hold-new")).unwrap();
+        };
+        tokio::join!(guest_says(&rig, root, "go on"), looked);
+    }
+    let after = events(&rig)[seen..].to_vec();
+    let now = rig.claimed().pop().unwrap();
+    assert!(after.contains(&format!("load {old}")), "the case under test: {after:?}");
+    assert_eq!(prompts(&rig).len(), asked + 1, "answered once: {after:?}");
+    let prompted: Vec<&String> = after.iter().filter(|e| e.starts_with("prompt ")).collect();
+    assert_eq!(prompted, [&format!("prompt {now}")], "{after:?}");
+    assert_eq!(guests_stored(&rig, root), stored, "the main account's session");
+    let said = notices(&rig, root);
+    if taken {
+        assert_eq!(now, old, "the same session goes on: {after:?}");
+        let set = std::fs::read_to_string(dir.join("set-modes.jsonl")).unwrap();
+        assert_eq!(set.lines().last(), Some("\"acceptEdits\""));
+        assert!(said.is_empty(), "{said:?}");
+        return;
+    }
+    assert_ne!(now, old, "{after:?}");
+    assert_eq!(
+        said,
+        ["This chat's session ran in bypassPermissions, which allows more than a has now (acceptEdits), so it was \
+          dropped."]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_wider_reload_in_the_main_chat_on_the_backup_is_replaced_before_any_prompt() {
+    a_guests_reload_on_the_backup_comes_back_wider(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_wider_reload_in_a_thread_on_the_backup_is_replaced_before_any_prompt() {
+    a_guests_reload_on_the_backup_comes_back_wider(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_wider_reload_in_the_main_chat_on_the_backup_takes_the_mode() {
+    a_guests_reload_on_the_backup_comes_back_wider(false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_wider_reload_in_a_thread_on_the_backup_takes_the_mode() {
+    a_guests_reload_on_the_backup_comes_back_wider(true, true).await;
+}
+
+/// A room turn's process does not outlive it, so a room never reloads warm. Narrowed between two turns on a backup: a
+/// new session, and the one that ran in the wider mode is neither loaded nor prompted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_narrowed_room_on_the_backup_never_prompts_the_wider_session() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
+    rig.distinct_sessions("a");
+    flag(&rig, "five-modes");
+    rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
+    let auth = rig.dir.join("kith-auth");
+    std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth);
+    let cfg: crate::store::BotConfig =
+        serde_json::from_value(serde_json::json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]}))
+            .unwrap();
+    let room = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+    let joined = serde_json::json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
+    rig.hub.store.join_room_person(&room, "ann", &joined).unwrap().unwrap();
+    rig.main_out();
+    say_mode(&rig, "permission_mode", "acceptEdits");
+    let mut turns = Vec::new();
+    for (n, text) in ["@a QUIET one", "@a QUIET two"].into_iter().enumerate() {
+        if n == 1 {
+            say_mode(&rig, "permission_mode", "default");
+            say_mode(&rig, "wider-load", "bypassPermissions");
+        }
+        let seen = events(&rig).len();
+        let send = serde_json::json!({"botId": room, "text": text});
+        crate::api::dispatch(&rig.hub, &crate::api::devices::Caller::Local, "send", send).await.unwrap();
+        rig.until("the room turn's end", |r| r.ended_claims() == n + 1 && r.w().procs.is_empty()).await;
+        turns.push(events(&rig)[seen..].to_vec());
+    }
+    *crate::remote::account::TEST_BIN.lock().unwrap() = None;
+    assert_eq!(turns[0], ["new sess-a", "prompt sess-a"]);
+    // The second turn: no load at all, and one prompt, on a session made in that turn. (A room on a backup makes a
+    // second one when its claim has to move the room's conversation, whatever the mode.)
+    assert!(turns[1].iter().all(|e| !e.starts_with("load ") && !e.ends_with(" sess-a")), "{turns:?}");
+    let prompted: Vec<&String> = turns[1].iter().filter(|e| e.starts_with("prompt ")).collect();
+    assert_eq!(prompted.len(), 1, "answered once: {turns:?}");
+    assert!(turns[1].contains(&prompted[0].replace("prompt ", "new ")), "{turns:?}");
 }
