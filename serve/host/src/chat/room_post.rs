@@ -256,14 +256,14 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     // hidden from them or one of another room.
     let lane = match b["threadId"].as_str().filter(|t| !t.is_empty()) {
         None => Lane::main(room),
-        Some(root) => {
-            let shown = hub.store.entry(root).filter(|e| {
+        Some(thread_root) => {
+            let shown = hub.store.entry(thread_root).filter(|e| {
                 e.bot_id == room && e.thread_id.is_none() && seen_by(seat.joined, &e.kind, hub.store.origin_gen(&e.id))
             });
             if shown.is_none() {
                 return Err(NotAllowed("That message isn't in this room for you.".to_owned()).into());
             }
-            Lane::in_thread(room, root)
+            Lane::in_thread(room, thread_root)
         }
     };
     // Their own finished uploads in this room, read off the disk here, never taken from the body.

@@ -83,3 +83,4 @@ src/api/migrate_core_tests.rs	api::migrate_core_tests::
 src/api/my_accounts_tests.rs	api::my_accounts_tests::
 src/agent/bot/writer_source_tests.rs	agent::bot::writer_turn::source_tests::
 src/runauth/ask_agent.rs	runauth::ask_agent::tests::
+src/api/room_member_controls_tests.rs	api::room_member_controls_tests::

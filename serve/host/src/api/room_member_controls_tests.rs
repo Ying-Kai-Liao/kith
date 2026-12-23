@@ -56,8 +56,8 @@ async fn sam_says(r: &Rig, phone: &Caller, room: &str, stay: i64, text: &str, ex
 async fn a_member_stops_the_turn_their_message_started_and_nobody_elses() {
     let (r, room, phone, _stay) = rig().await;
     // The owner's turn runs in a thread, Sam's in the main chat (one open conversation per lane).
-    let root = r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &json!({"text": "root"})).unwrap();
-    let thread = Lane::in_thread(&room, &root.id);
+    let top = r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &json!({"text": "top"})).unwrap();
+    let thread = Lane::in_thread(&room, &top.id);
     // Conversations are opened in the store (no agent is @-mentioned, so a started one would end at once, unmoved by stop).
     let theirs = r.hub.store.open_conversation(&thread, 10, "owner").unwrap().id;
     let mine = r.hub.store.open_conversation(&Lane::main(&room), 10, "sam").unwrap();
@@ -140,14 +140,14 @@ fn stamped_later(r: &Rig, room: &str) {
 #[tokio::test]
 async fn a_member_replies_in_a_thread_pastes_and_asks_for_a_task_like_any_post() {
     let (r, room, phone, stay) = rig().await;
-    let root =
+    let top =
         sam_says(&r, &phone, &room, stay, "start here", json!({})).await["entry"]["id"].as_str().unwrap().to_owned();
-    let reply = sam_says(&r, &phone, &room, stay, "in the thread", json!({"threadId": root})).await;
+    let reply = sam_says(&r, &phone, &room, stay, "in the thread", json!({"threadId": top})).await;
     let id = reply["entry"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(r.hub.store.entry(&id).unwrap().thread_id.as_deref(), Some(root.as_str()));
-    let conv = r.hub.store.newest_conversation(&Lane::in_thread(&room, &root)).unwrap();
+    assert_eq!(r.hub.store.entry(&id).unwrap().thread_id.as_deref(), Some(top.as_str()));
+    let conv = r.hub.store.newest_conversation(&Lane::in_thread(&room, &top)).unwrap();
     assert_eq!(conv.opened_by, "sam");
-    let seen = call(&r, &phone, "thread", json!({"botId": room, "rootId": root})).await.unwrap();
+    let seen = call(&r, &phone, "thread", json!({"botId": room, "rootId": top})).await.unwrap();
     assert_eq!(seen["entries"].as_array().unwrap().len(), 1);
 
     let long = "look: a long block";
@@ -158,11 +158,11 @@ async fn a_member_replies_in_a_thread_pastes_and_asks_for_a_task_like_any_post()
     let stored = r.hub.store.entry(task["entry"]["id"].as_str().unwrap()).unwrap();
     assert!(stored.thread_id.is_none(), "a room has no tasks: it is a plain post");
 
-    // A root they are not shown, one that is a reply itself and one that is not a message of this room are refused.
+    // A thread root they are not shown, one that is a reply itself and one that is not a message of this room are refused.
     let hidden = r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &json!({"text": "unstamped"})).unwrap();
-    for root in [hidden.id.as_str(), id.as_str(), "nope"] {
-        let b = json!({"botId": room, "text": "x", "stay": stay, "threadId": root});
-        assert!(denied(&call(&r, &phone, "send", b).await.unwrap_err()), "{root}");
+    for top in [hidden.id.as_str(), id.as_str(), "nope"] {
+        let b = json!({"botId": room, "text": "x", "stay": stay, "threadId": top});
+        assert!(denied(&call(&r, &phone, "send", b).await.unwrap_err()), "{top}");
     }
 }
 
