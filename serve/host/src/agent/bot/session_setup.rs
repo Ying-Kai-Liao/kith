@@ -29,6 +29,17 @@ impl Actor {
         done
     }
 
+    /// Drops the stored id of a session just made and not set up, from where `hq_set_session` put it: a backup's own
+    /// list, else the agent's, which a backup's failure must leave alone.
+    pub(super) fn forget_new_session(&mut self, slot: Option<&str>) {
+        match &self.serving {
+            None => self.set_session(slot, None),
+            Some(entry) => {
+                self.backup_sessions.remove(&(entry.clone(), slot.unwrap_or_default().to_owned()));
+            }
+        }
+    }
+
     async fn apply_setup(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<()> {
         let permission = launch.permission_mode.map(hq::PermissionMode::as_str);
         if launch.codex_box().is_some() {

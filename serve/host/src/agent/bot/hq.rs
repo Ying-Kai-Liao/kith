@@ -1100,7 +1100,7 @@ impl Actor {
         if launch.other_engine().is_some() {
             if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.
-                self.set_session(slot, None);
+                self.forget_new_session(slot);
                 return Err(error);
             }
         } else {
