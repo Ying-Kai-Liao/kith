@@ -35,3 +35,11 @@ export function invitesOnly(open: PendingInvite[], holders: { person: Person }[]
   const held = new Set(holders.map((h) => h.person.personId))
   return open.filter((i) => !held.has(i.personId))
 }
+
+/** Open a draft with no recipient. Only the body carries the single-use invitation. */
+export function agentInviteEmail(agent: string, link: string): string {
+  const name = agent.replace(/[\r\n]+/g, ' ').trim()
+  const subject = `Try ${name} on Kith`
+  const body = `I’ve shared ${name} with you on Kith. You can ask questions, and I’ll be asked before anything changes.\r\n\r\nOpen this private link to accept the invite. It works once, so please don’t forward it.\r\n\r\n${link}`
+  return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+}

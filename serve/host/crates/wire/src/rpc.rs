@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "720c95734942a89b142e99836ded1c4b6170ea442ced15f295f703c85f68fe0a";
+pub const CONTRACT_SHA256: &str = "b883d572d2a96c6c7220db1396d72b3f77575767efa031d2d4973a1d061676d5";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2497,6 +2497,10 @@ pub struct SendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_task: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_entry_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<SendFrom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<MessageVia>,
@@ -3707,7 +3711,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StartChatParams", fields: &[("agent", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "SendParams", fields: &[("botId", "string"), ("text", "string"), ("clientNonce", "string?"), ("threadId", "string?"), ("attachments", "[string]?"), ("pasted", "[string]?"), ("newTask", "bool?"), ("from", "SendFrom?"), ("via", "MessageVia?"), ("project", "string?"), ("folder", "string?"), ("clear", "bool?"), ("budget", "int?"), ("stay", "int?"), ("engine", "string?"), ("engineModel", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "SendParams", fields: &[("botId", "string"), ("text", "string"), ("clientNonce", "string?"), ("threadId", "string?"), ("attachments", "[string]?"), ("pasted", "[string]?"), ("newTask", "bool?"), ("queueOnly", "bool?"), ("steerEntryId", "string?"), ("from", "SendFrom?"), ("via", "MessageVia?"), ("project", "string?"), ("folder", "string?"), ("clear", "bool?"), ("budget", "int?"), ("stay", "int?"), ("engine", "string?"), ("engineModel", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ThreadParams", fields: &[("botId", "string"), ("rootId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "HistoryParams", fields: &[("botId", "string"), ("beforeSeq", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "NewSessionParams", fields: &[("botId", "string")], may_omit: &[] },

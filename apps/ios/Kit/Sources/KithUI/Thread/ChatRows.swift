@@ -280,6 +280,8 @@ struct UserBubble: View {
     var fold: (gist: String, lines: Int)?
     var opened = false
     var toggleFold: () -> Void = {}
+    @State private var editingQueued = false
+    @State private var replacement = ""
     @State private var selecting = false
     @Environment(BotStore.self) private var model
 
@@ -293,6 +295,14 @@ struct UserBubble: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
+        .alert("Edit queued message", isPresented: $editingQueued) {
+            TextField("Message", text: $replacement)
+            Button("Cancel", role: .cancel) {}
+            Button("Replace") { model.replaceQueued(entry, text: replacement) }
+                .disabled(replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || replacement == entry.data.text)
+        } message: {
+            Text("The edited message will go to the back of the queue.")
+        }
     }
 
     private var text: some View {
@@ -341,6 +351,13 @@ struct UserBubble: View {
         case "queued":
             HStack(spacing: 10) {
                 Text(UserStatusLine.queued(waitsFor: entry.data.waitsFor, botWorking: botWorking)).foregroundStyle(Palette.tertiary)
+                if model.isOwner, entry.data.attachments?.isEmpty != false, entry.data.pasted?.isEmpty != false,
+                   entry.data.waitsFor == nil, let text = entry.data.text, !text.isEmpty, !entry.isTask {
+                    Button("Edit") {
+                        replacement = text
+                        editingQueued = true
+                    }.frame(minHeight: 32)
+                }
                 Button("Unsend", systemImage: "arrow.uturn.backward") { model.unsend(entry) }
                     .labelStyle(.iconOnly)
                     .help("Unsend")

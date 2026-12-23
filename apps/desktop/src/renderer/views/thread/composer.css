@@ -20,8 +20,7 @@
   align-items: flex-end;
   gap: 8px;
   padding: 8px 14px 14px;
-  /* The mock's box: 620 wide, centred. */
-  max-width: calc(620px * var(--scale));
+  max-width: calc(760px * var(--scale));
   margin: 0 auto;
   width: 100%;
 }
@@ -73,15 +72,14 @@
 }
 
 .composer-add {
-  width: 25px;
-  height: 25px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--text) 9%, var(--composer-fill));
   box-shadow: var(--shadow-s);
   display: grid;
   place-items: center;
   flex: none;
-  margin-bottom: calc(max(0px, (round(up, calc(var(--conversation) * 1.25), 1px) + 10px - 25px) / 2));
 }
 .composer-surface {
   position: relative;
@@ -95,9 +93,9 @@
 }
 .composer-box {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 7px 8px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
 }
 .composer-field {
   flex: 1;
@@ -110,7 +108,8 @@
   min-width: 0;
   font-size: var(--conversation);
   line-height: calc(round(up, calc(var(--conversation) * 1.25), 1px));
-  padding: 5px 0;
+  min-height: 50px;
+  padding: 5px 6px;
   color: var(--text);
   user-select: text;
   cursor: text;
@@ -148,15 +147,14 @@
 .composer-symbol.active { opacity: 1; transform: scale(1) rotate(0); }
 /* Dictation, beside send / call (Grok Bot's): a light circle; filled while it listens. */
 .composer-mic {
-  width: 25px;
-  height: 25px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   flex: none;
   color: var(--secondary);
   background: color-mix(in srgb, var(--text) 7%, var(--composer-fill));
-  margin-bottom: calc(max(0px, (round(up, calc(var(--conversation) * 1.25), 1px) + 10px - 25px) / 2));
   transition: background-color var(--morph), color var(--morph), transform var(--press);
 }
 .composer-mic:hover {
@@ -167,13 +165,12 @@
   color: var(--on-danger);
 }
 .composer-send {
-  width: 25px;
-  height: 25px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
   flex: none;
-  margin-bottom: calc(max(0px, (round(up, calc(var(--conversation) * 1.25), 1px) + 10px - 25px) / 2));
   background: var(--kith-ink);
   color: var(--background);
   transition: background-color var(--morph), color var(--morph), transform var(--press);
@@ -250,4 +247,77 @@
   display: grid;
   place-items: center;
   color: var(--secondary);
+}
+
+.composer-tools, .chat-choice, .intent-preview, .fresh-head, .fresh-starters button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer-tools { flex-wrap: wrap; }
+.chat-tool-space { flex: 1; }
+.chat-choice, .composer-send.queue-send, .queued-edit {
+  width: auto;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: calc(13px * var(--scale));
+  font-weight: 500;
+  border-radius: var(--radius-pill);
+}
+.chat-choice { color: var(--secondary); max-width: 45%; }
+.chat-choice span, .fresh-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-choice:hover, .fresh-starters button:hover { background: var(--surface); color: var(--text); }
+.steer, .queued-edit { color: var(--accent); }
+.intent-preview {
+  margin: 10px 10px 0;
+  padding: 8px 12px;
+  justify-content: space-between;
+  font-size: calc(13px * var(--scale));
+  line-height: 1.45;
+  color: var(--secondary);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.intent-preview button { min-width: 26px; height: 26px; }
+.fresh-chat, .fresh-intro { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.fresh-chat { height: 100%; --conversation: var(--chat); }
+.fresh-head { padding: 0 18px; min-height: 54px; font-size: calc(14px * var(--scale)); }
+.fresh-head span { color: var(--secondary); white-space: nowrap; }
+.fresh-head button { margin-left: auto; }
+.fresh-intro {
+  align-items: center;
+  justify-content: safe center;
+  overflow: auto;
+  padding: 24px 16px;
+  text-align: center;
+}
+.fresh-intro > * { flex: none; max-width: 100%; }
+.fresh-intro h2 { font-size: calc(26px * var(--scale)); letter-spacing: -.03em; margin: 16px 0 6px; overflow-wrap: anywhere; }
+.fresh-intro p {
+  max-width: min(420px, 100%);
+  margin: 0;
+  color: var(--secondary);
+  font-size: calc(14px * var(--scale));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fresh-starters { display: grid; width: 340px; gap: 8px; margin-top: 26px; }
+.fresh-starters button {
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--kith-line);
+  color: var(--secondary);
+  font-size: calc(14px * var(--scale));
+}
+.fresh-starters span { flex: 1; text-align: left; color: var(--text); }
+.fresh-chat .composer { padding-bottom: clamp(14px, 4vh, 42px); }
+
+@media (max-height: 690px) {
+  .fresh-head { min-height: 44px; }
+  .fresh-intro { padding-block: 8px; }
+  .fresh-intro h2 { margin-top: 8px; font-size: calc(22px * var(--scale)); }
+  .fresh-starters { margin-top: 14px; gap: 6px; }
+  .fresh-starters button { padding-block: 9px; }
+  .fresh-chat .composer { padding-bottom: 12px; }
 }

@@ -35,7 +35,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
   /** Every room shown, for search. */
   items: RosterItem[]
   listRef: RefObject<HTMLDivElement | null>
-  onListKey: (e: KeyboardEvent) => void
+  onListKey: (e: KeyboardEvent, visible?: BotRef[]) => void
   onContext: Parameters<typeof BotRoster>[0]['onContext']
   /** ⌘F focuses this. */
   searchRef: RefObject<HTMLInputElement | null>
@@ -86,7 +86,8 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     if (!hit) return
     dictation.stop()
     openRef(hit.ref)
-    setQuery('')
+    if (hit.entryId) byKey.get(refKey(hit.ref))?.store.requestThread(hit.ref.botId, hit.entryId)
+    change('')
   }
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return
@@ -100,12 +101,12 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
       setActive((i) => (hits.length ? (i + step + hits.length) % hits.length : 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      // Matches open as before; with none (or a typed @name) the words go to the pill's agent as a new session.
-      if (hits.length && route.how !== 'mention') openHit(hits[active] ?? hits[0])
-      else sendNew()
+      // Search never sends a miss. Sending requires the arrow or an explicit shortcut.
+      if (isMac ? e.metaKey : e.ctrlKey) sendNew()
+      else openHit(hits[active] ?? hits[0])
     } else if (e.key === 'Escape') {
       dictation.stop()
-      setQuery('')
+      change('')
     }
   }
   const change = (text: string) => {
@@ -114,10 +115,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     if (!text.trim()) setPick(null)
   }
 
-  // The dock has no send of its own: attached files go to the top match while searching, else the chat open now,
-  // else the first chat, and wait staged in its composer.
-  const topHit = searching ? hits[active] ?? hits[0] : undefined
-  const attachTarget = (topHit && byKey.get(refKey(topHit.ref))) ?? (app.selection ? byKey.get(refKey(app.selection)) : undefined) ?? items[0]
+  // Stage attachments in the named destination, never an unrelated chat on a search miss.
   const attach = async () => {
     const target = attachTarget
     if (!target) return
@@ -126,7 +124,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     target.store.stageFiles(target.bot.id, picked)
     dictation.stop()
     openRef(target.ref)
-    setQuery('')
+    change('')
   }
 
   // "Goes to": the owner's own agents only (no groups, no outside bots). The user's tap in the pill holds until the
@@ -138,6 +136,10 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     .filter((i) => !isGroup(i.bot) && !i.bot.botGuest)
     .map((i) => ({ key: refKey(i.ref), name: i.bot.name, lastAt: i.bot.lastAt, selected: refKey(i.ref) === selectedKey }))
   const route = goesTo(agents, query, pick)
+  const candidate = searching
+    ? (route.target ? byKey.get(route.target.key) : undefined)
+    : (app.selection ? byKey.get(refKey(app.selection)) : undefined) ?? items[0]
+  const attachTarget = candidate?.bot.botGuest ? undefined : candidate
   // A message needs words; an unknown @name is not sent anywhere (it would otherwise go to the wrong agent).
   const canSend = !!route.target && !!route.text
   const sendNew = () => {
@@ -147,8 +149,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     dictation.stop()
     to.store.send(route.text, to.bot.id, null, [], undefined, [], true)
     openRef(to.ref)
-    setQuery('')
-    setPick(null)
+    change('')
     sending.current = false
   }
 
@@ -169,7 +170,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
           <div className="no-drag cs-rail-stack">
             {profile}
             <div ref={newButton}>
-              <NewChatButton onClick={() => canCreate && setNewMenu(true)} />
+              {canCreate ? <NewChatButton onClick={() => setNewMenu(true)} /> : null}
             </div>
             <HomeRail asks={lines.asks} home={app.home} open={openHome} />
           </div>
@@ -187,8 +188,13 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
     )
   }
 
+  const hint = route.how === 'unknown'
+    ? 'Check the agent name after @.'
+    : route.how === 'none' ? 'Try another name or thread title.'
+    : !route.text ? 'Type a message after the agent name.'
+    : `Use the send arrow or ${isMac ? '⌘ Return' : 'Ctrl+Enter'} to start a new session.`
   const body = searching && results ? (
-    <SearchResults results={results} query={query} active={active} bots={(hit) => botOf(hit.ref)} onActive={setActive} open={openHit} />
+    <SearchResults hint={hint} results={results} query={query} active={active} bots={(hit) => botOf(hit.ref)} onActive={setActive} open={openHit} />
   ) : (
     <>
       <HomeRows lines={lines} home={app.home} open={openHome} />
@@ -218,18 +224,18 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
         <div className="cs-top-inner no-drag">
           {profile}
           <div ref={newButton}>
-            <NewChatButton onClick={() => canCreate && setNewMenu(true)} />
+            {canCreate ? <NewChatButton onClick={() => setNewMenu(true)} /> : null}
           </div>
         </div>
         {newMenuNode}
       </div>
-      <div className="roster" ref={listRef} tabIndex={0} onKeyDown={searching ? undefined : onListKey}>
+      <div className="roster" ref={listRef} tabIndex={0} onKeyDown={searching ? undefined : (e) => onListKey(e, activeLabel ? roster.navigable.filter((i) => hasLabel(i.bot, activeLabel)).map((i) => i.ref) : undefined)}>
         {body}
       </div>
       <div className="cs-dock">
         {searching ? <GoesToPill route={route} onPick={setPick} /> : null}
         <div className={`cs-box kith-glass ${searching ? 'typing' : ''}`}>
-          <button className="cs-box-plus" aria-label="Attach files or images" title="Attach files or images" disabled={!attachTarget} onClick={() => void attach()}>
+          <button className="cs-box-plus" aria-label="Attach files or images" title={attachTarget ? `Attach files in ${attachTarget.bot.name}` : 'Choose an agent first'} disabled={!attachTarget} onClick={() => void attach()}>
             <Icon name="plus" size={15} weight="medium" />
           </button>
           <input
@@ -249,8 +255,13 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
               <Icon name="stop.fill" size={11} weight="medium" />
             </button>
           ) : null}
+          {query && !dictation.listening ? (
+            <button className="cs-box-mic" aria-label="Clear search" title="Clear search (Esc)" onClick={() => { change(''); searchRef.current?.focus() }}>
+              <Icon name="xmark" size={11} weight="bold" />
+            </button>
+          ) : null}
           {searching ? (
-            <button className="cs-box-send" aria-label={route.target ? `Send to ${route.target.name} as a new session` : 'Send'} title="Send as a new session (Return opens the top match)" disabled={!canSend} onClick={sendNew}>
+            <button className="cs-box-send" aria-label={route.target ? `Send to ${route.target.name} as a new session` : 'Send'} title={`Send as a new session (${isMac ? '⌘ Return' : 'Ctrl+Enter'})`} disabled={!canSend} onClick={sendNew}>
               <Icon name="arrow.up" size={13} weight="bold" />
             </button>
           ) : !dictation.listening && window.kith.speech.available ? (
@@ -284,7 +295,7 @@ export function RosterEmpty({ online }: { online: boolean }) {
   return (
     <div className="roster-empty">
       <Text as="div" size="body" weight="medium">{online ? 'No agents yet' : 'Waiting for a computer'}</Text>
-      {online ? <Text as="div" size="callout" tone="secondary">Use the new chat button to start one.</Text> : null}
+      {online ? <Text as="div" size="callout" tone="secondary">Choose New chat, then New agent.</Text> : null}
     </div>
   )
 }

@@ -142,3 +142,21 @@ test('My code: another account never starts with this one', async () => {
   assert.equal(rig({ myUserId: () => 'user_other' }).model.mine, null)
   assert.equal(rig({ myUserId: () => null }).model.mine, null)
 })
+
+test('signed out does not request a QR code or report a network failure', async () => {
+  let requests = 0
+  const { model } = rig({ myCode: async () => { requests++; throw new Error('signed out') } }, false)
+  await model.loadMine()
+  assert.equal(requests, 0)
+  assert.equal(model.mineFailed, false)
+})
+
+test('a code reset completing after an account switch never replaces the new code', async () => {
+  let user = 'first'
+  const { model } = rig({ myUserId: () => user })
+  const reset = model.reset()
+  user = 'second'
+  await reset
+  assert.equal(model.mine, null)
+  assert.equal(cachedMyCode(user), null)
+})

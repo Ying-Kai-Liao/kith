@@ -276,7 +276,7 @@ struct BotListView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 AccessBanners()
-                dock(leading: leads(listed.contains { $0.room != nil })) { submit(listed.compactMap(\.room), landing: landing) }
+                dock(first: listed.lazy.compactMap(\.room).first, landing: landing)
             }
             .padding(.bottom, 4)
             // Swallow taps in the dock's gaps so they never reach a room scrolling beneath it.
@@ -354,7 +354,7 @@ struct BotListView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if searching && shown.isEmpty {
-                    Text("No match. Send starts a new session with an agent you pick.")
+                    Text(goesRoute.searchHint)
                         .kithText(.body).foregroundStyle(Palette.muted)
                         .padding(.horizontal, KithSpacing.gutter).padding(.vertical, 18)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -847,21 +847,30 @@ struct BotListView: View {
 
     // MARK: dock
 
-    /// Typing leads somewhere when it matches a room and nothing is attached.
-    private func leads(_ hasMatch: Bool) -> Bool { searching && files.isEmpty && hasMatch }
-
-    /// The same dock on both pages; `submit` is what Return and the send arrow do on this one.
-    private func dock(leading: Bool, submit: @escaping () -> Void) -> some View {
-        ChatDock(text: dockText(submit), placeholder: "Find or ask…",
+    /// Return opens a match. Only the labelled Send button starts a session.
+    private func dock(first: Room?, landing: [String: CrewSearchMessage]) -> some View {
+        let route = goesRoute
+        let opens = searching && first != nil && files.isEmpty && route.how != .mention
+        let openMatch = {
+            guard opens, let first else { return }
+            open(first.item.ref, focus: landing[first.id]?.id)
+        }
+        return ChatDock(text: dockText(openMatch), placeholder: "Find or ask…",
                  hasAttachment: !files.isEmpty,
-                 onSend: submit,
+                 onSend: {
+                     dictation.stop()
+                     if opens { openMatch() }
+                     else if searching { sendNew() }
+                     else if !files.isEmpty { picking = .send }
+                 },
                  onMic: { dictation.toggle(current: query) { query = $0 } },
                  onCall: { call() },
                  onPhotos: { pickingPhotos = true },
                  onCamera: { if CameraPicker.isAvailable { pickingCamera = true } else { accounts.lastError = "This device has no camera." } },
                  onFiles: { pickingFiles = true },
-                 sendStyle: leading ? .muted : .word, micListening: dictation.listening) {
-            if searching { GoesToPill(route: goesRoute) { goesPick = $0 } }
+                 sendStyle: opens ? .open : .word, micListening: dictation.listening,
+                 canSend: opens || (searching ? route.canSend : !files.isEmpty)) {
+            if searching && !opens { GoesToPill(route: route) { goesPick = $0 } }
             if !files.isEmpty {
                 HomeAttachmentChips(files: files) { file in
                     withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { files.removeAll { $0.id == file.id } }
@@ -884,18 +893,6 @@ struct BotListView: View {
         Binding(get: { query }, set: { new in
             if new.hasSuffix("\n"), String(new.dropLast()) == query { submit() } else { query = new }
         })
-    }
-
-    /// Return and the send arrow: open the top match, or, with nothing to open, pick an agent for a new session.
-    private func submit(_ matches: [Room], landing: [String: CrewSearchMessage]) {
-        dictation.stop()
-        if leads(!matches.isEmpty), let top = matches.first {
-            open(top.item.ref, focus: landing[top.id]?.id)
-        } else if searching {
-            sendNew()
-        } else if !files.isEmpty {
-            picking = .send
-        }
     }
 
     /// One agent is called straight away; with several, the person picks.

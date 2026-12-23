@@ -19,6 +19,21 @@ struct Composer: View {
     /// The field owns its text; the store only keeps a copy. A field bound straight to the
     /// store loses a hardware keyboard's IME composition (Zhuyin, Pinyin, Kana) on iPad.
     @State private var draft = ""
+    @State private var intent: ChatIntent = .ask
+    @State private var fresh = false
+    @State private var proposedCorrection: String?
+    @State private var pinnedMember: String?
+    private var draftThread: String? { fresh ? "new-chat" : thread }
+    private var intentKey: String { "intent:" + (draftThread ?? "") }
+    private var direct: Bool { bot?.isGroup == false && model.myRooms[botId] == nil && onInterrupt == nil }
+    private var followUp: Bool {
+        direct && model.isOwner && model.connection == .online && working && destination?.newTask != true
+    }
+    private var steerId: String? {
+        let lane = thread ?? destination?.into?.id
+        guard followUp, !isEmpty, bot?.status == "working", bot?.isWorking(in: botId, thread: lane) == true else { return nil }
+        return ChatIntent.target(model.allEntries(botId), thread: lane)
+    }
     /// Files going out with the next message.
     @State private var files: [OutgoingFile] = []
     @State private var pickingFiles = false
@@ -43,7 +58,7 @@ struct Composer: View {
     /// A message goes on with this task: "working" is that task's.
     private var place: String? { thread ?? (tasks ? destination?.into?.id ?? Tasks.current(in: model.chat(botId))?.id : nil) }
     private var working: Bool {
-        guard let bot, model.showsWorking(bot) else { return false }
+        guard !fresh, let bot, model.showsWorking(bot) else { return false }
         return bot.isWorking(in: botId, thread: place) == true || (tasks && bot.isWorking(in: botId, thread: nil) == true)
     }
     /// The run in progress in this room, whose line (with its Stop) sits above the box.
@@ -53,7 +68,7 @@ struct Composer: View {
 
     /// The task threads of this chat that work now (their roots), newest first: the live line over the box is theirs.
     private var workingTasks: [String] {
-        guard tasks, let bot else { return [] }
+        guard tasks, !fresh, let bot else { return [] }
         let lanes = Set((bot.workingLanes ?? []).filter { $0.chat == botId }.compactMap(\.thread))
         guard !lanes.isEmpty else { return [] }
         let known = model.chat(botId).filter { lanes.contains($0.id) }.reversed().map(\.id)
@@ -64,7 +79,8 @@ struct Composer: View {
 
     private var canSend: Bool {
         // Offline computers still take messages when the relay can hold them for it (text only).
-        !isEmpty && (model.connection == .online || (model.canQueue && files.isEmpty))
+        !taking && !isEmpty && (intent == .ask || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && (model.connection == .online || (model.canQueue && files.isEmpty && !fresh && turns == Turns.standard))
     }
 
     private var canAttach: Bool { bot != nil }
@@ -76,6 +92,7 @@ struct Composer: View {
         guard !memberAgents.isEmpty, !memberAgents.contains(where: { MemberRoomLogic.mentions(draft, agent: $0.name) }) else { return nil }
         // Replying to an agent's message tags that agent; a typed @ (above) still wins.
         if let replied = model.replyQuotes[botId], replied.kind == "agent", let hit = memberAgents.first(where: { $0.id == replied.data.author }) { return hit }
+        if let pinnedMember, let tag = memberAgents.first(where: { $0.id == pinnedMember }) { return tag }
         return MemberGroupLogic.defaultTag(entries: model.chat(botId), agents: memberAgents)
     }
 
@@ -97,11 +114,12 @@ struct Composer: View {
 
     private var placeholder: String {
         let name = bot?.name ?? ""
+        if fresh { return "Start a new chat with " + name + "…" }
         if thread != nil { return "Reply…" }
         if let tag = memberTag { return "Tell \(tag.name)…" }
         if model.myRooms[botId] != nil { return "Message, or @ an agent" }
         if bot?.isGroup == true { return "Message everyone · @ to ask one bot" }
-        if working { return "Queue a message for \(name)" }
+        if followUp { return "Queue a message for \(name)" }
         return "Tell \(name)…"
     }
 
@@ -113,11 +131,15 @@ struct Composer: View {
         return query.contains(where: \.isNewline) || query.count > 24 ? nil : String(query)
     }
 
-    private var suggestions: [Bot] {
-        guard let query = mentionQuery, let bot else { return [] }
+    private var mentionable: [Bot] {
+        guard let bot, bot.isGroup else { return [] }
         // An invited person's room has no member bots to mention: the agents it names answer when @'d.
-        let pool = model.myRooms[botId].map { room in MemberRoomLogic.agentNames(room).compactMap { name in MemberRoomLogic.bot(for: HostContract.MyRoom(id: "room-agent:\(name)", name: name, agents: [], stay: 0)).map { b -> Bot in var b = b; b.kind = "agent"; return b } } } ?? model.members(of: bot)
-        return pool.filter {
+        return model.myRooms[botId].map { room in MemberRoomLogic.agentNames(room).compactMap { name in MemberRoomLogic.bot(for: HostContract.MyRoom(id: "room-agent:\(name)", name: name, agents: [], stay: 0)).map { b -> Bot in var b = b; b.kind = "agent"; return b } } } ?? model.members(of: bot)
+    }
+
+    private var suggestions: [Bot] {
+        guard let query = mentionQuery else { return [] }
+        return mentionable.filter {
             query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
         }
     }
@@ -154,7 +176,16 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !starters.isEmpty {
+            if fresh && isEmpty && intent == .ask {
+                StarterChips(starters: ["Get up to speed", "Plan a change", "Bring in a team"]) { title in
+                    switch title {
+                    case "Plan a change": intent = .plan; draft = "Help me plan "
+                    case "Bring in a team": intent = .team; draft = "I’d like a team to help with "
+                    default: draft = "Summarize the project and any open questions."
+                    }
+                    focused = true
+                }
+            } else if !fresh && !starters.isEmpty {
                 StarterChips(starters: starters, send: sendStarter)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -177,7 +208,7 @@ struct Composer: View {
     /// The chat box: the redesign's `ChatDock`, with this composer's features in its slots and bindings.
     private var dock: some View {
         ChatDock(text: $draft, placeholder: placeholder, showsCall: onCall != nil, hasAttachment: !files.isEmpty,
-                 onSend: submit, onMic: toggleDictation,
+                 onSend: { submit() }, onMic: toggleDictation,
                  onCall: {
                      // The call takes the microphone.
                      dictation.stop()
@@ -189,8 +220,20 @@ struct Composer: View {
                  },
                  onFiles: { pickingFiles = true },
                  extraActions: extraActions, micListening: dictation.listening, micWithText: true, canSend: canSend,
-                 showsPlus: canAttach, stop: stop, turns: bot?.isGroup == true && thread == nil ? $turns : nil, focus: $focused) {
+                 showsPlus: canAttach, stop: stop, turns: bot?.isGroup == true && thread == nil ? $turns : nil, focus: $focused,
+                 tools: AnyView(chatTools), queue: followUp) {
             accessory
+        }
+        .disabled(taking)
+        .confirmationDialog("Restart the current request with your correction?", isPresented: Binding(
+            get: { proposedCorrection != nil }, set: { if !$0 { proposedCorrection = nil } }
+        ), titleVisibility: .visible) {
+            if let target = proposedCorrection {
+                Button("Restart with correction") { submit(steer: target) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Queued messages will stay in line. If the request has finished, this will be sent as a follow-up.")
         }
         .animation(Motion.layout, value: files.map(\.id))
         .dropDestination(for: PickedFile.self) { picked, _ in
@@ -218,12 +261,22 @@ struct Composer: View {
         .padding(.bottom, 8)
         .onChange(of: [botId, thread], initial: true) {
             dictation.stop()
-            draft = model.composerDraft(for: botId, thread: thread)
+            fresh = false
+            pinnedMember = model.composerDraft(for: botId, thread: "default-member")
+            files = []
+            restoreDraft()
+        }
+        .onChange(of: intent) { _, value in
+            model.setComposerDraft(value == .ask ? "" : value.rawValue, for: botId, thread: intentKey)
         }
         .onAppear { if DemoScreens.name == "room-turns" { turns = 25 } }
         .onDisappear { dictation.stop() }
         .onChange(of: draft) { _, value in
-            model.setComposerDraft(value, for: botId, thread: thread)
+            model.setComposerDraft(value, for: botId, thread: draftThread)
+            if thread == nil, model.myRooms[botId] != nil {
+                pinnedMember = value.isEmpty ? nil : memberTag?.id
+                model.setComposerDraft(pinnedMember ?? "", for: botId, thread: "default-member")
+            }
             // Starting a command: list the computer's skills again.
             if value == "/", bot?.isGroup == false { Task { await model.refreshPlugins() } }
         }
@@ -232,6 +285,65 @@ struct Composer: View {
             draft = draft.isEmpty ? value : draft + "\n" + value
             model.routineDrafts.removeValue(forKey: botId)
             focused = true
+        }
+    }
+
+    private func restoreDraft() {
+        draft = model.composerDraft(for: botId, thread: draftThread)
+        intent = direct ? ChatIntent(rawValue: model.composerDraft(for: botId, thread: intentKey)) ?? .ask : .ask
+    }
+
+    private func switchDraft() {
+        model.setComposerDraft(draft, for: botId, thread: draftThread)
+        fresh.toggle()
+        restoreDraft()
+        focused = true
+    }
+
+    @ViewBuilder private var chatTools: some View {
+        if direct {
+            Menu {
+                Picker("Message style", selection: $intent) {
+                    Text("Ask · Send as written").tag(ChatIntent.ask)
+                    Text("Plan · Ask for a plan").tag(ChatIntent.plan)
+                    Text("Team · Propose a team").tag(ChatIntent.team)
+                }
+                if tasks && model.isOwner {
+                    Button(fresh ? "Back to conversation" : "New chat", systemImage: fresh ? "arrow.uturn.left" : "square.and.pencil", action: switchDraft)
+                        .disabled(!files.isEmpty || dictation.listening)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(intent.rawValue).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+                .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+            }
+            .foregroundStyle(Palette.ink)
+            .accessibilityLabel("Message style, " + intent.rawValue)
+            if let id = steerId {
+                Button("Steer") { proposedCorrection = id }
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .frame(minWidth: 44, minHeight: 44).disabled(!canSend)
+            }
+        } else if !mentionable.isEmpty {
+            Menu {
+                ForEach(mentionable) { member in
+                    Button(member.name) {
+                        if mentionQuery != nil && !suggestions.isEmpty {
+                            mention(member)
+                        } else {
+                            if draft.last?.isWhitespace == false { draft += " " }
+                            draft += "@" + member.name + " "
+                            focused = true
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "at").font(.body.weight(.medium)).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Mention an agent")
+            .foregroundStyle(Palette.ink)
         }
     }
 
@@ -248,8 +360,27 @@ struct Composer: View {
     /// Above the field, inside the dock: the quoted message, who the message goes to and the files going out. One 10 pt inset
     /// for all three; the stack alone carries the top padding.
     @ViewBuilder private var accessory: some View {
-        if quote != nil || memberTag != nil || !files.isEmpty {
+        if fresh || intent != .ask || quote != nil || memberTag != nil || !files.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
+                if fresh {
+                    HStack {
+                        Label("New chat", systemImage: "square.and.pencil")
+                        Spacer()
+                        Button("Back to conversation", action: switchDraft).disabled(!files.isEmpty || dictation.listening)
+                    }.font(.footnote.weight(.medium)).padding(.horizontal, 16)
+                }
+                if intent != .ask {
+                    HStack(alignment: .top) {
+                        Text(intent.instruction).font(.footnote).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button { intent = .ask } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 32, height: 32)
+                        }.accessibilityLabel("Remove instruction")
+                    }
+                    .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6)
+                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 8)
+                }
                 if let quote, let replied = model.replyQuotes[botId] {
                     ReplyQuoteCard(quote: quote, name: model.replyName(of: replied), mine: replied.kind == "user") {
                         model.replyQuotes[botId] = nil
@@ -304,7 +435,7 @@ struct Composer: View {
     }
 
     /// The line being replied to (main chat only; a thread has its own box).
-    private var quote: String? { thread == nil ? model.replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil }
+    private var quote: String? { !fresh && thread == nil ? model.replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil }
 
     private var fileChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -372,19 +503,31 @@ struct Composer: View {
         focused = true
     }
 
-    private func submit() {
+    private func submit(steer: String? = nil) {
         // Send while recording: the recording ends and what it heard goes with the message.
         dictation.stop()
         guard canSend, !taking else { return }
-        let destination = destination
+        let destination = fresh ? nil : self.destination
         let into = destination?.into
+        let delivery: ChatDelivery? = followUp ? (steer.map(ChatDelivery.steer) ?? .queue) : nil
+        model.setComposerDraft(draft, for: botId, thread: draftThread)
         if let tag = memberTag { model.setComposerDraft(MemberGroupLogic.tagged(draft, tag: tag, agents: memberAgents), for: botId, thread: thread) }
         let send = {
             withAnimation(Motion.reduced(Motion.conversation, reduceMotion)) {
                 guard model.sendComposerDraft(to: botId, thread: thread, into: into?.id, files: files,
-                                               budget: bot?.isGroup == true ? turns : nil) else { return }
+                                               newTask: fresh || destination?.newTask == true,
+                                               budget: bot?.isGroup == true ? turns : nil, intent: intent,
+                                               delivery: delivery, fresh: fresh) else { return }
                 turns = Turns.standard
-                draft = ""
+                model.setComposerDraft("", for: botId, thread: intentKey)
+                if fresh {
+                    fresh = false
+                    restoreDraft()
+                } else {
+                    if destination?.newTask == true { model.taskTargets[botId] = nil }
+                    draft = ""
+                    intent = .ask
+                }
                 files = []
             }
         }

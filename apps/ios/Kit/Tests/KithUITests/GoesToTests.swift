@@ -37,6 +37,13 @@ import Testing
         #expect(GoesTo.route(agents(), query: "hi", override: "c").target?.key == "c")
     }
 
+    @Test func searchHintsExplainWhatSendWillDo() {
+        #expect(GoesTo.route(agents(), query: "hello").searchHint.contains("Bo"))
+        #expect(GoesTo.route(agents(), query: "@Ada").searchHint.contains("message"))
+        #expect(GoesTo.route(agents(), query: "@missing").searchHint.contains("@"))
+        #expect(!GoesTo.route([], query: "hello").searchHint.contains("Send"))
+    }
+
     @Test func noAgentsAndOneAgent() {
         #expect(GoesTo.route([], query: "hi").target == nil)
         let one = GoesTo.route([GoesToAgent(key: "a", name: "Ada", lastAt: 0)], query: "hi")

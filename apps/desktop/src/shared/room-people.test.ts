@@ -161,3 +161,11 @@ test('a room from a host before agentList (agents are names only, no owner) stil
   assert.equal(roomAgentName([old], 'bot-9'), undefined)
   assert.deepEqual(roomAgentNames({ agents: ['x'], agentList: [{ id: 'b', name: 'X2' }] }), ['X2'])
 })
+
+test('changing recipients resets access and keeps existing work permissions', () => {
+  const studio = { id: 'room-1', name: 'Studio', agents }
+  const held = { coder: 'member', writer: 'member' } as const
+  assert.deepEqual(roomInviteStart(studio, held).roles, { coder: 'member', writer: 'member', planner: 'guest' })
+  assert.deepEqual(roomInviteStart(undefined, held).roles, held)
+  assert.deepEqual(roomInviteStart(undefined), { roles: {}, rooms: [] })
+})
