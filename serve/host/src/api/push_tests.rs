@@ -105,7 +105,7 @@ async fn an_unproven_phone_is_refused() {
         let e = rpc(&r, &other, method, b).await.unwrap_err();
         assert!(refused(&e), "{method}: {e:#}");
     }
-    assert!(rows(&r).is_empty());
+    assert_eq!(rows(&r).len(), 0);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -117,11 +117,11 @@ async fn a_device_removed_before_the_store_call_gets_no_row() {
     assert!(add().unwrap());
     r.hub.store.remove_device("sam-phone").unwrap();
     assert!(!add().unwrap());
-    assert!(rows(&r).is_empty());
+    assert_eq!(rows(&r).len(), 0);
     // Nor for a device that is someone else's by now.
     r.device("sam-phone", None);
     assert!(!add().unwrap());
-    assert!(rows(&r).is_empty());
+    assert_eq!(rows(&r).len(), 0);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -131,7 +131,7 @@ async fn suspending_or_forgetting_a_person_drops_their_tickets() {
     let phone = sam(&r).await;
     rpc(&r, &phone, "registerDevice", register("s1")).await.unwrap();
     r.hub.store.suspend_person("sam").unwrap();
-    assert!(rows(&r).is_empty());
+    assert_eq!(rows(&r).len(), 0);
 
     // After an undo the phone registers again.
     r.hub.store.restore_person("sam").unwrap();
@@ -142,5 +142,5 @@ async fn suspending_or_forgetting_a_person_drops_their_tickets() {
         let _w = crate::api::people::AUTH_WRITES.lock().await;
         crate::remote::forget::forget_whole(&r.hub, &r.bin, "sam").await.unwrap();
     }
-    assert!(rows(&r).is_empty());
+    assert_eq!(rows(&r).len(), 0);
 }
