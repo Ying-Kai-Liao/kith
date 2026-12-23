@@ -118,7 +118,7 @@ impl Setup {
 
     /// A line written into the lane as the real writers leave it, stamped `origin` (the room's gen when it was said).
     /// For what the rig cannot make: a second agent's reply, a message held for an agent, a line in a thread.
-    fn inject(&self, room: &str, thread: Option<&str>, kind: &str, data: Value, origin: i64) -> String {
+    fn inject(&self, room: &str, thread: Option<&str>, kind: &str, data: &Value, origin: i64) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         self.db()
             .execute(
@@ -141,12 +141,12 @@ impl Setup {
         id
     }
 
-    fn reply_of(&self, room: &str, author: &str, text: &str, origin: i64, extra: Value) -> String {
+    fn reply_of(&self, room: &str, author: &str, text: &str, origin: i64, extra: &Value) -> String {
         let mut data = json!({"text": text, "final": true, "author": author});
         if let (Some(d), Some(e)) = (data.as_object_mut(), extra.as_object()) {
             d.extend(e.clone());
         }
-        self.inject(room, None, "agent", data, origin)
+        self.inject(room, None, "agent", &data, origin)
     }
 
     /// Waits until `account` has been asked for a prompt, and gives its latest.
@@ -284,10 +284,10 @@ async fn with_two_agents_the_backup_is_told_who_said_what_and_nothing_from_befor
     let room = s.room().await;
     let other = s.other_agent("Other");
     s.say(&room, "before-join one").await;
-    s.reply_of(&room, &other, "other-before-join", 0, json!({}));
+    s.reply_of(&room, &other, "other-before-join", 0, &json!({}));
     s.join(&room, "ann", 1_000_000);
     s.say(&room, &format!("@{} after-join zero", s.name)).await;
-    s.reply_of(&room, &other, "other-after-join", 1_000_000, json!({}));
+    s.reply_of(&room, &other, "other-after-join", 1_000_000, &json!({}));
     s.limit("primary", Some(limited(3600)));
 
     s.say(&room, &format!("@{} after-join two", s.name)).await;
@@ -309,7 +309,7 @@ async fn another_agents_reply_is_not_ours_in_the_recovery_preface() {
     s.limit("primary", Some(limited(8)));
     s.say(&room, &format!("@{} two", s.name)).await;
     // Another agent speaks after our backup's answer: that is not our last reply.
-    s.reply_of(&room, &other, "other-later", 1_000_000, json!({}));
+    s.reply_of(&room, &other, "other-later", 1_000_000, &json!({}));
     s.limit("primary", None);
     tokio::time::sleep(Duration::from_secs(9)).await;
 
@@ -327,7 +327,7 @@ async fn another_agents_backup_answer_is_not_ours_in_the_recovery_preface() {
     let other = s.other_agent("Other");
     s.join(&room, "ann", 1_000_000);
     s.say(&room, &format!("@{} one", s.name)).await;
-    s.reply_of(&room, &other, "other-on-backup", 1_000_000, json!({"answeredBy": "claude:work"}));
+    s.reply_of(&room, &other, "other-on-backup", 1_000_000, &json!({"answeredBy": "claude:work"}));
     // The host starts again: our own session is loaded, and nothing of ours was answered by a backup.
     s.host.restart(|_| {}).await;
 
@@ -343,17 +343,15 @@ async fn a_thread_in_a_room_is_told_only_its_own_readable_lines() {
     let s = start(&["claude:work"]).await;
     let room = s.room().await;
     s.say(&room, "main-before-join").await;
-    let root = s.inject(&room, None, "user", json!({"text": "thread-root"}), 0);
-    s.inject(&room, Some(&root), "user", json!({"text": "thread-before-join"}), 0);
+    let top = s.inject(&room, None, "user", &json!({"text": "thread-root"}), 0);
+    s.inject(&room, Some(&top), "user", &json!({"text": "thread-before-join"}), 0);
     s.join(&room, "ann", 1_000_000);
-    s.inject(&room, None, "user", json!({"text": "main-after-join"}), 1_000_000);
-    s.inject(&room, Some(&root), "user", json!({"text": "thread-after-join"}), 1_000_000);
+    s.inject(&room, None, "user", &json!({"text": "main-after-join"}), 1_000_000);
+    s.inject(&room, Some(&top), "user", &json!({"text": "thread-after-join"}), 1_000_000);
     s.limit("primary", Some(limited(3600)));
     let nonce = uuid::Uuid::new_v4().to_string();
     let text = format!("@{} thread-now", s.name);
-    s.host
-        .call("send", json!({"botId": room, "text": text, "threadId": root, "clientNonce": nonce, "budget": 1}))
-        .await;
+    s.host.call("send", json!({"botId": room, "text": text, "threadId": top, "clientNonce": nonce, "budget": 1})).await;
 
     let told = preface(&s.latest_prompt("claude:work").await);
     assert!(told.contains("thread-after-join"), "{told}");
@@ -366,11 +364,11 @@ async fn a_person_who_joined_twice_reads_only_from_the_second_stay() {
     let room = s.room().await;
     s.say(&room, "first-owner-time").await;
     s.join(&room, "ann", 1_000_000);
-    s.inject(&room, None, "user", json!({"text": "first-stay"}), 1_000_000);
+    s.inject(&room, None, "user", &json!({"text": "first-stay"}), 1_000_000);
     s.leave(&room, "ann", 2_000_000);
-    s.inject(&room, None, "user", json!({"text": "between-stays"}), 2_000_000);
+    s.inject(&room, None, "user", &json!({"text": "between-stays"}), 2_000_000);
     s.join(&room, "ann", 3_000_000);
-    s.inject(&room, None, "user", json!({"text": "second-stay"}), 3_000_000);
+    s.inject(&room, None, "user", &json!({"text": "second-stay"}), 3_000_000);
     s.limit("primary", Some(limited(3600)));
     s.say(&room, &format!("@{} now", s.name)).await;
 
@@ -391,7 +389,7 @@ async fn preface_with_a_message_held(held: bool) -> String {
     if held {
         data["heldFor"] = json!([s.bot]);
     }
-    s.inject(&room, None, "user", data, 1_000_000);
+    s.inject(&room, None, "user", &data, 1_000_000);
     s.limit("primary", Some(limited(3600)));
     s.say(&room, &format!("@{} two", s.name)).await;
     preface(&s.prompts("claude:work")[0])
