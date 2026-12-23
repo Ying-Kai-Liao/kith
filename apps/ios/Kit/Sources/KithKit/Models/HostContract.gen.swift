@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "a1ebaf4b8a71463623f20654dc47ad4e61dea0127744e0b686d0334034cf71c1"
+    public static let sha256 = "c886cfc4e6c609822ce248cc0240e0e1b41d8f065a44fed77879509528d961f1"
 }
 
 extension HostContract {
@@ -919,6 +919,19 @@ extension HostContract {
         public init(data: String, size: Int64) {
             self.data = data
             self.size = size
+        }
+    }
+
+    /// A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted.
+    public struct CatchUp: Codable, Hashable, Sendable {
+        public var text: String
+        public var used: Int64
+        public var total: Int64
+
+        public init(text: String, used: Int64, total: Int64) {
+            self.text = text
+            self.used = used
+            self.total = total
         }
     }
 
@@ -3042,6 +3055,17 @@ extension HostContract {
         }
     }
 
+    /// What `catchUp` takes.
+    public struct CatchUpParams: Codable, Hashable, Sendable {
+        public var botId: String
+        public var after: Int64
+
+        public init(botId: String, after: Int64) {
+            self.botId = botId
+            self.after = after
+        }
+    }
+
     /// What `react` takes.
     public struct ReactParams: Codable, Hashable, Sendable {
         public var entryId: String
@@ -4057,6 +4081,7 @@ extension HostContract {
         case stop
         case upload
         case readUpload
+        case catchUp
         case react
         case respondPermission
         case editHandoff
@@ -4156,7 +4181,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4196,6 +4221,7 @@ extension HostContract {
         case "Attachment": _ = try d.decode(Attachment.self, from: data)
         case "Uploaded": _ = try d.decode(Uploaded.self, from: data)
         case "UploadChunk": _ = try d.decode(UploadChunk.self, from: data)
+        case "CatchUp": _ = try d.decode(CatchUp.self, from: data)
         case "ConnectStarted": _ = try d.decode(ConnectStarted.self, from: data)
         case "PermissionAnswered": _ = try d.decode(PermissionAnswered.self, from: data)
         case "Project": _ = try d.decode(Project.self, from: data)
@@ -4336,6 +4362,7 @@ extension HostContract {
         case "StopParams": _ = try d.decode(StopParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
+        case "CatchUpParams": _ = try d.decode(CatchUpParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)
         case "RespondPermissionParams": _ = try d.decode(RespondPermissionParams.self, from: data)
         case "EditHandoffParams": _ = try d.decode(EditHandoffParams.self, from: data)

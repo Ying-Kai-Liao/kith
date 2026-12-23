@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'a1ebaf4b8a71463623f20654dc47ad4e61dea0127744e0b686d0334034cf71c1'
+export const CONTRACT_SHA256 = 'c886cfc4e6c609822ce248cc0240e0e1b41d8f065a44fed77879509528d961f1'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -431,6 +431,13 @@ export interface Uploaded {
 export interface UploadChunk {
   data: string
   size: number
+}
+
+/** A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted. */
+export interface CatchUp {
+  text: string
+  used: number
+  total: number
 }
 
 /** A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now. */
@@ -1559,6 +1566,12 @@ export interface ReadUploadParams {
   offset?: number | null
 }
 
+/** What `catchUp` takes. */
+export interface CatchUpParams {
+  botId: string
+  after: number
+}
+
 /** What `react` takes. */
 export interface ReactParams {
   entryId: string
@@ -2122,6 +2135,7 @@ export interface Types {
   Attachment: Attachment
   Uploaded: Uploaded
   UploadChunk: UploadChunk
+  CatchUp: CatchUp
   ConnectStarted: ConnectStarted
   PermissionAnswered: PermissionAnswered
   Project: Project
@@ -2262,6 +2276,7 @@ export interface Types {
   StopParams: StopParams
   UploadParams: UploadParams
   ReadUploadParams: ReadUploadParams
+  CatchUpParams: CatchUpParams
   ReactParams: ReactParams
   RespondPermissionParams: RespondPermissionParams
   EditHandoffParams: EditHandoffParams
@@ -2391,6 +2406,7 @@ export const METHODS = {
   stop: { who: ['member'], params: 'StopParams', result: 'Empty' },
   upload: { who: ['member'], params: 'UploadParams', result: 'Uploaded' },
   readUpload: { who: ['member'], params: 'ReadUploadParams', result: 'UploadChunk' },
+  catchUp: { who: ['member'], params: 'CatchUpParams', result: 'CatchUp' },
   react: { who: ['member'], params: 'ReactParams', result: 'EntryAnswer' },
   respondPermission: { who: ['member'], params: 'RespondPermissionParams', result: 'PermissionAnswered' },
   editHandoff: { who: ['member'], params: 'EditHandoffParams', result: 'MaybeEntry' },
@@ -2501,6 +2517,7 @@ export interface Params {
   stop: StopParams
   upload: UploadParams
   readUpload: ReadUploadParams
+  catchUp: CatchUpParams
   react: ReactParams
   respondPermission: RespondPermissionParams
   editHandoff: EditHandoffParams
@@ -2610,6 +2627,7 @@ export interface Results {
   stop: Empty
   upload: Uploaded
   readUpload: UploadChunk
+  catchUp: CatchUp
   react: EntryAnswer
   respondPermission: PermissionAnswered
   editHandoff: MaybeEntry
@@ -2709,7 +2727,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2793,6 +2811,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Attachment: { fields: { id: 'string', name: 'string?', size: 'int' } },
     Uploaded: { fields: { attachment: 'Attachment?' } },
     UploadChunk: { fields: { data: 'string', size: 'int' } },
+    CatchUp: { fields: { text: 'string', used: 'int', total: 'int' } },
     ConnectStarted: { fields: { status: 'ConnectStartStatus', url: 'string?', mode: 'string?', fields: 'json?', entry: 'Entry?' }, mayOmit: ['url', 'mode', 'fields', 'entry'] },
     PermissionAnswered: { fields: { closed: 'bool?' }, mayOmit: ['closed'] },
     Project: { fields: { id: 'string', name: 'string?', path: 'string?', paths: '[string]?', parent: 'string?', exists: 'bool?' }, mayOmit: ['name', 'path', 'paths', 'parent', 'exists'] },
@@ -2933,6 +2952,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     StopParams: { fields: { botId: 'string', threadId: 'string?', all: 'bool?' } },
     UploadParams: { fields: { botId: 'string', uploadId: 'string', name: 'string', data: 'string', offset: 'int?', done: 'bool?' } },
     ReadUploadParams: { fields: { botId: 'string', uploadId: 'string', offset: 'int?' } },
+    CatchUpParams: { fields: { botId: 'string', after: 'int' } },
     ReactParams: { fields: { entryId: 'string', emoji: 'string' } },
     RespondPermissionParams: { fields: { entryId: 'string', optionId: 'string?' } },
     EditHandoffParams: { fields: { entryId: 'string', text: 'string' } },
