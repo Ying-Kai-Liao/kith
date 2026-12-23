@@ -270,7 +270,8 @@ fn accounts_are_compared_without_their_model() {
 
 #[test]
 fn an_account_outside_the_chain_is_accepted_and_recorded() {
-    // A guest of a codex agent runs Claude Code, which is not in the agent's chain.
+    // A guest of a codex agent runs Claude Code, and a chat with its own engine runs outside the agent's chain: both are
+    // real, so an account outside the chain is recorded as it is.
     let mut w = world(&["codex", "codex:b"]);
     w.switch();
     let turn = w.turn();
@@ -339,6 +340,24 @@ fn a_usage_exit_marks_the_account_that_really_ran() {
     );
 }
 
+/// The user's live settings: the account set, the fill policy and cross-harness on, for an agent of `harness`.
+fn live_world(order: &[&str], harness: &str) -> World {
+    let mut w = world(order);
+    put(
+        &w.m,
+        "settings.json",
+        &json!({"accounts": order, "account_policy": "fill", "account_cross_harness": true})
+            .to_string(),
+    );
+    put(
+        &w.m,
+        "agents/echo/role/agent.md",
+        &format!("---\nname: echo\nharness: {harness}\n---\nbody\n"),
+    );
+    w.switch();
+    w
+}
+
 const GLOBAL: &[&str] = &["claude:main", "codex"];
 
 fn account_of(r: Result<Started, Error>) -> String {
@@ -360,8 +379,7 @@ fn account_of(r: Result<Started, Error>) -> String {
 #[test]
 fn claude_main_to_codex_on_a_host_only_95_mark_records_codex() {
     // The core has no mark on claude:main, only a high reading; the host left it and runs codex.
-    let mut w = world(GLOBAL);
-    w.switch();
+    let mut w = live_world(GLOBAL, "claude-code");
     w.core
         .conn()
         .execute(
@@ -388,9 +406,15 @@ fn claude_main_to_codex_on_a_host_only_95_mark_records_codex() {
 
 #[test]
 fn codex_to_claude_main_records_claude_main() {
-    // The direction of the incident: the core's first choice is codex, the process runs on claude:main.
-    let mut w = world(&["codex", "claude:main"]);
-    w.switch();
+    // The direction of the incident, on a claude agent: codex first in order and at 95% by the host's reading.
+    let mut w = live_world(&["codex", "claude:main"], "claude-code");
+    w.core
+        .conn()
+        .execute(
+            "INSERT OR REPLACE INTO account_state (id, usage_json) VALUES ('codex', ?1)",
+            [json!({"five_hour": {"used_percent": 96}}).to_string()],
+        )
+        .unwrap();
     let turn = w.turn();
     assert_eq!(
         account_of(w.claim_on(turn, "claude:main", &["codex", "claude:main"])),
@@ -415,8 +439,7 @@ fn ran_out_on_main(w: &mut World, turn: i64) {
 #[test]
 fn after_a_real_rate_limit_the_same_turn_goes_on_codex() {
     // A pulled schedule: the same turn id comes back.
-    let mut w = world(GLOBAL);
-    w.switch();
+    let mut w = live_world(GLOBAL, "claude-code");
     let turn = w.turn();
     ran_out_on_main(&mut w, turn);
     assert_eq!(account_of(w.claim_on(turn, "codex", GLOBAL)), "codex");
@@ -429,8 +452,7 @@ fn after_a_real_rate_limit_the_same_turn_goes_on_codex() {
 #[test]
 fn after_a_real_rate_limit_a_new_turn_on_a_new_conversation_goes_on_codex() {
     // A plain chat: a new session, a new turn.
-    let mut w = world(GLOBAL);
-    w.switch();
+    let mut w = live_world(GLOBAL, "claude-code");
     let first = w.turn();
     ran_out_on_main(&mut w, first);
     w.core
@@ -457,14 +479,135 @@ fn after_a_real_rate_limit_a_new_turn_on_a_new_conversation_goes_on_codex() {
 
 #[test]
 fn claude_main_while_out_is_refused_with_codex_to_start_and_accepted_without() {
-    let mut w = world(GLOBAL);
-    w.switch();
+    let mut w = live_world(GLOBAL, "claude-code");
     let turn = w.turn();
     ran_out_on_main(&mut w, turn);
     let r = w.claim_on(turn, "claude:main", &["codex"]).expect("answer");
     assert!(matches!(r, Started::Account { .. }), "{r:?}");
     assert_eq!(
         account_of(w.claim_on(turn, "claude:main", &[])),
+        "claude:main"
+    );
+}
+
+/// The live settings of the user's account set, and a codex-harness agent.
+fn incident_world() -> World {
+    live_world(&["codex", "claude:main"], "codex")
+}
+
+fn queue_on(w: &World, conv: &str) -> i64 {
+    w.core
+        .conn()
+        .execute(
+            "INSERT OR IGNORE INTO conversations (id, agent, engine, created_at, updated_at) VALUES (?1, 'echo', 'codex', 1, 1)",
+            [conv],
+        )
+        .unwrap();
+    w.core
+        .conn()
+        .execute(
+            "INSERT INTO turns (conversation, person, source, state, queued_at, deadline)
+             VALUES (?1, 'sam', 'app', 'queued', 1, ?2)",
+            rusqlite::params![conv, MS + 1_000_000_000],
+        )
+        .unwrap();
+    w.core.conn().last_insert_rowid()
+}
+
+fn claim_id_account(w: &World, r: Result<Started, Error>) -> String {
+    let Ok(Started::Claimed { claimed, .. }) = &r else {
+        panic!("{r:?}")
+    };
+    w.one(&format!(
+        "SELECT account FROM claims WHERE claim_id = {}",
+        claimed.claim_id
+    ))
+}
+
+#[test]
+fn the_incident_a_codex_agent_whose_host_runs_claude_main_records_claude_main_on_every_claim() {
+    let mut w = incident_world();
+    // An earlier turn on codex, with its session row.
+    let earlier = queue_on(&w, "c1");
+    let Started::Claimed { claimed, .. } = w.claim_on(earlier, "codex", &[]).expect("claim") else {
+        panic!("not claimed")
+    };
+    redeem(&mut w.core, claimed.claim_id, 90, "e90", "h1", MS + 20).unwrap();
+    report(
+        &mut w.core,
+        claimed.claim_id,
+        "done",
+        &json!({"pid": 90}).to_string(),
+        MS + 30,
+    )
+    .unwrap();
+    // Codex is at 95% by the host's own reading: no out_until in the core.
+    w.core
+        .conn()
+        .execute(
+            "INSERT OR REPLACE INTO account_state (id, usage_json) VALUES ('codex', ?1)",
+            [json!({"five_hour": {"used_percent": 96}}).to_string()],
+        )
+        .unwrap();
+    // Two claims on new sessions' own conversations, as today's host sends them: claude:main, no accountElse.
+    let mut recorded = Vec::new();
+    for conv in ["s-new-1", "s-new-2"] {
+        let turn = queue_on(&w, conv);
+        let r = w.claim_on_conv(conv, turn, "claude:main", &[]);
+        let id = match &r {
+            Ok(Started::Claimed { claimed, .. }) => claimed.claim_id,
+            other => panic!("{other:?}"),
+        };
+        recorded.push(claim_id_account(&w, r));
+        redeem(&mut w.core, id, 100, "e100", "h1", MS + 20).unwrap();
+        report(
+            &mut w.core,
+            id,
+            "exit",
+            &json!({"pid": 100}).to_string(),
+            MS + 30,
+        )
+        .unwrap();
+        w.core
+            .conn()
+            .execute("UPDATE turns SET state = 'cancelled' WHERE id = ?1", [turn])
+            .unwrap();
+    }
+    assert_eq!(recorded, ["claude:main", "claude:main"]);
+}
+
+/// The turn ran on codex and its exit says out of usage: codex is marked out.
+fn ran_out_on_codex(w: &mut World, turn: i64) {
+    let Started::Claimed { claimed, .. } =
+        w.claim_on(turn, "codex", &["claude:main"]).expect("claim")
+    else {
+        panic!("not claimed")
+    };
+    redeem(&mut w.core, claimed.claim_id, 100, "e100", "h1", MS + 20).unwrap();
+    w.out_report(claimed.claim_id, 100, Some(T0 + 7200));
+    let state = read_all(w.core.conn()).unwrap();
+    assert_eq!(state["codex"]["reason"], json!("rate_limit"));
+}
+
+#[test]
+fn a_codex_agent_after_a_real_rate_limit_on_codex_goes_on_claude_main_same_turn() {
+    let mut w = live_world(&["codex", "claude:main"], "codex");
+    let turn = w.turn();
+    ran_out_on_codex(&mut w, turn);
+    assert_eq!(
+        account_of(w.claim_on(turn, "claude:main", &["codex", "claude:main"])),
+        "claude:main"
+    );
+}
+
+#[test]
+fn a_codex_agent_after_a_real_rate_limit_on_codex_goes_on_claude_main_new_turn() {
+    let mut w = live_world(&["codex", "claude:main"], "codex");
+    let first = w.turn();
+    ran_out_on_codex(&mut w, first);
+    let turn = queue_on(&w, "s-new");
+    assert_eq!(
+        account_of(w.claim_on_conv("s-new", turn, "claude:main", &["codex", "claude:main"])),
         "claude:main"
     );
 }
