@@ -54,17 +54,18 @@ extension BotStore {
     @discardableResult
     /// `into`: the task the main chat's box points at (its root as the thread); the draft stays the main chat's.
     func sendComposerDraft(to botId: String, thread: String? = nil, into: String? = nil, files: [OutgoingFile] = [],
-                           newTask: Bool = false, start: FolderChoice? = nil, budget: Int? = nil) -> Bool {
-        let typed = composerDraft(for: botId, thread: thread)
+                           newTask: Bool = false, start: FolderChoice? = nil, budget: Int? = nil, intent: ChatIntent = .ask, delivery: ChatDelivery? = nil, fresh: Bool = false) -> Bool {
+        let draftThread = fresh ? "new-chat" : thread
+        let typed = composerDraft(for: botId, thread: draftThread)
         guard !retired, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return false }
         // A reply quotes its message; with nothing typed (files only) there is nothing to attach it to.
-        let quote = thread == nil ? replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil
+        let quote = !fresh && thread == nil ? replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? typed : ReplyQuote.compose(quote: quote, text: typed)
-        let pasted = composerPasted[composerKey(botId, thread)] ?? []
-        send(text, to: botId, thread: thread ?? into, nonce: UUID().uuidString, files: files, pasted: pasted, newTask: newTask,
-             start: start, budget: budget)
-        replyQuotes[botId] = nil
-        setComposerDraft("", for: botId, thread: thread)
+        let pasted = composerPasted[composerKey(botId, draftThread)] ?? []
+        send(intent.compose(text), to: botId, thread: thread ?? into, nonce: UUID().uuidString, files: files, pasted: pasted, newTask: newTask,
+             start: start, budget: budget, delivery: delivery)
+        if !fresh && thread == nil { replyQuotes[botId] = nil }
+        setComposerDraft("", for: botId, thread: draftThread)
         return true
     }
 
@@ -84,10 +85,16 @@ extension BotStore {
 
     private func send(_ text: String, to botId: String, thread: String?, nonce: String, files: [OutgoingFile] = [],
                       pasted: [String] = [], newTask: Bool = false, start: FolderChoice? = nil, via: String? = nil,
-                      budget: Int? = nil, retrying: Bool = false) {
+                      budget: Int? = nil, delivery: ChatDelivery? = nil, retrying: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !files.isEmpty, !retired else { return }
         var data = EntryData(text: trimmed, status: "sending", clientNonce: nonce)
+        data.localDelivery = delivery
+        data.pasted = pasted.isEmpty ? nil : pasted
+        data.localNewTask = newTask ? true : nil
+        // Only a group has turns. The standard ten is the host's own default, so it never needs to travel.
+        let turns = bots[botId]?.isGroup == true ? budget.map(Turns.clamp) : nil
+        data.localBudget = turns
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
@@ -97,27 +104,25 @@ extension BotStore {
             turn: 0, data: data, createdAt: Int64(Date.now.timeIntervalSince1970 * 1000), updatedAt: 0
         )
         upsert(local)
+        // At once, not after `scheduleSave`'s wait: the draft is already cleared, so a kill would lose the message.
+        saveSoon()
         WelcomeLogic.markSent(botId)
         storage.lastComputerId = computer.id
         if let bot = bots[botId] { onSent?(bot, .sending) }
         if !retrying { donateSend(to: botId) }
         if let start { outgoingStarts[nonce] = start }
-        if newTask { outgoingNewTasks.insert(nonce) }
-        // Only a group has turns. The standard ten is the host's own default, so it never needs to travel.
-        let turns = bots[botId]?.isGroup == true ? budget.map(Turns.clamp) : nil
-        if let turns { outgoingBudgets[nonce] = turns }
         // The relay mailbox holds text only: files, a starting folder and a chosen number of turns wait for the computer.
-        if canQueue, files.isEmpty, start == nil, (turns ?? Turns.standard) == Turns.standard,
+        if canQueue, delivery == nil, !newTask, files.isEmpty, start == nil, (turns ?? Turns.standard) == Turns.standard,
            let remote = transport as? any RemoteTransport {
             enqueue(remote, text: trimmed, botId: botId, thread: thread, nonce: nonce)
             return
         }
         deliver(trimmed, botId: botId, thread: thread, nonce: nonce, pasted: pasted, newTask: newTask, start: start, via: via,
-                budget: turns)
+                budget: turns, delivery: delivery)
     }
 
     private func deliver(_ text: String, botId: String, thread: String?, nonce: String, pasted: [String] = [],
-                         newTask: Bool = false, start: FolderChoice? = nil, via: String? = nil, budget: Int? = nil) {
+                         newTask: Bool = false, start: FolderChoice? = nil, via: String? = nil, budget: Int? = nil, delivery: ChatDelivery? = nil) {
         Task {
             do {
                 // Safe to repeat: the computer skips a nonce it already has.
@@ -135,12 +140,10 @@ extension BotStore {
                     }
                     return try await client.send(botId: botId, text: text, clientNonce: nonce, threadId: thread, attachments: ids,
                                                  pasted: self.myRooms[botId] != nil ? [] : pasted, newTask: newTask, start: start, via: via,
-                                                 budget: self.myRooms[botId] != nil ? nil : budget, stay: self.myRooms[botId]?.stay)
+                                                 budget: self.myRooms[botId] != nil ? nil : budget, stay: self.myRooms[botId]?.stay, delivery: delivery)
                 }
                 outgoingFiles[nonce] = nil
                 outgoingStarts[nonce] = nil
-                outgoingBudgets[nonce] = nil
-                outgoingNewTasks.remove(nonce)
                 upsert(e)
                 if let bot = bots[botId] { onSent?(bot, .delivered) }
             } catch {
@@ -244,22 +247,44 @@ extension BotStore {
         saveCache()
     }
 
+    /// Requeue only after the host confirms that the original never ran.
+    func replaceQueued(_ entry: Entry, text: String) {
+        guard isOwner, connection == .online, entry.data.status == "queued", !entry.isTask,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task {
+            do {
+                let cancelled = try await withLink { try await $0.unsend(botId: entry.botId, entryId: entry.id) }
+                guard cancelled.data.status == "cancelled" else {
+                    lastError = "That message is no longer queued."
+                    return
+                }
+                upsert(cancelled)
+                let pasted = pastedInsertion(from: entry.data.text ?? "", to: text)
+                send(text, to: entry.botId, thread: entry.threadId, nonce: UUID().uuidString,
+                     pasted: pasted.map { [$0] } ?? [], delivery: .queue)
+            } catch { lastError = error.localizedDescription }
+        }
+    }
+
     public func retry(_ entry: Entry) {
         let files = entry.data.clientNonce.flatMap { outgoingFiles[$0] } ?? []
+        guard stillHasFiles(files, of: entry) else { return }
         guard let text = entry.data.text, !text.isEmpty || !files.isEmpty else { return }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         // The same clientNonce: if the computer got it after all, it won't run twice (the host
         // skips a nonce it has). Every seal still takes a fresh ephemeral key (§6.4).
         send(text, to: entry.botId, thread: entry.threadId, nonce: entry.data.clientNonce ?? UUID().uuidString, files: files,
-             newTask: entry.data.clientNonce.map { outgoingNewTasks.contains($0) } ?? false,
+             pasted: entry.data.pasted ?? [], newTask: entry.data.localNewTask == true,
              start: entry.data.clientNonce.flatMap { outgoingStarts[$0] },
-             budget: entry.data.clientNonce.flatMap { outgoingBudgets[$0] }, retrying: true)
+             budget: entry.data.localBudget, delivery: entry.data.localDelivery, retrying: true)
     }
 
     /// A sent file's bytes: on disk after the first fetch (sent files never change).
     public func attachmentData(_ file: Attachment, bot botId: String) async -> Data? {
+        if let data = unsentData(file) { return data }
         guard let url = Self.attachmentCache(file.id) else { return nil }
         if let data = try? Data(contentsOf: url) { return data }
+        guard !isLocalUpload(file, bot: botId) else { return nil }
         guard let client = live, let data = try? await client.readUpload(botId: botId, id: file.id) else { return nil }
         Self.cacheAttachment(file.id, data)
         return data
@@ -277,7 +302,7 @@ extension BotStore {
     }
 
     public func discard(_ entry: Entry) {
-        if let nonce = entry.data.clientNonce { outgoingFiles[nonce] = nil; outgoingBudgets[nonce] = nil }
+        if let nonce = entry.data.clientNonce { outgoingFiles[nonce] = nil }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         scheduleSave()
     }

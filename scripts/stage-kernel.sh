@@ -73,6 +73,7 @@ if [ -n "$WINDOWS" ]; then
   #   kith_accounts.py                      `kith account`; chain verbs nothing on Windows yet (P1-14); deleted P5-3
   #   kith_guard.py                         Rust launch/judge.rs (P1-8, done); deleted P5-3
   #   kith_readfence.py                     `kith kernel readfence`; deleted P1-18
+  #   kith_toolfence.py, kith_webfence.py   `kith kernel toolfence`
   #   kith_lifecycle.py                     `kith kernel lifecycle` (P0-8, done); deleted P1-19
   #   kith_claims.py, kith_registry.py, kith_procstart.py   core claims; deleted P2-7
   #   kith_sched_core.py                    nothing on Windows yet (P2-6)

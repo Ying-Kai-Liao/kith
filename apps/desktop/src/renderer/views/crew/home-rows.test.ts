@@ -12,3 +12,8 @@ test('the Work line counts agents at work', () => {
   assert.equal(workLine(0), 'Nothing running')
   assert.equal(workLine(2), '2 working')
 })
+
+test('waiting requests take priority over recent activity', () => {
+  assert.equal(feedLine([], 2), 'Needs your review')
+  assert.equal(feedLine(['Ada'], 1), 'Needs your review')
+})

@@ -197,6 +197,18 @@ public final class OwnAccountsModel {
     }
 }
 
+/// An agent that couldn't be given the account.
+public struct OwnUseFailure: Equatable, Sendable {
+    public var agent: String
+    /// The host's own words; nil when the connection dropped, so the same call is worth making again.
+    public var refusal: String?
+
+    public init(agent: String, refusal: String?) {
+        self.agent = agent
+        self.refusal = refusal
+    }
+}
+
 /// The connect sheet: three promises, "Use with", then Google in the browser while the sheet waits.
 @MainActor
 @Observable
@@ -207,8 +219,8 @@ public final class OwnAccountConnectModel {
         case starting
         case waiting(URL)
         case tooLong(URL)
-        /// `refused`: agents Kai turned off while the guest signed in; they can't use the account.
-        case done(email: String?, refused: [String])
+        /// Connected at Google. `failed`: the chosen agents that still can't use the account.
+        case done(email: String?, failed: [OwnUseFailure])
         case failed
     }
 
@@ -219,6 +231,11 @@ public final class OwnAccountConnectModel {
     public private(set) var phase: Phase = .intro
     /// The host's own sentence when it refused the start (the hourly limit).
     public private(set) var refusal: String?
+    /// A second try at the agents a dropped connection missed is in flight.
+    public private(set) var retrying = false
+    /// The sign-in that is running, from the tap until it ends.
+    public private(set) var signIn: Task<Void, Never>?
+    private var signingIn = false
 
     private let host: any OwnAccountsHost
     private let pause: @Sendable () async -> Void
@@ -241,6 +258,20 @@ public final class OwnAccountConnectModel {
     func demoSet(_ phase: Phase) { self.phase = phase }
     #endif
 
+    /// The buttons' way in. Taken at the tap, not when the task first runs, so a second tap starts nothing and never
+    /// cancels the first one's request.
+    public func begin(open: @escaping @MainActor (URL) -> Void) {
+        guard !signingIn else { return }
+        signingIn = true
+        signIn = Task {
+            await start(open: open)
+            signingIn = false
+        }
+    }
+
+    /// The sheet is gone: stop waiting.
+    public func stop() { signIn?.cancel() }
+
     /// "Continue to Google" (and Try again): asks for the sign-in page, hands it to `open`, then waits for the host to see it finish.
     public func start(open: @MainActor (URL) -> Void) async {
         guard phase == .intro || phase == .failed || isTooLong else { return }
@@ -255,40 +286,76 @@ public final class OwnAccountConnectModel {
             return
         }
         guard let url = URL(string: link.url) else { phase = .failed; return }
+        // Looked at before the page opens, while the sign-in can't have ended: it tells whether the host lists this
+        // attempt or an older account in its place. A later look may be too late, the app sleeps behind the browser.
+        let before = (try? await host.myAccounts())?.accounts.first { $0.connector == service.connector }
         open(url)
         phase = .waiting(url)
-        await wait(url)
+        await wait(url, before: before?.state)
     }
 
     private var isTooLong: Bool { if case .tooLong = phase { true } else { false } }
 
-    /// Polls `myAccounts` (which finishes a completed sign-in) until the account is connected, failed, or it has been long enough.
-    private func wait(_ url: URL) async {
+    /// Polls `myAccounts` (which finishes a completed sign-in) until the account is connected, the attempt has ended
+    /// without one, or it has been long enough. An ended attempt is `failed`, or gone from the list on an older host.
+    /// An older account listed in its place says nothing about this attempt until the host has shown it as connecting.
+    private func wait(_ url: URL, before: HostContract.OwnAccountState?) async {
+        var listed = before == .connecting
         for _ in 0..<maxPolls {
             await pause()
             if Task.isCancelled { return }
-            guard let mine = try? await host.myAccounts(), let account = mine.accounts.first(where: { $0.connector == service.connector }) else { continue }
-            switch account.state {
-            case .connected:
-                await finish(email: account.email)
-                return
-            case .failed:
+            guard let mine = try? await host.myAccounts() else { continue }
+            guard let account = mine.accounts.first(where: { $0.connector == service.connector }) else {
                 phase = .failed
                 return
-            case .connecting, .signedOut:
-                continue
+            }
+            switch account.state {
+            case .connected:
+                // One that was connected before this sign-in is not its success.
+                if before == .connected && !listed { continue }
+                await finish(email: account.email)
+                return
+            case .connecting:
+                listed = true
+            case .failed, .signedOut:
+                if listed {
+                    phase = .failed
+                    return
+                }
             }
         }
         phase = .tooLong(url)
     }
 
-    /// One `myAccountUse` per agent the guest left on. Kai's switch can have gone off meanwhile: that agent is refused and said so.
+    /// One `myAccountUse` per agent the guest left on. Kai's switch can have gone off meanwhile, or the link dropped:
+    /// the sheet says which agents missed out and why.
     private func finish(email: String?) async {
-        var refused: [String] = []
-        for agent in chosen {
-            do { try await host.myAccountUse(agent: agent, connector: service.connector, on: true) } catch { refused.append(agent) }
+        phase = .done(email: email, failed: await turnOn(chosen))
+    }
+
+    /// "Try again" on the finished sheet: only the agents the connection missed. A refusal stands.
+    public func retryUse() async {
+        guard !retrying, case .done(let email, let failed) = phase else { return }
+        let dropped = failed.filter { $0.refusal == nil }.map(\.agent)
+        guard !dropped.isEmpty else { return }
+        retrying = true
+        defer { retrying = false }
+        let again = await turnOn(dropped)
+        phase = .done(email: email, failed: failed.filter { $0.refusal != nil } + again)
+    }
+
+    private func turnOn(_ agents: [String]) async -> [OwnUseFailure] {
+        var failed: [OwnUseFailure] = []
+        for agent in agents {
+            do {
+                try await host.myAccountUse(agent: agent, connector: service.connector, on: true)
+            } catch {
+                // Anything but the host's own answer (a dropped link, a timeout) can work on a second try.
+                let said = (error as? HostError).flatMap { $0.isTransient ? nil : $0.errorDescription }
+                failed.append(.init(agent: agent, refusal: said))
+            }
         }
-        phase = .done(email: email, refused: refused)
+        return failed
     }
 }
 
@@ -420,6 +487,14 @@ public enum OwnAccountWords {
         "\(possessive(owner)) agents stop reading it now, and the sign-in is deleted from \(possessive(owner)) side."
     }
     public static let disconnected = "Disconnected. The sign-in is deleted."
+
+    /// The finished sheet. `used` is the agents that can read now.
+    public static func connected(_ used: [String]) -> String {
+        used.isEmpty ? "Connected." : "Connected. \(list(used)) can read your Drive now."
+    }
+    public static let stillWaiting = "Still waiting. Try again for a new sign-in page, or close this and try later."
+    public static let connectedNoAgent = "Connected, but no agent can use it yet."
+    public static func notReached(computer: String) -> String { "Couldn't reach \(computer)." }
 
     /// The chat line when the owner stops sharing, and the leave sheet.
     public static func removedLine(owner: String, service: String) -> String {

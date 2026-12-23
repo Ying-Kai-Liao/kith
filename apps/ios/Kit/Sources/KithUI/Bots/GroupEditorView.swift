@@ -192,7 +192,7 @@ public struct GroupEditorView: View {
                     .buttonStyle(PressScale())
                 }
                 if !(members.isEmpty && invited.isEmpty) {
-                    Text(RoomPeopleStore.joiningNote)
+                    Text(RoomPeopleStore.joiningNote(project: group.project))
                         .font(.caption)
                         .foregroundStyle(Palette.tertiary)
                         .padding(.top, 10)

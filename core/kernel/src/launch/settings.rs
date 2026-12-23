@@ -1465,7 +1465,11 @@ fn guest_deny(
     let p = i.paths;
     let state = s(&p.state);
     let state_real = s(&p.state_real);
-    let mut deny: Vec<String> = vec![];
+    // Built-in tools the model is not even offered; the toolfence hook is what refuses them and every other unlisted one.
+    let mut deny: Vec<String> = crate::toolfence::HIDDEN
+        .iter()
+        .map(|t| (*t).to_owned())
+        .collect();
     for d in glob(agents) {
         if !is_dir(&d) || base(&d) == i.agent {
             continue;
@@ -1838,6 +1842,17 @@ fn guest_sandbox(
     list(obj(sm, "hooks")?, "PreToolUse")?.push(json!({
         "matcher": "Read|Grep|Glob|LS|NotebookRead",
         "hooks": [{"type": "command", "command": fence, "timeout": 30, "onFailure": "block"}],
+    }));
+    // The run uses the owner's Claude login, so a second hook with no matcher keeps it to a fixed list of tools
+    // (`kith kernel toolfence`). A deny from any hook wins over another's allow.
+    let refused = r#"{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "the tool check could not run, so this call is refused"}}"#;
+    let tools = format!(
+        "out=$({} kernel toolfence) || out={}; printf %s \"$out\"",
+        shquote(bin),
+        shquote(refused)
+    );
+    list(obj(sm, "hooks")?, "PreToolUse")?.push(json!({
+        "hooks": [{"type": "command", "command": tools, "timeout": 30, "onFailure": "block"}],
     }));
     // The hosts every guest of this agent reaches without a card; no answer is none.
     let mut network = json!({"allowUnixSockets": socks});
