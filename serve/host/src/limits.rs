@@ -229,6 +229,73 @@ pub async fn over(agent: &str) -> Option<Value> {
     (state["over"] == true).then_some(state)
 }
 
+/// Why a person's own background run (a room catch-up) may not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spend {
+    /// Their budget on the agent, or their limit over all their agents, is used up this month.
+    Over,
+    /// A limit or what they spent could not be read: not "no limit", so the run does not start.
+    Unreadable,
+}
+
+/// Dollars as the kernel prints them: a number, or text of one; `None` for no limit (null or empty). Anything else, a
+/// negative or a value that is not finite, can not be read (`Err`).
+fn amount(v: &Value) -> Result<Option<f64>, ()> {
+    let n = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if s.trim().is_empty() => return Ok(None),
+        Value::String(s) => s.trim().parse::<f64>().map_err(drop)?,
+        Value::Number(n) => n.as_f64().ok_or(())?,
+        _ => return Err(()),
+    };
+    if n.is_finite() && n >= 0.0 { Ok(Some(n)) } else { Err(()) }
+}
+
+/// What `person` (under any of `ids`) is answered for `agent` in `room`: the core's `people.resolve` with the room,
+/// where a person who only has a place in the room carries the budget the owner gave with it (`cost members` leaves
+/// room grants out, so they would look unlimited); the file's answer when the core is not the authority.
+async fn budget_bundle(person: &str, agent: &str, room: &str) -> Option<Value> {
+    if !crate::api::authority::switched_now() {
+        return crate::api::roles::resolve(person, agent).await;
+    }
+    let params = json!({"person": person, "agent": agent, "room": room, "dies": true, "viaSwitch": true});
+    let said = crate::api::authority::owner_call("people.resolve", params, true).await.ok()?;
+    said["allowed"].is_boolean().then_some(said)
+}
+
+/// Whether `person` may start a run of `agent` for themselves in `room` under the limits a turn of theirs would meet
+/// (`launch/plan.rs`): their budget on the agent and their limit over all their agents (`launch/person_cap.rs`), both
+/// against this month's spend over every id they have had. Asked before the run, and anything that can't be read
+/// refuses it. The owner is never asked: no limit stops them.
+pub async fn member_may_spend(person: &str, ids: &[String], agent: &str, room: &str) -> Result<(), Spend> {
+    if !valid_agent(agent) || !valid_agent(person) {
+        return Err(Spend::Unreadable);
+    }
+    let bundle = budget_bundle(person, agent, room).await.filter(|b| b["allowed"] == true).ok_or(Spend::Unreadable)?;
+    let mut who: Vec<&str> = std::iter::once(person).chain(ids.iter().map(String::as_str)).collect();
+    who.extend(bundle["was"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    if let Some(budget) = amount(&bundle["budget"]).map_err(|()| Spend::Unreadable)? {
+        let on = bundle["budget_agent"].as_str().filter(|a| !a.is_empty()).unwrap_or(agent);
+        if !valid_agent(on) {
+            return Err(Spend::Unreadable);
+        }
+        let people = kith_json(&["cost", "members", on, "--json"], CHECK).await.map_err(|_| Spend::Unreadable)?;
+        let people = people["people"].as_object().ok_or(Spend::Unreadable)?;
+        let spent: f64 = who.iter().filter_map(|id| people.get(*id)).filter_map(Value::as_f64).sum();
+        if spent >= budget {
+            return Err(Spend::Over);
+        }
+    }
+    let state = kith_json(&["cost", "person", person, "--json"], CHECK).await.map_err(|_| Spend::Unreadable)?;
+    if let Some(cap) = amount(&state["cap"]).map_err(|()| Spend::Unreadable)? {
+        let spent = state["spent"].as_f64().ok_or(Spend::Unreadable)?;
+        if spent >= cap {
+            return Err(Spend::Over);
+        }
+    }
+    Ok(())
+}
+
 /// Whether the "tell me" line for `agent` is due (once a month); marks it told.
 pub fn tell_due(agent: &str, month: &str) -> bool {
     let mut told = TOLD.locked();

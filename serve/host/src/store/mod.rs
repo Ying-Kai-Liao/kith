@@ -12,6 +12,7 @@ mod aside;
 mod botguests;
 mod bots;
 mod cards;
+mod catch_up;
 mod connect_cards;
 mod contacts;
 mod conversations;

@@ -28,8 +28,8 @@ const PER_WINDOW: usize = 4;
 /// A thread needs this many chat messages to be worth a summary.
 const MIN_MESSAGES: i64 = 2;
 /// The newest messages a run reads, each cut, and the most of them in all.
-const READ_MESSAGES: i64 = 120;
-const MESSAGE_CHARS: usize = 1_500;
+pub(crate) const READ_MESSAGES: i64 = 120;
+pub(crate) const MESSAGE_CHARS: usize = 1_500;
 const MATERIAL_CHARS: usize = 40_000;
 /// Entries a summary links to: the user's messages, evenly picked.
 const LINKS: usize = 8;
@@ -234,6 +234,13 @@ fn material(entries: &[Entry]) -> (String, Vec<i64>) {
         lines.push(format!("{who}: {}", crate::agent::acp::truncate(text.trim(), MESSAGE_CHARS)));
     }
     // Keep the newest within the cap: a long thread's start is in its earlier summary and its trajectory.
+    let keep = newest_within_cut(&lines);
+    (lines[keep..].join("\n\n"), pick(&users, LINKS))
+}
+
+/// Where the newest of `lines` that fit the material cut start: every line from this index on is read. The cut is
+/// shared with the catch-up (`chat::catch_up`), which reads a room the same way.
+pub(crate) fn newest_within_cut(lines: &[String]) -> usize {
     let mut total = 0;
     let mut keep = lines.len();
     for (i, line) in lines.iter().enumerate().rev() {
@@ -243,7 +250,7 @@ fn material(entries: &[Entry]) -> (String, Vec<i64>) {
         }
         keep = i;
     }
-    (lines[keep..].join("\n\n"), pick(&users, LINKS))
+    keep
 }
 
 /// Up to `n` of `seqs`, evenly spread, the first and the last among them.
