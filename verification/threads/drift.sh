@@ -44,7 +44,11 @@ set -euo pipefail
 # backup's session is loaded only when a warm process loads it again for a changed guest profile. run.sh: 145 rows, every row as expected.
 # Re-read 2026-12-24 at 1adcbd056: turn.rs only moved a comment back above its line; agent/bot/session_mode.rs joins FILES (the model
 # describes it). Model unchanged.
-SYNC=1adcbd056fff509be48de569ab82cedd1c3b54a4
+# Re-read 2026-12-24 at a031c2f43: a start refused as wider is final (queue.rs start_failed: not begun again, the drop note stays
+# owed), and begin_prompt refuses a session closed to be judged again that no claim judged (the core stopped being the writer
+# mid-start, a change of mode the model does not have). resume.rs: a comment. Whether a failed start runs again is already a
+# free choice in the model, and notices are not modelled. Model unchanged.
+SYNC=a031c2f43ecb87cb99a02ad02d4aa0a556ec38e7
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
