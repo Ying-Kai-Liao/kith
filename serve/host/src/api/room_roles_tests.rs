@@ -39,9 +39,8 @@ fn no_list_but_the_owners_names_a_role_or_group_routine_method() {
 #[tokio::test]
 async fn a_member_is_refused_every_one_and_the_owner_reaches_them() {
     let r = Rig::new().await;
-    let made = call(&r, &Caller::Local, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}}))
-        .await
-        .unwrap();
+    let made =
+        call(&r, &Caller::Local, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}})).await.unwrap();
     let listed = [Listed {
         membership_id: "mem_sam".into(),
         user_id: "user_sam".into(),
