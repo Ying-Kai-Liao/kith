@@ -1,9 +1,12 @@
 # Multi-agent cowork: goals, tasks and workers
 
-architect, 2026-12-19, for Kai (after the short-term agent board v3: "can these bots use subagents? And multilayer
-of agent? ... agents working like native claude sessions or even flow plugin"). Read at origin/main 12ae4b8e7.
+architect, 2026-12-19, revised 2026-12-23 after a two-round review with Codex (relayed by main, Kai's ask). For Kai:
+"can these bots use subagents? And multilayer of agent? ... agents working like native claude sessions or even flow
+plugin". First read at origin/main 12ae4b8e7; the code cited in the revision re-read at a21234c1e.
 
-**Status: PROPOSED, not agreed.** No code. Open decisions are the `open:` lines in section 8. Model check: section 9.
+**Status: AGREED by Kai, 2026-12-23** ("Agree", to the reviewed version). No code yet. The decisions are in section 8, the
+first slice cut into packages in section 6, the model check in section 9, what the review changed in section 10, and how
+Orca's workers map to this in section 11.
 
 Builds on: `docs/plans/team-agents.md` (agreed 12-08, **built** P0-P2: `serve/host/src/team/`, `verification/team/`),
 `docs/plans/temp-agents.md` + designer board v3 (short-term agents, proposed), `docs/plans/one-bot-model.md` (scratch),
@@ -11,43 +14,48 @@ Builds on: `docs/plans/team-agents.md` (agreed 12-08, **built** P0-P2: `serve/ho
 
 ## 0. In one paragraph
 
-Kith already runs one agent well and lets a room lead hand work to room members (team agents). What it lacks is the
-thing flow and Orca do: **one goal, worked by a tree of runs**, each with a brief, its own worktree, a way to ask up
-with a default, dependencies, supervision and a reviewer at the end, all of it running on its own with Kai seeing only
-outcomes and decisions. The proposal: lift team agents' goal out of rooms and let it grow a tree. A **goal** can be
-opened by any owner run (a 1:1 chat, a terminal, a schedule, a short-term agent, a room lead). Its **tasks** are
-ordinary `kith ask --bg` runs, as team items are today, and **any task's run may hand out tasks under itself**. The
-host keeps the tree, starts tasks whose dependencies are done, makes each code task's worktree, routes questions up
-the tree (answered at the lowest level that can, Kai only when it reaches the top), delivers each result to the parent
-once, and sweeps for lost, silent and stuck runs. A built-in `worker` agent (like `scratch`) does briefs that no
-specialist owns. Native subagents stay what they are: a run's private helpers. This is Kith-native flow: flow's rules,
-Kith's records.
+Kith runs one agent well and lets a room lead hand work to room members (team agents). It lacks what flow and Orca do:
+**one goal, worked by several runs at once**, each with a brief, its own worktree, a way to ask up with a default,
+supervision, and a reviewer at the end, while Kai sees only outcomes and decisions. The proposal: lift team agents' goal
+out of rooms. Any owner run can open a **goal** and becomes its **lead**. The lead hands **tasks** to other agents. A task is a
+host row, and each run of it is an **attempt**: one keyed `kith ask --bg`. The host starts each attempt at most once,
+gives it an isolated worktree, delivers its result to the lead once, holds everything while the goal is paused, and
+sweeps for lost, silent and stuck runs. **Version 1 is flat**: a task fans out with its own native subagents, and when it is
+too big for one run it suggests a split to the lead. Tasks that hand tasks come later; the rows carry a parent id from
+the start. This is Kith-native flow: flow's rules, Kith's records.
 
 ```mermaid
 flowchart TD
-  K["Kai: 'rebuild the iOS share sheet'"] --> L["lead run (any agent; 1:1 chat, room, short-term agent)"]
-  L -->|"kith goal new"| G[("goal: host rows")]
-  L -->|"kith task hand coder ... --worktree"| T1["task: coder, worktree kith/g7/t1"]
-  L -->|"kith task hand designer ..."| T2["task: designer"]
-  L -->|"kith task hand worker ... --after t1"| T3["task: worker (waits for t1)"]
-  T1 -->|"kith task hand worker 'tests'"| T11["child task: worker, own worktree"]
+  K["Kai: 'rebuild the iOS share sheet'"] --> L["lead run (any agent of Kai's)"]
+  L -->|"kith goal new"| G[("goal, tasks, attempts: host rows")]
+  L -->|"kith task hand coder"| T1["task 1: coder, own worktree"]
+  L -->|"kith task hand designer"| T2["task 2: designer, own worktree"]
   T1 -.->|"Agent tool"| N["native subagents (private, same run)"]
-  T11 -->|"kith task ask (default b)"| T1
-  T1 -->|"kith task ask --up"| L
-  L -->|"kith task ask --up (root)"| KC["Kai: one card on the goal"]
+  T1 -->|"result, question, or split suggestion"| G
+  G -->|"one wake per event"| L
+  L -->|"rewritten for Kai"| KC["Kai: one card on the goal"]
   T1 -->|"PR"| R["reviewer + kith-merge (unchanged)"]
-  S["host sweep (no model)"] -->|"deliver once, start ready tasks, lost/silent/stuck"| G
+  S["host sweep (no model)"] -->|"lost, silent, stuck, end what was cut"| G
 ```
 
 ## 1. What exists today (read this call)
 
 | Fact | Where |
 |---|---|
-| Every kith agent run is a Claude Code (or other engine) session; on Claude it can use the Agent tool, so native subagents already work inside a run. Kith sees none of them: no identity, memory, app presence | design input; Kith records runs, not their subagents |
+| Every kith agent run is a Claude Code (or other engine) session; on Claude it can use the Agent tool, so native subagents already work inside a run. Kith sees none of them: no identity, memory, app presence | Kith records runs, not their subagents |
 | Coder's settings turn the flow plugin off | `agents/coder/role/settings.json:12` (`"flow@flow": false`) |
 | Team agents is built: goals and items in the host, items are `kith ask --bg MEMBER -c --as team-<g>-<i>`, delivery once, sweep (lost, quiet, stuck, adopt, G4), PR tracking, Kai's Stop | `serve/host/src/team/mod.rs:1-12`, `kernel/skills/kith-team/SKILL.md`, commits db6390393..4706e47ff |
 | A team goal lives only in a room thread, only the room's lead opens items, members get no team verbs (G3: no recursion) | `docs/plans/team-agents.md` T1, T3, T7 G3 |
-| An ask chain may go 8 asks deep and cost US$5 (money guard, exit 4, a Needs-you card) | `kernel/bin/kith-ask:62-67` |
+| An ask chain may go 8 asks deep and cost US$5. The cap refuses the **next** ask in the chain; the run that passed it finishes | `kernel/bin/kith-ask:62-67`, `:247-255` |
+| Every ask the host starts for an item begins a new chain at hop 0 (`KITH_ASK_ID` is stripped). Asks that item's run makes inherit its chain, so an item's whole spend is already one `chain_cost` | `serve/host/src/team/asks.rs:62`, `kith-ask:213-222`, `:363-377` |
+| An ask's id is random and made at the call, its record written before its process starts. If the caller dies in between, the record stays open with no claimed pid, and nothing calls it lost | `kith-ask:867-880`, `:382-399`, `team/deliver.rs` `lost()` |
+| G4 refuses a repeat only while the same brief is still **open** with that member; `more` starts another ask under the same name | `team/verbs.rs` `hand()`, `more()` |
+| `kith ask --to` keys a wake by job + text, so the same answer to two questions is one wake | `kith-ask:796` |
+| A paused goal opens again as soon as the room is owner-only, whatever paused it | `team/sweep.rs` `sync_room()` |
+| A lead turn already queued checks the room's people when it begins, not the goal's state | `agent/bot/room_turn.rs` `begin_room_turn()` |
+| What the lead has not seen is found again from the store (notice and mark in one transaction, then an unseen check), for a room's goal thread only | `team/deliver.rs`, `store/team.rs` `team_unseen()` |
+| `kith ask -c` on a conversation whose session is busy does not start a run: the text becomes a queued follow-up on that session | `kith-ask` `ask()`, the `running_job` and `writer_live` branches |
+| The launch already makes one host call just before the engine starts, naming its ask: `issueAskToken` with `replyTo`. It is best effort: the run goes on without it | `core/kernel/src/permit/issue.rs` `issue_with()`, `serve/host/src/api/cards.rs` |
 | `--bg` asks start nothing in the core path: the row carries a turn the host runs | `core/kernel/src/ask/mod.rs:6-8` |
 | `--to ID` queues a follow-up for a --bg run's session, delivered when its turn ends; `--answer` hands text to whoever asked | `kernel/bin/kith-ask:10-21` |
 | Worktrees exist only as conventions: coder makes its own per job (its skill); `kith ask agent@machine` works in a worktree on `kith/<agent>/<id>` | coder role; `kernel/bin/kith-remote:20-26` |
@@ -82,7 +90,9 @@ Rules of thumb for agents (go into the `kith-team` skill, renamed `kith-tasks`):
 - Need the answer before this turn ends, and it needs no worktree of its own: **native subagent**.
 - Will outlive the turn, needs isolation (worktree, engine, model), or belongs to a specialist: **task**.
 - Kai will want to talk to it by name over days: **short-term agent** (Kai's yes, the proposal card).
-- A "worker" is not a fourth kind of agent. It is a task run, either of a specialist or of the built-in `worker`.
+- A "worker" is not a fourth kind of agent. It is a task run, either of a specialist or (later) of the built-in `worker`.
+- A task too big for one run: fan out with native subagents; if that is not enough, or the engine has none, **suggest a
+  split** to the lead (C2).
 
 Native subagents stay invisible on purpose: they are the run's scratch paper. Kith does not give them identity,
 memory or app presence, and does not try to (a Claude Code internal, and other engines differ). Inside a task run they
@@ -91,152 +101,196 @@ work as they do anywhere.
 ## 3. The rules
 
 ### C1. Goal: one outcome, opened from anywhere
-- `kith goal new "TITLE" [-p PROJECT] [--budget USD]` from any **owner** run: a 1:1 chat, a terminal, a scheduled run,
-  a short-term agent, or a room lead (today's `kith team goal` becomes this). Kai can open one from the app or CLI and
-  name the lead. The agent of the run that opens it is the goal's **lead**; the goal records the lead's conversation
-  (the **lead lane**) as where results go.
-- States as team agents T2: `open`, `stuck`, `paused`, `done`, `dropped`, written only by the host. `done` only from the
-  lead, refused while any task in the tree is open or any result undelivered. `dropped` from Kai (Stop) or the lead.
-- The goal is the unit Kai sees, pays for and stops. Everything below is the lead's business.
-- A room goal is a goal whose lead lane is a room thread (team agents unchanged, including "nothing in rooms with
-  people", T8). A 1:1 goal delivers into the lead's own chat lane through the same actor queue (one writer per lane).
-  A goal opened from a terminal delivers into that session when no writer holds it, else waits, as `--bg` answers do
-  (`kith-ask:437-474`); `kith goal show` reads it any time.
+- `kith goal new "TITLE" [-p PROJECT] [--budget USD|none] -- BRIEF` from any **owner** run: a 1:1 chat, a terminal, a
+  scheduled run, a short-term agent, or a room lead (today's `kith team goal` becomes this). Kai can open one himself
+  and name the lead. The agent whose run opens it is the **lead**; the goal keeps the lead's conversation (the **lead
+  lane**) as where results go.
+- States: `open`, `stuck`, `done`, `dropped`, written only by the host. **Held is not a state**: a goal has a set of
+  holds (C5b), and it is held while the set is not empty.
+- `done` comes only from the lead and is refused while a task is not closed, an attempt may still be running, a result
+  is undelivered, or a blocking question is open. These checks and the write of `done` are one transaction,
+  under the goal lock that `hand`, `more` and an answer also take. `dropped`
+  comes from Kai (Stop) or the lead.
+- A goal opened inside a task's run is refused in v1, with the words "suggest a split instead" (C2). Otherwise a task
+  could start a second budget at hop 0 and a tree nobody supervises.
+- A room goal is a goal whose lead lane is a room thread (team agents' rules, including "nothing in rooms with people",
+  T8). A 1:1 goal delivers into the lead's own chat through the same actor queue. A goal opened from a terminal
+  delivers into that session when no writer holds it, else waits; `kith goal show` reads it any time.
 
-### C2. Task: a piece of the goal, and the tree
-- `kith task hand AGENT "TITLE" [--worktree] [--after T,...] [-m MODEL] [-H ENGINE] -- BRIEF` from the lead's run, or
-  **from any task's run**: the new task is a child of the caller's task. AGENT is any agent of the owner, or `worker`.
-  The ask stays the job record: `kith ask --bg AGENT -c --as goal-<g>-<t> -p <goal project> -- <framed brief>`.
-- **Row first, then the ask (model fix F1, replaces team T3's ask-then-row order for tree tasks).** Under the goal lock,
-  check the caller's task and the goal are open and write the child row as `starting` (or `waiting` with `--after`) in
-  the same transaction. Then start the ask. Then, in one transaction, move `starting -> open` only if the row is still
-  `starting`; if not, a drop landed and the cascade ends the ask. A retried hand finds the row (G4 counts `starting`
-  as open) and is refused. A `starting` row with a live ask by its name and no start in flight is adopted (`-> open`);
-  one with neither is started again. `kith task more` and re-handing a blocked task follow the same order.
-  (The ask-first order of team T3 let a Stop land between the ask and the row, so a task ran on under a dropped goal;
-  a restart in that window ran one hand twice.)
-- **Scope comes from the token, never the request.** The host mints each task's run a token carrying
-  `task = {goal, task, for}`. Every `kith task` verb acts only on the caller's own task and its subtree: hand children,
-  `more`, `drop`, `track`, `show`, answer questions addressed to it. The lead's token carries `task = {goal, root}`.
-- **Who owns what.** A task's run owns its answer. Its parent owns the task's acceptance (`more`, `drop`, or leave it).
-  The lead owns the goal's `done`. The reviewer owns merges (`kith-merge`, unchanged): no lead or task ever merges.
-  Kai owns blocking questions that reach the top, money, and Stop.
-- A task's state is derived as team T4 (working, answered, lost, needs you, PR open/red/merged/closed) plus `waiting`
-  (its `--after` tasks not done) and `blocked` (a dependency dropped or failed).
-- A task with open children is not finished: its run's answer is delivered, but its parent sees it as "answered, 2
-  children open". **Done (goal) is refused while any row in the tree is `starting`, `waiting`, `open` or `blocked`, or
-  any ask named `goal-<g>-*` is live**, a dropped task whose ask the cascade hasn't ended yet included (model F3: a
-  done checked on top-level rows only, or on rows alone, let a task run under a done goal).
-- A `lost` task's children keep running (lost is not a drop); its parent decides.
+### C2. Task, attempt, request: three ids
+- `kith task hand AGENT "TITLE" [--until answered|accepted|pr-merged] [-m MODEL] [-H ENGINE] -- BRIEF`, from the lead's
+  run only (v1). AGENT is any agent of the owner. The host writes the task with `parent` (the root in v1) and its first
+  attempt, and starts it.
+- **Request id: the same call twice.** The CLI makes one id per command and sends it with the call. The host keeps it
+  with the receipt it answered. The same id again returns that receipt and starts nothing. When the CLI can't tell
+  whether the call landed, it repeats it with the same id, and if that fails too it prints `--request ID` to use. G4
+  (same agent, same brief) stays as a second net for a lead that simply types the command again.
+- **Attempt id: one deliberate run.** `hand`, `more`, a retry, a reassign, and an answer that wakes a waiting task each
+  create a new attempt, `<goal>-<task>-<n>`. A task's attempts share one conversation, so they run one after the other:
+  a new one is `queued` until the one before it has settled. The oldest unsettled attempt is the current one. An attempt
+  is what Orca calls a dispatch (section 11).
+- **The ask is keyed by the attempt.** `kith ask --bg --key <attempt>` creates the record if there is none, else returns
+  the one there, **settled ones included**. So the host may ask again after any crash and the brief still runs at most
+  once. (Review, point 1: my first model counted only runs alive at the same moment. A run that finished before its row
+  was marked open was started a second time after a host restart.)
+- **Order.** Under the goal lock, one transaction checks the goal is open and not held, writes the attempt as `starting`
+  and keeps the request's receipt. Then the keyed ask. Then `starting -> running` only if it is still `starting`. A result
+  that comes back while the row is still `starting` is taken as the attempt's result, not dropped.
+- **The run gate.** The last step before the engine starts is one host transaction. It passes only when the goal is open and
+  not held, this attempt is current and not cut, every earlier run of the task is seen gone, and **this attempt has not
+  passed before**. It marks the attempt as passed in the same step. Stop therefore either comes first and nothing
+  runs, or finds a running attempt and ends it.
+- **Once is counted at the gate, not at the record.** A launcher the gate turns away because of a hold, or because an earlier
+  run is still there, exits. It does not wait, since that would keep the conversation locked for the whole Pause. The attempt
+  stays `starting`, and the sweep launches it again when nothing blocks it. That is safe even if an old launcher is still
+  around after a host restart: both reach the gate and one passes. (Without this rule the agreed text had a hole: the held
+  attempt already had its record, so asking again returned the record and the work never started.)
+- **Lost** is an attempt that passed the gate and whose process went away without a result. The lead is told and decides on
+  a new attempt. It is never run again by itself, because nobody knows how far it got.
+- **Tokens name the attempt.** Every verb checks that the attempt is current and the goal open, in the same transaction as
+  what it writes. A run that
+  was cut, or replaced by a newer attempt, can no longer write anything into the goal.
+- **Ending is a request, gone is a fact.** A cut attempt can no longer write into the goal from that moment, but its
+  process may live on for a while. The task's next attempt, and the goal's `done`, wait until the host has seen that the
+  process and its group are gone. When that can't be shown, the lead is told so. `kith task abandon T` then goes on
+  without it: the attempt stays cut, and the next one gets a fresh conversation and a fresh worktree, because the old run
+  may still hold its own.
+- **Quiet is not a verdict.** A run that says nothing, or whose state can't be read, is reported. It never causes the host or
+  a lead's rule to stop, retry, abandon or clean up by itself.
+- **Three failed starts.** A launch that fails before the gate for any reason other than a hold or an earlier run still there
+  is a failed start, and the sweep tries again. After three in a row on one task the task is `blocked` with the last
+  reason, and only Kai's word opens it again. A run that did start and then reported failure does not count. Handing the same
+  brief as a new task is no way around it (G4 looks at the brief).
+- **Split suggestion.** `kith task split -- "PART" "PART"` ends the turn with a suggestion, not a result. The task stays
+  open as `split suggested` and never counts as done. The lead hands the parts and drops or re-briefs the task, or tells it to
+  go on as it is.
+- **Who owns what.** A task's run owns its answer. The lead owns acceptance (`more`, `drop`, `accept`) and the goal's
+  `done`. The reviewer owns merges (`kith-merge`). Kai owns questions that reach him, money and Stop.
 
-### C3. Dependencies (flow's plan)
-- `--after T1,T2` holds the task as `waiting`. The sweep starts it when every dependency is done: `answered` with
-  nothing open under it for a task with no PR, `PR merged` for a tracked PR (flow's "done means merged"; `--until
-  answered` overrides). The start moves `waiting -> starting` under the goal lock, then follows C2's row-first order
-  (model F2: a "start, then mark open" let a Stop in between leave the task running). The brief it
-  starts with gets the dependencies' result lines appended. The host starts it; nobody has to remember to.
-- A dependency dropped, lost or closed-unmerged makes the waiting task `blocked`, and the parent is told once. The
-  parent re-hands, `more`s the dependency, or drops the blocked task. A cycle or an unknown id is refused at hand.
+### C3. When a task is done, and dependencies
+- **The criterion is declared at hand**, not guessed later: `answered` (its answer is enough), `accepted` (the lead says
+  so), or `pr-merged`. Default: `pr-merged` for a task that gets a writable worktree, else `answered`.
+- An answer from a `pr-merged` task with no PR tracked does not close it. The lead is told "answered, no PR yet" and
+  tracks one, changes the criterion, or drops it.
+- **Dependencies (`--after T1,T2`) come after v1.** The rules are fixed now so the rows fit:
+  - The host starts a waiting task when each dependency met its criterion. It **pins what it started from**: the
+    attempt, and the merged SHA or the result text. If that dependency gets a new attempt later, the pin stays and the lead is
+    told that the dependant used the older one.
+  - `--replaces` moves tasks still waiting on the old one to the new one. A task that already started keeps its pin.
+  - A dependency dropped, lost or closed unmerged makes its dependants `blocked`; the lead is told once.
+  - The cycle check counts the edges nobody wrote. With nested tasks a parent finishes only after its children, so a
+    child that waits on its own parent, directly or through others, is a deadlock and is refused.
 
-### C4. Worktrees (isolation by default for code)
-- `--worktree` (default on when the goal's project is a git repo and AGENT is coder or worker) makes the host create a
-  worktree on branch `kith/<g>/<t>` from the project's base before the ask starts, and run the ask with `-C` there:
-  where coder keeps them today (`<assignee home>/files/<ID>/worktrees/<job>/`, coder `agent.md:91`), and for `worker`
-  under the kith cache (as `kith-remote`'s handoff worktrees). Its PR is opened from that branch. Coder's own per-job
-  worktree rule (`agent.md:29`) becomes this.
-- Two open tasks of one goal whose branches change the same file are flagged to their parent as a notice before
-  either PR reaches the reviewer (later than S1). At merge, `kith-merge` already refuses a SHA whose newer base overlaps
-  the PR (exit 4), and merges only the exact approved SHA with its required checks green.
-- Released when the task ends and the tree no longer needs it: clean and pushed, removed (Orca's auto-release, flow's
-  cleanup). Not clean or not pushed: kept, and the goal card shows "unsaved work in <task>" as Your turn with
-  **Save as draft PR** (the host commits, pushes and opens a draft, then releases) or **Discard…** (designer: a kept
-  worktree has no end; a draft PR is visible and frees the disk).
-- `kith task more T` on a task whose worktree was released makes it again from its pushed branch first.
+### C4. Worktrees, and putting the pieces together
+- **Isolate by what the run can write, not by who it is.** At dispatch, a run whose working folder is in a git repo gets its
+  own worktree, unless its engine or sandbox **enforces** read-only access there. An "asks first" rule or a role that
+  says "never edits" does not count as enforced. When the host can't tell, it isolates. `--in-place` overrides.
+- The host makes the worktree on branch `kith/<g>/<t>` from a pinned **input SHA**, kept on the attempt, and runs the
+  ask there. Coder's own rule (`agent.md:29`) becomes "use the worktree you were given". A worktree holds committed
+  work only: changes lying uncommitted in Kai's checkout are not in it, and the framed brief says so.
+- **Siblings.** Each branch starts from its input SHA, so it lacks what a sibling changed since. PRs merge one at a time
+  (`kith-merge`). When `kith-merge` says the later one overlaps (exit 4), that task gets a new attempt: merge the base
+  in, fix, run the checks. The new SHA needs a fresh approval. Nobody else edits its branch.
+- **The whole is checked once, at the end.** The evidence `done` carries for a code goal comes from a SHA that contains
+  every part. Parts that were each green are not evidence for the combination.
+- **Heavy checks** (full suites, builds, simulators) take turns through one machine slot (flow's `test_slot`; Kith has
+  none yet). It is a queue, not a limit.
+- **Ending a run and freeing a worktree are separate steps.** A settled attempt releases its session at once. Its
+  worktree goes only when it is clean and pushed, the task is closed, and nobody set `keep-open` on the task. Unsaved work is
+  kept and shown as Your turn with **Save as draft PR** or **Discard…**. A pushed branch is never deleted.
+- `more` on a task whose worktree is gone makes it again from its pushed branch.
 
-### C5. Asking up, deciding, and what reaches Kai (flow's inbox, as Kith records)
-- `kith task ask "QUESTION" -o "a|b|c" --default b [--blocking]` from any task run. The question goes to the **parent**
-  as a notice in the parent's lane (the lead lane for a top-level task). Non-blocking: the asker carries on with the
-  default and says so in its answer. Blocking: the asker ends its turn; the answer wakes it (`kith ask --to`'s path,
-  exactly once).
-- The parent answers (`kith task answer Q CHOICE`) or passes it up (`kith task ask --up Q`): the same question moves to
-  its own parent, linked to the original. A question the lead passes up becomes **one card on the goal** for Kai
-  (team's `ask-kai` is this case). The lead must **rewrite it for Kai** (`--up Q -- "TEXT"`: it has to make sense on its
-  own, with options and a default) and it keeps the blocking flag, so the card says "Going ahead with X until you
-  answer" or "Waiting on you" (designer). Kai's answer closes it at every level and wakes the asker. Kai may also pick
-  for any question still being decided inside the tree, from the goal's Decisions page, overriding whoever had it.
-- `kith task decided "DECISION" --why WHY [--instead ALT]` records a reversible choice without asking (flow's `fyi`).
-  Decisions show on the goal's **Decisions page** (a page, not a fold: no folds in the apps), one sentence and why each,
-  with Undo naming the other choice. Saying nothing keeps a decision; there is no Keep button. An undo is sent to the
-  deciding task, or its parent if that task has ended.
-- If the addressee of an open question ends (answered, dropped, lost) the sweep re-addresses it to the nearest open
-  ancestor, or Kai. A question is never left with nobody to answer it.
-- **An open question whose asker is dropped is withdrawn**, not re-addressed, and its card closes (model F4: otherwise
-  a Stop walked every open question up to Kai as cards for tasks that no longer exist).
-- **The wake is keyed by the question**: a durable `woken` mark written with the wake, so a later sweep, a restart or a
-  second answer never wakes the asker again (model: without it, a woken run that died was woken twice).
-- Standing answers (flow) are later; not in this design.
+### C5. Asking up, deciding, and what reaches Kai
+- `kith task ask "QUESTION" -o "a|b|c" --default b [--blocking]` from a task's run goes to the lead. Non-blocking: the asker
+  carries on with the default and says so. Blocking: it ends its turn, and the answer wakes it.
+- The lead answers, or passes it to Kai with `--up Q -- "TEXT"`, **rewritten** so it makes sense on its own, with its
+  options, default and blocking flag. It becomes one card on the goal. Kai may also answer any open question from the
+  goal's Decisions page.
+- **One answer.** A question goes `open -> answered` once, in one transaction that checks the goal is still open and keeps the choice and who made it. If
+  Kai and the lead answer at the same moment, the first to commit counts and the other is told what was chosen. If Kai
+  wants something else after that, it goes to the task as a redirect (`more`); the record is not rewritten.
+- **Events have ids.** Every result, question and answer is an event with its own id, and what it wakes is keyed by that
+  id, never by its text. Two questions both answered "yes" are two wakes, and one event is never two.
+  - *To a task:* the answer to a blocking question writes the task's next attempt in the same transaction, so C2's
+    keyed ask and run gate cover it. There is no second way to wake a task. (`kith ask --to` keys by job + text today.
+    That is a bug in its own right for everyone else who uses it.)
+  - *To the lead:* no new outbox. Team agents' notice and mark in one transaction stays, and its check for unseen
+    notices is extended to every kind of lead lane.
+- While a task's blocking question is open, `more` on that task is refused with "answer the question first".
+- A blocking question keeps the goal from `done` until it is answered or withdrawn. When a task is dropped, its open
+  questions are withdrawn and their cards close. When the goal is done, open non-blocking questions close as "went with
+  the default".
+- `kith task decided "DECISION" --why WHY [--instead ALT]` records a reversible choice without asking. Decisions show on
+  the goal's Decisions page with Undo naming the other choice; saying nothing keeps them.
 
-### C5b. Steering, results and provenance (Orca review input, 2026-12-19)
-- **Shared brief.** `kith goal new` takes a brief; every task's framed brief carries the goal brief, the decisions made
-  so far and its dependencies' result lines, within the assignee's own permissions (no file or grant is copied in).
-- **Redirect one part:** `kith task more T -- TEXT` continues that task's conversation; nothing else restarts. Kai does
-  it through the lead ("Send back…" on a made row, section 7).
-- **Retry or reassign a blocked part:** `kith task hand AGENT ... --replaces T` drops T (its subtree cascades) and
-  starts the new task row-first (C2); the new brief carries T's result line and what T reported it had already done.
-- **Pause a goal (owner):** no new task starts, no wakes or kicks; running tasks finish and their results wait,
-  delivered on resume. The same `paused` state a person's join sets today (team T8), now with an owner reason.
-- **Duplicates.** Kith keys its own effects: each notice, card, wake, task start (row-first, G4) and merge (`kith-merge`
-  by exact SHA) happens once. It cannot de-duplicate what an agent does to the outside world inside a run (a send, a
-  charge): a retry re-runs only the failed task, never the tree, and its brief says what already happened.
-- **Results and provenance survive cleanup.** The task row keeps its result line, assignee, brief hash, ask ids, PR and
-  reviewed SHA after its run, worktree and conversation are gone (ask records are forgotten after 31 days; goal rows
-  are not). A released worktree never deletes its pushed branch.
-- **A failed review never unblocks anything.** A dependency on a PR is done only when it is merged, and only
-  `kith-merge` merges, after the reviewer's approval of that SHA and green required checks on it. A red PR stays `PR
-  red`, keeps the goal from `done` and its dependants `waiting`.
-- **Promotion is explicit.** A short-term agent becomes permanent only by Kai's `kith temp keep` (temp-agents); a
-  worker never is. "Use this team again" (later) copies roles and instructions only: no history, memory, files,
-  credentials or grants, and its first goal asks for access again.
+### C5b. Holding, steering, and what survives
+- **Holds have reasons, and each lifts only its own.** `owner` (Kai's Pause), `people` (a person is in the room, team
+  T8), `budget` (C8). The goal goes on when none is left. Today one `paused` state serves everything and lifts itself
+  when the room empties, which would undo a Pause of Kai's.
 
-### C6. The built-in `worker`
-- `kernel/agents/worker`, shipped like `scratch`: no memory between tasks, never a Crew row. Its role is flow's worker
-  rules: build the brief in your worktree; open a PR with a "How it was checked" section; ask up with a default instead
-  of stopping; `decided` for reversible choices; never merge; hand children only when the brief is too big for one run.
-- Engine and model per task (`-H`, `-m`), so "do the UI part with codex" is `kith task hand worker -H codex ...`.
+  | While held | New attempts | Lead wakes | Notices | Running attempts |
+  |---|---|---|---|---|
+  | `owner`, `budget` | stay `starting`, launched when it lifts | wait | written, seen later | finish |
+  | `people` | the same | wait | not written until it lifts (T8) | finish |
+
+  A wake is checked when its turn **begins**, in the same transaction that begins it, not only when it is queued. A wake that finds a hold stays owed and is
+  sent when the hold lifts; one that finds the goal dropped is discarded. Kai writing to the lead always starts the
+  lead's turn, held or not. `hand` and `more` are refused while the goal is held, with the reason. An answer is taken:
+  its attempt is written and waits.
+- **Stop:** one transaction drops the goal and cuts every attempt. Each sweep then ends every live ask of a cut attempt
+  by its key. Worktrees are looked at only after that attempt's run is gone.
+- **Redirect:** `kith task more T -- TEXT` is a new attempt on the same conversation, and nothing else restarts. While an
+  attempt runs, the text waits for its turn to end.
+- **Retry or reassign:** `kith task hand AGENT ... --replaces T` cuts T and starts the new task. Its brief carries T's result
+  line and what T said it had already done.
+- **Duplicates outside Kith.** Kith makes its own effects happen once: notices, cards, wakes, attempts, merges. It cannot
+  know what an agent already did to the outside world inside a run (a send, a charge), which is why nothing is ever
+  re-run without the lead deciding it.
+- **Shared brief.** Each framed brief carries the goal's brief and the decisions so far. No file or grant is copied in.
+- **What survives cleanup.** Attempts keep their result line, agent, brief hash, input SHA, ask id, cost, PR and reviewed
+  SHA after the run, the worktree and the conversation are gone (ask records go after 31 days).
+- **A failed review never unblocks anything.** `pr-merged` means merged, and only `kith-merge` merges.
+- **Promotion is explicit.** A short-term agent becomes permanent only by `kith temp keep`. "Use this team again" (later)
+  copies roles and instructions only.
+
+### C6. The built-in `worker` (after the first slice)
+- `kernel/agents/worker`, shipped like `scratch`: no memory between tasks, never a Crew row, never another agent's
+  package under a new name. Its role is flow's worker rules: build the brief in your worktree; open a PR with a "How it
+  was checked" section; ask up with a default instead of stopping; never merge; suggest a split when the brief is too
+  big. Engine and model per task (`-H`, `-m`).
+- The first slice uses the specialists that exist. A worker is needed once a goal has work no specialist owns.
 
 ### C7. Supervision (the sweep, extended)
-Team T6 unchanged per goal (results, lost, adopt, rekick, quiet with the CAS on `progress_seq`, stuck after 2, G4),
-applied to every task in the tree, plus:
-- **Silent.** A task whose run is alive but whose activity (transcript or ACP updates) has not moved for 20 minutes:
-  its parent is told once, with its last activity line. A move clears it. This is a notice, not a kill.
-- **Ready.** Start `waiting` tasks whose dependencies are done (C3); mark `blocked` ones.
-- **Re-address.** Questions whose addressee ended (C5).
-- **Cascade.** A dropped task or goal ends its whole subtree: rows marked dropped in one transaction under the goal
-  lock, `starting` and `waiting` rows included; then **every sweep ends every live ask of a dropped row by its name**,
-  not only the asks listed when the drop committed; each worktree released per C4. A `hand` or ready-start that lands
-  after the drop finds its row not `starting` and leaves it dropped (C2). An ask with no row found under a dropped
-  goal is ended, never adopted.
+Team T6 per goal (results, lost, unseen, quiet with the CAS on `progress_seq`, stuck after 2, G4), plus:
+- **Silent.** A running attempt whose activity has not moved for 20 minutes: the lead is told once, with its last
+  activity line. A notice, not a kill.
+- **Never started.** An attempt that never passed the gate and has no launcher left is launched again, three times at most (C2).
+- **Cut.** Every live ask of a cut attempt is ended, on every pass, by key.
 
 ### C8. Money and runaway guards (the only limits)
-- **Budget per goal** (money guard): the goal's spend is the sum of its runs, booked with `goal` and `task` tags in the
-  cost ledger (new fields; `via` alone can't say it). Inside a goal tree the goal budget replaces the per-chain US$5
-  cap, which would stop a normal coding tree after one task. At 80 % the goal card says so; at 100 % new task starts
-  are held and Kai gets one card: raise, or stop. Running tasks finish. Default: open line O2.
-- **Runaway guards** (loop detection, not caps): G4 per goal (same agent and brief hash as an open task refused; 30
-  tasks opened in one goal in an hour pauses it as stuck), the existing 8-hop ask guard stays as the depth backstop,
-  and the quiet bound (2 wakes then stuck). No depth limit, no limit on parallel tasks, no approval to hand.
-- **No access ceremony for the owner.** A hand inside Kai's goal raises no card. Each task runs with its assignee's own
-  package and settings (coder's permissions for coder, never the lead's: no laundering either way). The only cards in a
-  goal are Kai's: a question that reached the top, money, a tool approval the assignee's own settings already ask for.
-- **The person a goal is for** is fixed at `goal new` and carried on every task token (`for`). v1 is owner goals only.
-  An invitee's goal (later) runs every task as her, under her grants, and needs its own model (team P5's territory).
+- **Attribution without a new tag.** An attempt's ask is the root of its chain, and every ask its run makes inherits that chain. So
+  an attempt's spend is its `chain_cost`, and a goal's spend is the sum over its attempts plus the lead's turns that a
+  goal wake started. The lead's ordinary chat is not counted. The host copies the cost to the attempt when it settles.
+- **Hops.** The host passes the goal's hop count into each ask it starts, so a chain that runs through a goal goes on
+  counting instead of starting again at zero.
+- **The budget is soft.** At 80 % the goal card says so. At 100 % the `budget` hold goes on and Kai gets one card: raise,
+  or stop. Nothing running is cut and nothing is reserved ahead. **The overshoot is every turn already in flight, plus
+  what the ledger has not booked yet**: at $19 of $20 with four parallel $2 turns, the goal ends at $27.
+- Inside a goal the goal's budget replaces the US$5 chain cap, which otherwise refuses a task's own asks once the task
+  itself has cost $5.
+- **Runaway guards:** G4 (the same brief already open; 30 tasks in an hour is stuck), the 8-hop guard, the quiet bound.
+  No limit on parallel tasks, no approval to hand.
+- **No access ceremony for the owner.** Handing out a task raises no card. Each task runs with its own agent's package and
+  settings, never the lead's. The cards in a goal are a question that reached Kai, money, and a tool approval the agent's own
+  settings already ask for.
+- **The person a goal is for** is fixed at `goal new`. v1 is owner goals only.
 
 ### C9. What Kai sees (designer, section 7)
 The goal, never the steps: a goal card (title, lead and the faces working now, progress, what needs him, what was
 made), a Decisions page with Undo, one Feed post per goal (done, or needs you; none when it opens), a Work row of kind
 `goal`. Briefs, task turns, notices and quiet wakes are never shown. Host rules the card needs (designer):
-- **Progress counts the lead's top-level tasks only**; child tasks roll into their parent, so the bar never goes
-  backwards when a worker splits its work. A lead may set its own measure (`kith goal progress "7 of 12 screens"`).
+- **Progress counts the lead's tasks.** When nested tasks come they roll into their parent, so the bar never goes
+  backwards. A task that suggested a split counts as not done. A lead may set its own measure (`kith goal progress "7 of 12 screens"`).
 - **Who's working** is the set of agents with a live run anywhere in the tree, de-duplicated (coder on two tasks is one
   face); the built-in `worker` has no face and is sent as a count.
 - **Workers live under their tasks in Work**, never in the chat roster; a short-term agent Kai talks to keeps its chat
@@ -249,21 +303,23 @@ made), a Decisions page with Undo, one Feed post per goal (done, or needs you; n
 
 ## 4. Multi-layer: how deep, who owns what (question 2)
 
-Yes, a lead can hand to a short-term agent that hands to workers, and any of them uses native subagents.
+**Version 1 has three layers:** the lead, its tasks, and each task's native subagents. Kai asked for more layers, and the
+review argued for proving the flat shape first. I agree: every hard case found so far (a run started twice, Stop during a
+launch, a pause that undoes itself) is already there with one level, and nesting multiplies them.
 
-| Layer | Opens | Budget | Access ceiling | Cleanup |
+| Layer | Opens | Budget | Access | Cleanup |
 |---|---|---|---|---|
-| Kai | goals, Stop, answers | sets the goal's budget | everything | Stop drops the tree |
-| Lead (permanent or short-term) | top-level tasks | spends from the goal | its own package; runs `for` the goal's person | `done` needs every task closed; a short-term lead is archived on done (v3) |
-| Task run (specialist or worker) | child tasks | spends from the same goal | its assignee's package, never wider than `for` | its subtree ends with it; worktree released per C4 |
-| Child task run | its own children | same goal | same | same |
+| Kai | goals, Stop, Pause, answers | sets the goal's budget | everything | Stop drops the goal |
+| Lead (permanent or short-term) | tasks | spends from the goal | its own package | `done` needs every task closed; a short-term lead is archived on done (v3) |
+| Task (a specialist, later also `worker`) | nothing in v1; suggests a split | the same goal | its own package | session released when it settles, worktree by C4 |
 | Native subagent | nothing in Kith | inside its run's cost | its run's | ends with the turn |
 
-- **Depth:** no number. In practice three Kith layers (lead, task, child task) plus native subagents. The 8-hop ask
-  guard is the backstop against a loop, the G4 churn rule against a storm, and the goal budget against spend.
-- **One budget per goal**, owned by Kai; every layer draws from it. No per-layer budgets: they would be arbitrary caps.
-- **Ceiling:** every task runs for the goal's person; for Kai that is owner level with each assignee's own settings.
-- **Cleanup:** top-down on Stop (cascade), bottom-up on done (a parent can't finish while a child is open).
+- A split suggestion gives the effect of a second layer: the lead hands the parts, so everything stays visible and
+  supervised in one place. It costs one extra lead turn.
+- **Nested tasks later** need no data change (`parent` is there). They bring back the cascade over a subtree, questions
+  passed up more than one level, and the parent-waits-for-child edges in the cycle check. `model/Tree.tla` keeps those
+  rules checked. The 8-hop guard is their backstop, not a target.
+- Native subagents depend on the engine. A task on an engine without them has only the split suggestion.
 
 ## 5. Flow inside Kith, or Kith-native flow? (question 4)
 
@@ -277,25 +333,74 @@ Yes, a lead can hand to a short-term agent that hands to workers, and any of the
   the sweep, cards, Work, Feed, PR tracking, the reviewer and `kith-merge`. The missing parts (tree, deps, worktrees,
   ask-up with defaults, `worker`, silent detection) are additions to team agents, not a new system.
 - Flow stays Kai's terminal tool and keeps building Kith as it does today; nothing in flow changes. Later, flow's pane
-  could read `kith goal show --json` and become a terminal client of the same records (open line O5).
-- Borrowed from Orca: auto-release on settle with keep-open, a request id on every mutation (`--retry-request`, which
-  is team G2's idempotent key), gates (our blocking question on Kai). Not borrowed: terminals as the worker surface
-  (Kith runs headless; a terminal attach stays `kith --held`).
+  could read `kith goal show --json` and become a terminal client of the same records (O5).
+- What is borrowed from Orca's workers, and what is not, is in section 11.
 
 ## 6. Build order (question 5: the minimum first slice)
 
-| S | What | Builds on | Model rows |
-|---|---|---|---|
-| **S1 (first slice)** | Goals off rooms (`kith goal new` from a 1:1 chat or terminal, delivery to the lead lane); the tree (`kith task hand` from a task run, token scope, cascade Stop, done waits for the subtree); `--worktree` (C4); the built-in `worker` (C6). `kith team` verbs stay as aliases. CLI only | team P0-P2 (store, deliver, sweep, PR) | tree cascade, hand vs drop, done vs subtree |
-| S2 | Ask up and decisions (C5), silent (C7) | S1 | ask-up delivery, re-address |
-| S3 | Dependencies (C3), goal budget and ledger tags (C8) | S1 | ready-start vs drop, blocked |
-| S4 | Host read API for goals (`goals`, `goal` with parts, waiting-on lines, spend, deliverables; none exists today: the owner methods are only `setRoomLead` and `teamStopGoal`, `team/api.rs:13-26`) and owner controls (Stop, Pause, answer, Send back); apps: goal card, Decisions page, Your turn, Feed goal post, Work kind `goal` | S1-S3 (team P3, never built) | pause vs delivery |
-| S5 | Short-term agents as leads (temp-agents T1 + board v3), auto-archive on goal done | S1, temp-agents model | lifespan vs goal |
+| S | What | Must be shown to work |
+|---|---|---|
+| **S1 (first slice, O7)** | One owner chat opens a goal from the CLI and hands it to **two existing specialists**, each in its own worktree: goal, task and attempt rows with `parent`, request ids, keyed asks, the run gate, attempt tokens, holds with reasons, spend per goal. Host read methods `goals` and `goal`, and **one live Work row** with spend, Stop, Pause and a question for Kai when there is one. It ends in one deliverable with real verification evidence | A host restart after a very fast answer runs nothing twice. A pause while a wake is queued starts nothing and loses nothing. A Stop during a launch leaves nothing running |
+| S2 | Questions from tasks and decisions with Undo (C5), silent, split suggestions, `--replaces` | two equal answers to two questions are two wakes; Kai and the lead answering at once is one answer |
+| S3 | The goal card in the chat, the Decisions page, the Feed post; the machine slot; the built-in `worker` | |
+| S4 | Dependencies (C3) | pins, rebinding, blocked |
+| S5 | Short-term agents as leads (temp-agents T1 + board v3) | lifespan vs goal |
+| Later | Nested tasks; goals for invited people; "Use this team again" | |
 
-S1 alone gives Kai the answer to his question: say "rebuild the share sheet, split it up" to any agent in a 1:1 chat;
-it opens a goal, hands coder and two workers their pieces in their own worktrees, coder hands a worker the tests, the
-results come back into the chat, the PRs go to the reviewer, and the agent reports one outcome. Until S2 a worker's
-question goes back as its answer (as today); until S4 the goal shows as the chat's lines and `kith goal show`.
+In S1 a task's question comes back as its answer, as today, and the lead can already put one to Kai (team's `ask-kai`).
+Room goals move onto the same rows in S1, and `kith team` stays as an alias, so there is one engine and not two.
+
+### S1 in packages
+
+Each package is one worker and one PR. Nothing is started by this document. **P0 comes first**: no package that starts, stops or
+holds a run is briefed before its rules pass the model.
+
+```mermaid
+flowchart LR
+  P0["P0 model check"] --> P1["P1 keyed ask"]
+  P0 --> P2["P2 rows"]
+  P1 --> P3["P3 start, gate, Stop"]
+  P2 --> P3
+  P3 --> P5["P5 goals from any owner run"]
+  P3 --> P4["P4 holds and spend"]
+  P3 --> P6["P6 worktrees"]
+  P5 --> P7["P7 host reads"]
+  P4 --> P7
+  P7 --> P8["P8 Work row, Mac"]
+  P7 --> P9["P9 Work row, iPhone"]
+  P6 --> P10["P10 one real goal"]
+  P8 --> P10
+  P9 --> P10
+```
+
+| P | What | Where | Must stay true |
+|---|---|---|---|
+| **P0** | The rules of C2, C3 `done`, C5 answers and C5b as a TLA+ model, with a broken variant for each. **Done**, section 9 | `model/` in architect's design folder | |
+| **P1** | `kith ask --bg --key K`: makes the record or returns the one there, settled ones too. With a key it never turns into a queued follow-up on a busy session: it says "busy" and makes nothing. A record with no claimed pid and no launcher left reads as "never started" (today it stays open for ever), and the host can launch that same record again. `--hop N` starts a chain of its own at hop N. A mark that a goal's budget stands in for the chain cap, refused from an agent's own run as `--cap` is | `kernel/bin/kith-ask`; the same in its Rust twin (`core/runtime/src/asks/`, `core/kernel/src/ask/`, `core/api/`), or the switch to it would lose the key | one record per key, for ever; an ask without the new words behaves as today |
+| **P2** | Rows for goal, task (with `parent` and criterion), attempt, request receipt and hold. Today's team goals and items move onto them, and `kith team` works as before | `serve/host/src/store/team.rs`, `store/schema.rs`, `serve/host/src/team/` | only the host writes state; a live room goal survives the upgrade; nothing Kai sees changes |
+| **P3** | The start path: attempt written as `starting`, keyed ask, `starting -> running`; the run gate; a token that names its attempt; launching again what never passed the gate; Stop that cuts all, ends by key every pass and waits for gone; three failed starts; `abandon` | `team/verbs.rs`, `team/sweep.rs`, `team/deliver.rs`, `team/asks.rs`; the gate at the launch's host call (`core/kernel/src/launch/exec.rs`, `permit/issue.rs`, `serve/host/src/api/cards.rs`), for every engine | an engine starts at most once per attempt; nothing starts after Stop; an attempt's run whose gate gets no answer does **not** start, while every other run keeps going without a host as today |
+| **P4** | Holds with reasons, Kai's Pause and Resume, wakes checked when their turn begins, spend per goal, the soft budget and its card, hops passed on | `team/sweep.rs` `sync_room()`, `agent/bot/room_turn.rs`, `chat/group.rs`, `team/`, the card | each reason lifts only itself; nothing owed is lost; Kai's own line always gets a turn; nothing running is cut for money |
+| **P5** | `kith goal new, show, done, drop, ask-kai` and `kith task hand, more, drop, accept, show` from any owner run: a 1:1 chat, a terminal, a schedule. Results reach that lane, with the unseen check for each kind. A goal inside a task's run is refused | `core/kernel/src/permit/team.rs`, `runauth/team.rs`, `runauth.rs`, `team/scope.rs`, `agent/bot/hq.rs`, `team/deliver.rs`; skill `kernel/skills/kith-team` -> `kith-tasks` | owner runs only, never a guest, a bot or a room with people; the scope comes from the host's rows, never from the request |
+| **P6** | A worktree per writing task, kept across its attempts, from a pinned input SHA, by what the run can write (C4), `--in-place`, `keep-open`; released only when clean, pushed and closed; unsaved work kept | a new module under `serve/host/src/team/`; `-C` on the ask | unsaved work is never deleted; a pushed branch is never deleted; unknown means isolated |
+| **P7** | Owner methods `goals`, `goal`, `goalStop`, `goalPause`, `goalResume`, `goalBudget`, and a `goal` row in `workItems` | `serve/host/src/api/work.rs`, `team/api.rs`, `serve/host/crates/wire/src/rpc.rs`, the generated contracts | owner only; an older app ignores the new row kind; the row says only what C9 allows |
+| **P8** | The live row on the Mac: lead's face, "1 of 2 parts, 1 working", spend, Stop, Pause, Your turn | `apps/desktop/src/renderer/views/work/`, `store/work-projects.ts` | no steps, no briefs, no agent-by-agent list |
+| **P9** | The same on iPhone | `apps/ios/Kit/Sources/KithUI/Work/`, `KithKit/Work/`, `Models/WorkItem.swift` | the same |
+| **P10** | One real goal on Kai's Mac: chat -> CLI goal -> two existing specialists -> live row -> one deliverable checked at a SHA that holds both parts | no new code; fixes go back to their package | the three proofs below |
+
+The three proofs, done on the built thing in P3 and P4 and again on the real goal in P10:
+1. **Restart after a fast finish.** An attempt answers before its row says `running`, and the host restarts there. One run, one
+   result, delivered once.
+2. **Pause with a wake queued.** Kai pauses while the lead's wake waits. No lead turn and no attempt starts. On Resume the wake
+   arrives once.
+3. **Stop during a launch.** Kai stops between the ask's record and the engine's start. No engine runs, or it runs and is seen
+   gone; nothing is left behind.
+
+Notes for whoever briefs them:
+- P1 and P2 can run side by side, then P5 and P6 beside P4, then P8 and P9.
+- P2 to P5 touch files the built model covers (`verification/team/drift.sh`), so each of them updates that model from its
+  code. The model in this folder checks the design, not the code.
+- New verbs live in the host and the Rust program. `kith-ask` gets only P1's words.
+- A small fix of its own, not in the slice: `kith ask --to` drops a second message with the same text to the same job.
 
 ## 7. How it looks (designer)
 
@@ -324,62 +429,112 @@ One goal card, the same wherever the goal lives (team P3 + short-term v3).
 Designer's risks: faces plus a count say "busy" but not on what; showing the tree's open questions invites Kai to
 override them; in a permanent agent's chat the card scrolls away, and several open goals crowd the chip.
 
-Designer's biggest missing interaction, for later (after S4): **steering one part**. A "Send back…" action on a made
+Designer's biggest missing interaction, for later (after S3): **steering one part**. A "Send back…" action on a made
 row (a PR, a page, a part) opens the lead's chat with that item quoted; the lead re-briefs only that part (`kith task
 more`). Kai keeps talking only to the lead; no per-agent controls.
 
 Related, out of this design's scope (from the same Orca review, `Kith-design-review.html`): onboarding, a morning
 summary, repeat-on-schedule (routines exist), sharing or reusing teams across accounts.
 
-## 8. Open decisions
+## 8. Decisions (Kai, 2026-12-23)
 
-- open: O1 names. Recommended `goal` and `task` (`kith goal`, `kith task`; `kith team` kept as aliases; the skill
-  `kith-team` becomes `kith-tasks`). Alternative: keep `team` and `item`.
-- open: O2 default goal budget. Recommended: a setting, US$20 per goal (designer v3's number), shown when the goal opens,
-  Kai can set none. Alternative: none by default (team T7's rule for room goals), relying on G4 and the 8-hop guard.
-- open: O3 the generic worker. Recommended: a built-in `worker` agent (C6). Alternative: `self`, a fresh conversation
-  of the lead's own package (cheaper to build, but a product-lead or pm role must not write code).
-- open: O4 who may open a goal. Recommended: any owner run, and Kai; each goal shows on the goal card as it opens.
-  Alternative: only Kai, or an agent only after Kai's yes on a proposal card (as short-term agents).
-- open: O5 flow's future. Recommended: unchanged now; later its pane may read Kith's goal records. Alternative: retire
-  flow once S1-S4 ship and Kai builds Kith with Kith goals.
-- open: O6 worktree default. Recommended: on for coder and worker in a git project, off otherwise, `--no-worktree` to
-  skip. Alternative: always explicit.
-- open: O7 the first slice's end point. Recommended: S1 as in section 6 (CLI; the goal shows as chat lines), then S4's
-  card. Alternative (the Orca review's slice): goal -> proposed team -> live Work card -> verified result, which pulls
-  the proposal card and the host read API for goals (S4) into the first slice and delays the tree.
+| | Settled |
+|---|---|
+| O1 names | `goal` and `task`; `kith team` stays as an alias in rooms |
+| O2 budget | US$20 per goal by default, soft, changeable, `none` allowed. The overshoot is said (C8) |
+| O3 workers | the specialists that exist first; then a built-in `worker` without memory; never `self` |
+| O4 who opens a goal | any owner run, and Kai, with no gate. Making a short-term agent keeps Kai's tap |
+| O5 flow | stays independent |
+| O6 worktrees | by whether the run can write the repo; unknown is isolated; an explicit override (C4) |
+| O7 first slice | the visible one: owner chat, CLI goal, two existing specialists, a live Work row with spend, Stop and the question for Kai, one deliverable with its evidence, and the three proofs. Nesting, dependencies and the new worker come later |
 
 ## 9. Verified
 
-model: `files/kith/designs/2026-12-19-multi-agent-cowork/model/Tree.tla` (architect's design folder; `results.md`
-there) · TLC 2.19 (tla2tools v1.7.4) · 1 goal, lead + 3 tasks (L->t1->t3, L->t2), depth 2, t2 after t1, 2 questions
-(t3 up to t1, t1 up to the lead), at most 1 Stop (goal or any task), 1 host restart, 1 process death, each chosen at
-Init · 2026-12-19. Checks the design, not code. Only the new parts: delivery once, quiet and stuck are team agents'
-model (`verification/team/Team.tla`).
+The rules were model-checked before anything is built (TLA+, `model/Attempt.tla` and `model/TreeB.tla`, results in
+`model/results2.md`; `model/` is in architect's design folder, `agents/architect/files/kith/designs/2026-12-19-multi-agent-cowork/`).
+This checks the design, not code.
 
-The design with F1-F4 folded in (`fix-2q.cfg`) passes every property in one run of **169,770 states**; I re-ran it
-myself and got the same count, and re-ran the draft's order (`design-P1.cfg`): P1 fails at 118 states.
+| Rule | Holds | What happens without it |
+|---|---|---|
+| An engine starts at most once per attempt | yes | the ask ignores settled records, or the gate forgets it already passed: a second run |
+| One request makes one attempt | yes | no receipt kept: the repeated call hands the work twice |
+| Nothing starts after Stop or while held | yes | no gate, or a wake checked only when queued: a run or a lead turn starts anyway |
+| After Stop everything ends | yes | a blind "running" write, or an answer that doesn't look at the goal: work under a stopped goal |
+| A pause lifts only by its own reason | yes | one flag: a person leaving undoes Kai's Pause |
+| Nothing owed is lost | yes | no unseen check, or answer and next attempt written apart: the lead or the task waits for ever |
+| One answer, one next attempt | yes | the second answer overwrites the first |
+| A cut run can't write | yes | tokens that name only the goal |
+| A task's runs never overlap | yes | "asked to stop" taken for "gone" |
+| `done` means everything is closed | yes | an open question, or a run still ending, under a finished goal |
+| A fast result counts | yes | it is called lost |
 
-| Property (note's words) | Draft order | Fixed design | Broken variant fails? |
+The design passes every run (states): one task with every optional event 222,272; the same with a follow-up and a cut 251,175; the blocking
+question with Kai and the lead both answering 1,043,631; two tasks side by side 416,453; question and follow-up together, with
+Stop, cut and restart only, 141,601; all of it on two tasks, with Stop and cut only, 430,796. Question and follow-up together with
+**every** event was too large and did not finish. The nested tree with the keyed ask passes at 191,586.
+
+Each of the 20 variants with one rule taken out fails on the rule it lost, within 298 states. The situations that matter were
+also shown to be reachable, so the passes are not empty: Stop between the record and the gate, Pause with a wake queued, a
+result before `running` followed by a restart, Kai and the lead answering together, and two launchers of one attempt.
+
+**What the model added to the agreed text** (all in C1, C2, C5 and C5b now):
+1. A held attempt could never start again: it already had its record. Now "once" is counted at the gate, and the sweep launches
+   what never passed it.
+2. A cut run may live on for a while. The next attempt and `done` now wait until it is gone.
+3. Four checks must be in the same transaction as their write: the request's receipt, the start of a lead's wake, a task's
+   verb, and `done`.
+
+Not in the model: worktrees and PRs, the `accepted` and `pr-merged` criteria, `--replaces`, dropping one task, splits,
+non-blocking questions and passing one up, the budget, silent and stuck, the three-failed-starts count, `abandon`, and more
+than one goal. My first model (`model/Tree.tla`, 2026-12-19) covered the nested tree. It passed while a task could still
+run twice, one run after the other, because it only looked for two at the same moment. `TreeB.tla` is the same tree with
+that check and the keyed ask.
+
+## 10. What the review changed (2026-12-23)
+
+| Point | Change | Where |
+|---|---|---|
+| 1 Duplicate runs one after the other | request id, attempt id, asks keyed by attempt with settled ones included | C2 |
+| 2 Stop and Pause against queued work | run gate, wakes checked when they begin, tokens per attempt, holds with reasons | C2, C5b |
+| 3 Delivery | no new outbox; events have ids; one atomic answer; unseen check for every lead lane | C5 |
+| 4 Dependencies | criterion declared at hand; pins; rebinding; unwritten edges in the cycle check | C3 |
+| 5 Integration | pinned input SHA, one integrator per branch, evidence from a SHA with every part, machine slot, session and worktree released separately | C4 |
+| 6 Lineage and budget | spend by chain, hops carried through the host, soft budget with the overshoot stated, no goal inside a task | C1, C8 |
+| 7 Depth | flat v1, split suggestions, `parent` stored now | C2, 4 |
+| 8-10 | O1 to O7, settled by Kai the same day | 8 |
+
+Where this differs from the review:
+- **Combined checks.** The review asks for a rerun and a fresh review for every later sibling. Kai chose on 2026-12-08 that a
+  green PR whose files don't overlap the newer base may merge as it is (`kith-merge`, overlap rule). This design keeps
+  his rule: rerun and fresh approval on overlap, and one check of the whole before `done`.
+- **The deadlock example.** "A hands C, and A waits on C" is how every parent works, and it ends. The deadlock is a child
+  that waits on its parent. The check is the same.
+- **The goal tag.** Spend needs no new tag in the ledger, since the chain already ties a task's asks together. Only the
+  hop count has to be passed on.
+
+## 11. Reference: Orca workers
+
+Kai, 2026-12-23: "You can take Orca's subagents as ref." Read from Orca's own orchestration guide and its recovery reference
+(1.4.x). Kith keeps Orca's names where they cost nothing.
+
+| Orca | Kith | Same? | Why |
 |---|---|---|---|
-| P1 No orphan: no live ask under a dropped task or goal at rest (C7 cascade) | **fail**, 118 (hand vs Stop), 514 (ready-start vs Stop) | pass | yes: blind `starting -> open`, 126 |
-| P2 No adopt into a dead tree (C7) | **fail**, 118 | pass | yes: adopt without the check, 185 |
-| P3 Done only when the subtree is closed (C2) | **fail**, 34 (done during an in-flight hand) | pass | yes: top-level only, 264; rows only, 125 |
-| Never two runs of one hand (C2) | **fail**, 95 (restart between ask and row, hand retried) | pass | yes: no live-ask-by-name check, 492 |
-| P4 A waiting task never waits for ever (C3 blocked) | pass | pass | yes: no blocked rule, 88 |
-| P5a No question left with nobody to answer (C5 re-address) | pass | pass | yes: no re-address, 591 |
-| P5b An answered asker is woken exactly once (C5 keyed wake) | pass | pass | yes: wake not keyed, 755 |
-| P5c No card for a dropped asker (C5 withdraw) | **fail**, 373 (no rule) | pass | (same run) |
-
-Found and folded in: **F1** row first, then the ask, with a `starting` state and a CAS to `open` (C2); **F2** the
-ready-start uses the same order (C3); **F3** done waits for every row and every live ask in the tree (C2); **F4**
-withdraw questions of a dropped asker, and key the wake (C5). Seven reachability witnesses (quiet after Stop + restart +
-death, done after a depth-2 tree, a question passed up to Kai waking its asker, blocked, re-address, restart adopt,
-pending cascade end) each fail as expected, so the properties are not vacuous.
-
-Not modeled: delivery once, quiet/stuck, rekick, G4 storms, budget hold, the 8-hop guard, worktrees and their
-release, PR states ("done" here is answered), silent notices, decisions and undo; `more` and re-hand (same order, not
-run); `--replaces` and the owner's Pause (C5b, added after the run: compositions of modeled steps, to be run before
-S2/S4); depth over 2, more than one Stop, death or restart, more than one goal, dependencies across subtrees; an ask
-runtime that fails to start a process. Team agents' own T3 (ask then row, adopt) is unchanged for room items, where
-nothing hands under an item; it should move to row-first when room goals become goals (S1).
+| Run | goal | close | a goal also has a budget, holds, Kai's card and one Work row |
+| Task | task | same | |
+| Dispatch | attempt | same | one deliberate run of a task; the id every token and result carries |
+| `--retry-request ID` replays the first result | request id and its receipt (C2) | same | |
+| `--retry-of` the newest failed dispatch, on the same task | `more`, or a retry: a new attempt on the same task | same | placement is not inherited in Orca. In Kith the conversation is, unless the old run was abandoned |
+| Retry only after the cause changed | told to the lead, not enforced | close | Kith can't judge a cause; the breaker is the backstop |
+| Breaker: three failed starts in one chain, reopened only by the user | the same three, the same reopening (C2) | same | a worker's own "failed" doesn't count in either |
+| New worktree, `new-child` nested under the coordinator's | a worktree per writing task, from a pinned SHA (C4) | differs | Kith isolates by what a run can write, and a lead in a chat has no worktree to nest under |
+| `worker_done` with `succeeded` or `failed` | the ask settles; the task closes by its declared criterion (C3) | differs | in Orca success unblocks what waits even when the report lists problems. Kith says the gate out loud: answered, accepted or merged |
+| `ask` ends the turn and Orca wakes it; `reply --id` | a blocking question, and one atomic answer (C5) | same | in Kith the answer is a new attempt, so the same gate and hold rules cover it |
+| `send --to dispatch:D` reaches a finished worker | follow-up: `kith task more` | same | it waits for the running turn to end |
+| `worker-stop`; `stop_unknown` when it can't be shown | Stop or drop, then seen gone (C2) | same | asking to stop and being gone are two things |
+| `worker-abandon`: fence and settle, no claim that it exited | `kith task abandon` | same | the next attempt gets a fresh conversation and worktree |
+| `stopReason` lost (look first) or exited (shown) | `lost` or settled | same | silence is never a reason to stop, retry, abandon or clean up |
+| Auto-release when settled, `worker-keep-open` | session released on settle; `keep-open` for the worktree | close | Kith's conversation is kept anyway; only the worktree needs a flag |
+| `worker-read` reads any transcript | `kith task show`, for the lead | differs | Kai sees outcomes and decisions, not transcripts. He can still open the conversation |
+| The coordinator wakes only for done, questions, handoffs and replies | the lead's wakes, one per event (C5) | same | no polling in either |
+| Workers are terminals | headless runs | differs | a Kith run ends with its turn; no terminal has to stay open |
+| State in Orca, on one machine | rows in the host | differs | they carry each agent's own access, the goal's budget, and reach Kai's phone |
