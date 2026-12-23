@@ -71,7 +71,7 @@ struct RoomPeopleSection: View {
                 }
             }
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                PageFooter(RoomPeopleStore.joiningNote)
+                PageFooter(RoomPeopleStore.joiningNote(project: group.project))
             }
             if let error = store.error { PageErrorLine(error) }
         }
@@ -147,7 +147,11 @@ extension RoomPeopleStore {
         return RoomPeopleStore(room: room, store: store)
     }
 
-    static let joiningNote = "People see only what's said after joining. Every card comes to you."
+    /// With a room project set, people also get it (with your agents) while in the room, so the note says so.
+    static func joiningNote(project: String? = nil) -> String {
+        guard let project, !project.isEmpty else { return "People see only what's said after joining. Every card comes to you." }
+        return "People see only what's said after joining, and can use \(project) with your agents. Every card comes to you."
+    }
 }
 
 /// Room info > People > Add (SPEC §2): invited people split into "Can join" and "Needs access", the join card and the

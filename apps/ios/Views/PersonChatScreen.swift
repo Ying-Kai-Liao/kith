@@ -12,8 +12,8 @@ extension View {
     }
 }
 
-/// A person chat pushed over Crew. The header opens the person page for the one who invited, the contact sheet for the
-/// invited person.
+/// A person chat pushed over Crew. The header opens the person page for the side that owns agents, the contact sheet for
+/// the other side.
 struct PersonChatScreen: View {
     let contactId: String
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
@@ -135,7 +135,7 @@ struct PersonChatScreen: View {
     }
 }
 
-/// The invited person's view of the one who invited them: who, and which devices their messages are sealed to.
+/// The side that owns no agents, looking at the one that does: who, and which devices their messages are sealed to.
 struct ContactSheet: View {
     let contact: Contact
 

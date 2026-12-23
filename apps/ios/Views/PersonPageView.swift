@@ -70,9 +70,9 @@ struct PersonPageView: View {
                 notifications
                 if let person, !person.agents.isEmpty {
                     canUse(person)
+                    if !person.groupProjects.isEmpty { groupProjects(person) }
                     limits(person)
                 }
-                if let person, !person.groupProjects.isEmpty { groupProjects(person) }
                 botsSection
                 if person != nil { activityRow }
                 removeButton
@@ -219,9 +219,9 @@ struct PersonPageView: View {
     private func groupProjects(_ person: HostPerson) -> some View {
         PageSection("Projects") {
             PageGrid {
-                ForEach(person.groupProjects, id: \.self) { item in
-                    PageRow(title: item.project, subtitle: "via \(item.roomName)", trailing: .none) {
-                        TileIcon(systemName: "folder")
+                ForEach(person.groupProjectRows) { item in
+                    PageRow(title: item.project, subtitle: "via \(item.rooms.joined(separator: ", "))", trailing: .none) {
+                        TileIcon(systemName: "arrow.triangle.branch")
                     }
                 }
             }
