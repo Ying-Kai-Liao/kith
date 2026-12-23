@@ -68,6 +68,51 @@ async fn an_open_stream_is_told_when_the_owner_takes_an_agent_away() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
+async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_something_changed() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    r.auth(&["person", "lee"]);
+    let (sam, _) = joined(&r, json!({"house": "member"})).await;
+    let lee = r.device("lee-phone", Some("lee"));
+    let owner = r.device("owner-phone", None);
+    let set = |agents: Value| ("setPersonAccess", json!({"personId": "sam", "agents": agents}));
+    let one = [json!({"type": "resync"})];
+    // Given, then only its role changed, then asked for again as it is.
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "member"}))).await, one);
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await, one);
+    assert!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await.is_empty());
+    // Taken away: nobody else hears it.
+    for other in [&lee, &owner, &Caller::Local] {
+        assert!(resyncs(&r, other, set(json!({"house": "member"}))).await.is_empty());
+        call(&r, &Caller::Local, "setPersonAccess", set(json!({"house": "member", "money": "guest"})).1).await.unwrap();
+    }
+    // `kith people grant|revoke`: the CLI writes, then asks the host, which cannot know what it was before.
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let enforce = ("enforcePersonAccess", json!({"personId": "sam", "lost": true}));
+    assert_eq!(resyncs(&r, &sam, enforce.clone()).await, one);
+    assert!(resyncs(&r, &lee, enforce).await.is_empty());
+}
+
+/// A stream reads its person's ids once, so one opened under a former id is still named; a bot's stream never is.
+#[tokio::test]
+async fn a_resync_naming_people_finds_a_former_id_and_never_a_bot() {
+    let r = Rig::new().await;
+    let store = &r.hub.store;
+    let access = super::authority::Selected::from_env();
+    let ids = ["sam".to_owned(), "sam-old".to_owned()];
+    let named = json!({"type": "resync", "persons": ["sam-old"]});
+    let plain = json!({"type": "resync"});
+    let heard = |who, v| roles::event_for_held(&access, store, who, &ids, v);
+    assert_eq!(heard(Some("sam"), named.clone()), Some(plain.clone()));
+    assert_eq!(heard(None, named.clone()), None);
+    assert_eq!(roles::event_for(store, Some("lee"), named.clone()), None);
+    assert_eq!(roles::event_for_bot(store, "bot", named), None);
+    assert_eq!(roles::event_for_bot(store, "bot", plain.clone()), Some(plain));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
 async fn a_caller_is_the_owner_or_a_person() {
     let r = Rig::new().await;
     r.auth(&["person", "sam"]);
