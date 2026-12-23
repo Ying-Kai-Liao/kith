@@ -719,14 +719,14 @@ impl Store {
         }
     }
 
-    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open. A connect
-    /// card marked `granting` is never expired: it ends saved or voided (rule 8, verification/connect-settle).
     /// Puts a card past its deadline: the shortest a person can set is an hour.
     #[cfg(test)]
     pub(crate) fn card_lapse(&self, id: &str) {
         self.db.locked().execute("UPDATE cards SET deadline = 0 WHERE id = ?1", [id]).unwrap();
     }
 
+    /// Past its deadline: open cards and unused grants expire (silence is no). Returns the cards that were open. A connect
+    /// card marked `granting` is never expired: it ends saved or voided (rule 8, verification/connect-settle).
     pub fn cards_sweep(&self, now: i64) -> Result<Vec<Card>> {
         let c = self.db.locked();
         move_where(

@@ -164,18 +164,23 @@ async fn the_same_ask_after_the_deadline_turns_the_old_request_down() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_yes_on_its_way_is_not_turned_into_a_no() {
-    let r = Rig::new();
-    let card = r.asked("ONE").await;
-    let entry_id = card.entry_id.clone().unwrap();
-    // Approved and not yet spent, which the sweep returns past the deadline; the entry says answered first.
-    r.hub.store.card_answer(&card.id, true, "allow", "owner", None, now_ms(), false).unwrap();
-    let mut data = r.hub.store.entry(&entry_id).unwrap().data;
-    data["status"] = "answered".into();
-    r.hub.set_entry(&entry_id, &data);
-    crate::cards::expire(&r.hub, i64::MAX);
-    r.hub.send_cmd("bot", Cmd::Permission { entry_id, option_id: Some("allow".into()) }).unwrap();
-    r.until("the reply", |r| r.said("heard allow")).await;
-    assert_eq!((r.status(&card).as_str(), r.notices()), ("answered", 0));
+    // `answer` records the card and then writes the entry: the sweep may come after both, or in between.
+    for entry_written in [true, false] {
+        let r = Rig::new();
+        let card = r.asked("ONE").await;
+        let entry_id = card.entry_id.clone().unwrap();
+        // Approved and not yet spent, which the sweep returns past the deadline.
+        r.hub.store.card_answer(&card.id, true, "allow", "owner", None, now_ms(), false).unwrap();
+        if entry_written {
+            let mut data = r.hub.store.entry(&entry_id).unwrap().data;
+            data["status"] = "answered".into();
+            r.hub.set_entry(&entry_id, &data);
+        }
+        crate::cards::expire(&r.hub, i64::MAX);
+        r.hub.send_cmd("bot", Cmd::Permission { entry_id, option_id: Some("allow".into()) }).unwrap();
+        r.until("the reply", |r| r.said("heard allow")).await;
+        assert_eq!(r.notices(), 0, "entry written: {entry_written}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

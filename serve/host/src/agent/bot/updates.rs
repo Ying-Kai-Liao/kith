@@ -678,11 +678,16 @@ impl Actor {
 
     /// The card of a request this actor waits on ran out unanswered: silence is no (A1), and the agent hears it so its
     /// turn goes on. With no request here (the turn is over, the card parked, another actor's) there is nothing to do,
-    /// nor with a yes on its way: the sweep also returns an approved card past its deadline.
+    /// nor with a yes on its way: the sweep also returns an approved card past its deadline. The card row says so
+    /// first: `answer` records it there before it writes the entry.
     pub(super) async fn expire_permission(&mut self, entry_id: &str) {
-        let expired = self.hub.store.card_by_entry(entry_id).is_some_and(|c| c.state == CardState::Expired);
+        let unanswered = self
+            .hub
+            .store
+            .card_by_entry(entry_id)
+            .is_some_and(|c| c.state == CardState::Expired && c.answered_at.is_none());
         let Some(entry) = self.hub.store.entry(entry_id) else { return };
-        if !expired || entry.data["status"] == "answered" || !self.perms.contains_key(entry_id) {
+        if !unanswered || entry.data["status"] == "answered" || !self.perms.contains_key(entry_id) {
             return;
         }
         let no = entry.data["options"]
