@@ -38,10 +38,7 @@ fn clean_name(name: &str) -> Result<String> {
         return Err(UserError("That file's name is too long. Shorten it and send the file again.".into()).into());
     }
     if name.is_empty() || name.starts_with('.') {
-        return Err(UserError(
-            "A file with that name can't be sent here. Rename it and send it again.".into(),
-        )
-        .into());
+        return Err(UserError("A file with that name can't be sent here. Rename it and send it again.".into()).into());
     }
     Ok(name.to_owned())
 }
