@@ -56,6 +56,8 @@ pub mod steps;
 // wrapper that forks claude and passes signals on, stays Unix only: it is the terminal launch (W12-5, W12-6), and
 // `threads::RUN_NOT_ON_WINDOWS` is what a caller says until then.
 pub mod threads;
+// Unix only in the module list below, like `readfence`: a guest launch's other `PreToolUse` hook.
+pub mod toolfence;
 // Not Unix-only: `kith wake` on a Mac with no Python (a Windows owner) is this thin client of the core's wake rows.
 pub mod wake;
 
@@ -139,6 +141,7 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         // uses it only on a program that lists it, else the Python `run` stays.
         "threads-run",
         "threads-writer",
+        "toolfence",
         // `KITH_TURN_CLAIM`: the launch attaches the host's claim for its turn (`claim.attach`) before anything starts. The
         // router hands the variable only to a program that lists it (else exit 10); the host checks it before setting it.
         "turn-claim",
@@ -200,7 +203,8 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","permit-feed-topics","permit-team","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","steps","steps-broker-v1","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","permit-feed-topics","permit-team","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","steps","steps-broker-v1","threads","threads-run","threads-writer",
+        "toolfence","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }
