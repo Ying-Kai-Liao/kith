@@ -110,6 +110,12 @@ pub fn invite_agent_sign_in(
     Ok(true)
 }
 
+/// What an invited person or a room reads while the owner has to sign in. `again`: a message of theirs is held.
+pub fn waiting_line(owner: &str, harness: &str, again: bool) -> String {
+    let after = if again { " Your message goes out again after that." } else { "" };
+    format!("Waiting for {owner} to sign in to {harness}.{after}")
+}
+
 /// Marks `backend`'s pending sign-in cards ready and hands them back: under the lock, so each is taken once.
 fn take_sign_ins(hub: &Hub, backend: &str) -> Result<Vec<Entry>> {
     let _guard = SIGN_IN.locked();
@@ -453,6 +459,105 @@ mod tests {
         windows,
         ignore = "runs the Python fixtures/kernel_agents.py as the kernel (WI2); returns with retire-python P1-12"
     )]
+    /// A chat of `agent` (the owner's, or `person`'s), as the hq sync keeps it.
+    fn chat(hub: &Hub, id: &str, agent: &str, person: Option<&str>) -> BotConfig {
+        let cfg: BotConfig = serde_json::from_value(json!({"id": id, "name": id, "backend": "fixture",
+            "cwd": std::env::temp_dir(), "hqAgent": agent, "person": person}))
+        .unwrap();
+        hub.store.save_bot(&cfg).unwrap();
+        cfg
+    }
+
+    fn said(hub: &Hub, bot: &BotConfig, text: &str) -> String {
+        let data = json!({"text": text, "status": "sent"});
+        hub.add_entry(&Lane::main(&bot.id), EntryKind::User, 1, &data).unwrap().id
+    }
+
+    #[tokio::test]
+    async fn a_persons_sign_in_card_is_the_owners_with_one_push_per_wait() {
+        let rig = crate::api::rig::Rig::new().await;
+        let hub = &rig.hub;
+        let name = format!("Fixture-{}", uuid::Uuid::new_v4());
+        let owner = chat(hub, "owner-house", "house", None);
+        let sam = chat(hub, "sam-house", "house", Some("sam"));
+        let ann = chat(hub, "ann-house", "house", Some("ann"));
+        let (first, second) = (said(hub, &sam, "one"), said(hub, &sam, "two"));
+        let ask = |bot: &BotConfig, ids: &[String]| {
+            invite_agent_sign_in(hub, bot, &Lane::main(&bot.id), "fixture", &name, ids).unwrap()
+        };
+        assert!(ask(&sam, std::slice::from_ref(&first)), "a new wait");
+        assert!(!ask(&sam, std::slice::from_ref(&second)), "the same wait");
+        assert!(ask(&ann, &[]), "another person's own wait");
+        let cards = hub.store.pending_sign_ins("fixture").unwrap();
+        assert_eq!(cards.len(), 2);
+        assert!(cards.iter().all(|c| c.bot_id == owner.id), "never in the person's chat");
+        let request = |id: &str| cards.iter().find(|c| c.data["connectionRequest"]["botId"] == id).unwrap();
+        assert_eq!(request(&sam.id).data["connectionRequest"]["entryIds"], json!([first, second]));
+        assert_eq!(request(&sam.id).data["text"], "sam is waiting. Their message goes out again once you sign in.");
+        let title = format!("Sign in to {name}");
+        let pushes = crate::remote::push::SENT.locked().iter().filter(|p| p.starts_with(&title)).count();
+        assert_eq!(pushes, 2, "one push for each wait, none for a message that joins");
+        // The owner's own wait stays apart from a room's, which runs as the same bot.
+        let mut room = owner.clone();
+        room.person = Some("room-r1".into());
+        assert!(ask(&owner, &[]));
+        assert!(ask(&room, &[]));
+        assert_eq!(hub.store.pending_sign_ins("fixture").unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn without_a_chat_of_the_agent_the_card_is_in_the_owners_kith_chat() {
+        let rig = crate::api::rig::Rig::new().await;
+        let hub = &rig.hub;
+        let kith = chat(hub, "owner-kith", "kith", None);
+        let sam = chat(hub, "sam-house", "house", Some("sam"));
+        invite_agent_sign_in(hub, &sam, &Lane::main(&sam.id), "fixture", "Fixture", &[]).unwrap();
+        assert_eq!(hub.store.pending_sign_ins("fixture").unwrap()[0].bot_id, kith.id);
+    }
+
+    #[tokio::test]
+    async fn after_sign_in_a_persons_messages_go_out_once_and_only_while_they_hold_the_agent() {
+        let rig = crate::api::rig::Rig::new().await;
+        let hub = &rig.hub;
+        for person in ["sam", "ann", "bo"] {
+            rig.auth(&["person", person]);
+            rig.auth(&["member", "house", person, "preset=member"]);
+        }
+        chat(hub, "owner-house", "house", None);
+        let held = ["sam", "ann", "bo"].map(|person| {
+            let bot = chat(hub, &format!("{person}-house"), "house", Some(person));
+            let id = said(hub, &bot, "hello");
+            let ids = std::slice::from_ref(&id);
+            invite_agent_sign_in(hub, &bot, &Lane::main(&bot.id), "fixture", "Fixture", ids).unwrap();
+            id
+        });
+        // Meanwhile ann loses the agent and bo is revoked.
+        rig.auth(&["member", "house", "ann", "--rm"]);
+        hub.store.suspend_person("bo").unwrap();
+        agent_signed_in(hub, "fixture").await.unwrap();
+        let status = |id: &str| hub.store.entry(id).unwrap().data["status"].clone();
+        assert_eq!(status(&held[0]), "queued");
+        assert_eq!(status(&held[1]), "sent");
+        assert_ne!(status(&held[2]), "queued");
+        assert!(hub.store.pending_sign_ins("fixture").unwrap().is_empty());
+        // A second sign-in finds nothing to send.
+        let mut entry = hub.store.entry(&held[0]).unwrap();
+        entry.data["status"] = "sent".into();
+        hub.set_entry(&entry.id, &entry.data);
+        agent_signed_in(hub, "fixture").await.unwrap();
+        assert_eq!(status(&held[0]), "sent");
+        hub.shutdown().await;
+    }
+
+    #[test]
+    fn the_persons_line_promises_a_resend_only_for_a_held_message() {
+        assert_eq!(
+            waiting_line("Kai", "Claude Code", true),
+            "Waiting for Kai to sign in to Claude Code. Your message goes out again after that."
+        );
+        assert_eq!(waiting_line("the owner", "Claude Code", false), "Waiting for the owner to sign in to Claude Code.");
+    }
+
     #[tokio::test]
     async fn signing_in_completes_the_card_and_sends_its_messages_again() {
         // This one runs turns, so the bot is a kith agent (stand-in kernel); its folder is `<dir>/bot`.
@@ -475,8 +580,11 @@ mod tests {
         let user =
             |text: &str| hub.add_entry(&lane, EntryKind::User, 1, &json!({"text":text,"status":"sent"})).unwrap().id;
         let (first, second) = (user("alpha-7"), user("bravo-9"));
-        invite_agent_sign_in(&hub, "bot", &lane, "fixture", "Fixture", std::slice::from_ref(&first)).unwrap();
-        invite_agent_sign_in(&hub, "bot", &lane, "fixture", "Fixture", &[second.clone(), first.clone()]).unwrap();
+        let bot = hub.store.bot("bot").unwrap().unwrap().config;
+        assert!(invite_agent_sign_in(&hub, &bot, &lane, "fixture", "Fixture", std::slice::from_ref(&first)).unwrap());
+        assert!(
+            !invite_agent_sign_in(&hub, &bot, &lane, "fixture", "Fixture", &[second.clone(), first.clone()]).unwrap()
+        );
         let cards = hub.store.pending_sign_ins("fixture").unwrap();
         assert_eq!(cards.len(), 1, "a bot keeps one sign-in card");
         assert_eq!(cards[0].data["connectionRequest"]["entryIds"], json!([first, second]));

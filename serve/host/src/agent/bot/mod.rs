@@ -521,7 +521,7 @@ struct Actor {
     /// A tool call completed in this attempt of the turn: it did something that can't be run again.
     attempt_effects: bool,
     /// Set when the turn ended out of usage with nowhere left to go: what to tell the user.
-    exhausted: Option<crate::agent::backups::OutText>,
+    exhausted: Option<String>,
     /// Connectors changed: restart the agent before the next turn so the
     /// session is resumed with the new MCP servers.
     tools_changed: bool,

@@ -498,16 +498,12 @@ impl Actor {
             self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
-        // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
-        let person = self.cfg.person.is_some();
-        let detail = if person { "Could not start routine.".into() } else { format!("Could not start routine: {e:#}") };
-        self.finish_routine(status, Some(detail), None);
+        self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
             self.notice("Stopped.", NoticeStyle::Info);
         } else if let Some(none) = e.downcast_ref::<crate::agent::backups::NoAccount>() {
-            let text = if person { none.0.for_person() } else { none.0.to_string() };
-            self.notice(&text, NoticeStyle::Info);
+            self.notice(&none.0, NoticeStyle::Info);
         } else if let Some(refused) = e.downcast_ref::<crate::agent::hq::Refused>() {
             // The kernel said no for this person (not a member any more, or over their budget): it says why.
             self.notice(&format!("Couldn't run this agent for you: {refused}"), NoticeStyle::Error);
@@ -523,12 +519,7 @@ impl Actor {
             // `start_turn` already put the notice in the thread. A card's resume that was behind this turn is owed
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
-        } else if !self.invite_sign_in(e) && person {
-            tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start the agent");
-            self.tell_person(NoticeStyle::Error, |owner| {
-                format!("Couldn't start the agent. Try again in a moment; if it keeps happening, tell {owner}.")
-            });
-        } else if !person && !self.invite_sign_in(e) {
+        } else if !self.invite_sign_in(e) {
             // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
             self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
         }
@@ -570,10 +561,7 @@ impl Actor {
             Ok(new) => {
                 if new && self.cfg.person.is_some() {
                     let (name, again) = (h.name, !entries.is_empty());
-                    self.tell_person(NoticeStyle::Info, move |owner| {
-                        let after = if again { " Your message goes out again after that." } else { "" };
-                        format!("Waiting for {owner} to sign in to {name}.{after}")
-                    });
+                    self.tell_person(NoticeStyle::Info, move |owner| requests::waiting_line(owner, name, again));
                 }
                 true
             }

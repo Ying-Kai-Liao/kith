@@ -609,7 +609,7 @@ impl Actor {
             // Cancelled or expired meanwhile, or the conversation's ask was stopped: the person stopped it.
             Begin::Dropped { why: Dropped::NotWaiting | Dropped::Stopped, .. } => super::turn::StartCancelled.into(),
             Begin::Dropped { why: Dropped::Refused, said, .. } => anyhow!("the core refused the turn: {said}"),
-            Begin::Exhausted { text } => crate::agent::backups::NoAccount(text.into()).into(),
+            Begin::Exhausted { text } => crate::agent::backups::NoAccount(text).into(),
             Begin::Failed { why, .. } => anyhow!("{why}"),
             Begin::Have { why, .. } => anyhow!("the core would not bind a session to this conversation: {why}"),
             Begin::LockStuck { why } => {

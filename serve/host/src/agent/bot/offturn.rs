@@ -160,9 +160,7 @@ impl Actor {
         tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "off-turn send failed: {what}");
         // After a room, an ask or a routine there is no lane of the person's to tell.
         let Some(lane) = self.off_lane.as_ref() else { return };
-        // The error can name the owner's paths: only the owner's chat gets it.
-        let why = if self.cfg.person.is_some() { String::new() } else { format!(": {error}") };
-        let text = format!("{} tried to {what} but couldn't{why}", self.cfg.name);
+        let text = format!("{} tried to {what} but couldn't: {error}", self.cfg.name);
         let turn = self.hub.store.max_turn(&lane.chat);
         let data = json!({"text": text, "style": NoticeStyle::Error, "author": self.cfg.id});
         self.hub.add_entry(lane, EntryKind::Notice, turn, &data);
