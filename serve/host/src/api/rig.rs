@@ -135,7 +135,7 @@ impl Rig {
     pub fn tapped_bot(&self, person: &str) -> tokio::sync::mpsc::UnboundedReceiver<Cmd> {
         let cfg: BotConfig = serde_json::from_value(json!({
             "id": "", "name": person, "backend": "claude", "cwd": self.dir.to_string_lossy(),
-            "person": person, "permission": "default", "tasks": false, "connectors": [], "skills": [],
+            "person": person, "hqAgent": "house", "permission": "default", "tasks": false, "connectors": [], "skills": [],
         }))
         .unwrap();
         let id = self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
