@@ -34,6 +34,7 @@ mod room;
 mod room_turn;
 mod run_events;
 mod session;
+mod session_mode;
 mod session_setup;
 mod start_marks;
 mod team;

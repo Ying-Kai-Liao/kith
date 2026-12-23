@@ -1,7 +1,8 @@
-//! What a chat on an engine other than Claude is set to once its session exists: the permission mode, then the model,
-//! then the effort, after `session/new` and after `session/load` alike (a loaded session keeps what it had, not what
-//! the agent says now). Each value is the one of the launch this start uses, so a move to another account or engine
-//! takes its own. Claude takes model and effort in `_meta` and has its own mode step, so it never comes here.
+//! What a chat on an engine other than Claude is set to once its session exists: the model, then the effort, after
+//! `session/new` and after `session/load` alike (a loaded session keeps what it had, not what the agent says now). The
+//! permission mode is set and judged before them (`session_mode`). Each value is the one of the launch this start uses,
+//! so a move to another account or engine takes its own. Claude takes model and effort in `_meta`, so it never comes
+//! here.
 //!
 //! Only a start comes here: a warm owner session is reused before any launch, so a changed model or effort waits for
 //! the next process start, as on Claude. A launch that names no model or effort selects nothing: a resumed session
@@ -12,7 +13,7 @@ use super::{Actor, NoticeStyle};
 use crate::agent::acp::{self, Acp, FailureKind};
 use crate::agent::hq;
 use crate::store::BotConfig;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use kith_kernel::engines;
 use serde_json::{Value, json};
 
@@ -41,18 +42,7 @@ impl Actor {
     }
 
     async fn apply_setup(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<()> {
-        let permission = launch.permission_mode.map(hq::PermissionMode::as_str);
-        if launch.codex_box().is_some() {
-            self.set_codex_box_mode(sid, res, launch.run_network).await?;
-        } else if launch.is_codex() {
-            self.set_codex_mode(sid, res, permission).await;
-        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-            self.set_unbypassed_engine_mode(engine, sid, res).await;
-        }
-        // The last two only log a failure, but an agent that stayed silent has been stopped by then.
-        let Some(conn) = self.conn.as_ref() else {
-            return Err(acp::Failure::error(FailureKind::Timeout, "the agent didn't answer session/set_mode"));
-        };
+        let Some(conn) = self.conn.as_ref() else { bail!("agent not running") };
         let acp = conn.acp.clone();
         for text in select(&acp, res, sid, &self.cfg, launch.model.as_deref(), launch.effort.as_deref()).await? {
             self.notice(&text, NoticeStyle::Info);
@@ -115,7 +105,7 @@ async fn select(
 }
 
 /// The agent process is no longer there to go on with.
-fn gone(e: &anyhow::Error) -> bool {
+pub(super) fn gone(e: &anyhow::Error) -> bool {
     e.downcast_ref::<acp::Failure>().is_some_and(|f| matches!(f.kind, FailureKind::Timeout | FailureKind::Exited))
 }
 

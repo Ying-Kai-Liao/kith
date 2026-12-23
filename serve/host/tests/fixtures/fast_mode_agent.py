@@ -40,7 +40,7 @@ for line in sys.stdin:
     elif method in ("session/new", "session/load"):
         log({"method": method})
         listed = {} if os.path.exists("plain") else options()
-        send({"id": rid, "result": {"sessionId": "s1", **listed}})
+        send({"id": rid, "result": {"sessionId": "s1", "modes": {"currentModeId": "default"}, **listed}})
     elif method == "session/set_config_option":
         log({"method": method, "configId": params["configId"], "value": params["value"]})
         fast = params["value"]

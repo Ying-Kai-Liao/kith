@@ -28,7 +28,7 @@ for line in sys.stdin:
         continue
     meth=m["method"]
     if meth=="initialize": send({"jsonrpc":"2.0","id":m["id"],"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":False}}})
-    elif meth=="session/new": send({"jsonrpc":"2.0","id":m["id"],"result":{"sessionId":sid}})
+    elif meth=="session/new": send({"jsonrpc":"2.0","id":m["id"],"result":{"sessionId":sid,"modes":{"currentModeId":"default"}}})
     elif meth=="session/prompt": threading.Thread(target=turn,args=(m["id"],)).start()
     elif meth=="session/cancel":
         for k,ev in list(pending.items()): ev.answer={"outcome":{"outcome":"cancelled"}}; ev.set()

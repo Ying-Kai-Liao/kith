@@ -7,6 +7,8 @@ and then writes by itself half a second later (the agent waking itself), STUBBOR
 room member with nothing to add: the room's round ends there, where an echo would start the next round until the budget is spent),
 anything else is echoed.
 
+A folder with a file `wider-load` (or `wider-new`) reports a loaded (or new) session in bypass, and refuses `session/set_mode`; with `hang-mode` it never answers it.
+
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
 
 A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
@@ -28,6 +30,12 @@ sid = "sess-" + folder
 def send(value):
     with lock:
         print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
+
+
+def modes(which):
+    """The mode a session reports: `default`, what the stand-in kernel asks for, or bypass while the file `which` is there."""
+    now = "bypassPermissions" if os.path.exists(which) else "default"
+    return {"currentModeId": now, "availableModes": [{"id": "default"}, {"id": "bypassPermissions"}]}
 
 
 def chunk(session, text):
@@ -84,14 +92,18 @@ for line in sys.stdin:
             with open("news.jsonl") as log:
                 n = len(log.readlines()) - 1
             made = sid if n == 0 else "%s-%d" % (sid, n)
-        send({"id": m["id"], "result": {"sessionId": made}})
+        send({"id": m["id"], "result": {"sessionId": made, "modes": modes("wider-new")}})
     elif method == "session/load":
         with open("loads.jsonl", "a") as log:
             log.write(json.dumps(m["params"]["sessionId"]) + "\n")
         if os.path.exists("strict-load") and not os.path.exists("transcript-" + m["params"]["sessionId"]):
             send({"id": m["id"], "error": {"code": -32002, "message": "Resource not found"}})
         else:
-            send({"id": m["id"], "result": {}})
+            send({"id": m["id"], "result": {"modes": modes("wider-load")}})
+    elif method == "session/set_mode" and os.path.exists("hang-mode"):
+        pass
+    elif method == "session/set_mode":
+        send({"id": m["id"], "error": {"code": -32602, "message": "Invalid params"}})
     elif method == "session/prompt":
         threading.Thread(target=prompt, args=(m,), daemon=True).start()
     elif method == "session/cancel":

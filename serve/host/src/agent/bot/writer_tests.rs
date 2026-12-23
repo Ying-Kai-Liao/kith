@@ -1208,6 +1208,86 @@ actor_test! {
     }
 }
 
+// MARK: a session wider than the agent's mode (`session_mode`)
+
+/// What the fixture agent of `a` was prompted with, and how many sessions it was asked to make (with `strict-load`).
+fn prompts(rig: &Rig) -> Vec<String> {
+    let text = std::fs::read_to_string(rig.dir.join("a/prompts.jsonl")).unwrap_or_default();
+    text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn sessions_made(rig: &Rig) -> usize {
+    std::fs::read_to_string(rig.dir.join("a/news.jsonl")).unwrap_or_default().lines().count()
+}
+
+fn flag(rig: &Rig, name: &str) {
+    std::fs::write(rig.dir.join("a").join(name), "").unwrap();
+}
+
+/// The warm process goes, so the next turn loads the stored session.
+async fn drop_process(rig: &Rig) {
+    for pid in rig.w().procs.clone() {
+        kill_group(i32::try_from(pid).unwrap());
+    }
+    rig.until("the process forgotten", |r| r.w().procs.is_empty()).await;
+}
+
+actor_test! {
+    /// The new session is made before the claim, the claim parks, and the start runs again: what it is told of the chat is
+    /// still there with its first prompt, and no other session is made.
+    async fn a_parked_start_still_tells_the_new_session_the_latest_messages(rig) {
+        rig.distinct_sessions("a");
+        rig.send("a", "the blue door").await;
+        rig.until("the reply", |r| r.replied("a", "the blue door")).await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        drop_process(&rig).await;
+        flag(&rig, "wider-load");
+        rig.seed("sess-a-1", "external", None);
+        rig.send("a", "park me").await;
+        rig.until("the park", |r| r.turn_state(2) == "parked").await;
+        rig.end_seeded();
+        rig.until("the reply", |r| r.replied("a", "park me")).await;
+        rig.until("its end", |r| r.turn_state(2) == "done").await;
+        let said = prompts(&rig);
+        let last = said.last().unwrap();
+        assert!(last.contains("the earlier one had more access") && last.contains("the blue door"), "{last}");
+        assert_eq!(sessions_made(&rig), 2);
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"));
+    }
+}
+
+/// An agent that never answers `session/set_mode` is no refusal: the start ends, with no other session and no prompt.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_set_mode_that_is_never_answered_ends_the_start() {
+    let rig = test_rig();
+    rig.distinct_sessions("a");
+    rig.send("a", "one").await;
+    rig.until("its end", |r| r.turn_state(1) == "done").await;
+    drop_process(&rig).await;
+    flag(&rig, "wider-load");
+    flag(&rig, "hang-mode");
+    *super::super::session::TEST_SET_MODE_TIMEOUT.lock().unwrap() = Some(Duration::from_secs(2));
+    rig.send("a", "two").await;
+    rig.until("the failure", |r| r.noticed("a", "didn't answer session/set_mode")).await;
+    *super::super::session::TEST_SET_MODE_TIMEOUT.lock().unwrap() = None;
+    assert_eq!(sessions_made(&rig), 1);
+    assert_eq!(prompts(&rig).len(), 1);
+    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"), "the session is kept");
+}
+
+/// A guest's chat (here a room person's) never runs wider: not on the loaded session, nor on the one made after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_start_stops_when_even_a_new_session_is_wider() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    flag(&rig, "wider-new");
+    rig.send("a", "one").await;
+    rig.until("the refusal", |r| r.noticed("a", "was not started")).await;
+    let notices = rig.texts("a", "notice");
+    assert!(notices.iter().any(|t| t.contains("mode default") && t.contains("in bypassPermissions")), "{notices:?}");
+    assert!(!rig.prompted("a"), "never prompted");
+    assert_eq!(rig.chat_session("a"), None, "the session is not kept");
+}
+
 // MARK: New session
 
 actor_test! {
@@ -1325,6 +1405,51 @@ async fn a_new_session_reaches_a_retired_room_actor() {
         "one claim per turn, the second rebinding the epoch onto the fresh session"
     );
     assert!(w.turns.iter().all(|t| t.1 == "done"), "nothing refused or cancelled: {:?}", w.turns);
+}
+
+/// A room's loaded session is wider: one new session is made and the room's conversation moves onto it. Not told the
+/// lane's messages: a preface does not follow the room's reading rules.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_wider_room_session_is_replaced_once() {
+    use crate::chat::room_turn::{RoomBasis, room_person_id};
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
+    let auth = rig.dir.join("kith-auth");
+    std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth);
+    let cfg: BotConfig =
+        serde_json::from_value(json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]})).unwrap();
+    let room = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+    let joined = json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
+    rig.hub.store.join_room_person(&room, "ann", &joined).unwrap().unwrap();
+    let lane = Lane::main(&room);
+    let person = room_person_id(&room, RoomBasis::read(&rig.hub.store, &room).join_gen);
+    let say = |text: &'static str| {
+        crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": room, "text": text}))
+    };
+
+    say("@a QUIET one").await.unwrap();
+    rig.until("the first room turn's end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
+    flag(&rig, "wider-load");
+    say("@a QUIET two").await.unwrap();
+    rig.until("the second room turn's end", |r| r.ended_claims() == 2).await;
+    *crate::remote::account::TEST_BIN.lock().unwrap() = None;
+
+    assert_eq!(sessions_made(&rig), 2, "one new session, not two");
+    assert_eq!(rig.loads("a"), ["sess-a"]);
+    let key = crate::store::lane_key("session", &format!("a#{person}"), &lane);
+    assert_eq!(rig.hub.store.kv_get(&key).as_deref(), Some("sess-a-1"));
+    let last = prompts(&rig).pop().unwrap();
+    assert!(!last.contains("the earlier one had more access"), "{last}");
+    let w = rig.w();
+    let turns: Vec<Option<&str>> =
+        w.asked.iter().filter(|(m, _)| m == "hostclaim.turn").map(|(_, p)| p["sessionId"].as_str()).collect();
+    assert_eq!(turns, [Some("sess-a"), Some("sess-a-1")], "one claim per turn");
 }
 
 /// A bot that uses tasks runs the user's burst in a thread on a session of its own; New session ends that session too, or the

@@ -1,6 +1,6 @@
 //! What a chat on Codex is set to, end to end: the mode, the model and the effort of the launch this start uses reach
 //! the session it prompts, after `session/new` and after `session/load`, across a restart and a move between accounts
-//! and engines. The kernel is the stub `kith`; the agent is `limit_agent.py`, a stand-in for the adapters.
+//! and engines. A loaded session that is wider than the agent's mode is replaced (`session_mode`). The kernel is the stub `kith`; the agent is `limit_agent.py`, a stand-in for the adapters.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -113,6 +113,7 @@ impl Setup {
                 "session/set_mode" => format!("mode={}", p["modeId"].as_str()?),
                 "session/set_config_option" => format!("{}={}", p["configId"].as_str()?, p["value"].as_str()?),
                 "session/prompt" => "prompt".to_owned(),
+                "session/close" => "close".to_owned(),
                 _ => return None,
             })
         };
@@ -257,4 +258,154 @@ async fn a_new_session_whose_setup_failed_is_not_kept() {
     let from = s.requests().len();
     s.ask("two").await;
     set_up_then_prompted(&s.calls("codex", from), "new", &["mode=read-only", "model=gpt-a", "reasoning_effort=max"]);
+}
+
+/// What the sessions report and whether `session/set_mode` is taken (see `limit_agent.py`).
+impl Setup {
+    fn modes(&self, control: &Value) {
+        std::fs::write(self.home.join("modes.json"), control.to_string()).unwrap();
+    }
+
+    /// Stops the host and starts it again, so the next turn loads the stored session.
+    async fn reload(&mut self) -> usize {
+        let from = self.requests().len();
+        self.host.restart(|_| {}).await;
+        self.house().await;
+        from
+    }
+
+    async fn notices(&self, containing: &str) -> usize {
+        let history = self.host.call("history", json!({"botId": self.bot})).await;
+        let all = history["entries"].as_array().unwrap().iter();
+        all.filter(|e| e["kind"] == "notice" && e["data"]["text"].as_str().is_some_and(|t| t.contains(containing)))
+            .count()
+    }
+
+    /// The text of each prompt `account` was sent from request `from` on.
+    fn prompts(&self, account: &str, from: usize) -> Vec<String> {
+        let all = self.requests();
+        all[from..]
+            .iter()
+            .filter(|r| r["account"] == account && r["method"] == "session/prompt")
+            .map(|r| r["params"]["prompt"][0]["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+fn names(calls: &[(String, String, i64)]) -> Vec<&str> {
+    calls.iter().map(|c| c.0.as_str()).collect()
+}
+
+const MOVED: &str = "the earlier one had more access";
+
+#[tokio::test]
+async fn a_loaded_session_that_is_no_wider_is_kept_though_the_mode_is_refused() {
+    let mut s = start(&[], &[]).await;
+    s.ask("one").await;
+    let own = s.calls("primary", 0).last().unwrap().1.clone();
+    s.modes(&json!({"load": "plan", "refuse": true}));
+    let from = s.reload().await;
+    s.ask("two").await;
+    let (loaded, _) = set_up_then_prompted(&s.calls("primary", from), "load", &["mode=default"]);
+    assert_eq!(loaded, own);
+    assert_eq!(s.notices("new session").await, 0);
+}
+
+/// An engine that can close a session: the wide one is closed and the process goes on.
+#[tokio::test]
+async fn a_loaded_session_that_is_wider_gets_one_fresh_session_told_the_latest_messages() {
+    let mut s = start(&[], &[]).await;
+    s.ask("remember the blue door").await;
+    let own = s.calls("primary", 0).last().unwrap().1.clone();
+    s.modes(&json!({"load": "bypassPermissions", "refuse": true, "close": true}));
+    let from = s.reload().await;
+    s.ask("two").await;
+    let calls = s.calls("primary", from);
+    assert_eq!(names(&calls), ["load", "mode=default", "close", "new", "prompt"], "{calls:?}");
+    assert_eq!((&calls[0].1, &calls[2].1), (&own, &own));
+    assert_eq!(calls[4].2, calls[0].2, "the same process");
+    let prompt = &s.prompts("primary", from)[0];
+    assert!(prompt.contains(MOVED) && prompt.contains("remember the blue door") && prompt.ends_with("two"), "{prompt}");
+    assert_eq!(s.notices("so it goes on in a new session").await, 1);
+
+    // Told once.
+    let from = s.requests().len();
+    s.ask("three").await;
+    assert_eq!(names(&s.calls("primary", from)), ["prompt"]);
+    assert!(!s.prompts("primary", from)[0].contains(MOVED));
+}
+
+/// An engine that can't close one: the process is stopped, so nothing wakes on the wide session. Codex starts in the
+/// agent's mode, and a changed mode starts its process again.
+#[tokio::test]
+async fn a_wide_session_an_engine_cannot_close_goes_with_its_process_on_codex_too() {
+    let mut s = start(&CODEX, &[]).await;
+    s.ask("one").await;
+    let started = |s: &Setup| s.requests().last().unwrap()["initialMode"].clone();
+    assert_eq!(started(&s), "read-only");
+    s.modes(&json!({"load": "full-access", "refuse": true}));
+    let from = s.reload().await;
+    s.ask("two").await;
+    let calls = s.calls("codex", from);
+    assert_eq!(
+        names(&calls),
+        ["load", "mode=read-only", "new", "mode=read-only", "model=gpt-a", "reasoning_effort=max", "prompt"]
+    );
+    assert_ne!(calls[0].2, calls[6].2, "another process");
+    assert!(s.prompts("codex", from)[0].contains(MOVED));
+    assert_eq!(started(&s), "read-only");
+
+    s.modes(&json!({}));
+    std::fs::write(s.home.join("permission"), "acceptEdits").unwrap();
+    let from = s.reload().await;
+    s.ask("three").await;
+    assert_eq!(started(&s), "workspace-write");
+    assert!(s.calls("codex", from).iter().any(|c| c.0 == "mode=auto"), "the adapter's own id is still asked for");
+}
+
+/// The default that waits for Kai: the owner's chat goes on in a session that is still wider, and is told.
+#[tokio::test]
+async fn an_owners_chat_goes_on_when_even_a_new_session_is_wider_and_says_so() {
+    let mut s = start(&[], &[]).await;
+    s.modes(&json!({"new": "bypassPermissions", "load": "bypassPermissions", "refuse": true}));
+    s.ask("one").await;
+    assert_eq!(names(&s.calls("primary", 0)), ["new", "mode=default", "prompt"]);
+    let said = "is set to the permission mode default, but this chat runs in bypassPermissions";
+    assert_eq!(s.notices(said).await, 1);
+
+    let from = s.reload().await;
+    s.ask("two").await;
+    assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default", "new", "mode=default", "prompt"]);
+    assert_eq!(s.notices(said).await, 2);
+}
+
+#[tokio::test]
+async fn an_agent_that_exits_on_set_mode_ends_the_start() {
+    let mut s = start(&[], &[]).await;
+    s.ask("one").await;
+    s.modes(&json!({"load": "bypassPermissions", "exit": "primary"}));
+    let from = s.reload().await;
+    s.ask_and_fail("two").await;
+    assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default"], "no prompt, and no new session");
+    assert_eq!(s.notices("new session").await, 0);
+}
+
+/// A backup whose mode step fails: its own new session is forgotten, the agent's own is loaded as before.
+#[tokio::test]
+async fn a_failed_mode_step_on_a_backup_keeps_the_agents_own_session() {
+    let entry = "codex@gpt-b";
+    let s = start(&[], &[entry]).await;
+    s.ask("one").await;
+    let own = s.calls("primary", 0).last().unwrap().1.clone();
+    s.limit("primary", 3);
+    s.modes(&json!({"exit": entry}));
+    s.ask_and_fail("two").await;
+
+    s.modes(&json!({}));
+    s.unlimit();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let from = s.requests().len();
+    s.ask("three").await;
+    let (loaded, _) = set_up_then_prompted(&s.calls("primary", from), "load", &[]);
+    assert_eq!(loaded, own);
 }

@@ -168,6 +168,15 @@ impl Actor {
         )
     }
 
+    /// A session dropped for being wider than the agent's mode (`session_mode`): its successor is told the latest
+    /// messages.
+    pub(super) fn narrowed_preface(&self) -> Option<String> {
+        self.latest_preface(
+            "You are picking this conversation up in a new session: the earlier one had more access than the agent has \
+             now.",
+        )
+    }
+
     /// The agent's own account, back after its limit, loads its old session, which missed what the backup answered:
     /// those messages, if there are any.
     pub(super) fn recovery_preface(&self) -> Option<String> {

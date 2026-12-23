@@ -322,6 +322,7 @@ impl Actor {
         }
         // Written before this returns, so a Stop right after is sent after the prompt.
         let answer = acp.send("session/prompt", params).await?;
+        self.moved_off_told(slot.as_deref(), &sid);
         crate::cards::resume::turn_started(&self.hub, &self.start_entries);
         let done_tx = done_tx.clone();
         tokio::spawn(async move {

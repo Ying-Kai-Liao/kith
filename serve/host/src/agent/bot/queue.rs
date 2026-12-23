@@ -187,6 +187,7 @@ impl Actor {
                     }
                     for root in self.own_thread_roots() {
                         self.set_session(Some(&root), None);
+                        self.forget_moved_off(Some(&root));
                     }
                     self.thread_sessions.clear();
                     // Its own chat's or group lane's session; a thread's went with the loop above.
@@ -548,6 +549,9 @@ impl Actor {
             // `start_turn` already put the notice in the thread. A card's resume that was behind this turn is owed
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
+        } else if let Some(wider) = e.downcast_ref::<super::session_mode::Wider>() {
+            // Said to anyone: it names only the two modes.
+            self.notice(&wider.refusal(), NoticeStyle::Error);
         } else if !self.invite_sign_in(e) {
             if self.cfg.person.is_some() {
                 // An invited person or a room reads none of the error: it can name the owner's paths and accounts.

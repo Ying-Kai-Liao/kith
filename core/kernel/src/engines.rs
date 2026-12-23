@@ -13,8 +13,8 @@ mod table;
 mod tui;
 pub use boxed::CodexBox;
 pub use caps::{
-    HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, refusal, refuses_unbypassed,
-    session_modes,
+    HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, mode_no_wider, refusal,
+    refuses_unbypassed, session_modes,
 };
 pub use effort::effort_for;
 pub use table::ENGINES;
