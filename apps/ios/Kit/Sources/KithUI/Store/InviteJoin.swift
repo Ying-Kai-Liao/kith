@@ -25,6 +25,24 @@ public struct InviteJoinState: Equatable, Sendable {
     public var isFinished: Bool { step == .done || step == .failed }
 }
 
+/// What the sheet shows while the join runs.
+public enum InviteScreen: Equatable, Sendable {
+    case joining, waiting, failed, done
+}
+
+/// Whether the person asked to join by signing in from the sheet: from the tap on one of its sign-in buttons until
+/// that sign-in ends without an account.
+public struct InviteJoinWish: Equatable, Sendable {
+    public private(set) var signingIn = false
+
+    public init() {}
+
+    public mutating func signInTapped() { signingIn = true }
+
+    /// `busy`: a sign-in is still running, so this end was a second tap that did nothing.
+    public mutating func signInEnded(signedIn: Bool, busy: Bool) {}
+}
+
 /// What the join needs from the app; faked in tests.
 @MainActor
 public protocol InviteJoinDeps {
@@ -55,8 +73,36 @@ public enum InviteJoin {
         "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
     }
 
-    /// Whether the join may start: signing in IS the accept, so it starts the moment the account is signed in, once.
-    public static func shouldStart(signedIn: Bool, started: Bool) -> Bool { signedIn && !started }
+    /// Whether the join starts by itself when the account becomes signed in.
+    public static func shouldStart(signedIn: Bool, started: Bool, wished: Bool, used: Bool) -> Bool {
+        signedIn && !started && !used
+    }
+
+    /// How long `.asking` and `.connecting` may take before the waiting screen explains the wait.
+    public static let longAsk: Duration = .seconds(5)
+
+    /// The screen for a step. `previous` is the screen now up; `asking` is how long the run has been asking or connecting.
+    public static func screen(for step: InviteJoinStep, after previous: InviteScreen, asking: Duration) -> InviteScreen {
+        switch step {
+        case .failed: .failed
+        case .done: .done
+        case .waiting: .waiting
+        default: .joining
+        }
+    }
+
+    /// The pause before the next try, after `tries` tries that ended waiting (from 1).
+    public static func retryDelay(after tries: Int) -> Duration { .seconds(5) }
+
+    /// Runs the join and, while it ends waiting, again after a pause, until it is done, refused or cancelled.
+    @MainActor
+    public static func keepTrying(
+        _ link: InviteLink, deps: some InviteJoinDeps,
+        pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        report: (InviteJoinState) -> Void
+    ) async {
+        await run(link, deps: deps, report: report)
+    }
 
     static func words(_ error: Error, fallback: String) -> String {
         let text = error.localizedDescription
