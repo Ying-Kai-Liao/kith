@@ -483,6 +483,9 @@ impl Actor {
         // account's (or none), so it is compared with what it was when the start began, and what a terminal wrote to it
         // is not the backup session's to reload.
         let mut synced = match stored {
+            // A thread of a room (or of another chat than the bot's own): no terminal holds it, and the sync reads the thread's
+            // session under the chat's own key, where this actor (which stores under the bot's) never wrote: it would read as a reset.
+            _ if lane.thread.is_some() && self.slot(lane).is_none() => crate::terminal::Synced::Unchanged,
             None => crate::terminal::sync_for_turn(&self.hub, lane, sid).await?,
             Some(stored) => match crate::terminal::sync_for_turn(&self.hub, lane, stored).await? {
                 crate::terminal::Synced::Moved => crate::terminal::Synced::Unchanged,
@@ -543,7 +546,7 @@ impl Actor {
     /// The thread's stored session as it is now, when a backup account answers and the lane is a thread (step 7 compares with it).
     fn stored_before_claim(&self, lane: &crate::store::Lane) -> Option<String> {
         self.serving.as_ref()?;
-        lane.thread.as_ref()?;
+        self.slot(lane)?;
         Some(self.hub.store.kv_get(&crate::store::lane_key("session", &lane.chat, lane)).unwrap_or_default())
     }
 

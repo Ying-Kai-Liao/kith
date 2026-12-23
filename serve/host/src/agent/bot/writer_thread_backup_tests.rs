@@ -230,3 +230,66 @@ async fn a_new_thread_with_the_main_account_out_by_the_95_mark_runs_once_then_ag
     assert_eq!(rig.claimed().pop().unwrap(), session, "the same session");
     assert_eq!(rig.turns_cancelled(), 0);
 }
+
+impl Rig {
+    /// A group chat of the agent `a` (no room people: the owner's own chat with it), and its first message, a thread's root.
+    async fn group_with_a_root(&self) -> (String, String) {
+        let cfg: crate::store::BotConfig =
+            serde_json::from_value(serde_json::json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]})).unwrap();
+        let group = self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+        crate::api::dispatch(&self.hub, &crate::api::devices::Caller::Local, "send", serde_json::json!({"botId": group, "text": "@a QUIET root"}))
+            .await
+            .unwrap();
+        self.until("the root's turn", |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == 1).await;
+        let root = self.first_message(&group);
+        (group, root)
+    }
+
+    /// A message in the group's thread, waited for to the turn's end (the agent passes: no reply to wait for).
+    async fn say_in_group(&self, group: &str, root: &str, text: &str) {
+        let before = self.w().turns.iter().filter(|t| t.1 == "done").count();
+        crate::api::dispatch(
+            &self.hub,
+            &crate::api::devices::Caller::Local,
+            "send",
+            serde_json::json!({"botId": group, "text": format!("@a QUIET {text}"), "threadId": root}),
+        )
+        .await
+        .unwrap();
+        self.until(text, |r| r.w().turns.iter().filter(|t| t.1 == "done").count() == before + 1).await;
+    }
+}
+
+/// A thread in a group chat, on the main account: its second message goes on the thread's session, with no session made for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_in_a_room_runs_once_on_the_main_account() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    let (group, root) = rig.group_with_a_root().await;
+    let before = rig.counts();
+    rig.say_in_group(&group, &root, "one").await;
+    let now = rig.counts();
+    let before = rig.counts();
+    rig.say_in_group(&group, &root, "two").await;
+    let now = rig.counts();
+    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "no session made, one claim, one prompt");
+    assert_eq!(rig.turns_cancelled(), 0);
+}
+
+/// The same while the backup answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_in_a_room_runs_once_on_the_backup() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    rig.distinct_sessions("a");
+    let (group, root) = rig.group_with_a_root().await;
+    rig.main_out();
+    let before = rig.counts();
+    rig.say_in_group(&group, &root, "one").await;
+    let now = rig.counts();
+    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (1, 1, 1), "one session, one claim, one prompt");
+    let before = rig.counts();
+    rig.say_in_group(&group, &root, "two").await;
+    let now = rig.counts();
+    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "no session made, one claim, one prompt");
+    assert_eq!(rig.turns_cancelled(), 0);
+}
