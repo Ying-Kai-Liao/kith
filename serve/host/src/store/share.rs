@@ -228,8 +228,9 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;
-        let rate = format!("{}{person}@", crate::market::composio::guest::RATE);
-        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [rate])?;
+        for prefix in [crate::market::composio::guest::RATE, crate::market::composio::guest::FAILED] {
+            tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [format!("{prefix}{person}@")])?;
+        }
         tx.commit()?;
         Ok(open)
     }
