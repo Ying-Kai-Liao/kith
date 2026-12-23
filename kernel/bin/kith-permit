@@ -331,11 +331,23 @@ def ask_helper(a, env=os.environ):
     return r.stdout.strip() or '%s gave no answer.' % agent
 
 
+def installed(agent):
+    """Whether there is an agent of this name, asked on its own: a grant may say yes to any word, and `kith ask` or `kith`
+    would take a word that is no agent for one of their own commands."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+    from kith_paths import paths
+    kernel = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    agents = str(paths()['KITH_AGENTS'])
+    return any(os.path.isfile(os.path.join(*d, 'agent.md'))
+               for d in ((agents, agent, 'role'), (agents, agent), (kernel, 'agents', agent)))
+
+
 def helper_card(person, caller, agent, task, env):
-    """A helper the caller's membership doesn't grant is asked of the owner on a card while this call waits (<helper>, once,
-    for <person>'s <agent> in the next 5 minutes; Always for <person>; No): the host writes the grant through kith-auth before it answers yes, and the helper's launch
-    checks it again (and uses up a once) with revoke. None: go on and ask; else what the agent is told. A person who may
-    not use the caller gets no card: kith ask refuses them in its own words."""
+    """None: start kith-ask; else what the agent is told. It starts only when the agent is installed and kith-auth has said
+    yes (or the owner just did, on a card): no answer, or a person who may no longer use the caller, is a refusal with no
+    card. A helper the caller's membership doesn't grant is asked of the owner on a card while this call waits (<helper>,
+    once, for <person>'s <agent> in the next 5 minutes; Always for <person>; No): the host writes the grant through
+    kith-auth before it answers yes, and the helper's launch checks it again (and uses up a once) with revoke."""
     auth = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'kith-auth')
 
     def may(*args):
@@ -343,11 +355,18 @@ def helper_card(person, caller, agent, task, env):
             return subprocess.run([auth, 'may', *args], env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=30).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            return True     # kith ask asks kith-auth again and says why
-    if may(person, agent, '--via', caller, '--once') or not may(person, caller):
+            return False
+
+    there = installed(agent)
+    if there and may(person, agent, '--via', caller, '--once'):
         return None
+    no = 'Could not ask %s: %s may not use %s here, or Kith could not check it.' % (agent, person, agent)
+    if not may(person, caller):
+        return no
     d = decide('mcp__kithpermit__ask_helper', {'agent': agent, 'task': task[:2000]}, env)
-    return None if d['behavior'] == 'allow' else d['message']
+    if d['behavior'] != 'allow':
+        return d['message']
+    return None if there else no
 
 
 DOOR = 'run_door'

@@ -8,6 +8,7 @@ use super::Env;
 use super::decide::{allowed, decide, message_of};
 use super::proc::{Failed, run};
 use super::pyval::strip;
+use crate::launch::prompt::agent_dir;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -103,10 +104,11 @@ pub fn ask_helper_within(
     }
 }
 
+/// `None`: start `kith-ask`; else what the agent is told. It starts only when the agent is installed and `kith-auth` has said
+/// yes (or the owner just did, on a card): no answer, or a person who may no longer use the caller, is a refusal with no card.
 /// A helper the caller's membership doesn't grant is asked of the owner on a card while this call waits (the helper, once, for
 /// the person's agent in the next 5 minutes; Always for the person; No): the host writes the grant through kith-auth before it
-/// answers yes, and the helper's launch checks it again (and uses up a once) with revoke. `None`: go on and ask; else what the
-/// agent is told. A person who may not use the caller gets no card: kith ask refuses them in its own words.
+/// answers yes, and the helper's launch checks it again (and uses up a once) with revoke.
 fn helper_card(
     child: &Env,
     kernel: &Path,
@@ -118,14 +120,19 @@ fn helper_card(
     let may = |args: &[&str]| {
         let mut cmd = Command::new(kernel.join("bin/kith-auth"));
         cmd.arg("may").args(args);
-        match run(cmd, child, None, Duration::from_secs(30)) {
-            Ok(r) => r.code == 0,
-            // kith ask asks kith-auth again and says why
-            Err(_) => true,
-        }
+        matches!(run(cmd, child, None, Duration::from_secs(30)), Ok(r) if r.code == 0)
     };
-    if may(&[person, agent, "--via", caller, "--once"]) || !may(&[person, caller]) {
+    // asked on its own: a grant may say yes to any word, and `kith ask` or `kith` would take a word that is no agent for one
+    // of their own commands
+    let there = agent_dir(&child.paths(kernel), kernel, agent).is_some();
+    if there && may(&[person, agent, "--via", caller, "--once"]) {
         return None;
+    }
+    let no = format!(
+        "Could not ask {agent}: {person} may not use {agent} here, or Kith could not check it."
+    );
+    if !may(&[person, caller]) {
+        return Some(no);
     }
     let d = decide(
         child,
@@ -133,5 +140,8 @@ fn helper_card(
         "mcp__kithpermit__ask_helper",
         &json!({"agent": agent, "task": task.chars().take(2000).collect::<String>()}),
     );
-    (!allowed(&d)).then(|| message_of(&d))
+    if !allowed(&d) {
+        return Some(message_of(&d));
+    }
+    (!there).then_some(no)
 }

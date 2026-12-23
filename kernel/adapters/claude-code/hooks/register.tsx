@@ -160,6 +160,7 @@ async function ownPermissions($: EngineInterface, kith: string, name: string, di
 }
 
 type AgentSpecOf = Parameters<EngineInterface['agent']['register']>[0]
+type Told = { as: string; dispose: () => Promise<void> }   // a type the engine holds: its spec, and how to take it out
 
 // The one question of whether a run for `person` may use agent `name` as this agent's helper. No answer is no.
 async function mayUse($: EngineInterface, kith: string, person: string, name: string): Promise<boolean> {
@@ -179,16 +180,18 @@ const notShared = (name: string) =>
 
 // The agent types of a run for anyone but the owner: those `person` may use, and no other (null: no valid person, so
 // none). Asked again each time, all at once, so one shared since is added and one taken away is dropped. Returns them.
+// A type told as it is stays as it is, and a changed one is taken out first: nothing rests on a second registration
+// replacing the first.
 async function tellShared($: EngineInterface, kith: string, person: string | null,
-                          specs: Map<string, AgentSpecOf>, told: Map<string, () => Promise<void>>): Promise<string[]> {
+                          specs: Map<string, AgentSpecOf>, told: Map<string, Told>): Promise<string[]> {
   const names = [...new Set([...specs.keys(), ...told.keys()])].sort()
   const ok = await Promise.all(names.map(async (n) => !!person && specs.has(n) && (await mayUse($, kith, person, n))))
   for (const [i, name] of names.entries()) {
-    if (ok[i]) told.set(name, (await $.agent.register(specs.get(name)!)).dispose)
-    else {
-      await told.get(name)?.()
-      told.delete(name)
-    }
+    const as = ok[i] ? JSON.stringify(specs.get(name)) : ''
+    if (told.get(name)?.as === as) continue
+    await told.get(name)?.dispose()
+    told.delete(name)
+    if (ok[i]) told.set(name, { as, dispose: (await $.agent.register(specs.get(name)!)).dispose })
   }
   return names.filter((_, i) => ok[i])
 }
@@ -224,7 +227,7 @@ export const register: Register = (on, options) => {
   let runWho: string | null = ''
   // A run for anyone but the owner: every agent's type as built at session start, and the ones it has been told of.
   const specs = new Map<string, AgentSpecOf>()
-  const told = new Map<string, () => Promise<void>>()
+  const told = new Map<string, Told>()
   const fill = (text: string, kith: string, agent: string, agentDir = installed[agent] ?? `${kith}/agents/${agent}`) => {
     const l = layout(agent, kith, runWho ?? '')
     return text

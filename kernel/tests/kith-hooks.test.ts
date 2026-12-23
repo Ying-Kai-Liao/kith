@@ -551,6 +551,28 @@ test('access taken away or given during the run shows at the next look', async (
   expect([...t.live.keys()].sort()).toEqual(['builder', 'diary'])
 })
 
+// An engine that keeps every registration until its own dispose: nothing may stay listed by being registered twice.
+test('a type is registered once, and taken out whole when access goes or its spec changes', async () => {
+  let shared = ['diary']
+  const t = three(() => shared)()
+  const stack: { name: string; description: string }[] = []
+  t.$.agent.register = (async (spec: any) => {
+    const mine = { name: spec.name, description: spec.description }
+    stack.push(mine)
+    return { agent: `kith:${spec.name}`, dispose: async () => { const i = stack.indexOf(mine); if (i >= 0) stack.splice(i, 1) } }
+  }) as any
+  await t.fire('session.start', { cwd: t.root })
+  await kithCommand(t, '')
+  await kithCommand(t, '')
+  expect(stack.map((s) => s.name)).toEqual(['diary'])
+  writeFileSync(join(t.agents, 'diary/role/agent.md'), '---\nname: diary\ndescription: new words\n---\nYou.\n')
+  await t.fire('session.start', { cwd: t.root })
+  expect(stack).toEqual([{ name: 'diary', description: 'new words' }])
+  shared = []
+  await kithCommand(t, '')
+  expect(stack).toEqual([])
+})
+
 test('the owner is told of every agent, with no question asked', async () => {
   const t = three(() => [])({})
   await t.fire('session.start', { cwd: t.root })
