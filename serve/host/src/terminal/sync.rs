@@ -949,13 +949,53 @@ fn send_queued(hub: &Hub, t: &Thread) -> bool {
 /// What the kernel needs to resume a thread: `{botId, threadId, agent, sessionId, cwd, hostBusy}` for a thread id or
 /// a session id.
 pub async fn resolve(hub: &Hub, which: &str) -> Value {
+    resolve_in(hub, which, &TranscriptSearch::process()).await
+}
+
+/// Where a main chat's transcript is looked for: the pieces of the kernel's `Ctx` that `transcript_cwd` reads, owned so
+/// the lookup can run off the async runtime.
+#[derive(Clone)]
+pub(super) struct TranscriptSearch {
+    pub home: std::path::PathBuf,
+    pub machine: Option<std::path::PathBuf>,
+    pub claude_config: Option<String>,
+}
+
+impl TranscriptSearch {
+    /// This process' login and Mac, the same way `kith kernel threads` finds them.
+    fn process() -> Self {
+        use kith_kernel::paths::{process_env, process_home};
+        let home = process_home();
+        let kernel_dir = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
+        let machine = process_env("KITH_MACHINE")
+            .filter(|m| !m.is_empty())
+            .map_or_else(|| kith_kernel::paths::paths(&home, &kernel_dir, &process_env).machine, Into::into);
+        Self { home, machine: Some(machine), claude_config: process_env("CLAUDE_CONFIG_DIR") }
+    }
+
+    /// The folder the session ran in, as its transcript names it (it may no longer exist); none when no account holds
+    /// the transcript or it names no folder.
+    fn folder_of(&self, sid: &str) -> Option<String> {
+        let claude_config = self.claude_config.clone();
+        let env = move |name: &str| if name == "CLAUDE_CONFIG_DIR" { claude_config.clone() } else { None };
+        let ctx = kith_kernel::threads::Ctx {
+            state: None,
+            machine: self.machine.clone(),
+            home: self.home.clone(),
+            env: &env,
+        };
+        kith_kernel::threads::registry::transcript_cwd(&ctx, sid).filter(|c| !c.is_empty())
+    }
+}
+
+pub(super) async fn resolve_in(hub: &Hub, which: &str, search: &TranscriptSearch) -> Value {
     let unknown = || json!({"error": "unknown thread"});
     let entry = hub.store.entry(which);
     let thread = match entry {
         Some(e) => Some(Thread { bot: e.bot_id.clone(), root: e.thread_id.clone().unwrap_or(e.id.clone()) }),
         None => hub.store.kv_get(&sid_key(which)).and_then(|k| Thread::parse(&k)).or_else(|| lane_owner(hub, which)),
     };
-    let Some(t) = thread else { return resolve_main_lane(hub, which).await.unwrap_or_else(unknown) };
+    let Some(t) = thread else { return resolve_main_lane(hub, which, search).await.unwrap_or_else(unknown) };
     let Some(row) = hub.store.bot(&t.bot).ok().flatten().filter(|r| !r.deleted && r.config.person.is_none()) else {
         return unknown();
     };
@@ -997,12 +1037,22 @@ fn main_queued(hub: &Hub, bot: &str) -> bool {
 /// Known gap: while a chat answers on a backup account its session id is only in the actor's memory
 /// (`Actor.backup_sessions`), so this says "unknown thread" for it and a resume skips the busy check; a live claim
 /// still refuses. The host start-loop change closes it.
-async fn resolve_main_lane(hub: &Hub, sid: &str) -> Option<Value> {
+async fn resolve_main_lane(hub: &Hub, sid: &str, search: &TranscriptSearch) -> Option<Value> {
     let row = hub.store.bot_by_session(sid).ok().flatten().filter(|r| !r.deleted && r.config.person.is_none())?;
     let bot = row.config.id.clone();
     let agent = row.config.hq_agent.clone()?;
     let lane = Lane::main(&bot);
-    let cwd = crate::agent::folder::resolve(&hub.store, &row.config, &lane).await.cwd;
+    // Claude looks a session up under the folder it was made in, and the kernel resumes in the folder named here: the
+    // transcript's wins (even one that is gone, as a resume without the host does), the chat's own folder only for a
+    // session with no transcript to name one.
+    let found = {
+        let (search, sid) = (search.clone(), sid.to_owned());
+        tokio::task::spawn_blocking(move || search.folder_of(&sid)).await.ok().flatten()
+    };
+    let cwd = match found {
+        Some(cwd) => cwd,
+        None => crate::agent::folder::resolve(&hub.store, &row.config, &lane).await.cwd,
+    };
     let busy = hub.working_lanes(&row.config).contains(&lane) || main_queued(hub, &bot);
     Some(
         json!({"botId": bot, "threadId": null, "agent": agent, "sessionId": sid, "cwd": cwd, "hostBusy": busy, "claims": 1}),

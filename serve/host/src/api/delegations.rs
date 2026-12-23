@@ -327,6 +327,14 @@ mod tests {
             assert!(live_of(&hub, &d).await.is_none(), "an invited person's chat is never shown");
         }
 
+        #[test]
+        fn a_member_and_a_bot_guest_are_refused_the_peeks() {
+            for method in ["delegationPeek", "delegationsPeek"] {
+                assert!(!crate::api::roles::member_may(method), "{method} is the owner's");
+                assert!(!crate::api::roles::bot_may(method), "{method} is the owner's");
+            }
+        }
+
         #[tokio::test]
         async fn a_session_this_host_does_not_know_has_no_live_line() {
             let hub = hub();
