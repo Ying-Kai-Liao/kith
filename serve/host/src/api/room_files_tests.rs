@@ -323,3 +323,19 @@ async fn a_launch_in_a_persons_own_chat_names_only_what_was_attached_to_their_me
     r.hub.delete_bot(&chat).unwrap();
     assert!(hq::chat_files(&r.hub.store, &chat, "sam").is_empty(), "a deleted chat");
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_newest_files_of_a_persons_own_chat_are_the_ones_named() {
+    let (r, _, phone, _) = rig().await;
+    let started = call(&r, &phone, "startChat", json!({"agent": "house"})).await.unwrap();
+    let chat = started["bot"]["id"].as_str().unwrap().to_owned();
+    let main = Lane::main(&chat);
+    let ids: Vec<String> = (0..=hq::ROOM_FILES_MAX).map(|_| put(&r, &chat)).collect();
+    for id in &ids {
+        chat_message(&r, &main, EntryKind::User, &[id]);
+    }
+    let named = hq::chat_files(&r.hub.store, &chat, "sam");
+    let want: Vec<_> = ids.iter().rev().take(hq::ROOM_FILES_MAX).map(|id| root(&r, &chat).join(id)).collect();
+    assert_eq!(named, want, "the file just sent is named, the oldest is not");
+}
