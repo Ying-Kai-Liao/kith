@@ -173,3 +173,62 @@ private func downloadEventually(_ condition: @MainActor () async -> Bool) async 
     let staleRemoved = await downloadEventually { !FileManager.default.fileExists(atPath: stale.url.path) }
     #expect(staleRemoved)
 }
+
+/// Fails every save with the same error and counts the tries, so a tap can be seen asking again.
+private actor FailingDownloadWriter: FileDownloadWriting {
+    let error: Error
+    private(set) var tries = 0
+    init(error: Error) { self.error = error }
+    func save(client: HostClient, entryId: String, file: SharedFile,
+              directory: URL, progress: @Sendable (Int64) async -> Void) async throws -> URL {
+        tries += 1
+        throw error
+    }
+    func remove(_ url: URL) async throws {}
+}
+
+@MainActor @Test func aPassingFailureKeepsTheRetryHint() async throws {
+    let writer = FailingDownloadWriter(error: HostError.unreachable)
+    let downloads = FileDownloads(writer: writer)
+    defer { downloads.retire() }
+    let client = HostClient(transport: ControlledFileRead())
+    let file = emptyFile("passing")
+    downloads.save(client: client, entry: fileEntry(), file: file)
+    let failed = await downloadEventually { downloads.states[file.id] != nil && await writer.tries == 1 }
+    try #require(failed)
+    guard case let .failed(message, retry) = downloads.states[file.id] else { throw CancellationError() }
+    #expect(retry)
+    #expect(FileDownloadCard.failureText(message, retry: retry) == "\(message) Tap to retry.")
+}
+
+@MainActor @Test func aLastingRefusalShowsOnlyTheHostsSentenceAndAsksAgainOnTap() async throws {
+    let writer = FailingDownloadWriter(error: HostError.http(403, "This file is no longer shared."))
+    let downloads = FileDownloads(writer: writer)
+    defer { downloads.retire() }
+    let client = HostClient(transport: ControlledFileRead())
+    let file = emptyFile("refused")
+    downloads.save(client: client, entry: fileEntry(), file: file)
+    let failed = await downloadEventually { await writer.tries == 1 && downloads.states[file.id] != nil }
+    try #require(failed)
+    guard case let .failed(message, retry) = downloads.states[file.id] else { throw CancellationError() }
+    #expect(!retry)
+    #expect(FileDownloadCard.failureText(message, retry: retry) == "This file is no longer shared.")
+
+    downloads.save(client: client, entry: fileEntry(), file: file)
+    let asked = await downloadEventually { await writer.tries == 2 }
+    #expect(asked)
+}
+
+@MainActor @Test func failuresDecideWhetherAnotherTryCanHelp() {
+    #expect(FileDownloads.canRetry(HostError.unreachable))
+    #expect(FileDownloads.canRetry(HostError.computerOffline(lastSeen: nil)))
+    #expect(FileDownloads.canRetry(HostError.http(503, "Try again later.")))
+    #expect(FileDownloads.canRetry(FileDownloadError.integrity))
+    #expect(FileDownloads.canRetry(FileDownloadError.invalidChunk))
+    #expect(FileDownloads.canRetry(CocoaError(.fileWriteUnknown)))
+    #expect(!FileDownloads.canRetry(HostError.http(403, "Not allowed.")))
+    #expect(!FileDownloads.canRetry(HostError.http(413, "Too large.")))
+    #expect(!FileDownloads.canRetry(HostError.unauthorized("Sign in again.")))
+    #expect(!FileDownloads.canRetry(HostError.upgradeRequired))
+    #expect(!FileDownloads.canRetry(FileDownloadError.invalidMetadata))
+}
