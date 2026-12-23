@@ -1690,7 +1690,7 @@ actor_test! {
 }
 
 /// The replacement's new claim finds the new session held, so the start parks. Returns how many sessions there were.
-async fn parks_after_the_replacement(rig: &Rig, root: &str) -> usize {
+fn parks_after_the_replacement(rig: &Rig, root: &str) -> usize {
     let made = sessions_made(rig);
     let (change, world, new) = (turns_wider(rig, "", "default"), rig.world.clone(), format!("sess-a-{made}"));
     moves_under_the_claim(rig, root, move || {
@@ -1706,7 +1706,7 @@ async fn a_parked_start_remembers_that_it_replaced_a_session() {
     let rig = test_rig();
     let root = a_thread_to_reload(&rig).await;
     let asked_before = prompts(&rig).len();
-    let made = parks_after_the_replacement(&rig, &root).await;
+    let made = parks_after_the_replacement(&rig, &root);
     rig.send_thread("a", &root, "go on").await;
     rig.until("the park", |r| r.w().turns.iter().any(|t| t.1 == "parked")).await;
     drop_process(&rig).await;
@@ -1731,7 +1731,7 @@ async fn cut_off_work_that_parks_after_the_replacement_is_not_resumed() {
     rig.until("the thread's actor retires", |r| !r.hub.has_actor(&key)).await;
     rig.hub.store.kv_set("host.retire_after_ms", "600000").unwrap();
     rig.hub.store.kv_set(&super::super::inflight_key(&key), &format!("{}\t{root}", crate::store::now_ms())).unwrap();
-    let made = parks_after_the_replacement(&rig, &root).await;
+    let made = parks_after_the_replacement(&rig, &root);
     rig.send_thread("a", &root, "next").await;
     rig.until("the park", |r| r.w().turns.iter().any(|t| t.1 == "parked")).await;
     // The new session can be loaded, so only the replacement the start remembers stops the cut-off work.
