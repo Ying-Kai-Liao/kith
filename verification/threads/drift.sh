@@ -35,7 +35,14 @@ set -euo pipefail
 # ends on a session the claim does not name (writer_turn.rs reload_under_claim, read at 6e3829a24): the claim is given up and the turn begins
 # again on it; rows core-reload-fresh and broken-prompt-new-session. The binding of a room's conversation to that session is
 # verification/rooms/RoomBind.tla.
-SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
+# Model change 2026-12-24 at ddeeaa631 (a session wider than the agent's mode, session_mode.rs). Re-read: this change's own edits to
+# queue.rs, session.rs, turn.rs, writer.rs, writer_turn.rs, core_writer.rs and warm_stub.rs; other changes to the covered files since
+# f8b7427af were judged by their own pull requests. New in the model: HostReplaceStore / HostReplaceGiveUp (a load under the claim that
+# is wider: the new session takes the old one's place with the claim held, then the turn begins on it; only for an engine that closes a
+# session), HostReplaceEarly (broken: replaced before the claim), StartsLeft (a start that does not ask the host and names the session a
+# chat left); rows core-replace-wider, core-replace-wider-no-warm, broken-replace-before-claim, core-stale-start. writer_turn.rs: a
+# backup's session is loaded only when a warm process loads it again for a changed guest profile. run.sh: 145 rows, every row as expected.
+SYNC=ddeeaa631d81c48a9e62f73115c30b8f284a8b23
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run

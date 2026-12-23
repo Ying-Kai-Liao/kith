@@ -14,6 +14,16 @@
 #   --resume`: resolve does not know it) and `kith-sessions claim` / `terminal` (claim.external checks the claims, take-overs
 #   and warm processes of the id it is given, not where the chat is now). Every row but that one lets a start name `cur` only.
 #   The fix is planned in the core.
+#   A session replaced for being wider than the agent's mode (core-replace-wider) is modelled only where the engine closes it (Claude
+#   and Codex report that they can). An engine that can't, or a close that failed: the claim and the lock are given up and the process
+#   stopped before the new session is made, the chat still naming the old one, so for that time a start that does not ask the host can
+#   take the old session, and the chat goes on in a new one beside it (read, not modelled). Its process is waited for: a claim whose
+#   process is gone is ended by the daemon after its grace (about 30 s), and a process that does not stop fails the start and the
+#   person is told to send again. Before the claim, such an engine's wide session is replaced at once and a terminal holding it is not
+#   asked. A backup account's session is loaded only when a warm process loads it again for a changed guest profile; a main account's
+#   chat is judged as modelled, and a start on a backup makes a session without loading one.
+#   A room cut off between making a replacement and its claim can leave two sessions never prompted: not modelled (no harm to a
+#   writer; rooms/RoomBind.tla is the room's binding).
 #   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
@@ -185,3 +195,23 @@ core-reload-fresh	PROPERTY	ClaimsExclusive	pass
 core-reload-fresh	INVARIANT	NeverReloaded	fail
 core-reload-fresh	INVARIANT	NeverRunsAfterReload	fail
 broken-prompt-new-session	INVARIANT	PromptedIsClaimed	fail
+# --- a session wider than the agent's mode, judged under its claim: the new session takes its place with the old claim held, then
+# the claim is given up and the turn begins on the new one (HostReplaceStore, HostReplaceGiveUp). Starts here name `cur` only.
+core-replace-wider	INVARIANT	TypeOK	pass
+core-replace-wider	INVARIANT	PromptedIsClaimed	pass
+core-replace-wider	INVARIANT	OneWriter	pass
+core-replace-wider	INVARIANT	ClaimOutlivesEngine	pass
+core-replace-wider	INVARIANT	EngineCovered	pass
+core-replace-wider	INVARIANT	LockCoversRunning	pass
+core-replace-wider	INVARIANT	NoLeakedClaim	pass
+core-replace-wider	PROPERTY	ClaimsExclusive	pass
+core-replace-wider	INVARIANT	NeverStored	fail
+core-replace-wider	INVARIANT	NeverRunsAfterReload	fail
+core-replace-wider	INVARIANT	NeverTakenBeforeClaim	pass
+# the new session has no claim until the turn begins on it; the process that made it has it loaded, so claim.external refuses a
+# start that names it (the row above). With that check off, a start takes it first, and the host's claim is then refused it
+core-replace-wider-no-warm	INVARIANT	OneWriter	pass
+core-replace-wider-no-warm	INVARIANT	NeverTakenBeforeClaim	fail
+# replaced before any claim on the wide session (what the code does not do). The warm check off stands for the terminal that
+# claimed it between the gate and the load, which HostStart takes in one step
+broken-replace-before-claim	INVARIANT	OneWriter	fail

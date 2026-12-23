@@ -74,6 +74,11 @@ CONSTANTS
                            \* transcript, a restart made a new process): the lane moves to that session. FALSE in the rows that do not look at it
     StartsLeft,            \* a start that takes the claim without asking the host (a raw session id, `kith-sessions claim` /
                            \* `terminal`) may name the session the chat left in a reload, not only `cur`
+    ReplaceWider,          \* session_mode.rs on_wider_load: the load under the claim reports a mode wider than the agent's. The new session takes
+                           \* the old one's place while the old claim and lock are still held (HostReplaceStore), then they are given up and the turn
+                           \* begins on the new one (HostReplaceGiveUp). FALSE in the rows that do not look at it
+    ReplaceBeforeClaim,    \* FALSE in the code: a wide load before the claim changes nothing (session_mode.rs wait_for_claim closes it and the
+                           \* start goes on to claim that session); TRUE (broken): the session is replaced there, with no claim on the old one
     LostStop,              \* W abandon / End::Room: the stop may not reach the core (core down, a refusal) and the host forgets the
                            \* turn before its resend lands: FALSE in the rows that do not look at that gap (state space)
     CoreReaps,             \* X claims.rs end_gone (the daemon's tick): a running host turn claim whose process and group are gone
@@ -217,7 +222,7 @@ TypeOK ==
     /\ sidOf \in [Terminals -> {0} \cup Sids] /\ cl \in [Sids -> Terminals \cup {"none", "app", "bot"}]
     /\ regPid \in Terminals \cup {"none"} /\ infoPid \in Terminals \cup {"none"}
     /\ hr \in {"none", "app", "bot"}
-    /\ hp \in {"none", "gated", "begun", "claimed", "locked", "running", "released", "ending", "endingLost"} /\ hcl \in {0} \cup Sids
+    /\ hp \in {"none", "gated", "begun", "claimed", "locked", "running", "stored", "released", "ending", "endingLost"} /\ hcl \in {0} \cup Sids
     /\ to \in {"none", "wrote", "rechecked", "signalled"}
     /\ lw \in {"none", "terminal", "app", "bot"} /\ sig \in {"none", "own", "foreign"}
     /\ Len(gs) + Len(hq) <= MaxSends /\ n <= MaxSends
@@ -433,6 +438,39 @@ HostReloadFresh ==
     /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, taking, to, lw, sig, n, C, eng,
                    ot, na, gate, again, pend>>
 
+\* W writer_turn.rs reload_under_claim -> session_mode.rs on_wider_load -> leave_wider_session, an engine that closes a session: the wide one
+\* is closed, its claim and lock kept; session/new answers and its id takes the old one's place in one write (hq.rs hq_set_session). Nothing
+\* has been prompted. The turn stays in working_lanes, so resolveThread answers hostBusy (hr). The new session has no claim yet: a start
+\* that does not ask the host can take it, and the host's begin is then refused it. Once per run of the model, as HostReloadFresh. An
+\* engine that can't close one is not modelled (Known gaps, checks.tsv).
+HostReplaceStore ==
+    /\ CoreWriter /\ ReplaceWider /\ hp = "locked" /\ Loaded(hcl) /\ (HostTakesLock => lk[hcl] = "host")
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {hcl} : lane' = s /\ ld' = s /\ cur' = s
+    /\ hp' = "stored" /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, hr, hcl, taking, to, lw, sig, n, C, lk,
+                   eng, ot, na, gate, again, pend>>
+
+\* W reload_under_claim: its place taken, the old session's claim and lock are given up (Rel::Replaced) and the turn begins again on the
+\* new one: hp gated, a claim and a lock of its own, then the prompt.
+HostReplaceGiveUp ==
+    /\ CoreWriter /\ hp = "stored"
+    /\ cl' = RelOwn(cl)
+    /\ lk' = (IF lk[hcl] = "host" THEN [lk EXCEPT ![hcl] = "none"] ELSE lk)
+    /\ hp' = "gated" /\ hcl' = 0
+    /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, hr, taking, to, lw, sig, n, C, eng,
+                   ot, na, gate, again, pend, ev, ld>>
+
+\* ReplaceBeforeClaim = TRUE (broken): the wide session is replaced before any claim on it was asked for, so a terminal that holds it is
+\* not asked, and the host goes on writing in the chat beside it.
+HostReplaceEarly ==
+    /\ CoreWriter /\ ReplaceBeforeClaim /\ hp = "begun" /\ Loaded(lane)
+    /\ "reloaded" \notin ev
+    /\ \E s \in Sids \ {lane} : lane' = s /\ ld' = s /\ cur' = s
+    /\ ev' = ev \cup {"reloaded"}
+    /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, gs, hq, H, taking, to, lw, sig, n, C, lk, eng,
+                   ot, na, gate, again, pend>>
+
 \* PromptFollowsClaim = FALSE (broken: what the code did before PR 2001): the prompt goes to the session the load ended on, while the
 \* claim and the lock name the old one. The engine writes under a claim that is not its own, and the conversation the core knows is
 \* not the session that has the transcript (a room's second turn is then refused as a second conversation of the epoch: R-g).
@@ -474,7 +512,7 @@ HostReport ==
 \* W abandon: a begun turn given up before it ran (the item was cancelled between begin and the prompt): the lock back,
 \* the claim stopped. The engine has not written. (Also a redeem the core refused.)
 HostGiveUp ==
-    /\ CoreWriter /\ hp \in {"claimed", "locked"}
+    /\ CoreWriter /\ hp \in {"claimed", "locked", "stored"}
     /\ cl' = RelOwn(cl) /\ lk' = (IF lk[hcl] = "host" THEN [lk EXCEPT ![hcl] = "none"] ELSE lk)
     /\ hr' = "none" /\ hp' = "none" /\ hcl' = 0
     /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, taking, to, lw, sig, n, C,
@@ -594,7 +632,7 @@ WarmKilled ==
 
 \* The stub of a process that never got to write exits (an older host's, killed by adopt's mark): its lock goes.
 StubExit ==
-    /\ CoreWriter /\ \E s \in Sids : lk[s] = "host" /\ eng /= s /\ hp \notin {"locked", "running"}
+    /\ CoreWriter /\ \E s \in Sids : lk[s] = "host" /\ eng /= s /\ hp \notin {"locked", "running", "stored"}
     /\ lk' = LkHost   \* (a stub of a process that never wrote: its registration stays until the process is killed)
     /\ UNCHANGED <<TS, sidOf, cl, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, gs, hq, H, taking, to, lw,
                    sig, n, C, eng, ot, na, gate, again, pend, ev, ld>>
@@ -622,7 +660,7 @@ HostRestartCore ==
     /\ hr' = "none" /\ hp' = "none" /\ hcl' = 0 /\ hq' = <<>> /\ gs' = <<>> /\ taking' = FALSE /\ to' = "none"
     /\ cl' = (IF RestartKeepsClaim THEN cl ELSE ClrHost(cl))
     /\ forgotten' = FALSE /\ dirty' = FALSE /\ again' = FALSE /\ pend' = TRUE
-    /\ ev' = ev \cup {"restart"} \cup (IF hp = "locked" THEN {"restartlocked"} ELSE {})
+    /\ ev' = ev \cup {"restart"} \cup (IF hp \in {"locked", "stored"} THEN {"restartlocked"} ELSE {})
     /\ UNCHANGED <<TS, sidOf, regPid, regSid, hooked, ghost, infoPid, infoSid, cur, lane, lw, sig, n, staleKv, lk, eng,
                    ot, na, gate, ld>>
 
@@ -894,7 +932,7 @@ Scan ==
 
 Next ==
     \/ AppGate \/ BotGate_ \/ Enqueue \/ HostStart \/ HostWake \/ HostClaim \/ HostEnd \/ HostRestart
-    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostReloadFresh \/ HostPromptsFresh \/ HostFinish \/ HostReport
+    \/ HostGateRead \/ HostSettleOwn \/ HostClaimNext \/ HostTake \/ HostRedeem \/ HostPromptsOther \/ HostReloadFresh \/ HostReplaceStore \/ HostReplaceGiveUp \/ HostReplaceEarly \/ HostPromptsFresh \/ HostFinish \/ HostReport
     \/ HostGiveUp \/ HostAbandon \/ HostKill \/ HostSettle \/ HostSettleLost \/ StubDiesAlone \/ HostKilled \/ EngineDied \/ HostDied
     \/ WarmKilled \/ StubExit \/ OffTurnWrite \/ OffTurnKilled \/ HostRestartCore \/ HostAdopt \/ OrphanGone \/ GateFlip
     \/ \E s \in Sids : CoreReap(s)
@@ -1022,6 +1060,10 @@ NeverStopLost == "stoplost" \notin ev
 NeverReaped == "reaped" \notin ev
 NeverReloaded == "reloaded" \notin ev
 NeverRunsAfterReload == ~(hp = "running" /\ "reloaded" \in ev)
+NeverStored == hp /= "stored"
+\* The new session is taken by a start before the host's claim on it (which is then refused it: OneWriter in the same rows).
+NeverTakenBeforeClaim ==
+    ~(hp \in {"stored", "gated"} /\ "reloaded" \in ev /\ \E t \in Terminals : TS[t] \in {"launching", "idle"} /\ sidOf[t] = lane)
 NeverDied == "died" \notin ev
 NeverKilled == "killed" \notin ev
 NeverFailover == "failover" \notin ev
