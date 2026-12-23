@@ -122,7 +122,8 @@ private struct DebugHooks: ViewModifier {
     @State private var shareScreen: String?
     /// The share extension's composer over the app (`share-ext-<opening>-<content>`, see ShareDemo).
     @State private var shareExtScreen: String?
-    /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
+    /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`), a used invite (`invitee-used`,
+    /// `-in` signed in, `-other` refused) and a failed sign-in (`invitee-signin-error`).
     @State private var inviteeJoinScreen: String?
     /// The bot guest demo shots (`bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
@@ -198,8 +199,15 @@ private struct DebugHooks: ViewModifier {
             if inviteeJoinScreen == "invitee-wait" {
                 InviteWaitView(owner: "Kai", items: DemoScreens.inviteeDemoItems).padding(24).frame(maxHeight: .infinity, alignment: .top)
                     .background(Palette.background)
+            } else if inviteeJoinScreen == "invitee-used-other" {
+                InviteOtherAccountView(items: DemoScreens.inviteeDemoItems, inviter: "Kai", email: "ben@fastmail.com")
+                    .environment(app.account)
             } else {
-                InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
+                InvitePreviewView(
+                    model: DemoScreens.inviteePreviewModel(used: inviteeJoinScreen?.hasPrefix("invitee-used") == true),
+                    signedIn: inviteeJoinScreen == "invitee-used-in", showsApple: true,
+                    demoError: inviteeJoinScreen == "invitee-signin-error" ? "Couldn't sign in. Check your connection and try again." : nil,
+                    demoEmail: "ben@fastmail.com", join: {})
                     .environment(app.account)
             }
         }
@@ -365,7 +373,8 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
+                case "invitee-invite", "invitee-wait", "invitee-used", "invitee-used-in", "invitee-used-other", "invitee-signin-error":
+                    inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
                 case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts", "person-mute", "person-muted": personScreen = screen
@@ -657,13 +666,14 @@ final class AppStore {
             openContact(code: code)
             return
         }
-        if InviteLink.isPageLink(url) {
-            // Only `/i/...` paths are ours; any other https link stays ignored.
-            guard let invite = InviteLink(url, scheme: AppEnvironment.current.urlScheme) else {
-                accounts.lastError = "That invite link isn't valid. Ask for a new one."
-                return
-            }
+        if url.scheme?.lowercased() == "https", let invite = InviteLink(url, scheme: AppEnvironment.current.urlScheme) {
+            // `/i/...`, or a pasted `/join` with its invite in the fragment.
             joinInvite(invite)
+            return
+        }
+        if InviteLink.isPageLink(url) {
+            // A broken `/i/...` link says so; any other https link stays ignored.
+            accounts.lastError = "That invite link isn't valid. Ask for a new one."
             return
         }
         guard let scheme = url.scheme, AppEnvironment.current.accepts(scheme: scheme) else { return }
