@@ -53,8 +53,9 @@ extension DemoScreens {
         case "connect": connecting = true
         case "waiting": connecting = true; phase = .waiting(link)
         case "toolong": connecting = true; phase = .tooLong(link)
-        case "done": connecting = true; phase = .done(email: demoEmail, refused: [])
-        case "done-refused": connecting = true; phase = .done(email: demoEmail, refused: ["product-lead"])
+        case "done": connecting = true; phase = .done(email: demoEmail, failed: [])
+        case "done-refused": connecting = true; phase = .done(email: demoEmail, failed: [.init(agent: "product-lead", refusal: "Kai turned this off.")])
+        case "done-none": connecting = true; phase = .done(email: demoEmail, failed: [.init(agent: "designer", refusal: "Kai turned this off."), .init(agent: "product-lead", refusal: nil)])
         case "failed": connecting = true; phase = .failed
         case "connecting": accounts = [account(.connecting)]
         case "connected": accounts = [account(.connected, using: ["designer"])]
