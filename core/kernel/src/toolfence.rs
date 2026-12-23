@@ -1,14 +1,107 @@
 //! `kith kernel toolfence`: the `PreToolUse` hook that lets a run that is not the owner's call only a fixed list of tools.
-//! `kernel/lib/kith_toolfence.py` is the same rule for the bash launcher.
+//! Such a run uses the owner's Claude login, so a built-in tool nobody thought about (artifacts, cloud tasks, his other
+//! sessions, anything a later Claude Code adds) reaches his account: the list says what passes and everything else is
+//! refused. It has no matcher, so it sees every call, and takes no arguments. The hook JSON comes on stdin; the output is a
+//! deny decision (one JSON line) or nothing. `kernel/lib/kith_toolfence.py` is the same rule for the bash launcher.
+
+use serde_json::Value;
+
+use crate::readfence::deny;
+
+const COULD_NOT_RUN: &str = "the tool check could not run, so this call is refused";
+/// Follows the tool's name in a refusal. The second sentence: a model told "no" may still say it arranged the thing.
+const REFUSAL: &str = " is not available in this run. Do not tell the person that a reminder, a schedule, a page or a message to someone else was set up with it.";
+
+/// The built-in tools such a run may call. `Agent` and `Task` are not here: [`run`] looks at their input.
+pub const ALLOWED: &[&str] = &[
+    "AskUserQuestion",
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "Edit",
+    "MultiEdit",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "LS",
+    "ListMcpResourcesTool",
+    "ReadMcpResourceTool",
+    "NotebookEdit",
+    "NotebookRead",
+    "Read",
+    "ReportFindings",
+    "Skill",
+    "StructuredOutput",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskUpdate",
+    "TaskOutput",
+    "TaskStop",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// Bare names for a guest's `permissions.deny`, so the model is not offered them. This only hides: the hook enforces.
+pub const HIDDEN: &[&str] = &[
+    "Artifact",
+    "ArtifactData",
+    "ArtifactComments",
+    "RemoteTrigger",
+    "ListAgents",
+    "SendMessage",
+    "PushNotification",
+    "SavePlugin",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "ScheduleWakeup",
+    "Workflow",
+    "Monitor",
+    "EnterWorktree",
+    "ExitWorktree",
+];
+
+fn allowed(tool: &str, input: Option<&Value>) -> bool {
+    // A guest run has strict MCP config, so a server it sees is one Kith gave it (the host adds some after the launch, so
+    // they are not listed here). The account's claude.ai connectors are the exception.
+    if tool.starts_with("mcp__") {
+        return !tool.starts_with("mcp__claude_ai_");
+    }
+    // A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
+    if tool == "Agent" || tool == "Task" {
+        return input.and_then(Value::as_object).is_some_and(|i| {
+            matches!(i.get("isolation"), None | Some(Value::Null))
+                || i.get("isolation").and_then(Value::as_str) == Some("worktree")
+        });
+    }
+    ALLOWED.contains(&tool)
+}
 
 /// The hook JSON on stdin; the output is a deny decision (one JSON line) or nothing.
-pub fn run(_stdin: &[u8]) -> String {
-    String::new()
+pub fn run(stdin: &[u8]) -> String {
+    let payload: Option<Value> = serde_json::from_slice(stdin).ok();
+    let call = payload.as_ref().and_then(Value::as_object);
+    let Some((call, tool)) = call.and_then(|c| {
+        let tool = c.get("tool_name")?.as_str()?;
+        (!tool.is_empty()).then_some((c, tool))
+    }) else {
+        return deny(COULD_NOT_RUN);
+    };
+    if allowed(tool, call.get("tool_input")) {
+        String::new()
+    } else {
+        deny(&format!("{tool}{REFUSAL}"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::run;
 
