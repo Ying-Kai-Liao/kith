@@ -286,7 +286,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A finished upload of `secret.txt` in a folder of its own, which the tests then point a link at.
     #[cfg(unix)]
+    fn elsewhere() -> (PathBuf, String) {
+        let root = tmp();
+        let id = uuid::Uuid::new_v4().to_string();
+        append(&root, &id, "secret.txt", 0, b"secret", true, Uploader::Guest("ann")).expect("upload");
+        (root, id)
+    }
+
+    #[cfg(unix)]
+    fn refused(root: &Path, id: &str) {
+        assert!(resolve(root, id).is_err(), "resolve");
+        assert!(read(root, id, 0, 100).is_err(), "read");
+        assert_eq!(uploaded_by(root, id), None, "a mark read through a link");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_upload_folder_is_not_read() {
+        let (other, theirs) = elsewhere();
+        let root = tmp();
+        std::fs::create_dir_all(&root).expect("root");
+        let id = uuid::Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(other.join(&theirs), root.join(&id)).expect("link");
+        refused(&root, &id);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_uploads_folder_is_not_read() {
+        let (other, theirs) = elsewhere();
+        let root = tmp();
+        std::os::unix::fs::symlink(&other, &root).expect("link");
+        refused(&root, &theirs);
+        let _ = std::fs::remove_file(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_not_read() {
+        let (other, theirs) = elsewhere();
+        let root = tmp();
+        let id = uuid::Uuid::new_v4().to_string();
+        std::fs::create_dir_all(root.join(&id)).expect("dir");
+        std::os::unix::fs::symlink(other.join(&theirs).join("secret.txt"), root.join(&id).join("a.txt")).expect("link");
+        assert!(resolve(&root, &id).is_err(), "resolve");
+        assert!(read(&root, &id, 0, 100).is_err(), "read");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// The data folder itself may sit behind a link (macOS's /var).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_above_the_uploads_folder_is_fine() {
+        let (real, link) = (tmp(), tmp());
+        std::fs::create_dir_all(&real).expect("real");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let root = link.join("uploads");
+        let id = uuid::Uuid::new_v4().to_string().to_uppercase();
+        append(&root, &id, "a.txt", 0, b"hi", true, Uploader::Guest("ann")).expect("upload");
+        assert_eq!(read(&root, &id, 0, 100).expect("read"), (b"hi".to_vec(), 2));
+        assert_eq!(uploaded_by(&root, &id).as_deref(), Some("ann"));
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&real);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_file_or_folder_is_refused() {

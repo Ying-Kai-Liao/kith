@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::agent::bot::Cmd;
 use crate::api::devices::Caller;
 use crate::channels::hq::TEST_ENV;
 use crate::hub::Hub;
@@ -130,6 +131,18 @@ impl Rig {
         self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned()
     }
 
+    /// A bot of `person` whose commands come to the test instead of its actor.
+    pub fn tapped_bot(&self, person: &str) -> tokio::sync::mpsc::UnboundedReceiver<Cmd> {
+        let cfg: BotConfig = serde_json::from_value(json!({
+            "id": "", "name": person, "backend": "claude", "cwd": self.dir.to_string_lossy(),
+            "person": person, "permission": "default", "tasks": false, "connectors": [], "skills": [],
+        }))
+        .unwrap();
+        let id = self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+        assert_eq!(self.hub.store.bot(&id).unwrap().unwrap().config.person.as_deref(), Some(person));
+        self.hub.tap(&id)
+    }
+
     pub fn posts(&self) -> Vec<(String, Value)> {
         self.fake.posts.lock().unwrap().clone()
     }
@@ -144,6 +157,11 @@ impl Drop for Rig {
         *TEST_BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         TEST_ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
+}
+
+/// Whether a tapped bot was told to check its project again since the last look.
+pub fn rechecked(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> bool {
+    std::iter::from_fn(|| commands.try_recv().ok()).fold(false, |seen, cmd| seen || matches!(cmd, Cmd::RecheckProject))
 }
 
 async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
