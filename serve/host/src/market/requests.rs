@@ -540,6 +540,15 @@ mod tests {
         });
         // Meanwhile ann loses the agent and bo is revoked.
         rig.auth(&["member", "house", "ann", "--rm"]);
+        // A revoke sets aside the rows this host holds; kith-auth still says yes, so this is what stops bo's message.
+        let membership = crate::store::Membership {
+            membership_id: "m1".into(),
+            user_id: "u1".into(),
+            person_id: "bo".into(),
+            invite_id: "i1".into(),
+            created_at: 0,
+        };
+        hub.store.add_membership(&membership).unwrap();
         hub.store.suspend_person("bo").unwrap();
         agent_signed_in(hub, "fixture").await.unwrap();
         let status = |id: &str| hub.store.entry(id).unwrap().data["status"].clone();
