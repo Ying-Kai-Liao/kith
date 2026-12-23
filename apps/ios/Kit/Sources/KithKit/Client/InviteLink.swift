@@ -1,7 +1,8 @@
 import Foundation
 
 /// An invite link, `kith://invite?c=<computerId>&i=<inviteId>&t=<token>` or the page link people paste,
-/// `https://<host>/i/<computerId>/<inviteId>#t=<token>` (the token only ever in the fragment).
+/// `https://<host>/i/<computerId>/<inviteId>#t=<token>` (the token only ever in the fragment). Links already sent as
+/// `https://<host>/join#c=<computerId>&i=<inviteId>&t=<token>` are read too; `/join` is not a universal link.
 /// `token` is the secret from the link: it goes to the owner's computer only, never to the cloud and never into a log.
 public struct InviteLink: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let computerId: ComputerID
@@ -34,13 +35,21 @@ public struct InviteLink: Hashable, Sendable, CustomStringConvertible, CustomDeb
               let urlScheme = url.scheme?.lowercased() else { return nil }
         let c, i, t: String
         if urlScheme == "https" {
-            // A page link, as on desktop: any host, `/i/<c>/<i>` with an optional trailing slash, token from `#t=` only.
-            let path = parts.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            guard path.count == 4 || (path.count == 5 && path[4].isEmpty), path[0].isEmpty, path[1] == "i",
-                  let fragment = parts.percentEncodedFragment,
-                  let token = URLComponents(string: "?" + fragment)?.queryItems?.first(where: { $0.name == "t" })?.value
-            else { return nil }
-            (c, i, t) = (path[2], path[3], token)
+            // A page link, as on desktop: any host, `/i/<c>/<i>` with `#t=`, or `/join` with `#c=&i=&t=`; an optional
+            // trailing slash. The token comes from the fragment only.
+            var path = parts.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            if path.count > 1, path.last == "" { path.removeLast() }
+            guard let fragment = parts.percentEncodedFragment,
+                  let items = URLComponents(string: "?" + fragment)?.queryItems else { return nil }
+            func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+            guard let token = value("t") else { return nil }
+            if path == ["", "join"] {
+                guard let cc = value("c"), let ii = value("i") else { return nil }
+                (c, i, t) = (cc, ii, token)
+            } else {
+                guard path.count == 4, path[0].isEmpty, path[1] == "i" else { return nil }
+                (c, i, t) = (path[2], path[3], token)
+            }
         } else {
             guard urlScheme == scheme.lowercased(), url.host()?.lowercased() == "invite",
                   let items = parts.queryItems else { return nil }
@@ -57,11 +66,12 @@ public struct InviteLink: Hashable, Sendable, CustomStringConvertible, CustomDeb
         url.scheme?.lowercased() == "https" && (url.path == "/i" || url.path.hasPrefix("/i/"))
     }
 
-    /// A pasted invite: trimmed text that is an `https://kithbot.app/i/...` link, or nil for anything else.
+    /// A pasted invite: trimmed text that is a kithbot.app `/i/...` link or a complete `/join` one, or nil for anything else.
     /// Stricter than opening a link from outside, since the clipboard can hold any URL.
     public static func pasted(_ text: String) -> URL? {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              isPageLink(url), url.host()?.lowercased() == "kithbot.app" else { return nil }
+              url.host()?.lowercased() == "kithbot.app",
+              isPageLink(url) || (url.scheme?.lowercased() == "https" && InviteLink(url, scheme: "") != nil) else { return nil }
         return url
     }
 

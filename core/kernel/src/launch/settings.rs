@@ -12,7 +12,7 @@
 #![allow(clippy::many_single_char_names)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -246,29 +246,51 @@ fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>
     }
 }
 
-/// The upload folder of the group room a boxed run is in: `KITH_ROOM_FILES` when it is an existing folder at `bots/<room>/uploads`
-/// for the room `KITH_ROOM` names (real path; the host's word about where its data is, held to that shape so it can't name any
-/// other folder), else empty. Never another room's folder, nor `bots` itself.
-fn room_files_dir(env: &dyn Fn(&str) -> Option<String>) -> String {
-    let room = env("KITH_ROOM").unwrap_or_default();
-    let Some(dir) = env("KITH_ROOM_FILES").filter(|d| is_dir(d)) else {
-        return String::new();
-    };
-    if room.is_empty() || room.contains(['/', '\\']) || room.starts_with('.') {
-        return String::new();
+/// `item` as an upload folder, `<holder>/uploads/<uuid>`: an existing folder that is not itself a link and whose real path has
+/// that shape too. Its real path and the real holder, else None. Who may name which holder is the caller's rule.
+fn upload_folder(item: &str) -> Option<(PathBuf, PathBuf)> {
+    // Without a trailing `/` or `.`, which would follow a link before it is looked at.
+    let given: PathBuf = Path::new(item).components().collect();
+    if !given.is_absolute() || !fs::symlink_metadata(&given).is_ok_and(|m| m.is_dir()) {
+        return None;
     }
-    let real = realpath(Path::new(&dir));
+    let real = realpath(&given);
+    let uploads = real.parent()?;
+    if !is_uuid(real.file_name()?.to_str()?) || uploads.file_name()? != "uploads" {
+        return None;
+    }
+    let holder = uploads.parent()?.to_path_buf();
+    Some((real, holder))
+}
+
+/// Whether `name` is a UUID in its hyphenated form, in either case.
+fn is_uuid(name: &str) -> bool {
+    name.len() == 36
+        && name.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// The upload folders of the group room a boxed run is in: each line of `KITH_ROOM_FILES` that is an upload folder at
+/// `bots/<room>/uploads/<uuid>` for the room `KITH_ROOM` names (the host's word about which files the turn's people may see,
+/// held to that shape so it can't name any other folder). A line that isn't opens nothing, so neither does the upload folder
+/// itself. Never another room's folder, nor `bots` itself.
+fn room_files_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let room = env("KITH_ROOM").unwrap_or_default();
+    if room.is_empty() || room.contains(['/', '\\']) || room.starts_with('.') {
+        return vec![];
+    }
     let named =
         |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
-    let room_dir = real.parent();
-    if named(Some(&real), "uploads")
-        && named(room_dir, &room)
-        && named(room_dir.and_then(Path::parent), "bots")
-    {
-        s(&real)
-    } else {
-        String::new()
-    }
+    let listed = env("KITH_ROOM_FILES").unwrap_or_default();
+    dedup(
+        listed
+            .lines()
+            .filter_map(upload_folder)
+            .filter(|(_, holder)| named(Some(holder), &room) && named(holder.parent(), "bots"))
+            .map(|(dir, _)| s(&dir)),
+    )
 }
 
 /// The folder of the `inbox:` file the role declares in capabilities.yaml (`~/` is the user's home), as written and
@@ -755,16 +777,14 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
-    // A boxed run in a group room reads that room's files; one whose grant lets it edit without asking (the member preset's
-    // `acceptEdits`, "Can work") may also leave its outputs there. Another mode, "Can ask", only reads (a write is a card).
-    let room_files = if owner {
-        String::new()
+    // A boxed run in a group room reads the room files the host named for this turn and writes none of them, in any mode: a
+    // write could swap a posted file for a link. Claude alone serves such a run; another engine's `add_dirs` can be a write
+    // set, so it gets none.
+    let room_files = if owner || !i.claude {
+        vec![]
     } else {
-        room_files_dir(&env)
+        room_files_dirs(&env)
     };
-    if !room_files.is_empty() && m.mode == "acceptEdits" {
-        writable.push(room_files.clone());
-    }
     let caps = fs::read(i.pkg.join("capabilities.yaml"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
@@ -849,9 +869,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         if kith_real != kernel {
             dirs.push(kith_real.clone());
         }
-        if !room_files.is_empty() {
-            dirs.push(room_files.clone());
-        }
+        dirs.extend(room_files.iter().cloned());
         if !i.project.is_empty()
             && room_project_shared(i.project, i.env)
             && is_dir(&format!("{state}/projects/{}", i.project))
@@ -1277,6 +1295,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 cwd: &cwd,
                 dirs: &dirs,
                 run_outbox: &run_outbox,
+                room_files: &room_files,
                 deny_rules: &deny_rules,
                 writable_all: &writable_all,
                 kernel: &kernel,
@@ -1504,6 +1523,8 @@ struct GuestCtx<'a> {
     cwd: &'a str,
     dirs: &'a [String],
     run_outbox: &'a str,
+    /// The room upload folders among `dirs`: read only, and their upload folder is closed to writes whole.
+    room_files: &'a [String],
     deny_rules: &'a [String],
     writable_all: &'a [String],
     kernel: &'a str,
@@ -1688,10 +1709,17 @@ fn guest_sandbox(
     let allow_read = dedup(allow);
 
     // Writes: rule W and the secrets are denied on top, also below the folders that are allowed (deny beats allow).
+    // The room's upload folders are left out of the per-folder rules: one tree over each's `uploads` (below) covers all
+    // of them, and there may be 200, each rule one more on the engine's command line.
     let folders: Vec<String> = allow_write
         .iter()
         .cloned()
-        .chain(read_dirs.iter().filter(|d| !d.is_empty()).cloned())
+        .chain(
+            read_dirs
+                .iter()
+                .filter(|d| !d.is_empty() && !g.room_files.contains(d))
+                .cloned(),
+        )
         .collect();
     let writable: Vec<String> = allow_write
         .iter()
@@ -1707,6 +1735,11 @@ fn guest_sandbox(
         s(&p.store),
     ]
     .into_iter()
+    .chain(dedup(
+        g.room_files
+            .iter()
+            .filter_map(|d| Path::new(d).parent().map(s)),
+    ))
     .filter(|x| !x.is_empty())
     // A folder that holds something writable (the agent folder holds the person memory) is not denied whole.
     .filter(|x| {

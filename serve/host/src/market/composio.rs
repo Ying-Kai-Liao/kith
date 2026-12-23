@@ -101,7 +101,7 @@ fn save(store: &Store, c: &Config) -> Result<()> {
 /// to is only logged: the vault is the truth and the next vault open rebuilds the catalog.
 fn publish(store: &Store, connections: &[Connection]) {
     match super::catalog::write_composio(store, super::catalog::composio_entries_in(store, connections)) {
-        Ok(Some(entries)) => super::mirror::refresh(&entries),
+        Ok(Some(entries)) => super::mirror::refresh(store, &entries),
         Ok(None) => {}
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the Composio apps in the catalog"),
     }

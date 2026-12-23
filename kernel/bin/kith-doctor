@@ -631,7 +631,7 @@ def connectors():
             c = json.loads(f.read_text()).get('connector')
         except (OSError, ValueError, AttributeError):
             continue
-        if isinstance(c, dict):
+        if isinstance(c, dict) and not c.get('guestOnly'):   # a guest's own app is in no catalog of the owner's
             mirrored[f.stem] = c
     items, why = host_connectors()
     if items is None:
