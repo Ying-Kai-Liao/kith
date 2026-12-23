@@ -3239,6 +3239,13 @@ fn a_room_message_that_is_run_again_is_told_once_after_a_restart() {
 /// session left behind.
 #[test]
 fn a_lost_session_keeps_its_own_notice_beside_a_lingering_key() {
+    // Another account's replacement, and another session of this one.
+    for left in ["claude:backup\t*", "\ta-session-that-was-replaced"] {
+        a_lost_session_beside(left);
+    }
+}
+
+fn a_lost_session_beside(left: &str) {
     let mut host = a_hosts_runtime();
     let (mut rig, before) = host.block_on(async {
         let rig = test_rig();
@@ -3261,7 +3268,7 @@ fn a_lost_session_keeps_its_own_notice_beside_a_lingering_key() {
         }
     }
     let key = crate::store::lane_key("moved-off", "a", &Lane::main("a"));
-    rig.hub.store.kv_set(&key, "a-session-of-another-account").unwrap();
+    rig.hub.store.kv_set(&key, left).unwrap();
     host = a_hosts_runtime();
     host.block_on(async {
         start_a_new_host(&mut rig);
@@ -3318,3 +3325,7 @@ fn a_cut_off_routine_run_has_its_own_notice_and_no_other() {
         assert_eq!(said(&rig, "a", Some(&root))[before.1.len()..], [""; 0]);
     });
 }
+
+#[cfg(test)]
+#[path = "writer_thread_backup_tests.rs"]
+mod thread_backup_tests;

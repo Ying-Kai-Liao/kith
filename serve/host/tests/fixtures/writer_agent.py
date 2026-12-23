@@ -16,6 +16,8 @@ What was done to which session is in events.jsonl.
 
 A folder with a file `hang-once` holds the next prompt as HANG does.
 
+A folder with a file `limit-once` answers its next prompt as an account out of usage would (and removes the file).
+
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
 
 A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
@@ -71,6 +73,14 @@ def prompt(m):
         log.write(json.dumps(text) + "\n")
     event("prompt", session)
     open("transcript-" + session, "a").close()
+    if os.path.exists("limit-once"):
+        # The account is out of usage before the turn did anything: Claude's rejected rate-limit update, then the error, once.
+        os.remove("limit-once")
+        info = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": int(time.time()) + 3600}
+        send({"method": "session/update", "params": {"sessionId": session, "update": {
+            "sessionUpdate": "usage_update", "used": 1, "size": 200000, "_meta": {"_claude/rateLimit": info}}}})
+        send({"id": m["id"], "error": {"code": -32603, "message": "Internal error", "data": {"errorKind": "rate_limit"}}})
+        return
     if "DIE" in text:
         os._exit(3)
     if "FAIL" in text:

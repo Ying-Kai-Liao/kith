@@ -489,24 +489,31 @@ impl Actor {
         }
     }
 
-    /// Where it is kept that `slot`'s chat was moved off a wider session and the new one has not been prompted: `*`
-    /// until there is one, then its id. In the store, so it outlives a parked start, a retired actor and a restart.
+    /// Where it is kept that `slot`'s chat was moved off a wider session and the new one has not been prompted: the
+    /// login account it was on, a tab, then `*` until there is one and then its id. In the store, so it outlives a
+    /// parked start, a retired actor and a restart. Another account's is not read: its sessions are others.
     fn moved_off_key(&self, slot: Option<&str>) -> String {
         lane_key("moved-off", &session_owner(&self.cfg), &self.lane_of(slot))
     }
 
     pub(super) fn moved_off(&self, slot: Option<&str>) -> Option<String> {
-        self.hub.store.kv_get(&self.moved_off_key(slot)).filter(|s| !s.is_empty())
+        let kept = self.hub.store.kv_get(&self.moved_off_key(slot))?;
+        let (on, moved) = kept.split_once('\t')?;
+        (on == self.serving.as_deref().unwrap_or_default() && !moved.is_empty()).then(|| moved.to_owned())
     }
 
+    /// `value` empty: over.
     fn set_moved_off(&self, slot: Option<&str>, value: &str) {
-        self.set_lane_note(&self.moved_off_key(slot), value);
+        let on = self.serving.as_deref().unwrap_or_default();
+        let kept = if value.is_empty() { String::new() } else { format!("{on}\t{value}") };
+        self.set_lane_note(&self.moved_off_key(slot), &kept);
     }
 
     /// The chat starts over (New session, another folder, another login account): nothing of the old session is told
     /// to what comes next.
     pub(super) fn forget_moved_off(&self, slot: Option<&str>) {
-        if self.moved_off(slot).is_some() {
+        // Whichever account's.
+        if self.hub.store.kv_get(&self.moved_off_key(slot)).is_some_and(|v| !v.is_empty()) {
             self.set_moved_off(slot, "");
         }
         self.forget_cut_off(slot);
