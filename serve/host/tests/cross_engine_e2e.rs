@@ -413,7 +413,12 @@ async fn a_new_thread(own: Own, when: When) {
             .all(|l| !s.made_by(other).iter().any(|m| *l["params"]["sessionId"].as_str().unwrap() == **m)),
         "no session of the other engine was loaded by the own"
     );
-    assert_eq!(s.backup_launches(), vec![other.to_owned()], "hq was asked for the entry once");
+    // Asked for each session the entry starts or loads: the chat's own (when the mark came first) and the thread's.
+    assert_eq!(
+        s.backup_launches(),
+        vec![other.to_owned(); 1 + early],
+        "hq was asked for the entry once per session started"
+    );
     let notices = s.notices().await;
     assert!(notices.iter().all(|n| !n.contains("moved under the turn")), "{notices:?}");
     s.core_is_whole(3);
