@@ -517,14 +517,14 @@ fn nobody_seated_asked_is_never_wider_than_any_seated_persons_turn() {
     }
     assert_eq!(both.mode, "default");
     assert_eq!(both.deny, ["t"]);
-    assert!(both.domains.is_empty());
+    assert_eq!(both.domains, Vec::<String>::new());
 }
 
 #[test]
 fn nobody_seated_asked_is_a_seated_persons_grant_when_one_other_asked() {
     // one seat who is given the agent: a turn nobody asked for is that seat's grant, as another's turn is
     let jas = given("jas");
-    let g = grant_in("scout", &[jas.clone()], Asked::Nobody).unwrap();
+    let g = grant_in("scout", std::slice::from_ref(&jas), Asked::Nobody).unwrap();
     let a = grant_in("scout", &[jas, given("ann")], Asked::Seat(1)).unwrap();
     assert_eq!((g.mode, g.trusted), (a.mode, a.trusted));
 }
