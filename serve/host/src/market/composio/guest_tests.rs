@@ -995,3 +995,51 @@ async fn an_end_that_cannot_reach_the_core_is_an_error_so_a_forget_changes_nothi
     assert!(own_accounts::end_marks(&core, "ben-now").await.is_err());
     assert!(guest::read_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef").unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_use_is_refused_unless_the_guests_next_run_could_get_the_server() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let store = guest_store();
+    let mut tables = view();
+    tables["profiles"][format!("{CONNECTOR}/g-1").as_str()] = json!({"person": "ben-now", "by_person": true});
+    tables["profile_incs"][format!("{CONNECTOR}/g-1").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables.clone());
+    let ready = async |core: &FakeCore, agent: &str| {
+        own_accounts::ready_for_use(&store, core, "ben", agent, CONNECTOR).await.map_err(|e| e.to_string())
+    };
+    // no sign-in beside the profile on this computer
+    assert!(ready(&core, "designer").await.unwrap_err().contains("no longer works"));
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    assert_eq!(ready(&core, "designer").await, Ok(()));
+    assert_eq!(store.kv_get("composio.guest_apps").unwrap(), json!([CONNECTOR]).to_string());
+    assert!(ready(&core, "coder").await.unwrap_err().contains("isn't shared with you"));
+    let mut off = tables.clone();
+    off["members"]["designer"]["ben-now"] = json!({});
+    assert!(ready(&FakeCore::new(off), "designer").await.unwrap_err().contains("turned off"));
+    assert!(ready(&FakeCore::new(view()), "designer").await.unwrap_err().contains("Connect your Google Drive first"));
+    drop(fake);
+    let _gone = Fake::start(drive_fake("EXPIRED")).await;
+    assert!(ready(&core, "designer").await.unwrap_err().contains("signed out"));
+}
+
+#[tokio::test]
+async fn the_app_stays_while_any_guest_holds_it_and_goes_with_the_last() {
+    let store = guest_store();
+    let mut tables = view();
+    for (n, who) in [(1, "ben-now"), (2, "amy"), (3, "cat")] {
+        let profile = format!("{CONNECTOR}/g-{n}");
+        tables["profiles"][profile.as_str()] = json!({"person": who, "by_person": true});
+        tables["profile_incs"][profile.as_str()] = json!("0123456789abcdef");
+    }
+    // cat was removed: their account is closing and counts no more
+    tables["closing_profiles"][format!("{CONNECTOR}/g-3").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables);
+    let apps = || store.kv_get("composio.guest_apps").unwrap_or_default();
+    let held = json!([CONNECTOR]).to_string();
+    own_accounts::sync_apps(&store, &core).await.unwrap();
+    assert_eq!(apps(), held);
+    own_accounts::disconnect(&store, &core, "ben-now", &format!("{CONNECTOR}/g-1")).await.unwrap();
+    assert_eq!(apps(), held, "amy still holds it");
+    own_accounts::disconnect(&store, &core, "amy", &format!("{CONNECTOR}/g-2")).await.unwrap();
+    assert_eq!(apps(), "[]", "only a closing account is left");
+}

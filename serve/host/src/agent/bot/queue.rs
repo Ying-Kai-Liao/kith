@@ -529,7 +529,7 @@ impl Actor {
             self.notice(&none.0, NoticeStyle::Info);
         } else if let Some(refused) = e.downcast_ref::<crate::agent::hq::Refused>() {
             // The kernel said no for this person (not a member any more, or over their budget): it says why.
-            self.notice(&format!("Couldn't run this agent for you: {refused}"), NoticeStyle::Error);
+            self.notice(&crate::limits::refusal_notice(&self.hub.store, &self.cfg, &refused.0), NoticeStyle::Error);
             // At their budget: the owner gets a card in this chat to add to it.
             crate::limits::guest_refused(
                 self.hub.clone(),
