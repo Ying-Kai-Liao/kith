@@ -2,7 +2,7 @@ import KithKit
 import SwiftUI
 
 // The guest's screens for their own accounts (design: guest-accounts/design.md, "Ben (guest), iOS"). Copy lives in
-// `OwnAccountWords`; the state each row shows is `OwnAccountsModel.state`.
+// `OwnAccountWords`; the state each row, and the account page, shows is `OwnAccountsModel.state`.
 
 extension OwnService: Identifiable {
     public var id: String { connector }
@@ -404,7 +404,7 @@ public struct OwnAccountPage: View {
     }
 
     private var account: HostContract.OwnAccount? { model.account(service.connector) }
-    private var signedOut: Bool { account?.state == .signedOut }
+    private var state: OwnAccountRowState { model.state(connector: service.connector) }
 
     public var body: some View {
         PageScroll {
@@ -414,12 +414,19 @@ public struct OwnAccountPage: View {
                 statusLine
             }
             .frame(maxWidth: .infinity)
-            if signedOut { alert }
+            switch state {
+            case .signedOut: signedOutCard
+            case .failed: failedCard
+            case .notConnected: Button("Connect", action: reconnect).buttonStyle(.secondary).frame(maxWidth: .infinity)
+            case .connected, .connecting, .turnedOff: EmptyView()
+            }
             PageSection("Use with") {
                 PageGrid {
                     ForEach(model.agents, id: \.agent) { entry in
                         if entry.allowed {
-                            let on = account?.usedBy.contains(entry.agent) ?? false
+                            // A sign-in that isn't there yet, or never finished, is used by nobody.
+                            let kept = account?.state == .connected || account?.state == .signedOut
+                            let on = kept && account?.usedBy.contains(entry.agent) == true
                             HStack(spacing: 14) {
                                 Text(name(entry.agent)).font(.body.weight(.medium)).foregroundStyle(Palette.text)
                                 Spacer(minLength: 0)
@@ -451,12 +458,15 @@ public struct OwnAccountPage: View {
                 PageFooter(OwnAccountWords.accountFooter(owner: owner))
             }
             if let error = model.error { PageErrorLine(error) }
-            Button { confirming = true } label: {
-                Text("Disconnect \(service.name)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+            // Whatever the switches say, an account that exists can be disconnected. A failed one holds no sign-in.
+            if let account, account.state != .failed {
+                Button { confirming = true } label: {
+                    Text("Disconnect \(service.name)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
+                        .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(working)
             }
-            .buttonStyle(.plain)
-            .disabled(working)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ScreenHeader { BackButton(label: owner, action: back) } title: { EmptyView() } trailing: { EmptyView() }
@@ -474,29 +484,39 @@ public struct OwnAccountPage: View {
         }
     }
 
-    @ViewBuilder private var statusLine: some View {
-        if signedOut {
-            HStack(spacing: 6) {
-                Circle().fill(Palette.attention).frame(width: 8, height: 8)
-                Text("Signed out at Google").font(.subheadline).foregroundStyle(Palette.secondary)
-            }
-        } else {
-            HStack(spacing: 6) {
-                Circle().fill(Palette.added).frame(width: 8, height: 8)
-                Text(account?.email.map { "Connected · \($0)" } ?? "Connected").font(.subheadline).foregroundStyle(Palette.secondary)
-            }
+    /// Green only when connected.
+    private var statusLine: some View {
+        let (dot, words): (Color, String) = switch state {
+        case .connected(let email, _): (Palette.added, email.map { "Connected · \($0)" } ?? "Connected")
+        case .connecting: (Palette.tertiary, "Waiting for Google…")
+        case .signedOut: (Palette.attention, "Signed out at Google")
+        case .failed: (Palette.attention, "Signing in didn't finish")
+        case .turnedOff: (Palette.tertiary, "\(owner) turned this off")
+        case .notConnected: (Palette.tertiary, "Not connected")
+        }
+        return HStack(spacing: 6) {
+            Circle().fill(dot).frame(width: 8, height: 8)
+            Text(words).font(.subheadline).foregroundStyle(Palette.secondary)
         }
     }
 
-    private var alert: some View {
+    private var signedOutCard: some View {
         // Only the agents with Use on; none on reads as the owner's agents.
         let who = OwnAccountWords.list((account?.usedBy ?? []).map(name))
         let subject = who.isEmpty ? "\(OwnAccountWords.possessive(owner)) agents" : who
-        return CardSection {
+        return card("\(service.name) signed out", "\(subject) can't read your Drive until you sign in again.", button: "Sign in")
+    }
+
+    private var failedCard: some View {
+        card("Signing in to \(service.name) didn't finish.", "Nothing was connected.", button: "Try again")
+    }
+
+    private func card(_ title: String, _ line: String, button: String) -> some View {
+        CardSection {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(service.name) signed out").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                Text("\(subject) can't read your Drive until you sign in again.").font(.subheadline).foregroundStyle(Palette.secondary)
-                Button("Sign in", action: reconnect).buttonStyle(.secondary)
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(line).font(.subheadline).foregroundStyle(Palette.secondary)
+                Button(button, action: reconnect).buttonStyle(.secondary)
             }
             .padding(12)
         }
@@ -511,7 +531,7 @@ public struct YourAccountsSection: View {
     let owner: String
     let name: (String) -> String
     let open: (OwnService) -> Void
-    /// A failed sign-in has no page: its row offers Try again, which opens the connect sheet.
+    /// Opens the connect sheet: a signed-out row's "Sign in", and "Try again" on a failed sign-in, which has no page to open.
     let connect: (OwnService) -> Void
 
     public init(model: OwnAccountsModel, owner: String, name: @escaping (String) -> String, open: @escaping (OwnService) -> Void,
@@ -528,22 +548,65 @@ public struct YourAccountsSection: View {
             PageSection("Your accounts on \(OwnAccountWords.possessive(owner)) Mac") {
                 PageGrid {
                     ForEach(model.accounts, id: \.connector) { account in
-                        let service = OwnService.named(account.connector)
-                        if account.state == .failed {
-                            PageRow(title: service.name, subtitle: "Signing in didn't finish", trailing: .pill("Try again", action: { connect(service) }), warning: true) {
-                                OwnServiceLogo(service: service)
-                            }
-                        } else {
-                            PageRow(title: service.name, subtitle: model.usedLine(account.connector, name: name), trailing: .chevron, open: { open(service) }) {
-                                OwnServiceLogo(service: service)
-                            }
-                        }
+                        row(OwnService.named(account.connector))
                     }
                 }
                 // A choice kept from a closed sheet can be refused: say the host's sentence.
                 if let error = model.error { PageErrorLine(error) }
             }
         }
+    }
+
+    @ViewBuilder private func row(_ service: OwnService) -> some View {
+        switch model.state(connector: service.connector) {
+        case .connected:
+            pageRow(service, model.usedLine(service.connector, name: name))
+        case .connecting:
+            pageRow(service, "Waiting for Google…")
+        case .signedOut:
+            signedOutRow(service)
+        case .turnedOff:
+            pageRow(service, "\(owner) turned this off")
+        case .failed:
+            PageRow(title: service.name, subtitle: "Signing in didn't finish", trailing: .pill("Try again", action: { connect(service) }), warning: true) {
+                OwnServiceLogo(service: service)
+            }
+        // Only listed accounts have a row.
+        case .notConnected:
+            EmptyView()
+        }
+    }
+
+    private func pageRow(_ service: OwnService, _ subtitle: String) -> some View {
+        PageRow(title: service.name, subtitle: subtitle, trailing: .chevron, open: { open(service) }) { OwnServiceLogo(service: service) }
+    }
+
+    /// Two taps: the row opens the page, "Sign in" the connect sheet. A `PageRow` pill is only a look once the row opens something.
+    private func signedOutRow(_ service: OwnService) -> some View {
+        HStack(spacing: 8) {
+            Button { open(service) } label: {
+                HStack(spacing: 14) {
+                    OwnServiceLogo(service: service).frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(service.name).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Text("Signed out at Google").font(.subheadline).foregroundStyle(Palette.warning)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { connect(service) } label: {
+                Text("Sign in")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Palette.bubbleAgent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
