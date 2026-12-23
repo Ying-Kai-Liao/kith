@@ -17,7 +17,7 @@ extension BotStore {
     /// a relaunch they are gone, and a resend without them would be another message.
     func stillHasFiles(_ files: [OutgoingFile], of entry: Entry) -> Bool {
         guard files.count < entry.data.attachments?.count ?? 0 else { return true }
-        lastError = "The files are no longer on this phone. Attach them again and send a new message."
+        lastError = "The files are no longer on this phone. Attach the files again and send a new message."
         return false
     }
 }
