@@ -138,6 +138,8 @@ mod room_facts_tests;
 #[cfg(test)]
 mod room_files_tests;
 #[cfg(test)]
+mod upload_errors_tests;
+#[cfg(test)]
 mod room_hold_tests;
 #[cfg(test)]
 #[cfg(unix)]
