@@ -1333,7 +1333,7 @@ fn event_value(e: &EventSpec, ids: &Ids, hub: &Hub) -> Value {
             json!({"type": "botUpdated", "bot": {"id": chat, "ownerPerson": owner}})
         }
         // 1 and 2: one that names people, sent when their agents change.
-        "resync" if e.key > 0 => json!({"type": "resync", "rev": 1, "persons": [["p1"], ["p2"]][e.key - 1]}),
+        "resync" if e.key > 0 => json!({"type": "resync", "rev": 1, "persons": ([["p1"], ["p2"]][e.key - 1])}),
         t => json!({"type": t, "rev": 1}),
     }
 }
