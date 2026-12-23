@@ -14,6 +14,8 @@ What was done to which session is in events.jsonl.
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
 
+A folder with a file `hang-once` holds the next prompt as HANG does.
+
 A folder with a file `refuse-start` refuses `initialize` with the file's text as the error.
 
 A folder with a file `strict-load` holds the agent to a real engine's rule: a session has a transcript only once it was prompted, and
@@ -78,7 +80,9 @@ def prompt(m):
         # Ignores session/cancel: only the host's kill ends it.
         while True:
             time.sleep(1)
-    if "HANG" in text:
+    if "HANG" in text or os.path.exists("hang-once"):
+        if os.path.exists("hang-once"):
+            os.remove("hang-once")
         cancel.clear()
         cancel.wait()
         send({"id": m["id"], "result": {"stopReason": "cancelled"}})

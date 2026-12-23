@@ -2984,3 +2984,336 @@ fn a_room_answers_the_message_after_a_stopped_start_and_a_restart() {
 fn a_room_answers_the_message_after_two_stopped_starts_and_restarts() {
     settles_after_a_stopped_start(Place::Room, 2);
 }
+
+// MARK: a restart cuts a turn off, and the session it was in can't go on
+
+/// The host goes: its runtime first, so that nothing of it writes again, then its agent processes. Its claims end.
+fn host_dies(host: tokio::runtime::Runtime, rig: &Rig) {
+    host.shutdown_background();
+    std::thread::sleep(Duration::from_millis(300));
+    for pid in rig.w().procs.clone() {
+        kill_group(i32::try_from(pid).unwrap());
+    }
+    let mut w = rig.w();
+    w.procs.clear();
+    for claim in &mut w.claims {
+        claim.state = "ended".into();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutIn {
+    Main,
+    Thread,
+    Wake,
+    Room,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cut {
+    /// The message is being answered, and the session loads wider after the restart.
+    Answering,
+    /// The message found its session wider, and the host goes before the new one is claimed.
+    BeforeClaim,
+    /// `Answering`, then a second death while the resume is at `BeforeClaim`.
+    Twice,
+}
+
+const PLAIN_DROP: &str = "This chat's session ran in bypassPermissions, which allows more than a has now (default), \
+                          so it was dropped.";
+const UNFINISHED: &str = "Kith restarted before a finished your last message, and this chat had to start a new \
+                          session. Check what was already done, then send it again as a new message if you still need \
+                          it.";
+const UNSTARTED: &str = "Kith restarted before a started on your last message, and this chat had to start a new \
+                         session. Send it again as a new message if you still need it.";
+const FOLLOW_UP_UNFINISHED: &str = "Kith restarted before a finished a follow-up in this chat, and the chat had to \
+                                    start a new session. Check what was already done, then ask for it again if you \
+                                    still need it.";
+const FOLLOW_UP_UNSTARTED: &str = "Kith restarted before a started a follow-up in this chat, and the chat had to \
+                                   start a new session. Ask for it again if you still need it.";
+
+/// The notices in the chat, or in its thread under `root`, oldest first. A wake's own entry is not one.
+fn said(rig: &Rig, chat: &str, root: Option<&str>) -> Vec<String> {
+    let rows = match root {
+        Some(root) => rig.hub.store.thread(chat, root, 300),
+        None => rig.hub.store.history(chat, i64::MAX, 300),
+    };
+    rows.unwrap()
+        .iter()
+        .filter(|e| e.kind == "notice")
+        .filter_map(|e| e.data["text"].as_str().map(str::to_owned))
+        .filter(|t| !t.starts_with("wake "))
+        .collect()
+}
+
+fn wake_saying(rig: &Rig, turn: i64, text: &str) {
+    use crate::store::{EntryKind, Lane};
+    rig.w().turns.push((turn, "queued".into(), None));
+    let lane = Lane::main("a");
+    let data = json!({"text": format!("wake {turn}"), "style": "info"});
+    let entry = rig.hub.add_entry(&lane, EntryKind::Notice, 0, &data).unwrap();
+    let pulled = crate::agent::bot::Pulled { conversation: "acp:a:".into(), person: "kai".into() };
+    let items = vec![(entry.id, format!("[kith wake run-5] {text}"))];
+    rig.hub.send_cmd("a", Cmd::WakeBatch { lane, items, by_id: Some((turn, pulled)) }).unwrap();
+}
+
+/// The host dies under a message in `place`, is started again, and the cut-off turn's session has to be a new one. One
+/// notice of it, in the lane the message was in, saying `told`; the message is not sent again; nothing more after
+/// another restart; and in a chat with a preface the next message carries it over.
+fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
+    let case = format!("{place:?}, {cut:?}");
+    let mut host = a_hosts_runtime();
+    let auth = std::env::temp_dir().join(format!("kith-auth-{}", uuid::Uuid::new_v4()));
+    let (died_tx, died_rx) = std::sync::mpsc::channel::<()>();
+    let die_at_the_claim = move || {
+        died_tx.send(()).unwrap();
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    };
+    let second = die_at_the_claim.clone();
+    let (mut rig, chat, root, before) = host.block_on(async {
+        let rig = test_rig();
+        flag(&rig, "can-close");
+        rig.distinct_sessions("a");
+        let mut chat = "a".to_owned();
+        let mut root = None;
+        match place {
+            CutIn::Room => {
+                std::fs::write(&auth, "#!/bin/sh\necho '{\"allowed\": true, \"owner\": false}'\n").unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+                rig.hub.store.kv_set(crate::chat::room_people::FLAG, "on").unwrap();
+                *crate::remote::account::TEST_BIN.lock().unwrap() = Some(auth.clone());
+                let cfg: BotConfig =
+                    serde_json::from_value(json!({"id": "", "kind": "group", "name": "Crew", "members": ["a"]}))
+                        .unwrap();
+                chat = rig.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+                let joined = json!({"notice": "personJoined", "style": "info", "text": "personJoined"});
+                rig.hub.store.join_room_person(&chat, "ann", &joined).unwrap().unwrap();
+                let say = json!({"botId": chat, "text": "@a QUIET the blue door"});
+                crate::api::dispatch(&rig.hub, &Caller::Local, "send", say).await.unwrap();
+                rig.until("the first room turn's end", |r| r.ended_claims() == 1 && r.w().procs.is_empty()).await;
+            }
+            CutIn::Thread => root = Some(a_thread_to_reload(&rig).await),
+            CutIn::Main | CutIn::Wake => {
+                rig.send("a", "the blue door").await;
+                rig.until("its end", |r| r.turn_state(1) == "done").await;
+                rig.until("its claim's end", |r| r.live_claims() == 0).await;
+            }
+        }
+        let before = said(&rig, &chat, root.as_deref());
+        match cut {
+            Cut::BeforeClaim => {
+                drop_process(&rig).await;
+                flag(&rig, "wider-load");
+                rig.after("hostclaim.report", die_at_the_claim);
+            }
+            Cut::Answering | Cut::Twice => flag(&rig, "hang-once"),
+        }
+        let asked = events(&rig).len();
+        let mut send = json!({"botId": chat, "text": "cut off here"});
+        if let Some(root) = &root {
+            send["threadId"] = json!(root);
+        }
+        match place {
+            CutIn::Wake => wake_saying(&rig, 501, "cut off here"),
+            _ => {
+                if place == CutIn::Room {
+                    send["text"] = json!("@a QUIET cut off here");
+                }
+                crate::api::dispatch(&rig.hub, &Caller::Local, "send", send).await.unwrap();
+            }
+        }
+        let by = Instant::now() + Duration::from_secs(30);
+        loop {
+            let there = match cut {
+                Cut::BeforeClaim => died_rx.try_recv().is_ok(),
+                _ => events(&rig)[asked..].iter().any(|e| e.starts_with("prompt ")),
+            };
+            if there {
+                break;
+            }
+            assert!(Instant::now() < by, "{case}: never got to the death");
+            if place == CutIn::Wake {
+                let hub = rig.hub.clone();
+                tokio::task::spawn_blocking(move || hub.routines.pull_due(&hub, crate::store::now_ms(), true));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        (rig, chat, root, before)
+    });
+    host_dies(host, &rig);
+    flag(&rig, "wider-load");
+    if cut == Cut::Twice {
+        rig.after("hostclaim.report", second);
+        host = a_hosts_runtime();
+        host.block_on(async {
+            start_a_new_host(&mut rig);
+            let by = Instant::now() + Duration::from_secs(30);
+            while died_rx.try_recv().is_err() {
+                assert!(Instant::now() < by, "{case}: the resume never got to the claim");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        host_dies(host, &rig);
+    }
+    let prompted = prompts(&rig).len();
+    host = a_hosts_runtime();
+    let new = |rig: &Rig| said(rig, &chat, root.as_deref())[before.len()..].to_vec();
+    host.block_on(async {
+        start_a_new_host(&mut rig);
+        rig.until("the notice", |r| new(r).iter().any(|t| t == told)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(new(&rig), [told], "{case}");
+    });
+    // A room's message is run again by the room; nothing else is.
+    let again = usize::from(place == CutIn::Room);
+    assert_eq!(prompts(&rig).len(), prompted + again, "{case}: not sent again");
+    host_dies(host, &rig);
+    host = a_hosts_runtime();
+    host.block_on(async {
+        start_a_new_host(&mut rig);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(new(&rig), [told], "{case}: after another restart");
+        if matches!(place, CutIn::Main | CutIn::Thread) {
+            let _ = std::fs::remove_file(rig.dir.join("a/wider-load"));
+            let asked = prompts(&rig).len();
+            let mut send = json!({"botId": chat, "text": "go on"});
+            if let Some(root) = &root {
+                send["threadId"] = json!(root);
+            }
+            crate::api::dispatch(&rig.hub, &Caller::Local, "send", send).await.unwrap();
+            rig.until("the answer", |r| prompts(r).len() == asked + 1).await;
+            rig.until("its end", |r| r.live_claims() == 0).await;
+            let last = prompts(&rig).pop().unwrap();
+            assert!(last.contains("cut off here"), "{case}: carried over: {last}");
+            assert_eq!(new(&rig), [told], "{case}: the next message");
+        }
+    });
+    *crate::remote::account::TEST_BIN.lock().unwrap() = None;
+}
+
+#[test]
+fn a_message_being_answered_in_a_main_chat_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Main, Cut::Answering, UNFINISHED);
+}
+
+#[test]
+fn a_message_being_answered_in_a_thread_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Thread, Cut::Answering, UNFINISHED);
+}
+
+#[test]
+fn a_follow_up_being_answered_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Wake, Cut::Answering, FOLLOW_UP_UNFINISHED);
+}
+
+#[test]
+fn a_main_chat_message_not_yet_started_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Main, Cut::BeforeClaim, UNSTARTED);
+}
+
+#[test]
+fn a_thread_message_not_yet_started_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Thread, Cut::BeforeClaim, UNSTARTED);
+}
+
+#[test]
+fn a_follow_up_not_yet_started_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Wake, Cut::BeforeClaim, FOLLOW_UP_UNSTARTED);
+}
+
+#[test]
+fn a_message_started_before_two_deaths_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Main, Cut::Twice, UNFINISHED);
+}
+
+#[test]
+fn a_room_message_that_is_run_again_is_told_once_after_a_restart() {
+    a_cut_off_message_is_told_once(CutIn::Room, Cut::BeforeClaim, PLAIN_DROP);
+}
+
+/// A main chat whose saved session is gone keeps the notice it had, also with a `moved-off` key that another account's
+/// session left behind.
+#[test]
+fn a_lost_session_keeps_its_own_notice_beside_a_lingering_key() {
+    let mut host = a_hosts_runtime();
+    let (mut rig, before) = host.block_on(async {
+        let rig = test_rig();
+        rig.distinct_sessions("a");
+        rig.send("a", "the blue door").await;
+        rig.until("its end", |r| r.turn_state(1) == "done").await;
+        let before = said(&rig, "a", None);
+        flag(&rig, "hang-once");
+        let asked = prompts(&rig).len();
+        crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": "a", "text": "cut off here"}))
+            .await
+            .unwrap();
+        rig.until("the prompt", |r| prompts(r).len() > asked).await;
+        (rig, before)
+    });
+    host_dies(host, &rig);
+    for file in std::fs::read_dir(rig.dir.join("a")).unwrap().flatten() {
+        if file.file_name().to_string_lossy().starts_with("transcript-") {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    let key = crate::store::lane_key("moved-off", "a", &Lane::main("a"));
+    rig.hub.store.kv_set(&key, "a-session-of-another-account").unwrap();
+    host = a_hosts_runtime();
+    host.block_on(async {
+        start_a_new_host(&mut rig);
+        rig.until("the notice", |r| said(r, "a", None).len() > before.len()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            said(&rig, "a", None)[before.len()..],
+            ["Couldn't resume the previous session — starting a fresh one."]
+        );
+    });
+}
+
+/// A routine run is reported as one that could not finish, and that is all that is said.
+#[test]
+fn a_cut_off_routine_run_has_its_own_notice_and_no_other() {
+    let mut host = a_hosts_runtime();
+    let (mut rig, root, before) = host.block_on(async {
+        let rig = test_rig();
+        flag(&rig, "can-close");
+        let root = a_thread_to_reload(&rig).await;
+        let run: crate::routines::Run = serde_json::from_value(json!({
+            "id": "run-1", "routineId": "routine-1", "botId": "a", "status": "running", "createdAt": 1,
+            "finishedAt": null, "detail": null, "rootId": root, "event": null, "deliveryId": null,
+        }))
+        .unwrap();
+        rig.hub
+            .routines
+            .change(&rig.hub.store, |s| {
+                s.runs.push(run);
+                Ok(())
+            })
+            .unwrap();
+        let before = said(&rig, "a", None);
+        let in_thread = said(&rig, "a", Some(&root));
+        (rig, root, (before, in_thread))
+    });
+    host_dies(host, &rig);
+    flag(&rig, "wider-load");
+    host = a_hosts_runtime();
+    host.block_on(async {
+        start_a_new_host(&mut rig);
+        let by = Instant::now() + Duration::from_secs(30);
+        while said(&rig, "a", None).len() == before.0.len() {
+            assert!(Instant::now() < by, "never reported");
+            let hub = rig.hub.clone();
+            tokio::task::spawn_blocking(move || hub.routines.pull_due(&hub, crate::store::now_ms(), true));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            said(&rig, "a", None)[before.0.len()..],
+            ["Routine could not finish: The agent could not reload this run's saved session; inspect before retrying"]
+        );
+        assert_eq!(said(&rig, "a", Some(&root))[before.1.len()..], [""; 0]);
+    });
+}

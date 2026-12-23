@@ -504,6 +504,8 @@ impl Actor {
         {
             return;
         }
+        let slot = self.slot(&self.lane);
+        self.tell_dropped(slot.as_deref());
         // A claim this start holds was never prompted on: it is given up (the turn cancelled), not reported done.
         if self.writer.run.is_some() {
             self.writer.end = Some(super::writer::Rel::Abandon);

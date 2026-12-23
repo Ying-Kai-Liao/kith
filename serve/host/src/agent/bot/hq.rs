@@ -1117,10 +1117,12 @@ impl Actor {
                     }
                     Err(e) => {
                         tracing::warn!(error = format!("{e:#}"), "session/load failed; starting fresh");
-                        self.notice(
-                            "Couldn't resume the previous session — starting a fresh one.",
-                            NoticeStyle::Divider,
-                        );
+                        if !self.never_had(slot, &sid) {
+                            self.notice(
+                                "Couldn't resume the previous session — starting a fresh one.",
+                                NoticeStyle::Divider,
+                            );
+                        }
                     }
                 }
             } else {
@@ -1132,6 +1134,7 @@ impl Actor {
             }
         }
         if moved {
+            self.forget_moved_off(slot);
             self.notice("The agent's main account changed — starting a fresh session.", NoticeStyle::Divider);
         }
         let params = self.hq_params(&launch, None);

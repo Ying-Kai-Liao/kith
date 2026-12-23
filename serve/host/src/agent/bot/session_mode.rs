@@ -4,7 +4,8 @@
 //!
 //! - no wider than asked: it goes on, whether or not the ask was taken;
 //! - a loaded session that is wider, or whose mode can't be told: it is dropped and one new session is made, which is
-//!   told the latest messages with its first prompt. A turn does this at most once ([`Replaced`]);
+//!   told the latest messages with its first prompt. A turn does this at most once ([`Replaced`]). A restart that cut
+//!   off work never sends it again; the person is told what became of it ([`Actor::tell_cut_off`]);
 //! - a new session that is still wider: [`Actor::still_wider`]. What the owner was let go on with is kept, so a later
 //!   load of that session keeps it, and says so again.
 //!
@@ -15,7 +16,7 @@ use super::writer::Rel;
 use super::{Actor, NoticeStyle, session_owner};
 use crate::agent::acp::{self, FailureKind};
 use crate::agent::hq;
-use crate::store::lane_key;
+use crate::store::{EntryKind, lane_key};
 use crate::terminal::core_writer::End;
 use anyhow::{Result, bail};
 use kith_kernel::engines;
@@ -310,7 +311,7 @@ impl Actor {
         self.let_go(sid, wider, true).await?;
         match self.serving.clone() {
             None => {
-                self.forget_moved_off(slot);
+                self.forget_accepted(slot);
                 self.backup_sessions.retain(|(_, s), _| s != slot.unwrap_or_default());
             }
             Some(entry) => {
@@ -341,8 +342,105 @@ impl Actor {
         let text = format!(
             "This chat's session ran in {now}, which allows more than {name} has now ({asked}), so it was dropped.{then}"
         );
-        self.notice(&text, NoticeStyle::Divider);
+        // Told once the new session is prompted (`tell_dropped`). A restart before that says what became of the
+        // message instead (`cut_off_notice`).
+        let owed = json!({"on": self.serving, "text": text});
+        self.set_lane_note(&self.owed_key(slot), &owed.to_string());
         Ok(())
+    }
+
+    fn owed_key(&self, slot: Option<&str>) -> String {
+        lane_key("moved-off-note", &session_owner(&self.cfg), &self.lane_of(slot))
+    }
+
+    /// Says that `slot`'s session was dropped, if that is still to be said on the login account now served. In the
+    /// store, so it outlives a parked start and a restart. Called when the new session is prompted, and when a turn
+    /// ends without that.
+    pub(super) fn tell_dropped(&mut self, slot: Option<&str>) {
+        let key = self.owed_key(slot);
+        let owed = self.hub.store.kv_get(&key).and_then(|v| serde_json::from_str::<Value>(&v).ok());
+        if let Some(owed) = owed
+            && owed["on"].as_str() == self.serving.as_deref()
+            && let Some(text) = owed["text"].as_str()
+        {
+            self.set_lane_note(&key, "");
+            self.notice(text, NoticeStyle::Divider);
+        }
+    }
+
+    /// Whether a failed load of `sid` loses nothing the person knows of: it took a dropped session's place and was never
+    /// prompted. With `*`, a cut-off turn's: the host went before it recorded which.
+    pub(super) fn never_had(&self, slot: Option<&str>, sid: &str) -> bool {
+        let cut_off = self.turn_prompt.as_ref().is_some_and(|p| p.1);
+        self.moved_off(slot).is_some_and(|m| m == sid || (m == "*" && cut_off))
+    }
+
+    /// Whether `slot`'s stored session, or one being made, takes a dropped one's place and was never prompted. A key
+    /// left by another session of the chat (a backup account's) is neither.
+    pub(super) fn awaits_first_prompt(&mut self, slot: Option<&str>) -> bool {
+        let Some(moved) = self.moved_off(slot) else { return false };
+        moved == "*" || self.session_for(slot).is_some_and(|sid| sid == moved)
+    }
+
+    fn turn_note_key(&self, slot: Option<&str>) -> String {
+        lane_key("cut-turn", &session_owner(&self.cfg), &self.lane_of(slot))
+    }
+
+    /// Kept of a turn that carries something new (a message, a wake, a routine run), for a restart that cuts it off:
+    /// that its prompt has not gone out, and whether no message of the person's is in it. A turn going on with cut-off
+    /// work notes nothing: what it goes on with may have been started.
+    pub(super) fn note_turn_unsent(&self, slot: Option<&str>, entry_ids: &[String]) {
+        let yours =
+            entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.kind == EntryKind::User.as_str()));
+        // A write that fails leaves no note, which reads as started.
+        self.set_lane_note(&self.turn_note_key(slot), if yours { "unsent" } else { "unsent follow-up" });
+    }
+
+    /// Just before `session/prompt`: from here on the message may have been started. No note reads as started too.
+    /// An error: the store still says it was not, so it must not go out.
+    pub(super) fn note_turn_sending(&self, slot: Option<&str>) -> Result<()> {
+        let key = self.turn_note_key(slot);
+        if let Some(note) = self.hub.store.kv_get(&key).filter(|n| n.starts_with("unsent")) {
+            self.hub.store.kv_set(&key, if note.ends_with("follow-up") { "follow-up" } else { "" })?;
+        }
+        Ok(())
+    }
+
+    /// What the person is told when a restart cut a turn off and its session had to be a new one because the one before
+    /// ran wider. Nothing is prompted again for them: the work may be half done.
+    fn cut_off_notice(&self, slot: Option<&str>) -> String {
+        let note = self.hub.store.kv_get(&self.turn_note_key(slot)).unwrap_or_default();
+        let unsent = note.starts_with("unsent");
+        let name = &self.cfg.name;
+        if note.ends_with("follow-up") {
+            let (did, ask) =
+                if unsent { ("started", "Ask") } else { ("finished", "Check what was already done, then ask") };
+            return format!(
+                "Kith restarted before {name} {did} a follow-up in this chat, and the chat had to start a new session. \
+                 {ask} for it again if you still need it."
+            );
+        }
+        let (did, send) =
+            if unsent { ("started on", "Send") } else { ("finished", "Check what was already done, then send") };
+        format!(
+            "Kith restarted before {name} {did} your last message, and this chat had to start a new session. {send} it \
+             again as a new message if you still need it."
+        )
+    }
+
+    /// [`Self::cut_off_notice`] stands in for the plain notice that the session was dropped. A routine run says
+    /// nothing here: it is reported as one that could not finish.
+    pub(super) fn tell_cut_off(&mut self, slot: Option<&str>) {
+        let text = self.active_routine.is_none().then(|| self.cut_off_notice(slot));
+        self.forget_cut_off(slot);
+        if let Some(text) = text {
+            self.notice(&text, NoticeStyle::Divider);
+        }
+    }
+
+    fn forget_cut_off(&self, slot: Option<&str>) {
+        self.set_lane_note(&self.owed_key(slot), "");
+        self.set_lane_note(&self.turn_note_key(slot), "");
     }
 
     /// The session this turn dropped from `slot` on the account now served.
@@ -355,6 +453,8 @@ impl Actor {
     pub(super) fn stayed(&self, slot: Option<&str>) {
         if self.moved_off(slot).as_deref() == Some("*") {
             self.set_moved_off(slot, "");
+            // Nothing was dropped after all.
+            self.set_lane_note(&self.owed_key(slot), "");
         }
     }
 
@@ -395,7 +495,7 @@ impl Actor {
         lane_key("moved-off", &session_owner(&self.cfg), &self.lane_of(slot))
     }
 
-    fn moved_off(&self, slot: Option<&str>) -> Option<String> {
+    pub(super) fn moved_off(&self, slot: Option<&str>) -> Option<String> {
         self.hub.store.kv_get(&self.moved_off_key(slot)).filter(|s| !s.is_empty())
     }
 
@@ -403,11 +503,17 @@ impl Actor {
         self.set_lane_note(&self.moved_off_key(slot), value);
     }
 
-    /// The chat starts over (New session, another folder): nothing of the old one is told to what comes next.
+    /// The chat starts over (New session, another folder, another login account): nothing of the old session is told
+    /// to what comes next.
     pub(super) fn forget_moved_off(&self, slot: Option<&str>) {
         if self.moved_off(slot).is_some() {
             self.set_moved_off(slot, "");
         }
+        self.forget_cut_off(slot);
+        self.forget_accepted(slot);
+    }
+
+    fn forget_accepted(&self, slot: Option<&str>) {
         if self.accepted(slot).is_some() {
             self.set_lane_note(&self.accepted_key(slot), "");
         }
