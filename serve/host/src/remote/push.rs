@@ -166,14 +166,14 @@ fn seal_for(hub: &Hub, t: &PushTicket, secret: &str) -> Option<String> {
     }
 }
 
-/// Whose device a ticket was registered by: `Some(None)` is the owner. `None`: the device has no row (revoked, or its
-/// person was suspended or removed), so the ticket gets nothing; it must not read as the owner's. This computer's own
-/// caller never has a row.
-fn ticket_person(hub: &Hub, device_key: &str) -> Option<Option<String>> {
+/// Whether the ticket's device is `person`'s (`None` is the owner). A device with no row (revoked, or its person was
+/// suspended or removed) is nobody's, so its ticket gets nothing: it must not read as the owner's. This computer's own
+/// caller never has a row and is the owner.
+fn ticket_is_for(hub: &Hub, device_key: &str, person: Option<&str>) -> bool {
     if device_key == Caller::Local.device_key() {
-        return Some(None);
+        return person.is_none();
     }
-    hub.store.device(device_key).map(|d| d.person_id)
+    hub.store.device(device_key).is_some_and(|d| d.person_id.as_deref() == person)
 }
 
 /// The title and body of every alert asked for, for tests that check what a push would say.
@@ -219,7 +219,7 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
     let mut notifications = Vec::new();
     for t in hub.store.push_tickets() {
         // A chat's alerts go only to the devices of the chat's own person; an invitee's never reach the owner's.
-        if ticket_person(hub, &t.device_key).as_ref() != Some(&bot.person) {
+        if !ticket_is_for(hub, &t.device_key, bot.person.as_deref()) {
             continue;
         }
         #[cfg(test)]
@@ -281,7 +281,7 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
     for t in hub.store.push_tickets() {
         all += 1;
         // A person's call rings only that person's devices: an invitee's never reaches the owner's.
-        if ticket_person(hub, &t.device_key).as_ref() != Some(&call.person) {
+        if !ticket_is_for(hub, &t.device_key, call.person.as_deref()) {
             continue;
         }
         matched += 1;
