@@ -185,7 +185,7 @@ async fn a_deleted_chat_opens_nothing() {
     refused(read(&r, &sam, &chat, &entry, &file, CHUNK_SIZE).await, "That chat isn't yours.");
 }
 
-/// A bot guest is refused by the method list (bot_guests_tests: `every_router_method_is_denied_to_bots_unless_listed`).
+/// A bot guest is refused by the method list (`bot_guests_tests`: `every_router_method_is_denied_to_bots_unless_listed`).
 #[tokio::test]
 async fn a_persons_device_that_has_not_shown_its_invite_opens_nothing() {
     let r = Rig::new().await;
