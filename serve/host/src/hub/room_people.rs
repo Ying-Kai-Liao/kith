@@ -5,7 +5,7 @@ use crate::LockExt;
 use crate::chat::group::membership_lock;
 use crate::chat::room_people::{Seat, room_agents};
 use crate::remote::core_revokes::Held;
-use crate::store::Entry;
+use crate::store::{Entry, Lane};
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -64,7 +64,7 @@ impl Hub {
         nonce: &str,
         data: &Value,
     ) -> Result<Entry> {
-        self.commit_room_post_new(room, person, seat, nonce, data).map(|(e, _)| e)
+        self.commit_room_post_new(room, person, seat, nonce, &Lane::main(room), data).map(|(e, _)| e)
     }
 
     /// [`Self::commit_room_post`] saying whether the line is new: `false` for a repeat of `nonce`, which must not start
@@ -75,6 +75,7 @@ impl Hub {
         person: &str,
         seat: &Seat,
         nonce: &str,
+        lane: &Lane,
         data: &Value,
     ) -> Result<(Entry, bool)> {
         let _members = membership_lock();
@@ -98,7 +99,7 @@ impl Hub {
         }
         // The stay and the revoke are checked again in the store's own transaction with the append, so a revoke
         // recorded between the live check and here refuses the post too.
-        let Some(e) = self.store.insert_room_post(room, (&seat.under, &seat.ids, seat.joined), data)? else {
+        let Some(e) = self.store.insert_room_post(room, (&seat.under, &seat.ids, seat.joined), lane, data)? else {
             return Err(PostRefused::NotInRoom.into());
         };
         let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));

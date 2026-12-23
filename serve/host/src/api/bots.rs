@@ -16,6 +16,18 @@ fn lane_conversation(hub: &Hub, lane: &Lane) -> Value {
     hub.store.newest_conversation(lane).map_or(Value::Null, |c| crate::chat::group::conversation_view(hub, &c))
 }
 
+/// Takes back the user message `e` when it still waits for its turn (the owner's `unsend`, and a person's own in a room,
+/// `room_post::unsend`); the entry as it stands after. A message already taken back is fine.
+pub(crate) async fn take_back(hub: &Arc<Hub>, e: &crate::store::Entry) -> Result<crate::store::Entry> {
+    let unsent = e.data["status"] == "cancelled"
+        || (e.data["status"] == "queued"
+            && (hub.unsend(&e.bot_id, &e.id).await? || crate::cards::resume::unsend_waiting(hub, e).await));
+    if !unsent {
+        bail!("This message already went to the bot. Stop ends its turn.");
+    }
+    hub.store.entry(&e.id).ok_or_else(|| anyhow!("unknown message"))
+}
+
 pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     // An invited person in a group room (set by `member_call` alone): the room's rules read and write for them, never
     // the owner's arms below.
@@ -26,6 +38,9 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             "thread" => Some(room_post::thread(hub, person, &b).await?),
             "send" => Some(room_post::send(hub, person, &b).await?),
             "react" => Some(room_post::react(hub, person, &b).await?),
+            "stop" => Some(room_post::stop(hub, person, &b).await?),
+            "unsend" => Some(room_post::unsend(hub, person, &b).await?),
+            "markRead" => Some(room_post::mark_read(hub, person, &b).await?),
             "readUpload" => Some(room_post::read_upload(hub, person, &b).await?),
             // Only the room check is theirs; the chunk is written below, under their quota (`asMember`).
             "upload" => {
@@ -459,13 +474,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let (bot, entry_id) = (str_arg(&b, "botId")?, str_arg(&b, "entryId")?);
             let e = hub.store.entry(entry_id).filter(|e| e.bot_id == bot && e.kind == EntryKind::User.as_str());
             let e = e.ok_or_else(|| anyhow!("unknown message"))?;
-            let unsent = e.data["status"] == "cancelled"
-                || (e.data["status"] == "queued"
-                    && (hub.unsend(bot, entry_id).await? || crate::cards::resume::unsend_waiting(hub, &e).await));
-            if !unsent {
-                bail!("This message already went to the bot. Stop ends its turn.");
-            }
-            json!({"entry": hub.store.entry(entry_id)})
+            json!({"entry": take_back(hub, &e).await?})
         }
         "newSession" => {
             hub.send_cmd(str_arg(&b, "botId")?, Cmd::NewSession)?;

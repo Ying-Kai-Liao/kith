@@ -163,7 +163,6 @@ async fn a_post_that_asks_for_more_than_text_is_refused_and_writes_nothing() {
     for extra in [
         json!({"attachments": ["u1"]}),
         json!({"threadId": "x"}),
-        json!({"newTask": true}),
         json!({"folder": "/tmp"}),
         json!({"project": "p"}),
         json!({"clear": true}),

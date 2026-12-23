@@ -108,7 +108,30 @@ pub fn stop(hub: &Hub, group: &str) {
     cancel_bot_turns(|t| t.lane.chat == group);
     let Ok(Some(row)) = hub.store.bot(group) else { return };
     for member in &row.config.members {
-        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned() });
+        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned(), conversation: None });
+    }
+}
+
+/// Stop for a person in the room: ends only the open conversations a message of theirs (under any of their `ids`) opened
+/// and cancels only those conversations' turns. The owner's and other people's go on (the whole-room [`stop`] is the
+/// owner's). Nothing open of theirs (it finished, or was stopped) is a no-op, so a repeat is fine.
+pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
+    let stopped = match hub.store.stop_conversations_opened_by(group, ids) {
+        Ok(stopped) => stopped,
+        Err(error) => {
+            tracing::warn!(group, error = format!("{error:#}"), "couldn't stop the person's conversations");
+            return;
+        }
+    };
+    let Ok(Some(row)) = hub.store.bot(group) else { return };
+    for conv in &stopped {
+        crate::cards::resume::stopped_lane(hub, group, &conv.lane);
+        emit_conversation(hub, &conv.id);
+        cancel_bot_turns(|t| t.lane == conv.lane);
+        for member in &row.config.members {
+            let cmd = Cmd::CancelGroup { chat: group.to_owned(), conversation: Some(conv.id.clone()) };
+            let _ = hub.send_cmd(member, cmd);
+        }
     }
 }
 

@@ -106,10 +106,13 @@ impl Actor {
                     self.next_in_queue(done_tx).await;
                 }
             }
-            Cmd::CancelGroup { chat } => {
+            Cmd::CancelGroup { chat, conversation } => {
+                let theirs = |g: &crate::chat::group::GroupTurn| {
+                    g.lane.chat == chat && conversation.as_ref().is_none_or(|c| g.conversation.as_ref() == Some(c))
+                };
                 // Dropping a queued turn's reply tells the room it won't come.
-                self.queue.retain(|q| !matches!(q, Queued::Group(g, _) if g.lane.chat == chat));
-                if self.active_group.as_ref().is_some_and(|g| g.lane.chat == chat) {
+                self.queue.retain(|q| !matches!(q, Queued::Group(g, _) if theirs(g)));
+                if self.active_group.as_ref().is_some_and(theirs) {
                     self.writer_drop_parked();
                     self.cancel_turn().await;
                 }

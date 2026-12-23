@@ -450,6 +450,30 @@ impl Store {
         Ok(rows)
     }
 
+    /// A person's read marker in a room (kv `roomread.<room>.<under>`): the seq of the newest line they were shown when
+    /// they last read it, `0` before. Their own, apart from the bot row's `read_rev`, which is the owner's.
+    pub fn room_read_through(&self, room: &str, under: &str) -> i64 {
+        self.kv_get(&format!("roomread.{room}.{under}")).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// Moves the marker to the newest main-chat line `seat` is shown (see [`Self::history_seen`]); it never moves back.
+    pub fn mark_room_read(&self, room: &str, under: &str, seat: i64) -> Result<i64> {
+        let newest: Option<i64> = {
+            let c = self.db.locked();
+            c.query_row(
+                &format!(
+                    "SELECT MAX(seq) FROM entries WHERE bot_id = ?1 AND thread_id IS NULL
+                       AND {SEEN_ROWS_SQL} AND origin_gen >= ?2"
+                ),
+                params![room, seat],
+                |r| r.get(0),
+            )?
+        };
+        let through = newest.unwrap_or(0).max(self.room_read_through(room, under));
+        self.kv_set(&format!("roomread.{room}.{under}"), &through.to_string())?;
+        Ok(through)
+    }
+
     /// [`Self::thread`] as a person in a room is shown it (see [`Self::history_seen`]).
     pub fn thread_seen(&self, bot_id: &str, root: &str, limit: i64, seat: i64) -> Result<Vec<Entry>> {
         let c = self.db.locked();
