@@ -148,7 +148,7 @@ extension RoomPeopleStore {
     }
 
     /// With a room project set, people also get it (with your agents) while in the room, so the note says so.
-    static func joiningNote(project: String? = nil) -> String {
+    nonisolated static func joiningNote(project: String? = nil) -> String {
         guard let project, !project.isEmpty else { return "People see only what's said after joining. Every card comes to you." }
         return "People see only what's said after joining, and can use \(project) with your agents. Every card comes to you."
     }
