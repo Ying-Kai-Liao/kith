@@ -28,6 +28,7 @@ brk-late-grant-g5	fail
 brk-reuse	fail
 brk-reuse-g1	fail
 brk-owner-cut	fail
+brk-replace-drop	fail
 # AccountGrants.tla (connectors design): with ownOnly a guest's x@p never starts a server (about 8.5 minutes each)
 ownonly_key_run	pass
 ownonly_pbc_TTTT	pass

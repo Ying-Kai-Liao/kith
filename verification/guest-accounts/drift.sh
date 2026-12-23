@@ -9,13 +9,11 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md):
-# origin/main at #1913, the re-read of 2026-12-13. Since 9761b01b5: the guest launch (#1877: a guest's run starts only
-# servers from agent@canonical(person), own_only, the allow list per server) is the model's Run with NoFallback and
-# LookupCanon; #1900 scrubs the service env (no account choice); #1917 marks a forget before it starts and clears the mark
-# after the core's removal, so a forget that failed part-way is retried by the next pull (Gone stays one step: the model
-# has no partial forget, and the retry only finishes what Gone does). Model unchanged, every row as before. Not modelled:
-# G6, an owner run refusing a profile that is a guest's (grants.rs; the model's runs are guest runs).
-SYNC=fadb461ea37f0ae208dcc4200df2f0b2d8eefe70
+# flow/guest-ios-journey-drive-signin, 2026-12-23. A new sign-in now replaces the older account: the model's MoveGrant,
+# then DropOld (own_accounts.rs replace_older), with NoAccessLost and the broken row brk-replace-drop; MaxMine = 1 keeps
+# design-ren2 as it was. Not modelled: which of the two is kept when the newer one does not work (no account expires
+# here), and the remembered failed sign-in (it grants nothing).
+SYNC=dc90fa2f1d709de9718ce3fe9e3d52d14d72df0f
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
