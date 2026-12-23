@@ -127,31 +127,55 @@ impl Actor {
         self.exit_tail = None;
     }
 
-    /// The messages of this lane worth telling an account that has not seen them, oldest first, as quoted lines: the
-    /// user's and the agent's final replies, leaving out the ones this turn is answering.
-    fn lane_lines(&self, entries: impl Fn(&[Entry]) -> Vec<Entry>) -> Vec<String> {
-        let all = self.hub.store.messages_after(&self.lane, 0, 40).unwrap_or_default();
-        entries(&all)
-            .iter()
-            .filter(|e| !self.turn_entries.contains(&e.id))
-            .map(|e| {
-                let who = if e.kind == EntryKind::User.as_str() { "the user" } else { "you" };
-                format!("{who}: \"{}\"", acp::truncate(e.data["text"].as_str().unwrap_or_default(), PREFACE_QUOTE))
-            })
-            .collect()
+    /// The lines of this lane a preface may quote, in the reading rules of where they were said: in a room, only what this
+    /// turn may read under its own basis (`room_input::readable`, as the turn's own prompt is made), named as the room's
+    /// history names them. `None` is no preface at all: a room turn with no basis, a room that cannot be read.
+    fn lane_lines(&self, entries: impl Fn(&[Entry]) -> Vec<Entry>) -> Option<Vec<String>> {
+        let store = &self.hub.store;
+        let all = store.messages_after(&self.lane, 0, 40).ok()?;
+        let room = match store.bot(&self.lane.chat).ok()? {
+            Some(row) if row.config.is_group() => Some(row.config),
+            _ => None,
+        };
+        // A turn of a room the lane belongs to has a basis from its start; one without it reads nothing.
+        if room.is_none() && self.active_group.is_none() {
+            let plain = entries(&all);
+            return Some(self.quote(&plain, plain_line));
+        }
+        let (room, basis) = (room?, self.turn_basis.as_ref()?);
+        // Filtered before anything is chosen from it, so a line this turn may not read neither shows nor counts.
+        let stays = store.room_stays(&room.id);
+        let readable = crate::chat::room_input::readable(&self.hub, basis, &stays, all);
+        let lines = entries(&readable);
+        Some(
+            self.quote(&lines, |e| {
+                acp::truncate(&crate::chat::group::line(&self.hub, &room, e, &self.cfg), PREFACE_QUOTE)
+            }),
+        )
+    }
+
+    /// `lines` as quoted lines, without the ones this turn is answering.
+    fn quote(&self, lines: &[Entry], quoted: impl Fn(&Entry) -> String) -> Vec<String> {
+        lines.iter().filter(|e| !self.turn_entries.contains(&e.id)).map(quoted).collect()
+    }
+
+    /// Whether the preface speaks of a room: what comes after its messages names the prompt, not "the user's message".
+    fn in_room(&self) -> bool {
+        self.active_group.is_some()
     }
 
     /// The latest messages of the lane, for a new session that knows nothing of them, after `why`.
     fn latest_preface(&self, why: &str) -> Option<String> {
-        let mut lines = self.lane_lines(<[Entry]>::to_vec);
+        let mut lines = self.lane_lines(<[Entry]>::to_vec)?;
         let skip = lines.len().saturating_sub(PREFACE_MESSAGES);
         let lines = lines.split_off(skip);
         (!lines.is_empty()).then(|| {
-            format!(
-                "[Kith] {why} The latest messages, oldest first:\n{}\nContinue from the user's message below.",
-                lines.join("\n")
-            )
+            format!("[Kith] {why} The latest messages, oldest first:\n{}\n{}", lines.join("\n"), self.continue_from())
         })
+    }
+
+    fn continue_from(&self) -> &'static str {
+        if self.in_room() { "Continue from the prompt below." } else { "Continue from the user's message below." }
     }
 
     /// A backup's new session knows nothing of the conversation: the latest messages go ahead of the user's.
@@ -179,13 +203,20 @@ impl Actor {
             });
             let after = own_last.map_or(all, |i| &all[i + 1..]);
             if after.iter().any(answered_by_backup) { after.to_vec() } else { Vec::new() }
-        });
+        })?;
         (!lines.is_empty()).then(|| {
             format!(
                 "[Kith] While your account was out of usage, a backup account answered here. The messages since your last \
-                 reply, oldest first:\n{}\nContinue from the user's message below.",
-                lines.join("\n")
+                 reply, oldest first:\n{}\n{}",
+                lines.join("\n"),
+                self.continue_from()
             )
         })
     }
+}
+
+/// A 1:1 line: every person is "the user", the agent's own replies are "you".
+fn plain_line(e: &Entry) -> String {
+    let who = if e.kind == EntryKind::User.as_str() { "the user" } else { "you" };
+    format!("{who}: \"{}\"", acp::truncate(e.data["text"].as_str().unwrap_or_default(), PREFACE_QUOTE))
 }

@@ -1109,7 +1109,7 @@ fn member_prompt(
     Ok(out.join("\n"))
 }
 
-fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
+pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
