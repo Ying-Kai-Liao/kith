@@ -114,6 +114,8 @@ pub mod roles;
 pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
+mod catch_up_tests;
+#[cfg(test)]
 #[cfg(unix)]
 mod group_project_tests;
 mod member_reads;
