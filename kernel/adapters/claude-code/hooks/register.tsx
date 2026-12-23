@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // Claude Code adapter for kith. The kernel (bin/, PROTOCOL.md) lives in the kith repo; the installed agents in the
 // agents folder (<kith>/agents/<name>/role, each its own git repo, next to the agent's memory, data and files; listed by bin/kith-pkg); this plugin only reads them:
 //   session.start      register every installed agent's agent.md as `kith:<name>`, pinned for this session to the
-//                      package version bin/kith-pkg resolves (edits made meanwhile apply to the next session)
+//                      package version bin/kith-pkg resolves (edits made meanwhile apply to the next session); a run for
+//                      anyone but the owner registers, lists and names only those its person may use (`kith-auth may`)
 //   agent.spawn        resolve the project, prepend it and the agent's memory to the task
 //   turn.step          the agent's `effort:` (agent.md frontmatter) on its model requests; `model:` is set at register
 //   classic.SubagentStop  if the agent didn't write its session file, write a short stub from its last message (never
@@ -158,6 +159,40 @@ async function ownPermissions($: EngineInterface, kith: string, name: string, di
   }
 }
 
+type AgentSpecOf = Parameters<EngineInterface['agent']['register']>[0]
+
+// The one question of whether a run for `person` may use agent `name` as this agent's helper. No answer is no.
+async function mayUse($: EngineInterface, kith: string, person: string, name: string): Promise<boolean> {
+  try {
+    const caller = (await $.env.get('KITH_AGENT')) ?? ''
+    const r = await $.process.run([`${kith}/bin/kith-auth`, 'may', person, name, ...(caller ? ['--via', caller] : [])],
+      { timeoutMs: 10_000 })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+// What a run for anyone but the owner is told about an agent it can't use: the same whether or not there is one.
+const notShared = (name: string) =>
+  `no agent '${name}' for this run: it may use only what the owner shares with its person, and only the owner can change that.`
+
+// The agent types of a run for anyone but the owner: those `person` may use, and no other (null: no valid person, so
+// none). Asked again each time, all at once, so one shared since is added and one taken away is dropped. Returns them.
+async function tellShared($: EngineInterface, kith: string, person: string | null,
+                          specs: Map<string, AgentSpecOf>, told: Map<string, () => Promise<void>>): Promise<string[]> {
+  const names = [...new Set([...specs.keys(), ...told.keys()])].sort()
+  const ok = await Promise.all(names.map(async (n) => !!person && specs.has(n) && (await mayUse($, kith, person, n))))
+  for (const [i, name] of names.entries()) {
+    if (ok[i]) told.set(name, (await $.agent.register(specs.get(name)!)).dispose)
+    else {
+      await told.get(name)?.()
+      told.delete(name)
+    }
+  }
+  return names.filter((_, i) => ok[i])
+}
+
 export const register: Register = (on, options) => {
 
   // agentDir: the pinned snapshot from kith-pkg (or the live folder when versioning is unavailable).
@@ -187,6 +222,9 @@ export const register: Register = (on, options) => {
       : { mem: `${life}/memory`, files: `${life}/files`, personFile: `${state || kith}/user.md`, shared: `${life}/memory/shared` }
   }
   let runWho: string | null = ''
+  // A run for anyone but the owner: every agent's type as built at session start, and the ones it has been told of.
+  const specs = new Map<string, AgentSpecOf>()
+  const told = new Map<string, () => Promise<void>>()
   const fill = (text: string, kith: string, agent: string, agentDir = installed[agent] ?? `${kith}/agents/${agent}`) => {
     const l = layout(agent, kith, runWho ?? '')
     return text
@@ -231,6 +269,7 @@ export const register: Register = (on, options) => {
     // bin/kith says whether the run is the owner's (KITH_OWNER; KITH_PERSON can name the owner too); without it, no person means owner.
     runWho = await runPerson($)
     const isOwner = runWho === ''
+    specs.clear()
     for (const [name, dir] of Object.entries(installed)) {
       const file = `${dir}/agent.md`
       if (!(await $.fs.exists(file))) continue
@@ -241,7 +280,7 @@ export const register: Register = (on, options) => {
       if (EFFORTS.has(fields.effort ?? '')) agentEffort.set(name, fields.effort)
       else agentEffort.delete(name)
       const rendered = pkg && (await $.fs.exists(`${pkg.dir}/prompt.md`)) ? await $.fs.read(`${pkg.dir}/prompt.md`) : ''
-      await $.agent.register({
+      const spec: AgentSpecOf = {
         name,
         description: fields.description ?? `kith specialist: ${name}`,
         prompt: rendered
@@ -255,8 +294,11 @@ export const register: Register = (on, options) => {
               `${state || kith}/projects`, ...(stateReal ? [`${stateReal}/projects`] : []),
             ])
           : { hooks: { PreToolUse: [mcpGate(kith, name, 'deny')] } }),
-      })
+      }
+      if (isOwner) await $.agent.register(spec)
+      else specs.set(name, spec)
     }
+    if (!isOwner) await tellShared($, kith, runWho, specs, told)
     await $.command.register({
       name: 'kith',
       description: 'kith specialists: list them, or delegate a task (/kith <agent> [-p project] <task>)',
@@ -270,7 +312,7 @@ export const register: Register = (on, options) => {
       inputSchema: {
         type: 'object',
         properties: {
-          agent: { type: 'string', description: 'Agent name, e.g. branding' },
+          agent: { type: 'string', description: isOwner ? 'Agent name, e.g. branding' : 'Agent name' },
           task: { type: 'string', description: 'What to do' },
           project: { type: 'string', description: 'Project ID from projects.json (optional)' },
         },
@@ -295,26 +337,16 @@ export const register: Register = (on, options) => {
     const cwd = e.cwd ?? (await $.session.cwd())
 
     // A run for someone other than the owner (KITH_PERSON, from bin/kith) may start only the helpers that person may
-    // use, checked as this agent's helper. Fails closed: no answer from kith-auth, no spawn.
+    // use, checked as this agent's helper. Fails closed: no answer from kith-auth, or no person named, no spawn.
     const person = (await $.env.get('KITH_PERSON')) ?? ''
-    if (person) {
-      const caller = (await $.env.get('KITH_AGENT')) ?? ''
-      let why = ''
-      try {
-        const r = await $.process.run([`${kith}/bin/kith-auth`, 'may', person, agent, ...(caller ? ['--via', caller] : [])],
-          { timeoutMs: 10_000 })
-        if (r.exitCode !== 0) why = r.stdout.trim() || r.stderr.trim() || `${person} may not use ${agent}`
-      } catch {
-        why = `can't check whether ${person} may use ${agent}`
-      }
-      if (why) return { deny: `kith: ${why}. This run is for ${person}; only the owner can give them ${agent}.` }
-    }
+    const who = await runPerson($)
+    if ((person || who !== '') && !(person && (await mayUse($, kith, person, agent))))
+      return { deny: `kith: ${notShared(agent)}` }
 
     const named = /^<(?:kith|hq) project="([a-z0-9][a-z0-9._-]*)"\/>\n?/.exec(e.prompt)
     let project = named?.[1] ?? ''
     // Anyone but the owner: the only project a helper may get is the run's own (KITH_PROJECT, which bin/kith sets from what
     // the host or owner named). This hook runs outside their sandbox, so neither a name in the prompt nor the folder counts.
-    const who = await runPerson($)
     if (who !== '') {
       const own = (await $.env.get('KITH_PROJECT')) ?? ''
       project = !project || project === own ? own : ''
@@ -449,24 +481,26 @@ export const register: Register = (on, options) => {
     const kith = await kithRoot($, (options.kith_path || options.hq_path))
     const words = e.args.trim().split(/\s+/).filter(Boolean)
     if (!Object.keys(installed).length) installed = await listAgents($, kith)
-    const agents = Object.keys(installed).sort()
+    const who = await runPerson($)
+    const agents = who === '' ? Object.keys(installed).sort() : await tellShared($, kith, who, specs, told)
+    const listed = agents.join(', ') || (who === '' ? '' : 'none')
 
     if (words.length === 0) {
       let here = (await $.env.get('KITH_PROJECT')) ?? ''
-      if ((await runPerson($)) === '') {
+      if (who === '') {
         const found = await $.process.run([`${kith}/bin/project-id`, await $.session.cwd()])
         here = found.exitCode === 0 ? found.stdout.trim() : ''
       }
       return {
         text:
-          `kith agents: ${agents.join(', ')}\n` +
+          `kith agents: ${listed}\n` +
           `project here: ${here || 'none'}\n` +
           'Delegate with /kith <agent> [-p project] <task>.',
       }
     }
 
     const [agent, ...rest] = words
-    if (!agents.includes(agent)) return { text: `kith: no agent '${agent}'. Agents: ${agents.join(', ')}` }
+    if (!agents.includes(agent)) return { text: `kith: no agent '${agent}'. Agents: ${listed}` }
     let project = ''
     if (rest[0] === '-p') {
       project = rest[1] ?? ''
@@ -498,6 +532,13 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'mcp__kith__invoke' }, async ($, e, next) => {
     const input = e as unknown as { agent: string; task: string; project?: string }
     const prompt = (input.project ? `<kith project="${input.project}"/>\n` : '') + input.task
+    // A type the run was not told of can't be started: look again, for one shared since.
+    const who = await runPerson($)
+    if (who !== '') {
+      const kith = await kithRoot($, (options.kith_path || options.hq_path))
+      if (!(await tellShared($, kith, who, specs, told)).includes(input.agent))
+        return { result: `kith: could not start ${input.agent}: ${notShared(input.agent)}` }
+    }
     const started = await $.agent.spawn({
       subagentType: `kith:${input.agent}`,
       description: `kith ${input.agent}`,
@@ -526,6 +567,7 @@ export const register: Register = (on, options) => {
       waiting.delete(id)
     }
   }).catch(($, e, next) => ({
-    result: `kith: invoke failed inside the kith plugin (${next.error.kind}${next.error.message ? `: ${next.error.message}` : ''}).`,
+    // The engine's message can name agents and paths: only the owner reads it.
+    result: `kith: invoke failed inside the kith plugin (${next.error.kind}${runWho === '' && next.error.message ? `: ${next.error.message}` : ''}).`,
   }))
 }

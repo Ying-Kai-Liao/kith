@@ -37,6 +37,9 @@ function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { e
     return { catch: (c: Handler) => { (fn as any).onError = c; return undefined } }
   }
   const registered: any[] = []
+  const live = new Map<string, any>()   // the agent types the engine holds: registering replaces, dispose drops
+  let command: any
+  let tool: any
   const calls: string[][] = []
   let nextId = 0
   const $ = {
@@ -64,15 +67,20 @@ function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { e
         if (j.includes('kith-pkg resolve')) return ok('{}')
         if (j.includes('permission_mode')) return ok('manual\n')
         if (j.includes('project-id')) return ok('kith\n')
+        if (j.includes('kith-auth may ')) return ok('member\n')   // shared, unless the test's extra says otherwise
         return { exitCode: 1, stdout: '', stderr: '' }
       },
     },
     agent: {
-      register: async (spec: any) => { registered.push(spec) },
+      register: async (spec: any) => {
+        registered.push(spec)
+        live.set(spec.name, spec)
+        return { agent: `kith:${spec.name}`, dispose: async () => { live.delete(spec.name) } }
+      },
       spawn: async () => ({ agentId: `agent-${++nextId}`, model: 'x' }),
     },
-    command: { register: async () => {} },
-    tool: { register: async () => {} },
+    command: { register: async (spec: any) => { command = spec } },
+    tool: { register: async (spec: any) => { tool = spec } },
     ui: { toast: () => {} },
     session: { cwd: async () => root },
   }
@@ -82,7 +90,7 @@ function setup(env: Record<string, string> = {}, extra?: (argv: string[]) => { e
     const next = async (x: any) => x
     return list[0]($, e, next)
   }
-  return { root, agents, state, $, registered, handlers, fire, calls }
+  return { root, agents, state, $, registered, live, handlers, fire, calls, tool: () => tool, command: () => command }
 }
 
 test('SubagentStop never blocks and writes a stub when the session file is stale', async () => {
@@ -169,7 +177,7 @@ test('every helper checks MCP tools against its own grants: ask for the owner, d
   expect(gate(guest)).toEndWith(` helper-mcp 'builder' deny`)
   const bad = setup({ KITH_PERSON: '../x', KITH_OWNER: '0' })
   await bad.fire('session.start', { cwd: bad.root })
-  expect(gate(bad)).toEndWith(' deny')
+  expect(bad.registered).toHaveLength(0)   // no valid id: nothing is named at all
 })
 
 test('KITH_OWNER decides: an owner run whose KITH_PERSON names the owner still gets the helper permissions', async () => {
@@ -426,4 +434,137 @@ test('KITH_KERNEL beats everything', async () => {
   const t = setup({ KITH_KERNEL: '/dev/checkout/kernel' }, undefined, () => ({}), (root) => touchPkg(join(root, '.kith/cli/current/share/kith/kernel')))
   await spawnHelper(t)
   expect(pkgCalls(t)).toEqual(new Set(['/dev/checkout/kernel/bin/kith-pkg']))
+})
+
+// A run for anyone but the owner hears only of the agents shared with that person: the question agent.spawn asks.
+const INSTALLED = ['builder', 'diary', 'ledger']
+const three = (shared: () => string[], may?: (name: string) => { exitCode: number; stdout: string; stderr: string }) =>
+  (env: Record<string, string> = { KITH_PERSON: 'mia', KITH_OWNER: '0', KITH_AGENT: 'front' }) => {
+    let root = ''
+    const t = setup(env, (argv) => {
+      const j = argv.join(' ')
+      if (j.includes('kith-pkg list'))
+        return { exitCode: 0, stdout: JSON.stringify(Object.fromEntries(INSTALLED.map((n) => [n, { dir: join(root, 'agents', n, 'role') }]))), stderr: '' }
+      if (argv[0].endsWith('/bin/kith-auth') && argv[1] === 'may') {
+        if (may) return may(argv[3])
+        const yes = shared().includes(argv[3])
+        return { exitCode: yes ? 0 : 1, stdout: yes ? 'member\n' : `${argv[2]} may not use ${argv[3]}\n`, stderr: '' }
+      }
+      return undefined
+    }, undefined, (r) => {
+      root = r
+      for (const n of INSTALLED) {
+        mkdirSync(join(r, 'agents', n, 'role'), { recursive: true })
+        writeFileSync(join(r, 'agents', n, 'role/agent.md'), `---\nname: ${n}\ndescription: keeps the ${n}\n---\nYou.\n`)
+      }
+    })
+    return t
+  }
+
+const kithCommand = async (t: ReturnType<typeof setup>, args: string) => {
+  const out = await t.handlers['command.run'][0](t.$, { args })
+  return (out.text ?? out.context.join('\n')) as string
+}
+const invoke = async (t: ReturnType<typeof setup>, agent: string) =>
+  (await t.handlers['tool.call'][0](t.$, { agent, task: 'go' }, nextOf())).result as string
+const spawnDeny = async (t: ReturnType<typeof setup>, agent: string) =>
+  (await t.handlers['agent.spawn'][0](t.$, { subagentType: `kith:${agent}`, prompt: 'x', cwd: t.root }, async () => ({ agentId: 'a1' }))).deny as string
+
+test('a guest hears of the one agent shared with them out of three, and of no other', async () => {
+  const t = three(() => ['diary'])()
+  await t.fire('session.start', { cwd: t.root })
+  expect([...t.live.keys()]).toEqual(['diary'])
+  expect(t.registered.map((s) => s.name)).toEqual(['diary'])
+  const may = t.calls.find((c) => c[1] === 'may')!
+  expect(may.slice(1)).toEqual(['may', 'mia', 'builder', '--via', 'front'])
+  const list = await kithCommand(t, '')
+  expect(list).toContain('kith agents: diary\n')
+  const said = JSON.stringify([list, t.tool(), t.command()])
+  for (const hidden of ['builder', 'ledger', 'branding']) expect(said).not.toContain(hidden)
+})
+
+test('an agent not shared gets the same answer as one that does not exist, everywhere', async () => {
+  const t = three(() => ['diary'])()
+  await t.fire('session.start', { cwd: t.root })
+  for (const ask of [(n: string) => kithCommand(t, `${n} do it`), (n: string) => invoke(t, n), (n: string) => spawnDeny(t, n)]) {
+    const real = await ask('ledger')
+    expect(real).toBe((await ask('nothing')).replaceAll('nothing', 'ledger'))
+    expect(real).toContain('ledger')   // only what the caller typed
+    expect(real).not.toContain('builder')
+    expect(real).not.toContain('give them')
+  }
+})
+
+test('a guest with nothing shared: nothing is named, and invoke still answers', async () => {
+  const t = three(() => [])()
+  await t.fire('session.start', { cwd: t.root })
+  expect(t.live.size).toBe(0)
+  expect(await kithCommand(t, '')).toContain('kith agents: none\n')
+  expect(await kithCommand(t, 'ledger x')).toBe("kith: no agent 'ledger'. Agents: none")
+  expect(await invoke(t, 'ledger')).toContain("no agent 'ledger'")
+})
+
+test('no answer from kith-auth names no agent, and the run still starts', async () => {
+  for (const may of [
+    () => { throw new Error('timed out') },
+    () => ({ exitCode: 2, stdout: '', stderr: 'unknown verb' }),
+  ]) {
+    const t = three(() => INSTALLED, may as any)()
+    await t.fire('session.start', { cwd: t.root })
+    expect(t.live.size).toBe(0)
+    expect(t.tool().name).toBe('invoke')
+    expect(await kithCommand(t, '')).toContain('kith agents: none\n')
+  }
+})
+
+test('a room person, a bot and a run with no valid person id get what may says, else nothing', async () => {
+  for (const person of ['room-ab12', 'bot-ab12']) {
+    const t = three(() => ['diary'])({ KITH_PERSON: person, KITH_OWNER: '0' })
+    await t.fire('session.start', { cwd: t.root })
+    expect([...t.live.keys()]).toEqual(['diary'])
+    expect(t.calls.find((c) => c[1] === 'may')![2]).toBe(person)
+  }
+  for (const env of [{ KITH_PERSON: '../x', KITH_OWNER: '0' }, { KITH_PERSON: '', KITH_OWNER: '0' }]) {
+    const t = three(() => INSTALLED)(env)
+    await t.fire('session.start', { cwd: t.root })
+    expect(t.live.size).toBe(0)
+    expect(t.calls.some((c) => c[1] === 'may')).toBe(false)
+  }
+})
+
+test('access taken away or given during the run shows at the next look', async () => {
+  let shared = ['diary', 'ledger']
+  const t = three(() => shared)()
+  await t.fire('session.start', { cwd: t.root })
+  expect([...t.live.keys()].sort()).toEqual(['diary', 'ledger'])
+  shared = ['ledger']
+  await t.fire('session.start', { cwd: t.root })   // resume, clear or compact
+  expect([...t.live.keys()]).toEqual(['ledger'])
+  shared = ['builder']
+  expect(await kithCommand(t, '')).toContain('kith agents: builder\n')
+  expect([...t.live.keys()]).toEqual(['builder'])
+  shared = ['builder', 'diary']   // allowed on a card: invoke registers it before the spawn
+  const pending = invoke(t, 'diary')
+  await new Promise((r) => setTimeout(r, 20))
+  await t.fire('turn.complete', { agentId: 'agent-1', answer: 'done' })
+  expect(await pending).toBe('done')
+  expect([...t.live.keys()].sort()).toEqual(['builder', 'diary'])
+})
+
+test('the owner is told of every agent, with no question asked', async () => {
+  const t = three(() => [])({})
+  await t.fire('session.start', { cwd: t.root })
+  expect([...t.live.keys()].sort()).toEqual(INSTALLED)
+  expect(await kithCommand(t, '')).toContain('kith agents: builder, diary, ledger\n')
+  expect(await kithCommand(t, 'nothing x')).toBe("kith: no agent 'nothing'. Agents: builder, diary, ledger")
+  expect(t.tool().inputSchema.properties.agent.description).toBe('Agent name, e.g. branding')
+  expect(t.calls.some((c) => c[1] === 'may')).toBe(false)
+})
+
+test('a guest never reads the message of a failure inside invoke', async () => {
+  const t = three(() => ['diary'])()
+  await t.fire('session.start', { cwd: t.root })
+  const failed = (t.handlers['tool.call'][0] as any).onError
+  const out = failed(t.$, {}, { error: { kind: 'throw', message: 'available: kith:ledger', budget: 1 }, called: false })
+  expect(out.result).toBe('kith: invoke failed inside the kith plugin (throw).')
 })
