@@ -5,8 +5,9 @@
 
 use super::{Env, Out, Paths, ledger};
 use chrono::Utc;
-use rusqlite::{Connection, params_from_iter, types::Value as Sql};
+use rusqlite::{Connection, TransactionBehavior, params_from_iter, types::Value as Sql};
 use serde_json::Value;
+use std::time::Duration;
 
 /// The columns a run is written with, in the order both verbs bind them.
 const RUN_COLUMNS: &str = "session, agent, version, model, effort, via, project, started, person, provider, account, account_id";
@@ -107,13 +108,13 @@ fn item<'a>(d: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-fn open(p: &Paths, verb: &str) -> Result<Connection, Out> {
-    ledger::open(p).map_err(|e| never_fails(verb, &e.to_string()))
+fn open(p: &Paths, verb: &str, wait: Duration) -> Result<Connection, Out> {
+    ledger::open_waiting(p, wait).map_err(|e| never_fails(verb, &e.to_string()))
 }
 
 /// `tag`: the session on stdin is a run of `$KITH_AGENT`.
 pub(super) fn tag(p: &Paths, env: &Env) -> Out {
-    let mut c = match open(p, "tag") {
+    let mut c = match open(p, "tag", ledger::HOOK_WAIT) {
         Ok(c) => c,
         Err(out) => return out,
     };
@@ -143,7 +144,9 @@ fn write_tag(c: &mut Connection, env: &Env) -> Result<(), String> {
         some(env, "KITH_ACCOUNT"),
         some(env, "KITH_ACCOUNT_ID"),
     ];
-    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     tx.execute(
         &format!("insert or replace into runs ({RUN_COLUMNS}) values (?,?,?,?,?,?,?,?,?,?,?,?)"),
         params_from_iter(args),
@@ -159,7 +162,7 @@ fn via(env: &Env) -> Sql {
 
 /// `record`: a run on another harness, one request row and (when the session is new) its run row.
 pub(super) fn record(p: &Paths, env: &Env) -> Out {
-    let mut c = match open(p, "record") {
+    let mut c = match open(p, "record", ledger::WAIT) {
         Ok(c) => c,
         Err(out) => return out,
     };
@@ -209,7 +212,9 @@ fn write_record(c: &mut Connection, env: &Env) -> Result<(), String> {
         some(env, "KITH_ACCOUNT_ID"),
     ];
     // one commit, as the Python: a failing second statement leaves nothing of the first
-    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     tx.execute(
         "insert or replace into req values (?,?,?,?,?,?,?,?,?,?,?,?)",
         params_from_iter(req),

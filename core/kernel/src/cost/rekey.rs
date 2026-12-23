@@ -5,7 +5,9 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
+
+use super::ledger;
 
 /// `req.agent` and `runs.agent` named `old` with a time up to `at_ms` (ms since the epoch) take `new`. Returns how many rows
 /// of each moved. No ledger is no rows. Running it again moves nothing more.
@@ -25,10 +27,12 @@ pub fn rekey_agent(
     // compared in its own shape, so "up to `at`" holds in both.
     let req_bound = at.format("%Y-%m-%dT%H:%M:%S.%3fZ").to_string();
     let run_bound = at.format("%Y-%m-%dT%H:%M:%S").to_string();
-    let c = Connection::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    c.busy_timeout(std::time::Duration::from_secs(10))
-        .map_err(|e| e.to_string())?;
+    let mut c = Connection::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    c.busy_timeout(ledger::WAIT).map_err(|e| e.to_string())?;
     let err = |e: rusqlite::Error| format!("{}: {e}", file.display());
+    let c = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
     let req = c
         .execute(
             "update req set agent = ?2 where agent = ?1 and ts <= ?3",
@@ -56,5 +60,6 @@ pub fn rekey_agent(
             )
             .map_err(err)?;
     }
+    c.commit().map_err(err)?;
     Ok((req, runs))
 }

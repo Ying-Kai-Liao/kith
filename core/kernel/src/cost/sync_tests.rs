@@ -2,6 +2,7 @@
 //! writing. The overlaps are made with a lock the test holds itself, never left to a race.
 #![allow(clippy::unwrap_used)]
 
+use super::ledger::{Parsed, store};
 use super::tests::{args, fixed_clock, hook_env, world};
 use super::{Env, Out, Paths, ledger, run};
 use rusqlite::Connection;
@@ -242,5 +243,67 @@ fn a_half_written_line_is_read_again_and_a_shrunk_file_from_the_start() {
     let v: Value =
         serde_json::from_str(&run(&p, &fixed_clock(), &args(&["usage", "--json"])).stdout).unwrap();
     assert!(v["total"].as_f64().unwrap() >= 8.0);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_reply_logged_again_past_the_last_read_ends_as_its_last_copy() {
+    let (p, root, file) = synced("straddle");
+    append(&file, &format!("{}\n", request("b2")));
+    assert_eq!(spent(&p).stdout, "4.0000\n");
+    // the same message id with its final usage, three million tokens
+    let last = request("b2").replace("1000000", "3000000");
+    append(&file, &format!("{last}\n"));
+    assert_eq!(spent(&p).stdout, "8.0000\n");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_read_someone_else_overtook_is_not_written() {
+    let (p, root) = world("overtaken");
+    let mut c = ledger::open(&p).unwrap();
+    let mut write = |read: Option<i64>, size: i64| -> i64 {
+        let file = Parsed {
+            path: "t".to_owned(),
+            read,
+            size,
+            rows: Vec::new(),
+        };
+        store(&mut c, &[file], &[]).unwrap();
+        c.query_row("select size from seen where path = 't'", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(write(None, 200), 200);
+    // two that read it when it was new: the shorter one arrives second
+    assert_eq!(write(None, 100), 200);
+    assert_eq!(write(None, 200), 200);
+    assert_eq!(write(None, 300), 300);
+    // nobody has written since this one looked: the file shrank
+    assert_eq!(write(Some(300), 50), 50);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn several_first_callers_make_one_ledger() {
+    let (p, root) = world("first");
+    let calls = (0..8)
+        .map(|_| (fixed_clock(), args(&["spent", "sam"])))
+        .collect();
+    for (a, out) in together(&p, calls) {
+        assert_eq!(out.code, 0, "{a:?}: {}", out.stderr);
+    }
+    // a view from another version is replaced, once
+    let c = Connection::open(p.machine.join("cost.db")).unwrap();
+    c.execute_batch("drop view hq_req; create view hq_req as select 1;")
+        .unwrap();
+    assert_eq!(spent(&p).code, 0);
+    let sql: String = c
+        .query_row(
+            "select sql from sqlite_master where name = 'hq_req'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(sql.contains("runs.person as person"), "{sql}");
     let _ = std::fs::remove_dir_all(root);
 }

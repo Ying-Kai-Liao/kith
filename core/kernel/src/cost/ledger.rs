@@ -1,12 +1,30 @@
 //! The cost ledger (`<machine>/cost.db`): `db()` and `sync()` of `kernel/bin/kith-cost`. One row per API request, copied
 //! out of Claude Code's transcripts so it outlives their cleanup; `runs` says which kith agent (and person) a session was.
 //! Sync is the only write this module makes besides the schema.
+//!
+//! Every launch of a person with a limit syncs here first, and several start at once, so no caller may hold the ledger for
+//! long: transcripts are read with no lock held, only what is new in them is read, the write is one short transaction that
+//! begins as a writer, and a run that finds nothing new writes nothing. It stays a rollback journal (no WAL): other
+//! programs open `cost.db` read-only.
 
 use super::Paths;
-use rusqlite::{Connection, params, types::Value as Sql};
+use rusqlite::{
+    Connection, OptionalExtension as _, TransactionBehavior, params, types::Value as Sql,
+};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a connection waits for another writer before it gives up (SQLite's own default is 5 s). A writer here takes
+/// well under a second; the wait is for a first sync of everything or an older kith holding the file while it parses. It
+/// stays under the host's 20 s for `cost limit` (`limits.rs`, `CHECK`), so the caller hears the answer rather than none.
+pub(super) const WAIT: Duration = Duration::from_secs(15);
+
+/// The wait of `tag`, the `SessionStart` hook, which Claude Code ends after 10 s (`launch/settings.rs`).
+pub(super) const HOOK_WAIT: Duration = Duration::from_secs(9);
 
 /// The tables, indexes and the person/provider columns exactly as `kith-cost` creates them (the text is what `sqlite_master`
 /// keeps, and the difftest compares it).
@@ -25,33 +43,80 @@ const PRICES: [(&str, [f64; 5]); 8] = [
     ("haiku", [1.0, 5.0, 0.10, 1.25, 2.0]),
 ];
 
+/// The columns `runs` got after it was first made: the person a run was for (`KITH_PERSON`; null is the owner), then
+/// which harness and which login answered, and the login's whole id.
+const ADDED: [&str; 4] = ["person", "provider", "account", "account_id"];
+
 /// Opens the ledger, creating what is missing (`db()`).
 pub fn open(p: &Paths) -> rusqlite::Result<Connection> {
+    open_waiting(p, WAIT)
+}
+
+/// `open` with the caller's own wait for other writers.
+pub(super) fn open_waiting(p: &Paths, wait: Duration) -> rusqlite::Result<Connection> {
     let path = p.db();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let c = Connection::open(path)?;
-    c.execute_batch(SCHEMA)?;
-    let has = |c: &Connection, col: &str| -> rusqlite::Result<bool> {
-        let mut st = c.prepare("pragma table_info(runs)")?;
-        let names = st
-            .query_map([], |r| r.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(names.iter().any(|n| n == col))
-    };
-    // who the run was for: KITH_PERSON; null is the owner
-    if !has(&c, "person")? {
-        c.execute("alter table runs add column person text", [])?;
+    let mut c = Connection::open(path)?;
+    c.busy_timeout(wait)?;
+    if !complete(&c)? {
+        create(&mut c)?;
     }
-    // which harness and which login answered, and the login's whole id
-    for col in ["provider", "account", "account_id"] {
-        if !has(&c, col)? {
-            c.execute(&format!("alter table runs add column {col} text"), [])?;
+    Ok(c)
+}
+
+fn run_columns(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("pragma table_info(runs)")?;
+    st.query_map([], |r| r.get::<_, String>(1))?.collect()
+}
+
+/// A view's text from its name on: SQLite keeps the words before it in its own spelling.
+fn view_body(sql: &str) -> &str {
+    let body = sql.split_once("hq_req").map_or("", |(_, body)| body);
+    body.trim_end().trim_end_matches(';')
+}
+
+fn view_is_current(c: &Connection) -> rusqlite::Result<bool> {
+    let sql: Option<String> = c
+        .query_row(
+            "select sql from sqlite_master where name = 'hq_req'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(sql.is_some_and(|sql| view_body(&sql) == view_body(VIEW)))
+}
+
+/// Whether there is nothing to create. Asked first because creating takes the write lock.
+fn complete(c: &Connection) -> rusqlite::Result<bool> {
+    let tables: i64 = c.query_row(
+        "select count(*) from sqlite_master where name in ('req', 'seen', 'runs', 'req_ts', 'req_session')",
+        [],
+        |r| r.get(0),
+    )?;
+    if tables != 5 || !view_is_current(c)? {
+        return Ok(false);
+    }
+    let columns = run_columns(c)?;
+    Ok(ADDED.iter().all(|a| columns.iter().any(|c| c == a)))
+}
+
+/// Creates what is missing, looking again under the write lock: another process may have just done it.
+fn create(c: &mut Connection) -> rusqlite::Result<()> {
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(SCHEMA)?;
+    let columns = run_columns(&tx)?;
+    for col in ADDED {
+        if !columns.iter().any(|c| c == col) {
+            tx.execute(&format!("alter table runs add column {col} text"), [])?;
         }
     }
-    c.execute_batch(VIEW)?;
-    Ok(c)
+    if !view_is_current(&tx)? {
+        tx.execute_batch("drop view if exists hq_req")?;
+        tx.execute_batch(VIEW)?;
+    }
+    tx.commit()
 }
 
 /// What Python's `bool(x)` says of a JSON value.
@@ -133,10 +198,37 @@ fn text_of(v: Option<&Value>) -> Option<String> {
 
 type Row = Vec<Sql>;
 
-/// The requests one transcript holds, by message id (a streamed message is logged once per content block; the last copy
-/// has the final usage), in the order the ids first appeared.
-fn requests(file: impl std::io::BufRead, sub: bool, agent: &str) -> Vec<Row> {
-    let mut turn: Option<String> = None;
+/// The turn a transcript line starts, when it is something a person typed: not a meta line, a tool's result or a command.
+fn prompt_of(d: &serde_json::Map<String, Value>) -> Option<String> {
+    if d.get("type").and_then(Value::as_str) != Some("user") || truthy(d.get("isMeta")) {
+        return None;
+    }
+    let t = match d.get("message").and_then(|m| m.get("content")) {
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .find(|b| b.is_object() && b.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|b| b.get("text")),
+        other => other,
+    };
+    match t {
+        Some(Value::String(t))
+            if !t.trim_matches(py_space).is_empty()
+                && !t.trim_start_matches(py_space).starts_with('<') =>
+        {
+            Some(turn_text(t))
+        }
+        _ => None,
+    }
+}
+
+/// The requests in a stretch of a transcript, by message id (a streamed message is logged once per content block; the last
+/// copy has the final usage), in the order the ids first appeared. `turn` is the prompt in force where the stretch starts.
+fn requests(
+    file: impl BufRead,
+    sub: bool,
+    agent: &str,
+    mut turn: Option<String>,
+) -> std::io::Result<Vec<Row>> {
     let mut order: Vec<String> = Vec::new();
     let mut rows: HashMap<String, Row> = HashMap::new();
     // One line at a time, decoded as it is read: a transcript can be hundreds of megabytes.
@@ -144,7 +236,7 @@ fn requests(file: impl std::io::BufRead, sub: bool, agent: &str) -> Vec<Row> {
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        if !matches!(file.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+        if file.read_until(b'\n', &mut buf)? == 0 {
             break;
         }
         let line = String::from_utf8_lossy(&buf);
@@ -157,22 +249,8 @@ fn requests(file: impl std::io::BufRead, sub: bool, agent: &str) -> Vec<Row> {
             .filter(|m| truthy(Some(m)))
             .unwrap_or(&empty);
         let kind = d.get("type").and_then(Value::as_str);
-        if kind == Some("user") && !truthy(d.get("isMeta")) && !sub {
-            let t = match m.get("content") {
-                Some(Value::Array(blocks)) => blocks
-                    .iter()
-                    .find(|b| {
-                        b.is_object() && b.get("type").and_then(Value::as_str) == Some("text")
-                    })
-                    .and_then(|b| b.get("text").cloned()),
-                other => other.cloned(),
-            };
-            if let Some(Value::String(t)) = t
-                && !t.trim_matches(py_space).is_empty()
-                && !t.trim_start_matches(py_space).starts_with('<')
-            {
-                turn = Some(turn_text(&t));
-            }
+        if !sub && let Some(t) = prompt_of(&d) {
+            turn = Some(t);
         }
         let u = m.get("usage");
         if kind != Some("assistant")
@@ -209,10 +287,97 @@ fn requests(file: impl std::io::BufRead, sub: bool, agent: &str) -> Vec<Row> {
             order.push(id);
         }
     }
-    order
+    Ok(order
         .into_iter()
         .filter_map(|id| rows.remove(&id))
-        .collect()
+        .collect())
+}
+
+/// How far before the last size read a grown transcript is read again. Claude Code appends, but may cut its last lines off
+/// and write others in their place (a reply that failed half way); re-read rows replace themselves.
+const REREAD: u64 = 256 * 1024;
+
+/// How much of a transcript is read at a time going backwards.
+const BACK: u64 = 1 << 20;
+
+/// The bytes before `end`, at most `BACK` of them, and where they begin.
+fn chunk_before(f: &mut File, end: u64) -> std::io::Result<(u64, Vec<u8>)> {
+    let from = end.saturating_sub(BACK);
+    f.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    f.by_ref().take(end - from).read_to_end(&mut bytes)?;
+    Ok((from, bytes))
+}
+
+/// Where the line holding byte `at` begins.
+fn line_start(f: &mut File, at: u64) -> std::io::Result<u64> {
+    let mut end = at;
+    while end > 0 {
+        let (from, bytes) = chunk_before(f, end)?;
+        if let Some(i) = bytes.iter().rposition(|b| *b == b'\n') {
+            return Ok(from + i as u64 + 1);
+        }
+        end = from;
+    }
+    Ok(0)
+}
+
+/// The last prompt before `end` (the start of a line), looked for from there backwards.
+fn prompt_before(f: &mut File, end: u64) -> std::io::Result<Option<String>> {
+    let mut end = end;
+    // the end of a line whose beginning is in an earlier chunk
+    let mut cut: Vec<u8> = Vec::new();
+    while end > 0 {
+        let (from, mut bytes) = chunk_before(f, end)?;
+        bytes.append(&mut cut);
+        let first_newline = bytes.iter().position(|b| *b == b'\n');
+        let whole = match first_newline {
+            _ if from == 0 => 0,
+            Some(i) => i + 1,
+            None => {
+                cut = bytes;
+                end = from;
+                continue;
+            }
+        };
+        for line in bytes[whole..].split(|b| *b == b'\n').rev() {
+            let line = String::from_utf8_lossy(line);
+            // most lines are not a user's: don't parse them to find out
+            if line.contains("\"user\"")
+                && let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&line)
+                && let Some(t) = prompt_of(&d)
+            {
+                return Ok(Some(t));
+            }
+        }
+        bytes.truncate(whole);
+        cut = bytes;
+        end = from;
+    }
+    Ok(None)
+}
+
+/// The requests of the first `size` bytes of a transcript that may not be in the ledger. `read` is the size it had when it
+/// was last read: everything from a little before that. A file that is new or has shrunk is read whole.
+fn new_requests(
+    path: &Path,
+    read: Option<i64>,
+    size: u64,
+    sub: bool,
+    agent: &str,
+) -> std::io::Result<Vec<Row>> {
+    let mut f = File::open(path)?;
+    let from = match read.and_then(|r| u64::try_from(r).ok()) {
+        Some(read) if read <= size => line_start(&mut f, read.saturating_sub(REREAD))?,
+        _ => 0,
+    };
+    let turn = if sub {
+        None
+    } else {
+        prompt_before(&mut f, from)?
+    };
+    f.seek(SeekFrom::Start(from))?;
+    requests(BufReader::new(f.take(size - from)), sub, agent, turn)
 }
 
 /// Python's `str(x)` for the two fields of a subagent's `.meta.json` that name it.
@@ -266,6 +431,60 @@ fn transcripts(p: &Paths) -> Vec<PathBuf> {
     files
 }
 
+/// One transcript's new requests, and what `seen` said of it before it was read.
+pub(super) struct Parsed {
+    pub(super) path: String,
+    pub(super) read: Option<i64>,
+    pub(super) size: i64,
+    pub(super) rows: Vec<Row>,
+}
+
+/// Rows gathered before they are written, so a first sync of everything does not hold them all, or the lock, at once.
+const BATCH: usize = 5_000;
+
+/// Writes what was read, in one transaction that only writes; how many requests it wrote. It begins as a writer: one that
+/// reads first and writes later can be told "busy" at once, with no wait.
+pub(super) fn store(
+    c: &mut Connection,
+    files: &[Parsed],
+    bridge: &[(String, String)],
+) -> rusqlite::Result<usize> {
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut updated = 0;
+    for f in files {
+        let now: Option<i64> = tx
+            .query_row("select size from seen where path = ?", [&f.path], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        // Someone else wrote this file while we read it, at least as far as we got: an older read must not put back an
+        // earlier copy of a reply or move `seen` backwards. A size nobody changed is ours to replace, also with a smaller
+        // one (the file shrank).
+        if now != f.read && now.is_some_and(|n| n >= f.size) {
+            continue;
+        }
+        for row in &f.rows {
+            tx.execute(
+                "insert or replace into req values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                rusqlite::params_from_iter(row),
+            )?;
+        }
+        tx.execute(
+            "insert or replace into seen values (?, ?)",
+            params![f.path, f.size],
+        )?;
+        updated += f.rows.len();
+    }
+    for (session, agent) in bridge {
+        let _ = tx.execute(
+            "insert or ignore into runs (session, agent, via) values (?, ?, 'discord')",
+            params![session, agent],
+        );
+    }
+    tx.commit()?;
+    Ok(updated)
+}
+
 /// `sync(c, quiet)`: copies new usage into the ledger; the line `kith-cost sync` prints (`None` when quiet).
 pub fn sync(c: &mut Connection, p: &Paths, quiet: bool) -> rusqlite::Result<Option<String>> {
     let seen: HashMap<String, i64> = {
@@ -274,17 +493,16 @@ pub fn sync(c: &mut Connection, p: &Paths, quiet: bool) -> rusqlite::Result<Opti
             .collect::<Result<_, _>>()?
     };
     let files = transcripts(p);
-    let tx = c.transaction()?;
+    let mut pending: Vec<Parsed> = Vec::new();
     let mut updated = 0;
     for f in &files {
         let Ok(size) = std::fs::metadata(f).map(|m| m.len()) else {
             continue;
         };
         let key = f.to_string_lossy().into_owned();
-        if seen
-            .get(&key)
-            .is_some_and(|s| i64::try_from(size).ok() == Some(*s))
-        {
+        let read = seen.get(&key).copied();
+        let stored = i64::try_from(size).unwrap_or(i64::MAX);
+        if read == Some(stored) {
             continue;
         }
         let sub = key.contains("/subagents/");
@@ -307,24 +525,25 @@ pub fn sync(c: &mut Connection, p: &Paths, quiet: bool) -> rusqlite::Result<Opti
         } else {
             "main".to_owned()
         };
-        let Ok(file) = std::fs::File::open(f) else {
+        // a file that can't be read keeps its `seen`, so it is tried again
+        let Ok(rows) = new_requests(f, read, size, sub, &agent) else {
             continue;
         };
-        let rows = requests(std::io::BufReader::new(file), sub, &agent);
-        for row in &rows {
-            tx.execute(
-                "insert or replace into req values (?,?,?,?,?,?,?,?,?,?,?,?)",
-                rusqlite::params_from_iter(row),
-            )?;
+        pending.push(Parsed {
+            path: key,
+            read,
+            size: stored,
+            rows,
+        });
+        if pending.iter().map(|f| f.rows.len()).sum::<usize>() >= BATCH {
+            updated += store(c, &pending, &[])?;
+            pending.clear();
         }
-        tx.execute(
-            "insert or replace into seen values (?, ?)",
-            params![key, i64::try_from(size).unwrap_or(i64::MAX)],
-        )?;
-        updated += rows.len();
     }
-    bridge_runs(&tx, p);
-    tx.commit()?;
+    let bridge = untagged(c, bridge_runs(p))?;
+    if !pending.is_empty() || !bridge.is_empty() {
+        updated += store(c, &pending, &bridge)?;
+    }
     Ok((!quiet).then(|| {
         format!(
             "synced {} transcripts, {updated} requests updated",
@@ -333,26 +552,41 @@ pub fn sync(c: &mut Connection, p: &Paths, quiet: bool) -> rusqlite::Result<Opti
     }))
 }
 
+/// The sessions of `runs` that have no row yet.
+fn untagged(
+    c: &Connection,
+    runs: Vec<(String, String)>,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut st = c.prepare("select 1 from runs where session = ?")?;
+    let mut new = Vec::new();
+    for run in runs {
+        if !st.exists([&run.0])? {
+            new.push(run);
+        }
+    }
+    Ok(new)
+}
+
 /// Discord runs before tagging: the bridge's thread table names the session of each agent (`BRIDGE_STATE`). Any trouble
 /// reading it skips all of it, as the `try` around the Python does.
-fn bridge_runs(tx: &rusqlite::Transaction<'_>, p: &Paths) {
+fn bridge_runs(p: &Paths) -> Vec<(String, String)> {
     let Some(state) = std::fs::read_to_string(p.bridge_state())
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
     else {
-        return;
+        return Vec::new();
     };
     let Some(top) = state.as_object() else {
-        return;
+        return Vec::new();
     };
     let Some(Value::Object(threads)) = top.get("threads") else {
-        return;
+        return Vec::new();
     };
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut v2: Vec<(String, String)> = Vec::new();
     for t in threads.values() {
         let Some(t) = t.as_object() else {
-            return;
+            return Vec::new();
         };
         if truthy(t.get("session_id"))
             && truthy(t.get("agent"))
@@ -370,15 +604,10 @@ fn bridge_runs(tx: &rusqlite::Transaction<'_>, p: &Paths) {
                     }
                 }
             }
-            Some(other) if truthy(Some(other)) => return,
+            Some(other) if truthy(Some(other)) => return Vec::new(),
             _ => {}
         }
     }
     rows.extend(v2);
-    for (session, agent) in rows {
-        let _ = tx.execute(
-            "insert or ignore into runs (session, agent, via) values (?, ?, 'discord')",
-            params![session, agent],
-        );
-    }
+    rows
 }

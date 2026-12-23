@@ -448,20 +448,10 @@ pub fn plan_in(
             );
             let spent = match spent {
                 None if p_owner => "0".to_owned(),
-                None => {
-                    say(&format!(
-                        "kith: can't read what {person} has spent this month (kith-cost failed); not running without the budget check"
-                    ));
+                Some(t) if p_owner || plain_number(&t) => t,
+                _ => {
+                    say(&super::person_cap::unread_text(&person));
                     return Err(3);
-                }
-                Some(t) => {
-                    if !p_owner && !plain_number(&t) {
-                        say(&format!(
-                            "kith: can't read what {person} has spent this month (kith-cost gave '{t}'); not running without the budget check"
-                        ));
-                        return Err(3);
-                    }
-                    t
                 }
             };
             let f = |x: &str| x.trim().parse::<f64>().ok();
