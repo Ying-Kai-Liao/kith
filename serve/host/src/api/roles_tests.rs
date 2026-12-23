@@ -99,7 +99,7 @@ async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_s
 async fn resyncs_each<const N: usize>(
     r: &Rig,
     callers: [&Caller; N],
-    change: impl std::future::Future<Output = ()>,
+    change: impl Future<Output = ()>,
 ) -> [Vec<Value>; N] {
     let streams = callers.map(|c| events_stream(&r.hub, 0, None, c).unwrap());
     change.await;
@@ -125,8 +125,10 @@ async fn a_change_made_outside_the_app_is_told_to_that_person_once_by_whoever_mi
     let owner = r.device("owner-phone", None);
     let all = [&sam, &lee, &owner, &Caller::Local];
     let look = || members::refresh_mirror(&r.hub);
-    let list = || async {
-        call(&r, &Caller::Local, "people", json!({})).await.unwrap();
+    let list = || {
+        Box::pin(async {
+            call(&r, &Caller::Local, "people", json!({})).await.unwrap();
+        })
     };
     let one = vec![json!({"type": "resync"})];
     let none: Vec<Value> = Vec::new();
@@ -146,8 +148,10 @@ async fn a_change_made_outside_the_app_is_told_to_that_person_once_by_whoever_mi
 
     // So does an access change of somebody else.
     r.auth(&["member", "money", "sam", "--rm"]);
-    let enforce = || async {
-        call(&r, &Caller::Local, "enforcePersonAccess", json!({"personId": "lee"})).await.unwrap();
+    let enforce = || {
+        Box::pin(async {
+            call(&r, &Caller::Local, "enforcePersonAccess", json!({"personId": "lee"})).await.unwrap();
+        })
     };
     assert_eq!(resyncs_each(&r, [&sam, &lee], enforce()).await, [one.clone(), one]);
 }
