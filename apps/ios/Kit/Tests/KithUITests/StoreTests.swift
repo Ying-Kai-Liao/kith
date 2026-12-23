@@ -12,6 +12,7 @@ actor FakeRemote: RemoteTransport {
     private var mailboxSinks: [AsyncStream<MailboxEvent>.Continuation] = []
     private(set) var sent: [String] = []
     private(set) var sentBodies: [Data] = []
+    private(set) var uploadBodies: [Data] = []
     private(set) var readReceipts: [Data] = []
     private var failReadReceipts = false
     private(set) var readAttempts = 0
@@ -63,6 +64,9 @@ actor FakeRemote: RemoteTransport {
         switch method {
         case "hello":
             return Data(hello.utf8)
+        case "upload":
+            uploadBodies.append(body)
+            return Data("{}".utf8)
         case "markRead":
             readAttempts += 1
             if failReadReceipts { throw HostError.unreachable }
