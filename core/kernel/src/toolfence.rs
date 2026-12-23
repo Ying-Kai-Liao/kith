@@ -70,10 +70,14 @@ pub const HIDDEN: &[&str] = &[
 ];
 
 fn allowed(tool: &str, input: Option<&Value>) -> bool {
-    // A guest run has strict MCP config, so a server it sees is one Kith gave it (the host adds some after the launch, so
-    // they are not listed here). The account's claude.ai connectors are the exception.
-    if tool.starts_with("mcp__") {
-        return !tool.starts_with("mcp__claude_ai_");
+    // The servers Kith gives a run pass without being listed (the host adds some after the launch). Strict MCP config does
+    // not keep out what a Claude Code plugin or Claude Code itself registers, so those are refused by their server's name.
+    if let Some(rest) = tool.strip_prefix("mcp__") {
+        let server = rest.split("__").next().unwrap_or(rest).to_lowercase();
+        return !(server.starts_with("claude")
+            || server.starts_with("plugin_")
+            || server == "computer-use"
+            || server == "ide");
     }
     // A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
     if tool == "Agent" || tool == "Task" {
@@ -188,6 +192,11 @@ mod tests {
             "BrandNewTool",
             "bash",
             "mcp__claude_ai_Gmail__search_threads",
+            "mcp__Claude_Browser__navigate",
+            "mcp__claude-in-chrome__navigate",
+            "mcp__plugin_jev-browser_jev-browser__browser_open",
+            "mcp__computer-use__screenshot",
+            "mcp__IDE__executeCode",
         ] {
             let out = call(t, &json!({}));
             assert!(denied(&out), "{t}: {out}");
@@ -197,7 +206,14 @@ mod tests {
 
     #[test]
     fn a_runs_own_mcp_servers_pass() {
-        assert_eq!(call("mcp__kithpermit__request_access", &json!({})), "");
+        for t in [
+            "mcp__kithpermit__request_access",
+            "mcp__kith__invoke",
+            "mcp__kith-files__send",
+            "mcp__ideas__add",
+        ] {
+            assert_eq!(call(t, &json!({})), "", "{t}");
+        }
     }
 
     #[test]

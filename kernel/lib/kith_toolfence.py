@@ -37,9 +37,11 @@ def deny(why):
 
 
 def allowed(tool, given):
-    # A guest run has strict MCP config, so a server it sees is one Kith gave it; the account's claude.ai connectors aside.
+    # The servers Kith gives a run pass. Strict MCP config does not keep out what a Claude Code plugin or Claude Code
+    # itself registers, so those are refused by their server's name.
     if tool.startswith("mcp__"):
-        return not tool.startswith("mcp__claude_ai_")
+        server = tool[len("mcp__"):].split("__")[0].lower()
+        return not (server.startswith(("claude", "plugin_")) or server in ("computer-use", "ide"))
     # A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
     if tool in ("Agent", "Task"):
         return isinstance(given, dict) and given.get("isolation") in (None, "worktree")

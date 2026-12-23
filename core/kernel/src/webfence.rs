@@ -179,16 +179,14 @@ fn public_v4(ip: Ipv4Addr) -> bool {
     )
 }
 
-/// An address that carries an IPv4 one is judged by it. Otherwise only global unicast (2000::/3) passes, which leaves out
-/// loopback, unique local, link local, multicast and whatever is not handed out; Teredo (2001::/32, which carries an IPv4
+/// An address that carries an IPv4 one is judged by it. Otherwise only global unicast (`2000::/3`) passes, which leaves out
+/// loopback, unique local, link local, multicast and whatever is not handed out; Teredo (`2001::/32`, which carries an IPv4
 /// address in a scrambled form) and the documentation block are refused too.
 fn public_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    let v4 = |high: u16, low: u16| {
-        let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
-        public_v4(Ipv4Addr::new(a, b, c, d))
-    };
-    match s {
+    let segments = ip.segments();
+    let v4 =
+        |high: u16, low: u16| public_v4(Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)));
+    match segments {
         // ::a.b.c.d, ::ffff:a.b.c.d and 64:ff9b::a.b.c.d (NAT64).
         [0, 0, 0, 0, 0, 0 | 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
             v4(high, low)
@@ -196,11 +194,12 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         // 6to4.
         [0x2002, high, low, ..] => v4(high, low),
         [0x2001, 0 | 0xdb8, ..] => false,
-        _ => s[0] & 0xe000 == 0x2000,
+        _ => segments[0] & 0xe000 == 0x2000,
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use std::cell::RefCell;
     use std::time::Duration;
