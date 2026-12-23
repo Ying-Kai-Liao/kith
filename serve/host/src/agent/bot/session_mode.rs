@@ -246,9 +246,10 @@ impl Actor {
     /// A wider load with no claim yet, in Writer mode: a terminal may hold `sid`, and only the core knows. So nothing
     /// takes its place here. The session is closed (not left loaded to be woken while the start waits), the start goes
     /// on to claim `sid`, waiting as any start does, and it is loaded and judged again under that claim
-    /// (`writer_step7`), or not prompted at all (`begin_prompt`). `false`: replace it now. An engine that can't close it, or a close that failed, would hold it
-    /// loaded through the wait, so it is replaced at once and a terminal holding it is not asked (a known gap,
-    /// verification/threads/checks.tsv). The same for a backup's session, which the reload under a claim can't name.
+    /// (`writer_step7`), or not prompted at all (`begin_prompt`). `false`: replace it now. An engine that can't close
+    /// it, or a close that failed, would hold it loaded through the wait, so it is replaced at once and a terminal
+    /// holding it is not asked (a known gap, verification/threads/checks.tsv). The same for a backup's session, which
+    /// the reload under a claim can't name.
     async fn wait_for_claim(&mut self, sid: &str) -> bool {
         let can = self.writer.run.is_none()
             && self.serving.is_none()

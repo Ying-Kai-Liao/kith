@@ -228,7 +228,7 @@ async fn a_guests_wake_refused_where_the_engine_cannot_close_is_not_begun_again(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_guests_wake_refused_under_its_claim_is_withdrawn_and_not_begun_again() {
+async fn a_guests_wake_refused_under_its_claim_is_cancelled_and_not_begun_again() {
     a_guests_wake_refused_as_wider_is_final(Case::UnderTheClaim).await;
 }
 
