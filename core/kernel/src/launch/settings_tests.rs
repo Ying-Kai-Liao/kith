@@ -1354,71 +1354,141 @@ fn the_owner_writes_the_folder_of_its_inbox_and_a_guest_never_does() {
     }
 }
 
-/// A room's upload folder as the host keeps it (`bots/<folder_of>/uploads`), named for a launch in room `room`.
-fn room_files(t: &mut Tree, room: &str, folder_of: &str) -> String {
-    let dir = t.root.join(format!("data/bots/{folder_of}/uploads"));
-    fs::create_dir_all(&dir).unwrap();
+const UPLOAD: &str = "0f8e6a1c-2b3d-4c5e-8f90-a1b2c3d4e5f6";
+const UPLOAD_2: &str = "1a2b3c4d-0000-4000-8000-000000000002";
+
+/// An upload folder as the host keeps it (`data/bots/<folder_of>/uploads/<id>`), with a file in it.
+fn upload(t: &Tree, folder_of: &str, id: &str) -> String {
+    let rel = format!("data/bots/{folder_of}/uploads/{id}");
+    t.put(&format!("{rel}/plan.txt"), "plan");
+    real(t, &rel)
+}
+
+/// The launch is in `room` and the host names `folders` for it.
+fn name_files(t: &mut Tree, room: &str, folders: &[String]) {
     t.env = vec![
         ("KITH_ROOM", room.to_owned()),
-        ("KITH_ROOM_FILES", dir.to_string_lossy().into_owned()),
+        ("KITH_ROOM_FILES", folders.join("\n")),
     ];
-    real(t, &format!("data/bots/{folder_of}/uploads"))
 }
 
-fn sandbox_lists(t: &Tree, mode: &str) -> (Vec<String>, Vec<String>) {
-    let s = t
-        .settings(&t.guest("sam", mode), "")
+fn sandbox(t: &Tree, mode: &str) -> Value {
+    t.settings(&t.guest("sam", mode), "")
         .unwrap()
         .settings
-        .unwrap();
+        .unwrap()
+}
+
+/// Whether a run with these settings may read `dir` or write it (by the sandbox or an Edit allow rule).
+fn read_write(s: &Value, dir: &str) -> (bool, bool) {
     let f = &s["sandbox"]["filesystem"];
-    (strs(&f["allowRead"]), strs(&f["allowWrite"]))
+    let within = |p: &String| dir == p || dir.starts_with(&format!("{p}/"));
+    let allowed_edit = strs(&s["permissions"]["allow"]).iter().any(|r| {
+        r.strip_prefix("Edit(/")
+            .and_then(|r| r.strip_suffix("/**)"))
+            .is_some_and(|p| within(&p.to_owned()))
+    });
+    (
+        strs(&f["allowRead"]).iter().any(|p| p == dir),
+        strs(&f["allowWrite"]).iter().any(within) || allowed_edit,
+    )
 }
 
 #[test]
-fn a_boxed_run_in_a_room_reads_that_rooms_files_and_only_a_worker_writes_them() {
+fn a_boxed_run_in_a_room_reads_the_named_files_and_no_mode_writes_them() {
     let mut t = Tree::new();
-    let dir = room_files(&mut t, "r1", "r1");
-    let (read, write) = sandbox_lists(&t, "default");
-    assert!(read.contains(&dir), "{dir} in {read:?}");
-    assert!(!write.contains(&dir), "Can ask only reads: {write:?}");
-    let (read, write) = sandbox_lists(&t, "acceptEdits");
-    assert!(
-        read.contains(&dir) && write.contains(&dir),
-        "Can work reads and writes"
-    );
+    let dirs = [upload(&t, "r1", UPLOAD), upload(&t, "r1", UPLOAD_2)];
+    let other = upload(&t, "r1", "2a2b3c4d-0000-4000-8000-000000000003");
+    name_files(&mut t, "r1", &dirs);
+    let uploads = real(&t, "data/bots/r1/uploads");
+    for mode in ["default", "acceptEdits"] {
+        let s = sandbox(&t, mode);
+        let deny = strs(&s["permissions"]["deny"]);
+        for dir in &dirs {
+            assert_eq!(read_write(&s, dir), (true, false), "{mode} {dir}");
+            assert!(deny.contains(&format!("Edit(/{dir}/**)")), "{mode} {dir}");
+        }
+        // Only what was named: not the upload folder, not a folder beside them.
+        assert_eq!(read_write(&s, &uploads), (false, false), "{mode}");
+        assert_eq!(read_write(&s, &other), (false, false), "{mode}");
+        let deny_write = strs(&s["sandbox"]["filesystem"]["denyWrite"]);
+        assert!(deny_write.contains(&uploads), "{mode} {deny_write:?}");
+        assert!(deny.contains(&format!("Edit(/{uploads}/**)")), "{mode}");
+    }
 }
 
 #[test]
-fn a_boxed_run_never_gets_a_folder_that_is_not_its_own_rooms_uploads() {
-    // Another room's folder under this room's id, and a room id that is a path or a dot name.
-    for (room, folder_of) in [("r1", "r2"), ("../x", "x"), (".r", ".r")] {
-        let mut t = Tree::new();
-        let dir = room_files(&mut t, room, folder_of);
-        let (read, write) = sandbox_lists(&t, "acceptEdits");
-        assert!(
-            !read.contains(&dir) && !write.contains(&dir),
-            "{room} {folder_of}"
+fn a_boxed_run_opens_nothing_that_is_not_an_upload_folder_of_its_own_room() {
+    let mut t = Tree::new();
+    let good = upload(&t, "r1", UPLOAD);
+    let elsewhere = upload(&t, "r2", UPLOAD);
+    let uploads = real(&t, "data/bots/r1/uploads");
+    // A link in the room's own upload folder to another room's folder, and to one beside it.
+    let linked = format!("{uploads}/3a2b3c4d-0000-4000-8000-000000000004");
+    std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+    let linked_near = format!("{uploads}/4a2b3c4d-0000-4000-8000-000000000005");
+    std::os::unix::fs::symlink(&good, &linked_near).unwrap();
+    t.put("data/bots/r1/uploads/not-an-id/a.txt", "a");
+    t.put(&format!("data/rooms/r1/uploads/{UPLOAD}/a.txt"), "a");
+    t.put(&format!("data/bots/r1/files/{UPLOAD}/a.txt"), "a");
+    let bad = [
+        // What an older host sends.
+        uploads.clone(),
+        elsewhere.clone(),
+        linked.clone(),
+        format!("{linked}/"),
+        linked_near.clone(),
+        format!("{linked_near}/."),
+        real(&t, "data/bots/r1/uploads/not-an-id"),
+        real(&t, &format!("data/rooms/r1/uploads/{UPLOAD}")),
+        real(&t, &format!("data/bots/r1/files/{UPLOAD}")),
+        format!("{uploads}/5a2b3c4d-0000-4000-8000-000000000006"),
+    ];
+    for item in &bad {
+        name_files(&mut t, "r1", std::slice::from_ref(item));
+        let s = sandbox(&t, "acceptEdits");
+        for dir in [item, &uploads, &elsewhere, &good] {
+            assert_eq!(read_write(&s, dir), (false, false), "{item}: {dir}");
+        }
+    }
+    // A bad line drops by itself.
+    let mut listed = bad.to_vec();
+    listed.push(good.clone());
+    name_files(&mut t, "r1", &listed);
+    let s = sandbox(&t, "acceptEdits");
+    assert_eq!(read_write(&s, &good), (true, false));
+    assert_eq!(read_write(&s, &elsewhere), (false, false));
+    // A room id that is a path or a dot name.
+    for room in ["../x", ".r"] {
+        let folder = room.trim_start_matches("../");
+        let dir = upload(&t, folder, UPLOAD);
+        name_files(&mut t, room, std::slice::from_ref(&dir));
+        assert_eq!(
+            read_write(&sandbox(&t, "acceptEdits"), &dir),
+            (false, false),
+            "{room}"
         );
     }
-    // Not under `bots`, or not named `uploads`.
-    for rel in ["data/rooms/r1/uploads", "data/bots/r1/files"] {
-        let mut t = Tree::new();
-        let dir = t.root.join(rel);
-        fs::create_dir_all(&dir).unwrap();
-        t.env = vec![
-            ("KITH_ROOM", "r1".to_owned()),
-            ("KITH_ROOM_FILES", dir.to_string_lossy().into_owned()),
-        ];
-        let (read, _) = sandbox_lists(&t, "acceptEdits");
-        assert!(!read.contains(&real(&t, rel)), "{rel}");
-    }
+}
+
+#[test]
+fn the_most_folders_a_launch_names_fit_a_command_line() {
+    let mut t = Tree::new();
+    let dirs: Vec<String> = (0..200)
+        .map(|n| upload(&t, "r1", &format!("00000000-0000-4000-8000-{n:012}")))
+        .collect();
+    name_files(&mut t, "r1", &dirs);
+    let out = t.settings(&t.guest("sam", "acceptEdits"), "").unwrap();
+    let size = out.settings.unwrap().to_string().len();
+    // macOS takes 1 MiB of arguments and environment for a process.
+    assert!(size < 512 * 1024, "{size} bytes of settings");
 }
 
 #[test]
 fn the_owners_run_takes_no_room_folder_from_the_environment() {
     let mut t = Tree::new();
-    let dir = room_files(&mut t, "r1", "r1");
+    let dir = upload(&t, "r1", UPLOAD);
+    name_files(&mut t, "r1", std::slice::from_ref(&dir));
     let out = t.settings(&Member::owner(), "").unwrap();
     assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
 }
