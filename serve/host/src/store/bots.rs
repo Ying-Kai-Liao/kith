@@ -54,6 +54,23 @@ impl Store {
         Ok(row.and_then(parse_bot))
     }
 
+    /// The live bot whose main chat runs session `sid` (`bots.session_id`, where `set_session` keeps it). An empty id
+    /// matches nothing, and a deleted bot's row has no session. The lowest id answers if two rows ever name one session.
+    pub fn bot_by_session(&self, sid: &str) -> Result<Option<BotRow>> {
+        if sid.is_empty() {
+            return Ok(None);
+        }
+        let c = self.db.locked();
+        let row = c
+            .query_row(
+                &format!("SELECT {BOT_COLS} FROM bots WHERE session_id = ?1 AND deleted = 0 ORDER BY id LIMIT 1"),
+                [sid],
+                row_bot,
+            )
+            .optional()?;
+        Ok(row.and_then(parse_bot))
+    }
+
     /// Refuses to change a room's lead while the room has a live goal, checked under the connection lock the write holds:
     /// `team_goal_add` reads the lead under that lock too, so the two never interleave (S6). The callers' own checks give
     /// the wording; this one closes the window between their check and the write.

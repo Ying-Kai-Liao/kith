@@ -981,19 +981,29 @@ pub async fn resolve(hub: &Hub, which: &str) -> Value {
     })
 }
 
-/// The answer for a session that is a bot's main chat lane: the kernel claims it like a thread's, and `hostBusy` says
-/// whether the app is answering in it right now (a turn there holds a writer claim too, see `claim_for_turn`).
+/// A main-chat send accepted but not started yet, the way `send_queued` counts it for a thread.
+fn main_queued(hub: &Hub, bot: &str) -> bool {
+    hub.store
+        .history(bot, i64::MAX, 50)
+        .unwrap_or_default()
+        .iter()
+        .any(|e| e.kind == EntryKind::User.as_str() && e.data["status"] == "queued")
+}
+
+/// The answer for a session that is a bot's main chat: the kernel claims it like a thread's, and `hostBusy` says
+/// whether the app is answering in it right now (a turn there holds a writer claim too, see `claim_for_turn`). A main
+/// chat's session lives in `bots.session_id` (`set_session`), not in a lane key. A deleted bot's chat and a person's
+/// answer as no chat, so a resume never shows that they exist.
+/// Known gap: while a chat answers on a backup account its session id is only in the actor's memory
+/// (`Actor.backup_sessions`), so this says "unknown thread" for it and a resume skips the busy check; a live claim
+/// still refuses. The host start-loop change closes it.
 async fn resolve_main_lane(hub: &Hub, sid: &str) -> Option<Value> {
-    let bot = hub.store.kv_prefix("lane.session.").into_iter().find_map(|key| {
-        (hub.store.kv_get(&key).as_deref() == Some(sid)).then_some(())?;
-        let (bot, chat) = key["lane.session.".len()..].split_once('@')?;
-        (bot == chat).then(|| bot.to_owned())
-    })?;
-    let row = hub.store.bot(&bot).ok().flatten().filter(|r| !r.deleted && r.config.person.is_none())?;
+    let row = hub.store.bot_by_session(sid).ok().flatten().filter(|r| !r.deleted && r.config.person.is_none())?;
+    let bot = row.config.id.clone();
     let agent = row.config.hq_agent.clone()?;
     let lane = Lane::main(&bot);
     let cwd = crate::agent::folder::resolve(&hub.store, &row.config, &lane).await.cwd;
-    let busy = hub.working_lanes(&row.config).contains(&lane);
+    let busy = hub.working_lanes(&row.config).contains(&lane) || main_queued(hub, &bot);
     Some(
         json!({"botId": bot, "threadId": null, "agent": agent, "sessionId": sid, "cwd": cwd, "hostBusy": busy, "claims": 1}),
     )
