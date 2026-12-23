@@ -494,7 +494,11 @@ fn a_git_that_cannot_answer_is_could_not_check() {
     .unwrap();
     let dir = root.join("work");
     std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(folder(&c, Some(&dir.to_string_lossy())), Ok(None), "no repository is an answer");
+    assert_eq!(
+        folder(&c, Some(&dir.to_string_lossy())),
+        Ok(None),
+        "no repository is an answer"
+    );
     // git refuses a folder that says it is a repository
     std::fs::write(dir.join(".git"), "gitdir: /nonexistent/kith-test\n").unwrap();
     assert!(folder(&c, Some(&dir.to_string_lossy())).is_err());

@@ -223,8 +223,17 @@ pub fn print_settings(a: &Args) -> Result<()> {
     let permit_bin = kith_kernel::launch::assemble::permit_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
     let threads_bin = kith_kernel::launch::assemble::threads_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
     // It only narrows a run for anyone but the owner, as in a launch.
-    let folder_project =
-        if owner { String::new() } else { settings::folder_project(&c.p.state, &c.home, cwd.clone().into()) };
+    let folder_project = if owner {
+        Ok(String::new())
+    } else {
+        let ctx = kith_kernel::project::Ctx {
+            state: c.p.state.clone(),
+            home: c.home.clone(),
+            cwd: cwd.clone().into(),
+            guest: None,
+        };
+        kith_kernel::project::folder(&ctx, None).map(Option::unwrap_or_default)
+    };
     let input = settings::Input {
         agent: &a.agent,
         paths: &c.p,
@@ -235,7 +244,7 @@ pub fn print_settings(a: &Args) -> Result<()> {
         claude,
         caller_mode: &mode,
         project: &project,
-        folder_project: &folder_project,
+        folder_project: folder_project.as_deref().map_err(String::as_str),
         project_dirs: &project_dirs,
         cwd: &cwd,
         user_home: &c.home,

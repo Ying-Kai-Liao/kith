@@ -723,15 +723,26 @@ pub fn plan_in(
     // The project of the working folder. The owner's run takes it when none is named. A run for anyone else never does: its
     // project is the one the host or the owner named (-p), else none, and the folder only narrows (the settings move such a
     // run out of another project's folder).
-    let folder_project = if a.project.is_empty() || !p_owner {
-        settings::folder_project(&p.state, &home_dir, here())
+    // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run is
+    // for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
+    let ctx = crate::project::Ctx {
+        state: p.state.clone(),
+        home: home_dir.clone(),
+        cwd: here(),
+        guest: None,
+    };
+    let folder_project = if p_owner {
+        let out = a.project.is_empty().then(|| crate::project::run(&ctx, &[]));
+        Ok(out
+            .filter(|o| o.code == 0)
+            .map_or_else(String::new, |o| o.stdout.trim_end_matches('\n').to_owned()))
     } else {
-        String::new()
+        crate::project::folder(&ctx, None).map(Option::unwrap_or_default)
     };
     let mut project = a.project.clone();
     if project.is_empty() {
         if p_owner {
-            project.clone_from(&folder_project);
+            project = folder_project.clone().unwrap_or_default();
         }
     } else if !reg.has(&project) {
         let known: String = reg.known().iter().map(|k| format!("{k} ")).collect();
@@ -1268,7 +1279,7 @@ pub fn plan_in(
             claude,
             caller_mode: &perm_mode,
             project: &project,
-            folder_project: &folder_project,
+            folder_project: folder_project.as_deref().map_err(String::as_str),
             project_dirs: &project_dirs,
             cwd: &cwd_logical,
             user_home: &home_dir,

@@ -12,7 +12,7 @@
 #![allow(clippy::many_single_char_names)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
@@ -135,8 +135,9 @@ pub struct Input<'a> {
     pub caller_mode: &'a str,
     /// The project the run is in (`""` for none).
     pub project: &'a str,
-    /// The project of the working folder, which only narrows a run for anyone but the owner; `project` is what a run is in.
-    pub folder_project: &'a str,
+    /// The project of the working folder (empty: none; an error: it could not be checked), which only narrows a run for
+    /// anyone but the owner; `project` is what a run is in.
+    pub folder_project: Result<&'a str, &'a str>,
     /// The folders of the project chain that exist on this Mac, `~` already expanded (see `project_dirs`).
     pub project_dirs: &'a [String],
     /// `$PWD`.
@@ -555,24 +556,6 @@ fn installed_plugins(text: &str) -> Vec<String> {
     ids.unwrap_or_default()
 }
 
-/// The id of the registered project `cwd` lies in, else empty (also when it can't be read). Asked in process and never
-/// as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run is for; a guest's own
-/// `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
-pub fn folder_project(state: &Path, home: &Path, cwd: PathBuf) -> String {
-    let ctx = crate::project::Ctx {
-        state: state.to_path_buf(),
-        home: home.to_path_buf(),
-        cwd,
-        guest: None,
-    };
-    let out = crate::project::run(&ctx, &[]);
-    if out.code == 0 {
-        out.stdout.trim_end_matches('\n').to_owned()
-    } else {
-        String::new()
-    }
-}
-
 /// The folders of the project chain on this Mac (`project-id --info` homes and `--children --all` places), `~` expanded.
 pub fn project_dirs(reg: &Registry, project: &str, user_home: &Path) -> Vec<String> {
     if project.is_empty() {
@@ -897,17 +880,23 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         }
     }
     // The working folder is readable whole, so a run for anyone but the owner does not stay in the folder of a project it
-    // was not given. Their own files may lie inside one (the Kith folder in a repo): they stay there.
-    if !owner
+    // was not given, nor in one whose project could not be checked. Their own files may lie inside a project (the Kith
+    // folder in a repo): they stay there.
+    let refused = match i.folder_project {
+        Ok(p) if !p.is_empty() && p != i.project => Some(format!(
+            "working directory {cwd} belongs to a project this run wasn't given"
+        )),
+        Err(why) => Some(format!(
+            "could not check which project working directory {cwd} belongs to ({why})"
+        )),
+        Ok(_) => None,
+    };
+    if let Some(refused) = refused
+        && !owner
         && i.claude
-        && !i.folder_project.is_empty()
-        && i.folder_project != i.project
         && !realpath(Path::new(&cwd)).starts_with(realpath(Path::new(&f.files)))
     {
-        warnings.push(format!(
-            "kith: working directory {cwd} belongs to a project this run wasn't given; working in {}",
-            f.files
-        ));
+        warnings.push(format!("kith: {refused}; working in {}", f.files));
         cwd.clone_from(&f.files);
     }
     if !owner && i.claude {

@@ -81,7 +81,7 @@ impl Tree {
             claude: true,
             caller_mode: "",
             project: "",
-            folder_project: "",
+            folder_project: Ok(""),
             project_dirs: &[],
             cwd: &cwd,
             user_home: &home,

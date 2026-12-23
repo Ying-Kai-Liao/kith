@@ -4,6 +4,8 @@
 //!
 //! ```text
 //! [DIR]                                   the ID whose remotes/paths match DIR (default: cwd); nothing and exit 1 when none
+//! --folder [DIR]                          the same for a launch that has to know: the ID or `none` and exit 0; exit 1 when
+//!                                         it could not be checked
 //! --list | --info ID | --children ID [--all] | --where ID | --root [DIR]
 //! --register ID [DIR] [--in PARENT] [--home [DIR]]
 //! ```
@@ -156,6 +158,36 @@ fn git(args: &[&str], cwd: &Path) -> String {
     }
 }
 
+/// [`git`] for a lookup that has to know: `""` only for the answers that mean there is nothing to find. git not starting,
+/// or refusing a folder that lies in a repository, is an error.
+fn git_checked(args: &[&str], cwd: &Path) -> Result<String, String> {
+    let o = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git could not run: {e}"))?;
+    if o.status.success() {
+        return Ok(strip(&String::from_utf8_lossy(&o.stdout)).to_owned());
+    }
+    let err = String::from_utf8_lossy(&o.stderr);
+    // Not "not a git repository: <gitdir>", which is a folder that says it is one.
+    let nothing = [
+        "not a git repository (or any",
+        "No such remote",
+        "must be run in a work tree",
+    ];
+    if nothing.iter().any(|n| err.contains(n)) {
+        Ok(String::new())
+    } else {
+        Err(format!(
+            "git: {}",
+            strip(err.lines().next().unwrap_or("failed"))
+        ))
+    }
+}
+
 /// `git@github.com:Owner/Repo.git`, `https://github.com/Owner/Repo` -> `github.com/owner/repo`.
 pub fn normalize(url: &str) -> String {
     let mut url = strip(url);
@@ -186,8 +218,18 @@ pub fn normalize(url: &str) -> String {
 
 /// `(remote, root)` for a directory; worktrees map to their main checkout.
 fn locate(d: &str) -> (String, String) {
+    match locate_with::<std::convert::Infallible>(d, |args, dir| Ok(git(args, dir))) {
+        Ok(found) => found,
+        Err(never) => match never {},
+    }
+}
+
+fn locate_with<E>(
+    d: &str,
+    git: impl Fn(&[&str], &Path) -> Result<String, E>,
+) -> Result<(String, String), E> {
     let dir = Path::new(d);
-    let remote = git(&["remote", "get-url", "origin"], dir);
+    let remote = git(&["remote", "get-url", "origin"], dir)?;
     let remote = if remote.is_empty() {
         remote
     } else {
@@ -196,7 +238,7 @@ fn locate(d: &str) -> (String, String) {
     let common = git(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         dir,
-    );
+    )?;
     let root = if let Some(head) = common.strip_suffix("/.git") {
         let head = head.trim_end_matches('/');
         if head.is_empty() {
@@ -205,10 +247,10 @@ fn locate(d: &str) -> (String, String) {
             head.to_owned()
         }
     } else {
-        let top = git(&["rev-parse", "--show-toplevel"], dir);
+        let top = git(&["rev-parse", "--show-toplevel"], dir)?;
         if top.is_empty() { d.to_owned() } else { top }
     };
-    (remote, root)
+    Ok((remote, root))
 }
 
 /// Python's `repr()` of a string, for the "no project" lines.
@@ -378,10 +420,14 @@ impl Run<'_> {
     /// The project for directory `d`: its git remote, else the longest path alias that holds it.
     fn matching(&self, d: &str) -> Option<String> {
         let (remote, root) = locate(d);
-        let root = comparable(&root);
+        self.matched(&remote, &root)
+    }
+
+    fn matched(&self, remote: &str, root: &str) -> Option<String> {
+        let root = comparable(root);
         let projects = self.projects();
         for (pid, p) in projects {
-            if !remote.is_empty() && list(p, "remotes").contains(&remote) {
+            if !remote.is_empty() && list(p, "remotes").iter().any(|r| r == remote) {
                 return Some(pid.clone());
             }
         }
@@ -570,12 +616,47 @@ impl Run<'_> {
     }
 }
 
+/// The registered project `d` (else the working folder) lies in, for a launch that has to know: `Ok(None)` when there is
+/// none, an error when it could not be checked, which the plain `project-id` also answers as "none". `kith kernel
+/// project-id --folder [DIR]` says the same to the kernel script.
+pub fn folder(ctx: &Ctx, d: Option<&str>) -> Result<Option<String>, String> {
+    let file = ctx.state.join("projects.json");
+    let reg = match std::fs::read_to_string(&file) {
+        Ok(t) => match serde_json::from_str::<Value>(&t) {
+            Ok(Value::Object(m)) if m.get("projects").is_none_or(Value::is_object) => m,
+            _ => return Err(format!("{} is not a registry", file.display())),
+        },
+        // A link to a registry that is not there is not "no registry".
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && file.symlink_metadata().is_err() => {
+            return Ok(None);
+        }
+        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+    };
+    let mut run = Run { ctx, reg };
+    if run.projects_mut().is_empty() {
+        return Ok(None);
+    }
+    let d = d.map_or_else(|| ctx.cwd.to_string_lossy().into_owned(), str::to_owned);
+    let (remote, root) = locate_with(&run.real(&d), git_checked)?;
+    Ok(run.matched(&remote, &root))
+}
+
 /// `kith kernel project-id ARGS...`.
 pub fn run(ctx: &Ctx, argv: &[String]) -> Out {
     let mut out = Out::default();
     // Before anything is read: a guest never reaches the registry, whatever the arguments.
     if let Some(g) = &ctx.guest {
         return guest::ask(g, argv);
+    }
+    if argv.first().map(String::as_str) == Some("--folder") {
+        match folder(ctx, argv.get(1).map(String::as_str)) {
+            Ok(id) => out.say(id.as_deref().unwrap_or("none")),
+            Err(e) => {
+                out.err(format!("project-id: {e}"));
+                out.code = 1;
+            }
+        }
+        return out;
     }
     let file = ctx.state.join("projects.json");
     // The verbs that write; the lock is released when `_hold` drops (the file closes).
