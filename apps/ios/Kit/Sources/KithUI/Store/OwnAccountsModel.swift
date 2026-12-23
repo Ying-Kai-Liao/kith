@@ -197,6 +197,18 @@ public final class OwnAccountsModel {
     }
 }
 
+/// An agent that couldn't be given the account.
+public struct OwnUseFailure: Equatable, Sendable {
+    public var agent: String
+    /// The host's own words; nil when the connection dropped, so the same call is worth making again.
+    public var refusal: String?
+
+    public init(agent: String, refusal: String?) {
+        self.agent = agent
+        self.refusal = refusal
+    }
+}
+
 /// The connect sheet: three promises, "Use with", then Google in the browser while the sheet waits.
 @MainActor
 @Observable
@@ -207,8 +219,8 @@ public final class OwnAccountConnectModel {
         case starting
         case waiting(URL)
         case tooLong(URL)
-        /// `refused`: agents Kai turned off while the guest signed in; they can't use the account.
-        case done(email: String?, refused: [String])
+        /// Connected at Google. `failed`: the chosen agents that still can't use the account.
+        case done(email: String?, failed: [OwnUseFailure])
         case failed
     }
 
@@ -219,6 +231,8 @@ public final class OwnAccountConnectModel {
     public private(set) var phase: Phase = .intro
     /// The host's own sentence when it refused the start (the hourly limit).
     public private(set) var refusal: String?
+    /// A second try at the agents a dropped connection missed is in flight.
+    public private(set) var retrying = false
 
     private let host: any OwnAccountsHost
     private let pause: @Sendable () async -> Void
@@ -282,13 +296,35 @@ public final class OwnAccountConnectModel {
         phase = .tooLong(url)
     }
 
-    /// One `myAccountUse` per agent the guest left on. Kai's switch can have gone off meanwhile: that agent is refused and said so.
+    /// One `myAccountUse` per agent the guest left on. Kai's switch can have gone off meanwhile, or the link dropped:
+    /// the sheet says which agents missed out and why.
     private func finish(email: String?) async {
-        var refused: [String] = []
-        for agent in chosen {
-            do { try await host.myAccountUse(agent: agent, connector: service.connector, on: true) } catch { refused.append(agent) }
+        phase = .done(email: email, failed: await turnOn(chosen))
+    }
+
+    /// "Try again" on the finished sheet: only the agents the connection missed. A refusal stands.
+    public func retryUse() async {
+        guard !retrying, case .done(let email, let failed) = phase else { return }
+        let dropped = failed.filter { $0.refusal == nil }.map(\.agent)
+        guard !dropped.isEmpty else { return }
+        retrying = true
+        defer { retrying = false }
+        let again = await turnOn(dropped)
+        phase = .done(email: email, failed: failed.filter { $0.refusal != nil } + again)
+    }
+
+    private func turnOn(_ agents: [String]) async -> [OwnUseFailure] {
+        var failed: [OwnUseFailure] = []
+        for agent in agents {
+            do {
+                try await host.myAccountUse(agent: agent, connector: service.connector, on: true)
+            } catch {
+                // Anything but the host's own answer (a dropped link, a timeout) can work on a second try.
+                let said = (error as? HostError).flatMap { $0.isTransient ? nil : $0.errorDescription }
+                failed.append(.init(agent: agent, refusal: said))
+            }
         }
-        phase = .done(email: email, refused: refused)
+        return failed
     }
 }
 
@@ -420,6 +456,13 @@ public enum OwnAccountWords {
         "\(possessive(owner)) agents stop reading it now, and the sign-in is deleted from \(possessive(owner)) side."
     }
     public static let disconnected = "Disconnected. The sign-in is deleted."
+
+    /// The finished sheet. `used` is the agents that can read now.
+    public static func connected(_ used: [String]) -> String {
+        used.isEmpty ? "Connected." : "Connected. \(list(used)) can read your Drive now."
+    }
+    public static let connectedNoAgent = "Connected, but no agent can use it yet."
+    public static func notReached(computer: String) -> String { "Couldn't reach \(computer)." }
 
     /// The chat line when the owner stops sharing, and the leave sheet.
     public static func removedLine(owner: String, service: String) -> String {

@@ -9,6 +9,8 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     /// Answers `myAccounts` returns in turn (the last repeats), for a sign-in that finishes while polled.
     var script: [HostContract.MyAccounts] = []
     var useFails: Set<String> = []
+    /// Agents whose next `myAccountUse` finds the link gone.
+    var useDrops: Set<String> = []
     var connectError: Error?
     var uses: [String] = []
     var connects = 0
@@ -19,6 +21,7 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     func setMine(_ value: HostContract.MyAccounts) { mine = value }
     func setScript(_ value: [HostContract.MyAccounts]) { script = value }
     func failUse(_ agent: String) { useFails.insert(agent) }
+    func dropUse(_ agent: String) { useDrops.insert(agent) }
     func failConnect(_ error: Error) { connectError = error }
     func setShares(_ value: [HostContract.GuestShare]) { shares = value }
 
@@ -33,6 +36,7 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     }
     func myAccountUse(agent: String, connector: String, on: Bool) async throws {
         if useFails.contains(agent) { throw HostError.http(400, "No.") }
+        if useDrops.remove(agent) != nil { throw HostError.unreachable }
         uses.append("\(agent)/\(on)")
     }
     func myAccountDisconnect(connector: String) async throws { disconnected.append(connector) }
@@ -165,7 +169,7 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         await m.start { opened = $0 }
         #expect(opened?.absoluteString == "https://connect.example.com/x")
         #expect(await host.uses == ["designer/true"])
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: []))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
     @Test func kaiTurningItOffMidConnectIsSaidNotHidden() async {
@@ -175,7 +179,25 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         let m = model(host)
         await m.start { _ in }
         #expect(await host.uses == ["designer/true"])
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: ["coder"]))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "coder", refusal: "No.")]))
+    }
+
+    @Test func aDroppedLinkIsOfferedAgainAndARefusalIsNot() async {
+        let host = FakeHost()
+        await host.setScript([connecting(), connected()])
+        await host.failUse("designer")
+        await host.dropUse("coder")
+        let m = model(host)
+        await m.start { _ in }
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "designer", refusal: "No."), .init(agent: "coder", refusal: nil)]))
+        async let first: Void = m.retryUse()
+        async let second: Void = m.retryUse()
+        _ = await (first, second)
+        #expect(await host.uses == ["coder/true"])
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: [.init(agent: "designer", refusal: "No.")]))
+        // Only a refusal left: nothing to try again.
+        await m.retryUse()
+        #expect(await host.uses == ["coder/true"])
     }
 
     @Test func aSignInThatNeverFinishesBecomesTooLongThenCanStartAgain() async {
@@ -187,7 +209,7 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         await host.setScript([connected()])
         await m.start { _ in }
         #expect(await host.connects == 2)
-        #expect(m.phase == .done(email: "ben.l@example.com", refused: []))
+        #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
     @Test func anAbandonedSignInShowsFailed() async {
@@ -280,6 +302,9 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
                 == "designer and coder leave your Kith, and your Google Drive sign-in is deleted from Kai's side. Your chat with Kai stays.")
         #expect(OwnAccountWords.removedLine(owner: "Kai", service: "Google Drive")
                 == "Any Google Drive sign-in connected for Kai's agents was deleted.")
+        #expect(OwnAccountWords.connected(["designer"]) == "Connected. designer can read your Drive now.")
+        #expect(OwnAccountWords.connectedNoAgent == "Connected, but no agent can use it yet.")
+        #expect(OwnAccountWords.notReached(computer: "Studio Mac") == "Couldn't reach Studio Mac.")
     }
 }
 
