@@ -558,12 +558,29 @@ impl Actor {
                 let tail = self.exit_tail.take().filter(|t| !t.is_empty());
                 if let Some(text) = self.exhausted.take() {
                     // Every account for this agent is out of usage: say who and until when, not the adapter's error.
+                    // A person or a room reads no account.
+                    let text = if self.cfg.person.is_some() {
+                        tracing::warn!(bot = %self.cfg.id, error = %text, "out of usage");
+                        text.for_person()
+                    } else {
+                        text.to_string()
+                    };
                     self.notice(&text, NoticeStyle::Info);
                 } else if self.throttle(done) {
                     self.notice(THROTTLED, NoticeStyle::Info);
                 } else if !self.invite_sign_in(e) {
                     let detail = tail.map(|t| format!("\n\n{}", acp::truncate(&t, 1200))).unwrap_or_default();
-                    self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    if self.cfg.person.is_some() {
+                        // As for a failed start: the error and the adapter's last words stay in the host log.
+                        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}{detail}"), "the agent failed");
+                        self.tell_person(NoticeStyle::Error, |owner| {
+                            format!(
+                                "The agent couldn't finish. Try again in a moment; if it keeps happening, tell {owner}."
+                            )
+                        });
+                    } else {
+                        self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    }
                 }
             }
             (_, "cancelled") | (Err(_), _) => self.notice("Stopped.", NoticeStyle::Info),
