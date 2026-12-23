@@ -385,7 +385,7 @@ pub(crate) struct NewSession<'a> {
     /// account that already has a row keeps its own: use `Started::Claimed.session`. Under `Bind::Strict` it is bound to the
     /// conversation, or refused (`Started::Session`).
     pub session_id: &'a str,
-    pub bind: Bind,
+    pub bind: Bind<'a>,
     /// The other accounts the host could start for this turn (`accountElse`); empty for an older host, which is never refused
     /// on its account.
     pub account_else: &'a [String],
@@ -531,19 +531,47 @@ pub(crate) fn claim_next(
                 Veto::Exhausted(text) => return Ok(Ok(Started::Exhausted(text))),
             }
         }
-        let (fresh, session) = match transcripts::rows::bind(
-            &tx,
-            new.bind,
-            req.conversation,
-            &account,
-            new.cwd,
-            new.session_id,
-            &pointer,
-            now_ms / 1000,
-        )? {
-            Bound::Inserted(row) | Bound::Rebound(row) => (true, row),
-            Bound::Same(row) => (false, row),
-            Bound::Refused { have, why } => return Ok(Ok(Started::Session { have, why })),
+        // A wake turn prompts the session its own queue named and is answered with that one: it binds nothing, so it can
+        // neither take a conversation's row nor be refused by it (the next ordinary message binds its own session).
+        let wake = match req.turn {
+            Some(t) => tx
+                .query_row("SELECT source FROM turns WHERE id = ?1", [t], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?
+                .is_some_and(|s| s == "wake"),
+            None => false,
+        };
+        let (fresh, session) = if wake {
+            (
+                false,
+                EngineSession {
+                    conversation: req.conversation.to_owned(),
+                    account: account.clone(),
+                    engine: transcripts::engine_of(&account).to_owned(),
+                    session_id: new.session_id.to_owned(),
+                    pointer: pointer.clone(),
+                    cwd: new.cwd.to_owned(),
+                    hash: None,
+                    size: None,
+                    last_read_at: None,
+                },
+            )
+        } else {
+            match transcripts::rows::bind(
+                &tx,
+                new.bind,
+                req.conversation,
+                &account,
+                new.cwd,
+                new.session_id,
+                &pointer,
+                now_ms / 1000,
+            )? {
+                Bound::Inserted(row) | Bound::Rebound(row) => (true, row),
+                Bound::Same(row) => (false, row),
+                Bound::Refused { have, why } => return Ok(Ok(Started::Session { have, why })),
+            }
         };
         tx.commit()?;
         Ok::<_, Error>(Ok(Started::Claimed {

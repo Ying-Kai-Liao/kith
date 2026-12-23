@@ -26,6 +26,19 @@
 //! sends `bind: true` on `hostclaim.ensure` and `hostclaim.enqueue`, and only then is a new conversation named by another
 //! one's session refused ([`rows::refuse_session_name`]): an older host's rows bind sessions under other names (a pulled
 //! schedule turn's), and its next turn in that session's thread names the session as the conversation, as it always has.
+//!
+//! `hostclaim.turn` may also carry `replaces`, the session the caller believes the conversation is bound to, only with
+//! `rebind: true` (anything else is a bad-params error). It makes the rebind a compare-and-set in the claim's own transaction: a
+//! row that holds the session offered is accepted and nothing is written; one that holds `replaces` is rebound; one that holds
+//! another session is refused `{refused: "session", have: <current>}` and nothing is written (another lane of the room
+//! rebound it first: load `have`); no row inserts. A session another conversation holds is refused in every case. Without
+//! `replaces`, `rebind: true` overwrites as before (an older host).
+//!
+//! A turn whose stored `source` is `wake` binds nothing, whatever it sends: it writes no `engine_sessions` row, changes none, is
+//! never refused for the binding and is answered with the session it offered (`fresh` false). The wake queue names its own
+//! session, which is not the conversation's: a wake that took the row made the next ordinary message be refused. The rows
+//! earlier wakes wrote, conversations named `acp:<chat>:<thread>`, stay in the table and hold no session against another
+//! conversation ([`rows::held_elsewhere`], [`rows::session_of_another`]).
 
 use serde_json::{Value, json};
 
@@ -615,11 +628,24 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
         home: folders.home.clone(),
         env: &lookup,
     };
+    // `replaces` is the session a rebind expects the row to hold; it means nothing without `rebind: true`.
+    let replaces = match p.get("replaces") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or_else(|| bad("replaces is a session id"))?
+                .to_owned(),
+        ),
+    };
+    if replaces.is_some() && p.get("rebind").and_then(Value::as_bool) != Some(true) {
+        return Err(bad("replaces goes with rebind: true"));
+    }
     // `rebind` at all is the host saying it speaks the bind protocol; none is an older host (see the header).
     let bind = match p.get("rebind") {
         None | Some(Value::Null) => rows::Bind::Keep,
         Some(v) => rows::Bind::Strict {
             rebind: v.as_bool().ok_or_else(|| bad("rebind is true or false"))?,
+            replaces: replaces.as_deref(),
         },
     };
     let req = NewClaim {
