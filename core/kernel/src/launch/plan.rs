@@ -724,20 +724,7 @@ pub fn plan_in(
     // project is the one the host or the owner named (-p), else none, and the folder only narrows (the settings move such a
     // run out of another project's folder).
     let folder_project = if a.project.is_empty() || !p_owner {
-        // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run
-        // is for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
-        let ctx = crate::project::Ctx {
-            state: p.state.clone(),
-            home: home_dir.clone(),
-            cwd: here(),
-            guest: None,
-        };
-        let out = crate::project::run(&ctx, &[]);
-        if out.code == 0 {
-            out.stdout.trim_end_matches('\n').to_owned()
-        } else {
-            String::new()
-        }
+        settings::folder_project(&p.state, &home_dir, here())
     } else {
         String::new()
     };

@@ -12,7 +12,7 @@
 #![allow(clippy::many_single_char_names)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -553,6 +553,24 @@ fn installed_plugins(text: &str) -> Vec<String> {
         .map(|p| p.get("id").and_then(Value::as_str).map(str::to_owned))
         .collect();
     ids.unwrap_or_default()
+}
+
+/// The id of the registered project `cwd` lies in, else empty (also when it can't be read). Asked in process and never
+/// as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run is for; a guest's own
+/// `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
+pub fn folder_project(state: &Path, home: &Path, cwd: PathBuf) -> String {
+    let ctx = crate::project::Ctx {
+        state: state.to_path_buf(),
+        home: home.to_path_buf(),
+        cwd,
+        guest: None,
+    };
+    let out = crate::project::run(&ctx, &[]);
+    if out.code == 0 {
+        out.stdout.trim_end_matches('\n').to_owned()
+    } else {
+        String::new()
+    }
 }
 
 /// The folders of the project chain on this Mac (`project-id --info` homes and `--children --all` places), `~` expanded.
