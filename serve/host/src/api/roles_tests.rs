@@ -47,6 +47,25 @@ async fn events(r: &Rig, caller: &Caller) -> Vec<Value> {
     Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await
 }
 
+/// The `resync`s a stream opened before `change` hears.
+async fn resyncs(r: &Rig, caller: &Caller, change: (&str, Value)) -> Vec<Value> {
+    let s = events_stream(&r.hub, 0, None, caller).unwrap();
+    call(r, &Caller::Local, change.0, change.1).await.unwrap();
+    let all: Vec<Value> = Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await;
+    all.into_iter().filter(|v| v["type"] == "resync").collect()
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_open_stream_is_told_when_the_owner_takes_an_agent_away() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    let change = ("setPersonAccess", json!({"personId": "sam", "agents": {"house": "member"}}));
+    assert_eq!(resyncs(&r, &sam, change).await, [json!({"type": "resync"})]);
+}
+
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_caller_is_the_owner_or_a_person() {
