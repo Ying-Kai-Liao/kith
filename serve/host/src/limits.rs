@@ -641,6 +641,7 @@ fn resend(hub: &Hub, bot: &str, mut entry: Entry) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn agent_names_reach_the_kernel_only_when_plain() {
@@ -791,6 +792,63 @@ mod tests {
         assert!(person_id(&json!({"personId": "../x"})).is_err());
         assert!(person_id(&json!({})).is_err());
         assert_eq!(DEFAULT_PERSON_CAP, "20");
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn a_guests_card_says_when_the_limit_resets_and_whose_it_is() {
+        let cards = [
+            guest_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("December"), &[]),
+            person_all_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("December"), &[]),
+            bots_card("b1", "house", "bot-k", "Rex", 50.2, 50.0, Some("December"), &[]),
+        ];
+        for mut card in cards {
+            add_reset_and_owner(&mut card, Some("Sam".into()), day(2026, 12, 23));
+            assert_eq!(card["limit"]["resets"], "2027-01-01");
+            assert_eq!(card["ownerName"], "Sam");
+        }
+        let mut card = guest_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("October"), &[]);
+        add_reset_and_owner(&mut card, None, day(2026, 10, 31));
+        assert_eq!(card["limit"]["resets"], "2026-11-01");
+        assert!(card.get("ownerName").is_none(), "no name, no field");
+    }
+
+    #[test]
+    fn a_guest_is_told_about_their_limit_in_their_own_words() {
+        let today = day(2026, 12, 23);
+        let all = kith_kernel::launch::person_cap::over_text("mia", 20.1, "20");
+        assert_eq!(
+            notice_text(&all, false, today),
+            "You've used your $20 for December. It resets on 1 January. The owner can raise it."
+        );
+        let one = kernel_refusal("kith: %s has used", &["mia", "20.1", "20", "video", "video", "mia"]);
+        assert_eq!(
+            notice_text(&one, false, today),
+            "You've used your $20 for December with this agent. It resets on 1 January. The owner can raise it."
+        );
+        let used_up = "The $50 limit for December is used up. It resets on 1 January. The owner can raise it.";
+        let bots = kernel_refusal("kith: your bots", &["50.2", "50", "bot-k"]);
+        assert_eq!(notice_text(&bots, false, today), used_up);
+        // A bot guest's chat is not told "your": the limit is its parent's.
+        let parent = kith_kernel::launch::person_cap::over_text("sam", 50.2, "50");
+        assert_eq!(notice_text(&parent, true, today), used_up);
+    }
+
+    #[test]
+    fn any_other_refusal_keeps_the_kernels_words() {
+        for refused in [
+            "kith: not allowed (kith-auth member video mia)",
+            "kith: mia's spending limit across their agents can't be read; ask the owner",
+            "kith: mia has used $20.10 of their budget",
+        ] {
+            assert_eq!(
+                notice_text(refused, false, day(2026, 12, 23)),
+                format!("Couldn't run this agent for you: {refused}")
+            );
+        }
     }
 
     #[test]
