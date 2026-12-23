@@ -198,7 +198,7 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
-            case "invitee-you-sharer", "invitee-accounts-you", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
+            case "invitee-you-sharer", "invitee-accounts-you", "invitee-accounts-you-connecting", "invitee-accounts-you-signedout", "invitee-accounts-you-off", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
                 route = sharers.first.map(YouRoute.sharer)
             case "invitee-leave-toast":
                 // The state after a leave: the computer is forgotten, so Kai's share is gone from You.
