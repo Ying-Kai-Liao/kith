@@ -12,8 +12,8 @@ mod table;
 mod tui;
 pub use boxed::CodexBox;
 pub use caps::{
-    HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, refusal, refuses_unbypassed,
-    session_modes,
+    DEFAULT, HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, canonical, refusal,
+    refuses_unbypassed, session_modes, takes_feed_entry,
 };
 pub use table::ENGINES;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};

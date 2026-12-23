@@ -226,6 +226,34 @@ impl Cli {
     }
 }
 
+/// Whether `engine` is a word for Claude, in any case: the two doors that run a waiting turn take it from a turn's row and
+/// from agent.md. An empty name is not one (a row that names no engine says nothing).
+pub(crate) fn names_claude(engine: &str) -> bool {
+    !engine.is_empty() && kith_kernel::engines::canonical(&engine.to_ascii_lowercase()) == kith_kernel::engines::DEFAULT
+}
+
+/// The `harness:` of the agent's pinned snapshot (`kith-pkg resolve`, what the launch reads: `$pkg/agent.md`), `claude` when
+/// it names none; `None` when the snapshot cannot be read. Blocking (a process and the agents folder): call it off the async
+/// workers.
+pub(crate) fn harness_of_agent(agent: &str) -> Option<String> {
+    let kernel = current_kernel()?;
+    let out = std::process::Command::new(kernel.join("bin/kith-pkg"))
+        .args(["resolve", agent])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let dir = out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))?;
+    harness_of_snapshot(&dir)
+}
+
+/// The harness the snapshot in `dir` names; `None` when its agent.md cannot be read (which `agent_harness` would call
+/// `claude`).
+fn harness_of_snapshot(dir: &Path) -> Option<String> {
+    let file = dir.join("agent.md");
+    std::fs::read_to_string(&file).ok()?;
+    Some(kith_kernel::accounts::agent_harness(Some(&file)))
+}
+
 /// [`cli_status`] for this process and this machine.
 pub fn current_cli() -> Cli {
     let exe = std::env::current_exe().ok();
@@ -328,6 +356,18 @@ pub fn exec_kernel(args: &[OsString]) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_says_its_harness_and_an_unreadable_one_says_nothing() {
+        let dir = std::env::temp_dir().join(format!("kith-snapshot-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(harness_of_snapshot(&dir), None);
+        for (line, said) in [("harness: codex\n", "codex"), ("harness: claude-code\n", "claude"), ("", "claude")] {
+            std::fs::write(dir.join("agent.md"), format!("---\nname: a\n{line}---\nbody\n")).unwrap();
+            assert_eq!(harness_of_snapshot(&dir).as_deref(), Some(said), "{line}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn v(a: &[&str]) -> Vec<OsString> {
         a.iter().map(OsString::from).collect()

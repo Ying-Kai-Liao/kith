@@ -21,6 +21,7 @@
 //!   The finish that follows settles nothing (the ask is stopped) but books the run's cost.
 
 use super::run_door::{Launch, Pace, Run, Started, Watch, free, start_with, until_told};
+use crate::kernel::names_claude;
 use crate::terminal::core_writer::CoreWriter;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -89,14 +90,10 @@ pub(super) fn take(writer: &Arc<CoreWriter>, turns: &[Value], world: &World<'_>)
 /// `claude`, so it speaks only when it names another engine, and is the answer for an agent whose file cannot be read.
 fn engine_of(t: &Value, harness: Option<&str>) -> String {
     let turn = t["engine"].as_str().filter(|e| !e.is_empty()).unwrap_or("claude");
-    if !is_claude(turn) {
+    if !names_claude(turn) {
         return turn.to_owned();
     }
     harness.unwrap_or(turn).to_owned()
-}
-
-fn is_claude(engine: &str) -> bool {
-    engine.eq_ignore_ascii_case("claude") || engine.eq_ignore_ascii_case("claude-code")
 }
 
 /// One listed ask turn: the engine read, then the door.
@@ -180,7 +177,7 @@ struct Plan {
 impl Plan {
     fn of(t: &Value, engine: &str, task: &str, claim: i64, world: &World<'_>) -> Result<Self, String> {
         let opt = |k: &str| t["opts"][k].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
-        let claude = is_claude(engine);
+        let claude = names_claude(engine);
         let program = if claude { &world.bin } else { &world.launch };
         let bin = program.clone().ok_or_else(|| "no kith program here to run the callee".to_owned())?;
         if !claude && world.kernel.is_none() {
@@ -326,26 +323,6 @@ fn grant_for(
 fn finish(writer: &Arc<CoreWriter>, ask: &str, turn: i64, out: &Path) {
     let text = std::fs::read_to_string(out).unwrap_or_default();
     until_told("ask finish", turn, &Pace::LIVE, || writer.ask_finish(ask, turn, &text));
-}
-
-/// The `harness:` of the agent's pinned snapshot (`kith-pkg resolve`, what the launch reads: `$pkg/agent.md`), `claude` when it names
-/// none; `None` when the snapshot cannot be read. Blocking (a process and the agents folder). The wake door reads it the same way
-/// (`cards/resume/wake_clock.rs`).
-// TODO(WK4c, #1221): the wake door's copy and this one are the same function; keep one when WK4c lands.
-pub(super) fn harness_of_agent(agent: &str) -> Option<String> {
-    let kernel = crate::kernel::current_kernel()?;
-    let out = Command::new(kernel.join("bin/kith-pkg")).args(["resolve", agent]).stdin(Stdio::null()).output().ok()?;
-    let dir = out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))?;
-    let text = std::fs::read_to_string(dir.join("agent.md")).ok()?;
-    let mut lines = text.lines();
-    if lines.next() == Some("---") {
-        for l in lines.take_while(|l| *l != "---") {
-            if let Some(v) = l.strip_prefix("harness:") {
-                return Some(v.trim().to_owned()).filter(|h| !h.is_empty()).or_else(|| Some("claude".to_owned()));
-            }
-        }
-    }
-    Some("claude".to_owned())
 }
 
 #[cfg(all(test, unix))]

@@ -89,7 +89,7 @@ from pathlib import Path
 KITH = Path(os.environ.get('KITH_ROOT') or os.path.dirname(os.path.dirname(
     os.path.normpath(os.path.join(os.environ.get('PWD') or os.getcwd(), sys.argv[0])))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
-from kith_paths import paths  # noqa: E402  the one place that knows where kith's folders are
+from kith_paths import engine_rows, paths  # noqa: E402  the one place that knows where kith's folders are
 import kith_settings  # noqa: E402
 import kith_accounts  # noqa: E402
 import kith_tombstone  # noqa: E402
@@ -640,8 +640,13 @@ def cmd_pin(agent, version):
 
 
 def harness_names():
-    """claude plus the engines `kith kernel engine-run` runs (the kernel's rows in core/kernel/src/engines.rs)."""
-    return ('claude', 'codex', 'pi', 'agy', 'hermes', 'qwen', 'opencode')
+    """The harnesses an agent can be set to: every engine of the table (core/kernel/src/engines/table.rs) that chats over
+    ACP, plus claude and agy (antigravity's other name, which stored session ids carry). Without a program to ask, the
+    seven an older kernel ran."""
+    ids = [e['id'] for e in engine_rows() if e.get('acp')]
+    if not ids:
+        return ('claude', 'codex', 'pi', 'agy', 'hermes', 'qwen', 'opencode')
+    return tuple(dict.fromkeys(['claude', 'agy', *ids]))
 
 
 def set_result(agent, setting, value, previous, changed, as_json, text, **extra):

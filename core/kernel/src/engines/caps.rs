@@ -3,6 +3,25 @@
 
 use super::{Engine, Oneshot, Reach};
 
+/// The engine an agent runs on when nothing names one.
+pub const DEFAULT: &str = "claude";
+
+/// The one word for an engine that has two: nothing and `claude-code` are [`DEFAULT`], anything else stays as given.
+/// Case-sensitive, as the launch is; a caller that takes any case lower-cases first. `agy` is not rewritten to its table
+/// id: stored session ids are `agy:<id>`.
+pub fn canonical(name: &str) -> &str {
+    match name {
+        "" | "claude-code" => DEFAULT,
+        other => other,
+    }
+}
+
+/// Whether an owner's task gets the Feed token in an MCP entry of its own. Codex only; not the same question as
+/// `per_run_mcp`, which would add hermes and pi.
+pub fn takes_feed_entry(id: &str) -> bool {
+    id == "codex"
+}
+
 /// A way to run an engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunKind {
@@ -108,6 +127,26 @@ mod tests {
             .collect();
         assert_eq!(oneshot.len(), 24);
         assert_eq!(ids(RunKind::OneShot), oneshot);
+    }
+
+    #[test]
+    fn claude_has_two_other_spellings_and_case_counts() {
+        for name in ["", "claude-code", "claude"] {
+            assert_eq!(canonical(name), DEFAULT, "{name}");
+        }
+        for name in ["Claude", "codex", "agy", "antigravity", "nope"] {
+            assert_eq!(canonical(name), name);
+        }
+    }
+
+    #[test]
+    fn only_codex_takes_a_feed_entry() {
+        let takes: Vec<&str> = ENGINES
+            .iter()
+            .map(|e| e.id)
+            .filter(|id| takes_feed_entry(id))
+            .collect();
+        assert_eq!(takes, ["codex"]);
     }
 
     #[test]
