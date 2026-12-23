@@ -1195,6 +1195,25 @@
       "params": { "botId": "string", "threadId": "string?", "all": "bool?" },
       "result": "Empty"
     },
+    "registerDevice": {
+      "doc": "Stores this phone's push tickets on its own device row. A member needs it or their phone can't be alerted: the key is the caller's, relay is ignored (where pushes go is the owner's), and a ticket another device holds is refused.",
+      "who": ["member"],
+      "params": {
+        "ticket": "string",
+        "voipTicket": "string?",
+        "relay": "string?",
+        "name": "string?",
+        "pushKey": "string?",
+        "ctx": "string?"
+      },
+      "result": "Empty"
+    },
+    "unregisterDevice": {
+      "doc": "Forgets this phone's own alert and call tickets (its notification switch is off). A member needs it to turn alerts off; it touches no other device's row.",
+      "who": ["member"],
+      "params": {},
+      "result": "Empty"
+    },
     "upload": {
       "doc": "One chunk of a file for a later send, through the chat's own upload folder: base64 data at offset.",
       "who": ["member"],

@@ -419,8 +419,9 @@ elif args == ["house", "--backups-json"]:
     # `chain.json` is the chain after the agent's own login; without one the agent has no backups.
     path = os.path.join(home, "chain.json")
     chain = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else []
-    main = main_account()
-    primary = {"id": main, "harness": "claude", "account": main.split(":")[1] if ":" in main else None,
+    own = "codex" if setting("harness") == "codex" else "claude"
+    main = main_account() if own == "claude" else "codex"
+    primary = {"id": main, "harness": own, "account": main.split(":")[1] if ":" in main else None,
                "kind": "primary", "ready": True}
     chain = [e for e in chain if e["id"] != main]
     print(json.dumps({"version": 1, "agent": "house", "chain": [primary] + chain}))
@@ -435,15 +436,22 @@ elif args[:2] == ["house", "--launch-json"]:
     if backup and os.path.exists(os.path.join(home, "launch_fail_" + backup.replace(":", "_"))):
         print(f"{backup} is not logged in", file=sys.stderr)
         sys.exit(4)
-    harness = "codex" if backup and backup.split(":")[0] == "codex" else "claude"
+    # A backup entry is `<harness>[:<name>][@<model>]`.
+    entry, _, entry_model = (backup or "").partition("@")
+    harness = "codex" if entry.split(":")[0] == "codex" else "claude"
+    if not backup and setting("harness") == "codex":
+        harness = "codex"
     # An agent on another ACP engine (the file `harness`): the launch also names the engine, as the real kernel does.
     own = setting("harness")
     other = own if not backup and own not in (None, "claude", "codex") else None
     if other:
         harness = other
-    account_id = backup or (static_order(kernel())[0][0] if kernel_on() else main_account())
+    account_id = entry or ("codex" if harness == "codex" else static_order(kernel())[0][0] if kernel_on() else main_account())
     account = account_id.split(":")[1] if ":" in account_id else None
-    model = args[args.index("-m") + 1] if "-m" in args else "haiku"
+    # On Codex the model is the entry's own, else the agent's when Codex is its harness; the effort is the agent's.
+    codex_model = entry_model or (setting("model") if setting("harness") == "codex" else None)
+    model = args[args.index("-m") + 1] if "-m" in args else codex_model if harness == "codex" else "haiku"
+    effort = setting("effort") if harness == "codex" else None
     project = args[args.index("-p") + 1] if "-p" in args else None
     settings = {"hooks": {"SessionStart": []}}
     grants = os.path.join(home, "grants.json")
@@ -452,13 +460,13 @@ elif args[:2] == ["house", "--launch-json"]:
     print(json.dumps({
         "version": 1, "agent": "house", "agent_version": "v1", "harness": harness, "cwd": home,
         "backup": backup, "provider": harness, "account": account, "account_id": account_id,
-        "env": {"KITH_AGENT": "house", "HQ_AGENT": "house", "KITH_VIA": os.environ.get("KITH_VIA", ""), "HQ_VIA": os.environ.get("KITH_VIA", ""), "KITH_MODEL": model, "HQ_MODEL": model,
+        "env": {"KITH_AGENT": "house", "HQ_AGENT": "house", "KITH_VIA": os.environ.get("KITH_VIA", ""), "HQ_VIA": os.environ.get("KITH_VIA", ""), "KITH_MODEL": model or "", "HQ_MODEL": model or "",
                 "KITH_PROVIDER": harness, "KITH_ACCOUNT": account or "", "KITH_ACCOUNT_ID": account_id, "KITH_BACKUP": backup or ""},
         "system_prompt": "You are house, the household keeper.",
         "settings": settings,
         "mcp_servers": {"pantry": {"command": "pantry-mcp", "args": [], "env": {}}},
         "add_dirs": [home + "/data"], "allowed_tools": ["Read"], "disable_slash_commands": True,
-        "model": model, "effort": None, "project": project, "call_model": call_model()[1] or None,
+        "model": model, "effort": effort, "project": project, "call_model": call_model()[1] or None,
         "permission_mode": permission("default") or None,
         "cost_tag": {"agent": "house", "version": "v1", "model": model, "effort": None, "via": os.environ.get("KITH_VIA") or "cli",
                      "project": project, "person": os.environ.get("KITH_PERSON") or None},

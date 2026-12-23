@@ -448,6 +448,15 @@ impl Hub {
     pub fn delete_bot(&self, id: &str) -> Result<()> {
         self.routines.disable_bot(&self.store, id)?;
         crate::chat::group::stop(self, id);
+        // Who may lose a group's project by this: the people of the room going, or of each room this agent is in. Read
+        // while their stays are there; they are told once the access is gone.
+        let mut seated = Vec::new();
+        for row in self.store.bots()? {
+            let group = &row.config;
+            if !row.deleted && group.is_group() && (group.id == id || group.members.iter().any(|m| m == id)) {
+                seated.extend(self.store.room_open_people(&group.id));
+            }
+        }
         self.store.drop_room(id)?;
         // Secrets of this room (if a group), and any this bot sent or was handed in another room (if a member).
         crate::cards::room_secret::end(self, Some(id), None);
@@ -493,6 +502,8 @@ impl Hub {
                 self.emit_bot(&group.id);
             }
         }
+        // The row is deleted and the members saved: a run of theirs in a project they lost ends.
+        self.recheck_project_access(&seated);
         Ok(())
     }
 

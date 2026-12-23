@@ -40,6 +40,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 room_access::disallow(hub, room, person, agent).await?;
                 // Her turns on it end after the access went (the order of every take-away).
                 hub.end_room_turns_and_cards_keeping_holds(person);
+                // The allow may have been their seat, and with it the room's project: a run of theirs in it ends.
+                hub.recheck_project_access(&crate::remote::core_revokes::held_under(person).await);
             }
             let room = b["room"].as_str().filter(|r| !r.is_empty());
             let grants: Vec<Value> = room_access::list(&hub.store)

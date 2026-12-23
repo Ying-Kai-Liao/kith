@@ -1,0 +1,5 @@
+{
+  "method": "registerDevice",
+  "type": "Empty",
+  "body": {}
+}

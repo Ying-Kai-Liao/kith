@@ -6,7 +6,7 @@
 
 use super::devices::Caller;
 use super::dispatch;
-use super::rig::Rig;
+use super::rig::{Rig, rechecked};
 use crate::agent::project_access::{self, Via};
 use crate::chat::room_people::FLAG;
 use crate::remote::members::{self, Listed};
@@ -119,4 +119,27 @@ async fn the_people_list_names_group_projects_apart_and_set_person_access_never_
     assert_eq!(sam["projects"], json!([]), "their own shares only");
     call(&r, "setPersonAccess", json!({"personId": "sam", "projects": sam["projects"]})).await.unwrap();
     assert!(r.hub.store.person("sam").unwrap().projects.is_empty(), "what the client wrote back is what they own");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn deleting_the_room_ends_what_runs_in_its_project() {
+    let r = rig().await;
+    let room = room_with(&r, "Trip", Some("alpha")).await;
+    let mut sams = r.tapped_bot("sam");
+    r.hub.delete_bot(&room).unwrap();
+    assert!(ids(&r, "sam").await.is_empty(), "no room, no project");
+    assert!(rechecked(&mut sams), "their running turn is told");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn deleting_the_agent_that_seated_them_ends_what_runs_in_the_rooms_project() {
+    let r = rig().await;
+    let room = room_with(&r, "Trip", Some("alpha")).await;
+    let house = r.hub.store.bot(&room).unwrap().unwrap().config.members[0].clone();
+    let mut sams = r.tapped_bot("sam");
+    r.hub.delete_bot(&house).unwrap();
+    assert!(ids(&r, "sam").await.is_empty(), "no agent of theirs left, no seat, no project");
+    assert!(rechecked(&mut sams), "their running turn is told");
 }

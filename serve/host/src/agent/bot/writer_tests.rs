@@ -1757,3 +1757,59 @@ fn a_marker_goes_only_with_a_session_closed_since_its_last_load() {
     // Never closed (a fork, forget_loaded): kept.
     assert!(super::unmarks(&mut HashSet::new(), &set(&["s", "t"]), &set(&["t"])).is_empty());
 }
+
+/// A start that fails on the owner's paths: an invited person or a room reads a fixed line, the owner reads the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_start_shows_the_error_to_the_owner_alone() {
+    let why = "starting /Users/nobody/.kith/cli/current/bin/kith: Resource temporarily unavailable (os error 35)";
+    for person in [None, Some("room-r-1")] {
+        let rig = Rig::new_as(&["a"], SWITCHED, person);
+        std::fs::write(rig.dir.join("a").join("refuse-start"), why).unwrap();
+        rig.send("a", "hi").await;
+        rig.until("the notice", |r| r.noticed("a", "Couldn't start the agent")).await;
+        let said = rig.texts("a", "notice");
+        if person.is_some() {
+            let plain = "Couldn't start the agent. Try again in a moment; if it keeps happening, tell the owner.";
+            assert!(said.iter().any(|t| t == plain), "{said:?}");
+            assert!(!said.iter().any(|t| t.contains("/Users") || t.contains("os error")), "{said:?}");
+        } else {
+            assert!(said.iter().any(|t| t.contains(why)), "{said:?}");
+        }
+    }
+}
+
+/// A turn the agent fails: an invited person or a room reads a fixed line, the owner reads the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_turn_shows_the_error_to_the_owner_alone() {
+    for person in [None, Some("room-r-1")] {
+        let rig = Rig::new_as(&["a"], SWITCHED, person);
+        rig.send("a", "FAIL").await;
+        rig.until("the notice", |r| !r.texts("a", "notice").is_empty()).await;
+        let said = rig.texts("a", "notice");
+        if person.is_some() {
+            let plain = "The agent couldn't finish. Try again in a moment; if it keeps happening, tell the owner.";
+            assert!(said.iter().any(|t| t == plain), "{said:?}");
+            assert!(!said.iter().any(|t| t.contains("/Users") || t.contains("boom")), "{said:?}");
+        } else {
+            assert!(said.iter().any(|t| t.starts_with("The agent failed: ") && t.contains("/Users")), "{said:?}");
+        }
+    }
+}
+
+/// No account left: the core's text names accounts, so an invited person or a room reads a fixed line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_with_no_account_left_reads_no_account() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    rig.w().exhausted = true;
+    rig.send("a", "nothing").await;
+    rig.until("the text", |r| r.noticed("a", "out of usage")).await;
+    assert_eq!(rig.texts("a", "notice"), ["The agent is out of usage. Try again later."]);
+}
+
+#[cfg(test)]
+#[path = "writer_thread_backup_tests.rs"]
+mod thread_backup_tests;
+
+#[cfg(test)]
+#[path = "writer_cross_engine_tests.rs"]
+mod cross_engine_tests;

@@ -438,9 +438,24 @@ pub(crate) fn lists_module(bin: &Path, module: &str) -> bool {
     .is_some_and(|o| o.contains(&format!("\"{module}\"")))
 }
 
-/// Whether `bin` has the `kernel readfence` verb: the running program, or one that answers `kernel readfence --help`. An older
-/// kith would read `kernel` as an agent name, so the launch uses the running program for the fence instead.
-pub(crate) fn knows_readfence(bin: &Path) -> bool {
+/// The program a guest launch writes into its two fence hooks: `kith_bin` when it has both verbs, else the running program.
+pub fn fence_program(kith_bin: Option<&str>) -> Option<String> {
+    kith_bin
+        .filter(|b| {
+            knows_fence(Path::new(b), "readfence") && knows_fence(Path::new(b), "toolfence")
+        })
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|e| e.to_string_lossy().into_owned())
+        })
+}
+
+/// Whether `bin` has the `kernel <verb>` verb (`readfence`, `toolfence`): the running program, or one that answers
+/// `kernel <verb> --help`. An older kith would read `kernel` as an agent name, so the launch uses the running program for the
+/// fences instead: a hook that cannot run refuses every call.
+fn knows_fence(bin: &Path, verb: &str) -> bool {
     let real = fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
     if std::env::current_exe()
         .and_then(fs::canonicalize)
@@ -450,10 +465,10 @@ pub(crate) fn knows_readfence(bin: &Path) -> bool {
     }
     secrets::run_with_timeout(
         bin,
-        &["kernel", "readfence", "--help"],
+        &["kernel", verb, "--help"],
         std::time::Duration::from_secs(10),
     )
-    .is_some_and(|o| o.contains("kith kernel readfence"))
+    .is_some_and(|o| o.contains(&format!("kith kernel {verb}")))
 }
 
 /// Whether `bin` lists `module` in `kernel version`: the running program, or one whose `kernel version` names it. An older kith
@@ -843,24 +858,36 @@ mod tests {
             fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
             p
         };
+        // Answers both verbs; `half` is a kith from before `toolfence`, `old` one from before both.
         let new = script(
             "new",
-            "#!/bin/sh\necho 'usage: kith kernel readfence --root DIR'\n",
+            "#!/bin/sh\necho \"usage: kith kernel $2 < hook.json\"\n",
+        );
+        let half = script(
+            "half",
+            "#!/bin/sh\n[ \"$2\" = readfence ] && echo 'usage: kith kernel readfence --root DIR'\n",
         );
         let old = script("old", "#!/bin/sh\necho 'no agent named kernel'\nexit 1\n");
         // A script just written can still be "text file busy" while another test forks: ask again.
         let mut knows = false;
         for _ in 0..20 {
-            knows = knows_readfence(&new);
+            knows = knows_fence(&new, "readfence") && knows_fence(&half, "readfence");
             if knows {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
         assert!(knows);
-        assert!(!knows_readfence(&old));
-        assert!(!knows_readfence(&dir.join("missing")));
-        assert!(knows_readfence(&std::env::current_exe().unwrap()));
+        assert!(knows_fence(&new, "toolfence"));
+        assert!(!knows_fence(&half, "toolfence"));
+        assert!(!knows_fence(&old, "readfence"));
+        assert!(!knows_fence(&dir.join("missing"), "toolfence"));
+        let me = std::env::current_exe().unwrap();
+        assert!(knows_fence(&me, "toolfence"));
+        let pick = |p: &Path| fence_program(p.to_str()).unwrap();
+        assert_eq!(pick(&new), new.to_string_lossy());
+        assert_eq!(pick(&half), me.to_string_lossy());
+        assert_eq!(pick(&old), me.to_string_lossy());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -143,6 +143,8 @@ public enum SharedStore {
 
         /// Signing out or removing the account: device keys, computers, widget snapshot and caches go.
         public func erase() {
+            // First: it waits out the writes already queued, a mirror save among them.
+            UnsentFiles.erase(self)
             // Invite tokens go with the computers they were kept for.
             let tokens = KeychainInviteStore(context: self)
             for computer in computers { tokens.forget(computer.id) }

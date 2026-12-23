@@ -23,6 +23,7 @@ pub mod room_secret;
 pub mod secret;
 pub mod session;
 
+use crate::agent::bot::Cmd;
 use crate::hub::Hub;
 use crate::runauth::{RunIdentity, TokenScope};
 use crate::store::{Answered, Card, CardState, EntryKind, Lane, NewCard, Opened, Store, now_ms};
@@ -616,6 +617,7 @@ pub fn answer(
         // An expired one shows as expired now, whatever the sweep was doing.
         if let Some(c) = hub.store.card(&card.id).filter(|c| c.state == CardState::Expired) {
             close_entry(hub, &c, "expired");
+            tell_actor(hub, &c);
         }
         return Ok(Outcome::Closed);
     };
@@ -771,6 +773,17 @@ fn close_entry(hub: &Hub, card: &Card, status: &str) {
             e.data["connect"]["state"] = (if status == "expired" { "expired" } else { "denied" }).into();
         }
         hub.set_entry(id, &e.data);
+    }
+}
+
+/// A bot chat's request is still open at its agent when its card runs out, and the turn waits on it: the bot's actor
+/// is told to answer it (`expire_permission`).
+fn tell_actor(hub: &Hub, card: &Card) {
+    if card.source == "acp"
+        && let (Some(bot), Some(entry_id)) = (&card.bot_id, &card.entry_id)
+        && let Err(error) = hub.send_cmd(bot, Cmd::CardExpired { entry_id: entry_id.clone() })
+    {
+        tracing::debug!(card = card.id, error = format!("{error:#}"), "no actor waits on an expired card");
     }
 }
 
@@ -932,7 +945,7 @@ pub fn sweep(hub: &Hub) {
     session::sweep(hub, now_ms());
 }
 
-fn expire(hub: &Hub, at: i64) {
+pub(crate) fn expire(hub: &Hub, at: i64) {
     match hub.store.cards_sweep(at) {
         Ok(expired) => {
             for card in &expired {
@@ -940,6 +953,7 @@ fn expire(hub: &Hub, at: i64) {
                     tell_asker(card, "expired without an answer");
                 }
                 close_entry(hub, card, "expired");
+                tell_actor(hub, card);
             }
         }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't expire cards"),

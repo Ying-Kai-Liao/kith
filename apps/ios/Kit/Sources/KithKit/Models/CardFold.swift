@@ -30,8 +30,12 @@ public struct CardFold: Equatable, Sendable {
         }
         guard let status = d.status, status != "pending" else { return nil }
         if status == "answered", d.held != nil { return nil }
-        if d.limit != nil {
-            return CardFold(ok: !(status == "cancelled" || d.selected == "stop"), text: Spend.outcome(entry))
+        if let l = d.limit {
+            // A green check for someone who can't answer means the limit went up.
+            let ok = (l.isPerson || l.isBots) && d.canAnswer == false
+                ? status == "answered" && (d.selected == "add" || d.selected == "raise")
+                : !(status == "cancelled" || d.selected == "stop")
+            return CardFold(ok: ok, text: Spend.outcome(entry))
         }
         let what = d.title ?? ""
         if status == "answered", let kind = d.options?.first(where: { $0.optionId == d.selected })?.kind {

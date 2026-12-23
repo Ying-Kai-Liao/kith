@@ -3,6 +3,7 @@
 
 use super::{Rig, until};
 use crate::agent::backups::{ChainEntry, RATE_LIMIT};
+use crate::channels::Incoming;
 use serde_json::{Value, json};
 
 fn entry(id: &str) -> ChainEntry {
@@ -97,7 +98,7 @@ async fn every_account_out_says_who_and_when_the_first_is_back() {
     let r = Rig::new();
     chain(&r, "house", &["claude", "codex"]);
     depleted(&r, &["primary", "codex"]);
-    r.send(&Rig::msg("1", "@house hello")).await;
+    r.send(&Incoming { private: true, ..Rig::msg("1", "@house hello") }).await;
     answered(&r, 1).await;
 
     assert_eq!(runs(&r), [None, Some("codex".to_owned())], "each account once");
@@ -107,10 +108,26 @@ async fn every_account_out_says_who_and_when_the_first_is_back() {
     assert!(text.contains("codex (back in"), "{text}");
 
     // Another message while everything is out runs nothing and says the same.
-    r.send(&Rig::in_thread(Rig::msg("1", "again"), "fake/x:room:1")).await;
+    let again = Incoming { private: true, ..Rig::msg("1", "again") };
+    r.send(&Rig::in_thread(again, "fake/x:room:1")).await;
     answered(&r, 2).await;
     assert_eq!(runs(&r).len(), 2);
     assert!(r.fake.posts()[1].1.starts_with("⚠️ Every account"));
+}
+
+/// Anyone but the owner alone (a guest, or a group chat the owner writes in) reads no account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_account_out_names_no_account_to_a_guest_or_a_group() {
+    for (uid, private) in [("2", true), ("1", false)] {
+        let r = Rig::new();
+        chain(&r, "shop", &["claude", "claude:work"]);
+        depleted(&r, &["primary", "claude:work"]);
+        r.send(&Incoming { private, ..Rig::msg(uid, "@shop hello") }).await;
+        answered(&r, 1).await;
+        let (_, text) = &r.fake.posts()[0];
+        assert!(text.starts_with("⚠️ The agent is out of usage until "), "{text}");
+        assert!(!text.contains("claude"), "{text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
