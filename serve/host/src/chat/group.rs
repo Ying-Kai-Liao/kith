@@ -38,7 +38,8 @@ pub(crate) use responders::{responders, responders_in};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -1079,18 +1080,21 @@ fn member_prompt(
     out.push(String::new());
 
     let seen = hub.store.last_spoke(lane, &me.id);
+    // The folders the launch leaves out for being too old (`hq::split_room_files`); none at owner level.
+    let too_old: HashSet<PathBuf> =
+        crate::agent::hq::split_room_files(&hub.store, Some(basis)).too_old.into_iter().collect();
     let mut lines: Vec<String> = vec![];
     let mut header = format!("[Group chat: \"{}\" - with {peer_names}]", group.name);
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
         header = format!("[Group chat: \"{}\", in a thread - with {peer_names}]", group.name);
         if seen == 0 && !readable(hub, basis, stays, vec![root.clone()]).is_empty() {
-            lines.push(format!("(thread started on) {}", line(hub, group, &root, me)));
+            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old)));
         }
     }
     // Only what this turn may read: with people in the room, what every one of them can see; at owner level, nothing
     // written while any person was there (rule 3).
     for e in new_lines(hub, lane, me, basis, stays)? {
-        lines.push(line(hub, group, &e, me));
+        lines.push(line(hub, group, &e, me, &too_old));
     }
     out.push(header);
     // A secret handed to this agent here: its id and how to use it, never the value.
@@ -1101,6 +1105,9 @@ fn member_prompt(
         out.push("New messages in the room (oldest first):".into());
         out.extend(lines);
     }
+    if !too_old.is_empty() {
+        out.push(too_old_note().to_owned());
+    }
     out.push(String::new());
     out.push(format!(
         "It's your turn, {}. Reply to the room if you have something worth adding, or reply exactly \"{PASS}\" if you don't.",
@@ -1109,7 +1116,14 @@ fn member_prompt(
     Ok(out.join("\n"))
 }
 
-fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
+/// What a run is told when some of the chat's files were left out of what it may open, so it can say why.
+pub(crate) fn too_old_note() -> &'static str {
+    "Only the newest files of this chat can be opened here; older ones can't. If you are asked for one of those, say \
+     \"that file is too old to open here\"."
+}
+
+/// One entry as a member reads it. A file in a `too_old` folder is named without its path.
+fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
@@ -1123,6 +1137,12 @@ fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
             .into_iter()
             .flatten()
             .filter_map(|a| crate::chat::uploads::path_of(&root, a))
+            .map(|path| match (path.parent(), path.file_name()) {
+                (Some(dir), Some(name)) if too_old.contains(dir) => {
+                    PathBuf::from(format!("{}: too old to open here", name.to_string_lossy()))
+                }
+                _ => path,
+            })
             .collect();
         let files = if files.is_empty() { String::new() } else { crate::chat::uploads::prompt_suffix(&files) };
         return format!("User: {text}{files}");
@@ -1179,7 +1199,7 @@ mod tests {
         let since = since_last_user_message(hub, &conv).unwrap();
         assert_eq!(since.first().map(|e| e.id.clone()), Some(user.id), "the guest's ask is not the user's message");
         assert_eq!(
-            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice")),
+            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice"), &HashSet::new()),
             "Grok (bot guest): psst"
         );
         room.shutdown().await;
@@ -1291,7 +1311,6 @@ mod tests {
 
     use crate::api::devices::Caller;
     use crate::hub::BotStatus;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     /// A host with kith agents `a` and `b` (a stand-in kernel, the scripted fixture agent) and a group of both.
