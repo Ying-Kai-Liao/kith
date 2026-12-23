@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::person_failures::{since, tell};
+use super::person_failures::{EVERY_MS, due, since, tell};
 use super::{Hub, Value, json};
 use crate::LockExt;
 use crate::remote::identity::Identity;
@@ -142,4 +142,16 @@ fn a_share_that_is_gone_is_told_nothing_then_or_later() {
     told(&r, &r.hub, &turns);
     assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new());
     assert_eq!(said(&r.hub, &r.own), []);
+}
+
+#[test]
+fn the_ended_runs_are_read_at_the_first_pull_and_then_at_most_every_half_minute() {
+    let mut last = None;
+    assert!(due(&mut last, 1_000_000), "the first pull after a start");
+    assert!(!due(&mut last, 1_002_000));
+    assert!(!due(&mut last, 1_000_000 + EVERY_MS - 1));
+    assert!(due(&mut last, 1_000_000 + EVERY_MS));
+    assert!(!due(&mut last, 1_000_000 + EVERY_MS + 2_000), "counted from the last read");
+    assert!(due(&mut last, 500), "a clock set back does not stop it");
+    assert_eq!(EVERY_MS, 30_000);
 }

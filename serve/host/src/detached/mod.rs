@@ -75,6 +75,8 @@ pub struct Detached {
     /// The turns the core queued that this host run pulled (`core_runs.rs`), by item id. In memory only.
     pulled: Mutex<std::collections::HashMap<String, core_runs::Item>>,
     last_pull: Mutex<i64>,
+    /// When a person's ended runs were last read (`person_failures.rs`).
+    last_ended: Mutex<Option<i64>>,
     pulling: std::sync::atomic::AtomicBool,
     /// The runner loop's task (`runner::start`), aborted by `Routines::stop`.
     pub(crate) scheduler: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -92,6 +94,7 @@ impl Default for Detached {
             core_ticking: std::sync::atomic::AtomicBool::default(),
             pulled: Mutex::default(),
             last_pull: Mutex::default(),
+            last_ended: Mutex::default(),
             pulling: std::sync::atomic::AtomicBool::default(),
             scheduler: Mutex::default(),
         }

@@ -49,11 +49,13 @@ pub fn deliver(
         return Ok(Sent::Already);
     }
     let Dest::Person { agent, person } = dest;
-    if !may_reach(hub, agent, person)? {
+    // A renamed person is one person: their chat keeps the id this host knew first, a job may name a later one.
+    let ids = ids(hub, person)?;
+    if !may_reach(hub, agent, person, &ids)? {
         tracing::info!(agent, id, "delivery dropped: the person may not use the agent");
         return Ok(Sent::Gone);
     }
-    let Some(chat) = chat(hub, agent, person)? else {
+    let Some(chat) = chat(hub, agent, &ids)? else {
         tracing::info!(agent, id, "delivery dropped: the agent is not set up on this computer");
         return Ok(Sent::Gone);
     };
@@ -67,12 +69,32 @@ pub fn deliver(
     Ok(Sent::Added { chat: chat.id, entry: Box::new(entry) })
 }
 
+/// Every id the person `person` names is held under, the oldest first. `Err` when they can't be read: guessing would
+/// make a second chat under an id the person never opens.
+#[cfg_attr(not(test), allow(unused_variables, reason = "only the faked ids are read from the hub"))]
+fn ids(hub: &Hub, person: &str) -> Result<Vec<String>> {
+    // With access faked, the ids are too: a line of `test_ids` is one person's, oldest first, and "?" can't be read.
+    #[cfg(test)]
+    if hub.store.kv_get("test_access").is_some() {
+        let known = hub.store.kv_get("test_ids").unwrap_or_default();
+        anyhow::ensure!(known != "?", "couldn't read {person}'s ids");
+        let held = known.lines().find(|l| l.split(' ').any(|id| id == person));
+        return Ok(held.unwrap_or(person).split(' ').map(str::to_owned).collect());
+    }
+    let held = tokio::runtime::Handle::try_current()
+        .context("no runtime to ask who the person is")?
+        .block_on(crate::remote::core_revokes::held(person))?;
+    let mut ids = vec![held.first.clone()];
+    ids.extend(held.ids.into_iter().filter(|id| *id != held.first));
+    Ok(ids)
+}
+
 /// Whether the share is still there. A switch that stops their routines is not asked: what a run sent before it went off
 /// is still theirs.
-fn may_reach(hub: &Hub, agent: &str, person: &str) -> Result<bool> {
+fn may_reach(hub: &Hub, agent: &str, person: &str, ids: &[String]) -> Result<bool> {
     #[cfg(test)]
     if let Some(pairs) = hub.store.kv_get("test_access") {
-        return Ok(pairs.lines().any(|l| l == format!("{agent} {person}")));
+        return Ok(pairs.lines().any(|l| ids.iter().any(|id| l == format!("{agent} {id}"))));
     }
     let asked = tokio::runtime::Handle::try_current()
         .context("no runtime to ask who may use the agent")?
@@ -80,19 +102,22 @@ fn may_reach(hub: &Hub, agent: &str, person: &str) -> Result<bool> {
     match asked {
         Some(yes) => Ok(yes),
         // Asked about nobody this computer knows (the owner's own id, a person long removed): there is no one to retry for.
-        None if hub.store.person(person).is_none() => Ok(false),
+        None if ids.iter().all(|id| hub.store.person(id).is_none()) => Ok(false),
         None => anyhow::bail!("couldn't ask who may use {agent}"),
     }
 }
 
-/// Their chat with the agent: the one they have, else the one opening the agent in the app would make.
-fn chat(hub: &Hub, agent: &str, person: &str) -> Result<Option<BotConfig>> {
-    let id = match crate::calls::chat_of(hub, agent, Some(person)) {
+/// Their chat with the agent: the one they have under any of their ids, else the one opening the agent in the app would
+/// make, under the id this host knows them by.
+fn chat(hub: &Hub, agent: &str, ids: &[String]) -> Result<Option<BotConfig>> {
+    let existing = ids.iter().find_map(|person| crate::calls::chat_of(hub, agent, Some(person)));
+    let id = match existing {
         Some(id) => id,
         None if crate::calls::chat_of(hub, agent, None).is_none() => return Ok(None),
         None => {
+            let person = ids.iter().find(|id| hub.store.person(id).is_some()).or_else(|| ids.first());
             let shared = hub.shared().context("the host is stopping")?;
-            let made = crate::api::people::chat_with_now(&shared, person, agent)?;
+            let made = crate::api::people::chat_with_now(&shared, person.context("no id for the person")?, agent)?;
             made["id"].as_str().context("the new chat has no id")?.to_owned()
         }
     };

@@ -163,7 +163,7 @@ impl Routines {
         };
         self.take(hub, &turns, &super::core_cron::Live(core.clone()));
         self.dispatch_pulled(hub);
-        super::person_failures::pull(hub, &core);
+        super::person_failures::pull(hub, &core, &self.detached.last_ended);
         Self::pull_asks(&core, crate::remote::peer_asks::fence::is_settled());
     }
 

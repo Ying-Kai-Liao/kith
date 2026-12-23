@@ -253,3 +253,54 @@ fn a_persons_app_chat_item_and_the_owners_scheduled_run_send_no_push() {
     assert_eq!(pushed(&cfg.id), Vec::<String>::new());
     assert_eq!(pushed(&r.own), Vec::<String>::new());
 }
+
+/// A job names a later id than the one their chat was made under: it is one person, with one chat.
+#[test]
+fn a_renamed_persons_old_and_new_id_both_reach_their_one_chat() {
+    let r = rig();
+    r.hub.store.kv_set("test_ids", "sam samuel").unwrap();
+    let cfg: BotConfig = serde_json::from_value(json!({
+        "id": uuid::Uuid::new_v4().to_string(), "name": "Echo", "backend": "claude", "cwd": r.dir.to_string_lossy(),
+        "hqAgent": "echo", "kind": "agent", "person": "sam",
+    }))
+    .unwrap();
+    r.hub.store.save_bot(&cfg).unwrap();
+    for (run_name, person, text) in [("sched-echo-o-1", "sam", "old id"), ("sched-echo-n-1", "samuel", "new id")] {
+        said(&sched(&r, run_name, &sams(person, "news")), "1", text);
+        // One at a time: two alerts of one chat within five seconds are one push.
+        run(&r, &r.hub);
+    }
+    let mut got = texts(&r.hub, &cfg.id);
+    got.sort();
+    assert_eq!(got, ["new id", "old id"]);
+    assert_eq!(chats_of(&r.hub, "samuel"), Vec::<String>::new(), "no second chat");
+    assert_eq!(chats_of(&r.hub, "sam"), std::slice::from_ref(&cfg.id));
+}
+
+#[test]
+fn a_renamed_persons_run_pushes_the_chat_they_open_once() {
+    let r = rig();
+    r.hub.store.kv_set("test_ids", "sam samuel").unwrap();
+    r.hub.store.put_person("sam", "Sam").unwrap();
+    said(&sched(&r, "sched-echo-n-2", &sams("samuel", "news")), "1", "hello");
+    run(&r, &r.hub);
+    let chats = chats_of(&r.hub, "sam");
+    assert_eq!(chats.len(), 1, "made under the id the host knows them by");
+    assert_eq!(chats_of(&r.hub, "samuel"), Vec::<String>::new());
+    assert_eq!(texts(&r.hub, &chats[0]), ["hello"]);
+    assert_eq!(pushed(&chats[0]), ["sam-phone"]);
+}
+
+#[test]
+fn ids_that_cannot_be_read_keep_the_item_for_later_and_make_no_chat() {
+    let r = rig();
+    r.hub.store.kv_set("test_ids", "?").unwrap();
+    let dir = sched(&r, "sched-echo-q-1", &sams("sam", "news"));
+    said(&dir, "1", "later");
+    run(&r, &r.hub);
+    assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new());
+    r.hub.store.kv_set("test_ids", "").unwrap();
+    run(&r, &r.hub);
+    let chats = chats_of(&r.hub, "sam");
+    assert_eq!(texts(&r.hub, &chats[0]), ["later"]);
+}
