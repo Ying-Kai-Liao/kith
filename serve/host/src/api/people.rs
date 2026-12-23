@@ -45,7 +45,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             enforce_person_access(hub, id, b["lost"].as_bool().unwrap_or(false)).await;
             // The CLI wrote the core outside this lock: bring the People list's copy of their agents up to date. It gates
             // nothing (the guard reads the core), so a read that fails only leaves the list for the next poll.
-            {
+            let mut changed = {
                 let _w = AUTH_WRITES.lock().await;
                 let auth = match auth_bin().await {
                     Ok(bin) => crate::remote::members::auth_people(&bin).await,
@@ -53,11 +53,17 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 };
                 match auth {
                     Ok(auth) => crate::remote::members::mirror_agents(&hub.store, &auth),
-                    Err(e) => tracing::warn!(error = format!("{e:#}"), person = id, "couldn't refresh the people copy"),
+                    Err(e) => {
+                        tracing::warn!(error = format!("{e:#}"), person = id, "couldn't refresh the people copy");
+                        Vec::new()
+                    }
                 }
-            }
+            };
             // What it was before the CLI's write is not known here, so always sent.
             resync_persons(hub, id).await;
+            // The same look may have found another person's change, which no later one will.
+            changed.retain(|p| p != id);
+            resync_each(hub, &changed).await;
             hub.auth_changed();
             json!({})
         }
@@ -174,7 +180,8 @@ impl Undo {
     /// offered after the owner takes one away. Not the host's mirror either: kith-auth already holds this invite's grant
     /// during the post, so any refresh in that window copies it into the mirror, and trusting the mirror would keep a grant
     /// from an invite that never went out. An owner who granted the agent meanwhile grants it again (default-deny).
-    async fn run(self, hub: &Hub, bin: &Path) {
+    /// Returns the people whose copy the mirror changed: the caller resyncs them once it lets go of the lock.
+    async fn run(self, hub: &Hub, bin: &Path) -> Vec<String> {
         if let Some(i) = &self.invite {
             hub.store.delete_invite(i).ok();
         }
@@ -196,10 +203,11 @@ impl Undo {
             }
         }
         // What a refresh in the window copied into the mirror is gone from kith-auth now: bring the mirror back in step.
+        let mut changed = Vec::new();
         if !self.agents.is_empty()
             && let Ok(auth) = crate::remote::members::auth_people_now(bin).await
         {
-            crate::remote::members::mirror_agents(&hub.store, &auth);
+            changed = crate::remote::members::mirror_agents(&hub.store, &auth);
         }
         // No link went out, so the id isn't retired (--unused, which kith-auth refuses if they have anything). Refused,
         // they stay in both: a retry with the same name finds them again.
@@ -209,6 +217,7 @@ impl Undo {
         {
             hub.store.delete_person(p).ok();
         }
+        changed
     }
 }
 
@@ -262,7 +271,9 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let reserved = match reserve_invite(hub, &bin, b, &agents, &rooms, &mut undo).await {
         Ok(r) => r,
         Err(e) => {
-            undo.run(hub, &bin).await;
+            let changed = undo.run(hub, &bin).await;
+            drop(auth_lock);
+            resync_each(hub, &changed).await;
             return Err(e);
         }
     };
@@ -271,16 +282,20 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     // is still true.
     drop(auth_lock);
     if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &reserved.body).await {
-        let _w = AUTH_WRITES.lock().await;
-        undo.run(hub, &bin).await;
+        let w = AUTH_WRITES.lock().await;
+        let changed = undo.run(hub, &bin).await;
+        drop(w);
+        resync_each(hub, &changed).await;
         return Err(e.context("The Kith cloud didn't take the invite, so none was made"));
     }
-    let _w = AUTH_WRITES.lock().await;
+    let w = AUTH_WRITES.lock().await;
     if !still_live(hub, &reserved.invite).await {
         // A revoke, a cancel or a removal landed in the window: the cloud's copy goes, and no link is returned.
         hub.store.revoke_invite(&reserved.invite.invite_id).ok();
         cloud::post(hub, &path::host_revoke_invite(&reserved.invite.invite_id), &json!({})).await.ok();
-        undo.run(hub, &bin).await;
+        let changed = undo.run(hub, &bin).await;
+        drop(w);
+        resync_each(hub, &changed).await;
         bail!("Try again in a moment: this computer is catching up with the Kith cloud.");
     }
     finish_invite(hub, &agents, reserved, &undo)
@@ -536,7 +551,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
     let now = now_ms();
     let bin = account::bin().await.ok_or_else(|| anyhow!("can't list people: kith-auth wasn't found"))?;
     // Read and mirror under the lock `setPersonAccess` takes, so an older list never overwrites a newer copy.
-    let auth = {
+    let (auth, changed) = {
         let _w = AUTH_WRITES.lock().await;
         let auth = crate::remote::members::auth_people_now(&bin).await.map_err(|e| {
             // A core that is down is not kith-auth being unreadable; say which it was.
@@ -546,9 +561,11 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 e.context("can't list people: kith-auth wasn't readable")
             }
         })?;
-        crate::remote::members::mirror_agents(&hub.store, &auth);
-        auth
+        let changed = crate::remote::members::mirror_agents(&hub.store, &auth);
+        (auth, changed)
     };
+    // Whoever mirrors a change first tells them: the 10 s look would find nothing left.
+    resync_each(hub, &changed).await;
     let connected = hub.connected.locked().clone();
     let memberships = hub.store.memberships()?;
     let invites = hub.store.invites()?;
@@ -697,10 +714,19 @@ async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
 
 /// Tells `id`'s open apps to read again: after a change of their agents, the events that would say so (a stopped run's
 /// last state included) are no longer theirs to hear. `persons` picks the streams (`roles::route`) and is never sent.
+/// Also for every change `members::mirror_agents` finds ([`resync_each`]). Never call it under `AUTH_WRITES`:
+/// `held_under` asks the core.
 async fn resync_persons(hub: &Hub, id: &str) {
     let persons = crate::remote::core_revokes::held_under(id).await;
     // No open stream is fine.
     let _ = hub.events.send(json!({"type": "resync", "persons": persons}));
+}
+
+/// [`resync_persons`] for each person a mirror found changed.
+pub(crate) async fn resync_each(hub: &Hub, ids: &[String]) {
+    for id in ids {
+        resync_persons(hub, id).await;
+    }
 }
 
 async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
@@ -713,6 +739,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     // What their apps were told they may use differs, so they are told to read again.
     let mut tell = false;
     let mut projects_changed = false;
+    // Other people whose CLI-made change this call's mirror was the first to find.
+    let mut others: Vec<String> = Vec::new();
     {
         let _w = AUTH_WRITES.lock().await;
         if changed_agents {
@@ -774,7 +802,10 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             }
             // The copy follows kith-auth, not what was asked: a row that wouldn't go still shows.
             match crate::remote::members::auth_people(&bin).await {
-                Ok(auth) => crate::remote::members::mirror_agents(&hub.store, &auth),
+                Ok(auth) => {
+                    others = crate::remote::members::mirror_agents(&hub.store, &auth);
+                    others.retain(|p| p != id);
+                }
                 Err(e) => {
                     warnings.push(format!("couldn't read kith-auth after the change: {e:#}"));
                     hub.store.set_person_agents(id, &BTreeMap::new())?;
@@ -791,6 +822,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             projects_changed = true;
         }
     }
+    // `id` is told below, once their runs are stopped.
+    resync_each(hub, &others).await;
     // An un-share cuts their runs in that project, the 1:1 ones too (their next launch drops it either way).
     if projects_changed {
         hub.recheck_project_access(&crate::remote::core_revokes::held_under(id).await);
