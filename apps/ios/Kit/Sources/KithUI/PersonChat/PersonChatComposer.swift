@@ -33,9 +33,9 @@ struct PersonChatComposer: View {
     @Binding var text: String
     let placeholder: String
     var focus: FocusState<Bool>.Binding
-    /// The owner's agents to @; empty for the invited person, whose composer has no picker.
+    /// The owner's agents to @; empty for the side that owns no agents, whose composer has no picker.
     var agents: [PersonChatAgentChoice] = []
-    /// The + menu's one item, "Share an agent with Ben"; nil (the invited person) shows no +.
+    /// The + menu's one item, "Share an agent with Ben"; nil (the side that owns no agents) shows no +.
     var shareTitle: String?
     var onShare: () -> Void = {}
     /// The message being replied to: its author and line, with the way to drop it.
