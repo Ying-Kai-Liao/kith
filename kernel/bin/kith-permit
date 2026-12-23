@@ -259,7 +259,7 @@ def helper_def():
                            'agent and the whole task; it sees nothing of this conversation. A helper you are not granted '
                            'asks the owner first, and runs only if they say yes.',
             'inputSchema': {'type': 'object',
-                            'properties': {'agent': {'type': 'string', 'description': 'the helper agent, e.g. personal'},
+                            'properties': {'agent': {'type': 'string', 'description': 'the name of the helper agent'},
                                            'task': {'type': 'string', 'description': 'what to ask it, self-contained'}},
                             'required': ['agent', 'task']}}
 

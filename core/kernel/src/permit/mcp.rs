@@ -161,7 +161,7 @@ fn helper_def() -> Value {
         "Ask a helper agent your membership grants and get its answer, as `kith ask AGENT \"task\"` does for an owner. A shell in \
          this run cannot start another agent, so use this tool. Give the helper agent and the whole task; it sees nothing of this \
          conversation. A helper you are not granted asks the owner first, and runs only if they say yes.",
-        json!({"agent": {"type": "string", "description": "the helper agent, e.g. personal"},
+        json!({"agent": {"type": "string", "description": "the name of the helper agent"},
                "task": {"type": "string", "description": "what to ask it, self-contained"}}),
         &["agent", "task"],
     )

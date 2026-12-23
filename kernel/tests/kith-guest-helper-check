@@ -71,6 +71,14 @@ print(kp.ask_helper({"agent": "helper", "task": "x"}, {}))' "$KERNEL/bin/kith-pe
 has "the owner's ask token is not passed to the helper" "$(ask guest front helper "say pong" KITH_ASK_TOKEN=owner-secret)" "ask=none"
 has "a stranger with no membership is refused" "$(ask stranger front helper "say pong")" "not a person in kith"
 
+# an agent not shared reads like one that does not exist, and neither names another agent (no "Did you mean")
+start_as() { KITH_PERSON="$1" KITH_AGENT=front "$KERNEL/bin/kith" "$2" "say pong" 2>&1; echo "rc=$?"; }
+unshared=$(start_as guest third)
+absent=$(start_as guest thirb)
+has "an agent not shared is refused" "$unshared" "guest may not use third"
+expect "and one that does not exist gets the same answer" "${absent//thirb/third}" "$unshared"
+has "the owner still gets the suggestion" "$("$KERNEL/bin/kith" thirb "say pong" 2>&1)" "Did you mean: third?"
+
 "$AUTH" person ex --revoke >/dev/null 2>&1
 has "a revoked person reaches nothing, helper or not" "$(ask ex front helper "say pong")" "Could not ask helper"
 "$AUTH" person ex --unrevoke >/dev/null 2>&1
