@@ -342,7 +342,7 @@ fn a_usage_exit_marks_the_account_that_really_ran() {
 
 /// The user's live settings: the account set, the fill policy and cross-harness on, for an agent of `harness`.
 fn live_world(order: &[&str], harness: &str) -> World {
-    let mut w = world(order);
+    let w = world(order);
     put(
         &w.m,
         "settings.json",
@@ -514,8 +514,8 @@ fn queue_on(w: &World, conv: &str) -> i64 {
     w.core.conn().last_insert_rowid()
 }
 
-fn claim_id_account(w: &World, r: Result<Started, Error>) -> String {
-    let Ok(Started::Claimed { claimed, .. }) = &r else {
+fn claim_id_account(w: &World, r: &Result<Started, Error>) -> String {
+    let Ok(Started::Claimed { claimed, .. }) = r else {
         panic!("{r:?}")
     };
     w.one(&format!(
@@ -558,7 +558,7 @@ fn the_incident_a_codex_agent_whose_host_runs_claude_main_records_claude_main_on
             Ok(Started::Claimed { claimed, .. }) => claimed.claim_id,
             other => panic!("{other:?}"),
         };
-        recorded.push(claim_id_account(&w, r));
+        recorded.push(claim_id_account(&w, &r));
         redeem(&mut w.core, id, 100, "e100", "h1", MS + 20).unwrap();
         report(
             &mut w.core,
