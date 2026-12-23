@@ -350,7 +350,7 @@ impl Actor {
             Gate::Escape => {
                 if self.box_noted != self.turn {
                     self.box_noted = self.turn;
-                    self.notice(BOX_NOTICE, super::NoticeStyle::Info);
+                    self.notice(BOX_NOTICE, NoticeStyle::Info);
                 }
                 return self.answer_by_kind(rpc_id, &params, "reject_once").await;
             }
