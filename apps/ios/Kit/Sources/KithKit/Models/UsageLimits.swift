@@ -186,7 +186,9 @@ public struct LimitCardData: Codable, Hashable, Sendable {
     public var addTo: Double?
     public var at: String?
 
-    public var isPerson: Bool { kind == "person" }
+    /// One person's limit: on one agent (guest_card) or over all of them (person_all_card).
+    public var isPerson: Bool { kind == "person" || isPersonAll }
+    public var isPersonAll: Bool { kind == "personAll" }
     /// The owner's bots together at their monthly cap (limits.rs bots_card).
     public var isBots: Bool { kind == "bots" }
 }
@@ -223,7 +225,7 @@ public struct LimitCardModel: Equatable, Sendable {
             footer = nil
         } else if l.isPerson {
             let name = personName ?? d.personName ?? l.person ?? "Someone"
-            heading = "\(name) · limit on \(l.agent)"
+            heading = l.isPersonAll ? "\(name) · monthly limit" : "\(name) · limit on \(l.agent)"
             title = d.title ?? "\(name) reached the monthly limit."
             left = "\(l.month) at API prices"
             footer = nil

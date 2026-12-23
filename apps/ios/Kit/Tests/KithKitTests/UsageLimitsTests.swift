@@ -110,3 +110,17 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 10, day:
     #expect(p.line(for: "sam") == "$0 this month")
     #expect(p.line(for: "owner") == "$12.50 this month")
 }
+
+/// The host's card for one person's limit over all agents (limits.rs person_all_card), as that person is sent it.
+private let guestAllCard = #"{"status":"pending","toolKind":"limit","approver":"owner","canAnswer":false,"person":"mia","personName":"Mia","title":"Mia reached their $20 for December across all their agents. Their last message wasn't run.","options":[{"optionId":"add","name":"Add $10","kind":"limit"},{"optionId":"raise","name":"Raise to $40","kind":"limit"},{"optionId":"leave","name":"Leave it","kind":"limit"}],"limit":{"kind":"personAll","agent":"video","person":"mia","spent":20.1,"limit":20,"month":"December","addTo":30,"raiseTo":40}}"#
+
+@Suite struct GuestLimitCardTests {
+    @Test func aGuestsLimitOverAllAgentsIsAPersonsCardNotAnAgents() throws {
+        let e = try entry(guestAllCard)
+        let m = try #require(LimitCardModel(e))
+        #expect(m.heading == "Mia · monthly limit")
+        #expect(m.footer == nil)
+        #expect(m.left == "December at API prices")
+        #expect(Spend.question(e) == "Mia reached the $20 limit for December.")
+    }
+}
