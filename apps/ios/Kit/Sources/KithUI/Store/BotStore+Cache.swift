@@ -20,10 +20,7 @@ extension BotStore {
     /// The stamp uses appBuild, which may not change between dev builds.
     static let cacheSchema = "+v5"
 
-    /// Per app, context and computer (`SharedStore.Context.erase()` removes a context's files).
-    private var cacheURL: URL {
-        URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(storage.id)-\(computer.id).json")
-    }
+    private var cacheURL: URL { storage.mirrorCache(computer.id) }
 
     /// What a launch reads from disk, ready to apply.
     private struct Loaded: Sendable {

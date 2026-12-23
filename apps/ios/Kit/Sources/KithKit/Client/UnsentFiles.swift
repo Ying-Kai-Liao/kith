@@ -75,9 +75,24 @@ public struct UnsentFiles: Sendable {
         }
         removeSharedAttachmentCache()
     }
+
+    /// A removed computer's unsent files and mirror. Waits, so no write already asked for puts them back and the
+    /// computer added again reads nothing old: retire its store first. Opened files are one folder per account, so
+    /// they stay until `erase()`.
+    public static func erase(_ context: SharedStore.Context, computer: ComputerID) {
+        queue.sync {
+            try? FileManager.default.removeItem(at: root.appending(path: context.id).appending(path: computer))
+            try? FileManager.default.removeItem(at: context.mirrorCache(computer))
+        }
+    }
 }
 
 public extension SharedStore.Context {
+    /// A computer's mirror, per app, context and computer (`erase()` and `UnsentFiles.erase(_:computer:)` remove it).
+    func mirrorCache(_ computer: ComputerID) -> URL {
+        URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(id)-\(computer).json")
+    }
+
     /// Files opened or sent, by upload id (`erase()` removes them).
     var attachmentCache: URL { URL.cachesDirectory.appending(path: "kith-attachments-\(id)") }
 }
