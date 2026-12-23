@@ -13,9 +13,9 @@ The link the owner shares depends on which cloud their Mac is on (`createInvite`
 
 | Link | Opens | When |
 |---|---|---|
-| `https://kithbot.app/join#…` | The web client, in your browser. | Every invite from a Mac on the production cloud (the Kith app from a release). This is the usual link. |
-| `https://<cloud>/i/…` | A page that opens the Kith app (`kith://invite…`). If you don't have the app, ask the person who invited you how to get it: it isn't in the App Store yet ([install.md](install.md)). | A Mac on another cloud (Kith Dev, a self-hosted cloud) with no web client set. A Kith Dev Mac gives a web link only when `KITH_WEB_ORIGIN` names one, such as `https://kith-web-dev.lykevin890919.workers.dev`. |
-| `kith://invite?…` | The Kith app directly, on a Mac or an iPhone. | Always made alongside the others; shared only when the Mac has no cloud. |
+| `https://<cloud>/i/…` (on the production cloud, `https://kithbot.app/i/…`) | A page that opens the Kith app (`kith://invite…`) when you have it, and offers "Continue in browser" (the web client, `/join#…`) when you don't. This is the usual link: it is the one a Mac shares when it has a cloud, so a tap opens the installed app. | Every invite from a Mac with a cloud. If you don't have the app, ask the person who invited you how to get it: it isn't in the App Store yet ([install.md](install.md)). |
+| `https://kithbot.app/join#…` | The web client, in your browser. | Still works for links already sent in this form. A Mac shares it only when it has no `/i/` page: a Kith Dev Mac gives a web link only when `KITH_WEB_ORIGIN` names one, such as `https://kith-web-dev.lykevin890919.workers.dev`. |
+| `kith://invite?…` | The Kith app directly, on a Mac or an iPhone. | Always made alongside the others; shared only when the Mac has no cloud and no web client. |
 
 The secret part of the link comes after the `#`, so your browser never sends it to a server. Treat the link like a key
 until you've used it.

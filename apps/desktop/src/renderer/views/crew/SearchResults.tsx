@@ -1,3 +1,4 @@
+import { botGuestTag } from '@shared/bot-guest-chat'
 import { avatarImage, DEFAULT_IMAGE } from '@shared/crew'
 import { highlight, type CrewHit, type CrewResults } from '@shared/crew-search'
 import { isGroup, type Bot } from '@shared/models'
@@ -20,7 +21,8 @@ function Marked({ text, query }: { text: string; query: string }) {
  * The list turned into results in place: Agents, Groups, Threads. "Search the crew's memory" and "Ask the crew" are
  * left out: nothing on this desktop backs them yet.
  */
-export function SearchResults({ results, query, active, bots, onActive, open }: {
+export function SearchResults({ hint, results, query, active, bots, onActive, open }: {
+  hint: string
   results: CrewResults
   query: string
   /** The row Return opens. */
@@ -36,7 +38,7 @@ export function SearchResults({ results, query, active, bots, onActive, open }: 
   ]
   let index = 0
   const total = results.agents.length + results.groups.length + results.threads.length
-  if (!total) return <div className="cs-empty">No matches for “{query.trim()}”.</div>
+  if (!total) return <div className="cs-empty" role="status"><strong>No matches</strong>{hint}</div>
   return (
     <div className="cs-results" role="listbox" aria-label="Search results">
       {sections.map(([label, hits]) =>
@@ -62,7 +64,7 @@ export function SearchResults({ results, query, active, bots, onActive, open }: 
                   </span>
                   <span className="cs-card-text">
                     <b><Marked text={hit.title} query={query} /></b>
-                    <small>{hit.kind === 'thread' ? hit.room : bot ? messagePreview(bot.lastMessage ?? bot.description) : ''}</small>
+                    <small>{bot?.botGuest ? botGuestTag(bot.botGuest) : hit.kind === 'thread' ? hit.room : bot ? messagePreview(bot.lastMessage ?? bot.description) : ''}</small>
                   </span>
                   {i < 9 ? <span className="cs-key">{`${modifier}${i + 1}`}</span> : null}
                 </button>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { scanLine } from '@shared/people-share'
-import { DropdownMenu } from '../../components/Controls'
+import { Button, DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
@@ -30,10 +30,11 @@ export function AddPeopleBody({ store, deps, onDone, pasted, model: given }: { s
   useModel(model)
   const acct = useAccount()
   const [sharing, setSharing] = useState<{ userId: string; name: string } | null>(null)
-  useEffect(() => void model.loadMine(), [model])
+  useEffect(() => {
+    if (model.phase.kind === 'waiting') void model.resume()
+    else void model.loadMine()
+  }, [model, acct.user?.userId])
   useEffect(() => void (pasted && model.paste(pasted)), [model, pasted])
-  // A link pasted while signed out goes on once the account is.
-  useEffect(() => void (acct.isSignedIn && model.resume()), [model, acct.isSignedIn])
 
   if (sharing && store) {
     return <SharePanel store={store} userId={sharing.userId} name={sharing.name} firstShare onDone={onDone} />
@@ -44,14 +45,35 @@ export function AddPeopleBody({ store, deps, onDone, pasted, model: given }: { s
       <ModalHeader title="Add people" />
       <VStack gap={14} className="people-body">
         {phase.kind === 'confirm' || phase.kind === 'added' ? (
-          <PasteLink model={model} signedIn={acct.isSignedIn} onShare={store ? (userId, name) => setSharing({ userId, name }) : undefined} onDone={onDone} />
+          <PasteLink model={model} onShare={store ? (userId, name) => setSharing({ userId, name }) : undefined} onDone={onDone} />
         ) : (
           <>
-            <MyCode model={model} />
-            <VStack gap={8} className="people-paste">
+            {model.signedIn ? <MyCode model={model} /> : (
+              <VStack gap={10} align="center">
+                <SkyPatch id="me" you size={44} />
+                <Text weight="semibold">Add someone on Kith</Text>
+                {acct.isConfigured ? (
+                  <>
+                    <Text size="callout" tone="secondary">Sign in to share your QR code or accept a link.</Text>
+                    <HStack gap={8}>
+                      {acct.appleSignIn ? <Button kind="secondary" disabled={acct.isBusy} onClick={() => void acct.signIn('apple')}>Apple</Button> : null}
+                      <Button kind="secondary" disabled={acct.isBusy} onClick={() => void acct.signIn('google')}>Google</Button>
+                      <Button kind="secondary" disabled={acct.isBusy} onClick={() => void acct.signIn('github')}>GitHub</Button>
+                    </HStack>
+                    {acct.errorMessage ? <Text size="footnote" tone="danger">{acct.errorMessage}</Text> : null}
+                  </>
+                ) : (
+                  <>
+                    <Text size="callout" tone="secondary" className="settings-centered">Adding people requires sign-in. This build of Kith doesn’t support accounts.</Text>
+                    <TextButton onClick={onDone}>Close</TextButton>
+                  </>
+                )}
+              </VStack>
+            )}
+            {model.signedIn || acct.isConfigured ? <VStack gap={8} className="people-paste">
               <Text weight="semibold">Got someone’s link?</Text>
-              <PasteLink model={model} signedIn={acct.isSignedIn} onDone={onDone} />
-            </VStack>
+              <PasteLink model={model} onDone={onDone} />
+            </VStack> : null}
           </>
         )}
         {phase.kind === 'line' ? <Text size="callout" tone="secondary" role="status">{phase.text}</Text> : null}
@@ -78,10 +100,10 @@ function MyCode({ model }: { model: AddPeopleModel }) {
         ) : (
           <div className="people-qr" style={{ width: 196, height: 196 }} />
         )}
-        <Text size="callout" tone="secondary">{scanLine(null)}</Text>
+        {mine ? <Text size="callout" tone="secondary">{scanLine(null)}</Text> : null}
       </div>
-      <HStack gap={8} className="people-actions">
-        <CopyLink link={mine?.link ?? null} />
+      {mine ? <HStack gap={8} className="people-actions">
+        <CopyLink key={mine.code} link={mine.link} />
         <DropdownMenu
           title="More"
           className="people-more"
@@ -89,7 +111,7 @@ function MyCode({ model }: { model: AddPeopleModel }) {
         >
           <Icon name="ellipsis" size={16} />
         </DropdownMenu>
-      </HStack>
+      </HStack> : null}
       {model.resetFailed ? <Text size="footnote" tone="danger">Couldn't reset. Check your connection and try again.</Text> : null}
       <Dialog
         open={confirming}
@@ -107,7 +129,7 @@ function CopyLink({ link }: { link: string | null }) {
   return <InkButton onClick={() => { if (link) { window.kith.app.copy(link); setCopied(true) } }} disabled={!link}>{copied ? 'Copied' : 'Copy link'}</InkButton>
 }
 
-function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel; signedIn: boolean; onShare?: (userId: string, name: string) => void; onDone: () => void }) {
+function PasteLink({ model, onShare, onDone }: { model: AddPeopleModel; onShare?: (userId: string, name: string) => void; onDone: () => void }) {
   const [text, setText] = useState('')
   const phase = model.phase
   if (phase.kind === 'confirm') {
@@ -155,8 +177,7 @@ function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel
         onKeyDown={(e) => e.key === 'Enter' && text.trim() && void model.paste(text)}
       />
       {phase.kind === 'waiting' ? <Text size="callout" tone="secondary" role="status">Sign in to add this person. Your link is kept until you do.</Text> : null}
-      <InkButton onClick={() => void model.paste(text)} disabled={!text.trim() || working}>{working ? 'Looking…' : 'Add'}</InkButton>
-      {!signedIn && phase.kind !== 'waiting' ? <Text size="footnote" tone="secondary">Sign in to Kith to add people.</Text> : null}
+      <InkButton onClick={() => void model.paste(text)} disabled={!text.trim() || working}>{working ? 'Looking…' : 'Review link'}</InkButton>
     </VStack>
   )
 }

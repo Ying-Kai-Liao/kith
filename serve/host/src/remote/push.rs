@@ -1,11 +1,12 @@
 //! Push via the Kith relay (it holds the APNs key; the host only holds opaque
 //! per-device tickets the relay issued to the phone).
 //!
-//! Alerts cover completion, input requests, and failures;
-//! none are sent while the phone app is connected (it's in the foreground).
+//! Alerts cover completion, input requests, and failures. A chat alert goes to the devices of the chat's person, and
+//! is held only while that person's own phone app is connected (it's in the foreground).
 //! A ringing agent call (`ring`) goes out the same way, as a `VoIP` push when the phone has a `PushKit` ticket.
 
 use crate::LockExt;
+use crate::api::devices::Caller;
 use crate::calls::Call;
 use crate::hub::{BotStatus, Hub, Runtime};
 use crate::remote::identity::Identity;
@@ -27,8 +28,10 @@ pub enum AlertKind {
     Failed,
 }
 
-/// (bot id, kind) → last alert.
-static LAST_SENT: LazyLock<Mutex<HashMap<(String, AlertKind), Instant>>> = LazyLock::new(Mutex::default);
+/// (chat id, kind, recipient): an alert to the owner about a guest's chat must not swallow the guest's own.
+type ThrottleKey = (String, AlertKind, Option<String>);
+/// When each was last alerted.
+static LAST_SENT: LazyLock<Mutex<HashMap<ThrottleKey, Instant>>> = LazyLock::new(Mutex::default);
 /// Tickets the relay reported as dead (app uninstalled / token rotated); purged on the next push.
 static GONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -40,7 +43,7 @@ fn relay_url(hub: &Hub) -> Option<String> {
 }
 
 /// True when `key` was sent less than `min_gap` ago; otherwise records now.
-fn throttled(key: (String, AlertKind), min_gap: Duration) -> bool {
+fn throttled(key: ThrottleKey, min_gap: Duration) -> bool {
     let mut last = LAST_SENT.locked();
     if last.get(&key).is_some_and(|t| t.elapsed() < min_gap) {
         return true;
@@ -163,19 +166,34 @@ fn seal_for(hub: &Hub, t: &PushTicket, secret: &str) -> Option<String> {
     }
 }
 
+/// Whether the ticket's device is `person`'s (`None` is the owner). A device with no row (revoked, or its person was
+/// suspended or removed) is nobody's, so its ticket gets nothing: it must not read as the owner's. This computer's own
+/// caller never has a row and is the owner.
+fn ticket_is_for(hub: &Hub, device_key: &str, person: Option<&str>) -> bool {
+    if device_key == Caller::Local.device_key() {
+        return person.is_none();
+    }
+    hub.store.device(device_key).is_some_and(|d| d.person_id.as_deref() == person)
+}
+
 /// The title and body of every alert asked for, for tests that check what a push would say.
 #[cfg(test)]
 pub static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// `bot` is the chat the alert opens; `from` is the member bot speaking when that chat is a group.
+/// Who a chat alert was pushed to, for tests: (chat id, device key).
+#[cfg(test)]
+pub static PUSHED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// `bot` is the chat the alert opens; `from` is the member bot speaking when that chat is a group. `bot.person` is who
+/// the alert is for (callers set it to whoever must answer).
 pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body: &str, kind: AlertKind) {
     #[cfg(test)]
     SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(format!("{title}\n{body}"));
     purge_dead_tickets(hub);
-    if bot.notify == Some(false) || bot.hidden || hub.phone_connected() {
+    if bot.notify == Some(false) || bot.hidden || hub.phone_connected_for(bot.person.as_deref()) {
         return;
     }
-    if throttled((bot.id.clone(), kind), Duration::from_secs(5)) {
+    if throttled((bot.id.clone(), kind, bot.person.clone()), Duration::from_secs(5)) {
         return;
     }
     let Some(relay) = relay_url(hub) else { return };
@@ -201,10 +219,11 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
     let mut notifications = Vec::new();
     for t in hub.store.push_tickets() {
         // A chat's alerts go only to the devices of the chat's own person; an invitee's never reach the owner's.
-        let device_person = hub.store.device(&t.device_key).and_then(|d| d.person_id);
-        if device_person != bot.person {
+        if !ticket_is_for(hub, &t.device_key, bot.person.as_deref()) {
             continue;
         }
+        #[cfg(test)]
+        PUSHED.locked().push((bot.id.clone(), t.device_key.clone()));
         let mut data = json!({"botId": bot.id, "computerId": computer_id, "ctx": t.ctx});
         if let Some(sealed) = seal_for(hub, &t, &secret) {
             data["sealed"] = sealed.into();
@@ -262,8 +281,7 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
     for t in hub.store.push_tickets() {
         all += 1;
         // A person's call rings only that person's devices: an invitee's never reaches the owner's.
-        let device_person = hub.store.device(&t.device_key).and_then(|d| d.person_id);
-        if device_person != call.person {
+        if !ticket_is_for(hub, &t.device_key, call.person.as_deref()) {
             continue;
         }
         matched += 1;
