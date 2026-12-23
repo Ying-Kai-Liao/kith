@@ -830,9 +830,9 @@ fn wake_body(group: &BotConfig, conv: &Conversation, key: &str, generation: i64,
 
 /// The wake command (`kith-send-to`, beside kith-auth), tests point at a stub.
 #[cfg(test)]
-pub(crate) static TEST_SEND_TO: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+pub(crate) static TEST_SEND_TO: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-async fn send_to_bin() -> Option<std::path::PathBuf> {
+async fn send_to_bin() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(b) = TEST_SEND_TO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
         return Some(b);
