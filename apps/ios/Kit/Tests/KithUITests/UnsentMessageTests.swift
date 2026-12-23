@@ -327,3 +327,53 @@ private func failedEntry(_ nonce: String, files: [String]) -> Entry {
     await store.cacheReady()
     #expect(await until { !exists(old) })
 }
+
+@MainActor @Test func removingAComputerRemovesWhatWasKeptOfItAndNothingElse() async throws {
+    let (storage, suite) = context()
+    let (other, otherSuite) = context()
+    defer {
+        storage.erase(); other.erase()
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        UserDefaults(suiteName: otherSuite)?.removePersistentDomain(forName: otherSuite)
+    }
+    let computer = randomComputer("Mac")
+    let second = randomComputer("Studio")
+    func mirror(_ storage: SharedStore.Context, _ computer: Computer) -> URL {
+        URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(storage.id)-\(computer.id).json")
+    }
+    // Another computer's, and another account's on the same computer. Neither has a store here to sweep them.
+    let others = [(storage, second), (other, computer)].flatMap { context, computer in
+        [unsentFolder(context, computer, "n1").appending(path: UUID().uuidString), mirror(context, computer)]
+    }
+    for url in others { try put(Data([1]), at: url) }
+
+    storage.computers = [computer]
+    let fake = FakeRemote(.ready(.direct))
+    await fake.holdSends()
+    let accounts = AccountStore(storage: storage, cloud: nil) { computer in
+        BotStore(computer: computer, storage: storage) { fake }
+    }
+    defer { accounts.retire(); Task { await fake.releaseSends() } }
+    let store = try #require(accounts.store(for: computer.id))
+    await store.cacheReady()
+    #expect(await until { await fake.subscribed })
+    await fake.emit(botEvent("b1"))
+    #expect(await until { store.connection == .online && store.bots["b1"] != nil })
+    store.send("unsent", to: "b1", files: [OutgoingFile(name: "a.txt", data: Data([1]))])
+    #expect(await until { exists(unsentFolder(storage, computer)) && exists(mirror(storage, computer)) })
+
+    // With a save asked for and not yet made, as leaving the app does it.
+    store.saveSoon()
+    accounts.forget(computer.id)
+    // At once: the computer may be added again straight away, and must not read the old file.
+    #expect(!exists(unsentFolder(storage, computer)))
+    #expect(!exists(mirror(storage, computer)))
+    // Neither the send still on its way nor a save puts anything back.
+    await fake.releaseSends()
+    store.saveCache()
+    try await Task.sleep(for: .milliseconds(2500))
+    #expect(!exists(unsentFolder(storage, computer)))
+    #expect(!exists(mirror(storage, computer)))
+    accounts.forget(computer.id)
+    for url in others { #expect(exists(url)) }
+}
