@@ -157,3 +157,76 @@ async fn a_person_opens_only_the_files_that_message_lists() {
     // The owner still opens the post's own page through the message.
     assert!(read(&r, &Caller::Local, &chat, &entry, &page, 0).await.is_ok());
 }
+
+/// Sam, their chat, and one sent file of two chunks, its first chunk already read.
+async fn halfway(r: &Rig) -> (Caller, String, String, Value) {
+    r.owner_bot("house");
+    let (sam, chat) = person(r, "sam", "Sam").await;
+    let file = shot(&chat, "long.txt", &vec![b'a'; CHUNK_SIZE + 1]);
+    let entry = sent(r, &chat, std::slice::from_ref(&file));
+    read(r, &sam, &chat, &entry, &file, 0).await.unwrap();
+    (sam, chat, entry, file)
+}
+
+#[tokio::test]
+async fn access_taken_away_stops_the_next_chunk() {
+    let r = Rig::new().await;
+    let (sam, chat, entry, file) = halfway(&r).await;
+    call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {}})).await.unwrap();
+    let next = read(&r, &sam, &chat, &entry, &file, CHUNK_SIZE).await;
+    refused(next, "You no longer have access to that agent.");
+}
+
+#[tokio::test]
+async fn a_deleted_chat_opens_nothing() {
+    let r = Rig::new().await;
+    let (sam, chat, entry, file) = halfway(&r).await;
+    call(&r, &Caller::Local, "deleteBot", json!({"botId": chat})).await.unwrap();
+    refused(read(&r, &sam, &chat, &entry, &file, CHUNK_SIZE).await, "That chat isn't yours.");
+}
+
+/// A bot guest is refused by the method list (bot_guests_tests: `every_router_method_is_denied_to_bots_unless_listed`).
+#[tokio::test]
+async fn a_persons_device_that_has_not_shown_its_invite_opens_nothing() {
+    let r = Rig::new().await;
+    let (_, chat, entry, file) = halfway(&r).await;
+    let other = r.unproven_device("sam-laptop", Some("sam"));
+    refused(read(&r, &other, &chat, &entry, &file, 0).await, "This device hasn't shown its invite yet.");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stored_file_swapped_for_a_link_is_never_followed() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let (sam, chat) = person(&r, "sam", "Sam").await;
+    let file = shot(&chat, "a.txt", b"mine");
+    let entry = sent(&r, &chat, std::slice::from_ref(&file));
+    // The same size, so only the link itself can be what refuses it.
+    let target = r.dir.join("target.txt");
+    std::fs::write(&target, b"else").unwrap();
+    let stored = crate::chat::files::root(&chat).join(file["id"].as_str().unwrap());
+    std::fs::remove_file(&stored).unwrap();
+    std::os::unix::fs::symlink(&target, &stored).unwrap();
+    let e = read(&r, &sam, &chat, &entry, &file, 0).await.expect_err("a link was followed");
+    assert!(e.is::<super::Hidden>(), "{e:#}");
+}
+
+#[tokio::test]
+async fn a_file_gone_or_changed_on_disk_is_said_in_plain_words() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let (sam, chat) = person(&r, "sam", "Sam").await;
+    let (gone, changed) = (shot(&chat, "gone.txt", b"gone"), shot(&chat, "changed.txt", b"before"));
+    let entry = sent(&r, &chat, &[gone.clone(), changed.clone()]);
+    let root = crate::chat::files::root(&chat);
+    std::fs::remove_file(root.join(gone["id"].as_str().unwrap())).unwrap();
+    std::fs::write(root.join(changed["id"].as_str().unwrap()), b"after, and longer").unwrap();
+    for file in [&gone, &changed] {
+        for who in [&sam, &Caller::Local] {
+            let e = read(&r, who, &chat, &entry, file, 0).await.expect_err("a lost file opened");
+            assert!(e.is::<super::UserError>(), "{}: {e:#}", file["name"]);
+            assert_eq!(e.to_string(), "That file is no longer on the host computer.");
+        }
+    }
+}
