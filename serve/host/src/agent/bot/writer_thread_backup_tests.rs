@@ -482,3 +482,26 @@ async fn a_thread_turn_that_meets_the_limit_moves_to_the_backup_and_runs_once() 
         "the stored session stays the main account's"
     );
 }
+
+/// A new thread has nothing stored, and a reset (the lane's key written empty) in the window between the claim and the sync leaves
+/// nothing to notice: the stored session was "" before and is "" after. The turn answers on the backup's session it claimed, once; a reset
+/// that matters (New session, which the actor handles after the turn, or a stored session being removed) goes through `set_session(None)`
+/// or the Forked arm, which drop the backup's session, and the next message begins a new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_of_a_thread_with_nothing_stored_leaves_the_turn_on_its_backup_session() {
+    let rig = Rig::new(&["a"], SWITCHED);
+    let _out = rig.out_guard();
+    let root = rig.started(false).await;
+    rig.main_out();
+    let before = rig.counts();
+    let hub = rig.hub.clone();
+    let key = crate::store::lane_key("session", "a", &Lane::in_thread("a", &root));
+    rig.after("hostclaim.redeem", move || hub.store.kv_set(&key, "").unwrap());
+    rig.say(&root, "one on the backup").await;
+    let session = one_new_session_one_turn(&rig, before);
+    let before = rig.counts();
+    rig.say(&root, "two on the backup").await;
+    let now = rig.counts();
+    assert_eq!((now.0 - before.0, now.1 - before.1, now.2 - before.2), (0, 1, 1), "the same backup session goes on");
+    assert_eq!(rig.claimed().pop().unwrap(), session);
+}
