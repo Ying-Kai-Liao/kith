@@ -462,10 +462,10 @@ impl Actor {
     }
 
     /// The session `slot` has on the account that answers now: the agent's stored one, or the one a backup entry
-    /// opened in this process.
+    /// opened in this process. The one this turn dropped for being too wide is still the stored one and is not it.
     fn hq_session(&mut self, slot: Option<&str>) -> Option<String> {
         match self.serving.clone() {
-            None => self.session_for(slot),
+            None => self.session_for(slot).filter(|sid| self.dropped_wider(slot) != Some(sid.as_str())),
             Some(entry) => self.backup_sessions.get(&(entry, slot.unwrap_or_default().to_owned())).cloned(),
         }
     }
@@ -681,8 +681,7 @@ impl Actor {
             };
             self.serving.clone_from(&backup);
             marks.mark("account picked");
-            // A session this turn dropped for being too wide is still the stored one; it is not loaded again.
-            let current = self.hq_session(slot).filter(|sid| self.dropped_wider(slot) != Some(sid.as_str()));
+            let current = self.hq_session(slot);
             // Read once per attempt: the same value decides whether the process is reused and what a new one launches with.
             (room_people, room_gen) = self.run_room_people();
             members = self.run_members_with(&room_people);
