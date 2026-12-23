@@ -69,6 +69,7 @@ src/detached/sched_turn_e2e_tests.rs	detached::sched_turn_e2e_tests::
 # Drive the writer lock the kernel's `kith --direct` shares (a real kith-stub on <machine>/core/locks): a kernel change to the lock or its
 # claim protocol must still pass the host's Writer-mode turns (P7b).
 src/agent/bot/writer_tests.rs	agent::bot::writer::tests::
+src/agent/bot/writer_cross_engine_tests.rs	agent::bot::writer::tests::cross_engine_tests::
 src/terminal/core_writer_tests.rs	terminal::core_writer::tests::
 src/api/native_guard_tests.rs	api::native_guard_tests::
 src/chat/group.rs	chat::group::tests::
