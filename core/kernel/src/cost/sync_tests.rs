@@ -313,7 +313,7 @@ fn several_first_callers_make_one_ledger() {
 fn other_requests(ids: [&str; 3]) -> String {
     let mut text = format!("{}\n{}\n", request(ids[0]), request(ids[1]));
     for _ in 0..20 {
-        text += &format!("{}\n", filler(64 * 1024));
+        text += &(filler(64 * 1024) + "\n");
     }
     text + &format!("{}\n", request(ids[2]))
 }

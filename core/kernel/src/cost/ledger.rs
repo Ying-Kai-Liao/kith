@@ -221,6 +221,20 @@ fn prompt_of(d: &serde_json::Map<String, Value>) -> Option<String> {
     }
 }
 
+/// A transcript line that is a request: its message id, the message and its usage.
+fn request_of(d: &serde_json::Map<String, Value>) -> Option<(String, &Value, &Value)> {
+    let m = d.get("message")?;
+    let u = m.get("usage");
+    if d.get("type").and_then(Value::as_str) != Some("assistant")
+        || !truthy(u)
+        || !truthy(m.get("id"))
+        || m.get("model").and_then(Value::as_str) == Some("<synthetic>")
+    {
+        return None;
+    }
+    Some((text_of(m.get("id"))?, m, u.filter(|u| u.is_object())?))
+}
+
 /// The requests in a stretch of a transcript, by message id (a streamed message is logged once per content block; the last
 /// copy has the final usage), in the order the ids first appeared. `turn` is the prompt in force where the stretch starts.
 fn requests(
@@ -243,24 +257,10 @@ fn requests(
         let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let empty = Value::Object(serde_json::Map::new());
-        let m = d
-            .get("message")
-            .filter(|m| truthy(Some(m)))
-            .unwrap_or(&empty);
-        let kind = d.get("type").and_then(Value::as_str);
         if !sub && let Some(t) = prompt_of(&d) {
             turn = Some(t);
         }
-        let u = m.get("usage");
-        if kind != Some("assistant")
-            || !truthy(u)
-            || !truthy(m.get("id"))
-            || m.get("model").and_then(Value::as_str) == Some("<synthetic>")
-        {
-            continue;
-        }
-        let (Some(u), Some(id)) = (u.filter(|u| u.is_object()), text_of(m.get("id"))) else {
+        let Some((id, m, u)) = request_of(&d) else {
             continue;
         };
         let model = m.get("model").and_then(Value::as_str);
@@ -294,7 +294,10 @@ fn requests(
 }
 
 /// How far before the last size read a grown transcript is read again. Claude Code appends, but may cut its last lines off
-/// and write others in their place (a reply that failed half way); re-read rows replace themselves.
+/// and write others in their place (a reply that failed half way); re-read rows replace themselves. A file changed further
+/// back than that is told by the ledger not holding the requests that were in this stretch (`ids_before`), and is read
+/// whole. What that can't tell: a change before the stretch in a file whose requests in the stretch (or the nearest one
+/// before it) the ledger already has, as when a copy of a session is put over it.
 const REREAD: u64 = 256 * 1024;
 
 /// How much of a transcript is read at a time going backwards.
@@ -322,8 +325,14 @@ fn line_start(f: &mut File, at: u64) -> std::io::Result<u64> {
     Ok(0)
 }
 
-/// The last prompt before `end` (the start of a line), looked for from there backwards.
-fn prompt_before(f: &mut File, end: u64) -> std::io::Result<Option<String>> {
+/// What `pick` makes of the last line before `end` (the start of a line) that it makes anything of. Only lines holding
+/// `word` are parsed.
+fn last_before<T>(
+    f: &mut File,
+    end: u64,
+    word: &str,
+    pick: impl Fn(&serde_json::Map<String, Value>) -> Option<T>,
+) -> std::io::Result<Option<T>> {
     let mut end = end;
     // the end of a line whose beginning is in an earlier chunk
     let mut cut: Vec<u8> = Vec::new();
@@ -342,12 +351,12 @@ fn prompt_before(f: &mut File, end: u64) -> std::io::Result<Option<String>> {
         };
         for line in bytes[whole..].split(|b| *b == b'\n').rev() {
             let line = String::from_utf8_lossy(line);
-            // most lines are not a user's: don't parse them to find out
-            if line.contains("\"user\"")
+            // most lines don't hold the word: don't parse them to find out
+            if line.contains(word)
                 && let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&line)
-                && let Some(t) = prompt_of(&d)
+                && let Some(found) = pick(&d)
             {
-                return Ok(Some(t));
+                return Ok(Some(found));
             }
         }
         bytes.truncate(whole);
@@ -357,24 +366,70 @@ fn prompt_before(f: &mut File, end: u64) -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
-/// The requests of the first `size` bytes of a transcript that may not be in the ledger. `read` is the size it had when it
-/// was last read: everything from a little before that. A file that is new or has shrunk is read whole.
-fn new_requests(
-    path: &Path,
-    read: Option<i64>,
+/// The message ids that must be in the ledger if the file still holds what was read of it, up to `read` bytes: those of the
+/// requests on the whole lines between `from` (a line start) and `read`, else that of the nearest request before `from`.
+/// A line that was only half written then is not among them.
+fn ids_before(f: &mut File, from: u64, read: u64) -> std::io::Result<Vec<String>> {
+    f.seek(SeekFrom::Start(from))?;
+    let mut lines = BufReader::new(f.by_ref().take(read - from));
+    let mut ids = Vec::new();
+    let mut buf = Vec::new();
+    while lines.read_until(b'\n', &mut buf)? > 0 && buf.ends_with(b"\n") {
+        if let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&buf))
+            && let Some((id, ..)) = request_of(&d)
+        {
+            ids.push(id);
+        }
+        buf.clear();
+    }
+    if ids.is_empty() {
+        ids.extend(last_before(f, from, "\"usage\"", |d| {
+            request_of(d).map(|(id, ..)| id)
+        })?);
+    }
+    Ok(ids)
+}
+
+/// Where to start reading a transcript of `size` bytes that had `read` when it was last read, and the ids that must be in
+/// the ledger for that to hold (`ids_before`). A new or shrunk file, or one with no request to tell by, is read whole.
+fn tail_of(f: &mut File, read: Option<i64>, size: u64) -> std::io::Result<(u64, Vec<String>)> {
+    let Some(read) = read
+        .and_then(|r| u64::try_from(r).ok())
+        .filter(|read| *read <= size)
+    else {
+        return Ok((0, Vec::new()));
+    };
+    let from = line_start(f, read.saturating_sub(REREAD))?;
+    if from == 0 {
+        return Ok((0, Vec::new()));
+    }
+    let ids = ids_before(f, from, read)?;
+    Ok((if ids.is_empty() { 0 } else { from }, ids))
+}
+
+/// Whether the ledger holds every one of these requests.
+fn holds(c: &Connection, ids: &[String]) -> rusqlite::Result<bool> {
+    let mut st = c.prepare_cached("select 1 from req where id = ?")?;
+    for id in ids {
+        if !st.exists([id])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The requests of a transcript from `from` (a line start) up to its first `size` bytes.
+fn requests_from(
+    mut f: File,
+    from: u64,
     size: u64,
     sub: bool,
     agent: &str,
 ) -> std::io::Result<Vec<Row>> {
-    let mut f = File::open(path)?;
-    let from = match read.and_then(|r| u64::try_from(r).ok()) {
-        Some(read) if read <= size => line_start(&mut f, read.saturating_sub(REREAD))?,
-        _ => 0,
-    };
     let turn = if sub {
         None
     } else {
-        prompt_before(&mut f, from)?
+        last_before(&mut f, from, "\"user\"", prompt_of)?
     };
     f.seek(SeekFrom::Start(from))?;
     requests(BufReader::new(f.take(size - from)), sub, agent, turn)
@@ -526,7 +581,17 @@ pub fn sync(c: &mut Connection, p: &Paths, quiet: bool) -> rusqlite::Result<Opti
             "main".to_owned()
         };
         // a file that can't be read keeps its `seen`, so it is tried again
-        let Ok(rows) = new_requests(f, read, size, sub, &agent) else {
+        let Ok(mut file) = File::open(f) else {
+            continue;
+        };
+        let Ok((mut from, ids)) = tail_of(&mut file, read, size) else {
+            continue;
+        };
+        // not the file that was read: replaced, or cut back and written anew
+        if !holds(c, &ids)? {
+            from = 0;
+        }
+        let Ok(rows) = requests_from(file, from, size, sub, &agent) else {
             continue;
         };
         pending.push(Parsed {
