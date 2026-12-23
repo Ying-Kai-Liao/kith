@@ -89,7 +89,7 @@ async fn the_child_with_the_fake_real_home() {
         }),
         "the child's environment is only HOME and the marker"
     );
-    assert!(home.starts_with("/tmp/kfh-"), "the marker names a fake home, not a machine's own");
+    assert!(home.to_string_lossy().starts_with("/tmp/kfh-"), "the marker names a fake home, not a machine's own");
     assert_eq!(kith_kernel::paths::process_home(), home, "HOME is the fake real home");
     let hub = super::switch_tests::hub();
     hub.start().unwrap();

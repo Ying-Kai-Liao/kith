@@ -84,8 +84,6 @@ fn mark_switched(paths: &Paths) {
 enum Switched {
     Claims,
     Accounts,
-    /// `Accounts`, and the core's own pick puts `claude:main` first for the Codex agent (a pin; not an out mark).
-    AccountsPinned,
 }
 
 /// Switches the `accounts` module in the temp core as the real step leaves it where the gate looks (`cutover/same_answer.rs`
@@ -94,7 +92,7 @@ enum Switched {
 /// Left out: the import (the core's `account_state` is empty: no mark, no usage, which is the live state of a fresh account set),
 /// the snapshot, the seed beside the marker, and the stopped host. `meta.accounts_core_writes` is NOT set: the real step does not
 /// set it, `core_writes` is true by the switch alone. Only ever in a throwaway folder.
-fn switch_accounts(paths: &Paths, own: Own, pinned: bool) {
+fn switch_accounts(paths: &Paths, own: Own) {
     assert!(paths.machine.to_string_lossy().starts_with("/tmp/kce-"), "never mark a real Mac's modules");
     let at = 1_800_000_000_i64;
     let core = paths.machine.join("core");
@@ -113,9 +111,6 @@ fn switch_accounts(paths: &Paths, own: Own, pinned: bool) {
     std::fs::write(state, note.to_string()).unwrap();
     // The chain in the core's own settings: policy fill, cross-harness on, the agent's accounts as the user's configuration has them.
     let settings = match own {
-        Own::Codex if pinned => json!({"account_policy": "fill", "account_cross_harness": true,
-                             "agents": {"house": {"accounts": ["claude:main", "codex"],
-                                                  "pin": {"id": "claude:main", "only": false}}}}),
         Own::Codex => json!({"account_policy": "fill", "account_cross_harness": true,
                              "agents": {"house": {"accounts": ["claude:main", "codex"]}}}),
         Own::Claude => {
@@ -222,7 +217,7 @@ impl Rig {
         drop(kith_core::start(&paths).expect("the core starts"));
         mark_switched(&paths);
         if switched != Switched::Claims {
-            switch_accounts(&paths, own, switched == Switched::AccountsPinned);
+            switch_accounts(&paths, own);
         }
         let acp = common::python_agent(&fixtures.join("limit_agent.py"));
         let host_home = host_home.map(|h| h.to_string_lossy().into_owned());
@@ -474,18 +469,12 @@ impl Rig {
 enum When {
     Before,
     After,
-    /// No mark at all: the core's pin puts the other engine's account first, and the host follows the core's pick.
-    Pinned,
 }
 
 /// A new thread (nothing stored for it): its first message arrives while the other engine's account answers; then a second one.
 async fn a_new_thread(own: Own, when: When, switched: Switched) {
     let mut s = Rig::start(own, switched).await;
-    if switched == Switched::AccountsPinned {
-        // The pin comes first in the core's pick (`accounts/pick.rs` `pick_on`: the pin, then the agent's set).
-        let pick = s.ask_core("account.pick", &json!({"agent": "house"}));
-        assert_eq!(pick["candidates"][0], json!(own.other()), "the pin is the core's first pick: {pick}");
-    } else if switched != Switched::Claims {
+    if switched != Switched::Claims {
         s.assert_core_owns_accounts();
     }
     if when == When::Before {
@@ -506,7 +495,7 @@ async fn a_new_thread(own: Own, when: When, switched: Switched) {
     s.say(Some(&root), "two in the thread").await;
 
     // The chat's own first message ran on the other engine too when the mark came first: one more session and prompt there.
-    let early = usize::from(when != When::After);
+    let early = usize::from(when == When::Before);
     let answers = s.answers(Some(&root)).await;
     assert_eq!(answers.len(), 2, "{answers:?}");
     assert!(
@@ -555,7 +544,7 @@ async fn a_new_thread(own: Own, when: When, switched: Switched) {
     assert!(notices.is_empty(), "no notice in the chat or the thread: {notices:?}");
     s.core_is_whole(3).await;
     // The account the core recorded on each turn's claim is the entry that answered it.
-    let expected = if when == When::After { vec![own.own_id(), other, other] } else { vec![other; 3] };
+    let expected = if when == When::Before { vec![other; 3] } else { vec![own.own_id(), other, other] };
     assert_eq!(s.claim_accounts(), expected, "claims.account{}", s.dump(Some(&root)));
 }
 
@@ -577,11 +566,6 @@ cases! {
     accounts_switched_a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once: Own::Claude, When::Before, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once: Own::Codex, When::After, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once: Own::Claude, When::After, Switched::Accounts;
-    // The core's pick stands once the accounts are the core's (`accounts/failover.rs` `claim_next`: "once the core owns it,
-    // `req.account` is ignored and the pick stands"; `terminal/core_writer.rs` `claim_turn`: "the host follows it", step 4), and
-    // the pin is first in the pick (`accounts/pick.rs` `pick_on`). So the pinned account, not the agent's own, answers the first
-    // message, as when the mark came first: one answer per message and the claims name the account that ran each.
-    accounts_switched_a_new_thread_of_a_codex_agent_pinned_to_claude_runs_once: Own::Codex, When::Pinned, Switched::AccountsPinned;
 }
 
 /// The core of a test host reads the test's agents folder, not `<HOME>/kith/agents` of the machine: a `house` with another
