@@ -563,7 +563,17 @@ impl Actor {
                     self.notice(THROTTLED, NoticeStyle::Info);
                 } else if !self.invite_sign_in(e) {
                     let detail = tail.map(|t| format!("\n\n{}", acp::truncate(&t, 1200))).unwrap_or_default();
-                    self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    if self.cfg.person.is_some() {
+                        // As for a failed start: the error and the adapter's last words stay in the host log.
+                        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}{detail}"), "the agent failed");
+                        self.tell_person(NoticeStyle::Error, |owner| {
+                            format!(
+                                "The agent couldn't finish. Try again in a moment; if it keeps happening, tell {owner}."
+                            )
+                        });
+                    } else {
+                        self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    }
                 }
             }
             (_, "cancelled") | (Err(_), _) => self.notice("Stopped.", NoticeStyle::Info),

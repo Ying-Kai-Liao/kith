@@ -1777,3 +1777,21 @@ async fn a_failed_start_shows_the_error_to_the_owner_alone() {
         }
     }
 }
+
+/// A turn the agent fails: an invited person or a room reads a fixed line, the owner reads the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_turn_shows_the_error_to_the_owner_alone() {
+    for person in [None, Some("room-r-1")] {
+        let rig = Rig::new_as(&["a"], SWITCHED, person);
+        rig.send("a", "FAIL").await;
+        rig.until("the notice", |r| !r.texts("a", "notice").is_empty()).await;
+        let said = rig.texts("a", "notice");
+        if person.is_some() {
+            let plain = "The agent couldn't finish. Try again in a moment; if it keeps happening, tell the owner.";
+            assert!(said.iter().any(|t| t == plain), "{said:?}");
+            assert!(!said.iter().any(|t| t.contains("/Users") || t.contains("boom")), "{said:?}");
+        } else {
+            assert!(said.iter().any(|t| t.starts_with("The agent failed: ") && t.contains("/Users")), "{said:?}");
+        }
+    }
+}
