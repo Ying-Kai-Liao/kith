@@ -465,6 +465,8 @@ expect "$lname: guest, the registry can't be read, in their own files: stays" "$
 expect "$lname: owner, the registry can't be read: works where it was started" "$(moved "$KITH_HOME/notes") $(said "$KITH_HOME/notes")" "notes 0"
 rmdir "$REG"; printf '{"projects": []}' > "$REG"
 expect "$lname: guest, projects is no object: works in their files folder and says why" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor said "$KITH_HOME/notes")" "$VF 1"
+printf 'not json' > "$REG"   # the program refuses the whole launch; the script runs, so it moves them
+expect "$lname: guest, a broken registry: no run of theirs stays in the folder" "$([ "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" 2>/dev/null)" = notes ] && echo stays || echo no)" no
 rm "$REG"
 expect "$lname: guest, no registry at all: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor said "$KITH_HOME/notes")" "notes 0"
 mv "$T/registry" "$REG"
