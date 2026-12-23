@@ -84,6 +84,8 @@ fn core_queue(rig: &Rig) -> Arc<Mutex<Queue>> {
         Answer::Done(data)
     });
     crate::terminal::core_claims::tests::register(&rig.dir.join("state"), fake);
+    // The wake module finds its core through this registry, not the writer's: without it the queue stays the files'.
+    crate::terminal::core_claims::enable(&rig.dir.join("state"), super::folders(&rig.dir));
     std::fs::write(rig.dir.join("machine/core/cutover/wake.switch"), "state=switched\n").unwrap();
     queue
 }
