@@ -937,7 +937,8 @@ async fn launch_text(
 ///
 /// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
 ///
-/// `room_files`: the upload folders a person's run in a group room may read ([`room_files`]); empty for every other run.
+/// `room_files`: the upload folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
+/// chat ([`chat_files`]); empty for every other run.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
 /// map, decisions) only when every one of them has it (shared with them, or through a group they are in). None sets nothing, and the kernel then loads none of them.
@@ -974,10 +975,12 @@ pub async fn launch(
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
     // The upload folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
-    // (core/kernel launch settings, `room_files_dirs`).
+    // (core/kernel launch settings, `room_files_dirs` and `chat_files_dirs`).
+    let own_chat = room == room_of(agent, person, None);
     if !room_files.is_empty() {
+        let var = if own_chat { CHAT_FILES_ENV } else { ROOM_FILES_ENV };
         let dirs: Vec<_> = room_files.iter().map(|d| d.to_string_lossy()).collect();
-        env.push((ROOM_FILES_ENV.to_owned(), dirs.join("\n")));
+        env.push((var.to_owned(), dirs.join("\n")));
     }
     let access = access.filter(|_| person.is_some());
     if let Some((_, vars)) = access {
@@ -985,7 +988,7 @@ pub async fn launch(
     }
     // A 1:1 chat's run leaves what it sends with `kith-send` here, for this chat (`run_outbox`); the kernel lets a
     // person's sandbox write it, so it has to see it too.
-    let outbox = (room == room_of(agent, person, None))
+    let outbox = own_chat
         .then(|| crate::run_outbox::for_chat(agent, person))
         .and_then(|made| {
             made.inspect_err(|error| tracing::warn!(agent, error = format!("{error:#}"), "no run outbox")).ok()
@@ -1080,6 +1083,10 @@ pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
 /// only when it is a folder at that place for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 
+/// The same for the files attached in a person's own 1:1 chat; the kernel takes them only while `KITH_ROOM` is that
+/// person's 1:1 with the run's agent.
+pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
+
 /// Most upload folders one launch names, the newest first: each becomes several rules on the engine's command line.
 pub const ROOM_FILES_MAX: usize = 200;
 
@@ -1091,10 +1098,26 @@ pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return Vec::new() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return Vec::new() };
-    let root = crate::chat::uploads::root(&row.config);
-    store
-        .attached_uploads(&basis.room, basis.floor, basis.room_gen)
-        .into_iter()
+    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
+}
+
+/// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
+/// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one.
+pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+    let row = store
+        .bot(bot)
+        .ok()
+        .flatten()
+        .filter(|r| !r.deleted && !r.config.is_group() && r.config.person.as_deref() == Some(person));
+    let Some(row) = row else { return Vec::new() };
+    upload_dirs(&row.config, store.chat_uploads(bot))
+}
+
+/// The folders of the uploads `ids` of the chat `cfg`: only real folders (no links) named by a UUID, the first
+/// [`ROOM_FILES_MAX`].
+fn upload_dirs(cfg: &crate::store::BotConfig, ids: Vec<String>) -> Vec<PathBuf> {
+    let root = crate::chat::uploads::root(cfg);
+    ids.into_iter()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
         .map(|id| root.join(id))
         .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))

@@ -255,3 +255,57 @@ async fn a_launch_names_no_link_at_most_the_newest_folders_and_nothing_without_a
     // The basis the turn itself reads.
     assert_eq!(hq::room_files(&r.hub.store, Some(&RoomBasis::read(&r.hub.store, &room))), want);
 }
+
+/// A message in `lane` with the attachments `ids` and no gen, as a 1:1's entries are.
+fn chat_message(r: &Rig, lane: &Lane, kind: EntryKind, ids: &[&str]) {
+    let files: Vec<Value> = ids.iter().map(|id| json!({"id": id, "name": "a.txt", "size": 1})).collect();
+    r.hub.add_entry(lane, kind, 1, &json!({"text": "t", "attachments": files})).unwrap();
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_launch_in_a_persons_own_chat_names_only_what_was_attached_to_their_messages_there() {
+    let (r, room, phone, _) = rig().await;
+    let started = call(&r, &phone, "startChat", json!({"agent": "house"})).await.unwrap();
+    let chat = started["bot"]["id"].as_str().unwrap().to_owned();
+    let main = Lane::main(&chat);
+    let thread = Lane { chat: chat.clone(), thread: Some("root".into()) };
+    let folder = |id: &str| root(&r, &chat).join(id);
+
+    let (first, threaded, loose, gone, agents) =
+        (put(&r, &chat), put(&r, &chat), put(&r, &chat), put(&r, &chat), put(&r, &chat));
+    // An app may name an id in capitals; the folder is lowercase.
+    chat_message(&r, &main, EntryKind::User, &[&first.to_uppercase()]);
+    chat_message(&r, &main, EntryKind::User, &[&gone]);
+    std::fs::remove_dir_all(folder(&gone)).unwrap();
+    chat_message(&r, &main, EntryKind::Agent, &[&agents]);
+    // In a thread, and attached twice.
+    chat_message(&r, &thread, EntryKind::User, &[&threaded, &threaded]);
+    #[cfg(unix)]
+    {
+        let link = uuid::Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(folder(&first), folder(&link)).unwrap();
+        chat_message(&r, &main, EntryKind::User, &[&link]);
+    }
+    // The owner's chat and a group room.
+    let owners = r.owner_bot("house");
+    for other in [&owners, &room] {
+        let id = put(&r, other);
+        chat_message(&r, &Lane::main(other), EntryKind::User, &[&id]);
+    }
+    // Another person's chat with the same agent.
+    let cfg = json!({"id": "", "name": "house", "backend": "claude", "cwd": r.dir.to_string_lossy(),
+        "hqAgent": "house", "person": "ann"});
+    let anns = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+    let id = put(&r, &anns);
+    chat_message(&r, &Lane::main(&anns), EntryKind::User, &[&id]);
+
+    let named = hq::chat_files(&r.hub.store, &chat, "sam");
+    assert_eq!(named, vec![folder(&threaded), folder(&first)], "newest first; {loose} is on no message");
+    assert!(hq::chat_files(&r.hub.store, &chat, "ann").is_empty(), "not her chat");
+    assert!(hq::chat_files(&r.hub.store, &anns, "sam").is_empty(), "not their chat");
+    assert!(hq::chat_files(&r.hub.store, &owners, "sam").is_empty(), "the owner's chat");
+    assert!(hq::chat_files(&r.hub.store, &room, "sam").is_empty(), "a group room");
+    r.hub.delete_bot(&chat).unwrap();
+    assert!(hq::chat_files(&r.hub.store, &chat, "sam").is_empty(), "a deleted chat");
+}

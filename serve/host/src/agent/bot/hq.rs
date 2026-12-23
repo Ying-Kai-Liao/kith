@@ -748,9 +748,11 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
-            // A person's run in a group room reads the room files its turn's people may see (the kernel boxes it to its own
-            // folders otherwise). From the turn's own basis, never the room as it is by now.
+            // The kernel boxes a person's run to its own folders, so the files it is to read are named: in their 1:1 those
+            // attached in that chat, in a group room those its turn's people may see (from the turn's own basis, never the
+            // room as it is by now).
             let room_files = match person.as_deref() {
+                Some(p) if self.memory_room().is_none() => hq::chat_files(&self.hub.store, &self.cfg.id, p),
                 Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
                 None => Vec::new(),
             };
