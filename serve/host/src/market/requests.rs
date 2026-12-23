@@ -455,10 +455,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[cfg_attr(
-        windows,
-        ignore = "runs the Python fixtures/kernel_agents.py as the kernel (WI2); returns with retire-python P1-12"
-    )]
     /// A chat of `agent` (the owner's, or `person`'s), as the hq sync keeps it.
     fn chat(hub: &Hub, id: &str, agent: &str, person: Option<&str>) -> BotConfig {
         let cfg: BotConfig = serde_json::from_value(json!({"id": id, "name": id, "backend": "fixture",
@@ -558,6 +554,10 @@ mod tests {
         assert_eq!(waiting_line("the owner", "Claude Code", false), "Waiting for the owner to sign in to Claude Code.");
     }
 
+    #[cfg_attr(
+        windows,
+        ignore = "runs the Python fixtures/kernel_agents.py as the kernel (WI2); returns with retire-python P1-12"
+    )]
     #[tokio::test]
     async fn signing_in_completes_the_card_and_sends_its_messages_again() {
         // This one runs turns, so the bot is a kith agent (stand-in kernel); its folder is `<dir>/bot`.
