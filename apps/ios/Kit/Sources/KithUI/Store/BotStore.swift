@@ -237,10 +237,6 @@ public final class BotStore {
     @ObservationIgnored var outgoingFiles: [String: [OutgoingFile]] = [:]
     /// The folder chosen up front for messages not delivered yet (by client nonce), kept for a retry.
     @ObservationIgnored var outgoingStarts: [String: FolderChoice] = [:]
-    /// Messages not delivered yet that start a task: a retry must start one too, not continue the current task.
-    @ObservationIgnored var outgoingNewTasks: Set<String> = []
-    /// The turns a group message was sent with (by client nonce): a retry gives the room the same.
-    @ObservationIgnored var outgoingBudgets: [String: Int] = [:]
 
     var rev: Int64 = 0
     var hostId: String?
