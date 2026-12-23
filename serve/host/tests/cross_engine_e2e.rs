@@ -474,12 +474,18 @@ impl Rig {
 enum When {
     Before,
     After,
+    /// No mark at all: the core's pin puts the other engine's account first, and the host follows the core's pick.
+    Pinned,
 }
 
 /// A new thread (nothing stored for it): its first message arrives while the other engine's account answers; then a second one.
 async fn a_new_thread(own: Own, when: When, switched: Switched) {
     let mut s = Rig::start(own, switched).await;
-    if switched != Switched::Claims {
+    if switched == Switched::AccountsPinned {
+        // The pin comes first in the core's pick (`accounts/pick.rs` `pick_on`: the pin, then the agent's set).
+        let pick = s.ask_core("account.pick", &json!({"agent": "house"}));
+        assert_eq!(pick["candidates"][0], json!(own.other()), "the pin is the core's first pick: {pick}");
+    } else if switched != Switched::Claims {
         s.assert_core_owns_accounts();
     }
     if when == When::Before {
@@ -500,7 +506,7 @@ async fn a_new_thread(own: Own, when: When, switched: Switched) {
     s.say(Some(&root), "two in the thread").await;
 
     // The chat's own first message ran on the other engine too when the mark came first: one more session and prompt there.
-    let early = usize::from(when == When::Before);
+    let early = usize::from(when != When::After);
     let answers = s.answers(Some(&root)).await;
     assert_eq!(answers.len(), 2, "{answers:?}");
     assert!(
@@ -549,7 +555,7 @@ async fn a_new_thread(own: Own, when: When, switched: Switched) {
     assert!(notices.is_empty(), "no notice in the chat or the thread: {notices:?}");
     s.core_is_whole(3).await;
     // The account the core recorded on each turn's claim is the entry that answered it.
-    let expected = if when == When::Before { vec![other; 3] } else { vec![own.own_id(), other, other] };
+    let expected = if when == When::After { vec![own.own_id(), other, other] } else { vec![other; 3] };
     assert_eq!(s.claim_accounts(), expected, "claims.account{}", s.dump(Some(&root)));
 }
 
@@ -571,39 +577,17 @@ cases! {
     accounts_switched_a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once: Own::Claude, When::Before, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once: Own::Codex, When::After, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once: Own::Claude, When::After, Switched::Accounts;
-}
-
-/// The core's own pick puts `claude:main` first, and the Codex agent's own account (no mark) answers all the same: the chat and a
-/// new thread answer once per message, the claims name `codex`, each conversation made one session on `codex`, and nothing is noticed.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn accounts_switched_a_codex_agent_whose_own_account_answers_while_the_core_pins_claude_runs_once() {
-    let s = Rig::start(Own::Codex, Switched::AccountsPinned).await;
-    let pick = s.ask_core("account.pick", &json!({"agent": "house"}));
-    assert_eq!(pick["candidates"], json!(["claude:main", "codex"]), "the pin puts claude:main first: {pick}");
-    s.say(None, "first").await;
-    let root = s.root().await;
-    s.say(Some(&root), "one in the thread").await;
-    s.say(Some(&root), "two in the thread").await;
-    let chat = s.answers(None).await;
-    let thread = s.answers(Some(&root)).await;
-    assert_eq!((chat.len(), thread.len()), (1, 2), "one answer per message: {chat:?} {thread:?}");
-    assert!(
-        chat.iter().chain(thread.iter()).all(|a| a.1 == Value::Null),
-        "the agent's own account answered: {chat:?} {thread:?}{}",
-        s.dump(Some(&root))
-    );
-    assert_eq!(s.requests("codex", "session/prompt").len(), 3, "one prompt per message{}", s.dump(Some(&root)));
-    let conversations = s.core("SELECT id FROM conversations").len();
-    assert_eq!(s.requests("codex", "session/new").len(), conversations, "one session/new per conversation");
-    assert_eq!(s.requests("claude:main", "session/prompt"), Vec::<Value>::new(), "claude:main answered nothing");
-    let notices = [s.notices().await, s.thread_notices(&root).await].concat();
-    assert!(notices.is_empty(), "no notice in the chat or the thread: {notices:?}");
-    s.core_is_whole(3).await;
-    assert_eq!(s.claim_accounts(), vec!["codex"; 3], "claims.account{}", s.dump(Some(&root)));
+    // The core's pick stands once the accounts are the core's (`accounts/failover.rs` `claim_next`: "once the core owns it,
+    // `req.account` is ignored and the pick stands"; `terminal/core_writer.rs` `claim_turn`: "the host follows it", step 4), and
+    // the pin is first in the pick (`accounts/pick.rs` `pick_on`). So the pinned account, not the agent's own, answers the first
+    // message, as when the mark came first: one answer per message and the claims name the account that ran each.
+    accounts_switched_a_new_thread_of_a_codex_agent_pinned_to_claude_runs_once: Own::Codex, When::Pinned, Switched::AccountsPinned;
 }
 
 /// The core of a test host reads the test's agents folder, not `<HOME>/kith/agents` of the machine: a `house` with another
-/// `agent.md` is in the host's own `HOME` here, and the pick still follows the test's.
+/// `agent.md` is in the host's own `HOME` here, and the pick still follows the test's. Not on macOS: the core's key store
+/// there is `/usr/bin/security`, which needs the account's real `HOME`, and the shared helper never changes `HOME`.
+#[cfg(not(target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_core_of_a_test_host_reads_the_tests_agents_folder_and_not_the_homes() {
     let decoy_home = std::env::temp_dir().join(format!("kith-decoy-home-{}", uuid::Uuid::new_v4()));

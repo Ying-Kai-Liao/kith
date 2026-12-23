@@ -255,6 +255,8 @@ pub async fn serve_with(home: &Path, extra: &[&str], env: &[(&str, &str)]) -> (C
                 .env_remove("HQ_STATE")
                 .env_remove("HQ_HOME")
                 .env_remove("HQ_AGENTS")
+                .env_remove("KITH_HOME")
+                .env_remove("KITH_AGENTS")
                 .envs(isolated_env(home, env))
                 // Never Kai's real master key item: a debug core reads this account name instead (see core keystore.rs).
                 .env("KITH_SECRETS_KEYSTORE_ACCOUNT", key_account(home))
