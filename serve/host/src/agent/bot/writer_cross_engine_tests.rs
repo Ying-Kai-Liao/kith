@@ -112,13 +112,6 @@ impl Cross {
         rig.distinct_sessions("a");
         if matches!(own, Own::Codex) {
             std::fs::write(rig.dir.join("a").join("own-engine"), "codex").unwrap();
-            // The turn's engine is the bot's backend (`turn_engine`): a Codex agent's is `codex` (the host takes it from the kernel's
-            // harness and keeps it through an edit). Saved, then the actor learns it as it would from an edit.
-            let mut cfg = rig.hub.store.bot("a").unwrap().unwrap().config;
-            cfg.backend = "codex".into();
-            rig.hub.store.save_bot(&cfg).unwrap();
-            rig.hub.update_bot(&serde_json::json!({"id": "a"})).unwrap();
-            assert_eq!(rig.hub.store.bot("a").unwrap().unwrap().config.backend, "codex");
         }
         let name = format!("{}.a", rig.dir.file_name().unwrap().to_string_lossy());
         rig.hub.backups.set_chain(&name, chain(own));
@@ -321,9 +314,9 @@ async fn a_claude_thread_with_a_stored_session_answered_by_codex_keeps_its_sessi
     a_thread_with_a_stored_session(Own::Claude).await;
 }
 
-/// What the host names to the core while another engine answers: written down, not judged here (the scripted core accepts it).
-/// The real core refuses a conversation whose engine differs from the one it holds (`conversations/claims.rs`); the host names the
-/// engine from the bot's backend, so the thread's conversation (the answering account's session) must be a new one of the agent's engine.
+/// What the host names to the core while another engine answers. The real core refuses a conversation whose engine differs from the
+/// one it holds (`conversations/claims.rs`); the host names the engine from the bot's backend, which is `claude` for every kith
+/// agent, so no conversation of a thread that changes engine ever meets another engine's name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_host_names_the_agents_engine_and_the_answering_account_to_the_core() {
     for own in [Own::Codex, Own::Claude] {
@@ -332,7 +325,8 @@ async fn the_host_names_the_agents_engine_and_the_answering_account_to_the_core(
         x.own_out();
         x.say(&root, "one in the thread").await;
         let engines = x.named("hostclaim.enqueue", "engine");
-        assert!(engines.iter().all(|e| e.as_deref() == Some(own.engine())), "{own:?}: {engines:?}");
+        // The bot of every kith agent is `claude` to the host (`hub/hq.rs` `new_bot`), so is the engine it names, whatever answers.
+        assert!(engines.iter().all(|e| e.as_deref() == Some("claude")), "{own:?}: {engines:?}");
         let accounts = x.named("hostclaim.turn", "account");
         assert_eq!(accounts.last().unwrap().as_deref(), Some(own.other_id()), "{own:?}: {accounts:?}");
     }
