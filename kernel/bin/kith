@@ -765,12 +765,16 @@ fi
 # bin/project-id is a stub for `kith kernel project-id`. A guest's own calls never come through here (the token is dropped
 # above): they reach the stub too, and the program asks the core over its run socket.
 project_id() { ( unset KITH_RUN_TOKEN; [[ -z ${_kith_core_bin:-} ]] || export KITH_BIN=$_kith_core_bin; exec "$KITH/bin/project-id" "$@" ); }
+# The project of the working folder. The owner's run takes it when none is named. A run for anyone else never does: its
+# project is the one the host or the owner named (-p), else none, and the folder only narrows (below).
+folder_project=""
+[[ -n $project && $p_owner == 1 ]] || folder_project=$(project_id || true)
 if [[ -n $project ]]; then
   project_id --list | cut -f1 | cut -d' ' -f1 | grep -qx -- "$project" \
     || { echo "kith: unknown project '$project'. Known: $(project_id --list | cut -f1 | cut -d' ' -f1 | tr '\n' ' ')" >&2
          echo "    register one with: $KITH/bin/project-id --register $project [dir]" >&2; exit 1; }
-else
-  project=$(project_id || true)
+elif [[ $p_owner == 1 ]]; then
+  project=$folder_project
 fi
 
 # The project's parents (closest first) and the home folders along the chain (bin/project-id --info).
@@ -1367,6 +1371,11 @@ fi
 # what uv and python need to start); the file tools from blockReadsOutsideWorkingDirectories, which already limits them to
 # the working directory and the --add-dir folders.
 if [[ $p_owner == 0 && $harness == claude ]]; then
+  # The working directory is readable whole, so this run does not stay in the folder of a project it was not given. Their
+  # own files may lie inside one (the Kith folder in a repo): they stay there.
+  if [[ -n $folder_project && $folder_project != "$project" && "$(pwd -P)/" != "$(cd "$files" && pwd -P)"/* ]]; then
+    echo "kith: working directory $PWD belongs to a project this run wasn't given; working in $files" >&2; cd "$files"
+  fi
   # A working directory that is the home folder, or holds one of the folders above, would be readable whole (the bridge
   # runs people's turns from the home folder): they work in their own files folder instead.
   wide=0; [[ $PWD == "$HOME" || $PWD == "$(cd "$HOME" && pwd -P)" ]] && wide=1
