@@ -165,6 +165,14 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
         let Some(spec) = mcp_spec(&s, agent, &svc, declared, &mut notes)? else {
             continue;
         };
+        // The host writes this file for a guest's own account alone (its mirror): the owner has connected nothing, so no
+        // row of theirs, left over from an earlier connection, starts it.
+        if is_owner(s.auth, &s.acting()) && truthy(get(get(&spec, "connector"), "guestOnly")) {
+            notes.push(format!(
+                "kith: {agent}: {svc} left out this run: you have not connected it, only a guest has"
+            ));
+            continue;
+        }
         // A guest's server must go through the host's proxy (`kith serve mcp local|remote|composio`), which asks the host on every
         // call (G3); a key-injected stdio server has no such check, so it never starts for a guest.
         if !is_owner(s.auth, &s.acting()) && !host_proxy(&spec) {

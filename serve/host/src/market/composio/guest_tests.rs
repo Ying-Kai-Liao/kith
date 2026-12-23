@@ -995,3 +995,29 @@ async fn an_end_that_cannot_reach_the_core_is_an_error_so_a_forget_changes_nothi
     assert!(own_accounts::end_marks(&core, "ben-now").await.is_err());
     assert!(guest::read_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef").unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_use_is_refused_unless_the_guests_next_run_could_get_the_server() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let store = guest_store();
+    let mut tables = view();
+    tables["profiles"][format!("{CONNECTOR}/g-1").as_str()] = json!({"person": "ben-now", "by_person": true});
+    tables["profile_incs"][format!("{CONNECTOR}/g-1").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables.clone());
+    let ready = async |core: &FakeCore, agent: &str| {
+        own_accounts::ready_for_use(&store, core, "ben", agent, CONNECTOR).await.map_err(|e| e.to_string())
+    };
+    // no sign-in beside the profile on this computer
+    assert!(ready(&core, "designer").await.unwrap_err().contains("no longer works"));
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    assert_eq!(ready(&core, "designer").await, Ok(()));
+    assert_eq!(store.kv_get("composio.guest_apps").unwrap(), json!([CONNECTOR]).to_string());
+    assert!(ready(&core, "coder").await.unwrap_err().contains("isn't shared with you"));
+    let mut off = tables.clone();
+    off["members"]["designer"]["ben-now"] = json!({});
+    assert!(ready(&FakeCore::new(off), "designer").await.unwrap_err().contains("turned off"));
+    assert!(ready(&FakeCore::new(view()), "designer").await.unwrap_err().contains("Connect your Google Drive first"));
+    drop(fake);
+    let _gone = Fake::start(drive_fake("EXPIRED")).await;
+    assert!(ready(&core, "designer").await.unwrap_err().contains("signed out"));
+}
