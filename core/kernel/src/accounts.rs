@@ -52,7 +52,7 @@ pub use listing::rows_from;
 mod verbs;
 #[cfg(unix)]
 pub use cli::run_account;
-pub use pick::{Pick, Skipped, Status, account_status, pick_from, pick_from_on};
+pub use pick::{Pick, Skipped, Status, pick_from, pick_from_on};
 pub use settings::read_settings;
 pub use state::{
     FileState, Fixed, Snapshot, StateHold, StateSource, hold, out_marks_from, record_started,

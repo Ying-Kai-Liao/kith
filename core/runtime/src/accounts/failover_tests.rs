@@ -25,9 +25,6 @@ use crate::layout::Layout;
 use crate::start_with;
 use crate::tests::machine;
 
-#[path = "failover_account_tests.rs"]
-mod account;
-
 /// Every harness is installed and signed in.
 struct SignedIn(RefCell<()>);
 
@@ -137,9 +134,8 @@ impl World {
         self.next_as(turn, sid, "sam")
     }
     fn next_as(&mut self, turn: i64, sid: &str, person: &str) -> Result<Started, Error> {
-        // Unswitched the claim needs the host's account; switched it is the core's pick, so none is sent.
-        let account = (!super::core_writes(self.core.conn()).unwrap()).then_some("claude");
-        self.next_with(turn, sid, person, account)
+        // The host's process runs as the main account (unswitched the claim needs one; switched it is ignored).
+        self.next_with(turn, sid, person, Some("claude"))
     }
     /// The claim as the host asks for it: with the account its warm process runs as.
     fn next_with(
@@ -171,7 +167,6 @@ impl World {
                 cwd: "/work/p",
                 session_id: sid,
                 bind: crate::transcripts::rows::Bind::Keep,
-                account_else: &[],
             },
             MS + 10,
         )
@@ -1006,6 +1001,20 @@ fn unswitched_an_account_this_turn_ran_out_on_is_still_the_hosts_to_choose() {
         account, "claude",
         "the host's account stands, it was not picked"
     );
+}
+
+#[test]
+fn switched_the_pick_stands_whatever_account_the_host_sends() {
+    let mut w = world(&["claude", "claude:a"]);
+    w.switch();
+    let turn = w.turn();
+    let Started::Claimed { account, .. } = w
+        .next_with(turn, "s-main", "sam", Some("claude:a"))
+        .expect("claim")
+    else {
+        panic!("exhausted")
+    };
+    assert_eq!(account, "claude");
 }
 
 #[test]
