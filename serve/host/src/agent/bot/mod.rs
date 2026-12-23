@@ -57,7 +57,10 @@ use crate::store::{BotConfig, Entry, EntryKind, Lane, lane_key};
 use anyhow::{Result, anyhow};
 use place::inflight_key;
 pub use place::{actor_key, actor_key_as, bot_of, forget_inflight, interrupted_places, person_of, place_of};
-pub use sendrec::{recover as recover_sends, retry as retry_send, room_may_rerun, room_turn_done, room_turn_state};
+pub use sendrec::{
+    recover as recover_sends, recover_pending as recover_pending_sends, retry as retry_send, room_may_rerun,
+    room_turn_done, room_turn_state,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};

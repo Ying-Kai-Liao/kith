@@ -9,9 +9,10 @@ use rusqlite::params;
 use serde_json::Value;
 
 impl Store {
-    /// Saves `entries` (id, new data) and every `kv` write in one transaction (a `Some` value sets the key, `None` deletes it),
-    /// only while `expect` (a key and the exact value it holds, if given) still stands; that key is deleted in the same transaction. `None` when it does not (someone else took it), with nothing written: the compare-and-set
-    /// two devices retrying at once race on.
+    /// Saves `entries` (id, new data) and every `kv` write in one transaction: a `Some` value sets the key, `None`
+    /// deletes it. With `expect` (a key and the exact value it holds), only while that still stands, and the key is
+    /// deleted in the same transaction. Returns the updated entries, or `None` when `expect` no longer stands (someone
+    /// else took it) and nothing was written: the compare-and-set two devices retrying at once race on.
     pub fn commit_entries_kv_if(
         &self,
         expect: Option<(&str, &str)>,

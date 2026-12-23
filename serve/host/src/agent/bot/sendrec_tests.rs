@@ -328,6 +328,65 @@ async fn a_host_stopped_after_a_retry_queued_the_message_shows_it_not_sent_with_
     rig.shutdown().await;
 }
 
+/// What a retry's one write leaves when the host stops before an actor takes it: `ids` queued, one pending record.
+fn leave_pending(rig: &Rig, ids: &[String]) {
+    let rec = rig.store().kv_get("sendrec.turn.a").unwrap();
+    let mut rec: Value = serde_json::from_str(&rec).unwrap();
+    rec["entries"] = json!(ids);
+    rig.store().kv_delete("sendrec.turn.a").unwrap();
+    rig.store().kv_set("turn.inflight.a", "").unwrap();
+    rig.store().kv_set(&format!("sendrec.pending.{}", ids[0]), &rec.to_string()).unwrap();
+    for id in ids {
+        let mut data = rig.store().entry(id).unwrap().data;
+        data["status"] = "queued".into();
+        rig.store().update_entry(id, &data).unwrap();
+    }
+}
+
+/// A message cancelled while its retry waited stays cancelled after a restart: no record, no retry.
+#[tokio::test]
+async fn a_message_cancelled_while_its_retry_waited_stays_cancelled_after_a_restart() {
+    let mut rig = Rig::new();
+    let id = rig.cut_off("starting", None);
+    leave_pending(&rig, std::slice::from_ref(&id));
+    let mut data = rig.store().entry(&id).unwrap().data;
+    data["status"] = "cancelled".into();
+    rig.store().update_entry(&id, &data).unwrap();
+    let hub = rig.start();
+    let e = entry_of(&hub, &id);
+    assert_eq!(e["status"], "cancelled", "{e}");
+    assert!(e["send"].is_null(), "no retry is offered: {e}");
+    assert!(hub.store.kv_get(&format!("sendrec.pending.{id}")).is_none());
+    assert!(hub.store.kv_get(&format!("sendrec.held.{id}")).is_none());
+    rig.shutdown().await;
+}
+
+/// Of a retried group with one message cancelled, only the other comes back, and its retry works.
+#[tokio::test]
+async fn of_a_retried_group_with_one_cancelled_only_the_other_comes_back() {
+    let mut rig = Rig::new();
+    let first = rig.cut_off("starting", None);
+    let data = json!({"text": "second part", "status": "sent", "attachments": []});
+    let second = rig.store().insert_entry(&Lane::main("a"), EntryKind::User, 2, &data).unwrap().id;
+    leave_pending(&rig, &[first.clone(), second.clone()]);
+    let mut data = rig.store().entry(&first).unwrap().data;
+    data["status"] = "cancelled".into();
+    rig.store().update_entry(&first, &data).unwrap();
+    let hub = rig.start();
+    let a = entry_of(&hub, &first);
+    assert_eq!(a["status"], "cancelled", "{a}");
+    assert!(a["send"].is_null(), "{a}");
+    let b = entry_of(&hub, &second);
+    assert_eq!((b["status"].as_str(), b["send"]["state"].as_str()), (Some("failed"), Some("notSent")), "{b}");
+    assert_eq!(b["send"]["group"], second.as_str());
+    assert!(hub.store.kv_get(&format!("sendrec.held.{second}")).is_some());
+    assert!(hub.store.kv_get(&format!("sendrec.pending.{first}")).is_none());
+    crate::api::dispatch(&hub, &Caller::Local, "retrySend", json!({"botId": "a", "entryId": second})).await.unwrap();
+    rig.until("answered", || rig.prompts().iter().any(|p| p.contains("second part"))).await;
+    assert!(!rig.prompts().iter().any(|p| p.contains("please do the thing")), "the cancelled one is not sent");
+    rig.shutdown().await;
+}
+
 /// A pid that is another process now (a reboot reused it) must not block a retry; one that is the engine does.
 #[tokio::test]
 async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {

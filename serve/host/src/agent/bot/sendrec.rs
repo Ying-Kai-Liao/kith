@@ -227,7 +227,6 @@ impl Actor {
 /// At host start, before any actor: every record of a turn the last host process left.
 pub fn recover(hub: &Hub) {
     let store = &hub.store;
-    recover_pending(hub);
     for key in store.kv_prefix(TURN) {
         let Some(rec) = store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()) else {
             let _ = store.kv_delete(&key);
@@ -253,15 +252,22 @@ pub fn recover(hub: &Hub) {
     }
 }
 
-/// A message queued again by a retry that no actor took before the host stopped: held again as not sent, so it
-/// shows with a working retry (`expire_pending` has already failed it).
-fn recover_pending(hub: &Hub) {
-    for key in hub.store.kv_prefix(PENDING) {
-        match hub.store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()) {
-            Some(rec) => hold(hub, &key, &rec, Step::Starting),
-            None => {
-                let _ = hub.store.kv_delete(&key);
-            }
+/// A message queued again by a retry that no actor took before the host stopped: held again as not sent, so it shows with a
+/// working retry. Run at host start BEFORE `expire_pending`, so "still queued" is read as the stop left it: a message the
+/// person cancelled meanwhile, or that ended otherwise, keeps its ending and is not brought back.
+pub fn recover_pending(hub: &Hub) {
+    let store = &hub.store;
+    for key in store.kv_prefix(PENDING) {
+        let Some(mut rec) = store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()) else {
+            let _ = store.kv_delete(&key);
+            continue;
+        };
+        rec.entries.retain(|id| store.entry(id).is_some_and(|e| e.data["status"] == "queued"));
+        if rec.entries.is_empty() {
+            let _ = store.kv_delete(&key);
+        } else {
+            // The group is the first one left, and so is the held key (`hold` names both from the entries it is given).
+            hold(hub, &key, &rec, Step::Starting);
         }
     }
 }

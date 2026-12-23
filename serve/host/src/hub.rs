@@ -230,6 +230,8 @@ impl Hub {
 
     pub fn start(self: &Arc<Self>) -> Result<()> {
         // Approval cards and queued sends from a previous run can't be honored anymore.
+        // Retries queued but not taken, read before `expire_pending` fails every queued message.
+        bot::recover_pending_sends(self);
         self.store.expire_pending()?;
         // Turns the last process left before the engine surely had their prompt: shown with a retry, before any actor resumes.
         bot::recover_sends(self);
