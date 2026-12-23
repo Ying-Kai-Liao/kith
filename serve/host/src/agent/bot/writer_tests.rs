@@ -3332,3 +3332,7 @@ mod thread_backup_tests;
 #[cfg(test)]
 #[path = "writer_cross_engine_tests.rs"]
 mod cross_engine_tests;
+
+#[cfg(test)]
+#[path = "writer_wake_wider_tests.rs"]
+mod wake_wider_tests;
