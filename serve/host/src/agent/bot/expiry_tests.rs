@@ -28,6 +28,13 @@ impl Drop for Rig {
 
 impl Rig {
     fn new() -> Self {
+        let rig = Self::cold();
+        rig.hub.start().unwrap();
+        rig
+    }
+
+    /// A hub that has not started: no actor runs.
+    fn cold() -> Self {
         let dir = std::env::temp_dir().join(format!("kith-expiry-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("test.db")).unwrap();
@@ -40,7 +47,6 @@ impl Rig {
         store.save_bot(&cfg).unwrap();
         let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
         let hub = Hub::new(store, "expiry-test".into(), identity, "test-token".into(), 19224);
-        hub.start().unwrap();
         Self { hub, dir }
     }
 
@@ -186,7 +192,7 @@ async fn an_answer_just_before_the_sweep_is_the_one_outcome() {
 
 #[tokio::test]
 async fn a_parked_card_expires_without_starting_an_actor() {
-    let r = Rig::new();
+    let r = Rig::cold();
     let lane = Lane::main("bot");
     let entry = r
         .hub
