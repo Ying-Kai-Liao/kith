@@ -1918,13 +1918,13 @@ mod units {
         unsafe { libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL) };
         std::thread::sleep(Duration::from_millis(200));
         assert!(crate::terminal::pid_runs(pid), "the zombie still runs to kill(pid, 0)");
-        assert!(gone_for(Some(Rel::Died), pid), "a zombie is gone");
-        assert!(!gone_for(Some(Rel::Killed), pid), "the other ends keep the plain check");
+        assert!(gone_for(Some(Rel::Died), pid, ""), "a zombie is gone");
+        assert!(!gone_for(Some(Rel::Killed), pid, ""), "the other ends keep the plain check");
         zombie.wait().unwrap();
 
         let mut live = Command::new("sleep").arg("30").spawn().unwrap();
         let started = Instant::now();
-        assert!(!gone_for(Some(Rel::Died), live.id()), "a live process is there");
+        assert!(!gone_for(Some(Rel::Died), live.id(), ""), "a live process is there");
         assert!(started.elapsed() >= Duration::from_secs(1), "it was waited for before the end was decided");
         live.kill().unwrap();
         live.wait().unwrap();

@@ -16,6 +16,7 @@ use super::{Actor, NoticeStyle, session_owner};
 use crate::agent::acp::{self, FailureKind};
 use crate::agent::hq;
 use crate::store::lane_key;
+use crate::terminal::core_writer::End;
 use anyhow::{Result, bail};
 use kith_kernel::engines;
 use serde_json::{Value, json};
@@ -89,6 +90,9 @@ pub(super) struct Replacement {
     backup: Option<String>,
     slot: Option<String>,
     made: Option<String>,
+    /// The dropped session. A primary account's stays stored until the new one's id takes its place, so `resolveThread`
+    /// keeps naming it and answering hostBusy; the turn does not load it again.
+    dropped: String,
 }
 
 /// Whether what the owner was let go on with (`kept`) covers session `sid` reporting `wider`: the same session and mode
@@ -166,7 +170,7 @@ impl Actor {
     /// run on actors with that `person`. A bot guest asking in a room runs on the owner's actor (`chat::group::ask_agent`),
     /// so a room with an outside bot in it counts too.
     pub(super) fn for_outsider(&self) -> bool {
-        let guest_in = |members: &[String]| members.iter().any(|m| self.hub.store.bot_guest(m).is_some());
+        let guest_in = |members: &[String]| members.iter().any(|m| self.hub.store.may_be_bot_guest(m));
         self.cfg.person.is_some()
             || match self.hub.store.bot(&self.lane.chat) {
                 Ok(row) => row.is_some_and(|r| r.config.is_group() && guest_in(&r.config.members)),
@@ -206,7 +210,7 @@ impl Actor {
             return Ok(false);
         }
         let Some(done) = self.replaced.clone() else {
-            self.leave_wider_session(slot, sid, wider).await;
+            self.leave_wider_session(slot, sid, wider).await?;
             return Ok(true);
         };
         // The turn's one replacement is used: no further session is made.
@@ -214,7 +218,7 @@ impl Actor {
         let back = done.made.filter(|made| here && made != sid && !outsider);
         // Under a claim the error gives it up, which stops the process; without one the session is let go here.
         if back.is_some() || self.writer.run.is_none() {
-            self.let_go(sid).await;
+            self.let_go(sid, wider).await?;
         }
         // The process still holds the session it made, unless it was stopped for `sid` (a fork drops it from `loaded` only).
         let held =
@@ -243,32 +247,55 @@ impl Actor {
 
     /// Stops serving `sid`: closed when the engine can, else its process is stopped, since left loaded the engine can
     /// still wake on it in that mode. A claim the turn holds is given up with the lock never free while `sid` can still
-    /// write: a closed session before it, and a process that must stop inside [`Rel::Replaced`], before the lock is.
-    async fn let_go(&mut self, sid: &str) {
+    /// write: a closed session before it, and a process that must stop inside [`Rel::Replaced`], before the lock is. An
+    /// error: the process did not stop, so the start fails and nothing takes the session's place.
+    async fn let_go(&mut self, sid: &str, wider: &Wider) -> Result<()> {
         if self.conn.as_ref().is_some_and(|c| c.sessions.close) {
             self.close_session(sid).await;
         }
         let stop = self.conn.as_ref().is_some_and(|c| c.loaded.contains_key(sid));
-        if self.writer.run.is_some() {
-            self.writer_give_up(Rel::Replaced { stop }).await;
-        }
+        let left =
+            self.writer.run.is_some() && self.writer_give_up(Rel::Replaced { stop }).await == Some(End::Abandoned);
         if stop {
             self.writer_kill_process().await;
         }
+        if left {
+            // Its turn was cancelled at the core: nothing begins it again.
+            self.writer.acc = None;
+            bail!(
+                "This chat's session ran in {}, which allows more than {} has now ({}). Its process did not stop, so \
+                 no new session was started and nothing was sent. Send it again once the process has gone.",
+                wider.now(),
+                self.cfg.name,
+                wider.asked
+            );
+        }
+        Ok(())
     }
 
-    /// Drops the loaded session `sid` of `slot` for being wider than the agent's mode. The stored id goes where
-    /// `hq_set_session` put it, so a backup's leaves the agent's own alone.
-    async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) {
+    /// Drops the loaded session `sid` of `slot` for being wider than the agent's mode. A backup's id is forgotten here;
+    /// the agent's own stays stored until the new one replaces it in one write ([`Replacement::dropped`]), so a crash
+    /// or a failed start leaves the place on a session that is judged again, never on none. What else
+    /// `forget_session_in` drops with an id goes now.
+    async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
         tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = wider.now(), "session is wider than the agent's mode");
-        self.let_go(sid).await;
+        self.let_go(sid, wider).await?;
         match self.serving.clone() {
-            None => drop(self.forget_session_in(slot)),
+            None => {
+                self.forget_moved_off(slot);
+                self.backup_sessions.retain(|(_, s), _| s != slot.unwrap_or_default());
+            }
             Some(entry) => {
                 self.backup_sessions.remove(&(entry, slot.unwrap_or_default().to_owned()));
-                // As `forget_session_in`: what the core binds to it moves onto the next one.
-                self.writer.renewed |= slot == self.slot(&self.home).as_deref();
             }
+        }
+        // What the core binds to it moves onto the next one.
+        self.writer.renewed |= slot == self.slot(&self.home).as_deref();
+        if let Some(conn) = self.conn.as_mut()
+            && conn.loaded.remove(sid).is_some()
+            && conn.writer.is_some()
+        {
+            self.writer_forgot();
         }
         self.set_moved_off(slot, "*");
         self.replaced = Some(Replacement {
@@ -276,6 +303,7 @@ impl Actor {
             backup: self.serving.clone(),
             slot: slot.map(str::to_owned),
             made: None,
+            dropped: sid.to_owned(),
         });
         // Work a restart cut off is never sent to another session (`begin_prompt`).
         let hidden = self.turn.is_some() && self.turn_prompt.as_ref().is_some_and(|p| p.1);
@@ -289,6 +317,20 @@ impl Actor {
         let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
         let text = format!("This chat's session ran in {now}, which allows more than {name} has now ({asked}), {then}");
         self.notice(&text, NoticeStyle::Divider);
+        Ok(())
+    }
+
+    /// The session this turn dropped from `slot` on the account now served.
+    pub(super) fn dropped_wider(&self, slot: Option<&str>) -> Option<&str> {
+        let done = self.replaced.as_ref()?;
+        (done.backup == self.serving && done.slot.as_deref() == slot).then_some(done.dropped.as_str())
+    }
+
+    /// A load went through and the place keeps its session: a move that was begun and never made a session is over.
+    pub(super) fn stayed(&self, slot: Option<&str>) {
+        if self.moved_off(slot).as_deref() == Some("*") {
+            self.set_moved_off(slot, "");
+        }
     }
 
     /// Where what the owner was let go on with in `slot` is kept, apart for each login entry.

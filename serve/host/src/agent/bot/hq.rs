@@ -681,7 +681,8 @@ impl Actor {
             };
             self.serving.clone_from(&backup);
             marks.mark("account picked");
-            let current = self.hq_session(slot);
+            // A session this turn dropped for being too wide is still the stored one; it is not loaded again.
+            let current = self.hq_session(slot).filter(|sid| self.dropped_wider(slot) != Some(sid.as_str()));
             // Read once per attempt: the same value decides whether the process is reused and what a new one launches with.
             (room_people, room_gen) = self.run_room_people();
             members = self.run_members_with(&room_people);
@@ -1096,6 +1097,7 @@ impl Actor {
                             *again = true;
                             return Ok(());
                         }
+                        self.stayed(slot);
                         // Loaded with them: the once grants are taken, before the first turn (M4).
                         if let (Some(digest), Some(conn)) = (&digest, self.conn.as_mut()) {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();

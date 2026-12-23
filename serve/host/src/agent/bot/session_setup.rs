@@ -31,10 +31,14 @@ impl Actor {
     }
 
     /// Drops the stored id of a session just made and not set up, from where `hq_set_session` put it: a backup's own
-    /// list, else the agent's, which a backup's failure must leave alone.
+    /// list, else the agent's, which a backup's failure must leave alone. One made in a wider session's place gives the
+    /// place back to that one, to be judged again.
     pub(super) fn forget_new_session(&mut self, slot: Option<&str>) {
         match &self.serving {
-            None => self.set_session(slot, None),
+            None => {
+                let was = self.dropped_wider(slot).map(str::to_owned);
+                self.set_session(slot, was.as_deref());
+            }
             Some(entry) => {
                 self.backup_sessions.remove(&(entry.clone(), slot.unwrap_or_default().to_owned()));
             }

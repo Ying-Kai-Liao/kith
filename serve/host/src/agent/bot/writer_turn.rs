@@ -61,6 +61,8 @@ pub(super) struct State {
     pub parked: Option<super::writer_wait::Parked>,
     /// The wait a resumed start came from (why, tries, since), while that start runs: a park that follows continues it.
     pub waited: Option<(Why, u32, std::time::Instant)>,
+    /// The session a parked start had already replaced, from its resume to the turn's start (`writer_park`).
+    pub carried: Option<super::session_mode::Replacement>,
     /// The arguments of the start in progress, kept so a park can start it again.
     pub start: Option<super::writer_wait::StartArgs>,
     /// `loaded` moved (a session forgotten): the next tick brings `warm_procs` in step.
@@ -96,12 +98,16 @@ const DIED_WITHIN: Duration = Duration::from_secs(2);
 /// Whether the claim's process is gone, for [`end_for`]. A prompt that failed (`Died`) fails at the process's end-of-file, which a
 /// killed process reaches while it is still exiting, or a zombie its parent has not reaped yet (both still run to `kill(pid, 0)`):
 /// it is waited for, briefly, and a zombie counts as gone. A process still there after that ended an ordinary failed turn. The
-/// other ends are decided as before.
-pub(super) fn gone_for(how: Option<Rel>, pid: u32) -> bool {
+/// other ends are decided as before. A process killed to replace its session ([`Rel::Replaced`]) is waited for the same way, and
+/// is gone only when nothing of its group is left either.
+pub(super) fn gone_for(how: Option<Rel>, pid: u32, started: &str) -> bool {
     if !matches!(how, Some(Rel::Died | Rel::Replaced { stop: true })) {
         return !pid_runs(pid);
     }
-    let gone = || matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone);
+    let gone = || {
+        matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone)
+            && (how == Some(Rel::Died) || kith_kernel::procstart::orphan_group(pid, started).is_none())
+    };
     let until = std::time::Instant::now() + DIED_WITHIN;
     while !gone() && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(25));
@@ -579,12 +585,12 @@ impl Actor {
 
     /// Gives up the claim the turn holds without having prompted: the lock back, the claim ended, the turn cancelled (`how`: [`Rel::Abandon`]
     /// stops the claim, which has the core kill its process; [`Rel::Left`] reports `exit` and leaves the process alone).
-    pub(super) async fn writer_give_up(&mut self, how: Rel) {
+    pub(super) async fn writer_give_up(&mut self, how: Rel) -> Option<End> {
         if self.writer.run.is_some() {
             self.writer.end = Some(how);
             self.release_turn_claim();
         }
-        self.writer_settle_end().await;
+        self.writer_settle_end().await
     }
 
     /// Loads the lane's session again in the process (it moved, or the process is a new one). Boxed: `ensure_session` reaches
@@ -721,7 +727,13 @@ impl Actor {
             {
                 stub.kill_group();
             }
-            let gone = gone_for(how, r.pid);
+            let gone = gone_for(how, r.pid, &r.started);
+            // Still there after the one wait ([`DIED_WITHIN`], 2 s in all): the lock is not asked back from a process that may
+            // yet write the session. `End::Abandoned` tells the caller, whose start then fails.
+            if how == Some(Rel::Replaced { stop: true }) && !gone {
+                let _ = tx.send((core.leave_to_core(&r), stub, End::Abandoned));
+                return;
+            }
             let end = end_for(how, gone, room);
             let Some(mut stub) = stub else {
                 let _ = tx.send((end_report(&core, &r, end), None, end));
@@ -749,17 +761,18 @@ impl Actor {
         let (tx, rx) = oneshot::channel();
         let r = run.run.clone();
         tokio::task::spawn_blocking(move || {
-            let end = end_for(how, gone_for(how, r.pid), room);
+            let end = end_for(how, gone_for(how, r.pid, &r.started), room);
             let _ = tx.send((end_report(&core, &r, end), None, end));
         });
         self.writer.ending = Some(InFlight { rx, run: run.run });
     }
 
     /// Waits for an end in flight and takes what it came to. A report the core did not take is kept for the slow tick.
-    pub(super) async fn writer_settle_end(&mut self) {
-        let Some(flight) = self.writer.ending.take() else { return };
-        let Ok((finished, stub, end)) = flight.rx.await else { return };
+    pub(super) async fn writer_settle_end(&mut self) -> Option<End> {
+        let flight = self.writer.ending.take()?;
+        let (finished, stub, end) = flight.rx.await.ok()?;
         self.writer_ended(flight.run, end, finished, stub);
+        Some(end)
     }
 
     /// The end in flight, if it is done: for the tick, which never waits.

@@ -193,6 +193,8 @@ impl Actor {
         let aside = self.active_routine.is_some()
             || entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
         self.start_turn_topic(&lane, topic, aside);
+        // A parked start's replacement, which the line above cleared with the last turn's.
+        self.replaced = self.writer.carried.take();
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
         // The opening turn of a call the agent placed (`calls::greet`) is the host's, not the person's words.
