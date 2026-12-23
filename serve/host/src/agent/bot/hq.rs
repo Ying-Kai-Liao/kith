@@ -704,12 +704,11 @@ impl Actor {
                     room_target = folder::for_person_run(target, true, room_projects.as_deref(), &[], &self.cfg.cwd);
                     &room_target
                 }
-                Some(p) if self.hub.store.person(p).is_some() => {
-                    let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
-                    room_target = folder::for_person_run(target, false, None, &own, &self.cfg.cwd);
+                Some(p) => {
+                    room_target = folder::for_own_chat(&self.hub.store, target, p, &self.cfg.cwd).await;
                     &room_target
                 }
-                _ => target,
+                None => target,
             };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
@@ -1633,6 +1632,19 @@ mod permit_entry_tests {
         assert_eq!(CodexBox::profile_name(true), "kith-network");
         assert!(codex_box_env(&boxed, &writes, true, None, None).is_err(), "no wrapper: no lane");
         let _ = std::fs::remove_dir_all(&kernel);
+    }
+
+    /// A reader on codex under a Mac-wide bypass is launched in `auto` (the kernel's reader cap): its box stands.
+    /// Bypass has no box.
+    #[test]
+    fn a_boxed_codex_launch_in_auto_keeps_its_box() {
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let launch = |mode: &str| {
+            let env = json!({(CodexBox::ENV): boxed.to_env()});
+            printed_launch(json!({"harness": "codex", "permission_mode": mode, "env": env}))
+        };
+        assert!(launch("auto").codex_box().is_some());
+        assert!(launch("bypassPermissions").codex_box().is_none());
     }
 
     /// A non-reader's launch (no box) and a Claude lane never take the box's env, whatever `run_network` says.

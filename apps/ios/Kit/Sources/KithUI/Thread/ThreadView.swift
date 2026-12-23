@@ -132,7 +132,7 @@ public struct ThreadView: View {
             }
             .kithSheet(isPresented: $addToGroup) { MemberGroupAddSheet(roomId: botId) }
             .memberRoomRefresh(botId)
-            .overlay { if let name = model.closedRooms[botId] { MemberRoomClosed(name: name) } }
+            .overlay { ChatClosedCover(botId: botId) }
             .kithSheet(item: Binding<FileDownloads.Export?>(get: {
                 guard let item = model.fileDownloads.export, item.botId == botId else { return nil }
                 return item
@@ -159,6 +159,10 @@ public struct ThreadView: View {
             .kithSheet(item: $titling) { TopicTitleSheet(botId: botId, request: $0) }
             // A topic divider opens its room; closing it comes back to this chat.
             .fullScreenCover(item: $room) { RoomScreen(store: model, topicId: $0.topicId).background(Palette.background) }
+            // Taken away with a topic room or an agent-to-agent history open over the chat: they close onto its closed line.
+            .onChange(of: model.lostAccess(botId)) { _, lost in
+                if lost { (room, botChat) = (nil, nil) }
+            }
             // The dividers read their titles from Work's list of topics.
             .task { if model.isOwner, model.work.phase == .idle { await model.work.load() } }
             // The system menu can't be opened for a shot, so the demo shows the dialog its New session row opens.

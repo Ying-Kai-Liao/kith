@@ -160,6 +160,19 @@ impl Tree {
         )
     }
 
+    /// `codex` in the agent's own folder, `caller_mode` given, at the owner's terminal or not.
+    fn codex_mode(&self, caller_mode: &str, owner_via_terminal: bool) -> settings::Output {
+        self.settings_run(
+            &Member::owner(),
+            caller_mode,
+            None,
+            "/usr/local/bin/kith",
+            owner_via_terminal,
+            (false, "kith/agents/echo", &[]),
+        )
+        .unwrap()
+    }
+
     fn settings_run(
         &self,
         member: &Member,
@@ -194,6 +207,7 @@ impl Tree {
             claude,
             caller_mode,
             project: "",
+            folder_project: Ok(""),
             project_dirs,
             cwd: &cwd,
             user_home: &home,
@@ -452,6 +466,7 @@ fn guest_without_a_readfence_program_does_not_run() {
         claude: true,
         caller_mode: "",
         project: "",
+        folder_project: Ok(""),
         project_dirs: &[],
         cwd: &cwd,
         user_home: &home,
@@ -503,6 +518,7 @@ fn guest_work_dir_is_never_the_home_folder() {
         claude: true,
         caller_mode: "",
         project: "",
+        folder_project: Ok(""),
         project_dirs: &[],
         cwd: &cwd,
         user_home: &home,
@@ -568,6 +584,7 @@ fn guest_in_project(
         claude: true,
         caller_mode: "",
         project: "site",
+        folder_project: Ok(""),
         project_dirs: &dirs,
         cwd: &site,
         user_home: &home,
@@ -645,6 +662,7 @@ fn guest_without_the_memory_check_does_not_run() {
         claude: true,
         caller_mode: "",
         project: "",
+        folder_project: Ok(""),
         project_dirs: &[],
         cwd: "/",
         user_home: &home,
@@ -773,6 +791,51 @@ fn owner_bypass_at_the_terminal_typed_or_this_macs_wins_over_the_reader_cap_and_
         .settings_typed(&t.guest("sam", "default"), "bypassPermissions")
         .unwrap();
     assert_eq!(out.permission_mode.as_deref(), Some("default"));
+}
+
+#[test]
+fn this_macs_global_bypass_does_not_lift_the_reader_cap_on_codex() {
+    let t = Tree::new();
+    t.put(
+        "kith/state/settings.json",
+        r#"{"permission_mode": "bypassPermissions"}"#,
+    );
+    // nothing typed, nothing chosen for the agent: held to auto, box and all, at the owner's terminal or not
+    for terminal in [false, true] {
+        let out = t.codex_mode("", terminal);
+        assert_eq!(out.permission_mode.as_deref(), Some("auto"), "{terminal}");
+        assert_eq!(out.mode_arg, "", "a command-line run is told no mode");
+        assert!(out.codex_box.is_some(), "{terminal}");
+    }
+}
+
+#[test]
+fn the_reader_cap_on_codex_leaves_the_other_modes_and_the_owners_word_alone() {
+    let t = Tree::new();
+    let mode = |caller: &str, terminal: bool| t.codex_mode(caller, terminal).permission_mode;
+    let is = |got: Option<String>, want: &str| assert_eq!(got.as_deref(), Some(want));
+    // typed at the owner's terminal: kept
+    is(mode("bypassPermissions", true), "bypassPermissions");
+    // a global mode other than bypass passes through
+    t.put("kith/state/settings.json", r#"{"permission_mode": "plan"}"#);
+    is(mode("", false), "plan");
+    // this Mac's choice for the agent: kept at the owner's terminal, held to auto from anywhere else
+    t.put(
+        "kith/state/settings.json",
+        r#"{"agents": {"echo": {"permission_mode": "bypassPermissions"}}}"#,
+    );
+    is(mode("", true), "bypassPermissions");
+    is(mode("", false), "auto");
+    // an agent on the owner's own files keeps the global bypass
+    t.put(
+        "kith/state/settings.json",
+        r#"{"permission_mode": "bypassPermissions"}"#,
+    );
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: false\n",
+    );
+    is(mode("", false), "bypassPermissions");
 }
 
 #[test]

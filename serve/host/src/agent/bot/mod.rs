@@ -535,7 +535,7 @@ struct Actor {
     /// The send record of the running turn (see `sendrec`).
     send_rec: Option<sendrec::Live>,
     /// Set when the turn ended out of usage with nowhere left to go: what to tell the user.
-    exhausted: Option<String>,
+    exhausted: Option<crate::agent::backups::OutText>,
     /// Connectors changed: restart the agent before the next turn so the
     /// session is resumed with the new MCP servers.
     tools_changed: bool,
