@@ -3770,7 +3770,7 @@ def cmd_owner(args):
 
 
 def cmd_routines(args):
-    """The owner's switch on one share. core.db alone holds it (auth.json has no such field), and the core checks who asks."""
+    """The owner's switch on one share. Only the core holds it (auth.json has no such field), and the core checks who asks."""
     if len(args) != 3 or args[2] not in ('on', 'off'):
         die('routines <agent> <person> on|off', 2)
     if not core_store():
