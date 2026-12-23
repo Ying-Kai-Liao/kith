@@ -135,10 +135,6 @@ pub fn machine_dir(home: &Path) -> PathBuf {
 /// All the kernel's folders for this process (`kith paths`): `KITH_HOME`/`HQ_HOME`, else `~/kith`, else `~/hq`, and
 /// the rest of `kith_paths.py`'s rules. The folder around the kernel is the last fallback for the Kith folder.
 pub fn folders(home: &Path) -> kith_kernel::paths::Paths {
-    #[cfg(test)]
-    if let Some(unit) = unit_folders(home, kith_kernel::paths::known_home().as_deref()) {
-        return unit;
-    }
     let kernel = current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
     kith_kernel::paths::paths(home, &kernel, &kith_kernel::paths::process_env)
 }
@@ -212,10 +208,6 @@ pub fn current_kernel() -> Option<PathBuf> {
 }
 
 fn machine_without_kernel(home: &Path) -> PathBuf {
-    #[cfg(test)]
-    if let Some(unit) = unit_folders(home, kith_kernel::paths::known_home().as_deref()) {
-        return unit.machine;
-    }
     kith_kernel::paths::paths(home, &home.join("kith/kernel"), &kith_kernel::paths::process_env).machine
 }
 
