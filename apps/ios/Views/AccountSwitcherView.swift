@@ -179,9 +179,10 @@ struct SwitchAccountSection: View {
 /// Google's mark plus the one line it needs; used wherever sign-in is offered.
 struct GoogleSignInButton: View {
     @Environment(AccountSession.self) private var account
+    @Environment(\.signInReport) private var report
 
     var body: some View {
-        Button { Task { await account.signIn() } } label: {
+        Button { account.signInTapped(.google, report: report) } label: {
             ZStack {
                 HStack(spacing: 10) {
                     Image("google").resizable().frame(width: 20, height: 20)
@@ -202,9 +203,10 @@ struct GoogleSignInButton: View {
 /// GitHub's mark; the tint follows the button style.
 struct GitHubSignInButton: View {
     @Environment(AccountSession.self) private var account
+    @Environment(\.signInReport) private var report
 
     var body: some View {
-        Button { Task { await account.signIn(provider: .github) } } label: {
+        Button { account.signInTapped(.github, report: report) } label: {
             ZStack {
                 HStack(spacing: 10) {
                     Image("github").resizable().renderingMode(.template).frame(width: 20, height: 20)

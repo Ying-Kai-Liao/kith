@@ -213,6 +213,102 @@ func theCloudsOwnWordsShowForEachAcceptFailure(status: Int, code: String, messag
     #expect(deps.kept["comp_1"] != nil)
 }
 
+// MARK: - joining needs a tap on the sheet
+
+/// Opened cold by the link, the old session is restored a moment later: signed out, then signed in, with no tap.
+@Test func aRestoredSessionDoesNotJoin() {
+    let wish = InviteJoinWish()
+    #expect(!InviteJoin.shouldStart(signedIn: true, started: false, wished: wish.signingIn, used: false))
+}
+
+@Test func aSignInStartedOnTheSheetJoinsWhenItCompletes() {
+    var wish = InviteJoinWish()
+    wish.signInTapped()
+    #expect(InviteJoin.shouldStart(signedIn: true, started: false, wished: wish.signingIn, used: false))
+    // Ending signed in keeps the wish: the sheet may see the account only afterwards.
+    wish.signInEnded(signedIn: true, busy: false)
+    #expect(wish.signingIn)
+}
+
+@Test func aCancelledOrFailedSignInClearsTheWishButASecondTapDoesNot() {
+    var wish = InviteJoinWish()
+    wish.signInTapped()
+    // The second tap's sign-in returns at once while the first still runs.
+    wish.signInEnded(signedIn: false, busy: true)
+    #expect(wish.signingIn)
+    wish.signInEnded(signedIn: false, busy: false)
+    #expect(!wish.signingIn)
+}
+
+// MARK: - a waiting join keeps trying
+
+@MainActor @Test func theWaitBetweenTriesGrowsFromFiveSecondsToFifteen() {
+    #expect((1...7).map { InviteJoin.retryDelay(after: $0) } == [5, 7.5, 10, 12.5, 15, 15, 15].map { Duration.seconds($0) })
+}
+
+@MainActor @Test func aWaitingJoinIsTriedAgainUntilItIsDone() async {
+    let deps = FakeDeps()
+    deps.askResult = .success(false)
+    var pauses: [Duration] = []
+    var steps: [InviteJoinStep] = []
+    await InviteJoin.keepTrying(link, deps: deps, pause: {
+        pauses.append($0)
+        if pauses.count == 2 { deps.askResult = .success(true) }
+    }) { steps.append($0.step) }
+    #expect(steps.last == .done)
+    #expect(pauses == [.seconds(5), .seconds(7.5)])
+}
+
+/// The cloud being out of reach on a later try is more waiting; a refusal ends it.
+@MainActor @Test func laterTriesWaitOutAnUnreachableCloudAndStopAtARefusal() async {
+    let deps = FakeDeps()
+    deps.askResult = .success(false)
+    var pauses = 0
+    var states: [InviteJoinState] = []
+    await InviteJoin.keepTrying(link, deps: deps, pause: { _ in
+        pauses += 1
+        if pauses == 1 { deps.acceptResult = .failure(URLError(.notConnectedToInternet)) }
+        if pauses == 2 { deps.acceptResult = .failure(CloudError(status: 410, code: "inviteExpired", message: "This invite has expired")) }
+        if pauses > 5 { throw CancellationError() }
+    }) { states.append($0) }
+    #expect(pauses == 2)
+    #expect(states.last?.step == .failed && states.last?.message == "This invite has expired")
+    #expect(states.filter { $0.step == .failed }.count == 1)
+}
+
+@MainActor @Test func closingTheSheetStopsTheTries() async {
+    let deps = FakeDeps()
+    deps.askResult = .success(false)
+    var pauses = 0
+    await InviteJoin.keepTrying(link, deps: deps, pause: { _ in
+        pauses += 1
+        throw CancellationError()
+    }) { _ in }
+    #expect(pauses == 1)
+    #expect(deps.log == ["accept", "keep", "ask"])
+}
+
+// MARK: - which screen
+
+@Test func aLongAskShowsTheWaitingScreenAndItStaysThroughLaterTries() {
+    func screen(_ step: InviteJoinStep, after: InviteScreen = .joining, seconds: Int = 0) -> InviteScreen {
+        InviteJoin.screen(for: step, after: after, asking: .seconds(seconds))
+    }
+    for step in [InviteJoinStep.asking, .connecting] {
+        #expect(screen(step, seconds: 4) == .joining)
+        #expect(screen(step, seconds: 5) == .waiting)
+    }
+    #expect(screen(.waiting) == .waiting)
+    // No flicker back to "Joining…" while a later try runs.
+    for step in [InviteJoinStep.signingIn, .joining, .asking, .connecting, .proving] {
+        #expect(screen(step, after: .waiting) == .waiting)
+    }
+    #expect(screen(.done, after: .waiting) == .done)
+    #expect(screen(.failed, after: .waiting) == .failed)
+    // "Try again" after a failure starts over.
+    #expect(screen(.joining, after: .failed) == .joining)
+}
+
 // MARK: - the stored token is shown before anything else
 
 private final class FakeTokens: InviteTokenStore, @unchecked Sendable {

@@ -12,7 +12,12 @@ final class InviteJoinModel: Identifiable {
     /// The invite itself. The join runs only after the person signed in: signing in is the accept.
     let preview: InvitePreviewModel
     private(set) var accepted = false
+    private(set) var screen: InviteScreen = .joining
+    /// Set by the sheet's own sign-in buttons; without it a sign-in (a restored session) joins nothing.
+    @ObservationIgnored var wish = InviteJoinWish()
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Shows the waiting screen when asking or connecting takes long.
+    @ObservationIgnored private var slow: Task<Void, Never>?
     private unowned let app: AppStore
 
     nonisolated var id: String { link.inviteId }
@@ -24,32 +29,56 @@ final class InviteJoinModel: Identifiable {
         state = InviteJoinState(.joining, computerId: link.computerId)
     }
 
-    /// Signing in (or "Join", when already signed in) is the accept: from here the join runs. Doing it twice does nothing more.
+    /// Signing in from the sheet (or "Join", when already signed in) is the accept: from here the join runs. Doing it
+    /// twice does nothing more.
     func accept() {
+        wish = InviteJoinWish()
         accepted = true
         start()
     }
 
-    /// Runs the join, or runs it again after it stopped; one run at a time. Not before the person accepted.
+    /// Runs the join, trying again while it waits, or runs it again after it stopped; one run at a time. Not before the
+    /// person accepted.
     func start() {
         guard accepted, task == nil else { return }
         task = Task { [weak self] in
             guard let self else { return }
-            await InviteJoin.run(link, deps: AppInviteDeps(app: app)) { self.state = $0 }
-            task = nil
+            await InviteJoin.keepTrying(link, deps: AppInviteDeps(app: app)) { self.show($0) }
+            // A cancelled run must not clear the one started after it.
+            if !Task.isCancelled { task = nil }
         }
+    }
+
+    private func show(_ new: InviteJoinState) {
+        state = new
+        screen = InviteJoin.screen(for: new.step, after: screen, asking: .zero)
+        guard new.step == .asking || new.step == .connecting else { return stopTimer() }
+        guard slow == nil else { return }
+        slow = Task { [weak self] in
+            try? await Task.sleep(for: InviteJoin.longAsk)
+            guard let self, !Task.isCancelled else { return }
+            screen = InviteJoin.screen(for: state.step, after: screen, asking: InviteJoin.longAsk)
+        }
+    }
+
+    private func stopTimer() {
+        slow?.cancel()
+        slow = nil
     }
 
     /// Back to the invite, as before the person accepted: another account has to tap Join itself.
     func reset() {
         cancel()
         accepted = false
+        wish = InviteJoinWish()
         state = InviteJoinState(.joining, computerId: link.computerId)
+        screen = .joining
     }
 
     func cancel() {
         task?.cancel()
         task = nil
+        stopTimer()
     }
 }
 
@@ -85,7 +114,8 @@ struct AppInviteDeps: InviteJoinDeps {
     }
 }
 
-/// The invite sheet: the invite itself, then the join once the person has signed in (signing in is the accept), then the chat.
+/// The invite sheet: the invite itself, then the join once the person has signed in from it (signing in is the accept),
+/// then the chat.
 struct InviteJoinView: View {
     let model: InviteJoinModel
     @Environment(AccountStore.self) private var accounts
@@ -113,18 +143,24 @@ struct InviteJoinView: View {
                 progressBody
             } else {
                 InvitePreviewView(model: model.preview, signedIn: account.isSignedIn, join: { model.accept() })
+                    .environment(\.signInReport, SignInReport(
+                        started: { model.wish.signInTapped() },
+                        ended: { model.wish.signInEnded(signedIn: $0, busy: $1) }))
             }
         }
         .onChange(of: account.isSignedIn) { _, signedIn in
             // A used invite waits for the person's tap on Join: it may not be theirs.
-            if case .problem = model.preview.phase { return }
-            if InviteJoin.shouldStart(signedIn: signedIn, started: model.accepted) { model.accept() }
+            var used = false
+            if case .problem = model.preview.phase { used = true }
+            if InviteJoin.shouldStart(signedIn: signedIn, started: model.accepted, wished: model.wish.signingIn, used: used) {
+                model.accept()
+            }
         }
     }
 
     private var progressBody: some View {
         VStack(spacing: 24) {
-            switch state.step {
+            switch model.screen {
             case .failed:
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 44)).foregroundStyle(Palette.danger).padding(.top, 32)
                 Text("Couldn't join").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
@@ -132,11 +168,11 @@ struct InviteJoinView: View {
                 Button("Try again") { model.start() }.buttonStyle(.secondary)
             case .done:
                 Spinner().padding(.top, 32)
-                Text(owner == "the owner" ? "You're in" : "\(owner) let you in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
+                Text("You're in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
                 Text("Opening Kith…").font(.subheadline).foregroundStyle(Palette.secondary)
             case .waiting:
-                InviteWaitView(owner: owner, items: model.preview.preview?.items ?? [])
-            default:
+                InviteWaitView(owner: owner == "the owner" ? nil : owner, items: model.preview.preview?.items ?? [])
+            case .joining:
                 Spinner().padding(.top, 32)
                 Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
             }
@@ -170,10 +206,10 @@ struct InviteJoinView: View {
     }
 }
 
-/// The computer is letting the person in: an invited person's device is approved by the computer itself, with no code and
-/// no yes to wait for.
+/// The join is waiting on the owner's computer: it is off, or its owner has to let this device in. The sheet keeps trying.
 struct InviteWaitView: View {
-    let owner: String
+    /// Nil when the invite's preview didn't say.
+    let owner: String?
     var items: [InvitePreviewItem] = []
 
     var body: some View {
@@ -184,8 +220,9 @@ struct InviteWaitView: View {
                 Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.secondary)
                     .frame(width: 34, height: 34).background(Palette.panel, in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Joining \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("Your device is being let in. This takes a moment.")
+                    Text("Waiting for \(owner.map { "\($0)'s Mac" } ?? "the Mac you were invited to")")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("It may be off, or \(owner ?? "the person who invited you") may need to let you in. Kith keeps trying.")
                         .font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -194,7 +231,7 @@ struct InviteWaitView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
-            Text("You can close this. Kith opens by itself when you are in.")
+            Text("You can close this. Your agents show up in Chat once you're in.")
                 .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
         }
     }
