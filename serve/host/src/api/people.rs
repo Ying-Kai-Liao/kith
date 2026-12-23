@@ -739,9 +739,10 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     // What their apps were told they may use differs, so they are told to read again.
     let mut tell = false;
     let mut projects_changed = false;
-    // Other people whose CLI-made change this call's mirror was the first to find.
-    let mut others: Vec<String> = Vec::new();
-    {
+    // Everyone whose copy this call's mirror changed: `id`, and whoever's CLI-made change it was the first to find.
+    let mut mirrored: Vec<String> = Vec::new();
+    // Boxed for CI's `large_futures`. It yields rather than returns, so a failure after the mirror still tells them.
+    let written = Box::pin(async {
         let _w = AUTH_WRITES.lock().await;
         if changed_agents {
             let want = roles_of(&b["agents"])?;
@@ -803,8 +804,7 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // The copy follows kith-auth, not what was asked: a row that wouldn't go still shows.
             match crate::remote::members::auth_people(&bin).await {
                 Ok(auth) => {
-                    others = crate::remote::members::mirror_agents(&hub.store, &auth);
-                    others.retain(|p| p != id);
+                    mirrored = crate::remote::members::mirror_agents(&hub.store, &auth);
                 }
                 Err(e) => {
                     warnings.push(format!("couldn't read kith-auth after the change: {e:#}"));
@@ -821,9 +821,17 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             hub.store.set_person_projects(id, &projects)?;
             projects_changed = true;
         }
+        anyhow::Ok(())
+    })
+    .await;
+    // Nothing below runs, so `id` is told here too: no later look finds a difference.
+    if let Err(e) = written {
+        resync_each(hub, &mirrored).await;
+        return Err(e);
     }
     // `id` is told below, once their runs are stopped.
-    resync_each(hub, &others).await;
+    mirrored.retain(|p| p != id);
+    resync_each(hub, &mirrored).await;
     // An un-share cuts their runs in that project, the 1:1 ones too (their next launch drops it either way).
     if projects_changed {
         hub.recheck_project_access(&crate::remote::core_revokes::held_under(id).await);

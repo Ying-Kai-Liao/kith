@@ -156,6 +156,39 @@ async fn a_change_made_outside_the_app_is_told_to_that_person_once_by_whoever_mi
     assert_eq!(resyncs_each(&r, [&sam, &lee], enforce()).await, [one.clone(), one]);
 }
 
+/// A `setPersonAccess` that fails after its mirror ran still tells everyone that mirror found, the person it was for
+/// included: no later look finds a difference. One that succeeds tells each of them once.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_access_change_tells_everyone_its_mirror_found_even_when_it_fails() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    call(&r, &Caller::Local, "createInvite", json!({"name": "Lee", "agents": {"house": "member"}})).await.unwrap();
+    let lee = r.device("lee-phone", Some("lee"));
+    let look = || members::refresh_mirror(&r.hub);
+    let one = vec![json!({"type": "resync"})];
+    let none: Vec<Value> = Vec::new();
+    look().await;
+
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let failing = Box::pin(async {
+        let b = json!({"personId": "lee", "agents": {"house": "member", "money": "guest"}, "projects": "site"});
+        let e = call(&r, &Caller::Local, "setPersonAccess", b).await.unwrap_err();
+        assert!(format!("{e:#}").contains("`projects` is a list"), "{e:#}");
+    });
+    assert_eq!(resyncs_each(&r, [&sam, &lee], failing).await, [one.clone(), one.clone()]);
+    assert_eq!(resyncs_each(&r, [&sam, &lee], look()).await, [none.clone(), none]);
+
+    r.auth(&["member", "money", "sam", "preset=guest"]);
+    let valid = Box::pin(async {
+        let b = json!({"personId": "lee", "agents": {"house": "member"}});
+        call(&r, &Caller::Local, "setPersonAccess", b).await.unwrap();
+    });
+    assert_eq!(resyncs_each(&r, [&sam, &lee], valid).await, [one.clone(), one]);
+}
+
 /// A stream reads its person's ids once, so one opened under a former id is still named; a bot's stream never is.
 #[tokio::test]
 async fn a_resync_naming_people_finds_a_former_id_and_never_a_bot() {
