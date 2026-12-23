@@ -699,7 +699,8 @@ fn a_file_written_for_a_guest_serves_that_guest_and_nobody_else() {
     t["members"]["echo"]["pat"] = json!({"own_accounts": true});
     t["profiles"]["composio-googledrive/g-1"] = json!({"person": "sam", "by_person": true});
     t["grants"]["echo@sam"] = json!({"composio-googledrive": "composio-googledrive/g-1"});
-    // a row the owner was left with from a connection of their own that is gone
+    // a row the owner was left with from a connection of their own that is gone, and its profile as `connect` makes it
+    t["profiles"]["composio-googledrive/host"] = json!({"store": "host"});
     t["grants"]["echo"] = json!({"composio-googledrive": "composio-googledrive/host"});
     let file = json!({
         "kind": "mcp",
