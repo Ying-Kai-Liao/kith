@@ -91,6 +91,10 @@ extension BotStore {
         var data = EntryData(text: trimmed, status: "sending", clientNonce: nonce)
         data.localDelivery = delivery
         data.pasted = pasted.isEmpty ? nil : pasted
+        data.localNewTask = newTask ? true : nil
+        // Only a group has turns. The standard ten is the host's own default, so it never needs to travel.
+        let turns = bots[botId]?.isGroup == true ? budget.map(Turns.clamp) : nil
+        data.localBudget = turns
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
@@ -107,10 +111,6 @@ extension BotStore {
         if let bot = bots[botId] { onSent?(bot, .sending) }
         if !retrying { donateSend(to: botId) }
         if let start { outgoingStarts[nonce] = start }
-        if newTask { outgoingNewTasks.insert(nonce) }
-        // Only a group has turns. The standard ten is the host's own default, so it never needs to travel.
-        let turns = bots[botId]?.isGroup == true ? budget.map(Turns.clamp) : nil
-        if let turns { outgoingBudgets[nonce] = turns }
         // The relay mailbox holds text only: files, a starting folder and a chosen number of turns wait for the computer.
         if canQueue, delivery == nil, !newTask, files.isEmpty, start == nil, (turns ?? Turns.standard) == Turns.standard,
            let remote = transport as? any RemoteTransport {
@@ -144,8 +144,6 @@ extension BotStore {
                 }
                 outgoingFiles[nonce] = nil
                 outgoingStarts[nonce] = nil
-                outgoingBudgets[nonce] = nil
-                outgoingNewTasks.remove(nonce)
                 upsert(e)
                 if let bot = bots[botId] { onSent?(bot, .delivered) }
             } catch {
@@ -276,9 +274,9 @@ extension BotStore {
         // The same clientNonce: if the computer got it after all, it won't run twice (the host
         // skips a nonce it has). Every seal still takes a fresh ephemeral key (§6.4).
         send(text, to: entry.botId, thread: entry.threadId, nonce: entry.data.clientNonce ?? UUID().uuidString, files: files,
-             pasted: entry.data.pasted ?? [], newTask: entry.data.clientNonce.map { outgoingNewTasks.contains($0) } ?? false,
+             pasted: entry.data.pasted ?? [], newTask: entry.data.localNewTask == true,
              start: entry.data.clientNonce.flatMap { outgoingStarts[$0] },
-             budget: entry.data.clientNonce.flatMap { outgoingBudgets[$0] }, delivery: entry.data.localDelivery, retrying: true)
+             budget: entry.data.localBudget, delivery: entry.data.localDelivery, retrying: true)
     }
 
     /// A sent file's bytes: on disk after the first fetch (sent files never change).
@@ -304,7 +302,7 @@ extension BotStore {
     }
 
     public func discard(_ entry: Entry) {
-        if let nonce = entry.data.clientNonce { outgoingFiles[nonce] = nil; outgoingBudgets[nonce] = nil }
+        if let nonce = entry.data.clientNonce { outgoingFiles[nonce] = nil }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         scheduleSave()
     }

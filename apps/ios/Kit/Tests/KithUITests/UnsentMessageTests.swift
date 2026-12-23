@@ -98,3 +98,39 @@ private func botEvent(_ id: String) -> String {
     #expect(await store.attachmentData(attachment, bot: "b1") == nil)
     #expect(await !fake.calls.contains("readUpload"))
 }
+
+@MainActor @Test func resendAfterARelaunchKeepsTheSameIdAndOptions() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let computer = randomComputer("Mac")
+    let fake = FakeRemote(.ready(.direct))
+    await fake.holdSends()
+    let store = BotStore(computer: computer, storage: storage) { fake }
+    defer { store.retire(); Task { await fake.releaseSends() } }
+    await store.cacheReady()
+    store.setActive(true)
+    #expect(await until { await fake.subscribed })
+    await fake.emit(#"{"type":"bot","bot":{"id":"g1","name":"Team","kind":"group","rev":1,"lastAt":1}}"#)
+    #expect(await until { store.connection == .online && store.bots["g1"] != nil })
+    store.setComposerDraft("Start over", for: "g1", thread: "new-chat")
+    #expect(store.sendComposerDraft(to: "g1", newTask: true, budget: 25, delivery: .queue, fresh: true))
+    let nonce = try #require(store.chat("g1").first?.data.clientNonce)
+    store.saveCache()
+
+    let second = FakeRemote(.ready(.direct))
+    let next = BotStore(computer: computer, storage: storage) { second }
+    defer { next.retire() }
+    await next.cacheReady()
+    next.setActive(true)
+    #expect(await until { await second.subscribed })
+    await second.emit(botEvent("b1"))
+    #expect(await until { next.connection == .online })
+    next.retry(try #require(next.chat("g1").first))
+    #expect(await until { await second.sentBodies.count == 1 })
+    let body = try #require(try JSONSerialization.jsonObject(with: try #require(await second.sentBodies.first)) as? [String: Any])
+    #expect(body["botId"] as? String == "g1")
+    #expect(body["clientNonce"] as? String == nonce)
+    #expect(body["newTask"] as? Bool == true)
+    #expect(body["budget"] as? Int == 25)
+    #expect(body["queueOnly"] as? Bool == true)
+}
