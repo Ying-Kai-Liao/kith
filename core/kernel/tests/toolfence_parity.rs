@@ -49,6 +49,16 @@ fn matches_the_python_for_every_payload() {
         "bash",
         "mcp__kithpermit__request_access",
         "mcp__claude_ai_Gmail__search_threads",
+        "mcp__kith__invoke",
+        "mcp__kith-files__send",
+        "mcp__ideas__add",
+        "mcp__Claude_Browser__navigate",
+        "mcp__claude-in-chrome__navigate",
+        "mcp__plugin_jev-browser_jev-browser__browser_open",
+        "mcp__computer-use__screenshot",
+        "mcp__IDE__executeCode",
+        "mcp__ide",
+        "mcp__",
         "quote\"\\\n\u{e9}\u{1f600}",
     ]);
     for t in names {
