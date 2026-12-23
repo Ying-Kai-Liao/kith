@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { fetchInvitePreview, loadPreview, pickDoneTarget } from './invite-preview-logic.ts'
+import { parseInviteLink } from '../../shared/invite.ts'
+import { fetchInvitePreview, GET_APP_URL, invitePageLink, itemTag, loadPreview, pickDoneTarget, previewView, trustLine } from './invite-preview-logic.ts'
 
 test('the done target is the first item matching a bot by name, else null', () => {
   const items = [{ name: 'Finance' }, { name: 'Family' }]
@@ -58,4 +60,42 @@ test('an unknown invite or a cloud that cannot be reached gives nothing', async 
   assert.equal(await fetchInvitePreview('https://cloud.example', kat.link, answering(404, {})), null)
   const down = (async () => Promise.reject(new TypeError('offline'))) as typeof fetch
   assert.equal(await loadPreview(() => fetchInvitePreview('https://cloud.example', kat.link, down)), null)
+})
+
+// The /i/ page's own script: the web client says the same words.
+const pagesSrc = readFileSync(new URL('../../../../../serve/cloud/src/routes/pages.ts', import.meta.url), 'utf8')
+
+test('a live invite shows its content; one with none shows the generic invite', () => {
+  assert.deepEqual(previewView({ state: 'live', preview: kat.content }), { kind: 'ready', preview: kat.content })
+  assert.deepEqual(previewView({ state: 'unknown', preview: kat.content }), { kind: 'ready', preview: kat.content })
+  assert.deepEqual(previewView({ state: 'live', preview: null }), { kind: 'fallback' })
+  assert.deepEqual(previewView(null), { kind: 'fallback' })
+})
+
+test('expired, used and cancelled say what the /i/ page says, whether or not there is content', () => {
+  for (const state of ['expired', 'used', 'cancelled'] as const) {
+    for (const preview of [kat.content, null]) {
+      const view = previewView({ state, preview })
+      assert.equal(view.kind, 'gone')
+      if (view.kind !== 'gone') continue
+      assert.ok(pagesSrc.includes(`${state}:"${view.sentence}"`), view.sentence)
+      assert.equal(!!view.again, state === 'used')
+    }
+  }
+})
+
+test('the tags and the trust line are those of the /i/ page', () => {
+  assert.equal(itemTag({ kind: 'group', name: 'n', line: 'l' }), 'Group')
+  assert.equal(itemTag({ kind: 'agent', name: 'n', line: 'l', level: 'ask' }), 'Can ask')
+  assert.equal(itemTag({ kind: 'agent', name: 'n', line: 'l', level: 'work' }), 'Can work')
+  assert.equal(itemTag({ kind: 'agent', name: 'n', line: 'l' }), '')
+  assert.equal(trustLine('Ada'), "Your chats with these agents are kept on Ada's Mac. Only join if you know Ada.")
+  assert.ok(pagesSrc.includes(`"Your chats with these agents are kept on "+owner+"'s Mac. Only join if you know "+owner+"."`))
+})
+
+test('Get the app goes to our download page, with a link to copy that the app accepts', () => {
+  assert.equal(GET_APP_URL, 'https://kithbot.app/download')
+  const copied = invitePageLink(kat.link)
+  assert.equal(copied, 'https://kithbot.app/i/cmp_9z/inv_00ff#t=tok-AbC_123')
+  assert.deepEqual(parseInviteLink(copied, ['kith']), kat.link)
 })

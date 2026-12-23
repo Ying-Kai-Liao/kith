@@ -1,8 +1,14 @@
 import type { InviteLink } from '../../shared/invite.ts'
-import type { InvitePreviewContent, InvitePreviewResult } from '../../shared/invite-preview.ts'
+import type { InvitePreviewContent, InvitePreviewLine, InvitePreviewResult } from '../../shared/invite-preview.ts'
 import { decodeInviteState, paths, type InviteSealed } from '../../shared/cloud-contract.gen.ts'
 
 // No web/config.ts here: InvitePreview.tsx is also in the Electron bundle, where __KITH_WEB__ is undefined.
+
+/** Our own page: where the app is for each device is set in the cloud, not here. */
+export const GET_APP_URL = 'https://kithbot.app/download'
+
+/** The invite as the page link the app takes on its first screen: copied before the person leaves to install. */
+export const invitePageLink = (link: InviteLink) => `https://kithbot.app/i/${link.computerId}/${link.inviteId}#t=${link.token}`
 
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
@@ -50,6 +56,27 @@ export async function loadPreview(load: () => Promise<InvitePreviewResult | null
     return null
   }
 }
+
+/** The sentences of the /i/ page (INVITE_SCRIPT). */
+const GONE = {
+  expired: 'This invite has expired. Ask for a new one.',
+  used: 'This invite was already used. Ask for a new one.',
+  cancelled: 'This invite was cancelled. Ask for a new one.',
+}
+
+export type PreviewView = { kind: 'ready'; preview: InvitePreviewContent } | { kind: 'gone'; sentence: string; again?: string } | { kind: 'fallback' }
+
+/** What the card draws. A gone invite keeps the sign-in buttons: the cloud decides who gets in, and the person who used it still does. */
+export function previewView(result: InvitePreviewResult | null): PreviewView {
+  const state = result?.state
+  if (state === 'expired' || state === 'used' || state === 'cancelled')
+    return { kind: 'gone', sentence: GONE[state], ...(state === 'used' ? { again: 'If it was you who used it, sign in the same way as before.' } : {}) }
+  return result?.preview ? { kind: 'ready', preview: result.preview } : { kind: 'fallback' }
+}
+
+export const itemTag = (item: InvitePreviewLine) => (item.kind === 'group' ? 'Group' : item.level === 'ask' ? 'Can ask' : item.level === 'work' ? 'Can work' : '')
+
+export const trustLine = (owner: string) => `Your chats with these agents are kept on ${owner}'s Mac. Only join if you know ${owner}.`
 
 /** The chat to open after a join: the first previewed item that matches a bot by name (items carry no id), else null (the chat list). */
 export function pickDoneTarget(items: { name: string }[], bots: { id: string; name: string }[]): string | null {
