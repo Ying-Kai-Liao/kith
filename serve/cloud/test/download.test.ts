@@ -3,6 +3,7 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { DOWNLOAD_SCRIPT } from "../src/routes/download";
+import { IOS_INVITE_ONLY } from "../src/routes/pages";
 import { ORIGIN } from "./helpers";
 
 const get = (path: string) => SELF.fetch(`${ORIGIN}${path}`, { redirect: "manual" });
@@ -11,7 +12,9 @@ const clean = (page: string) => {
   const html = page.replace(/<script>[\s\S]*?<\/script>/, "");
   expect(html).not.toMatch(/[\u2013\u2014]/);
   expect(html).not.toMatch(/\bAI\b|\bplatform\b/i);
-  expect(html).not.toMatch(/iPhone|TestFlight/);
+  // With no iPhone address set, the one sentence that says it is by invitation is all there is about an iPhone.
+  expect(html).toContain(IOS_INVITE_ONLY);
+  expect(html.replace(IOS_INVITE_ONLY, "")).not.toMatch(/iPhone|TestFlight/);
 };
 const BASE = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/";
 
@@ -81,7 +84,7 @@ describe("GET /download", () => {
     expect(html).toContain("<title>Download Kith</title>");
     expect(html).toContain('<nav class="top"');
     expect(html).toContain("<footer>");
-    for (const id of ["main", "main-mac", "main-linux", "unavailable"]) expect(html).toMatch(new RegExp(`id="${id}"[^>]* hidden>`));
+    for (const id of ["main", "main-mac", "main-ios", "main-linux", "unavailable"]) expect(html).toMatch(new RegExp(`id="${id}"[^>]* hidden>`));
     expect(html).toContain("The Linux app is a client.");
     expect(html).toContain("https://github.com/Ying-Kai-Liao/kith/releases/latest");
     clean(html);

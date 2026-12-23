@@ -3,9 +3,10 @@
 
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { CONTACT_SCRIPT, GET_KITH_URL, INVITE_SCRIPT, invitePage, iosUrl } from "../src/routes/pages";
+import { downloadPage, DOWNLOAD_SCRIPT } from "../src/routes/download";
+import { CONTACT_SCRIPT, GET_KITH_URL, INVITE_SCRIPT, IOS_INVITE_ONLY, invitePage, iosUrl } from "../src/routes/pages";
 import type { Ctx } from "../src/routes/common";
-import { env } from "./helpers";
+import { env, ORIGIN } from "./helpers";
 
 const WEB = "https://web.test";
 const TF = "https://testflight.apple.com/join/abcd1234";
@@ -119,5 +120,21 @@ describe("Get Kith", () => {
     const phone = await run(CONTACT_SCRIPT, html, "iphone");
     expect([phone.el("get").hidden, phone.el("invited").hidden]).toEqual([true, false]);
     expect(await (await run(CONTACT_SCRIPT, html, "mac")).tap()).toBe(GET_KITH_URL);
+  });
+});
+
+describe("GET /download on an iPhone", () => {
+  it("shows the store button when set, the words when not, never the Mac's", async () => {
+    const unset = await (await SELF.fetch(`${ORIGIN}/download`)).text();
+    const set = await (await downloadPage({ env: { ...env, KITH_IOS_URL: TF } } as unknown as Ctx)).text();
+    expect(unset).toContain(IOS_INVITE_ONLY);
+    expect(unset).not.toContain(TF);
+    expect(set).toContain(`<a class="btn" href="${TF}">Get Kith</a>`);
+    expect(set).not.toContain(IOS_INVITE_ONLY);
+    for (const [device, shown] of [["iphone", "main-ios"], ["ipad", "main-ios"], ["mac", "main-mac"]] as const) {
+      const p = await run(DOWNLOAD_SCRIPT, unset, device);
+      expect(["main-ios", "main-mac", "main-linux"].filter((id) => !p.el(id).hidden), device).toEqual([shown]);
+    }
+    expect((await run(DOWNLOAD_SCRIPT, unset, "windows")).el("unavailable").hidden).toBe(false);
   });
 });
