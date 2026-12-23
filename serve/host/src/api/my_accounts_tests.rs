@@ -263,3 +263,39 @@ async fn what_a_guest_reads_of_a_failed_connect_or_disconnect_is_plain() {
         }
     }
 }
+
+#[test]
+fn what_the_core_refuses_is_said_without_the_persons_id() {
+    use super::authority::CoreRefused;
+    use super::my_accounts::use_said;
+    for (core, said) in [
+        (
+            "the owner has not allowed p-7f3a to use their own accounts on designer",
+            "The owner has turned off using your own accounts on designer.",
+        ),
+        (
+            "p-7f3a is revoked or suspended: nothing is granted to designer@p-7f3a",
+            "That couldn't be changed just now. Try again in a moment.",
+        ),
+        ("designer is not shared with p-7f3a", "That couldn't be changed just now. Try again in a moment."),
+    ] {
+        let e = use_said(anyhow::Error::new(CoreRefused(core.to_owned())), "designer");
+        assert_eq!(format!("{e:#}"), said);
+        assert!(!format!("{e:#}").contains("p-7f3a"));
+    }
+    // what isn't the core's refusal is left as it was
+    let ours = "connect your account first, then turn it on for designer";
+    assert_eq!(use_said(anyhow::anyhow!(ours), "designer").to_string(), ours);
+}
+
+#[test]
+fn a_sign_in_that_just_landed_never_reads_failed_when_composio_cannot_be_asked() {
+    use super::my_accounts::row_state;
+    use crate::market::composio::guest::Seen;
+    let unasked = || Err(anyhow::anyhow!("Composio request failed"));
+    assert_eq!(row_state(&unasked(), true), "connected");
+    assert_eq!(row_state(&unasked(), false), "failed");
+    let expired = Seen { status: "expired".into(), email: None, read_only: true };
+    assert_eq!(row_state(&Ok(Some(expired)), true), "signedOut", "what Composio says still counts");
+    assert_eq!(row_state(&Ok(None), true), "failed");
+}

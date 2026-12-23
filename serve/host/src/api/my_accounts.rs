@@ -7,6 +7,7 @@
 //! one they connected (the core checks `by_person`). Nothing here names another person's profile, an unshared agent or a
 //! room. The guest's email is in their own `myAccounts` reply alone: the owner's reads carry service names only.
 
+use super::authority::CoreRefused;
 use super::devices::{Caller, NotAllowed, Principal, principal};
 use super::str_arg;
 use crate::hub::Hub;
@@ -64,7 +65,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 Ok(json!({"ok": true}))
             }
             .await
-            .map_err(say)?
+            .map_err(|e| say(use_said(e, agent)))?
         }
         "myAccountDisconnect" => {
             my_account_disconnect(hub, &core, &member()?, str_arg(&b, "connector")?).await.map_err(say_plain)?
@@ -98,6 +99,27 @@ const NOT_NOW: &str = "That didn't work just now. Try again in a little while, o
 
 fn plain(sentence: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(Plain(sentence.into()))
+}
+
+/// What a guest reads when the core refuses a use: the core's own words name them by id, so they only go to the log.
+pub(super) fn use_said(e: anyhow::Error, agent: &str) -> anyhow::Error {
+    let Some(refused) = e.downcast_ref::<CoreRefused>() else { return e };
+    tracing::warn!(error = %refused, "the core refused a guest's use of their own account");
+    if refused.to_string().contains("has not allowed") {
+        anyhow!("The owner has turned off using your own accounts on {agent}.")
+    } else {
+        anyhow!("That couldn't be changed just now. Try again in a moment.")
+    }
+}
+
+/// An account's state for the app. A sign-in that landed in this very call is connected, even if Composio can't be asked
+/// right after: `failed` there would read as a failed sign-in.
+pub(super) fn row_state(seen: &Result<Option<guest::Seen>>, just_landed: bool) -> &'static str {
+    match seen {
+        Ok(Some(s)) => state_of(&s.status),
+        Err(_) if just_landed => "connected",
+        _ => "failed",
+    }
 }
 
 /// An agent name as the tables hold it: one word, no `@`.
@@ -150,10 +172,12 @@ async fn my_accounts(hub: &Hub, core: &impl OwnCore, person: &str) -> Result<Val
         tracing::warn!(error = format!("{e:#}"), "couldn't finish deleting a guest's account");
     }
     let mut open: Vec<Pending> = Vec::new();
+    let mut landed: Vec<String> = Vec::new();
     for p in guest::pendings_of(&hub.store, &first) {
         match own_accounts::finish(&hub.store, core, &p).await {
             Ok(Finish::Open) => open.push(p),
-            Ok(_) => {}
+            Ok(Finish::Done) => landed.push(p.connector),
+            Ok(Finish::Failed) => {}
             Err(e) => {
                 tracing::warn!(error = format!("{e:#}"), "couldn't look at a guest's sign-in");
                 open.push(p);
@@ -184,8 +208,8 @@ async fn my_accounts(hub: &Hub, core: &impl OwnCore, person: &str) -> Result<Val
         have_any = true;
         let slot = guest::read_slot(&hub.store, &profile, &inc).ok().flatten();
         let seen = match &slot {
-            Some(s) => guest::seen(&hub.store, &s.account_id, &s.key_fp).await.ok().flatten(),
-            None => None,
+            Some(s) => guest::seen(&hub.store, &s.account_id, &s.key_fp).await,
+            None => Ok(None),
         };
         let used_by: Vec<String> = shared
             .iter()
@@ -198,10 +222,10 @@ async fn my_accounts(hub: &Hub, core: &impl OwnCore, person: &str) -> Result<Val
             .collect();
         let mut row = json!({
             "connector": connector, "name": name_of(&connector),
-            "state": seen.as_ref().map_or("failed", |s| state_of(&s.status)),
+            "state": row_state(&seen, landed.contains(&connector)),
             "usedBy": used_by,
         });
-        if let Some(email) = seen.and_then(|s| s.email) {
+        if let Some(email) = seen.ok().flatten().and_then(|s| s.email) {
             row["email"] = email.into();
         }
         accounts.push(row);
