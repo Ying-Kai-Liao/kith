@@ -1575,7 +1575,8 @@ async fn cut_off_work_is_not_sent_to_a_new_session(under_the_claim: bool) {
     assert_eq!(prompts(&rig).len(), asked_before + 1, "only the new message was prompted: {:?}", prompts(&rig));
     let lines = rig.hub.store.thread("a", &root, 500).unwrap();
     let told = lines.iter().filter_map(|e| e.data["text"].as_str()).collect::<Vec<_>>();
-    assert!(told.iter().any(|t| t.contains("The interrupted work was not resumed")), "{told:?}");
+    assert_eq!(told.iter().filter(|t| **t == UNFINISHED).count(), 1, "{told:?}");
+    assert!(!told.iter().any(|t| t.contains("so it was dropped")), "it stands in for that: {told:?}");
     assert!(!told.iter().any(|t| t.contains("goes on in a new session")), "{told:?}");
 }
 
