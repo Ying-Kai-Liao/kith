@@ -266,6 +266,8 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         | "linkCode"
         | "scheduleMessages"
         | "startChat"
+        | "registerDevice"
+        | "unregisterDevice"
         | "callAccept"
         | "callDecline"
         | "callGreet"
@@ -585,7 +587,17 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
         }
         "bot" => v["bot"]["id"].as_str().map(str::to_owned),
         "entry" => v["entry"]["botId"].as_str().or_else(|| v["entry"]["bot_id"].as_str()).map(str::to_owned),
-        "resync" => return Some(v),
+        // With `persons` (their agents changed, `people::resync_persons`): for those people alone, and the ids are
+        // never sent. Without, a plain "read again" for anyone.
+        "resync" => {
+            let Some(persons) = v.as_object_mut().and_then(|o| o.remove("persons")) else {
+                return Some(v);
+            };
+            let me = who?;
+            let named =
+                persons.as_array()?.iter().filter_map(Value::as_str).any(|p| p == me || ids.iter().any(|i| i == p));
+            return named.then_some(v);
+        }
         // A room turn waiting on an outside bot is for that bot alone.
         "turn" => return None,
         // Where a room's conversation stands: seen by whoever sees that room's entries, and never by a bot.
@@ -635,7 +647,8 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
 /// taking it out of a room, `botLeave` or a revoke stops them at once.
 pub fn event_for_bot(store: &Store, bot_id: &str, v: Value) -> Option<Value> {
     match v["type"].as_str()? {
-        "resync" => Some(v),
+        // One that names people is about their agents, never a bot's (`route`).
+        "resync" => v.get("persons").is_none().then_some(v),
         "turn" => {
             let room = v["room"].as_str()?;
             (v["botId"] == bot_id && crate::chat::group::is_room_member(store, room, bot_id)).then_some(v)

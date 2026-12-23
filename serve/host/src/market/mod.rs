@@ -221,7 +221,7 @@ pub fn update_connectors<T>(
     // The vault is the truth; a catalog that can't be written is put right the next time the vault opens.
     match catalog::write(store, &all) {
         Ok(entries) => {
-            mirror::refresh(&entries);
+            mirror::refresh(store, &entries);
             migrate::wake_for(&entries);
         }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the connector catalog"),

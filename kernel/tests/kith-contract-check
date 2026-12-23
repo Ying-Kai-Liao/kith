@@ -194,7 +194,8 @@ try:
         ('ls', 'ls', cmds['ls']['args'], T, {}),
         ('project-ls', 'projectLs', cmds['projectLs']['args'], T, {}),
         ('launch', 'launch', ['echo', '--launch-json', '-p', 'alpha'], alpha, {}),
-        ('launch-as-person', 'launch', ['echo', '--launch-json'], alpha, {'KITH_PERSON': 'sam', 'KITH_VIA': 'serve'}),
+        # -p as the host passes it: a person's run takes no project from its folder.
+        ('launch-as-person', 'launch', ['echo', '--launch-json', '-p', 'alpha'], alpha, {'KITH_PERSON': 'sam', 'KITH_VIA': 'serve'}),
         ('delegations', 'delegations', cmds['delegations']['args'], T, {}),
         ('new', 'new', [a.replace('{name}', 'gamma').replace('{description}', 'the gamma agent') for a in cmds['new']['args']], T, {}),
     ]

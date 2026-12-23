@@ -38,7 +38,8 @@ pub(crate) use responders::{responders, responders_in};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -873,9 +874,9 @@ fn wake_body(group: &BotConfig, conv: &Conversation, key: &str, generation: i64,
 
 /// The wake command (`kith-send-to`, beside kith-auth), tests point at a stub.
 #[cfg(test)]
-pub(crate) static TEST_SEND_TO: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+pub(crate) static TEST_SEND_TO: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-async fn send_to_bin() -> Option<std::path::PathBuf> {
+async fn send_to_bin() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(b) = TEST_SEND_TO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
         return Some(b);
@@ -1123,18 +1124,21 @@ fn member_prompt(
     out.push(String::new());
 
     let seen = hub.store.last_spoke(lane, &me.id);
+    // The folders the launch leaves out for being too old (`hq::split_room_files`); none at owner level.
+    let too_old: HashSet<PathBuf> =
+        crate::agent::hq::split_room_files(&hub.store, Some(basis)).too_old.into_iter().collect();
     let mut lines: Vec<String> = vec![];
     let mut header = format!("[Group chat: \"{}\" - with {peer_names}]", group.name);
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
         header = format!("[Group chat: \"{}\", in a thread - with {peer_names}]", group.name);
         if seen == 0 && !readable(hub, basis, stays, vec![root.clone()]).is_empty() {
-            lines.push(format!("(thread started on) {}", line(hub, group, &root, me)));
+            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old)));
         }
     }
     // Only what this turn may read: with people in the room, what every one of them can see; at owner level, nothing
     // written while any person was there (rule 3).
     for e in new_lines(hub, lane, me, basis, stays)? {
-        lines.push(line(hub, group, &e, me));
+        lines.push(line(hub, group, &e, me, &too_old));
     }
     out.push(header);
     // A secret handed to this agent here: its id and how to use it, never the value.
@@ -1145,6 +1149,9 @@ fn member_prompt(
         out.push("New messages in the room (oldest first):".into());
         out.extend(lines);
     }
+    if !too_old.is_empty() {
+        out.push(too_old_note().to_owned());
+    }
     out.push(String::new());
     out.push(format!(
         "It's your turn, {}. Reply to the room if you have something worth adding, or reply exactly \"{PASS}\" if you don't.",
@@ -1153,7 +1160,14 @@ fn member_prompt(
     Ok(out.join("\n"))
 }
 
-fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
+/// What a run is told when some of the chat's files were left out of what it may open, so it can say why.
+pub(crate) fn too_old_note() -> &'static str {
+    "Only the newest files of this chat can be opened here; older ones can't. If you are asked for one of those, say \
+     \"that file is too old to open here\"."
+}
+
+/// One entry as a member reads it. A file in a `too_old` folder is named without its path.
+fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
@@ -1167,6 +1181,12 @@ fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig) -> String {
             .into_iter()
             .flatten()
             .filter_map(|a| crate::chat::uploads::path_of(&root, a))
+            .map(|path| match (path.parent(), path.file_name()) {
+                (Some(dir), Some(name)) if too_old.contains(dir) => {
+                    PathBuf::from(format!("{}: too old to open here", name.to_string_lossy()))
+                }
+                _ => path,
+            })
             .collect();
         let files = if files.is_empty() { String::new() } else { crate::chat::uploads::prompt_suffix(&files) };
         return format!("User: {text}{files}");
@@ -1223,7 +1243,7 @@ mod tests {
         let since = since_last_user_message(hub, &conv).unwrap();
         assert_eq!(since.first().map(|e| e.id.clone()), Some(user.id), "the guest's ask is not the user's message");
         assert_eq!(
-            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice")),
+            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice"), &HashSet::new()),
             "Grok (bot guest): psst"
         );
         room.shutdown().await;
@@ -1260,6 +1280,65 @@ mod tests {
         room.shutdown().await;
     }
 
+    /// An upload folder of `group` holding `name`: its id.
+    fn attach(group: &BotConfig, name: &str) -> String {
+        use crate::chat::uploads;
+        let id = uuid::Uuid::new_v4().to_string();
+        uploads::append(&uploads::root(group), &id, name, 0, b"x", true, uploads::Uploader::Owner).unwrap();
+        id
+    }
+
+    /// The prompt of a turn with a person, whose newest join is 10, in a room where an owner message stamped `old_at`
+    /// carries `old.txt` and a later one carries `newer` more files; with it, `old.txt`'s path.
+    fn prompt_with_files(room: &Room, old_at: i64, newer: usize) -> (String, String) {
+        let hub = &room.hub;
+        let group = hub.store.bot(&room.group).unwrap().unwrap().config;
+        let lane = Lane::main(&room.group);
+        let say = |files: &[(String, &str)], origin: i64| {
+            let files: Vec<_> = files.iter().map(|(id, name)| json!({"id": id, "name": name, "size": 1})).collect();
+            let data = json!({"text": "t", "attachments": files});
+            hub.store.insert_entry_from_gen(&lane, EntryKind::User, 1, &data, 1, origin).unwrap();
+        };
+        let old = attach(&group, "old.txt");
+        say(&[(old.clone(), "old.txt")], old_at);
+        let files: Vec<_> = (0..newer).map(|_| (attach(&group, "new.txt"), "new.txt")).collect();
+        say(&files, 10);
+        let basis =
+            RoomBasis { room: room.group.clone(), people: vec!["sam".into()], room_gen: 10, join_gen: 10, floor: 10 };
+        let members = members(hub, &group);
+        let prompt = member_prompt(hub, &group, &members, &members[0], &lane, &basis, &[]).unwrap();
+        let path = crate::chat::uploads::root(&group).join(old).join("old.txt");
+        (prompt, path.display().to_string())
+    }
+
+    #[tokio::test]
+    async fn files_within_the_limit_are_all_named_by_path_with_no_note() {
+        let room = Room::new();
+        let (prompt, old) = prompt_with_files(&room, 10, crate::agent::hq::ROOM_FILES_MAX - 1);
+        assert!(prompt.contains(&old), "{prompt}");
+        assert!(!prompt.contains("too old"), "{prompt}");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_past_the_limit_is_named_as_too_old_and_the_agent_is_told_what_to_say() {
+        let room = Room::new();
+        let (prompt, old) = prompt_with_files(&room, 10, crate::agent::hq::ROOM_FILES_MAX);
+        assert!(!prompt.contains(&old), "{prompt}");
+        assert!(prompt.contains("- old.txt: too old to open here"), "{prompt}");
+        assert!(prompt.contains("say \"that file is too old to open here\""), "{prompt}");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_the_person_is_not_shown_is_not_called_too_old() {
+        let room = Room::new();
+        let (prompt, _) = prompt_with_files(&room, 9, crate::agent::hq::ROOM_FILES_MAX);
+        assert!(!prompt.contains("old.txt"), "{prompt}");
+        assert!(!prompt.contains("too old"), "{prompt}");
+        room.shutdown().await;
+    }
+
     #[test]
     fn mentions_pick_responders_and_no_mention_means_everyone() {
         let members = [bot("a", "Alice Chen"), bot("b", "Bob"), bot("c", "尼采課")];
@@ -1276,7 +1355,6 @@ mod tests {
 
     use crate::api::devices::Caller;
     use crate::hub::BotStatus;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     /// A host with kith agents `a` and `b` (a stand-in kernel, the scripted fixture agent) and a group of both.

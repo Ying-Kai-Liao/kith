@@ -19,7 +19,11 @@ impl Actor {
         // behind background work. Only what the agent itself sends, and answers to its questions, go on inside it.
         if self.off_turn.is_some() {
             match &cmd {
-                Cmd::SendFile { .. } | Cmd::Permission { .. } | Cmd::IdleFor(_) | Cmd::StopIdle(_) => {}
+                Cmd::SendFile { .. }
+                | Cmd::Permission { .. }
+                | Cmd::CardExpired { .. }
+                | Cmd::IdleFor(_)
+                | Cmd::StopIdle(_) => {}
                 Cmd::Stop => {
                     self.stop().await;
                     self.end_off_turn();
@@ -135,6 +139,7 @@ impl Actor {
                 let _ = reply.send(self.stop_idle().await);
             }
             Cmd::Permission { entry_id, option_id } => self.answer_permission(&entry_id, option_id).await,
+            Cmd::CardExpired { entry_id } => self.expire_permission(&entry_id).await,
             // A group lane's (see `Hub::send_cmd`): a room turn that runs finishes; the next one starts afresh.
             Cmd::NewSession if !self.is_main() => self.new_session_here(),
             Cmd::NewSession => {
@@ -406,11 +411,8 @@ impl Actor {
                             self.hub.routines.release(&self.cfg.id);
                         }
                         Err(error) => {
-                            self.finish_routine(
-                                crate::routines::Status::Failed,
-                                Some(format!("Could not start routine: {error:#}")),
-                                None,
-                            );
+                            let detail = self.routine_start_failure(&error);
+                            self.finish_routine(crate::routines::Status::Failed, Some(detail), None);
                         }
                     }
                     continue;
@@ -519,15 +521,24 @@ impl Actor {
             self.run_end(outcome, "start_failed", error.as_deref());
         }
         let status = if stopped { crate::routines::Status::Cancelled } else { crate::routines::Status::Failed };
-        self.finish_routine(status, Some(format!("Could not start routine: {e:#}")), None);
+        if self.active_routine.is_some() {
+            let detail = self.routine_start_failure(e);
+            self.finish_routine(status, Some(detail), None);
+        }
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
             self.notice("Stopped.", NoticeStyle::Info);
         } else if let Some(none) = e.downcast_ref::<crate::agent::backups::NoAccount>() {
-            self.notice(&none.0, NoticeStyle::Info);
+            let text = if self.cfg.person.is_some() {
+                tracing::warn!(bot = %self.cfg.id, error = %none.0, "out of usage");
+                none.0.for_person()
+            } else {
+                none.0.to_string()
+            };
+            self.notice(&text, NoticeStyle::Info);
         } else if let Some(refused) = e.downcast_ref::<crate::agent::hq::Refused>() {
             // The kernel said no for this person (not a member any more, or over their budget): it says why.
-            self.notice(&format!("Couldn't run this agent for you: {refused}"), NoticeStyle::Error);
+            self.notice(&crate::limits::refusal_notice(&self.hub.store, &self.cfg, &refused.0), NoticeStyle::Error);
             // At their budget: the owner gets a card in this chat to add to it.
             crate::limits::guest_refused(
                 self.hub.clone(),
@@ -541,8 +552,16 @@ impl Actor {
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
         } else if !self.invite_sign_in(e) {
-            // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
-            self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            if self.cfg.person.is_some() {
+                // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
+                tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start the agent");
+                self.tell_person(NoticeStyle::Error, |owner| {
+                    format!("Couldn't start the agent. Try again in a moment; if it keeps happening, tell {owner}.")
+                });
+            } else {
+                // `{:#}` keeps the reason ("starting `npx …`: EACCES"), not just "agent process exited".
+                self.notice(&format!("Couldn't start the agent: {e:#}"), NoticeStyle::Error);
+            }
         }
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
         // A host-native bot's refusal is final, like a Stop: its wake is dropped and its cards withdrawn, not offered
@@ -568,20 +587,58 @@ impl Actor {
     }
 
     /// When `e` asks for signing in: marks the harness signed out and puts a sign-in card in the
-    /// chat, which sends this turn's messages again once the user has signed in. Whether it did.
+    /// owner's chat (`requests::invite_agent_sign_in`), which sends this turn's messages again once the owner has
+    /// signed in. An invited person or a room is told it waits on the owner, once per wait. Whether it did.
     pub(super) fn invite_sign_in(&self, e: &anyhow::Error) -> bool {
         let backend = &self.cfg.backend;
         let Some(h) = crate::agent::backends::harness(backend).filter(|_| crate::agent::acp::needs_sign_in(e)) else {
             return false;
         };
         crate::agent::backends::set_signed_in(backend, Some(false));
-        let invited =
-            requests::invite_agent_sign_in(&self.hub, &self.cfg.id, &self.lane, backend, h.name, &self.turn_entries);
-        invited
-            .inspect_err(
-                |error| tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't ask to sign in"),
-            )
-            .is_ok()
+        // A room's turns hold no messages, so nothing of theirs goes out again.
+        let entries: &[String] = if self.is_room_actor() { &[] } else { &self.turn_entries };
+        match requests::invite_agent_sign_in(&self.hub, &self.cfg, &self.lane, backend, h.name, entries) {
+            Ok(new) => {
+                if new && self.cfg.person.is_some() {
+                    let (name, again) = (h.name, !entries.is_empty());
+                    self.tell_person(NoticeStyle::Info, move |owner| requests::waiting_line(owner, name, again));
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't ask to sign in");
+                false
+            }
+        }
+    }
+
+    /// [`Self::notice`] for an invited person or a room, with a line that names the owner: the name has to be read, so
+    /// the line is written from a task, in the lane and turn of now.
+    pub(super) fn tell_person(&self, style: NoticeStyle, words: impl FnOnce(&str) -> String + Send + 'static) {
+        let hub = self.hub.clone();
+        let agent = self.cfg.hq_agent.as_deref().unwrap_or_default().to_owned();
+        let mut data = json!({"style": style});
+        let (lane, turn, stamp) = if let Some(turn) = self.turn {
+            data["author"] = self.cfg.id.clone().into();
+            (self.lane.clone(), turn, self.turn_stamp())
+        } else {
+            (self.home.clone(), hub.store.max_turn(&self.home.chat), None)
+        };
+        tokio::spawn(async move {
+            let owner = hub.owner_name(&agent).await.unwrap_or_else(|| "the owner".into());
+            data["text"] = words(&owner).into();
+            hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
+        });
+    }
+
+    /// A routine that couldn't start says why in its run's notice, which an invited person reads in their chat: for
+    /// them it carries none of the error.
+    fn routine_start_failure(&self, e: &anyhow::Error) -> String {
+        if self.cfg.person.is_none() {
+            return format!("Could not start routine: {e:#}");
+        }
+        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}"), "couldn't start a routine");
+        "Could not start routine.".into()
     }
 
     pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {

@@ -315,7 +315,7 @@ test('owner helper falls back to its MEMORY.md when the load fails', async () =>
 })
 
 test('a person helper gets the person memory and none of the owner\'s', async () => {
-  const t = setup({ KITH_PERSON: 'mia', KITH_OWNER: '0' },
+  const t = setup({ KITH_PERSON: 'mia', KITH_OWNER: '0', KITH_PROJECT: 'kith' },
     withFacets({ allowed: 1, owner: 0, person: 'mia', rooms: ['r1'] }, '<memory>MIA-NOTES</memory>'))
   const started = await spawnHelper(t)
   expect(started.prompt).toContain('MIA-NOTES')
@@ -331,6 +331,40 @@ test('a person helper gets the person memory and none of the owner\'s', async ()
   await t.fire('classic.SubagentStop', { agent_id: 'a1', last_assistant_message: 'Report: mia done' })
   expect(readFileSync(join(t.agents, 'builder/memory/people/mia/sessions/kith.md'), 'utf8')).toContain('mia done')
   expect(readFileSync(join(t.agents, 'builder/memory/sessions/kith.md'), 'utf8')).toBe('OWNER-SESSION')
+})
+
+test('a person helper gets only the run\'s own project, never one named in the prompt or found from the folder', async () => {
+  const cases: [string | undefined, string, string][] = [
+    // KITH_PROJECT of the run, the name in the prompt, the helper's project
+    ['site', 'shop', ''], [undefined, 'shop', ''], ['site', 'site', 'site'], ['site', '', 'site'], [undefined, '', ''],
+  ]
+  for (const [own, named, want] of cases) {
+    for (const person of ['mia', 'bot-ab12', '../x']) {
+      const t = setup({ KITH_PERSON: person, KITH_OWNER: '0', ...(own ? { KITH_PROJECT: own } : {}) },
+        withFacets({ allowed: 1, owner: 0, person, rooms: [] }, 'NOTES'))
+      await t.fire('session.start', { cwd: t.root })
+      const spawn = t.handlers['agent.spawn'][0]
+      const prompt = (named ? `<kith project="${named}"/>\n` : '') + 'do the thing'
+      const started = await spawn(t.$, { subagentType: 'kith:builder', prompt, cwd: t.root }, async (x: any) => ({ agentId: 'a1', prompt: x.prompt }))
+      expect(started.prompt).toContain(`<session project="${want || 'none'}"`)
+      expect(started.prompt).not.toContain('<kith project')
+      for (const f of t.calls.filter((c) => c.join(' ').includes('kith_facets'))) expect(f[f.indexOf('--project') + 1]).toBe(want)
+      await t.fire('classic.SubagentStop', { agent_id: 'a1', last_assistant_message: 'done' })
+      // the folder is never asked, at spawn or at stop
+      expect(t.calls.some((c) => c[0].endsWith('/bin/project-id') && !c[1]?.startsWith('--'))).toBe(false)
+    }
+  }
+})
+
+test('the owner\'s helper still takes a named project, else the folder\'s', async () => {
+  for (const [named, want] of [['shop', 'shop'], ['', 'kith']]) {
+    const t = setup({ KITH_PROJECT: 'site' }, withFacets(null, 'X'))
+    await t.fire('session.start', { cwd: t.root })
+    const spawn = t.handlers['agent.spawn'][0]
+    const prompt = (named ? `<kith project="${named}"/>\n` : '') + 'do the thing'
+    const started = await spawn(t.$, { subagentType: 'kith:builder', prompt, cwd: t.root }, async (x: any) => ({ agentId: 'a1', prompt: x.prompt }))
+    expect(started.prompt).toContain(`<session project="${want}"`)
+  }
 })
 
 test('a bot guest helper is loaded as a guest', async () => {

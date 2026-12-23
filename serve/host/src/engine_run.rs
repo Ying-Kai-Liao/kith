@@ -481,7 +481,7 @@ pub async fn run(a: Args) -> Result<i32> {
         task: task.clone(),
         fresh_task: Some(instructions_first(&prompt, &task)),
         resume,
-        effort: Some(if effort == "max" { "xhigh".to_owned() } else { effort }).filter(|e| !e.is_empty()),
+        effort: Some(effort).filter(|e| !e.is_empty()),
         env_remove: run_vars(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())),
         timeout: TIMEOUT,
         approve,
