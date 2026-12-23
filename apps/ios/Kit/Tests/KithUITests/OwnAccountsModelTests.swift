@@ -19,7 +19,12 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     var disconnected: [String] = []
     var sets: [String] = []
     var shares: [HostContract.GuestShare] = []
+    /// Run while a call is in flight, for what happens on the screen meanwhile.
+    var duringConnect: (@Sendable () async -> Void)?
+    var duringRead: (@Sendable () async -> Void)?
 
+    func whileConnecting(_ run: @escaping @Sendable () async -> Void) { duringConnect = run }
+    func whileReading(_ run: @escaping @Sendable () async -> Void) { duringRead = run }
     func setMine(_ value: HostContract.MyAccounts) { mine = value }
     func setScript(_ value: [HostContract.MyAccounts]) { script = value }
     func failUse(_ agent: String) { useFails.insert(agent) }
@@ -28,10 +33,12 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     func setShares(_ value: [HostContract.GuestShare]) { shares = value }
 
     func myAccounts() async throws -> HostContract.MyAccounts {
+        await duringRead?()
         if script.count > 1 { return script.removeFirst() }
         return script.first ?? mine
     }
     func myAccountConnect(connector: String) async throws -> HostContract.MyAccountLink {
+        await duringConnect?()
         if let connectError { throw connectError }
         connects += 1
         return .init(connector: connector, url: link())
@@ -56,6 +63,11 @@ private func account(_ state: HostContract.OwnAccountState, email: String? = "be
 }
 
 private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent] { pairs.map { .init(agent: $0.0, allowed: $0.1) } }
+
+@MainActor
+private final class Opened {
+    var urls: [URL] = []
+}
 
 @MainActor
 @Suite struct OwnAccountsModelTests {
@@ -295,6 +307,22 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         await m.signIn?.value
         #expect(await host.connects == 1)
         #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
+    }
+
+    @Test func aSheetClosedWhileThePageIsBeingMadeNeverOpensIt() async {
+        // Closed while the host makes the page, and while the accounts are read after it.
+        for duringRead in [false, true] {
+            let host = FakeHost()
+            await host.setScript([connecting()])
+            let m = model(host)
+            let close: @Sendable () async -> Void = { await m.stop() }
+            if duringRead { await host.whileReading(close) } else { await host.whileConnecting(close) }
+            let opened = Opened()
+            m.begin { opened.urls.append($0) }
+            await m.signIn?.value
+            #expect(opened.urls.isEmpty)
+            #expect(m.phase == .intro)
+        }
     }
 
     @Test func tappingContinueTwiceMakesOneSignIn() async {
