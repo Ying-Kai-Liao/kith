@@ -14,6 +14,7 @@ use crate::hub::Hub;
 use crate::remote::push::{self, AlertKind};
 use crate::store::{BotConfig, Entry, EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
+use chrono::{Datelike, Months, NaiveDate};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -339,7 +340,9 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
         }
         let spent = dollars(&people["people"][&person]);
         let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
-        let card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
+        let mut card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        add_reset_and_owner(&mut card, hub.owner_name(&agent).await, chrono::Local::now().date_naive());
         if let Some(mut open) = open_card(&hub, &lane, "person") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
@@ -369,6 +372,46 @@ fn refused_at(refused: &str) -> Option<&'static str> {
     }
 }
 
+/// The 1st of the month after `today`: when the monthly limits start again.
+fn next_month(today: NaiveDate) -> NaiveDate {
+    today.with_day(1).and_then(|first| first.checked_add_months(Months::new(1))).unwrap_or(today)
+}
+
+/// What a guest's limit card tells the apps beyond its numbers: the day the limit resets (the host's local month, a
+/// plain date) and the owner's name, left out when kith-auth has none.
+fn add_reset_and_owner(card: &mut Value, owner_name: Option<String>, today: NaiveDate) {
+    card["limit"]["resets"] = next_month(today).format("%Y-%m-%d").to_string().into();
+    if let Some(name) = owner_name {
+        card["ownerName"] = name.into();
+    }
+}
+
+/// What the chat says about a run the kernel refused (`refused`, its text). At a limit the guest reads plain words,
+/// with no person id or command; any other refusal is the kernel's own. It doesn't say the owner was asked: the card is
+/// made later, on its own task, and may not be made at all.
+pub fn refusal_notice(store: &crate::store::Store, bot: &BotConfig, refused: &str) -> String {
+    let bot_chat = bot.person.as_deref().is_some_and(|p| store.bot_guest_of_person(p).is_some());
+    notice_text(refused, bot_chat, chrono::Local::now().date_naive())
+}
+
+/// [`refusal_notice`] for a given day; `bot_chat` when the chat is a bot guest's, whose limit is not "yours".
+fn notice_text(refused: &str, bot_chat: bool, today: NaiveDate) -> String {
+    let limit = refused
+        .split_once("of their $")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|amount| amount.parse::<f64>().ok());
+    let (Some(kind), Some(limit)) = (refused_at(refused), limit) else {
+        return format!("Couldn't run this agent for you: {refused}");
+    };
+    let (limit, month) = (money(limit), today.format("%B"));
+    let used = match kind {
+        "personAll" if !bot_chat => format!("You've used your {limit} for {month}."),
+        "person" if !bot_chat => format!("You've used your {limit} for {month} with this agent."),
+        _ => format!("The {limit} limit for {month} is used up."),
+    };
+    format!("{used} It resets on {}. The owner can raise it.", next_month(today).format("%-d %B"))
+}
+
 /// A guest stopped at their limit over all their agents: the same card as a per-agent one, raising that limit.
 ///
 /// A member's bot guest spends against its parent's cap, so the card names the parent and raises the parent's cap
@@ -386,6 +429,8 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
         if cap <= 0.0 {
             return;
         }
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        let owner_name = hub.owner_name(&agent).await;
         if let Some(mut open) = open_card(&hub, &lane, "personAll") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
@@ -405,6 +450,7 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
         if let Some(bot_name) = &holder.bot {
             bot_card_words(&mut card, bot_name, &name, cap, state["month"].as_str());
         }
+        add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
         }
@@ -455,14 +501,17 @@ fn bots_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<S
         if cap <= 0.0 {
             return;
         }
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        let owner_name = hub.owner_name(&agent).await;
         if let Some(mut open) = open_card(&hub, &lane, "bots") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
             return;
         }
         let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
-        let card =
+        let mut card =
             bots_card(&bot.id, &agent, &person, &name, dollars(&state["spent"]), cap, state["month"].as_str(), &ids);
+        add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
         }
