@@ -323,9 +323,12 @@ async fn create_invite_makes_the_person_the_grants_and_the_cloud_record() {
     let link = made["appLink"].as_str().unwrap();
     let scheme = crate::environment::URL_SCHEME;
     let query = link.strip_prefix(&format!("{scheme}://invite?")).unwrap();
-    // The shared link is the web one when there is a web origin, else the cloud's page, else the app link.
-    let shared = [&made["webLink"], &made["pageLink"], &made["appLink"]].into_iter().find(|v| !v.is_null()).unwrap();
+    // The shared link is the cloud's page when there is one (it opens the installed app), else the web one, else the app link.
+    let shared = [&made["pageLink"], &made["webLink"], &made["appLink"]].into_iter().find(|v| !v.is_null()).unwrap();
     assert_eq!(&made["link"], shared);
+    if !made["pageLink"].is_null() {
+        assert_eq!(made["link"], made["pageLink"], "with a cloud, the shared link is the page that opens the app");
+    }
     match made["webLink"].as_str() {
         Some(web) => {
             let frag = web.split_once("/join#").unwrap().1;
