@@ -628,25 +628,6 @@ impl Actor {
         });
     }
 
-    /// [`Self::notice`] for an invited person or a room, with a line that names the owner: the name has to be read, so
-    /// the line is written from a task, in the lane and turn of now.
-    pub(super) fn tell_person(&self, style: NoticeStyle, words: impl FnOnce(&str) -> String + Send + 'static) {
-        let hub = self.hub.clone();
-        let agent = self.cfg.hq_agent.as_deref().unwrap_or_default().to_owned();
-        let mut data = json!({"style": style});
-        let (lane, turn, stamp) = if let Some(turn) = self.turn {
-            data["author"] = self.cfg.id.clone().into();
-            (self.lane.clone(), turn, self.turn_stamp())
-        } else {
-            (self.home.clone(), hub.store.max_turn(&self.home.chat), None)
-        };
-        tokio::spawn(async move {
-            let owner = hub.owner_name(&agent).await.unwrap_or_else(|| "the owner".into());
-            data["text"] = words(&owner).into();
-            hub.add_entry_from(&lane, EntryKind::Notice, turn, &data, stamp);
-        });
-    }
-
     /// A routine that couldn't start says why in its run's notice, which an invited person reads in their chat: for
     /// them it carries none of the error.
     fn routine_start_failure(&self, e: &anyhow::Error) -> String {
