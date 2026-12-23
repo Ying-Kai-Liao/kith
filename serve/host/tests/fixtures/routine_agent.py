@@ -40,6 +40,11 @@ def prompt(request, stop):
     log("resumed" if resumed else "started", sid, text)
     block = re.search(r"BLOCK\[([^]]+)\]", text)
     if block:
+        if block[1] == "user" and not resumed:
+            # A person's message the engine has begun on: the host's send record is `received` from this sign on, so a restart
+            # resumes the turn. Without a sign it would show the message "may not have been sent" with a retry instead.
+            send({"method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "working"}}}})
         while not pathlib.Path("release-" + block[1]).exists():
             if stop.wait(0.01) and "IGNORE_CANCEL" not in text:
                 send({"id": request["id"], "result": {"stopReason": "cancelled"}})

@@ -250,3 +250,28 @@ async fn the_engine_asking_for_permission_is_the_first_sign() {
     std::fs::write(rig.dir.join("a/release"), "").unwrap();
     rig.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_routine_cut_off_before_its_prompt_was_written_is_lost_and_one_that_may_have_been_written_resumes() {
+    for (step, lost, inflight) in [("starting", true, Some("")), ("sending", false, None)] {
+        let mut rig = Rig::new();
+        let record = json!({"step": step, "chat": "a", "thread": null, "turn": 1, "session": null, "pid": null,
+            "entries": [], "at": now_ms()});
+        rig.store().kv_set("sendrec.turn.a", &record.to_string()).unwrap();
+        rig.store().kv_set("turn.inflight.a", "1").unwrap();
+        // `recover` alone: the actor would read (and take) the lost mark on its start.
+        crate::agent::bot::recover_sends(&Hub::new(
+            rig.store.take().unwrap(),
+            "test-host".into(),
+            crate::remote::identity::Identity::load_or_create(&rig.dir).unwrap(),
+            "test-token".into(),
+            19224,
+        ));
+        let again = Store::open(&rig.dir.join("test.db")).unwrap();
+        assert_eq!(again.kv_get("sendrec.lost.a").is_some(), lost, "{step}");
+        assert_eq!(again.kv_get("sendrec.turn.a"), None, "{step}");
+        assert_eq!(again.kv_get("turn.inflight.a").as_deref().filter(|v| v.is_empty()), inflight, "{step}");
+        rig.store = Some(again);
+        rig.shutdown().await;
+    }
+}

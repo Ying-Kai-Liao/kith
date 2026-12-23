@@ -12,8 +12,8 @@
 //!
 //! At host start (`recover`): `starting` shows "This wasn't sent" and `sending` "This may not have been sent", each on the
 //! message with a retry (`retry`); `received` resumes as it always did (`RESUME_PROMPT`). Nothing is resent by itself and
-//! nothing is dropped by age. A turn with no message of the person's (a routine, an ask) has its record turned into a `lost`
-//! mark the actor reads on start (`take_lost`); a room turn's is read by the room (`room_turn_state`).
+//! nothing is dropped by age. A turn with no message of the person's (a routine, an ask) whose prompt was never written has its
+//! record turned into a `lost` mark the actor reads on start (`take_lost`); one that may have been written resumes as before; a room turn's is read by the room (`room_turn_state`).
 //!
 //! A message shows as `status: "failed"` (a word every app knows) with `data.send = {state, text, group}`; an app that
 //! does not know `send` shows a failed message. `retry` is a compare-and-set on the held record, so two devices make one
@@ -218,9 +218,17 @@ pub fn recover(hub: &Hub) {
             let _ = store.kv_delete(&key);
             continue;
         };
+        // A turn with none of a person's messages (a routine, an ask) whose prompt may have been written resumes as it always
+        // did: the engine has what it was given, and the resume prompt says to go on. Only one never written is lost.
+        let nothing_of_theirs = carried(store, &rec.entries).is_empty();
         match rec.step {
             // The engine had it: the turn resumes as it always did.
             Step::Received => {
+                if let Err(error) = store.kv_delete(&key) {
+                    tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
+                }
+            }
+            Step::Sending if nothing_of_theirs => {
                 if let Err(error) = store.kv_delete(&key) {
                     tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
                 }
