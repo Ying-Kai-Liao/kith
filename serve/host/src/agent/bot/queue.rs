@@ -581,7 +581,7 @@ impl Actor {
     /// the line is written from a task, in the lane and turn of now.
     pub(super) fn tell_person(&self, style: NoticeStyle, line: impl FnOnce(&str) -> String + Send + 'static) {
         let hub = self.hub.clone();
-        let agent = self.cfg.hq_agent.clone().unwrap_or_default();
+        let agent = self.cfg.hq_agent.as_deref().unwrap_or_default().to_owned();
         let mut data = json!({"style": style});
         let (lane, turn, stamp) = if let Some(turn) = self.turn {
             data["author"] = self.cfg.id.clone().into();
