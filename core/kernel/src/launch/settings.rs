@@ -135,6 +135,9 @@ pub struct Input<'a> {
     pub caller_mode: &'a str,
     /// The project the run is in (`""` for none).
     pub project: &'a str,
+    /// The project of the working folder (empty: none; an error: it could not be checked), which only narrows a run for
+    /// anyone but the owner; `project` is what a run is in.
+    pub folder_project: Result<&'a str, &'a str>,
     /// The folders of the project chain that exist on this Mac, `~` already expanded (see `project_dirs`).
     pub project_dirs: &'a [String],
     /// `$PWD`.
@@ -893,6 +896,26 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             ));
             cwd.clone_from(&f.files);
         }
+    }
+    // The working folder is readable whole, so a run for anyone but the owner does not stay in the folder of a project it
+    // was not given, nor in one whose project could not be checked. Their own files may lie inside a project (the Kith
+    // folder in a repo): they stay there.
+    let refused = match i.folder_project {
+        Ok(p) if !p.is_empty() && p != i.project => Some(format!(
+            "working directory {cwd} belongs to a project this run wasn't given"
+        )),
+        Err(why) => Some(format!(
+            "could not check which project working directory {cwd} belongs to ({why})"
+        )),
+        Ok(_) => None,
+    };
+    if let Some(refused) = refused
+        && !owner
+        && i.claude
+        && !realpath(Path::new(&cwd)).starts_with(realpath(Path::new(&f.files)))
+    {
+        warnings.push(format!("kith: {refused}; working in {}", f.files));
+        cwd.clone_from(&f.files);
     }
     if !owner && i.claude {
         let uh = s(i.user_home);
