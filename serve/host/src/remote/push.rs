@@ -167,6 +167,10 @@ fn seal_for(hub: &Hub, t: &PushTicket, secret: &str) -> Option<String> {
 #[cfg(test)]
 pub static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Who a chat alert was pushed to, for tests: (chat id, device key).
+#[cfg(test)]
+pub static PUSHED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// `bot` is the chat the alert opens; `from` is the member bot speaking when that chat is a group.
 pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body: &str, kind: AlertKind) {
     #[cfg(test)]
@@ -205,6 +209,8 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
         if device_person != bot.person {
             continue;
         }
+        #[cfg(test)]
+        PUSHED.locked().push((bot.id.clone(), t.device_key.clone()));
         let mut data = json!({"botId": bot.id, "computerId": computer_id, "ctx": t.ctx});
         if let Some(sealed) = seal_for(hub, &t, &secret) {
             data["sealed"] = sealed.into();
