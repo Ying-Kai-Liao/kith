@@ -1795,3 +1795,13 @@ async fn a_failed_turn_shows_the_error_to_the_owner_alone() {
         }
     }
 }
+
+/// No account left: the core's text names accounts, so an invited person or a room reads a fixed line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_with_no_account_left_reads_no_account() {
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    rig.w().exhausted = true;
+    rig.send("a", "nothing").await;
+    rig.until("the text", |r| r.noticed("a", "out of usage")).await;
+    assert_eq!(rig.texts("a", "notice"), ["The agent is out of usage. Try again later."]);
+}

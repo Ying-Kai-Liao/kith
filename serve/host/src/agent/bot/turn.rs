@@ -558,6 +558,13 @@ impl Actor {
                 let tail = self.exit_tail.take().filter(|t| !t.is_empty());
                 if let Some(text) = self.exhausted.take() {
                     // Every account for this agent is out of usage: say who and until when, not the adapter's error.
+                    // A person or a room reads no account.
+                    let text = if self.cfg.person.is_some() {
+                        tracing::warn!(bot = %self.cfg.id, error = %text, "out of usage");
+                        text.for_person()
+                    } else {
+                        text.to_string()
+                    };
                     self.notice(&text, NoticeStyle::Info);
                 } else if self.throttle(done) {
                     self.notice(THROTTLED, NoticeStyle::Info);
