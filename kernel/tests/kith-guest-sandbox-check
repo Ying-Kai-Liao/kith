@@ -189,6 +189,9 @@ import json,sys
 t=sys.stdin.read().strip()
 print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
   expect "$who: tool fence: an unknown tool, the artifact tools and cloud tasks are refused; Read passes" "$(tool BrandNewTool) $(tool Artifact) $(tool RemoteTrigger) $(tool Read)" "deny deny deny allow"
+  # WebFetch passes the list and is then judged by its address (literal ones, so nothing is looked up).
+  web() { printf '{"tool_name":"WebFetch","tool_input":{"url":"%s"}}' "$1" | (cd "$T" && sh -c "$TOOLS") | grep -c '"deny"'; }
+  expect "$who: web fence: WebFetch of a local address is refused, of a public one passes" "$(web http://127.0.0.1:8080/) $(web http://192.168.1.1/) $(web https://1.1.1.1/)" "1 1 0"
   BROKEN=${TOOLS//kith_toolfence.py/no-such-toolfence.py}; BROKEN=${BROKEN// kernel toolfence/ kernel no-such-toolfence}
   expect "$who: tool fence: a hook that cannot run refuses" "$(printf '{"tool_name":"Read"}' | (cd "$T" && /bin/sh -c "$BROKEN") | grep -c '"deny"')" 1
   expect "$who: the account tools are not even offered" "$(q "$S" 'all(t in s["permissions"]["deny"] for t in ["Artifact", "RemoteTrigger", "ListAgents", "SendMessage", "CronCreate"])')" True

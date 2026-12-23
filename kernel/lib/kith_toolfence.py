@@ -9,7 +9,12 @@ passes and everything else is refused. The same rule as core/kernel/src/toolfenc
 Fails closed: a payload that cannot be read is refused.
 """
 import json
+import os
 import sys
+
+# -I leaves the script's folder off the path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import kith_webfence  # noqa: E402
 
 # The built-in tools such a run may call. Agent and Task are not here: allowed() looks at their input.
 ALLOWED = frozenset("""AskUserQuestion Bash BashOutput KillShell Edit MultiEdit EnterPlanMode ExitPlanMode Glob Grep LS
@@ -45,9 +50,13 @@ def check(payload):
     tool = payload.get("tool_name") if isinstance(payload, dict) else None
     if not isinstance(tool, str) or not tool:
         return deny(COULD_NOT_RUN)
-    if allowed(tool, payload.get("tool_input")):
-        return None
-    return deny(tool + REFUSAL)
+    given = payload.get("tool_input")
+    if not allowed(tool, given):
+        return deny(tool + REFUSAL)
+    # A listed tool, but it fetches outside the sandbox: its address is judged too.
+    if tool == "WebFetch" and not kith_webfence.allowed(given):
+        return deny(kith_webfence.REFUSAL)
+    return None
 
 
 def main(argv):

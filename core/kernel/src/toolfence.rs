@@ -7,6 +7,7 @@
 use serde_json::Value;
 
 use crate::readfence::deny;
+use crate::webfence;
 
 const COULD_NOT_RUN: &str = "the tool check could not run, so this call is refused";
 /// Follows the tool's name in a refusal. The second sentence: a model told "no" may still say it arranged the thing.
@@ -92,10 +93,14 @@ pub fn run(stdin: &[u8]) -> String {
     }) else {
         return deny(COULD_NOT_RUN);
     };
-    if allowed(tool, call.get("tool_input")) {
-        String::new()
-    } else {
+    let input = call.get("tool_input");
+    if !allowed(tool, input) {
         deny(&format!("{tool}{REFUSAL}"))
+    } else if tool == "WebFetch" && !webfence::allowed(input, &webfence::system) {
+        // A listed tool, but it fetches outside the sandbox: its address is judged too.
+        deny(webfence::REFUSAL)
+    } else {
+        String::new()
     }
 }
 
@@ -149,7 +154,8 @@ mod tests {
             "WebSearch",
             "Write",
         ] {
-            assert_eq!(call(t, &json!({})), "", "{t}");
+            // WebFetch passes only with a public address.
+            assert_eq!(call(t, &json!({"url": "https://1.1.1.1/"})), "", "{t}");
         }
     }
 
