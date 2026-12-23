@@ -174,7 +174,6 @@ public struct OwnAccountConnectSheet: View {
     let done: () -> Void
     @Environment(\.openURL) private var openURL
     @Environment(\.dismissModal) private var dismiss
-    @State private var polling: Task<Void, Never>?
 
     public init(model: OwnAccountConnectModel, owner: String, computer: String, name: @escaping (String) -> String, done: @escaping () -> Void) {
         self.model = model
@@ -199,7 +198,7 @@ public struct OwnAccountConnectSheet: View {
             }
         }
         .background(Palette.background)
-        .onDisappear { polling?.cancel(); done() }
+        .onDisappear { model.stop(); done() }
     }
 
     private var starting: Bool { model.phase == .starting }
@@ -262,19 +261,19 @@ public struct OwnAccountConnectSheet: View {
         }
     }
 
-    private func begin() {
-        polling?.cancel()
-        polling = Task { await model.start { openURL($0) } }
-    }
+    private func begin() { model.begin { openURL($0) } }
 
     private func waiting(_ url: URL) -> some View {
         let long: Bool = { if case .tooLong = model.phase { true } else { false } }()
         return CardForm {
             CardSection(footer: long ? nil : "This updates by itself when you're done.") {
-                Text(long ? "Still waiting. Open the sign-in page again, or close this and try later." : "Sign in to \(service.name) in your browser.")
+                Text(long ? OwnAccountWords.stillWaiting : "Sign in to \(service.name) in your browser.")
                     .foregroundStyle(Palette.text)
-                Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
-                if !long {
+                if long {
+                    // A new page: the old address may be spent, and the host makes a fresh one on every start.
+                    Button("Try again", systemImage: "arrow.clockwise") { begin() }.buttonStyle(.secondary)
+                } else {
+                    Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
                     HStack(spacing: 8) {
                         Spinner()
                         Text("Waiting for Google…").foregroundStyle(Palette.secondary)

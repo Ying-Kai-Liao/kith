@@ -233,6 +233,9 @@ public final class OwnAccountConnectModel {
     public private(set) var refusal: String?
     /// A second try at the agents a dropped connection missed is in flight.
     public private(set) var retrying = false
+    /// The sign-in that is running, from the tap until it ends.
+    public private(set) var signIn: Task<Void, Never>?
+    private var signingIn = false
 
     private let host: any OwnAccountsHost
     private let pause: @Sendable () async -> Void
@@ -254,6 +257,20 @@ public final class OwnAccountConnectModel {
     /// The screenshots show a phase without a host to reach it.
     func demoSet(_ phase: Phase) { self.phase = phase }
     #endif
+
+    /// The buttons' way in. Taken at the tap, not when the task first runs, so a second tap starts nothing and never
+    /// cancels the first one's request.
+    public func begin(open: @escaping @MainActor (URL) -> Void) {
+        guard !signingIn else { return }
+        signingIn = true
+        signIn = Task {
+            await start(open: open)
+            signingIn = false
+        }
+    }
+
+    /// The sheet is gone: stop waiting.
+    public func stop() { signIn?.cancel() }
 
     /// "Continue to Google" (and Try again): asks for the sign-in page, hands it to `open`, then waits for the host to see it finish.
     public func start(open: @MainActor (URL) -> Void) async {
@@ -475,6 +492,7 @@ public enum OwnAccountWords {
     public static func connected(_ used: [String]) -> String {
         used.isEmpty ? "Connected." : "Connected. \(list(used)) can read your Drive now."
     }
+    public static let stillWaiting = "Still waiting. Try again for a new sign-in page, or close this and try later."
     public static let connectedNoAgent = "Connected, but no agent can use it yet."
     public static func notReached(computer: String) -> String { "Couldn't reach \(computer)." }
 
