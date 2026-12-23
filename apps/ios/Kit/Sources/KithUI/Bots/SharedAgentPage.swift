@@ -47,6 +47,7 @@ struct SharedAgentPage: View {
             }
         }
         .ownToast($toast)
+        .ownAccountsRefresh(accounts)
         .kithSheet(isPresented: $showConnect) {
             if let connecting {
                 OwnAccountConnectSheet(model: connecting, owner: owner, computer: model.hostName, name: agentName) { Task { await accounts?.load() } }

@@ -500,6 +500,45 @@ private final class Sheet {
 }
 
 @MainActor
+@Suite struct OwnAccountWatchTests {
+    private func list(_ state: HostContract.OwnAccountState) -> HostContract.MyAccounts {
+        .init(accounts: [account(state)], agents: agents(("designer", true)))
+    }
+
+    @Test func itReadsUntilTheSignInIsNoLongerWaiting() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting), list(.connecting), list(.connected)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await model.watch(maxPolls: 10, pause: {})
+        #expect(await host.reads == 3)
+        #expect(model.state(agent: "designer", connector: drive) == .connected(email: "ben.l@example.com", using: false))
+    }
+
+    @Test func itStopsAfterTheLastRead() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await model.watch(maxPolls: 3, pause: {})
+        #expect(await host.reads == 4)
+    }
+
+    @Test func aFailedReadIsSaidUntilTheNextGoodOne() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await host.failRead(HostError.unreachable)
+        await model.load()
+        #expect(model.error != nil)
+        await host.failRead(nil)
+        await model.load()
+        #expect(model.error == nil)
+    }
+}
+
+@MainActor
 @Suite struct GuestAccountsModelTests {
     private func share(_ on: Bool, services: [String] = []) -> HostContract.GuestShare {
         .init(agent: "designer", person: "ben", ownAccounts: on, services: services)

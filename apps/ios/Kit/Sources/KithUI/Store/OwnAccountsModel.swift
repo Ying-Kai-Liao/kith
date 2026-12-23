@@ -174,6 +174,19 @@ public final class OwnAccountsModel {
         (error as? HostError).flatMap { $0.isTransient ? nil : $0.errorDescription }
     }
 
+    public var waitingOnGoogle: Bool { accounts.contains { $0.state == .connecting } }
+
+    /// Reads again while a sign-in is waiting on Google, so "Waiting for Google…" ends by itself. The screen cancels it
+    /// when it goes out of sight.
+    public func watch(maxPolls: Int = 90, pause: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) async {
+        for _ in 0..<maxPolls {
+            guard waitingOnGoogle else { return }
+            await pause()
+            if Task.isCancelled { return }
+            await load()
+        }
+    }
+
     static func say(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? "Couldn't reach the computer. Try again."
     }

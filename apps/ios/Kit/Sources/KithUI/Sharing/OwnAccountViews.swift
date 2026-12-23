@@ -58,6 +58,33 @@ public extension View {
     func ownToast(_ text: Binding<String?>) -> some View { modifier(OwnToast(text: text)) }
 }
 
+/// Keeps a page's accounts current while it is on screen: polls while a sign-in waits on Google, and reads once when the
+/// app comes back to the front. It goes on the page, not on a section, which draws nothing while hidden.
+private struct OwnAccountsRefresh: ViewModifier {
+    let model: OwnAccountsModel?
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The model to poll, if any: a new model or a return to the front starts the count again.
+    private var polling: ObjectIdentifier? {
+        guard scenePhase == .active, let model, model.waitingOnGoogle else { return nil }
+        return ObjectIdentifier(model)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: polling) {
+                if polling != nil { await model?.watch() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await model?.load() } }
+            }
+    }
+}
+
+public extension View {
+    func ownAccountsRefresh(_ model: OwnAccountsModel?) -> some View { modifier(OwnAccountsRefresh(model: model)) }
+}
+
 // MARK: - Agent page: "Your accounts"
 
 /// The agent page's section. Nothing shows until Kai's switch is on for the agent (or the guest already has an account here).

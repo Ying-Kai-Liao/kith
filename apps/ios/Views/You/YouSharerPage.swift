@@ -76,12 +76,14 @@ struct YouSharerPage: View {
         }
         return page
             .task(id: sharer.computerId) { await loadUsage(); await loadAccounts() }
+            .ownAccountsRefresh(own)
             .navigationDestination(item: $accountPage) { service in
                 if let own {
                     OwnAccountPage(model: own, service: service, owner: owner, computer: runsOn, name: agentName,
                                    back: { accountPage = nil }, reconnect: { startConnect(service) },
                                    disconnected: { accountPage = nil; toast = OwnAccountWords.disconnected })
                         .hidesSystemNavigationBar()
+                        .ownAccountsRefresh(own)
                 }
             }
             .ownToast($toast)
