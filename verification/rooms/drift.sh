@@ -25,7 +25,10 @@ set -euo pipefail
 # rebinds a session the process made, a pulled schedule's fire rebinds), which RoomBind.tla already described (BeginDesign, Ensure,
 # Reload, the have and mixed branches; its host may rebind on any turn, the code's only for a session it made or a fire). The
 # covered files that changed since the last SYNC: writer_turn.rs and core_writer.rs (this step); no other covered file.
-SYNC=90b2fcd6c7bdcf8821659d874b2c0cd589bb15f0
+# Moved 2026-12-24 to the second core PR (hostclaim.turn's `replaces`: a rebind is a compare-and-set in the claim's transaction; a wake
+# turn binds nothing; held_elsewhere ignores old `acp:` wake rows), which RoomBind.tla now describes (Replaces, OtherLane, Wake; rows
+# bind-design-cas, bind-broken-overwrite, bind-broken-wake). The covered files that changed: hostclaim.rs, failover.rs, rows.rs.
+SYNC=94f6c7a802383d6fd0d8184e5a5553e0e432483f
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
