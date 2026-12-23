@@ -399,8 +399,13 @@ async fn a_member_gets_the_first_agent_they_may_run_and_a_room_without_one_is_an
     // The owner is not held to what they were given: the room's first agent.
     catch_up(&r, &Caller::Local, &room, 0).await.unwrap();
     assert_eq!(seen.lock().unwrap()[1].0, "house");
-    // A room with no kith agent has nobody to write it.
-    let empty = room_of(&r, &[]);
+    // A room whose only bot is a host-native row (no kith agent behind it) has nobody to write it.
+    let native: crate::store::BotConfig =
+        serde_json::from_value(json!({"id": "", "name": "old", "backend": "claude", "cwd": r.dir.to_string_lossy()}))
+            .unwrap();
+    let native = r.hub.create_native_row(native).unwrap()["id"].as_str().unwrap().to_owned();
+    let cfg = json!({"id": "", "kind": "group", "name": "Old", "members": [native]});
+    let empty = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
     r.hub.add_entry(&Lane::main(&empty), EntryKind::User, 1, &user_line(None, "hello")).unwrap();
     let e = catch_up(&r, &Caller::Local, &empty, 0).await.unwrap_err();
     assert!(said(&e).contains("no agent in this room"), "{e:#}");
