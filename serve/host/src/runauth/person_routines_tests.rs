@@ -275,9 +275,7 @@ fn a_share_keeps_twenty_and_replacing_one_is_always_allowed() {
 
 #[test]
 fn two_adds_at_once_at_the_cap_keep_it() {
-    let jobs = std::sync::Arc::new(Mutex::new(
-        (0..PERSON_MAX - 1).map(|n| json!({"id": format!("j{n}")})).collect::<Vec<_>>(),
-    ));
+    let jobs = Arc::new(Mutex::new((0..PERSON_MAX - 1).map(|n| json!({"id": format!("j{n}")})).collect::<Vec<_>>()));
     std::thread::scope(|s| {
         for id in ["x", "y"] {
             let jobs = jobs.clone();
@@ -319,8 +317,8 @@ fn chat(person: &str) -> RunIdentity {
     }
 }
 
-fn table() -> std::sync::Arc<TokenTable> {
-    std::sync::Arc::new(TokenTable::with_ancestry(|peer, run| peer == run))
+fn table() -> Arc<TokenTable> {
+    Arc::new(TokenTable::with_ancestry(|peer, run| peer == run))
 }
 
 fn store() -> Store {
@@ -339,7 +337,7 @@ fn ask(t: &TokenTable, grant: &RunGrant, line: Value) -> Result<Authorized, Valu
     })
 }
 
-fn granted(t: &std::sync::Arc<TokenTable>, identity: RunIdentity) -> RunGrant {
+fn granted(t: &Arc<TokenTable>, identity: RunIdentity) -> RunGrant {
     let grant = RunGrant::issue(t, identity).unwrap();
     grant.bind_local(7);
     grant

@@ -17,6 +17,8 @@ use super::followup;
 #[cfg(unix)]
 use super::helper::ask_helper;
 use super::host::{ask_credentials, credentials};
+#[cfg(unix)]
+use super::person_routine;
 use super::pyval::{truthy, type_name};
 #[cfg(windows)]
 use super::refused::{ask_helper, report_bug, run_door};

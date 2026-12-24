@@ -40,24 +40,17 @@ fn chat(sock: &Path) -> Env {
     Env::with(&vars)
 }
 
-fn lines(env: &Env, method: &str, params: Value) -> Value {
+fn lines(env: &Env, method: &str, params: &Value) -> Value {
     let input = format!(
         "{}\n",
         json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
     );
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    run(
-        &["--kernel".into(), "/nowhere".into()],
-        env,
-        &mut input.as_bytes(),
-        &mut out,
-        &mut err,
-    );
-    serde_json::from_slice(&out).unwrap()
+    let out = run(env, Path::new("/nowhere"), &[], &mut input.as_bytes());
+    serde_json::from_str(out.stdout.lines().next().unwrap()).unwrap()
 }
 
 fn listed(env: &Env) -> Vec<Value> {
-    let all = lines(env, "tools/list", json!({}))["result"]["tools"]
+    let all = lines(env, "tools/list", &json!({}))["result"]["tools"]
         .as_array()
         .unwrap()
         .clone();
@@ -66,8 +59,8 @@ fn listed(env: &Env) -> Vec<Value> {
         .collect()
 }
 
-fn said(env: &Env, name: &str, args: Value) -> String {
-    let v = lines(env, "tools/call", json!({"name": name, "arguments": args}));
+fn said(env: &Env, name: &str, args: &Value) -> String {
+    let v = lines(env, "tools/call", &json!({"name": name, "arguments": args}));
     v["result"]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -93,7 +86,7 @@ fn only_a_persons_own_chat_is_offered_them() {
         assert!(!person_routine::available(&env), "{name}={value}");
         assert!(listed(&env).is_empty(), "{name}={value}");
         assert_eq!(
-            said(&env, "routines", json!({})),
+            said(&env, "routines", &json!({})),
             "Routines are not available to this run."
         );
     }
@@ -121,7 +114,7 @@ fn a_call_carries_the_key_and_drops_who() {
     let out = said(
         &chat(&sock),
         "routine_add",
-        json!({"task": "water", "cron": "0 8 * * *", "tz": "Europe/Paris", "id": "plants",
+        &json!({"task": "water", "cron": "0 8 * * *", "tz": "Europe/Paris", "id": "plants",
                "person": "amy", "agent": "other", "caller": {"person": "amy"}}),
     );
     assert_eq!(
@@ -145,7 +138,7 @@ fn a_refusal_is_the_hosts_sentence_and_a_list_reads_as_words() {
         "{\"ok\":false,\"reason\":\"off\",\"detail\":\"routines are not turned on for you\"}\n",
     );
     assert_eq!(
-        said(&chat(&sock), "routines", json!({})),
+        said(&chat(&sock), "routines", &json!({})),
         "Not listed: routines are not turned on for you."
     );
     seen.join().unwrap();
@@ -156,7 +149,7 @@ fn a_refusal_is_the_hosts_sentence_and_a_list_reads_as_words() {
          \"schedule\":{\"type\":\"cron\",\"expr\":\"0 8 * * *\",\"tz\":\"Europe/Paris\"},\"last\":{\"state\":\"done\"}}]}\n",
     );
     assert_eq!(
-        said(&chat(&sock), "routines", json!({})),
+        said(&chat(&sock), "routines", &json!({})),
         "1 routine(s):\n- plants (cron 0 8 * * * Europe/Paris, next 2027-01-15 08:00 UTC, last run done): Plants"
     );
     seen.join().unwrap();
