@@ -78,6 +78,12 @@ check "run-turn's environment equals start()'s" "diff <(norm '$T/hand.env') <(no
 check "run-turn's command equals start()'s" "diff <(norm '$T/hand.args') <(norm '$KITH_STATE/ran.args')"
 check "env has model, effort, harness, permission mode, via, backup chain, outbox" "grep -q '^KITH_MODEL=m1\$' '$KITH_STATE/ran.env' && grep -q '^KITH_EFFORT=high\$' '$KITH_STATE/ran.env' && grep -q '^KITH_HARNESS=claude\$' '$KITH_STATE/ran.env' && grep -q '^KITH_PERMISSION_MODE=plan\$' '$KITH_STATE/ran.env' && grep -q '^KITH_VIA=schedule\$' '$KITH_STATE/ran.env' && grep -q '^KITH_BACKUP_CHAIN=on\$' '$KITH_STATE/ran.env' && grep -q '^KITH_RUN_OUTBOX=.*/outbox/sched-house-a-' '$KITH_STATE/ran.env'"
 check "the outbox's meta sits beside it, outside the run's folder" "ls '$MACHINE'/outbox/sched-house-a-*.json >/dev/null"
+check "a job with no share leaves none in the meta" "! grep -q share '$MACHINE'/outbox/sched-house-a-*.json"
+kill "$(cat "$KITH_STATE/ran.pid")" 2>/dev/null; reset; rm -rf "$MACHINE/outbox"; cp "$J" "$T/jobs.was"
+printf '[{"id": "a", "cron": "0 8 * * *", "task": "do a", "share": 4}]\n' > "$J"
+RT null; wait_ran
+check "a job's share number goes into the meta" "grep -q '\"share\": 4' '$MACHINE'/outbox/sched-house-a-*.json"
+cp "$T/jobs.was" "$J"
 # 2. The pid recorded on the claim is the run's own pid (exec), with the claim id and a start stamp.
 check "the attach call names claim 9 and the pid the engine runs as" "grep -q 'claim.attach' '$KITH_STATE/calls' && python3 -c \"
 import json, re

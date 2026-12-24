@@ -34,7 +34,53 @@ fn rig() -> Rig {
 }
 
 fn ended(turn: i64, job: &str, state: &str, interrupted: bool) -> Value {
-    json!({"turn": turn, "agent": "echo", "person": "sam", "job": job, "state": state, "interrupted": interrupted})
+    json!({"turn": turn, "agent": "echo", "person": "sam", "job": job, "share": null, "state": state,
+           "interrupted": interrupted})
+}
+
+/// [`ended`] of a job asked under share `share`.
+fn of_share(turn: i64, share: i64) -> Value {
+    let mut t = ended(turn, &format!("p{share}.news"), "failed", false);
+    t["share"] = json!(share);
+    t
+}
+
+#[test]
+fn a_run_of_an_ended_share_is_not_told_then_or_later() {
+    // Sam may still use the agent in both: shared again, or shared with everyone. Only share 8 stands, then none.
+    for standing in ["echo sam 8", ""] {
+        let r = rig();
+        r.hub.store.kv_set("test_share", standing).unwrap();
+        told(&r, &r.hub, &[of_share(31, 7)]);
+        assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new(), "{standing}: no chat made");
+        r.hub.store.kv_set("test_share", "echo sam 7").unwrap();
+        told(&r, &r.hub, &[of_share(31, 7)]);
+        assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new(), "{standing}: not brought up later");
+        assert_eq!(said(&r.hub, &r.own), []);
+    }
+}
+
+#[test]
+fn a_share_that_cant_be_asked_or_told_is_left_for_later() {
+    let r = rig();
+    r.hub.store.kv_set("test_share", "?").unwrap();
+    let mut untold = of_share(41, 7);
+    untold.as_object_mut().unwrap().remove("share");
+    let mut broken = of_share(42, 7);
+    broken["share"] = json!("7");
+    let turns = [of_share(40, 7), untold, broken];
+    told(&r, &r.hub, &turns);
+    assert_eq!(chats_of_sam(&r.hub), Vec::<String>::new());
+    for turn in 40..=42 {
+        assert_eq!(r.hub.store.kv_get(&format!("schedule_failed.turn.{turn}")), None, "{turn}");
+    }
+    r.hub.store.kv_set("test_share", "echo sam 7").unwrap();
+    told(&r, &r.hub, &turns);
+    told(&r, &r.hub, &turns);
+    let chat = chats_of_sam(&r.hub)[0].clone();
+    let got = said(&r.hub, &chat);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "schedule-failed-40");
 }
 
 fn told(r: &Rig, hub: &Hub, turns: &[Value]) {

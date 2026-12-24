@@ -177,6 +177,7 @@ fn a_persons_run_file_written_before_and_with_a_share_number_both_work() {
     said(&old, "1", "old file");
     let mut meta = sams("sam", "b");
     meta["share"] = json!(7);
+    r.hub.store.kv_set("test_share", "echo sam 7").unwrap();
     let new = sched(&r, "sched-echo-b-1", &meta);
     said(&new, "1", "new file");
     run(&r, &r.hub);
@@ -303,4 +304,77 @@ fn ids_that_cannot_be_read_keep_the_item_for_later_and_make_no_chat() {
     run(&r, &r.hub);
     let chats = chats_of(&r.hub, "sam");
     assert_eq!(texts(&r.hub, &chats[0]), ["later"]);
+}
+
+fn of_share(share: &Value) -> Value {
+    let mut meta = sams("sam", "news");
+    meta["share"] = share.clone();
+    meta
+}
+
+#[test]
+fn a_result_of_an_ended_share_is_dropped_for_good() {
+    // Sam may still use the agent in both: shared again (share 8 stands), or their own share ended and the agent is
+    // shared with everyone (none stands).
+    for standing in ["echo sam 8", ""] {
+        let r = rig();
+        r.hub.store.kv_set("test_share", standing).unwrap();
+        let dir = sched(&r, "sched-echo-news-7", &of_share(&json!(7)));
+        said(&dir, "1", "from the old share");
+        run(&r, &r.hub);
+        assert!(!root_has(&r, "sched-echo-news-7"), "{standing}: dropped");
+        r.hub.store.kv_set("test_share", "echo sam 7").unwrap();
+        run(&r, &r.hub);
+        assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new(), "{standing}: no chat, then or later");
+        owner_is_quiet(&r);
+    }
+}
+
+#[test]
+fn a_result_waits_while_the_share_cant_be_asked_and_lands_once() {
+    let r = rig();
+    r.hub.store.kv_set("test_share", "?").unwrap();
+    let dir = sched(&r, "sched-echo-news-8", &of_share(&json!(7)));
+    said(&dir, "1", "waited");
+    run(&r, &r.hub);
+    run(&r, &r.hub);
+    assert_eq!(chats_of(&r.hub, "sam"), Vec::<String>::new());
+    assert!(root_has(&r, "sched-echo-news-8"), "kept");
+    r.hub.store.kv_set("test_share", "echo sam 7").unwrap();
+    run(&r, &r.hub);
+    run(&r, &r.hub);
+    let chat = chats_of(&r.hub, "sam")[0].clone();
+    assert_eq!(texts(&r.hub, &chat), ["waited"]);
+    assert_eq!(pushed(&chat), ["sam-phone"]);
+}
+
+#[test]
+fn a_job_with_no_share_asks_nothing_and_a_broken_one_refuses_the_file() {
+    let r = rig();
+    r.hub.store.kv_set("test_share", "?").unwrap();
+    let dir = sched(&r, "sched-echo-news-9", &sams("sam", "news"));
+    said(&dir, "1", "the owner made this job");
+    for (n, broken) in [json!(null), json!("7"), json!(7.5)].iter().enumerate() {
+        let run = format!("sched-echo-broken-{n}");
+        said(&sched(&r, &run, &of_share(broken)), "1", "never");
+    }
+    run(&r, &r.hub);
+    let chats = chats_of(&r.hub, "sam");
+    assert_eq!(texts(&r.hub, &chats[0]), ["the owner made this job"]);
+    for n in 0..3 {
+        assert!(r.root.join(format!("sched-echo-broken-{n}.json.refused")).is_file(), "{n}: set aside");
+    }
+}
+
+#[test]
+fn a_renamed_person_gets_their_result_under_a_share_that_stands() {
+    let r = rig();
+    allow(&r.hub, "echo sam");
+    r.hub.store.kv_set("test_ids", "sam samuel").unwrap();
+    r.hub.store.kv_set("test_share", "echo samuel 7").unwrap();
+    let mut meta = of_share(&json!(7));
+    meta["person"] = json!("samuel");
+    said(&sched(&r, "sched-echo-news-10", &meta), "1", "renamed");
+    run(&r, &r.hub);
+    assert_eq!(texts(&r.hub, &chats_of(&r.hub, "sam")[0]), ["renamed"]);
 }

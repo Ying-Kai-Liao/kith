@@ -176,3 +176,56 @@ fn with_no_owner_to_tell_apart_it_lists_nothing() {
     core.conn().execute("DELETE FROM people", []).unwrap();
     assert_eq!(ended(&mut core, MS), vec![]);
 }
+
+/// What `scheduleEnded` says of the share of each turn: `"-"` when it says nothing.
+fn shares(core: &mut Core) -> Vec<(Value, Value)> {
+    row(core, "hostclaim.scheduleEnded", &json!({"since": MS}))["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["job"].clone(),
+                t.get("share").cloned().unwrap_or_else(|| json!("-")),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_turn_says_the_share_its_job_was_asked_under() {
+    let (_t, mut core) = world();
+    for (job, def) in [
+        ("p7.news", Some(r#"{"id": "p7.news", "share": 7}"#)),
+        ("p8.gone", None),
+        ("owners", Some(r#"{"id": "owners", "person": "sam"}"#)),
+        ("removed-owners", None),
+        ("p9.broken", Some(r#"{"id": "p9.broken", "share": "9"}"#)),
+        ("p3.unreadable", Some("not json")),
+    ] {
+        let id = turn(&mut core, job, "sam", "schedule");
+        end(&core, id, "failed", MS);
+        if let Some(def) = def {
+            core.conn()
+                .execute(
+                    "INSERT INTO sched_jobs (agent, job, def, first_seen) VALUES ('echo', ?1, ?2, 1)",
+                    rusqlite::params![job, def],
+                )
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        shares(&mut core),
+        vec![
+            (json!("p7.news"), json!(7)),
+            (json!("p8.gone"), json!(8)),
+            (json!("owners"), Value::Null),
+            (json!("removed-owners"), Value::Null),
+            (json!("p9.broken"), json!("-")),
+            (json!("p3.unreadable"), json!("-")),
+        ]
+    );
+    // The fire's row pruned: the conversation still names the job, so the share is not taken for none.
+    core.conn().execute("DELETE FROM sched_fires", []).unwrap();
+    assert_eq!(shares(&mut core)[1], (json!("p8.gone"), json!(8)));
+}

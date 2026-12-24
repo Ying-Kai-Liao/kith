@@ -2,6 +2,10 @@
 //! under a fixed id, with one push when it is new.
 //!
 //! It never falls back to another chat: what cannot reach its destination is dropped.
+//!
+//! A person's job belongs to one numbered share of the agent. What it made is delivered only while the core says that
+//! share still stands, so nothing of an ended share arrives after the agent is shared again, or through a share with
+//! everyone. When the core can't be asked, the item waits.
 
 use crate::hub::Hub;
 use crate::remote::push::{self, AlertKind};
@@ -11,8 +15,9 @@ use serde_json::Value;
 
 /// Whom a delivery is for. A new destination is a new arm; nothing read from a run's file may pick one it does not name.
 pub enum Dest {
-    /// An invited person's own 1:1 chat with `agent`.
-    Person { agent: String, person: String },
+    /// An invited person's own 1:1 chat with `agent`. `share` is the number of the share the job was asked under; `None`
+    /// for a job with none (one the owner made for them).
+    Person { agent: String, person: String, share: Option<i64> },
 }
 
 /// What is posted, once the chat it goes to is known.
@@ -48,11 +53,18 @@ pub fn deliver(
     if hub.store.entry(id).is_some() {
         return Ok(Sent::Already);
     }
-    let Dest::Person { agent, person } = dest;
+    let Dest::Person { agent, person, share } = dest;
     // A renamed person is one person: their chat keeps the id this host knew first, a job may name a later one.
     let ids = ids(hub, person)?;
     if !may_reach(hub, agent, person, &ids)? {
         tracing::info!(agent, id, "delivery dropped: the person may not use the agent");
+        return Ok(Sent::Gone);
+    }
+    // Asked before the chat is looked up or made: an ended share makes none.
+    if let Some(share) = *share
+        && !share_stands(hub, agent, person, share)?
+    {
+        tracing::info!(agent, id, share, "delivery dropped: the share the job was asked under has ended");
         return Ok(Sent::Gone);
     }
     let Some(chat) = chat(hub, agent, &ids)? else {
@@ -67,6 +79,22 @@ pub fn deliver(
     let body = post.data["text"].as_str().unwrap_or_default();
     push::notify(hub, &chat, None, &chat.name, body, post.alert);
     Ok(Sent::Added { chat: chat.id, entry: Box::new(entry) })
+}
+
+/// Whether `share` is still the person's share of the agent, routines on or off (`schedule.shareCurrent`). `Err` when
+/// that isn't known: neither a yes nor a gone share may be guessed.
+fn share_stands(hub: &Hub, agent: &str, person: &str, share: i64) -> Result<bool> {
+    // A test without a core: the lines of `test_share` are the shares that stand, and "?" can't be asked.
+    #[cfg(test)]
+    if let Some(standing) = hub.store.kv_get("test_share") {
+        anyhow::ensure!(standing != "?", "couldn't ask whether the share still stands");
+        return Ok(standing.lines().any(|l| l == format!("{agent} {person} {share}")));
+    }
+    let core = crate::agent::bot::writer_core(hub).context("no core to ask whether the share still stands")?;
+    let said = core
+        .data("schedule.shareCurrent", &serde_json::json!({"agent": agent, "person": person, "share": share}))
+        .map_err(|why| anyhow::anyhow!("couldn't ask whether the share still stands: {why}"))?;
+    said["current"].as_bool().context("the core didn't say whether the share still stands")
 }
 
 /// Every id the person `person` names is held under, the oldest first. `Err` when they can't be read: guessing would

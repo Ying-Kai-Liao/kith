@@ -54,9 +54,15 @@ struct Meta {
     follow_up: Option<FollowUpMeta>,
     #[serde(default, rename = "at")]
     _at: IgnoredAny,
-    /// The job's share number, when it has one. See [`Meta::dest`].
-    #[serde(default, rename = "share")]
-    _share: IgnoredAny,
+    /// The share number of a person's job, when it has one: [`deliver`] asks that the share still stands. Anything but
+    /// a whole number refuses the file, so a broken one is never taken for none.
+    #[serde(default, deserialize_with = "whole")]
+    share: Option<i64>,
+}
+
+/// A field that is there must be a number: `null` too is refused.
+fn whole<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
 }
 
 impl Meta {
@@ -65,11 +71,10 @@ impl Meta {
     }
 
     /// Where the run's items go when they are delivered rather than posted in place: a person's scheduled run. The
-    /// owner's runs and everyone's app chats stay as they are. Comparing `share` with the person's current share goes
-    /// here, once the core can say what that is.
+    /// owner's runs and everyone's app chats stay as they are.
     fn dest(&self) -> Option<Dest> {
         let person = self.person.clone().filter(|_| self.via == "schedule")?;
-        Some(Dest::Person { agent: self.agent.clone(), person })
+        Some(Dest::Person { agent: self.agent.clone(), person, share: self.share })
     }
 }
 
@@ -149,8 +154,9 @@ fn schedule_meta(
     let id = job["id"].as_str().unwrap_or_default();
     let mut meta =
         json!({"agent": agent, "person": person, "via": "schedule", "job": id, "cron": job["cron"], "at": at});
-    if !job["share"].is_null() {
-        meta["share"] = job["share"].clone();
+    // As it is, a broken one too: the reader refuses it.
+    if let Some(share) = job.get("share") {
+        meta["share"] = share.clone();
     }
     if let Some(f) = follow {
         meta["thread"] = json!(f.source_thread);

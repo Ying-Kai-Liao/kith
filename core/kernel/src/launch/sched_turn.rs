@@ -100,12 +100,15 @@ fn now_minute(env: &Env) -> String {
 /// `schedules/person.rs`): the one they and their run are told. For a person's job only. Logs, file names, the run's own
 /// variables and core calls keep the id.
 pub fn person_job_name(id: &str) -> &str {
-    id.strip_prefix('p')
-        .and_then(|rest| rest.split_once('.'))
-        .filter(|(share, name)| {
-            !share.is_empty() && share.bytes().all(|b| b.is_ascii_digit()) && !name.is_empty()
-        })
-        .map_or(id, |(_, name)| name)
+    filed_parts(id).map_or(id, |(_, name)| name)
+}
+
+/// The share number and the name in a person's filed id; `None` for any other id. The number is the one the job was
+/// asked under, for when its definition is gone.
+pub fn filed_parts(id: &str) -> Option<(i64, &str)> {
+    let (share, name) = id.strip_prefix('p')?.split_once('.')?;
+    (share.bytes().all(|b| b.is_ascii_digit()) && !name.is_empty())
+        .then(|| share.parse().ok().map(|share| (share, name)))?
 }
 
 /// Reads the turn from `spec` into `env` (the run's environment, as `run_env` built it) and returns the task text.
@@ -501,8 +504,10 @@ mod tests {
             "job": {"id": "p12.daily-check", "cron": "c"}});
         let (task, _) = built(&spec, &mut Env::new()).unwrap();
         assert!(task.contains("\"p12.daily-check\""), "{task}");
+        assert_eq!(filed_parts("p12.daily.check"), Some((12, "daily.check")));
         for id in ["plan.b", "p.x", "p12.", "daily"] {
             assert_eq!(person_job_name(id), id);
+            assert_eq!(filed_parts(id), None);
         }
     }
 

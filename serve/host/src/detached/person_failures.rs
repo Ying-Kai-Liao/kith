@@ -2,7 +2,8 @@
 //!
 //! What to tell comes from the CORE's final state of the turn (`hostclaim.scheduleEnded`), not from the run's waiter, so
 //! a host restart between the run's end and the notice loses none. The core lists nothing the owner ended (a revoke, a
-//! share switched off, a paused or removed job) and nothing of the owner's own. The entry's id is the turn's, so it is
+//! share switched off, a paused or removed job) and nothing of the owner's own. A turn of a share that has ended is not
+//! told (`deliver`); one whose share can't be told waits. The entry's id is the turn's, so it is
 //! never posted twice; a restart between the entry and its push loses that push.
 
 use crate::LockExt;
@@ -74,7 +75,13 @@ pub(super) fn tell(hub: &Hub, turns: &[Value]) {
             (Some("failed"), _) => format!("{name} ran into a problem and didn't finish."),
             _ => format!("{name} didn't run this time."),
         };
-        let dest = Dest::Person { agent: agent.to_owned(), person: person.to_owned() };
+        // `null` is a job with no share; no `share` at all is one the core couldn't tell, which is not the same.
+        let share = match t.get("share") {
+            Some(Value::Null) => None,
+            Some(v) if v.is_i64() => v.as_i64(),
+            _ => continue,
+        };
+        let dest = Dest::Person { agent: agent.to_owned(), person: person.to_owned(), share };
         let sent = deliver::deliver(hub, &dest, &format!("schedule-failed-{turn}"), |chat| {
             Ok(Some(Post {
                 lane: Lane::main(&chat.id),

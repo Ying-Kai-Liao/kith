@@ -460,6 +460,8 @@ fn a_routine_a_guest_added_runs_and_reaches_only_their_own_chat() {
     store.kv_set("test_access", "house sam").unwrap();
     let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
     let hub = crate::hub::Hub::new(store, "t".into(), identity, "t".into(), 0);
+    // Whether a share still stands is asked of the real core: no `test_share` here.
+    crate::agent::bot::use_core_for_test(&hub, w.folders.clone());
     let rt = tokio::runtime::Runtime::new().unwrap();
     let sams = || -> Vec<(String, String)> {
         let chats = hub.store.bots().unwrap();
@@ -477,22 +479,26 @@ fn a_routine_a_guest_added_runs_and_reaches_only_their_own_chat() {
     assert!(run.contains("Scheduled job \"plants\" of house"), "{run}");
     assert_eq!(value_of(run, "KITH_PERSON").as_deref(), Some("sam"));
     assert_eq!(value_of(run, "KITH_SCHED_JOB").as_deref(), Some(stored.as_str()));
-    // This run's box alone: the folder it lies in is shared by every test of the process.
-    let outbox = PathBuf::from(value_of(run, "KITH_RUN_OUTBOX").expect("an outbox"));
-    let root = w.dir.join("delivery");
-    let name = outbox.file_name().unwrap().to_string_lossy().into_owned();
-    std::fs::create_dir_all(root.join(&name)).unwrap();
-    for item in std::fs::read_dir(&outbox).unwrap() {
-        let item = item.unwrap();
-        std::fs::copy(item.path(), root.join(&name).join(item.file_name())).unwrap();
-    }
-    std::fs::copy(outbox.with_file_name(format!("{name}.json")), root.join(format!("{name}.json"))).unwrap();
-    let _ = std::fs::remove_dir_all(&outbox);
-    let _ = std::fs::remove_file(outbox.with_file_name(format!("{name}.json")));
-    {
+    // This run's box alone (the folder it lies in is shared by every test of the process), moved where this test drains it.
+    let keep = |run: &str, into: &str| -> PathBuf {
+        let outbox = PathBuf::from(value_of(run, "KITH_RUN_OUTBOX").expect("an outbox"));
+        let root = w.dir.join(into);
+        let name = outbox.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::create_dir_all(root.join(&name)).unwrap();
+        for item in std::fs::read_dir(&outbox).unwrap() {
+            let item = item.unwrap();
+            std::fs::copy(item.path(), root.join(&name).join(item.file_name())).unwrap();
+        }
+        std::fs::copy(outbox.with_file_name(format!("{name}.json")), root.join(format!("{name}.json"))).unwrap();
+        let _ = std::fs::remove_dir_all(&outbox);
+        let _ = std::fs::remove_file(outbox.with_file_name(format!("{name}.json")));
+        root
+    };
+    let drain = |root: &Path| {
         let _on = rt.enter();
-        crate::run_outbox::drain_for_test(&hub, &root);
-    }
+        crate::run_outbox::drain_for_test(&hub, root);
+    };
+    drain(&keep(run, "delivery"));
     let sent = ("agent".to_owned(), "the plants need water".to_owned());
     assert_eq!(sams(), std::slice::from_ref(&sent));
     assert_eq!(owners(), 0, "nothing for the owner");
@@ -505,12 +511,49 @@ fn a_routine_a_guest_added_runs_and_reaches_only_their_own_chat() {
     };
     read();
     assert_eq!(sams().len(), 1, "the run that worked is told of no failure");
-    std::fs::remove_file(w.dir.join("send")).unwrap();
-    std::fs::write(w.dir.join("fail"), "").unwrap();
-    w.fire_and_run_as(&stored, "e2e-fails");
+    // The runs so far each left an engine record: the newest is the one without an earlier name.
+    let seen = std::cell::RefCell::new(runs.clone());
+    let fire = |key: &str, fails: bool| -> String {
+        // What the engine stub does: fail, or send the fire's own key.
+        let (message_file, marker) = (w.dir.join("send"), w.dir.join("fail"));
+        if fails {
+            let _ = std::fs::remove_file(&message_file);
+            std::fs::write(&marker, "").unwrap();
+        } else {
+            std::fs::write(&message_file, key).unwrap();
+            let _ = std::fs::remove_file(&marker);
+        }
+        let (_, _, runs) = w.fire_and_run_as(&stored, key);
+        let new = runs.into_iter().find(|r| !seen.borrow().contains(r)).unwrap_or_default();
+        seen.borrow_mut().push(new.clone());
+        new
+    };
+    let switch = |off: bool| {
+        w.core("people.routines", &json!({"agent": "house", "person": "sam", "off": off, "viaSwitch": true}));
+    };
+
+    // The switch off: what the share's runs already made still arrives, the result and the failure.
+    let late = keep(&fire("sent-before-off", false), "late");
+    fire("fails-before-off", true);
+    switch(true);
+    drain(&late);
     read();
     read();
     let notice = ("notice".to_owned(), "Plants ran into a problem and didn't finish.".to_owned());
-    assert_eq!(sams(), [sent, notice]);
+    let so_far = [sent, ("agent".to_owned(), "sent-before-off".to_owned()), notice];
+    assert_eq!(sams(), so_far);
+
+    // Unshared and shared again: a result and a failure of the old share are dropped, then and later.
+    switch(false);
+    let stale = keep(&fire("sent-before-unshare", false), "stale");
+    fire("fails-before-unshare", true);
+    w.core("people.revoke", &json!({"agent": "house", "person": "sam", "viaSwitch": true}));
+    w.core("people.grant", &json!({"agent": "house", "person": "sam", "preset": "member", "viaSwitch": true}));
+    switch(false);
+    drain(&stale);
+    drain(&stale);
+    read();
+    read();
+    assert_eq!(sams(), so_far);
     assert_eq!(owners(), 0);
 }
