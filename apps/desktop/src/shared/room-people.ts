@@ -307,3 +307,46 @@ export function askedLine(entries: readonly { kind: string; seq: number; data: {
   }
   return null
 }
+
+/** The thread a reply in a person's room goes in: the one the line is in, else the line itself (a main-chat line is its own root). */
+export const memberThreadRoot = (e: { id: string; threadId?: string | null }): string => e.threadId ?? e.id
+
+/** How many agent messages in a room are unread for the person: `myRooms[].unread`, absent from an older host (then 0). */
+export const roomUnread = (room: Pick<MyRoom, 'unread'> | undefined | null): number => Math.max(0, room?.unread ?? 0)
+
+/** A turn started by a person's message is waited on for this long when no agent line has shown yet. */
+const OWN_TURN_WINDOW_MS = 10 * 60_000
+
+type TurnEntry = { kind: string; createdAt: number; threadId?: string | null; data: { text?: string; final?: boolean; clientNonce?: string; status?: string } }
+
+/**
+ * Whether a turn the person's own message started is running in the room, so their Stop shows. The host tells a person
+ * only user and agent lines, and a message's `clientNonce` only to its sender, so "mine" is a user line with a nonce.
+ * Per lane (the main chat, or one thread): the newest own message that was accepted, then either an agent line after it
+ * that is not final yet, or (nothing from an agent yet) a message that @'d an agent a moment ago. Never for the
+ * owner's or another person's turn: Stop would end nothing of theirs.
+ */
+export function ownTurnRunning(entries: readonly TurnEntry[], agents: readonly string[], now: number): boolean {
+  const lanes = new Map<string, TurnEntry[]>()
+  for (const e of entries) {
+    if (e.kind !== 'user' && e.kind !== 'agent') continue
+    const lane = e.threadId ?? ''
+    lanes.set(lane, [...(lanes.get(lane) ?? []), e])
+  }
+  for (const list of lanes.values()) {
+    let at = -1
+    for (let i = list.length - 1; i >= 0 && at < 0; i--) {
+      const e = list[i]!
+      if (e.kind === 'user' && e.data.clientNonce && !['sending', 'failed', 'cancelled'].includes(e.data.status ?? '')) at = i
+    }
+    if (at < 0) continue
+    const last = list.slice(at + 1).filter((e) => e.kind === 'agent').at(-1)
+    if (last) {
+      if (last.data.final !== true) return true
+      continue
+    }
+    const mine = list[at]!
+    if (now - mine.createdAt <= OWN_TURN_WINDOW_MS && askedLine([{ kind: 'user', seq: 0, data: mine.data }], agents)) return true
+  }
+  return false
+}

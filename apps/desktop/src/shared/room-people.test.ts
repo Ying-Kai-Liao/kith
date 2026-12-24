@@ -4,7 +4,7 @@ import type { PendingInvite, Person } from './people.ts'
 import { parseInvites } from './people.ts'
 import {
   closingRooms, earlier, followAgents, hiddenFromNames, hiddenMarkerText, inTheRoom, invitedRows, inviteJoinsLine, isFirstJoin,
-  joinLines, needsKai, pickerGroups, roomBlock, roomInviteStart, roomParts, waitingAgent, wontAnswer, askedLine, type RoomAgent,
+  joinLines, needsKai, pickerGroups, roomBlock, roomInviteStart, roomParts, waitingAgent, wontAnswer, askedLine, memberThreadRoot, ownTurnRunning, roomUnread, type RoomAgent,
 } from './room-people.ts'
 
 const planner: RoomAgent = { id: 'planner', name: 'planner' }
@@ -168,4 +168,43 @@ test('changing recipients resets access and keeps existing work permissions', ()
   assert.deepEqual(roomInviteStart(studio, held).roles, { coder: 'member', writer: 'member', planner: 'guest' })
   assert.deepEqual(roomInviteStart(undefined, held).roles, held)
   assert.deepEqual(roomInviteStart(undefined), { roles: {}, rooms: [] })
+})
+
+const line = (kind: string, data: Record<string, unknown>, at = 0, threadId: string | null = null) => ({ kind, createdAt: at, threadId, data })
+
+test('roomUnread: absent from an older host is nothing', () => {
+  assert.equal(roomUnread(undefined), 0)
+  assert.equal(roomUnread({ unread: null }), 0)
+  assert.equal(roomUnread({ unread: 4 }), 4)
+})
+
+test('memberThreadRoot: a main-chat line is its own root, a thread line keeps its thread', () => {
+  assert.equal(memberThreadRoot({ id: 'm1' }), 'm1')
+  assert.equal(memberThreadRoot({ id: 'r2', threadId: 'm1' }), 'm1')
+})
+
+test('ownTurnRunning: only a turn the viewer own message started shows Stop', () => {
+  const names = ['planner']
+  const mine = line('user', { text: 'hi @planner', clientNonce: 'n', status: 'sent' }, 1000)
+  assert.equal(ownTurnRunning([mine], names, 2000), true)
+  // Another person's or the owner's message carries no nonce for the viewer.
+  assert.equal(ownTurnRunning([line('user', { text: 'hi @planner' }, 1000)], names, 2000), false)
+  // Not asked of an agent: nothing runs.
+  assert.equal(ownTurnRunning([line('user', { text: 'hello', clientNonce: 'n' }, 1000)], names, 2000), false)
+  // Waited too long for a first line.
+  assert.equal(ownTurnRunning([mine], names, 1000 + 11 * 60_000), false)
+  assert.equal(ownTurnRunning([mine, line('agent', { text: 'work', final: false }, 1500)], names, 2000), true)
+  assert.equal(ownTurnRunning([mine, line('agent', { text: 'done', final: true }, 1500)], names, 2000), false)
+  for (const status of ['sending', 'failed', 'cancelled']) assert.equal(ownTurnRunning([line('user', { text: '@planner', clientNonce: 'n', status }, 1000)], names, 2000), false)
+})
+
+test('ownTurnRunning: a thread has its own turn', () => {
+  const names = ['planner']
+  const entries = [
+    line('user', { text: 'hi @planner', clientNonce: 'a' }, 1000),
+    line('agent', { text: 'ok', final: true }, 1100),
+    line('user', { text: 'more @planner', clientNonce: 'b' }, 1200, 'root'),
+  ]
+  assert.equal(ownTurnRunning(entries, names, 1300), true)
+  assert.equal(ownTurnRunning(entries.slice(0, 2), names, 1300), false)
 })

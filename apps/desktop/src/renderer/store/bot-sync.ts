@@ -395,7 +395,7 @@ export class BotSync extends BotMirror {
     }
   }
 
-  private acknowledgeVisible(botId: string, entry?: Entry) {
+  protected acknowledgeVisible(botId: string, entry?: Entry) {
     if (this.connection.kind !== 'online') return
     const seen = new Set<string>()
     for (const scope of this.readingViews.values()) {
@@ -409,6 +409,8 @@ export class BotSync extends BotMirror {
   }
 
   markRead(botId: string, thread: string | null = null) {
+    // A person in a room marks their own marker only; the host moves nothing of the owner's.
+    if (this.myRooms.has(botId)) return this.markRoomRead(botId, thread)
     void (async () => {
       if (!this.live) await sleep(INITIAL_GRACE)
       const client = this.live
@@ -421,4 +423,31 @@ export class BotSync extends BotMirror {
     })()
   }
 
+  private readingRooms = new Set<string>()
+
+  private markRoomRead(botId: string, thread: string | null) {
+    // One call at a time per room: the poll and a focus can ask together.
+    if (this.readingRooms.has(botId)) return
+    this.readingRooms.add(botId)
+    void (async () => {
+      try {
+        if (!this.live) await sleep(INITIAL_GRACE)
+        const client = this.live
+        if (!client) return
+        await client.callHost('markRead', { botId, threadId: thread, all: false })
+        const room = this.myRooms.get(botId)
+        if (room?.unread) {
+          this.myRooms.set(botId, { ...room, unread: 0 })
+          const row = this.bots.get(botId)
+          if (row) this.bots.set(botId, { ...row, unread: 0 })
+          this.changed()
+        }
+      } catch {
+        // A refusal may be a closed room (the list says so) or a host before the method (nothing to show).
+        await this.refreshMyRooms()
+      } finally {
+        this.readingRooms.delete(botId)
+      }
+    })()
+  }
 }

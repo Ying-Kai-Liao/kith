@@ -22,6 +22,7 @@ import { mainChatFloor } from '@shared/mirror-window'
 import { expireCalls, type IncomingCall } from '@shared/incoming-call'
 import { CANT_STOP, failureOf, OWN_TURN, STILL_ENDING, type HeldPhase } from '@shared/held-run'
 import { DEFAULT_TURNS } from '@shared/conversation'
+import { roomUnread } from '@shared/room-people'
 import { parsePeek, parsePeeks, type Peek } from '@shared/handoff-peek'
 import type { KernelStatus } from '@shared/new-agent'
 import { FileDownloads } from './file-downloads'
@@ -107,10 +108,10 @@ export class BotStore extends BotSync {
               ids.push(id)
             }
           }
-          // A person's room takes neither pasted marks nor a turn budget (the host refuses them).
+          // A person's room takes pasted marks and thread posts like the owner's, but no turn budget (the host refuses it).
           const room = this.myRooms.get(botId)
           const quickEngine = this.outgoingEngines.get(nonce) ?? null
-          if (room) return client.send(botId, trimmed, nonce, thread, ids, [], newTask, place, via, null, quickEngine, room.stay)
+          if (room) return client.send(botId, trimmed, nonce, thread, ids, pasted, newTask, place, via, null, quickEngine, room.stay)
           return client.send(botId, trimmed, nonce, thread, ids, pasted, newTask, place, via, budget, quickEngine, null, null, followUp)
         }, true)
         this.outgoingFiles.delete(nonce)
@@ -203,6 +204,21 @@ export class BotStore extends BotSync {
   /** Stops the bot in its chat, or in the thread on `thread`; its other places keep working. */
   stop(botId: string, thread: string | null = null) {
     this.perform((c) => c.callHost('stop', thread ? { botId, threadId: thread } : { botId }), true)
+  }
+
+  /**
+   * A seated person stops the turns their own messages started in the room (the host stops nothing of the owner's or
+   * another person's, and nothing running is a no-op). A refusal quietly re-reads the room list: a closed room then
+   * shows as closed, an older host without the method leaves the room as it was.
+   */
+  stopOwn(botId: string) {
+    void (async () => {
+      try {
+        await this.withLink((c) => c.callHost('stop', { botId }), true)
+      } catch {
+        await this.refreshMyRooms()
+      }
+    })()
   }
 
   /** The owner's peek at one handoff; null when the host has no record of it (an ask from before the records). */
@@ -896,7 +912,7 @@ export class BotStore extends BotSync {
       }
       const old = this.bots.get(r.id)
       const last = this.chat(r.id).at(-1)
-      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
+      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], unread: roomUnread(r), ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
     }
     this.myRooms = next
     this.onRosterChanged?.()
@@ -923,6 +939,8 @@ export class BotStore extends BotSync {
     try {
       for (const e of await this.client.history(id, Number.MAX_SAFE_INTEGER, 100)) this.upsert(e)
       this.changed()
+      // The host pushes nothing to a person: the open room is marked read here, when the list says something is unread.
+      if (roomUnread(this.myRooms.get(id)) > 0) this.acknowledgeVisible(id)
     } catch (error) {
       // The host's refusal (403) or the room missing from a fresh list closes it; a dropped link only retries later.
       const status = (error as { status?: number }).status

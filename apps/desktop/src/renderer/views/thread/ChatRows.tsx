@@ -36,6 +36,7 @@ import { callLineSuffix } from './call-line'
 import { BotGuestAvatar, pairOf } from '../../components/kith'
 import { botGuestSender } from '@shared/bot-guest-chat'
 import { taskOf } from '@shared/tasks'
+import { memberThreadRoot } from '@shared/room-people'
 import { queuedLine } from '@shared/thread-writer'
 import { quoteOf, quotesOf } from './reply-quote'
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
@@ -82,8 +83,8 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
   const store = useStore()
   // Reply is a quote above the composer; the host has no reply link.
   const quote = quoteOf(entry.data.text)
-  // A reply to a task's message goes in that task.
-  const reply = quote && !chat?.botGuest ? () => { quotesOf(store).set(entry.botId, quote); targetsOf(store).set(entry.botId, taskOf(entry)) } : undefined
+  // A reply to a task's message goes in that task. In a person's room it opens the message's thread (a main-chat line is its own root).
+  const reply = quote && !chat?.botGuest ? () => { quotesOf(store).set(entry.botId, quote); targetsOf(store).set(entry.botId, store.myRooms.has(entry.botId) ? memberThreadRoot(entry) : taskOf(entry)) } : undefined
   const guestSender = botGuestSender(chat, entry)
   const botPost = entry.kind === 'user' ? botPostOf(chat, entry, guestSender?.name) : null
   switch (entry.kind) {

@@ -94,14 +94,27 @@ test('a new stay drops the messages the old stay showed', async () => {
   assert.equal(store.myRooms.get('room-1')?.stay, 12)
 })
 
-test('a message in a room carries no pasted marks and no budget', async () => {
+test('a message in a room carries its pasted marks and thread, and no budget', async () => {
   const { store, sent } = await rig([{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7 }])
   await store.refreshMyRooms()
   Object.assign(store, { withLink: async (op: (c: unknown) => Promise<unknown>) => op(store.client) })
-  store.send('hi', 'room-1', null, [], 'n1', ['pasted bit'], false, null, null, 5)
+  store.send('hi', 'room-1', 'root-1', [], 'n1', ['pasted bit'], false, null, null, 5)
   await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.deepEqual(sent[0]![5], [])
+  assert.deepEqual(sent[0]![5], ['pasted bit'])
+  assert.equal(sent[0]![3], 'root-1')
   assert.equal(sent[0]![9], null)
+})
+
+test("unread comes from the room list onto the room's row, and a refused stop re-reads the list so a closed room closes", async () => {
+  const rooms = [{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7, unread: 3 }]
+  const { store } = await rig(rooms)
+  await store.refreshMyRooms()
+  assert.equal(store.bots.get('room-1')?.unread, 3)
+  rooms.length = 0
+  Object.assign(store, { withLink: async () => { throw Object.assign(new Error('not in room'), { status: 403 }) } })
+  store.stopOwn('room-1')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(store.closedRooms.has('room-1'), true)
 })
 
 test("an agent's reply author resolves from myRooms, falling back to 'A deleted bot'", async () => {

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { isGroup, isWorkingIn, normalizeBot, type Bot } from '@shared/models'
 import type { BotStore } from '../../store/bot-store'
 import { defaultFolderOf } from '@shared/place-folders'
-import { roomAgentNames } from '@shared/room-people'
+import { ownTurnRunning, roomAgentNames } from '@shared/room-people'
 import { currentTask, sendInTask } from '@shared/tasks'
 import { threadWriterMessage } from '@shared/thread-writer'
 import { useDimmedAgents } from './room-facts'
@@ -100,7 +100,11 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const [taskFolder, setTaskFolder] = useState<StartingPick | null>(null)
   // A task's Stop is on its card; a turn in the chat's own lane has no card, so its Stop stays here.
   const working = !!bot && (isWorkingIn(bot, botId, place) || isWorkingIn(bot, botId, null)) && !startsNew && !liveLine
-  const stopHere = working && (!tasks || isWorkingIn(bot, botId, null))
+  // A seated person's room has no run of its own to read: their Stop shows while a turn their message started goes on
+  // (read from the room's lines; the host ends only their own turns).
+  const memberRoom = store.myRooms.get(botId)
+  const ownRunning = !!memberRoom && !liveLine && ownTurnRunning(store.allEntries(botId), roomAgentNames(memberRoom), Date.now())
+  const stopHere = (working && (!tasks || isWorkingIn(bot, botId, null))) || ownRunning
   // In a group, how many turns this message gives the room; it starts at 10 for every message.
   const inGroup = !!bot && isGroup(bot)
   const [turns, setTurns] = useState(DEFAULT_TURNS)
@@ -209,9 +213,11 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     if (dictation.listening) dictation.stop()
     if (!canSend) return
     const into = goesOn
+    const replyRoot = targets.get(botId)
+    const memberThread = memberRoom && typeof replyRoot === 'string' && replyRoot !== 'new' ? replyRoot : null
     const text = intentText(intent, withQuote(draft, quote))
     const delivery = followUp ? (steer && steerId ? { steerEntryId: steerId } : { queueOnly: true as const }) : undefined
-    const send = () => store.send(text, botId, into?.id ?? null, files, undefined, pasted.current, startsNew, startsNew ? (taskFolder?.start ?? null) : null, null, inGroup ? clampTurns(turns) : null, null, delivery)
+    const send = () => store.send(text, botId, into?.id ?? memberThread,  files, undefined, pasted.current, startsNew, startsNew ? (taskFolder?.start ?? null) : null, null, inGroup ? clampTurns(turns) : null, null, delivery)
     // A picked task an idle terminal holds is taken over first; if that fails the text stays here, never sent as a new task.
     setTaking(true)
     void sendInTask(into?.data.thread, picked, () => store.ready().then((c) => c.takeOverThread(botId, into!.id)), send).then((failure) => {
@@ -231,7 +237,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     pasted.current = []
     setIntent('Ask')
     if (!fresh) quotes.set(botId, null)
-    if (!fresh && newTask) targets.set(botId, null)
+    if (!fresh && (newTask || memberRoom)) targets.set(botId, null)
     setTaskFolder(null)
     setDraft('')
     setFiles([])
@@ -289,7 +295,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
               <div className="reply-chip">
                 <Icon name="arrowshape.turn.up.left" size={11} color="var(--secondary)" />
                 <Text size="footnote" tone="secondary" truncate>{quote ?? ''}</Text>
-                <button className="press reply-chip-x" title="Don't reply to this" aria-label="Remove the quoted message" onClick={() => { quotes.set(botId, null); field.current?.focus() }}>
+                <button className="press reply-chip-x" title="Don't reply to this" aria-label="Remove the quoted message" onClick={() => { quotes.set(botId, null); if (memberRoom) targets.set(botId, null); field.current?.focus() }}>
                   <Icon name="xmark" size={9} weight="semibold" />
                 </button>
               </div>
@@ -411,7 +417,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
                   title={label}
                   onClick={() => {
                     if (trailing === 'interrupt') onInterrupt?.()
-                    else if (trailing === 'stop') store.stop(botId, tasks ? null : place)
+                    else if (trailing === 'stop') memberRoom ? store.stopOwn(botId) : store.stop(botId, tasks ? null : place)
                     else if (trailing === 'call') onCall?.()
                     else submit()
                   }}
