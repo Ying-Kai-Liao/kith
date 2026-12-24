@@ -47,9 +47,11 @@ export class FakeHost {
   /** Stays in group rooms as `roomPeople` has them (the `?people` scene); null while the scene is off. */
   private stays: { room: string; person: string; joinedGen: number; leftGen: number | null }[] | null = null
   /** The grants ledger as `accessLedger` returns it (fake people, folders and sites). */
-  private grants: { key: string; kind: string; agent: string; person: string; name: string; target: string; since: number | null }[] = [
+  private grants: { key: string; kind: string; agent: string; person: string; name: string; target: string; since: number | null; approved_by?: string }[] = [
     { key: 'g1', kind: 'read', agent: 'pacer', person: 'mia', name: 'Mia', target: '~/docs', since: Date.now() - 12 * 86_400_000 },
     { key: 'g2', kind: 'domain', agent: 'pacer', person: 'mia', name: 'Mia', target: 'pypi.org', since: null },
+    { key: 'domain:pacer:*:example.org', kind: 'domain', agent: 'pacer', person: '*', name: '', target: 'example.org', since: null, approved_by: 'owner' },
+    { key: 'domain:pacer:*:registry.example.com', kind: 'domain', agent: 'pacer', person: '*', name: '', target: 'registry.example.com', since: null, approved_by: 'package' },
   ]
   /** Saved keys as `listKeys` returns them: names and who holds them, never a value (fake accounts only). */
   private keys: { profile: string; service: string; account: string; owner: string; vars: string[]; agents: string[]; last_used: string | null }[] = [
@@ -461,6 +463,11 @@ export class FakeHost {
       case 'removeGrant':
         this.grants = this.grants.filter((g) => g.key !== str('key'))
         return { ok: true }
+      case 'addGuestSite': {
+        const added = { key: `domain:${str('agent')}:*:${str('host')}`, kind: 'domain', agent: str('agent'), person: '*', name: '', target: str('host'), since: Date.now(), approved_by: 'owner' }
+        this.grants = [...this.grants.filter((g) => g.key !== added.key), added]
+        return { added }
+      }
       case 'agentPeople':
         return { agent: str('agent'), month: new Date().toISOString().slice(0, 7), people: { owner: 4.2, mia: 20.1 }, budgets: { mia: 20 } }
       case 'grantKey': {
