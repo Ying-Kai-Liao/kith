@@ -9886,6 +9886,134 @@
       }
     },
     {
+      "name": "people.routines",
+      "summary": "The owner's switch \"may have routines\" on one share: sets `members[agent][person].routines` (off by default). When it goes off, the person's scheduled work on that agent is stopped in the same transaction; on again does not bring cancelled turns back. Refused for the owner, a bot, `*` and an agent not shared with the person by their own row. Only through the daemon (`viaSwitch`).",
+      "params": [
+        {
+          "name": "agent",
+          "summary": "The agent shared with the person.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "person",
+          "summary": "The person.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "off",
+          "summary": "Turn the switch off (the default is on).",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "dies",
+          "summary": "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "routines"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "agent": {
+            "kind": "positional"
+          },
+          "person": {
+            "kind": "positional"
+          },
+          "off": {
+            "kind": "switch",
+            "spellings": [
+              "--off"
+            ]
+          },
+          "dies": {
+            "kind": "switch",
+            "spellings": [
+              "--dies"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
       "name": "people.ownProfileCreate",
       "summary": "Makes a person's own account of a connector (`profile`, `<connector>/<account>`) with `person` their canonical id and the mark `by_person` (guest own connectors, plan section 4), in the transaction that checks the person: refused when they are unknown, cut off, or, with `start` (their first id), not in that start any more, so a sign-in that finished after a removal lands nowhere. The same call again answers the same. Only through the daemon, for the host (`viaSwitch`).",
       "params": [
@@ -17785,7 +17913,7 @@
     },
     {
       "name": "hostclaim.turn",
-      "summary": "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account: the core picks the account once accounts are switched; until then it is the `account` the host sends). A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
+      "summary": "The claim for a queued or parked turn, through `claim_next` (it binds the session to the conversation's row on the account). The account is the one the host's process already runs as (`account`), recorded as it is: the core may refuse it, never swap it. Refusals come after the claim's own checks (revoked, stopped, held, waiting, budget), inside the claim's transaction: when `account` ran out of usage on this turn, or is really out in the core's marks (a `usage_95` mark and a usage reading alone are not), and `accountElse` holds an account that is neither out nor ran out on this turn, the answer is `{refused: account, account, outUntil, reason, why}` and nothing is written (no claim, no session row; the turn stays queued, its requeues unchanged): the host starts its process on another account and asks again. A turn that ran out on `account` with every `accountElse` entry out or tried is failed: `{status: exhausted, text}`. Anything else, including a missing or empty `accountElse` (an older host) or an account outside the agent's chain (a guest's), is accepted. Without `account` the core picks from its own marks (an error until accounts are switched). Accounts are compared without their `@model`. A stopped ask's turn is cancelled by the core and the refusal says so (`stopped`); any other refusal leaves the turn as it is, and the caller cancels it with `hostclaim.cancel` when it will not retry. With `rebind` (true or false: the host speaks the bind protocol) `sessionId` is the session to prompt, and the bind runs after the claim's checks (revoke epoch, room basis, stopped ask) in the claim's transaction: a conversation with no session on the account takes it, one that holds it accepts it, one that holds another is refused with `{refused: session, have}` (the host loads `have`) unless `rebind` is true, and a session another conversation holds is refused whatever `rebind` says (`have` is then null or the conversation's own). A refusal leaves nothing written. Without `rebind` (an older host) the row the account already has is kept and `sessionId` is only the id for a new row. Answers `{status: claimed, claimId, generation, account, fresh, session}` (`session`: the session the row is bound to, the one to prompt) or `{status: exhausted, text}`.",
       "params": [
         {
           "name": "conversation",
@@ -17853,10 +17981,21 @@
         },
         {
           "name": "account",
-          "summary": "The account the host's warm process runs as. Used and recorded while accounts are not switched (the core does not pick then); ignored once the core owns account state.",
+          "summary": "The account the host's process runs as. Recorded as it is (the core may refuse it, see above); without it the core picks.",
           "required": false,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "name": "accountElse",
+          "summary": "The other account ids the host could start this turn on. Only with it can the core refuse `account`.",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         {
@@ -17927,6 +18066,9 @@
             "kind": "caller"
           },
           "account": {
+            "kind": "caller"
+          },
+          "accountElse": {
             "kind": "caller"
           },
           "kernel": {

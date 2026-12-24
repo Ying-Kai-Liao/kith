@@ -1,0 +1,40 @@
+{
+  "method": "roomRoutineRuns",
+  "type": "RoomRoutineRuns",
+  "body": {
+    "runs": [
+      {
+        "id": "run-3",
+        "state": "running",
+        "at": 1766440800000,
+        "agent": "bot-scribe",
+        "entry": null,
+        "detail": null
+      },
+      {
+        "id": "run-2",
+        "state": "done",
+        "at": 1766354400000,
+        "agent": "bot-scribe",
+        "entry": "e_91",
+        "detail": null
+      },
+      {
+        "id": "run-1",
+        "state": "skipped",
+        "at": 1766268000000,
+        "agent": null,
+        "entry": null,
+        "detail": "Nobody holds the role Reporter."
+      },
+      {
+        "id": "run-0",
+        "state": "interrupted",
+        "at": 1766181600000,
+        "agent": "bot-scribe",
+        "entry": null,
+        "detail": "The computer restarted while it ran."
+      }
+    ]
+  }
+}

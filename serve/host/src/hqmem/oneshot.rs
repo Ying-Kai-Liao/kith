@@ -50,9 +50,22 @@ impl Usage {
 /// own model. It runs on the account the account set picks for `agent`, as the agent's turns do (`background_env`);
 /// without an agent it runs on the default login. A test host names the ACP command in `KITH_SERVE_HQ_ACP_COMMAND`, as it does for the agents.
 pub async fn one_shot_plain(hub: &Arc<Hub>, agent: Option<&str>, system: &str, user: &str) -> Result<Reply> {
+    one_shot_plain_within(hub, agent, system, user, None).await
+}
+
+/// [`one_shot_plain`] with `limit` for the whole job, start-up included (a job a person waits on, as a catch-up is).
+/// The limit ends the job the way a finished one ends: the agent's stdin is closed first (`Acp::kill`) and the process
+/// is never dropped, because killing Claude in the middle of a sign-in refresh loses the login.
+pub async fn one_shot_plain_within(
+    hub: &Arc<Hub>,
+    agent: Option<&str>,
+    system: &str,
+    user: &str,
+    limit: Option<Duration>,
+) -> Result<Reply> {
     let cfg: BotConfig =
         serde_json::from_value(json!({"id": "background", "name": "background", "backend": "claude", "cwd": "/"}))?;
-    run(hub, &cfg, agent, system, user, true).await
+    run(hub, &cfg, agent, system, user, true, limit).await
 }
 
 async fn run(
@@ -62,7 +75,9 @@ async fn run(
     system: &str,
     user: &str,
     plain: bool,
+    limit: Option<Duration>,
 ) -> Result<Reply> {
+    let overall = limit.map(|l| tokio::time::Instant::now() + l);
     let cwd = crate::service::data_dir().join("background");
     tokio::fs::create_dir_all(&cwd).await?;
     let cwd = cwd.to_string_lossy().into_owned();
@@ -86,7 +101,15 @@ async fn run(
     let mut conn = None;
     let mut last_err = None;
     for command in commands {
-        match crate::agent::bot::start_agent(&command, &cwd, &env, Duration::from_secs(60)).await {
+        // Start-up counts against the limit: what is left of it is the most it may take.
+        let start_up = overall.map_or(Duration::from_secs(60), |at| {
+            Duration::from_secs(60).min(at.saturating_duration_since(tokio::time::Instant::now()))
+        });
+        if start_up.is_zero() {
+            last_err = Some(anyhow!("the background job timed out"));
+            break;
+        }
+        match crate::agent::bot::start_agent(&command, &cwd, &env, start_up).await {
             Ok(c) => {
                 conn = Some(c);
                 break;
@@ -122,9 +145,10 @@ async fn run(
         if conn.adapter != Adapter::Claude {
             crate::agent::bot::select_model(&acp, &res, &sid, cfg).await?;
         }
-        let prompt = acp.request("session/prompt", json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}));
+        let prompt =
+            acp.request("session/prompt", json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}));
         tokio::pin!(prompt);
-        let deadline = tokio::time::sleep(TIMEOUT);
+        let deadline = tokio::time::sleep(limit.unwrap_or(TIMEOUT));
         tokio::pin!(deadline);
         let mut out = String::new();
         let usage;
@@ -143,8 +167,14 @@ async fn run(
             collect(&acp, Some(inc), &mut out).await;
         }
         Ok(Reply { text: out, session: sid, usage })
-    }
-    .await;
+    };
+    // The limit drops this future, never the agent: it is stopped below, stdin first.
+    let result = match overall {
+        Some(at) => {
+            tokio::time::timeout_at(at, result).await.unwrap_or_else(|_| Err(anyhow!("the background job timed out")))
+        }
+        None => result.await,
+    };
     acp.kill().await;
     result.map_err(|e| explain_refusal(&account, e))
 }

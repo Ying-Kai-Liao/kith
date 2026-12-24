@@ -98,6 +98,7 @@ extension BotStore {
         if !files.isEmpty {
             data.attachments = files.map { Attachment(id: $0.id.uuidString, name: $0.name, size: Int64($0.data.count)) }
             outgoingFiles[nonce] = files
+            keepUnsentFiles(files, nonce: nonce)
         }
         let local = Entry(
             id: "local-\(nonce)", seq: Int64.max, botId: botId, threadId: thread, rev: 0, kind: "user",
@@ -134,15 +135,15 @@ extension BotStore {
                         for file in files {
                             let id = UUID().uuidString
                             try await client.upload(botId: botId, id: id, name: file.name, data: file.data)
-                            Self.cacheAttachment(id, file.data)
+                            self.cacheAttachment(id, file.data)
                             ids?.append(id)
                         }
                     }
                     return try await client.send(botId: botId, text: text, clientNonce: nonce, threadId: thread, attachments: ids,
-                                                 pasted: self.myRooms[botId] != nil ? [] : pasted, newTask: newTask, start: start, via: via,
+                                                 pasted: pasted, newTask: newTask, start: start, via: via,
                                                  budget: self.myRooms[botId] != nil ? nil : budget, stay: self.myRooms[botId]?.stay, delivery: delivery)
                 }
-                outgoingFiles[nonce] = nil
+                removeUnsentFiles(nonces: [nonce])
                 outgoingStarts[nonce] = nil
                 upsert(e)
                 if let bot = bots[botId] { onSent?(bot, .delivered) }
@@ -267,7 +268,7 @@ extension BotStore {
     }
 
     public func retry(_ entry: Entry) {
-        let files = entry.data.clientNonce.flatMap { outgoingFiles[$0] } ?? []
+        let files = unsentFiles(of: entry)
         guard stillHasFiles(files, of: entry) else { return }
         guard let text = entry.data.text, !text.isEmpty || !files.isEmpty else { return }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
@@ -282,27 +283,28 @@ extension BotStore {
     /// A sent file's bytes: on disk after the first fetch (sent files never change).
     public func attachmentData(_ file: Attachment, bot botId: String) async -> Data? {
         if let data = unsentData(file) { return data }
-        guard let url = Self.attachmentCache(file.id) else { return nil }
+        guard let url = attachmentCache(file.id) else { return nil }
         if let data = try? Data(contentsOf: url) { return data }
         guard !isLocalUpload(file, bot: botId) else { return nil }
         guard let client = live, let data = try? await client.readUpload(botId: botId, id: file.id) else { return nil }
-        Self.cacheAttachment(file.id, data)
+        cacheAttachment(file.id, data)
         return data
     }
 
-    private static func attachmentCache(_ id: String) -> URL? {
+    private func attachmentCache(_ id: String) -> URL? {
         guard let uuid = UUID(uuidString: id) else { return nil }
-        return URL.cachesDirectory.appending(path: "kith-attachments").appending(path: uuid.uuidString)
+        return storage.attachmentCache.appending(path: uuid.uuidString)
     }
 
-    private static func cacheAttachment(_ id: String, _ data: Data) {
-        guard let url = attachmentCache(id) else { return }
+    private func cacheAttachment(_ id: String, _ data: Data) {
+        // A retired store may be a signed-out account's: nothing of it is written again.
+        guard !retired, let url = attachmentCache(id) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url)
     }
 
     public func discard(_ entry: Entry) {
-        if let nonce = entry.data.clientNonce { outgoingFiles[nonce] = nil }
+        if let nonce = entry.data.clientNonce { removeUnsentFiles(nonces: [nonce]) }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         scheduleSave()
     }

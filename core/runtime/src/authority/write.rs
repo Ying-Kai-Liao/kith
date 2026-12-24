@@ -1072,6 +1072,9 @@ pub(crate) fn list(auth: &Value, c: &Ctx, agent: Option<&str>, person: Option<&s
             if truthy(row.get("own_accounts")) {
                 e.insert("own_accounts".into(), true.into());
             }
+            if truthy(row.get("routines")) {
+                e.insert("routines".into(), true.into());
+            }
             let seen: R<Map<String, Value>> = if who == EVERYONE {
                 let name = str_of(row, "preset").unwrap_or("guest");
                 preset(auth, name).map(|p| {

@@ -94,14 +94,55 @@ test('a new stay drops the messages the old stay showed', async () => {
   assert.equal(store.myRooms.get('room-1')?.stay, 12)
 })
 
-test('a message in a room carries no pasted marks and no budget', async () => {
+test('a message in a room carries its pasted marks and no budget', async () => {
   const { store, sent } = await rig([{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7 }])
   await store.refreshMyRooms()
   Object.assign(store, { withLink: async (op: (c: unknown) => Promise<unknown>) => op(store.client) })
   store.send('hi', 'room-1', null, [], 'n1', ['pasted bit'], false, null, null, 5)
   await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.deepEqual(sent[0]![5], [])
+  assert.deepEqual(sent[0]![5], ['pasted bit'])
+  assert.equal(sent[0]![6], false)
   assert.equal(sent[0]![9], null)
+})
+
+test('a thread reply in a room goes out with its threadId', async () => {
+  const { store, sent } = await rig([{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7 }])
+  await store.refreshMyRooms()
+  Object.assign(store, { withLink: async (op: (c: unknown) => Promise<unknown>) => op(store.client) })
+  store.send('hi', 'room-1', 'root-1')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(sent[0]![3], 'root-1')
+})
+
+test('unread from myRooms shows on the room row; an absent value is no badge', async () => {
+  const rooms: { id: string; name: string; agents: string[]; stay: number; unread?: number }[] = [
+    { id: 'room-1', name: 'Studio', agents: [], stay: 7, unread: 3 },
+    { id: 'room-2', name: 'Lab', agents: [], stay: 8 },
+  ]
+  const { store } = await rig(rooms)
+  await store.refreshMyRooms()
+  assert.equal(store.bots.get('room-1')?.unread, 3)
+  assert.equal(store.bots.get('room-2')?.unread, 0)
+  rooms[0]!.unread = 0
+  await store.refreshMyRooms()
+  assert.equal(store.bots.get('room-1')?.unread, 0)
+})
+
+test("a member's Stop in a room reaches the host and never shows an error; new session stays home", async () => {
+  const { store } = await rig([{ id: 'room-1', name: 'Studio', agents: [], stay: 7 }])
+  await store.refreshMyRooms()
+  const calls: [string, unknown][] = []
+  let refused = true
+  const c = { callHost: async (m: string, p: unknown) => { calls.push([m, p]); if (refused) throw new Error("That chat isn't yours.") } }
+  Object.assign(store, { withLink: async (op: (c: unknown) => Promise<unknown>) => op(c), lastError: null })
+  store.stop('room-1')
+  store.stop('room-1')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(calls.map(([m]) => m), ['stop', 'stop'])
+  assert.equal(store.lastError, null)
+  store.newSession('room-1')
+  assert.equal(calls.length, 2)
+  refused = false
 })
 
 test("an agent's reply author resolves from myRooms, falling back to 'A deleted bot'", async () => {

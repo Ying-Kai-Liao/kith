@@ -10,13 +10,14 @@ public enum ChatMenu {
         case owner
         /// Mark as read, nothing else: a member's own agent chat.
         case markRead
-        /// Nothing: `markRead` on a room is refused for a member (a room has no person, so it never reaches `own_bot`).
+        /// Nothing. Kept for symmetry; a member's room takes `markRead` too (it moves only their own marker).
         case none
     }
 
     public static func row(isOwner: Bool, isGroup: Bool) -> Row {
         if isOwner { return .owner }
-        return isGroup ? .none : .markRead
+        // A room's `markRead` moves only the member's own marker (serve/host/src/api/roles.rs `room_member_may`).
+        return .markRead
     }
 
     /// A chat's ••• menu, after the entries every viewer gets (Details, Fold long replies).

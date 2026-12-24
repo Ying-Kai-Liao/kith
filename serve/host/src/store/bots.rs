@@ -73,6 +73,13 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET rev = ?2, config = ?3 WHERE deleted = 0",
             params![cfg.id, rev, serde_json::to_string(cfg)?],
         )?;
+        if cfg.is_group() {
+            // An agent this member list no longer has holds no role of the room: gone in the same write (see `room_roles`).
+            c.execute(
+                "DELETE FROM room_roles WHERE room = ?1 AND holder NOT IN (SELECT value FROM json_each(?2))",
+                params![cfg.id, serde_json::to_string(&cfg.members)?],
+            )?;
+        }
         Ok(rev)
     }
 
@@ -87,7 +94,11 @@ impl Store {
         let c = self.db.locked();
         let rev = next_rev(&c)?;
         c.execute("UPDATE bots SET rev = ?2, deleted = 1, session_id = NULL WHERE id = ?1", params![id, rev])?;
+        // The roles it held in rooms, and (if it is a room) the room's own.
+        c.execute("DELETE FROM room_roles WHERE holder = ?1 OR room = ?1", [id])?;
         c.execute("DELETE FROM kv WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1)", [id])?;
+        // The people's read markers of a room (`Store::mark_room_read`).
+        c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roomread.' || ?1 || '.'", [id])?;
         // Its threads' summaries go with it, and stay gone (a late write is refused).
         let mut threads: Vec<String> = c
             .prepare("SELECT DISTINCT thread_id FROM entries WHERE bot_id = ?1 AND thread_id IS NOT NULL")?

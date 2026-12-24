@@ -338,11 +338,8 @@ struct AgentPageView: View {
         return usage.limit.map { Spend.money($0) + " a month" } ?? "None"
     }
 
-    /// Who may use it, for the People card; nil while the ledger loads.
-    private var peopleList: [AccessTab.Person]? {
-        guard case .loaded(let grants) = access?.ledger else { return nil }
-        return AccessTab.people(grants)
-    }
+    /// Who may use it, for the People card; nil while that loads.
+    private var peopleList: [AccessTab.Person]? { access?.persons }
 
     // MARK: subpages
 
@@ -412,7 +409,12 @@ struct AgentPageView: View {
         case .backups:
             BackupsComputerSection(store: model, back: "Accounts", goBack: pop)
         case .people:
-            if let access { AccessTabView(store: access, kith: kith).people }
+            if let access {
+                VStack(alignment: .leading, spacing: 24) {
+                    AccessTabView(store: access, kith: kith).people
+                    AgentWebsitesSection(store: access)
+                }
+            }
         case .memory:
             EmptyView()
         case .topics:

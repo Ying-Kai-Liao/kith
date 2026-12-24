@@ -1,8 +1,10 @@
 import KithKit
 import SwiftUI
+import UIKit
 
 /// An invited person's room (SPEC §8-§10): its info with Leave, the one neutral closed state, the two opening lines and
-/// "Asked <agent>". The room itself is the ordinary group chat; these are the parts only a person sees.
+/// "Asked <agent>". The room itself is the ordinary group chat; these are the parts only a person sees. The closed
+/// state also covers an agent's chat that was taken away.
 
 /// Keeps an open room fresh: the host pushes nothing to people, so it is read on open, on foreground and every few seconds.
 private struct MemberRoomRefresh: ViewModifier {
@@ -17,6 +19,8 @@ private struct MemberRoomRefresh: ViewModifier {
                 // The list first: a new stay drops the old messages before the room is read again.
                 await model.refreshMyRooms()
                 await model.loadRoom(botId)
+                // Their own marker: the list above just said what is still unread, and the room is open.
+                if (model.myRooms[botId]?.unread ?? 0) > 0 { model.markRead(botId) }
                 try? await Task.sleep(for: .seconds(8))
             }
         }
@@ -74,15 +78,28 @@ struct MemberRoomInfoView: View {
     }
 }
 
-/// One neutral state for a room that is gone: left on another device, removed, or closed. The app can't tell, and doesn't guess.
-struct MemberRoomClosed: View {
-    let name: String
+/// Covers an open chat once it has ended for this person (see `BotStore.closedLine`).
+struct ChatClosedCover: View {
+    let botId: String
     @Environment(BotStore.self) private var model
 
     var body: some View {
+        if let line = model.closedLine(botId) { MemberRoomClosed(botId: botId, line: line) }
+    }
+}
+
+/// One neutral state for a chat that is gone. For a room (left on another device, removed, or closed) the app can't
+/// tell which, and doesn't guess.
+struct MemberRoomClosed: View {
+    let botId: String
+    let line: String
+    @Environment(BotStore.self) private var model
+    @Environment(AccountStore.self) private var accounts: AccountStore?
+
+    var body: some View {
         VStack(spacing: 14) {
-            Text(MemberRoomLogic.closedLine(room: name)).kithText(.body).foregroundStyle(Palette.ink)
-            Button { model.selection = nil } label: {
+            Text(line).kithText(.body).foregroundStyle(Palette.ink).multilineTextAlignment(.center).padding(.horizontal, 32)
+            Button { accounts?.closeChat(botId, on: model.computer.id) } label: {
                 Text("Back").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 28).frame(minHeight: 48)
                     .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
@@ -91,6 +108,9 @@ struct MemberRoomClosed: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.background)
+        // Nothing under the cover can be reached: not by VoiceOver, and not by a keyboard still open on a half-typed message.
+        .accessibilityAddTraits(.isModal)
+        .onAppear { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     }
 }
 
