@@ -80,7 +80,13 @@ extension BotStore {
         guard stopping.begin(key) else { return }
         Task {
             defer { stopping.end(key) }
-            do { try await withLink(replay: true) { try await $0.stop(botId, thread: thread) } } catch { lastError = error.localizedDescription }
+            do {
+                try await withLink(replay: true) { try await $0.stop(botId, thread: thread) }
+            } catch {
+                // A member's Stop is scoped to their own turns: a refusal (nothing of theirs running, a host before it, a
+                // stay that ended) is no error to show; the room list says whether the room closed.
+                if myRooms[botId] != nil { await refreshMyRooms() } else { lastError = error.localizedDescription }
+            }
         }
     }
     public func isStopping(_ botId: String, thread: String? = nil) -> Bool { stopping.contains(Self.stopKey(botId, thread)) }
@@ -319,6 +325,7 @@ extension BotStore {
     /// The main chat on screen (or the thread on `thread`) is read; the host ignores it
     /// when nothing there is unread.
     public func markRead(_ botId: String, thread: String? = nil) {
+        if thread == nil, myRooms[botId] != nil { bots[botId]?.unread = 0 }
         // Entry events may arrive before the roster's unread count. The host is
         // authoritative and treats a redundant scoped acknowledgement as a no-op.
         Task {
@@ -341,6 +348,8 @@ extension BotStore {
     public func markAllRead(_ botId: String) {
         guard (bots[botId]?.unread ?? 0) > 0 else { return }
         bots[botId]?.unread = 0
+        // In a person's room it moves only their own marker, and a host before this refuses: nothing to show.
+        if myRooms[botId] != nil { markRead(botId); return }
         perform(replay: true) { try await $0.markRead(botId, all: true) }
     }
 

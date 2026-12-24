@@ -133,6 +133,7 @@ impl Store {
         &self,
         room: &str,
         (under, ids, seat): (&str, &[String], i64),
+        lane: &Lane,
         data: &Value,
     ) -> Result<Option<Entry>> {
         let mut c = self.db.locked();
@@ -148,18 +149,8 @@ impl Store {
         let turn: i64 =
             tx.query_row("SELECT COALESCE(MAX(turn), 0) FROM entries WHERE bot_id = ?1", [room], |r| r.get(0))?;
         let id = uuid::Uuid::new_v4().to_string();
-        let (entry, _) = insert_entry_in(
-            &tx,
-            &id,
-            &Lane::main(room),
-            EntryKind::User,
-            turn + 1,
-            data,
-            now_ms(),
-            Some(origin),
-            None,
-            false,
-        )?;
+        let (entry, _) =
+            insert_entry_in(&tx, &id, lane, EntryKind::User, turn + 1, data, now_ms(), Some(origin), None, false)?;
         tx.commit()?;
         Ok(Some(entry))
     }
@@ -398,8 +389,11 @@ mod tests {
         let ids = ["samuel".to_owned(), "sam".to_owned()];
         let seat = s.join_room_person_for("r", ("sam", &ids), &line("personJoined"), None).unwrap().unwrap().seq;
         let post = json!({"text": "hi"});
-        assert!(s.insert_room_post("r", ("samuel", &ids, seat), &post).unwrap().is_none(), "not the stay's id");
-        assert!(s.insert_room_post("r", ("sam", &ids, seat), &post).unwrap().is_some());
+        assert!(
+            s.insert_room_post("r", ("samuel", &ids, seat), &Lane::main("r"), &post).unwrap().is_none(),
+            "not the stay's id"
+        );
+        assert!(s.insert_room_post("r", ("sam", &ids, seat), &Lane::main("r"), &post).unwrap().is_some());
         {
             let c = s.db.locked();
             c.execute(
@@ -410,7 +404,7 @@ mod tests {
             .unwrap();
         }
         assert!(
-            s.insert_room_post("r", ("sam", &ids, seat), &post).unwrap().is_none(),
+            s.insert_room_post("r", ("sam", &ids, seat), &Lane::main("r"), &post).unwrap().is_none(),
             "set aside under the current id stops a post under the first"
         );
     }

@@ -336,7 +336,8 @@ struct UserBubble: View {
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
                     if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
-                    if entry.data.status == "queued" {
+                    // A post in a person's room is sent at once: the host refuses to unsend it, so it isn't offered.
+                    if entry.data.status == "queued", model.myRooms[entry.botId] == nil {
                         items.append(MenuItem("Unsend", icon: "arrow.uturn.backward", divider: true) { model.unsend(entry) })
                     }
                     return items
@@ -358,9 +359,11 @@ struct UserBubble: View {
                         editingQueued = true
                     }.frame(minHeight: 32)
                 }
-                Button("Unsend", systemImage: "arrow.uturn.backward") { model.unsend(entry) }
-                    .labelStyle(.iconOnly)
-                    .help("Unsend")
+                if model.myRooms[entry.botId] == nil {
+                    Button("Unsend", systemImage: "arrow.uturn.backward") { model.unsend(entry) }
+                        .labelStyle(.iconOnly)
+                        .help("Unsend")
+                }
             }
             .buttonStyle(.plain)
             .font(.caption2)

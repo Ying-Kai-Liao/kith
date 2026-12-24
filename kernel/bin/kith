@@ -417,11 +417,23 @@ case ${1:-} in
 esac
 src_pkg=$(agent_dir "$agent")
 if [[ -z $src_pkg ]]; then
+  # A run for anyone but the owner (ask_helper starts one outside their sandbox) hears what it hears for an agent not
+  # shared with its person, and no suggestion: neither may tell which agents the owner has.
+  others=0
+  if [[ -n ${KITH_PERSON:-} ]] && python3 "$KITH/lib/kith_paths.py" --guest-sandbox; then
+    others=1   # inside their shell there is nothing to ask kith-auth about
+  elif [[ -n ${KITH_PERSON:-} ]]; then
+    via=${KITH_AGENT:-}; [[ $via == "$agent" ]] && via=""
+    why=$("$KITH/bin/kith-auth" may "$KITH_PERSON" "$agent" ${via:+--via "$via"} 2>/dev/null) && may_rc=0 || may_rc=$?
+    [[ $why == owner ]] || others=1
+    if [[ $others == 1 && $may_rc == 1 && -n $why ]]; then echo "kith: $why (kith-auth member $agent ${KITH_PERSON})" >&2; exit 3; fi
+  fi
   echo "kith: no agent named \"$agent\"." >&2
   # A guest's shell cannot start another run: Claude Code needs the network and the login its sandbox withholds, and the
   # agents folder is closed to it. A helper its membership grants is asked through the ask_helper tool, which runs outside.
   python3 "$KITH/lib/kith_paths.py" --guest-sandbox \
     && echo "kith: from a guest's shell a helper is asked with the ask_helper tool (mcp__kithpermit__ask_helper: agent and task), for a helper your membership grants." >&2
+  [[ $others == 1 ]] && exit 2
   guess=$(agent_suggest "$agent")
   if [[ -n $guess ]]; then echo "Did you mean: $guess?" >&2; else echo "Run kith ls to see your agents." >&2; fi
   exit 2

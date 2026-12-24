@@ -1,4 +1,5 @@
-//! The owner's methods for team agents: `setRoomLead` (T1) and `teamStopGoal` (Kai's Stop, T2). Owner-only by being on no
+//! The owner's methods for team agents: `setRoomLead` (T1) and `teamStopGoal` (Kai's Stop, T2), and a room's roles
+//! (`roles.rs`). Owner-only by being on no
 //! member or bot list: only the owner's principal reaches `route`.
 
 use super::asks::KernelAsks;
@@ -15,6 +16,17 @@ pub async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<
             let agent = b["agent"].as_str().filter(|a| !a.is_empty());
             let lead = set_lead(hub, room, agent)?;
             json!({"room": room, "lead": lead})
+        }
+        "setRoomRole" => {
+            let room = b["room"].as_str().context("room is required")?;
+            let role = b["role"].as_str().context("role is required")?;
+            super::roles::set(hub, room, role, b["agent"].as_str().filter(|a| !a.is_empty()))?
+        }
+        "roomRoles" => super::roles::read(&hub.store, b["room"].as_str().context("room is required")?)?,
+        // Group routines: R3 stores, fires and runs them. The shapes are in the host contract; until then the owner's apps get
+        // this answer and hide the section.
+        "roomRoutines" | "roomRoutineSave" | "roomRoutine" | "roomRoutineRuns" => {
+            bail!("Group routines are not available yet")
         }
         "teamStopGoal" => {
             let goal = b["goal"].as_str().context("goal is required")?.to_owned();
