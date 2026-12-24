@@ -937,7 +937,8 @@ async fn launch_text(
 ///
 /// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
 ///
-/// `room_files`: the upload folders a person's run in a group room may read ([`room_files`]); empty for every other run.
+/// `room_files`: the upload folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
+/// chat ([`chat_files`]); empty for every other run.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
 /// map, decisions) only when every one of them has it (shared with them, or through a group they are in). None sets nothing, and the kernel then loads none of them.
@@ -974,10 +975,12 @@ pub async fn launch(
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
     // The upload folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
-    // (core/kernel launch settings, `room_files_dirs`).
+    // (core/kernel launch settings, `room_files_dirs` and `chat_files_dirs`).
+    let own_chat = room == room_of(agent, person, None);
     if !room_files.is_empty() {
+        let var = if own_chat { CHAT_FILES_ENV } else { ROOM_FILES_ENV };
         let dirs: Vec<_> = room_files.iter().map(|d| d.to_string_lossy()).collect();
-        env.push((ROOM_FILES_ENV.to_owned(), dirs.join("\n")));
+        env.push((var.to_owned(), dirs.join("\n")));
     }
     let access = access.filter(|_| person.is_some());
     if let Some((_, vars)) = access {
@@ -985,7 +988,7 @@ pub async fn launch(
     }
     // A 1:1 chat's run leaves what it sends with `kith-send` here, for this chat (`run_outbox`); the kernel lets a
     // person's sandbox write it, so it has to see it too.
-    let outbox = (room == room_of(agent, person, None))
+    let outbox = own_chat
         .then(|| crate::run_outbox::for_chat(agent, person))
         .and_then(|made| {
             made.inspect_err(|error| tracing::warn!(agent, error = format!("{error:#}"), "no run outbox")).ok()
@@ -1080,6 +1083,10 @@ pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
 /// only when it is a folder at that place for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 
+/// The same for the files attached in a person's own 1:1 chat; the kernel takes them only while `KITH_ROOM` is that
+/// person's 1:1 with the run's agent.
+pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
+
 /// Most upload folders one launch names, the newest first. There is a limit because every folder is written out on command
 /// lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
 /// is the one Claude Code starts for each Bash command, `sandbox-exec -p <profile>`: an estimate, made with its open-source
@@ -1090,7 +1097,7 @@ pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 /// to open (`chat::group::too_old_note`).
 pub const ROOM_FILES_MAX: usize = 500;
 
-/// The upload folders of a room a turn's people may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// The upload folders of a room or a 1:1 chat a run may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
 /// `too_old` are left out, and the prompt says so. Both newest first.
 #[derive(Default)]
 pub struct RoomFiles {
@@ -1101,14 +1108,42 @@ pub struct RoomFiles {
 /// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
 /// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
 /// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
-/// them. Only real folders (no links) named by a UUID. Never the upload folder itself; nothing without a room-level basis.
+/// them. Nothing without a room-level basis.
 pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return RoomFiles::default() };
-    let root = crate::chat::uploads::root(&row.config);
-    let mut open: Vec<PathBuf> = store
-        .attached_uploads(&basis.room, basis.floor, basis.room_gen)
+    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
+}
+
+/// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
+/// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one. A bot guest gets none:
+/// default-deny, nobody asked for it.
+pub fn split_chat_files(store: &crate::store::Store, bot: &str, person: &str) -> RoomFiles {
+    // A failed read here answers None, so it lets a bot guest through to its own chat's files only: the
+    // `config.person` check below still holds.
+    if store.bot_guest_of_person(person).is_some() {
+        return RoomFiles::default();
+    }
+    let row = store
+        .bot(bot)
+        .ok()
+        .flatten()
+        .filter(|r| !r.deleted && !r.config.is_group() && r.config.person.as_deref() == Some(person));
+    let Some(row) = row else { return RoomFiles::default() };
+    upload_dirs(&row.config, store.chat_uploads(bot))
+}
+
+/// The folders the launch names ([`split_chat_files`]).
+pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+    split_chat_files(store, bot, person).open
+}
+
+/// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`]. Only real folders (no
+/// links) named by a UUID count for either half; never the upload folder itself.
+fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
+    let root = crate::chat::uploads::root(cfg);
+    let mut open: Vec<PathBuf> = ids
         .into_iter()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
         .map(|id| root.join(id))

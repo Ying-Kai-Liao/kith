@@ -1503,6 +1503,96 @@ fn read_write(s: &Value, dir: &str) -> (bool, bool) {
     )
 }
 
+/// The launch is in the 1:1 chat `room` and the host names `folders` as that chat's attached files.
+fn name_chat_files(t: &mut Tree, room: &str, folders: &[String]) {
+    t.env = vec![
+        ("KITH_ROOM", room.to_owned()),
+        ("KITH_CHAT_FILES", folders.join("\n")),
+    ];
+}
+
+#[test]
+fn a_boxed_run_in_its_own_chat_reads_the_named_files_and_no_mode_writes_them() {
+    let mut t = Tree::new();
+    let dirs = [upload(&t, "c1", UPLOAD), upload(&t, "c1", UPLOAD_2)];
+    let other = upload(&t, "c1", "2a2b3c4d-0000-4000-8000-000000000003");
+    name_chat_files(&mut t, "1:1:echo:sam", &dirs);
+    let uploads = real(&t, "data/bots/c1/uploads");
+    for mode in ["default", "acceptEdits"] {
+        let s = sandbox(&t, mode);
+        let deny = strs(&s["permissions"]["deny"]);
+        for dir in &dirs {
+            assert_eq!(read_write(&s, dir), (true, false), "{mode} {dir}");
+            assert!(deny.contains(&format!("Edit(/{dir}/**)")), "{mode} {dir}");
+        }
+        assert_eq!(read_write(&s, &uploads), (false, false), "{mode}");
+        assert_eq!(read_write(&s, &other), (false, false), "{mode}");
+        let deny_write = strs(&s["sandbox"]["filesystem"]["denyWrite"]);
+        assert!(deny_write.contains(&uploads), "{mode} {deny_write:?}");
+        assert!(deny.contains(&format!("Edit(/{uploads}/**)")), "{mode}");
+    }
+}
+
+#[test]
+fn a_boxed_run_opens_no_chat_file_outside_its_own_chat() {
+    let mut t = Tree::new();
+    let good = upload(&t, "c1", UPLOAD);
+    let uploads = real(&t, "data/bots/c1/uploads");
+    for room in [
+        "1:1:echo:ann",
+        "1:1:echo:owner",
+        "1:1:other:sam",
+        "1:1:echo:sam:x",
+        "g1",
+        "c1",
+        "",
+    ] {
+        name_chat_files(&mut t, room, std::slice::from_ref(&good));
+        assert_eq!(
+            read_write(&sandbox(&t, "acceptEdits"), &good),
+            (false, false),
+            "{room}"
+        );
+    }
+    t.env = vec![("KITH_CHAT_FILES", good.clone())];
+    assert_eq!(
+        read_write(&sandbox(&t, "acceptEdits"), &good),
+        (false, false),
+        "no room"
+    );
+    // Not an upload folder of a chat: the upload folder itself, a link, a wrong shape.
+    let linked = format!("{uploads}/3a2b3c4d-0000-4000-8000-000000000004");
+    std::os::unix::fs::symlink(&good, &linked).unwrap();
+    t.put("data/bots/c1/uploads/not-an-id/a.txt", "a");
+    t.put(&format!("data/rooms/c1/uploads/{UPLOAD}/a.txt"), "a");
+    t.put(&format!("data/bots/c1/files/{UPLOAD}/a.txt"), "a");
+    for item in [
+        uploads.clone(),
+        linked.clone(),
+        format!("{linked}/"),
+        real(&t, "data/bots/c1/uploads/not-an-id"),
+        real(&t, &format!("data/rooms/c1/uploads/{UPLOAD}")),
+        real(&t, &format!("data/bots/c1/files/{UPLOAD}")),
+    ] {
+        name_chat_files(&mut t, "1:1:echo:sam", std::slice::from_ref(&item));
+        let s = sandbox(&t, "acceptEdits");
+        for dir in [&item, &uploads, &good] {
+            assert_eq!(read_write(&s, dir), (false, false), "{item}: {dir}");
+        }
+    }
+}
+
+#[test]
+fn the_owners_run_takes_no_chat_folder_from_the_environment() {
+    let mut t = Tree::new();
+    let dir = upload(&t, "c1", UPLOAD);
+    for room in ["1:1:echo:owner", "1:1:echo:"] {
+        name_chat_files(&mut t, room, std::slice::from_ref(&dir));
+        let out = t.settings(&Member::owner(), "").unwrap();
+        assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
+    }
+}
+
 #[test]
 fn a_boxed_run_in_a_room_reads_the_named_files_and_no_mode_writes_them() {
     let mut t = Tree::new();

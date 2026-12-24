@@ -286,12 +286,34 @@ fn room_files_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     }
     let named =
         |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
-    let listed = env("KITH_ROOM_FILES").unwrap_or_default();
+    named_uploads(&env("KITH_ROOM_FILES").unwrap_or_default(), |holder| {
+        named(Some(holder), &room)
+    })
+}
+
+/// The upload folders a person's run in their own 1:1 chat with this agent may read: the lines of `KITH_CHAT_FILES` that are
+/// upload folders at `bots/<chat>/uploads/<uuid>` (the host's word about which files were attached in that chat), only while
+/// `KITH_ROOM` is `1:1:<agent>:<person>` for this run's own agent and person.
+fn chat_files_dirs(agent: &str, person: &str, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    if person.is_empty() || env("KITH_ROOM") != Some(format!("1:1:{agent}:{person}")) {
+        return vec![];
+    }
+    named_uploads(&env("KITH_CHAT_FILES").unwrap_or_default(), |_| true)
+}
+
+/// Each line of `listed` that is an upload folder at `bots/<holder>/uploads/<uuid>` with a holder `takes` accepts.
+fn named_uploads(listed: &str, takes: impl Fn(&Path) -> bool) -> Vec<String> {
     dedup(
         listed
             .lines()
             .filter_map(upload_folder)
-            .filter(|(_, holder)| named(Some(holder), &room) && named(holder.parent(), "bots"))
+            .filter(|(_, holder)| {
+                holder
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|n| n == "bots")
+                    && takes(holder)
+            })
             .map(|(dir, _)| s(&dir)),
     )
 }
@@ -790,13 +812,15 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
-    // A boxed run in a group room reads the room files the host named for this turn and writes none of them, in any mode: a
-    // write could swap a posted file for a link. Claude alone serves such a run; another engine's `add_dirs` can be a write
-    // set, so it gets none.
+    // A boxed run reads the files the host named for this turn (a group room's, or those attached in the person's own 1:1
+    // chat) and writes none of them, in any mode: a write could swap a posted file for a link. Claude alone serves such a
+    // run; another engine's `add_dirs` can be a write set, so it gets none.
     let room_files = if owner || !i.claude {
         vec![]
     } else {
-        room_files_dirs(&env)
+        let mut named = room_files_dirs(&env);
+        named.extend(chat_files_dirs(i.agent, &m.id, &env));
+        named
     };
     let caps = fs::read(i.pkg.join("capabilities.yaml"))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -1749,7 +1773,7 @@ fn guest_sandbox(
 
     // Writes: rule W and the secrets are denied on top, also below the folders that are allowed (deny beats allow).
     // The room's upload folders are left out of the per-folder rules: one tree over each's `uploads` (below) covers all
-    // of them, and there may be 200, each rule one more on the engine's command line.
+    // of them, and there may be as many as the host's `ROOM_FILES_MAX`, each rule one more on the engine's command line.
     let folders: Vec<String> = allow_write
         .iter()
         .cloned()
