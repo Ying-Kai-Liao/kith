@@ -5,7 +5,7 @@ import Foundation
 /// The `invitee-group` and `invitee-group-add` demos: Jasmine's group "5 Dec demo" with Kai, coder (Kai's, not shared with
 /// her) and video (shared with her), as the designer's prototype draws it (pp_pages.py jasmine(), S['jv:demo'], K['jvadd']).
 extension DemoScreens {
-    public static var isInviteeGroup: Bool { name?.hasPrefix("invitee-group") == true }
+    public static var isInviteeGroup: Bool { name?.hasPrefix("invitee-group") == true || isCatchUp }
     public static let inviteeGroupId = "demo"
 }
 

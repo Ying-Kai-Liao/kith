@@ -420,6 +420,10 @@ private struct DebugHooks: ViewModifier {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
+                case _ where screen.hasPrefix("catch-up"):
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
+                    }
                 case "invitee-welcome-group", "invitee-welcome-agent":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
