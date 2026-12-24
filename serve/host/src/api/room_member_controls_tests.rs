@@ -191,14 +191,24 @@ async fn a_new_session_in_a_room_stays_the_owners_and_an_unseated_person_gets_no
 
 /// Tom, a second person let into the room with the same agent (a real seat, not a name written on a row).
 async fn tom_joins(r: &Rig, room: &str) -> Caller {
+    let sam_invite = r.hub.store.invites().unwrap().remove(0).invite_id;
     let made =
         call(r, &Caller::Local, "createInvite", json!({"name": "Tom", "agents": {"house": "member"}})).await.unwrap();
-    let listed = [Listed {
-        membership_id: "mem_tom".into(),
-        user_id: "user_tom".into(),
-        invite_id: made["inviteId"].as_str().unwrap().to_owned(),
-        ..Default::default()
-    }];
+    // The list is the whole membership: leaving Sam out would revoke him.
+    let listed = [
+        Listed {
+            membership_id: "mem_sam".into(),
+            user_id: "user_sam".into(),
+            invite_id: sam_invite,
+            ..Default::default()
+        },
+        Listed {
+            membership_id: "mem_tom".into(),
+            user_id: "user_tom".into(),
+            invite_id: made["inviteId"].as_str().unwrap().to_owned(),
+            ..Default::default()
+        },
+    ];
     members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
     let phone = r.device("tom-phone", Some("tom"));
     call(r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "tom"})).await.unwrap();
