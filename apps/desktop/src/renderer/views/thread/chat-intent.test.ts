@@ -1,15 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { correctionTarget, intentText, suggestedAgents } from './chat-intent.ts'
+import { correctionTarget, suggestedAgents } from './chat-intent.ts'
 import type { Bot, Entry } from '../../../shared/models.ts'
-
-test('ordinary messages and commands survive intact, planning asks for approval', () => {
-  assert.equal(intentText('Ask', '/review code'), '/review code')
-  assert.equal(intentText('Plan', ''), '')
-  assert.match(intentText('Plan', 'Build this'), /Do not execute/)
-  assert.match(intentText('Team', 'Build this'), /approval/)
-  assert.ok(intentText('Team', 'Build this').endsWith('Build this'))
-})
 
 test('fresh chat lists only eligible agents', () => {
   const bots = [{ id: 'a' }, { builtin: true }, { kind: 'group' }, { botGuest: {} }, { needsKithAgent: true }] as unknown as Bot[]

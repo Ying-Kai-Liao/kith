@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon'
 import { DropdownMenu } from '../../components/Controls'
 import { ChatIntro, isStarter } from './ChatIntro'
 import type { FreshDestination } from './FreshChat'
-import { correctionTarget, instructions, intentText, type Intent } from './chat-intent'
+import { correctionTarget } from './chat-intent'
 import { usePresence } from '../../components/Overlay'
 import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -69,10 +69,6 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const draftKey = fresh ? 'new-chat' : null
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(botId, draftKey))
   const setDraft = (text: string) => drafts.set(botId, draftKey, text)
-  const intentKey = fresh ? 'new-chat-intent' : 'chat-intent'
-  const savedIntent = useSyncExternalStore(drafts.subscribe, () => drafts.get(botId, intentKey))
-  const intent = savedIntent === 'Plan' || savedIntent === 'Team' ? savedIntent : 'Ask'
-  const setIntent = (mode: Intent) => drafts.set(botId, intentKey, mode === 'Ask' ? '' : mode)
   const [files, setFiles] = useState<OutgoingFile[]>([])
   const appendRef = useRef<(incoming: { name: string; data: Uint8Array }[]) => void>(() => {})
   const dictation = useDictation(draft, setDraft)
@@ -106,12 +102,12 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const [turns, setTurns] = useState(DEFAULT_TURNS)
   const [turnsOpen, setTurnsOpen] = useState(false)
   const empty = !draft.trim() && !files.length
-  const canSend = !empty && (intent === 'Ask' || !!draft.trim()) && !taking && (store.connection.kind === 'online' || (store.canQueue && !files.length))
+  const canSend = !empty && !taking && (store.connection.kind === 'online' || (store.canQueue && !files.length))
   const canAttach = !!bot
   const followUp = working && !inGroup && store.isOwner && !!bot && !bot.botGuest && store.connection.kind === 'online'
   const steerId = followUp && bot.status === 'working' && isWorkingIn(bot, botId, goesOn?.id ?? null)
     ? correctionTarget(store.allEntries(botId), goesOn?.id ?? null) : null
-  const canChooseIntent = !inGroup && !store.myRooms.has(botId)
+  const canMention = inGroup || store.myRooms.has(botId)
 
   const placeholder = fresh ? `Message ${bot?.name ?? 'agent'}…` : store.myRooms.has(botId) ? 'Message, or @ an agent' : bot && isGroup(bot) ? 'Message everyone · @ to ask one bot' : startsNew ? `Tell ${bot?.name ?? ''}…` : working ? `Queue a message for ${bot?.name ?? ''}` : `Tell ${bot?.name ?? ''}…`
 
@@ -209,7 +205,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     if (dictation.listening) dictation.stop()
     if (!canSend) return
     const into = goesOn
-    const text = intentText(intent, withQuote(draft, quote))
+    const text = withQuote(draft, quote)
     const delivery = followUp ? (steer && steerId ? { steerEntryId: steerId } : { queueOnly: true as const }) : undefined
     const send = () => store.send(text, botId, into?.id ?? null, files, undefined, pasted.current, startsNew, startsNew ? (taskFolder?.start ?? null) : null, null, inGroup ? clampTurns(turns) : null, null, delivery)
     // A picked task an idle terminal holds is taken over first; if that fails the text stays here, never sent as a new task.
@@ -229,7 +225,6 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     setTurns(DEFAULT_TURNS)
     setTurnsOpen(false)
     pasted.current = []
-    setIntent('Ask')
     if (!fresh) quotes.set(botId, null)
     if (!fresh && newTask) targets.set(botId, null)
     setTaskFolder(null)
@@ -250,8 +245,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
 
   return (
     <>
-      {fresh && bot && <ChatIntro bot={bot} onStart={(mode, text) => {
-        setIntent(mode)
+      {fresh && bot && <ChatIntro bot={bot} onStart={(text) => {
         if (!draft.trim() || isStarter(draft)) setDraft(text)
         field.current?.focus()
       }} />}
@@ -279,10 +273,6 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
           }}
         >
           <div className="composer-surface">
-            {intent !== 'Ask' && <div className="intent-preview" role="status">
-              <span>{instructions[intent]}</span>
-              <button aria-label="Remove instruction" onClick={() => setIntent('Ask')}><Icon name="xmark" size={11} /></button>
-            </div>}
             {inGroup && !empty && turnsOpen ? <TurnsPopover turns={turns} setTurns={setTurns} close={() => { setTurnsOpen(false); field.current?.focus() }} /> : null}
             <CommandMenu commands={menu.shown} index={menu.index} hover={menu.hover} pick={run} />
             <ComposerReveal open={!!quote}>
@@ -373,18 +363,10 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
                     <span>@ {bot.name}</span><Icon name="chevron.down" size={9} />
                   </DropdownMenu>
                 ) : null}
-                {canChooseIntent ? (
-                  <DropdownMenu title="Message style" className="chat-choice intent-choice" items={() => (['Ask', 'Plan', 'Team'] as const).map((mode) => ({
-                    title: mode, selected: mode === intent,
-                    detail: { Ask: 'Send as written', Plan: 'Request a plan before action', Team: 'Request a team proposal' }[mode],
-                    action: () => { setIntent(mode); field.current?.focus() },
-                  }))}>
-                    {intent}<Icon name="chevron.down" size={9} />
-                  </DropdownMenu>
-                ) : <button className="chat-choice" title="Mention a member" onClick={() => {
+                {canMention ? <button className="chat-choice" title="Mention a member" onClick={() => {
                   setDraft(draft + (draft && !/\s$/.test(draft) ? ' @' : '@'))
                   field.current?.focus()
-                }}>@</button>}
+                }}>@</button> : null}
                 <span className="chat-tool-space" />
                 {dictation.available ? (
                   <button
