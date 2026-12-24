@@ -27,13 +27,15 @@ enum CatchUpLogic {
     /// "23 new messages", "100+ new messages".
     static func label(count: Int, plus: Bool) -> String { "\(plus ? "\(historyWindow)+" : "\(count)") new messages" }
     static func writingLine(count: Int, plus: Bool) -> String { "Catching up on \(plus ? "\(historyWindow)+" : "\(count)") messages\u{2026}" }
-    static func ruleLabel(total: Int64) -> String { "Catch-up \u{00B7} \(total) messages" }
+    /// The messages the summary was written from; the host's total when it reports none used.
+    static func ruleLabel(used: Int64, total: Int64) -> String { "Catch-up \u{00B7} \(used > 0 ? used : total) messages" }
 
-    /// The offer for entries newer than `point`; nil without a stored point (a first visit, a new stay, a new device)
-    /// and below the threshold.
-    static func offer(entries: [Entry], point: Int64?, canLoadOlder: Bool) -> Offer? {
-        guard let point else { return nil }
-        let count = entries.filter { $0.seq > point && $0.seq != Int64.max && counts($0) }.count
+    /// The offer for entries after `point` up to `ceiling`, the newest the room had when it opened: what arrives while
+    /// the reader watches never creates or grows it. Nil without a stored point (a first visit, a new stay, a new
+    /// device), before the ceiling is known and below the threshold.
+    static func offer(entries: [Entry], point: Int64?, ceiling: Int64?, canLoadOlder: Bool) -> Offer? {
+        guard let point, let ceiling else { return nil }
+        let count = entries.filter { $0.seq > point && $0.seq <= ceiling && counts($0) }.count
         let reaches = entries.contains { $0.seq > 0 && $0.seq <= point }
         return count >= threshold ? Offer(count: count, plus: canLoadOlder && !reaches, after: point) : nil
     }
@@ -59,7 +61,7 @@ enum CatchUpLogic {
     enum Phase: Equatable {
         case idle
         case writing(count: Int, plus: Bool)
-        case done(text: String, total: Int64)
+        case done(text: String, used: Int64, total: Int64)
         case failed(String)
         /// The host had nothing to write: the offer goes.
         case dropped
@@ -70,17 +72,30 @@ enum CatchUpLogic {
     private(set) var request: CatchUpLogic.Offer?
     private var key: String?
     private var point: Int64?
+    /// The newest seq loaded when the room opened (or came back to the foreground, or changed stay).
+    private(set) var ceiling: Int64?
     /// Counts room changes (a new stay, leaving): a call started before one has its answer dropped.
     private var generation = 0
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        #if DEBUG
+        if let demo = DemoScreens.catchUpPhase { phase = demo.phase; request = demo.request }
+        #endif
+    }
 
     /// The point read for `key`; a different key (another stay) starts clean.
-    func load(key: String) {
-        if self.key != key { generation += 1; phase = .idle; request = nil }
+    func load(key: String, newest: Int64?) {
+        if let old = self.key, old != key { generation += 1; phase = .idle; request = nil }
         self.key = key
         point = defaults.object(forKey: key) as? Int64
+        ceiling = newest
+    }
+
+    /// History that was still loading when the room opened: the first page to land sets the ceiling.
+    func settle(newest: Int64?) {
+        if ceiling == nil { ceiling = newest }
     }
 
     func point(forKey key: String) -> Int64? { self.key == key ? point : nil }
@@ -97,6 +112,7 @@ enum CatchUpLogic {
         request = nil
         key = nil
         point = nil
+        ceiling = nil
     }
 
     var busy: Bool { if case .writing = phase { true } else { false } }
@@ -111,7 +127,7 @@ enum CatchUpLogic {
             let next: Phase
             do {
                 let answer = try await call(offer.after)
-                next = answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .dropped : .done(text: answer.text, total: answer.total)
+                next = answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .dropped : .done(text: answer.text, used: answer.used, total: answer.total)
             } catch {
                 next = .failed(CatchUpLogic.failure(error))
             }
@@ -127,17 +143,14 @@ struct CatchUpLine: View {
     let offer: CatchUpLogic.Offer?
     let session: CatchUpSession
     @Environment(BotStore.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
             switch session.phase {
             case .idle:
                 if let offer {
-                    HStack(spacing: 10) {
-                        Text(offer.label).kithText(.secondary).foregroundStyle(Palette.muted)
-                        pill("Catch me up") { run(offer) }
-                        Spacer(minLength: 0)
-                    }
+                    lineWithButton(offer.label, "Catch me up") { run(offer) }
                 }
             case let .writing(count, plus):
                 HStack(spacing: 10) {
@@ -147,11 +160,11 @@ struct CatchUpLine: View {
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
-            case let .done(text, total):
+            case let .done(text, used, total):
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         Rectangle().fill(Palette.border).frame(height: 1)
-                        Text(CatchUpLogic.ruleLabel(total: total)).font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize()
+                        Text(CatchUpLogic.ruleLabel(used: used, total: total)).font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize()
                         Rectangle().fill(Palette.border).frame(height: 1)
                     }
                     Text(text).kithText(.body).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
@@ -159,19 +172,31 @@ struct CatchUpLine: View {
                 }
                 .padding(.top, 8)
             case let .failed(message):
-                HStack(spacing: 10) {
-                    Text(message).kithText(.secondary).foregroundStyle(Palette.muted)
-                    if let request = session.request {
-                        pill("Try again") { run(request) }
-                    }
-                    Spacer(minLength: 0)
-                }
+                lineWithButton(message, session.request == nil ? nil : "Try again") { if let request = session.request { run(request) } }
             case .dropped:
                 EmptyView()
             }
         }
         .padding(.top, 14)
         .padding(.bottom, 4)
+        #if DEBUG
+        .dynamicTypeSize(DemoScreens.catchUpXXL ? .accessibility1 : typeSize)
+        #endif
+    }
+
+    /// The text and its button side by side; at a large type size the button drops under the text.
+    private func lineWithButton(_ text: String, _ button: String?, action: @escaping () -> Void) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text(text).kithText(.secondary).foregroundStyle(Palette.muted)
+                if let button { pill(button, action: action) }
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text).kithText(.secondary).foregroundStyle(Palette.muted).padding(.vertical, 4)
+                if let button { pill(button, action: action) }
+            }
+        }
     }
 
     /// 44 pt to tap, drawn 36 pt tall as in the design.
@@ -202,20 +227,22 @@ private struct CatchUpLifecycle: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
 
     private var key: String { CatchUpLogic.key(room: botId, stay: model.myRooms[botId]?.stay) }
+    private var newest: Int64? { CatchUpLogic.newestSeq(model.allEntries(botId)) }
     private var isRoom: Bool { model.bots[botId]?.isGroup == true }
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if isRoom { session.load(key: key) } }
+            .onAppear { if isRoom { session.load(key: key, newest: newest) } }
             .onDisappear {
                 if isRoom { session.save(key: key, newest: CatchUpLogic.newestSeq(model.allEntries(botId))) }
                 session.leave()
             }
-            .onChange(of: key) { _, new in if isRoom { session.load(key: new) } }
+            .onChange(of: key) { _, new in if isRoom { session.load(key: new, newest: newest) } }
+            .onChange(of: newest) { _, now in if isRoom { session.settle(newest: now) } }
             .onChange(of: scenePhase) { _, phase in
                 guard isRoom else { return }
                 if phase == .active {
-                    session.load(key: key)
+                    session.load(key: key, newest: newest)
                 } else {
                     session.save(key: key, newest: CatchUpLogic.newestSeq(model.allEntries(botId)))
                 }

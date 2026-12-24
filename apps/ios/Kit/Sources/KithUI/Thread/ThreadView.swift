@@ -703,7 +703,7 @@ extension ThreadView {
         // Right under the newest message; a member's read point is per stay, so a new stay has none.
         if bot?.isGroup == true {
             let key = CatchUpLogic.key(room: botId, stay: model.myRooms[botId]?.stay)
-            let offer = CatchUpLogic.offer(entries: model.allEntries(botId), point: catchUp.point(forKey: key), canLoadOlder: moreOnComputer)
+            let offer = CatchUpLogic.offer(entries: model.allEntries(botId), point: catchUp.point(forKey: key), ceiling: catchUp.ceiling, canLoadOlder: moreOnComputer)
             if offer != nil || ![.idle, .dropped].contains(catchUp.phase) {
                 rows.append(ConversationRow("catch-up") { CatchUpLine(botId: botId, offer: offer, session: catchUp) })
             }

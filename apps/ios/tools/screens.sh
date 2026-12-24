@@ -325,6 +325,11 @@ modes=(
   "demo-you-extensions|-kithDemoScreens you-extensions"
   "demo-contact-sheet|-kithDemoScreens contact-sheet"
   "demo-contact-sheet-long|-kithDemoScreens contact-sheet-long"
+  "demo-catch-up-offer|-kithDemoScreens catch-up-offer"
+  "demo-catch-up-writing|-kithDemoScreens catch-up-writing"
+  "demo-catch-up-written|-kithDemoScreens catch-up-written"
+  "demo-catch-up-failed|-kithDemoScreens catch-up-failed"
+  "demo-catch-up-written-xxl|-kithDemoScreens catch-up-written-xxl"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
