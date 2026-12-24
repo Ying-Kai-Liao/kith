@@ -2,6 +2,7 @@
 //! bot-to-bot requests, prompt snapshots, long-term memory, automatic bot names and
 //! routing messages sent while a bot works.
 
+pub mod catch_up;
 pub mod files;
 pub mod group;
 pub mod handoff;

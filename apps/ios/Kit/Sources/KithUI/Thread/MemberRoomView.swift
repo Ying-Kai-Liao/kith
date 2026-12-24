@@ -19,6 +19,8 @@ private struct MemberRoomRefresh: ViewModifier {
                 // The list first: a new stay drops the old messages before the room is read again.
                 await model.refreshMyRooms()
                 await model.loadRoom(botId)
+                // Their own marker: the list above just said what is still unread, and the room is open.
+                if (model.myRooms[botId]?.unread ?? 0) > 0 { model.markRead(botId) }
                 try? await Task.sleep(for: .seconds(8))
             }
         }

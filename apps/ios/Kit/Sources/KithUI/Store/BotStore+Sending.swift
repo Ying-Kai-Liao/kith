@@ -140,7 +140,7 @@ extension BotStore {
                         }
                     }
                     return try await client.send(botId: botId, text: text, clientNonce: nonce, threadId: thread, attachments: ids,
-                                                 pasted: self.myRooms[botId] != nil ? [] : pasted, newTask: newTask, start: start, via: via,
+                                                 pasted: pasted, newTask: newTask, start: start, via: via,
                                                  budget: self.myRooms[botId] != nil ? nil : budget, stay: self.myRooms[botId]?.stay, delivery: delivery)
                 }
                 removeUnsentFiles(nonces: [nonce])

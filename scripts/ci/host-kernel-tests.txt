@@ -26,6 +26,7 @@ src/api/access_core_tests.rs	api::access_core_tests::
 src/api/core_revokes_tests.rs	api::core_revokes_tests::
 src/api/bot_guests_tests.rs	api::bot_guests_tests::
 src/api/room_people_tests.rs	api::room_people_tests::
+src/api/room_roles_tests.rs	api::room_roles_tests::
 src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/member_work_tests.rs	api::member_work_tests::
 src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
@@ -34,6 +35,7 @@ src/api/group_project_tests.rs	api::group_project_tests::
 src/api/welcome_tests.rs	api::welcome_tests::
 src/api/room_files_tests.rs	api::room_files_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
+src/api/catch_up_tests.rs	api::catch_up_tests::
 src/api/room_hold_tests.rs	api::room_hold_tests::
 src/api/room_invite_tests.rs	api::room_invite_tests::
 src/api/room_turn_tests.rs	api::room_turn_tests::
@@ -87,5 +89,6 @@ src/api/my_accounts_tests.rs	api::my_accounts_tests::
 src/agent/bot/writer_source_tests.rs	agent::bot::writer_turn::source_tests::
 src/runauth/ask_agent.rs	runauth::ask_agent::tests::
 src/runauth/person_routines_tests.rs	runauth::person_routines::tests::
+src/api/room_member_controls_tests.rs	api::room_member_controls_tests::
 # Runs kith agents on the stand-in kernel (tests/fixtures/kernel_agents.py).
 src/agent/bot/expiry_tests.rs	agent::bot::expiry_tests::
