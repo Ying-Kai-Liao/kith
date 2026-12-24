@@ -13,6 +13,8 @@ extension BotStore {
         var entries: [Entry]
         /// True for an invited person, so a launch with the Mac offline knows it even without an invite token here. Nil for the owner and in an older cache.
         var member: Bool?
+        /// Chats wiped because their agent was taken away, to be fetched from rev 0 once granted again. Nil when none and in an older cache.
+        var wiped: [String]?
     }
 
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
@@ -20,10 +22,7 @@ extension BotStore {
     /// The stamp uses appBuild, which may not change between dev builds.
     static let cacheSchema = "+v5"
 
-    /// Per app, context and computer (`SharedStore.Context.erase()` removes a context's files).
-    private var cacheURL: URL {
-        URL.cachesDirectory.appending(path: "kith-mirror-\(Bundle.main.bundleIdentifier ?? "app")-\(storage.id)-\(computer.id).json")
-    }
+    private var cacheURL: URL { storage.mirrorCache(computer.id) }
 
     /// What a launch reads from disk, ready to apply.
     private struct Loaded: Sendable {
@@ -42,6 +41,7 @@ extension BotStore {
             cacheLoaded = true
             return
         }
+        UnsentFiles.removeSharedAttachmentCache()
         let url = cacheURL
         cacheLoad = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { Self.read(url) }.value
@@ -62,7 +62,13 @@ extension BotStore {
             cache: cache,
             bots: Dictionary(cache.bots.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
             rooms: Dictionary((cache.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
-            entries: Dictionary(grouping: cache.entries, by: \.botId))
+            // "Sending" in the file means the app was killed mid-send: nothing is on its way now. Only here, never in
+            // `apply`, which also merges sends that really are in progress.
+            entries: Dictionary(grouping: cache.entries.map { entry in
+                var entry = entry
+                if entry.id.hasPrefix("local-"), entry.data.status == "sending" { entry.data.status = "failed" }
+                return entry
+            }, by: \.botId))
     }
 
     /// The file's mirror under what arrived while it was being read (a share sent at a cold launch, a chat started):
@@ -73,6 +79,7 @@ extension BotStore {
         // Only fills a gap: hello, the cloud or an invite may have answered while the file was read.
         if knownMember == nil, loaded.cache.member == true { knownMember = true }
         rev = max(rev, loaded.cache.rev)
+        wipedChats.formUnion(loaded.cache.wiped ?? [])
         bots = loaded.bots.merging(bots) { _, live in live }
         myRooms = loaded.rooms.merging(myRooms) { _, live in live }
         var merged = loaded.entries
@@ -89,6 +96,13 @@ extension BotStore {
     /// before there was a mirror to wipe), and what was just read must not outlive that.
     private func finishLoad() {
         cacheLoaded = true
+        // A send made while the file was being read could not be written yet.
+        // A save also drops the files no message names; with nothing to save, they still go.
+        if entries.all.values.joined().contains(where: { $0.id.hasPrefix("local-") }) {
+            saveSoon()
+        } else if !retired {
+            sweepUnsentFiles(keeping: [])
+        }
         if case .unauthorized = connection, inviteTokens?.stored(for: computer.id) != nil {
             hello = nil
             resetMirror()
@@ -109,7 +123,16 @@ extension BotStore {
         }
     }
 
-    private static let writer = DispatchQueue(label: "com.yingkailiao.kith.mirror-cache", qos: .utility)
+    /// Writes without the wait, still off this thread and in order: what must not be lost to a kill a moment later.
+    func saveSoon() {
+        guard !retired, cacheLoaded, !DemoScreens.active else { return }
+        saveTask?.cancel()
+        guard let cache = snapshot() else { return }
+        let url = cacheURL
+        Self.writer.async { Self.write(cache, to: url) }
+    }
+
+    private static let writer = UnsentFiles.queue
 
     /// Writes now, on this thread (leaving for the background, where the app may be suspended next).
     public func saveCache() {
@@ -140,11 +163,13 @@ extension BotStore {
     private func snapshot() -> Cache? {
         guard !retired else { return nil }
         // Each chat's window (older ones page in from the host), so a launch reads the same few MB however much was
-        // paged in. Local queued and failed messages stay visible so they can be cancelled or retried after a relaunch.
+        // paged in. Local unsent messages stay visible so they can be cancelled or retried after a relaunch.
         let kept = entries.values.flatMap { list in
             Self.cacheWindow(list.filter { !$0.id.hasPrefix("local-") })
-                + list.filter { $0.id.hasPrefix("local-") && ["waiting", "delivering", "failed"].contains($0.data.status) }
+                + list.filter { $0.id.hasPrefix("local-") && ["sending", "waiting", "delivering", "failed"].contains($0.data.status) }
         }
-        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true)
+        // Queued ahead of this snapshot's write, after any file write it depends on.
+        sweepUnsentFiles(keeping: kept)
+        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted())
     }
 }

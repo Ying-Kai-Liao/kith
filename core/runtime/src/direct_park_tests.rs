@@ -233,6 +233,7 @@ impl Rig {
                 cwd: "/work/p",
                 session_id: "s-1",
                 bind: crate::transcripts::rows::Bind::Keep,
+                account_else: &[],
             },
             MS,
         )

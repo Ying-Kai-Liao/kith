@@ -14,12 +14,20 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     var connectError: Error?
     var uses: [String] = []
     var connects = 0
+    var reads = 0
+    var readError: Error?
+    func failRead(_ error: Error?) { readError = error }
     /// How many sign-in pages were handed out, each its own address.
     func link() -> String { "https://connect.example.com/\(connects)" }
     var disconnected: [String] = []
     var sets: [String] = []
     var shares: [HostContract.GuestShare] = []
+    /// Run while a call is in flight, for what happens on the screen meanwhile.
+    var duringConnect: (@Sendable () async -> Void)?
+    var duringRead: (@Sendable () async -> Void)?
 
+    func whileConnecting(_ run: @escaping @Sendable () async -> Void) { duringConnect = run }
+    func whileReading(_ run: @escaping @Sendable () async -> Void) { duringRead = run }
     func setMine(_ value: HostContract.MyAccounts) { mine = value }
     func setScript(_ value: [HostContract.MyAccounts]) { script = value }
     func failUse(_ agent: String) { useFails.insert(agent) }
@@ -28,10 +36,14 @@ private actor FakeHost: OwnAccountsHost, GuestAccountsHost {
     func setShares(_ value: [HostContract.GuestShare]) { shares = value }
 
     func myAccounts() async throws -> HostContract.MyAccounts {
+        await duringRead?()
+        reads += 1
+        if let readError { throw readError }
         if script.count > 1 { return script.removeFirst() }
         return script.first ?? mine
     }
     func myAccountConnect(connector: String) async throws -> HostContract.MyAccountLink {
+        await duringConnect?()
         if let connectError { throw connectError }
         connects += 1
         return .init(connector: connector, url: link())
@@ -56,6 +68,11 @@ private func account(_ state: HostContract.OwnAccountState, email: String? = "be
 }
 
 private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent] { pairs.map { .init(agent: $0.0, allowed: $0.1) } }
+
+@MainActor
+private final class Opened {
+    var urls: [URL] = []
+}
 
 @MainActor
 @Suite struct OwnAccountsModelTests {
@@ -105,6 +122,28 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         #expect(model.allowedAgents == ["designer"])
         #expect(model.state(agent: "designer", connector: drive) == .connected(email: "ben.l@example.com", using: true))
         #expect(model.state(agent: "coder", connector: drive) == .turnedOff)
+    }
+
+    /// The account page and You > Kai are about no one agent: Kai's switch counts as off only when no agent is allowed.
+    @Test func accountStateFollowsTheSwitchesFirstThenTheAccount() {
+        func state(_ account: HostContract.OwnAccount?, _ allowed: [HostContract.OwnAccountAgent]) -> OwnAccountRowState {
+            OwnAccountsModel(host: FakeHost(), accounts: account.map { [$0] } ?? [], agents: allowed).state(connector: drive)
+        }
+        let some = agents(("designer", true), ("coder", false))
+        let none = agents(("designer", false), ("coder", false))
+        #expect(state(nil, some) == .notConnected)
+        #expect(state(account(.connecting, email: nil), some) == .connecting)
+        #expect(state(account(.connected, used: ["designer"]), some) == .connected(email: "ben.l@example.com", using: true))
+        #expect(state(account(.connected), some) == .connected(email: "ben.l@example.com", using: false))
+        #expect(state(account(.connected, email: nil), some) == .connected(email: nil, using: false))
+        #expect(state(account(.signedOut), some) == .signedOut)
+        #expect(state(account(.failed, email: nil), some) == .failed)
+        #expect(state(nil, none) == .turnedOff)
+        for held: HostContract.OwnAccountState in [.connected, .connecting, .signedOut, .failed] {
+            #expect(state(account(held, used: ["designer"]), none) == .turnedOff)
+        }
+        // No agent shared at all is no allowed agent.
+        #expect(state(account(.connected), []) == .turnedOff)
     }
 
     @Test func useSwitchCallsTheHostAndMovesTheRow() async {
@@ -297,6 +336,22 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         #expect(m.phase == .done(email: "ben.l@example.com", failed: []))
     }
 
+    @Test func aSheetClosedWhileThePageIsBeingMadeNeverOpensIt() async {
+        // Closed while the host makes the page, and while the accounts are read after it.
+        for duringRead in [false, true] {
+            let host = FakeHost()
+            await host.setScript([connecting()])
+            let m = model(host)
+            let close: @Sendable () async -> Void = { await m.stop() }
+            if duringRead { await host.whileReading(close) } else { await host.whileConnecting(close) }
+            let opened = Opened()
+            m.begin { opened.urls.append($0) }
+            await m.signIn?.value
+            #expect(opened.urls.isEmpty)
+            #expect(m.phase == .intro)
+        }
+    }
+
     @Test func tappingContinueTwiceMakesOneSignIn() async {
         let host = FakeHost()
         await host.setScript([connecting(), connected()])
@@ -305,6 +360,203 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         async let second: Void = m.start { _ in }
         _ = await (first, second)
         #expect(await host.connects == 1)
+    }
+}
+
+/// The sheet a test closes from inside a poll.
+@MainActor
+private final class Sheet {
+    var model: OwnAccountConnectModel?
+    func close() { model?.stop() }
+}
+
+@MainActor
+@Suite struct OwnAccountKeptTests {
+    private let both = agents(("designer", true), ("coder", true))
+    private func list(_ account: HostContract.OwnAccount?) -> HostContract.MyAccounts { .init(accounts: account.map { [$0] } ?? [], agents: both) }
+    private var connecting: HostContract.MyAccounts { list(account(.connecting, email: nil)) }
+    private var connected: HostContract.MyAccounts { list(account(.connected)) }
+
+    /// A sheet closed while Google's page is open: at its first look after the browser.
+    private func closedSheet(_ host: FakeHost, _ kept: OwnAccountKept, off: [String] = [], listing: HostContract.MyAccounts? = nil) async {
+        await host.setScript([listing ?? connecting])
+        let sheet = Sheet()
+        let m = OwnAccountConnectModel(host: host, agents: ["designer", "coder"], kept: kept, maxPolls: 3, pause: { await sheet.close() })
+        sheet.model = m
+        for agent in off { m.use[agent] = false }
+        m.begin { _ in }
+        await m.signIn?.value
+    }
+
+    @Test func theChosenAgentsAreTurnedOnOnceWhenSeenConnected() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept, off: ["coder"])
+        let first = OwnAccountsModel(host: host, kept: kept)
+        let second = OwnAccountsModel(host: host, kept: kept)
+        await first.load()
+        #expect(await host.uses.isEmpty)
+        await host.setScript([connected])
+        async let one: Void = first.load()
+        async let two: Void = second.load()
+        _ = await (one, two)
+        await first.load()
+        #expect(await host.uses == ["designer/true"])
+    }
+
+    @Test func aSignInThatEndedWithoutAnAccountDropsTheChoice() async {
+        // Today's host drops it from the list, the coming one keeps it as failed.
+        for ended in [list(nil), list(account(.failed, email: nil))] {
+            let host = FakeHost()
+            let kept = OwnAccountKept()
+            await closedSheet(host, kept)
+            let model = OwnAccountsModel(host: host, kept: kept)
+            for answer in [ended, connected] {
+                await host.setScript([answer])
+                await model.load()
+            }
+            #expect(await host.uses.isEmpty)
+        }
+    }
+
+    @Test func anOlderConnectedAccountDoesNotTakeTheChoice() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept, listing: connected)
+        await OwnAccountsModel(host: host, kept: kept).load()
+        #expect(await host.uses.isEmpty)
+    }
+
+    @Test func anOlderSignedOutAccountKeepsTheChoiceUntilConnected() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept, off: ["coder"], listing: list(account(.signedOut)))
+        let model = OwnAccountsModel(host: host, kept: kept)
+        await model.load()
+        await host.setScript([connected])
+        await model.load()
+        #expect(await host.uses == ["designer/true"])
+        #expect(model.account(drive)?.usedBy == ["designer"])
+    }
+
+    @Test func aSheetThatStayedOpenLeavesNothingToDoAgain() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await host.setScript([connecting, connected])
+        let m = OwnAccountConnectModel(host: host, agents: ["designer", "coder"], kept: kept, maxPolls: 3, pause: {})
+        await m.start { _ in }
+        m.stop()
+        await OwnAccountsModel(host: host, kept: kept).load()
+        #expect(await host.uses == ["designer/true", "coder/true"])
+    }
+
+    @Test func aSwitchFlippedByHandWins() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept)
+        let model = OwnAccountsModel(host: host, kept: kept)
+        await model.load()
+        await model.setUse(agent: "coder", connector: drive, on: false)
+        await host.setScript([connected])
+        await model.load()
+        #expect(await host.uses == ["coder/false", "designer/true"])
+    }
+
+    @Test func anAgentNoLongerAllowedStaysOff() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept)
+        await host.setScript([.init(accounts: [account(.connected)], agents: agents(("designer", true), ("coder", false)))])
+        await OwnAccountsModel(host: host, kept: kept).load()
+        #expect(await host.uses == ["designer/true"])
+    }
+
+    @Test func aRefusalIsSaidOnceAndADroppedLinkIsTriedOnceMore() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept)
+        await host.failUse("designer")
+        await host.dropUse("coder")
+        await host.setScript([connected])
+        let model = OwnAccountsModel(host: host, kept: kept)
+        await model.load()
+        #expect(model.error == "No.")
+        #expect(await host.uses.isEmpty)
+        await model.load()
+        await model.load()
+        #expect(await host.uses == ["coder/true"])
+        #expect(model.error == "No.")
+    }
+
+    @Test func aLinkDroppedTwiceIsGivenUp() async {
+        let host = FakeHost()
+        let kept = OwnAccountKept()
+        await closedSheet(host, kept, off: ["coder"])
+        await host.setScript([connected])
+        let model = OwnAccountsModel(host: host, kept: kept)
+        for _ in 0..<2 {
+            await host.dropUse("designer")
+            await model.load()
+        }
+        await model.load()
+        #expect(await host.uses.isEmpty)
+    }
+
+    @Test func aNewSignInOrADisconnectDropsTheChoice() async {
+        for disconnects in [true, false] {
+            let host = FakeHost()
+            let kept = OwnAccountKept()
+            await closedSheet(host, kept)
+            let model = OwnAccountsModel(host: host, kept: kept)
+            if disconnects {
+                await model.disconnect(drive)
+            } else {
+                await host.failConnect(HostError.http(400, "No."))
+                await OwnAccountConnectModel(host: host, agents: ["designer"], kept: kept, pause: {}).start { _ in }
+            }
+            await host.setScript([connected])
+            await model.load()
+            #expect(await host.uses.isEmpty)
+        }
+    }
+}
+
+@MainActor
+@Suite struct OwnAccountWatchTests {
+    private func list(_ state: HostContract.OwnAccountState) -> HostContract.MyAccounts {
+        .init(accounts: [account(state)], agents: agents(("designer", true)))
+    }
+
+    @Test func itReadsUntilTheSignInIsNoLongerWaiting() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting), list(.connecting), list(.connected)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await model.watch(maxPolls: 10, pause: {})
+        #expect(await host.reads == 3)
+        #expect(model.state(agent: "designer", connector: drive) == .connected(email: "ben.l@example.com", using: false))
+    }
+
+    @Test func itStopsAfterTheLastRead() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await model.watch(maxPolls: 3, pause: {})
+        #expect(await host.reads == 4)
+    }
+
+    @Test func aFailedReadIsSaidUntilTheNextGoodOne() async {
+        let host = FakeHost()
+        await host.setScript([list(.connecting)])
+        let model = OwnAccountsModel(host: host)
+        await model.load()
+        await host.failRead(HostError.unreachable)
+        await model.load()
+        #expect(model.error != nil)
+        await host.failRead(nil)
+        await model.load()
+        #expect(model.error == nil)
     }
 }
 

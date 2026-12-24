@@ -9,7 +9,12 @@ passes and everything else is refused. The same rule as core/kernel/src/toolfenc
 Fails closed: a payload that cannot be read is refused.
 """
 import json
+import os
 import sys
+
+# -I leaves the script's folder off the path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import kith_webfence  # noqa: E402
 
 # The built-in tools such a run may call. Agent and Task are not here: allowed() looks at their input.
 ALLOWED = frozenset("""AskUserQuestion Bash BashOutput KillShell Edit MultiEdit EnterPlanMode ExitPlanMode Glob Grep LS
@@ -32,22 +37,28 @@ def deny(why):
 
 
 def allowed(tool, given):
-    # A guest run has strict MCP config, so a server it sees is one Kith gave it; the account's claude.ai connectors aside.
+    # The servers Kith gives a run pass. Strict MCP config does not keep out what a Claude Code plugin or Claude Code
+    # itself registers, so those are refused by their server's name.
     if tool.startswith("mcp__"):
-        return not tool.startswith("mcp__claude_ai_")
+        server = tool[len("mcp__"):].split("__")[0].lower()
+        return not (server.startswith(("claude", "plugin_")) or server in ("computer-use", "ide"))
     # A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
     if tool in ("Agent", "Task"):
         return isinstance(given, dict) and given.get("isolation") in (None, "worktree")
     return tool in ALLOWED
 
 
-def check(payload):
+def check(payload, resolve=kith_webfence.system):
     tool = payload.get("tool_name") if isinstance(payload, dict) else None
     if not isinstance(tool, str) or not tool:
         return deny(COULD_NOT_RUN)
-    if allowed(tool, payload.get("tool_input")):
-        return None
-    return deny(tool + REFUSAL)
+    given = payload.get("tool_input")
+    if not allowed(tool, given):
+        return deny(tool + REFUSAL)
+    # A listed tool, but it fetches outside the sandbox: its address is judged too.
+    if tool == "WebFetch" and not kith_webfence.allowed(given, resolve):
+        return deny(kith_webfence.REFUSAL)
+    return None
 
 
 def main(argv):
