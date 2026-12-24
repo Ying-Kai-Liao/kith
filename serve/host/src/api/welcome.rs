@@ -280,7 +280,8 @@ mod tests {
         let words = "new papers, ".repeat(30);
         let cut = one_line(&words);
         assert!(cut.chars().count() <= MAX_LINE);
-        assert!(cut.ends_with("new papers…"), "{cut}");
+        // The limit falls inside "papers", so the twelfth "new" is the last whole word.
+        assert_eq!(cut, format!("{}new…", "new papers, ".repeat(11)));
         // The cut falls in the middle of the last word, and right after it.
         let base = "a".repeat(MAX_LINE - 8);
         assert_eq!(one_line(&format!("{base} listed daily")), format!("{base} listed…"));
