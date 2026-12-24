@@ -11,9 +11,11 @@ import { Text } from '../../components/Text'
 import { useModel } from '../../lib/observable'
 import type { BotStore } from '../../store/bot-store'
 import { GuestAccountsModel } from '../../store/guest-accounts'
+import type { GuestRoutinesModel } from '../../store/guest-routines'
 import { guestAccountsDepsFor } from '../../store/people-cloud'
 import { peopleFor } from '../../store/people-store'
 import { InkButton, TextButton, Tick } from './Ink'
+import { PageRoutines, useGuestRoutines } from './Routines'
 import './people.css'
 
 /** The switch row: a face, "Can use <name>'s accounts", "Like Google Drive, read only", and the switch (ink). */
@@ -49,12 +51,17 @@ const added = (at: number | null) => (at ? `Added ${new Date(at).toLocaleDateStr
  * One share on its own page: what the person can do, the accounts switch with a row per service they chose (never an
  * email), and Stop sharing. It replaces the Can ask / Can work / Stop sharing menu.
  */
-export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; onBack: () => void }) {
+export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, routines: givenRoutines, onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; routines?: GuestRoutinesModel; onBack: () => void }) {
   const people = peopleFor(store)
   useModel(people)
   const own = useGuestAccounts(store, agent)
   const accounts = given ?? own
   useModel(accounts)
+  const ownRoutines = useGuestRoutines(store, agent, givenRoutines)
+  const routines = givenRoutines ?? ownRoutines
+  useModel(routines)
+  /** The body of Stop sharing's question while it is up. */
+  const [stopping, setStopping] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const person: Person | undefined = people.people.find((p) => p.personId === personId)
   if (!person) return null
@@ -67,6 +74,12 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
     void accounts.set(agent, person.personId, next)
   }
   const services = share?.services ?? []
+  const stopSharing = () => { void people.removeAgent(person, agent); onBack() }
+  const askToStop = async () => {
+    const body = await routines.beforeStop(agent, agentName, person.personId, person.name)
+    if (body === null) stopSharing()
+    else if (body !== undefined) setStopping(body)
+  }
   return (
     <SheetPage>
       <ModalHeader title={agentName} />
@@ -84,6 +97,7 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
               <Tick on={role === 'member' ? held === 'member' : held !== 'member'} />
             </button>
           ))}
+          <PageRoutines model={routines} agent={agent} person={person.personId} name={person.name} computer={store.hostName} />
         </VStack>
         {accounts.supported && person.userId ? (
           <VStack gap={2}>
@@ -103,7 +117,7 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
           </VStack>
         ) : null}
         <InkButton onClick={onBack}>Done</InkButton>
-        <TextButton destructive onClick={() => { void people.removeAgent(person, agent); onBack() }}>{`Stop sharing ${agentName}`}</TextButton>
+        <TextButton destructive disabled={routines.checkingStop(agent, person.personId)} onClick={() => void askToStop()}>{`Stop sharing ${agentName}`}</TextButton>
       </VStack>
       <Dialog
         open={asking}
@@ -111,6 +125,13 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
         message={turnOffBody(agentName, person.name, services.map(serviceLabel).join(', ') || 'accounts')}
         actions={[{ title: 'Turn off', destructive: true, action: () => void accounts.set(agent, person.personId, false) }]}
         onClose={() => setAsking(false)}
+      />
+      <Dialog
+        open={stopping !== null}
+        title={`Stop sharing ${agentName} with ${person.name}?`}
+        message={stopping}
+        actions={[{ title: 'Stop sharing', destructive: true, action: stopSharing }]}
+        onClose={() => setStopping(null)}
       />
     </SheetPage>
   )

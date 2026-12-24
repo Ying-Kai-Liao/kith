@@ -7,12 +7,13 @@ import '../styles/theme.css'
 import '../views/settings/settings.css'
 import '../views/people/people.css'
 import '../web/web.css'
-import type { GuestShare, MyAccounts } from '@shared/host-contract.gen'
+import type { GuestRoutine, GuestShare, MyAccounts } from '@shared/host-contract.gen'
 import type { Person } from '@shared/people'
 import { ModalHeader } from '../components/Overlay'
 import { VStack } from '../components/Stack'
 import type { BotStore } from '../store/bot-store'
 import { GuestAccountsModel } from '../store/guest-accounts'
+import { GuestRoutinesModel } from '../store/guest-routines'
 import { peopleFor } from '../store/people-store'
 import { ShareModel, type ShareDeps } from '../store/share-agents'
 import { OwnAccountsModel } from '../web/own-accounts'
@@ -98,6 +99,19 @@ people.supported = true
 
 const shareDeps: ShareDeps = { shareAgent: async () => ({ personId: 'ben', card: 'sc', sent: true }), unrevokePerson: async () => ({}), contacts: async () => [], undoEnd: async () => ({}), setGuestAccounts: async () => ({}) }
 
+/** The routines scenes: a host that holds `row`; with `failing` a set gets no reply. */
+function routinesModel(row: GuestRoutine | null, failing = false) {
+  const model = new GuestRoutinesModel({
+    guestRoutines: async () => ({ shares: row ? [{ ...row }] : [] }),
+    setGuestRoutines: async (_a, _p, on) => {
+      if (failing) throw new Error('no reply')
+      return { ...row!, on }
+    },
+  })
+  void model.load('designer').then(() => { if (failing) void model.set('designer', 'ben', false, { name: 'Ben', computer: 'Studio Mac' }) })
+  return model
+}
+
 function owner(key: string) {
   const frame = { width: 420, borderRadius: 16, background: 'var(--background)', overflow: 'hidden', border: '1px solid var(--kith-line, rgba(128,128,128,.25))' } as const
   if (key === 'own-switch-off' || key === 'own-switch-on') {
@@ -110,6 +124,24 @@ function owner(key: string) {
       </div>
     )
   }
+  if (key === 'routines-switch-off' || key === 'routines-switch-on') {
+    const share = new ShareModel(shareDeps, 'u-ben', ['designer'])
+    share.setRoutines(key === 'routines-switch-on')
+    return (
+      <div style={frame}>
+        <ModalHeader title="Share designer" />
+        <VStack gap={14} className="people-body"><ShareToContact share={share} name="Ben" accounts={{ agent: 'designer', computer: 'Studio Mac' }} routines={{ model: routinesModel(null), person: null }} /></VStack>
+      </div>
+    )
+  }
+  if (key.startsWith('routines-page-')) {
+    const routines = routinesModel({ agent: 'designer', person: 'ben', on: key !== 'routines-page-off', kept: 2 }, key === 'routines-page-failed')
+    const accounts = new GuestAccountsModel({ guestAccounts: async () => ({ shares: [] }), setGuestAccounts: async () => ({ person: 'ben', ownAccounts: false, dropped: 0 }) })
+    accounts.supported = true
+    // The question is asked by the page itself: press its Stop sharing once it is there.
+    if (key === 'routines-page-stop') setTimeout(() => document.querySelector<HTMLButtonElement>('.people-text-button.destructive')?.click(), 300)
+    return <div style={{ ...frame, transform: 'none', minHeight: 640 }}><ShareAgentPage store={ownerStore} personId="ben" agent="designer" agentName="designer" accounts={accounts} routines={routines} onBack={() => {}} /></div>
+  }
   const shares: GuestShare[] = [{ agent: 'designer', person: 'ben', ownAccounts: key !== 'own-page-off', services: key === 'own-page-on' || key === 'own-page-unused' ? [] : key === 'own-page-off' ? [] : [DRIVE] }]
   if (key === 'own-page-on') shares[0]!.services = [DRIVE]
   const accounts = new GuestAccountsModel({ guestAccounts: async () => ({ shares }), setGuestAccounts: async () => ({ person: 'ben', ownAccounts: false, dropped: 0 }) })
@@ -118,5 +150,5 @@ function owner(key: string) {
   return <div style={frame}><ShareAgentPage store={ownerStore} personId="ben" agent="designer" agentName="designer" accounts={accounts} onBack={() => {}} /></div>
 }
 
-const body = scene.startsWith('own-') ? owner(scene) : scene === 'wide' ? guest('connected', 'wide') : guest(scene.replace(/^(account|connect)-/, ''), scene.startsWith('account-') ? 'account' : scene.startsWith('connect-') ? 'connect' : 'page')
+const body = scene.startsWith('own-') || scene.startsWith('routines-') ? owner(scene) : scene === 'wide' ? guest('connected', 'wide') : guest(scene.replace(/^(account|connect)-/, ''), scene.startsWith('account-') ? 'account' : scene.startsWith('connect-') ? 'connect' : 'page')
 createRoot(document.getElementById('root')!).render(<div style={{ background: 'var(--kith-ground, var(--background))', color: 'var(--text)', padding: 24, display: 'flex', justifyContent: 'center' }} data-shot={scene}>{body}</div>)
