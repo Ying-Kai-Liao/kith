@@ -7,8 +7,17 @@
 //! terminal; `kith engines install|login <id>` prints them.
 
 mod boxed;
+mod caps;
+mod effort;
+mod table;
 mod tui;
 pub use boxed::CodexBox;
+pub use caps::{
+    HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, refusal, refuses_unbypassed,
+    session_modes,
+};
+pub use effort::effort_for;
+pub use table::ENGINES;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
 
 use serde_json::{Value, json};
@@ -130,54 +139,6 @@ pub enum Reach {
     Full,
 }
 
-/// The ACP session modes that hold `engine` to `reach`, the current adapter's id first. Empty: Kith doesn't know this
-/// engine's modes and leaves its session in the mode it starts in.
-pub fn session_modes(engine: &str, reach: Reach) -> &'static [&'static str] {
-    match (engine, reach) {
-        // codex-acp 2.x, then the Zed adapter's ids. Not 2.x's default "agent": codex's own reviewer answers its asks.
-        ("codex", Reach::ReadOnly) => &["read-only"],
-        ("codex", Reach::Workspace) => &["workspace-write", "auto"],
-        ("codex", Reach::Full) => &["agent-full-access", "full-access"],
-        // `hermes acp`: its modes (default, accept_edits, dont_ask) are edit-approval policies only, not a fence for shell
-        // commands (see [`refuses_unbypassed`]). So while that refuses, only dont_ask is used.
-        ("hermes", Reach::ReadOnly) if !HERMES_REFUSES_WITHOUT_BYPASS => &["default"],
-        ("hermes", Reach::Workspace) if !HERMES_REFUSES_WITHOUT_BYPASS => &["accept_edits"],
-        ("hermes", Reach::Full) => &["dont_ask"],
-        _ => &[],
-    }
-}
-
-/// THE switch for refusing Hermes runs that are not in bypass mode. Kai's decision (2026-11-27: "Refuse"), not a default. Flip it to `false` to get Hermes as it was before
-/// (such runs start in `accept_edits` / `default`); nothing else needs to change but the Hermes tests that pin the refusal
-/// (here and in serve/host/src/runonce.rs).
-///
-/// Why true: Hermes's ACP modes only gate file edits. Shell approval follows `approvals.mode` in `~/.hermes/config.yaml`
-/// (default "smart": a guardian model approves flagged commands before any ACP ask), which Kith leaves alone and no
-/// env or ACP call overrides. A non-bypass run once ran `rm -rf` unasked.
-pub const HERMES_REFUSES_WITHOUT_BYPASS: bool = true;
-
-/// Whether a run without bypass must be refused on `engine` before it is spawned, because no mode or sandbox Kith can
-/// set holds it to its folders. Every caller (run-once, engine-run) asks here; an empty [`session_modes`] alone would
-/// not do, since an empty list means "leave the engine's own mode". Interactive terminal sessions never ask.
-pub fn refuses_unbypassed(engine: &str) -> bool {
-    HERMES_REFUSES_WITHOUT_BYPASS && engine == "hermes"
-}
-
-/// What to tell the person when [`refuses_unbypassed`] stops a run.
-pub fn refusal(engine: &str) -> String {
-    format!(
-        "{engine} can't be held to its folders unless the agent is in bypass mode: its permission modes cover file edits, \
-         not shell commands, so this run was not started. Run the agent in bypass mode, or use another engine."
-    )
-}
-
-/// Whether a run without approval may still allow (once) the agent's ask to run a tool of an MCP server the owner granted
-/// it. Only codex-acp: its own per-tool approval refuses every tool of any server, and it names the server in the ask's
-/// structured fields. A run-once ask on any other engine stays refused (design 2026-11-21-harness-oneshots, H3).
-pub fn allows_granted_mcp_asks(engine: &str) -> bool {
-    engine == "codex"
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RolePrompt {
     /// Not known to be deliverable.
@@ -203,7 +164,6 @@ impl RolePrompt {
 
 /// What Kith can make an engine do for a run. A guest run needs the hooks; an engine without them is not offered to guests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // one yes/no per thing Kith can enforce; a flags type would say less
 pub struct Enforces {
     /// Tool hooks (`PreToolUse` deny, `PermissionDenied`, the ledger) written into the engine's settings.
     pub tool_hooks: bool,
@@ -212,8 +172,6 @@ pub struct Enforces {
     /// Per-run MCP servers (the ones an agent is granted).
     pub per_run_mcp: bool,
     pub role_prompt: RolePrompt,
-    /// `kith <agent>` in a terminal can start the engine's own TUI with the run's flags.
-    pub interactive: bool,
 }
 
 impl Enforces {
@@ -222,14 +180,12 @@ impl Enforces {
         permission_modes: false,
         per_run_mcp: false,
         role_prompt: RolePrompt::None,
-        interactive: false,
     };
     pub const CLAUDE: Self = Self {
         tool_hooks: true,
         permission_modes: true,
         per_run_mcp: true,
         role_prompt: RolePrompt::Flag,
-        interactive: true,
     };
 }
 
@@ -322,7 +278,12 @@ pub fn describe(e: &Engine, which: &dyn Fn(&str) -> Option<PathBuf>) -> Value {
             "permission_modes": e.enforces.permission_modes,
             "per_run_mcp": e.enforces.per_run_mcp,
             "role_prompt": e.enforces.role_prompt.name(),
-            "interactive": e.enforces.interactive,
+            "interactive": e.can(RunKind::Terminal),
+        },
+        "kinds": {
+            "terminal": e.can(RunKind::Terminal),
+            "oneshot": e.can(RunKind::OneShot),
+            "chat": e.can(RunKind::Chat),
         },
     })
 }
@@ -351,7 +312,7 @@ pub fn launch_spec(e: &Engine, which: &dyn Fn(&str) -> Option<PathBuf>) -> Value
         "registry": e.registry,
         "role_prompt": e.enforces.role_prompt.name(),
         "serves_guests": e.serves_guests(),
-        "interactive": e.enforces.interactive,
+        "interactive": e.can(RunKind::Terminal),
     })
 }
 
@@ -399,571 +360,6 @@ pub fn login_text(e: &Engine, which: &dyn Fn(&str) -> Option<PathBuf>) -> Result
     let bin = detect(e, which).map_or_else(|| e.bins[0].to_owned(), |(b, _)| b.to_owned());
     Ok(e.login_command(&bin))
 }
-
-/// Every engine. Order is the order the app lists them in.
-pub const ENGINES: &[Engine] = &[
-    Engine {
-        id: "claude",
-        aliases: &["claude-code"],
-        name: "Claude Code",
-        bins: &["claude"],
-        local: None,
-        registry: Some("claude-acp"),
-        setup: "Install Claude Code and run `claude auth login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://claude.ai/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://claude.ai/install.ps1 | iex\"",
-        }),
-        login: "{bin} auth login",
-        signed_in: Some(SignInCheck {
-            args: "auth status",
-            ok: Predicate::JsonTrue("loggedIn"),
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Native("{bin} -p --output-format json"),
-        env: &["ANTHROPIC_API_KEY"],
-        enforces: Enforces::CLAUDE,
-    },
-    Engine {
-        id: "codex",
-        aliases: &[],
-        name: "Codex",
-        bins: &["codex"],
-        local: None,
-        registry: Some("codex-acp"),
-        setup: "Install Codex CLI and run `codex login --device-auth`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
-        }),
-        login: "{bin} login --device-auth",
-        signed_in: Some(SignInCheck {
-            args: "login status",
-            ok: Predicate::ExitOk,
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &["OPENAI_API_KEY"],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: true,
-            per_run_mcp: true,
-            role_prompt: RolePrompt::Flag,
-            interactive: true,
-        },
-    },
-    Engine {
-        id: "cursor",
-        aliases: &[],
-        name: "Cursor",
-        bins: &["cursor-agent", "agent"],
-        local: Some("{bin} acp"),
-        registry: Some("cursor"),
-        setup: "Install Cursor CLI (curl https://cursor.com/install -fsS | bash) and run `cursor-agent login`.",
-        install: Some(Install::Scripts {
-            unix: "curl https://cursor.com/install -fsS | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm 'https://cursor.com/install?win32=true' | iex\"",
-        }),
-        login: "NO_OPEN_BROWSER=1 {bin} login",
-        signed_in: Some(SignInCheck {
-            args: "status",
-            ok: Predicate::SaysLoggedIn,
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &["CURSOR_API_KEY"],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "pi",
-        aliases: &[],
-        name: "Pi",
-        bins: &["pi"],
-        local: None,
-        registry: Some("pi-acp"),
-        setup: "Install pi (npm install -g @earendil-works/pi-coding-agent), run `pi` and type /login.",
-        install: Some(Install::Npm("@earendil-works/pi-coding-agent")),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: false,
-            per_run_mcp: true,
-            role_prompt: RolePrompt::Flag,
-            interactive: true,
-        },
-    },
-    Engine {
-        id: "omp",
-        aliases: &[],
-        name: "oh-my-pi",
-        bins: &["omp"],
-        local: Some("{bin} acp"),
-        registry: None,
-        setup: "Install oh-my-pi (curl -fsSL https://omp.sh/install | sh -s -- --binary) and run `omp login`.",
-        install: Some(Install::Scripts {
-            // The prebuilt binary: by default the scripts build through any Bun on PATH and stop when it's older than they need.
-            unix: "curl -fsSL https://omp.sh/install | sh -s -- --binary",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary\"",
-        }),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "opencode",
-        aliases: &[],
-        name: "OpenCode",
-        bins: &["opencode"],
-        local: Some("{bin} acp"),
-        registry: Some("opencode"),
-        setup: "Install OpenCode (curl -fsSL https://opencode.ai/install | bash) and run `opencode auth login`.",
-        install: Some(Install::Script(
-            "curl -fsSL https://opencode.ai/install | bash",
-        )),
-        login: "{bin} auth login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: true,
-            per_run_mcp: true,
-            role_prompt: RolePrompt::Env,
-            interactive: true,
-        },
-    },
-    Engine {
-        id: "grok",
-        aliases: &[],
-        name: "Grok Build",
-        bins: &["grok"],
-        local: Some("{bin} agent stdio"),
-        registry: Some("grok-build"),
-        setup: "Install Grok Build (curl -fsSL https://x.ai/cli/install.sh | bash) and run `grok login --device-auth`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://x.ai/cli/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://x.ai/cli/install.ps1 | iex\"",
-        }),
-        login: "{bin} login --device-auth",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "gemini",
-        aliases: &[],
-        name: "Gemini CLI",
-        bins: &["gemini"],
-        local: Some("{bin} --acp"),
-        registry: Some("gemini"),
-        setup: "Install Gemini CLI (npm install -g @google/gemini-cli) and run `gemini` to sign in with Google.",
-        install: Some(Install::Npm("@google/gemini-cli")),
-        login: "NO_BROWSER=true {bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &["GEMINI_API_KEY"],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "copilot",
-        aliases: &[],
-        name: "GitHub Copilot",
-        bins: &["copilot"],
-        local: Some("{bin} --acp --stdio"),
-        registry: Some("github-copilot-cli"),
-        setup: "Install Copilot CLI (curl -fsSL https://gh.io/copilot-install | bash) and run `copilot login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://gh.io/copilot-install | bash",
-            windows: "winget install --id GitHub.Copilot -e",
-        }),
-        login: "{bin} login --device-code",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "qwen",
-        aliases: &[],
-        name: "Qwen Code",
-        bins: &["qwen"],
-        local: Some("{bin} --acp"),
-        registry: Some("qwen-code"),
-        setup: "Install Qwen Code (its standalone installer), run `qwen` and type /auth.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex\"",
-        }),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: true,
-            per_run_mcp: false,
-            role_prompt: RolePrompt::Flag,
-            interactive: true,
-        },
-    },
-    Engine {
-        id: "goose",
-        aliases: &[],
-        name: "goose",
-        bins: &["goose"],
-        local: Some("{bin} acp"),
-        registry: Some("goose"),
-        setup: "Install goose and run `goose configure`.",
-        install: Some(Install::Script(
-            "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
-        )),
-        login: "{bin} configure",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "kimi",
-        aliases: &[],
-        name: "Kimi Code",
-        bins: &["kimi"],
-        local: Some("{bin} acp"),
-        registry: Some("kimi"),
-        setup: "Install Kimi Code (curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash) and run `kimi login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://code.kimi.com/kimi-code/install.ps1 | iex\"",
-        }),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "droid",
-        aliases: &[],
-        name: "Factory Droid",
-        bins: &["droid"],
-        local: Some("{bin} exec --output-format acp-daemon"),
-        registry: Some("factory-droid"),
-        setup: "Install Droid (curl -fsSL https://app.factory.ai/cli | sh) and sign in with `droid`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://app.factory.ai/cli | sh",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://app.factory.ai/cli/windows | iex\"",
-        }),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "amp",
-        aliases: &[],
-        name: "Amp",
-        bins: &["amp"],
-        local: None,
-        registry: Some("amp-acp"),
-        setup: "Install Amp (curl -fsSL https://ampcode.com/install.sh | bash) and run `amp login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://ampcode.com/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://ampcode.com/install.ps1 | iex\"",
-        }),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "kilo",
-        aliases: &[],
-        name: "Kilo",
-        bins: &["kilo"],
-        local: Some("{bin} acp"),
-        registry: Some("kilo"),
-        setup: "Install Kilo CLI (npm install -g @kilocode/cli) and run `kilo auth login`.",
-        install: Some(Install::Npm("@kilocode/cli")),
-        login: "{bin} auth login",
-        signed_in: Some(SignInCheck {
-            args: "profile --json",
-            ok: Predicate::ExitOk,
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "cline",
-        aliases: &[],
-        name: "Cline",
-        bins: &["cline"],
-        local: Some("{bin} --acp"),
-        registry: Some("cline"),
-        setup: "Install Cline CLI (npm install -g cline) and run `cline auth`.",
-        install: Some(Install::Npm("cline")),
-        login: "{bin} auth",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "auggie",
-        aliases: &[],
-        name: "Auggie",
-        bins: &["auggie"],
-        local: Some("{bin} --acp"),
-        registry: Some("auggie"),
-        setup: "Install Auggie (npm install -g @augmentcode/auggie) and run `auggie login`.",
-        install: Some(Install::Npm("@augmentcode/auggie")),
-        login: "{bin} login",
-        signed_in: Some(SignInCheck {
-            args: "account status",
-            ok: Predicate::ExitOk,
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "vibe",
-        aliases: &[],
-        name: "Mistral Vibe",
-        bins: &["vibe-acp", "vibe"],
-        local: None,
-        registry: Some("mistral-vibe"),
-        setup: "Install Mistral Vibe (curl -LsSf https://mistral.ai/vibe/install.sh | bash) and run `vibe --setup`.",
-        install: Some(Install::Script(
-            "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
-        )),
-        login: "vibe --setup",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "kiro",
-        aliases: &[],
-        name: "Kiro CLI",
-        bins: &["kiro-cli"],
-        local: Some("{bin} acp"),
-        registry: None,
-        setup: "Install Kiro CLI (curl -fsSL https://cli.kiro.dev/install | bash) and run `kiro-cli login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://cli.kiro.dev/install | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm 'https://cli.kiro.dev/install.ps1' | iex\"",
-        }),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "devin",
-        aliases: &[],
-        name: "Devin",
-        bins: &["devin"],
-        local: Some("{bin} acp"),
-        registry: Some("devin"),
-        setup: "Install the Devin CLI (curl -fsSL https://cli.devin.ai/install.sh | bash) and run `devin auth login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://cli.devin.ai/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://cli.devin.ai/install.ps1 | iex\"",
-        }),
-        login: "{bin} auth login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "qoder",
-        aliases: &[],
-        name: "Qoder CLI",
-        bins: &["qodercli"],
-        local: Some("{bin} --acp"),
-        registry: Some("qoder"),
-        setup: "Install Qoder CLI (curl -fsSL https://qoder.com/install | bash) and run `qodercli login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://qoder.com/install | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://qoder.com/install.ps1 | iex\"",
-        }),
-        login: "{bin} login",
-        signed_in: Some(SignInCheck {
-            args: "status -o json",
-            ok: Predicate::JsonTrue("logged_in"),
-        }),
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "codebuddy",
-        aliases: &[],
-        name: "CodeBuddy Code",
-        bins: &["codebuddy", "cbc"],
-        local: Some("{bin} --acp"),
-        registry: Some("codebuddy-code"),
-        setup: "Install CodeBuddy Code (npm install -g @tencent-ai/codebuddy-code) and sign in with `codebuddy`.",
-        install: Some(Install::Npm("@tencent-ai/codebuddy-code")),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "minimax",
-        aliases: &[],
-        name: "MiniMax Code",
-        bins: &["mcode"],
-        local: Some("{bin} acp"),
-        registry: Some("minimax-code"),
-        setup: "Install MiniMax Code (npm install -g @minimax-ai/code) and run `mcode login`.",
-        install: Some(Install::Npm("@minimax-ai/code")),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "junie",
-        aliases: &[],
-        name: "Junie",
-        bins: &["junie"],
-        local: Some("{bin} --acp=true"),
-        registry: Some("junie"),
-        setup: "Install Junie (curl -fsSL https://junie.jetbrains.com/install.sh | bash) and sign in with `junie`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://junie.jetbrains.com/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"iex (irm 'https://junie.jetbrains.com/install.ps1')\"",
-        }),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "antigravity",
-        aliases: &["agy"],
-        name: "Google Antigravity",
-        bins: &["agy"],
-        local: None,
-        registry: Some("antigravity-acp"),
-        setup: "Install the Antigravity CLI (curl -fsSL https://antigravity.google/cli/install.sh | bash) and sign in with `agy`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://antigravity.google/cli/install.ps1 | iex\"",
-        }),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: true,
-            per_run_mcp: false,
-            role_prompt: RolePrompt::FirstMessage,
-            interactive: true,
-        },
-    },
-    Engine {
-        id: "cortex",
-        aliases: &[],
-        name: "Cortex Code",
-        bins: &["cortex"],
-        local: Some("{bin} acp serve"),
-        registry: Some("cortex-code"),
-        setup: "Install Cortex Code (curl -LsS https://ai.snowflake.com/static/cc-scripts/install.sh | sh) and set up a connection with `cortex`.",
-        install: Some(Install::Scripts {
-            unix: "curl -LsS https://ai.snowflake.com/static/cc-scripts/install.sh | sh",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://ai.snowflake.com/static/cc-scripts/install.ps1 | iex\"",
-        }),
-        login: "{bin}",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    Engine {
-        id: "poolside",
-        aliases: &[],
-        name: "Poolside",
-        bins: &["pool"],
-        local: Some("{bin} acp"),
-        registry: Some("poolside"),
-        setup: "Install Poolside (curl -fsSL https://downloads.poolside.ai/pool/install.sh | sh) and run `pool login`.",
-        install: Some(Install::Scripts {
-            unix: "curl -fsSL https://downloads.poolside.ai/pool/install.sh | sh",
-            windows: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://downloads.poolside.ai/pool/install.ps1 | iex\"",
-        }),
-        login: "{bin} login",
-        signed_in: None,
-        models: Models::Acp,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces::NONE,
-    },
-    // Hermes speaks ACP through `hermes acp` (per-session MCP servers, session modes).
-    Engine {
-        id: "hermes",
-        aliases: &[],
-        name: "Hermes Agent",
-        bins: &["hermes"],
-        local: Some("{bin} acp"),
-        registry: None,
-        setup: "Install Hermes Agent and run `hermes` to set it up.",
-        install: None,
-        login: "",
-        signed_in: None,
-        models: Models::None,
-        oneshot: Oneshot::Acp,
-        env: &[],
-        enforces: Enforces {
-            tool_hooks: false,
-            permission_modes: false,
-            per_run_mcp: true,
-            role_prompt: RolePrompt::FirstMessage,
-            interactive: true,
-        },
-    },
-];
 
 #[cfg(test)]
 mod tests {
@@ -1024,31 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn hermes_is_an_owner_only_acp_row_with_its_three_session_modes() {
-        let h = find("hermes").unwrap();
-        assert_eq!(h.local, Some("{bin} acp"));
-        assert!(matches!(h.oneshot, Oneshot::Acp));
-        assert!(h.enforces.per_run_mcp && !h.enforces.tool_hooks && !h.serves_guests());
-        assert_eq!(h.enforces.role_prompt, RolePrompt::FirstMessage);
-        assert_eq!(session_modes("hermes", Reach::Full), ["dont_ask"]);
-        // Its modes gate edits, not shell commands: only the run that asks for nothing is held to anything.
-        assert_eq!(
-            session_modes("hermes", Reach::Workspace).is_empty(),
-            HERMES_REFUSES_WITHOUT_BYPASS
-        );
-        assert_eq!(
-            session_modes("hermes", Reach::ReadOnly).is_empty(),
-            HERMES_REFUSES_WITHOUT_BYPASS
-        );
-        assert_eq!(refuses_unbypassed("hermes"), HERMES_REFUSES_WITHOUT_BYPASS);
-        assert!(
-            !refuses_unbypassed("codex")
-                && !refuses_unbypassed("claude")
-                && !refuses_unbypassed("pi")
-        );
-    }
-
-    #[test]
     fn only_claude_enforces_hooks() {
         let hooked: Vec<_> = ENGINES
             .iter()
@@ -1084,6 +455,20 @@ mod tests {
         assert_eq!(claude["oneshot"], "native");
         assert_eq!(claude["enforces"]["tool_hooks"], true);
         assert!(claude["signed_in"].is_null());
+        let pi = rows.iter().find(|r| r["id"] == "pi").unwrap();
+        assert_eq!(pi["enforces"]["interactive"], false);
+        assert_eq!(
+            pi["kinds"],
+            json!({"terminal": false, "oneshot": false, "chat": true})
+        );
+        assert_eq!(
+            launch_spec(find("pi").unwrap(), &which)["interactive"],
+            false
+        );
+        assert_eq!(
+            launch_spec(find("codex").unwrap(), &which)["interactive"],
+            true
+        );
         let agy = rows.iter().find(|r| r["id"] == "antigravity").unwrap();
         assert_eq!(agy["installed"], false);
         assert_eq!(agy["aliases"], json!(["agy"]));

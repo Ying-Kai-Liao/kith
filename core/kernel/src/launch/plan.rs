@@ -710,22 +710,30 @@ pub fn plan_in(
         say(&e);
         1
     })?;
+    // The project of the working folder. The owner's run takes it when none is named. A run for anyone else never does: its
+    // project is the one the host or the owner named (-p), else none, and the folder only narrows (the settings move such a
+    // run out of another project's folder).
+    // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run is
+    // for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
+    let ctx = crate::project::Ctx {
+        state: p.state.clone(),
+        home: home_dir.clone(),
+        cwd: here(),
+        guest: None,
+    };
+    let folder_project = if p_owner {
+        let out = a.project.is_empty().then(|| crate::project::run(&ctx, &[]));
+        Ok(out
+            .filter(|o| o.code == 0)
+            .map_or_else(String::new, |o| o.stdout.trim_end_matches('\n').to_owned()))
+    } else {
+        crate::project::folder(&ctx, None).map(Option::unwrap_or_default)
+    };
     let mut project = a.project.clone();
     if project.is_empty() {
-        // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run
-        // is for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
-        let ctx = crate::project::Ctx {
-            state: p.state.clone(),
-            home: home_dir.clone(),
-            cwd: here(),
-            guest: None,
-        };
-        let out = crate::project::run(&ctx, &[]);
-        project = if out.code == 0 {
-            out.stdout.trim_end_matches('\n').to_owned()
-        } else {
-            String::new()
-        };
+        if p_owner {
+            project = folder_project.clone().unwrap_or_default();
+        }
     } else if !reg.has(&project) {
         let known: String = reg.known().iter().map(|k| format!("{k} ")).collect();
         say(&format!(
@@ -1258,6 +1266,7 @@ pub fn plan_in(
             claude,
             caller_mode: &perm_mode,
             project: &project,
+            folder_project: folder_project.as_deref().map_err(String::as_str),
             project_dirs: &project_dirs,
             cwd: &cwd_logical,
             user_home: &home_dir,

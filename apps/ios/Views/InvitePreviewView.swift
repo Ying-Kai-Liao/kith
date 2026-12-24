@@ -158,6 +158,7 @@ private struct InviteSignIn: View {
     let showsApple: Bool?
     let error: String?
     @Environment(AccountSession.self) private var account
+    @Environment(\.signInReport) private var report
 
     private var offersApple: Bool { showsApple ?? account.showsAppleSignIn }
 
@@ -165,7 +166,7 @@ private struct InviteSignIn: View {
         VStack(spacing: 10) {
             InviteSignInError(message: error)
             if offersApple {
-                Button { Task { await account.signIn(provider: .apple) } } label: {
+                Button { account.signInTapped(.apple, report: report) } label: {
                     ZStack {
                         HStack(spacing: 10) {
                             Image(systemName: "apple.logo").font(.system(size: 20))
@@ -267,6 +268,14 @@ struct InviteOtherAccountView: View {
     var error: String?
     /// The person asked for the sign-in buttons.
     @State private var choosing = false
+    @Environment(AccountSession.self) private var account
+
+    private var canAdd: Bool {
+        #if DEBUG
+        if DemoScreens.active { return true }
+        #endif
+        return account.supportsMultipleAccounts
+    }
 
     var body: some View {
         ScrollView {
@@ -287,7 +296,13 @@ struct InviteOtherAccountView: View {
                     SignInButtons()
                     InviteSeesLine(owner: inviter)
                 } else {
-                    InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }
+                    if canAdd {
+                        InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }
+                    } else {
+                        // A second sign-in would be refused, so say the way there is.
+                        Text("To use another account, sign out in You first, then open the link again.")
+                            .font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+                    }
                     InviteSignedInAs(email: email)
                 }
             }

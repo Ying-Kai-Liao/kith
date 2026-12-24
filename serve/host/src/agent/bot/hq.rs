@@ -704,12 +704,11 @@ impl Actor {
                     room_target = folder::for_person_run(target, true, room_projects.as_deref(), &[], &self.cfg.cwd);
                     &room_target
                 }
-                Some(p) if self.hub.store.person(p).is_some() => {
-                    let own = crate::agent::project_access::allowed(&self.hub.store, p).await;
-                    room_target = folder::for_person_run(target, false, None, &own, &self.cfg.cwd);
+                Some(p) => {
+                    room_target = folder::for_own_chat(&self.hub.store, target, p, &self.cfg.cwd).await;
                     &room_target
                 }
-                _ => target,
+                None => target,
             };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
@@ -1045,13 +1044,11 @@ impl Actor {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
-                        if launch.codex_box().is_some() {
-                            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-                        } else if launch.other_engine().is_none() {
+                        if launch.other_engine().is_some() {
+                            self.set_up_session(&sid, &res, &launch).await?;
+                        } else {
                             self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
                                 .await;
-                        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-                            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
                         }
                         self.turn_session = Some(sid);
                         // The agent's own account came back to a session that missed what a backup answered.
@@ -1090,19 +1087,19 @@ impl Actor {
             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
         }
-        // The model and effort are hq's (launch-json): the host sets neither again. The permission mode is set once,
-        // below, because the adapter starts every session in "default".
+        // Claude's model and effort are hq's in `_meta`; only its mode is set below, because the adapter starts every
+        // session in "default". Other engines take all three in `session_setup`.
         if backup.is_none() {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        if launch.codex_box().is_some() {
-            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-        } else if launch.is_codex() {
-            self.set_codex_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
-        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
-        } else if launch.other_engine().is_none() {
+        if launch.other_engine().is_some() {
+            if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
+                // Never prompted: the next start makes it again, with the instructions a first message carries.
+                self.forget_new_session(slot);
+                return Err(error);
+            }
+        } else {
             let mode = self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
             if let Some(entry) = &backup {
                 // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a
@@ -1635,6 +1632,19 @@ mod permit_entry_tests {
         assert_eq!(CodexBox::profile_name(true), "kith-network");
         assert!(codex_box_env(&boxed, &writes, true, None, None).is_err(), "no wrapper: no lane");
         let _ = std::fs::remove_dir_all(&kernel);
+    }
+
+    /// A reader on codex under a Mac-wide bypass is launched in `auto` (the kernel's reader cap): its box stands.
+    /// Bypass has no box.
+    #[test]
+    fn a_boxed_codex_launch_in_auto_keeps_its_box() {
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let launch = |mode: &str| {
+            let env = json!({(CodexBox::ENV): boxed.to_env()});
+            printed_launch(json!({"harness": "codex", "permission_mode": mode, "env": env}))
+        };
+        assert!(launch("auto").codex_box().is_some());
+        assert!(launch("bypassPermissions").codex_box().is_none());
     }
 
     /// A non-reader's launch (no box) and a Claude lane never take the box's env, whatever `run_network` says.

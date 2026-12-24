@@ -25,6 +25,27 @@ public struct InviteJoinState: Equatable, Sendable {
     public var isFinished: Bool { step == .done || step == .failed }
 }
 
+/// What the sheet shows while the join runs.
+public enum InviteScreen: Equatable, Sendable {
+    case joining, waiting, failed, done
+}
+
+/// Whether the person asked to join by signing in from the sheet: from the tap on one of its sign-in buttons until
+/// that sign-in ends without an account.
+public struct InviteJoinWish: Equatable, Sendable {
+    public private(set) var signingIn = false
+
+    public init() {}
+
+    public mutating func signInTapped() { signingIn = true }
+
+    /// `busy`: a sign-in is still running, so this end was a second tap that did nothing.
+    public mutating func signInEnded(signedIn: Bool, busy: Bool) {
+        // Ending signed in keeps the wish: the sheet may see the account only afterwards.
+        if !signedIn && !busy { signingIn = false }
+    }
+}
+
 /// What the join needs from the app; faked in tests.
 @MainActor
 public protocol InviteJoinDeps {
@@ -55,8 +76,54 @@ public enum InviteJoin {
         "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
     }
 
-    /// Whether the join may start: signing in IS the accept, so it starts the moment the account is signed in, once.
-    public static func shouldStart(signedIn: Bool, started: Bool) -> Bool { signedIn && !started }
+    /// Whether the join starts when the account becomes signed in: only after a tap on the sheet (`wished`), since a
+    /// restored session signs in too. Never for a used invite, which may not be theirs.
+    public static func shouldStart(signedIn: Bool, started: Bool, wished: Bool, used: Bool) -> Bool {
+        signedIn && !started && wished && !used
+    }
+
+    /// How long `.asking` and `.connecting` may take before the waiting screen explains the wait.
+    public static let longAsk: Duration = .seconds(5)
+
+    /// The screen for a step. `previous` is the screen now up; `asking` is how long the run has been asking or connecting.
+    public static func screen(for step: InviteJoinStep, after previous: InviteScreen, asking: Duration) -> InviteScreen {
+        switch step {
+        case .failed: .failed
+        case .done: .done
+        case .waiting: .waiting
+        // Later tries go through the steps again: stay on the waiting screen rather than flicker.
+        case .asking, .connecting: previous == .waiting || asking >= longAsk ? .waiting : .joining
+        case .signingIn, .joining, .proving: previous == .waiting ? .waiting : .joining
+        }
+    }
+
+    /// The pause before the next try, after `tries` tries that ended waiting (from 1).
+    public static func retryDelay(after tries: Int) -> Duration {
+        .seconds(min(5 + 2.5 * Double(tries - 1), 15))
+    }
+
+    /// Runs the join and, while it ends waiting, again after a pause, until it is done, refused or cancelled.
+    @MainActor
+    public static func keepTrying(
+        _ link: InviteLink, deps: some InviteJoinDeps,
+        pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        report: (InviteJoinState) -> Void
+    ) async {
+        var tries = 0
+        while !Task.isCancelled {
+            // A cancelled run's errors are its own doing, so nothing more is said once cancelled.
+            let end = await run(link, deps: deps, retrying: tries > 0) { if !Task.isCancelled { report($0) } }
+            guard end.step == .waiting else { return }
+            tries += 1
+            do { try await pause(retryDelay(after: tries)) } catch { return }
+        }
+    }
+
+    /// The cloud couldn't be reached or couldn't answer just now, as opposed to refusing.
+    private static func isOutOfReach(_ error: Error) -> Bool {
+        if let e = error as? CloudError { return e.isTransient || (e.status == 0 && e.code != "badInvite") }
+        return error is URLError
+    }
 
     static func words(_ error: Error, fallback: String) -> String {
         let text = error.localizedDescription
@@ -74,10 +141,13 @@ public enum InviteJoin {
     }
 
     /// Runs the whole join and reports each step. Safe to run again after `waiting`: accepting answers
-    /// the same membership for the same account, and the token is proved again.
+    /// the same membership for the same account, and the token is proved again. When `retrying`, a cloud that can't be
+    /// reached at accept is more waiting; the first try fails, so the person hears of it at once.
     @MainActor
     @discardableResult
-    public static func run(_ link: InviteLink, deps: some InviteJoinDeps, report: (InviteJoinState) -> Void) async -> InviteJoinState {
+    public static func run(
+        _ link: InviteLink, deps: some InviteJoinDeps, retrying: Bool = false, report: (InviteJoinState) -> Void
+    ) async -> InviteJoinState {
         func end(_ state: InviteJoinState) -> InviteJoinState { report(state); return state }
         func failed(_ message: String, _ id: ComputerID?) -> InviteJoinState { end(InviteJoinState(.failed, computerId: id, message: message)) }
 
@@ -93,6 +163,9 @@ public enum InviteJoin {
             let joined = try await deps.accept(inviteId: link.inviteId, proof: link.proof)
             if !joined.computerId.isEmpty { computer = joined.computerId }
         } catch {
+            if retrying, isOutOfReach(error) {
+                return end(InviteJoinState(.waiting, computerId: link.computerId, message: "Couldn't reach the Kith cloud. This finishes when you open Kith again."))
+            }
             return failed(acceptText(error), link.computerId)
         }
         do {
@@ -108,7 +181,7 @@ public enum InviteJoin {
                 return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
             }
         } catch {
-            if (error as? CloudError).map({ $0.isTransient || $0.status == 0 }) ?? (error is URLError) {
+            if isOutOfReach(error) {
                 return end(InviteJoinState(.waiting, computerId: computer, message: "Couldn't reach the Kith cloud. This finishes when you open Kith again."))
             }
             return failed(words(error, fallback: "Couldn't ask for access."), computer)

@@ -1,422 +1,534 @@
 # The engine layer: every Kith feature, whatever the harness
 
-Status (2026-12-10): design record, not agreed, nothing built. Written 2026-11-27 against `origin/main` at `38e7bc465`
-(file:line below are at that sha; many have moved since). Read it as a record of the design, not as a description of the code.
+Status (2026-12-23): Kai said to build phases 1-3 on 2026-12-23 ("Run it for me"), with model tiers and apps that read
+the engine table. Phases 4-5 are **not agreed** and need the architect's redesign. Phase 6 is not started. Nothing below
+is built unless it says "exists". Reviewed by the architect on 2026-12-23 (end of this file). Code facts are at
+`origin/main` `9e42b5ff5`; line numbers are hints only.
 
-- The PRs the body marks open or **moves** (#1220, #1221, #1222, #1227, #1228, #1229) have all merged.
-- Windows support was dropped 2026-11-30 (Mac only), so Windows rows and notes are historical.
-- Phases 1-3 stand after the architect's MUSTs; phases 4-5 need the architect's redesign (section 5) before any brief.
-- Q1-Q6 stay open for Kai until someone builds this.
-- Before building phase 1, re-run the inventory against current main.
-- Files named in the body that still exist at origin/main (2026-12-10): `core/kernel/src/engines.rs`,
-  `core/kernel/src/launch/plan.rs`, `launch/exec.rs`, `launch/start.rs`, `serve/host/src/engine_run.rs`, `kernel/bin/kith`.
-  None of these six moved or was removed; their line numbers have shifted.
-- Built since, differently from the body:
-  - Wake already starts any engine: `kernel launch --exec` with the door's claim and no kith-stub lock (116e2614d, 11-27).
-    `ENGINE_GAP` is gone; a session of another engine is given back (`wake_clock.rs:150-160`). What Q4 asks is now how the
-    code behaves (Q4 stays listed open in section 6); phase 4's model must cover this path as built.
-  - Codex network uses the kith-network managed-proxy profile, never `network_access` (which can reach owner.sock) (#1535;
-    `engines/tui.rs:94-107`, `kernel/lib/codex-network`). One-shots use it too. Sections 1.2, 2.4, 3 and Q3 describe the
-    old #1229 mechanism.
-  - An owner's codex one-shot already gets an ask token, only in a 0600 kithpermit MCP entry for the Feed and follow-up
-    tools, never in the engine's env (P-codex, `launch/exec.rs:644-669`). Phase 4's "permit token on the non-Claude path"
-    extends that rule.
-  - `routines/{core_ask,core_runs,sched_launch,core_cron}.rs` are now under `serve/host/src/detached/`.
+Kai, 2026-11-26: "I think the proxy layer should be able to work with multiple harnesses", meaning the engine/adapter
+layer: the code that starts and talks to Claude Code, Codex, an ACP adapter or Hermes. Kai, 2026-12-23: "Why not able
+to use codex easily? able to use other harness?"
 
-Kai, 2026-11-26: "I think the proxy layer should be able to work with multiple harnesses." Asked which layer, he chose the
-**engine/adapter layer**: the code that starts and talks to an agent's harness (Claude Code, Codex, an ACP adapter, Hermes),
-so that wake, ask, schedules, cards and cost work the same through it, whatever the harness.
+Fixed decisions: Hermes runs outside bypass are refused (2026-11-27, #1210) and the refusal is not loosened; guests stay
+on Claude; the aim is full support on Claude and Codex, and task and chat support on the rest; a capability table and a
+few drivers, not a trait per engine. Windows was dropped on 2026-11-30.
 
-Decisions already made, not reopened here: Hermes runs outside bypass are refused (#1210). Kith is CLI-first: the
-`core/kernel` crate is the core and the host links it instead of keeping its own copy. Files stay small: a code phase that
-touches a file over about 1,500 lines splits it first. The architect reviews this design before any worker codes it (section 5).
+## 0. Why it drifts today
 
-## 0. What exists, and the one-sentence diagnosis
+`core/kernel/src/engines.rs` (exists, 1,161 lines) is a table of 28 engines. Callers mostly do not ask it: they compare
+names. What a person sees:
 
-`core/kernel/src/engines.rs` is already the engine table: 28 rows, an `Enforces` struct of yes/no capabilities
-(`engines.rs:205`), `session_modes` (`:133`), `refuses_unbypassed` (`:160`), `allows_granted_mcp_asks` (`:175`),
-`serves_guests` (`:255`), `launch_spec` (`:332`). `engines/tui.rs:32` builds the Codex and Hermes terminal argv. Non-Claude
-one-shots run in `serve/host/src/engine_run.rs:278` over ACP (`core/acp`).
+1. **A host chat on Codex or any other non-Claude engine never sends the model.** The launch prints `model`, the host
+   puts it only in Claude's `_meta` (`agent/hq.rs` `Launch::meta`), and `hq_params` sends nothing for other engines. The
+   model and the effort an agent, a backup entry or a quick chat names are all ignored in chats. E5a fixes it.
+2. Changing an agent's harness drops its model, and `kith AGENT set harness` knows only 7 names (`kith-pkg`
+   `harness_names`).
+3. The apps' pickers offer a hard-coded Claude and Codex.
+4. A follow-up set from a Kith agent's chat takes the bot's `backend`, which is always `claude` (`hub/hq.rs`
+   `new_bot`), so a Codex agent's follow-up fires on Claude (`followups/source.rs` `app_chat`, line 81). E2 fixes it.
+5. The table itself is wrong in places: `interactive` is true for pi, opencode, qwen and antigravity, which have no
+   terminal session.
 
-The table says what an engine **is**. Nothing says what a feature **may do on it**, so every feature decides alone, by
-matching on the engine's name. The same question, "is this Claude?", is answered in at least eleven places (section 1), each
-with its own wording of the refusal, and the PRs in flight copy more: `harness_of_agent` exists twice (`wake_clock.rs:132`,
-`core_ask.rs:318`, the latter with a `TODO(WK4c, #1221)` to dedupe), and S2 #1220 copies `launch_program`'s choice
-(`sched_launch.rs:35`, per #1222's body). Each new feature (a wake, a bg ask, a network rule) is built for Claude first and then patched for the
-rest. That is the cost this design removes.
+## 1. Inventory
 
-## 1. Inventory: where Kith treats a harness specially
+Classes: **a** capability question, moves to the table in phases 1-3. **b** per-engine driver code or data that rightly
+names its engine. **c** accounts and login. **d** phases 4-5 or guests; leave alone. Test modules, `*_tests.rs`,
+`*_props.rs` and test rigs also name engines (e) and are not listed.
 
-Columns: **C** Claude Code, **X** Codex, **A** other ACP engines (the 25 other table rows, one-shot and chat over ACP),
-**H** Hermes. yes / partial / no / refused.
+### 1a. Capability questions (move)
 
-Run kinds in the host today: terminal (`kith AGENT`, interactive), one-shot (`kith AGENT -- task`, also `kith ask`, a
-bg ask and a schedule), host chat (the app's thread, one ACP process per chat), channel/bot turn, wake turn.
-
-### 1.1 Start, resume, model
-
-| Feature | Where (origin/main) | C | X | A | H |
-|---|---|---|---|---|---|
-| Choose the path by name | `kernel/bin/kith:1530` (`harness != claude` hands over to `kernel engine-run`), `core/kernel/src/launch/exec.rs:497` (`!plan.claude`) and `:588` `other_engine`, `plan.rs:1100` (`claude = harness == "claude"`) | native argv | `engine-run` | `engine-run` | `engine-run` |
-| One-shot argv | Claude: `bin/kith:1582-1713`, Rust `launch/start.rs:59` `claude()`. Others: `engine_run.rs:278` `run()` builds an ACP `RunSpec` | yes | yes (ACP) | yes if `oneshot: Acp` and an adapter is found; exit 78 `NOT_AVAILABLE` for registry-only engines with no Kith-set modes (`runonce.rs:43-55`) | yes, bypass only |
-| Terminal session | Claude: `launch/terminal.rs:223`. Others: `terminal.rs:278` `adapter()` then `engine_run.rs:226` `interactive()` then `engines/tui.rs:32` | yes | yes (`tui.rs:73`) | no ("no terminal session for X; give a task", `engine_run.rs:237`) | yes (`tui.rs:146`) |
-| Host chat start | `plan.rs:1079` (and the diagnostic verb `launch_cmd.rs:145`, which is not a chat start): `--launch-json covers claude and codex only for now`; other engines only when the table row has an ACP mode (`plan.rs:1079-1087`) | yes | yes | partial (ACP row needed) | yes, bypass only |
-| Host's own adapter switch | `agent/bot/launch.rs:169` `adapter()` = Claude / Codex / Other by `initialize` fields; `bot/mod.rs:335` instructions; `hqmem/oneshot.rs:101` | `_meta` | by agent name suffix | generic | generic |
-| The wire's own harness enum | `agent/hq.rs:97,235` (`Harness::Claude`/`Codex`/`Unknown`), `other_engine()` `:240` | yes | yes | via `engine` string | via `engine` string |
-| Resume, terminal | `plan.rs:994`, `bin/kith:842`: `--resume continues Claude sessions` | yes | no, refused by name | no | no |
-| Resume, one-shot / handed on | Claude `bin/kith:1586` (an id containing `:` starts new, with a note). Others `engine_run.rs:134` `resume_id` (`<engine>:<id>` only; a foreign one starts new, with a note) | yes | yes | yes if ACP `session/load` | yes; a failed `session/load` starts a new session (#1210) |
-| Session id shapes | bare uuid (Claude); `codex:<id>`, `<engine>:<id>` (one-shot rows, `engine_run.rs:68`); `acp:<chat>:<thread>` (host chat, `bot/hq.rs:397`); `owner/repo#n` (channel thread, `wake_clock.rs:115` `old_door`) | | | | |
-| Model name | the Claude-model guard: `plan.rs:958-970`, `bin/kith:831-835` (a Claude name is dropped with a note on any other engine) | yes | by prefix list | by prefix list | by prefix list |
-| Model list | `engines.rs` `Models::Acp` / `None`; ACP session config options | `Acp` | `Acp` | per row | per row |
-| Effort | Claude `--effort` (`bin/kith:1583`); Codex `model_reasoning_effort` (`tui.rs:80`) and `RunSpec.effort` (`engine_run.rs:307`, `max` becomes `xhigh`); Hermes `--reasoning` (`tui.rs:160`) | yes | yes | ACP only if offered | yes |
-| Role prompt | `enforces.role_prompt` (`engines.rs:205`): Flag (C), Flag/Env/FirstMessage per row; Hermes env (`tui.rs:169`); one-shot `instructions_first` (`engine_run.rs:126`) | flag | flag | per row | env |
-| MCP servers per run | `enforces.per_run_mcp`; Codex `-c mcp_servers.*` (`tui.rs:92-121`); Hermes: none, said on stderr (`tui.rs:148-153`) | yes | yes | per row | no, noted |
-
-### 1.2 Permissions, cards, network
-
-| Feature | Where | C | X | A | H |
-|---|---|---|---|---|---|
-| Permission mode | `enforces.permission_modes`; `session_modes` (`engines.rs:133`) lists Codex and Hermes modes; `bot/hq.rs:42` `codex_reach` maps Claude's words to Codex's; `bot/hq.rs:297,308,329` three `set_*_mode` functions | yes | yes (modes by id, two spellings tried) | no: session left in its own mode (`session_modes` returns empty, `engines.rs:149`) | only `dont_ask` (bypass) |
-| Hold a run to its folders | Claude: settings plus guest sandbox (`launch/settings.rs:1593`); Codex: `sandbox_mode=workspace-write` + writable roots (`tui.rs:88-96`) or ACP mode; others: nothing | yes | yes | no | **refused** without bypass: `engines.rs:155,160`; `runonce.rs:91` `cannot_hold` (exit 79); `bot/hq.rs:63` `start_refusal` |
-| Network inside the sandbox | #1229 (open, **moves** `tui.rs:88`, `exec.rs:604`, `engine_run.rs:232`): owner's Codex terminal sandbox gets `network_access=true` via `KITH_RUN_OWNER` | n/a (owner has no OS sandbox; a guest's sandbox allows only the host socket, `settings.rs:1593`) | terminal only; the ACP one-shot and the chat set no network rule | no | n/a (bypass) |
-| Tool cards | ACP `session/request_permission`: `bot/updates.rs:101` (host chat), `core/acp/src/run_once.rs:521` (one-shot: approve, or ask-and-refuse) | yes | yes | yes | yes (never reached outside bypass) |
-| Claude-specific card parts | `updates.rs:279` `_meta.claudeCode.toolName`; `updates.rs:701-764` Claude's option ids and "always" | yes | no tool name: guest grants match by `kind` only (`access::acp_in_grants`) | same | same |
-| Granted MCP tool asks in a one-shot | `engines.rs:175`: only Codex; every other engine's ask stays refused | n/a | yes | no | no |
-| Guests (invited person, bot guest) | `engines.rs:255` `serves_guests` (hooks + modes + per-run MCP): Claude only; `agent/hq.rs:199`, `plan.rs:1090`, `launch_cmd.rs:148`. A guest's run of an agent on another engine is **switched, not refused**: `launch/guest_engine.rs` runs it on the agent's guest engine (`agents.<a>.guest_harness` of this Mac's settings, Claude when unset) with `guest_model` (else the default model), the owner's run unchanged; the refusal at `plan.rs` stays as the backstop | yes | **no** | no | no |
-| Tool hooks (deny, ledger) | `enforces.tool_hooks`; written into Claude's settings (`settings.rs`) | yes | no | no | no |
-
-### 1.3 Cost, usage, accounts
-
-| Feature | Where | C | X | A | H |
-|---|---|---|---|---|---|
-| Cost ledger writer | Claude: `SessionStart` hook `kernel cost tag` (`settings.rs:799`) then `sync` copies Claude's transcripts (`cost/ledger.rs:249`). Others: `engine_run.rs:208` `record()` writes one row per one-shot, from what the engine reported | hook + transcript | one-shot row | one-shot row | one-shot row; the terminal session: none |
-| Cost for a host chat turn on another engine | no writer found at origin/main (`kernel::cost::run` is called only from `engine_run.rs:213` and `main.rs:1084`) | tag hook | none found | none found | none found |
-| Usage windows (limit meters) | `usage.rs:108` reads Claude's statusline/CLI and Codex's `sessions`; any other id: `None` | yes | yes | no | no |
-| Usage-limit detection | Claude chat: `updates.rs:199` `_claude/rateLimit`; ACP one-shot: `core/acp/src/client.rs:132` `depleted()` on RPC error kinds; CLI chain: `accounts/chain.rs:14` text regex on a failed run's output | yes | via RPC kind | via RPC kind, if the adapter sets it | no known signal |
-| Account walk (`KITH_BACKUP_CHAIN`) | `bin/kith:671-677`, Rust `accounts/chain.rs:105`; the chain is only claude and codex: `agent/backups.rs:70` `runnable()`, `accounts/logins.rs:48`, `listing.rs:48` | yes | yes (`CODEX_HOME`) | no | no |
-| Session is resumed only under the account that made it | `bin/kith:785-820`, `plan.rs` equivalent; default account name `claude`/`codex` in `agent/hq.rs:248` | yes | yes | no ledger account | no |
-| Backup of a Claude agent on Codex | `plan.rs:865-913`, `958`: model dropped, harness switched | n/a | yes | no | no |
-
-### 1.4 Claims, wake, schedules, asks, channels, lifecycle
-
-| Feature | Where | C | X | A | H |
-|---|---|---|---|---|---|
-| Writer claim + conversation lock | Claude: `launch/start.rs:59` `claude()` takes the claim, then runs under `kith-stub` (`bin/kith:1635-1713`, the lock). Others: no stub, no lock; the claim is attached by `attach_env_claim` (`launch/sched_turn.rs`, called at `exec.rs:497`) | claim + lock | claim only | claim only | claim only |
-| `KITH_TURN_CLAIM` / `KITH_TURN_CONVERSATION` (C3L #1228, merged) | `bin/kith:114-122` (Claude), `launch/exec.rs` and `sched_turn.rs` (others) | yes | yes | yes | yes |
-| Claim's engine column | `terminal/core_claims.rs:235,330`: `"engine": "claude"` written for host claims whatever ran; `core/runtime/src/conversations/external.rs:336` defaults to `claude` | right | wrong label | wrong label | wrong label |
-| Terminal take-over (`--held`, `--resume`, `-c`) | `bin/kith:1530-1532`, `exec.rs:503`: "--held holds claude sessions only" | yes | no | no | no |
-| Wake (a held request resumes a thread) | `wake_clock.rs:41,126` `ENGINE_GAP`: a wake turn on a non-Claude agent is cancelled ("this agent's engine cannot run detached turns yet"); `kith-wake:335` `claude_session` | yes | cancelled | cancelled | cancelled |
-| Wake via the core's turn (WK4c #1221, open, **moves** `wake_clock.rs`, `kith` launch) | channel/bot doors begin the core's wake turn by id; the launch path is engine-agnostic once `KITH_TURN_CONVERSATION` is set | yes | not yet routed (`ENGINE_GAP` stays) | no | no |
-| Schedule fire (S2 #1220, open, **moves** `routines/core_cron.rs`, `launch/sched_turn.rs`) | `kernel launch AGENT --exec --turn N --claim C`: the launch is the same for every engine (`sched_turn.rs:120,191` carries `KITH_HARNESS`); but `bin/kith` is bypassed when the program lacks `sched-turn`, and Windows keeps `kith-sched run-turn` | yes | yes (via `other_engine`) | yes | refused without bypass (79) |
-| Foreground ask | `core/kernel/src/ask/fg.rs`; `kith-ask:755`: `--to` needs "a session ... on a harness other than claude" refused | yes | one-shot only | one-shot only | bypass only |
-| Background ask (A2 #1222, merged) | `routines/core_ask.rs:81,89` `engine_of`/`is_claude`: Claude callee = `kith AGENT -- task` with `KITH_CHAIN_CHILD=1` (single attempt, **no account walk**); others = `kernel::launch_program()` + `kernel launch --exec` (`kernel.rs:259`) | single attempt | launch | launch | launch, 79 outside bypass |
-| Channels and bots | `channels/run.rs`, `agent/bot/*`: same ACP session path as host chat; `bot/launch.rs:169` adapter | yes | yes | partial | bypass only |
-| Compaction | `bot/compaction.rs:17`: the engine's own report if it sends one (`reports_compaction`, set on a Claude `compaction` update), else a context-use drop | reported | inferred | inferred | inferred |
-| Where "is this Claude?" is re-answered | `core_ask.rs:89`, `wake_clock.rs:126`, `plan.rs:958,994,1079,1100`, `bin/kith` (13 sites above), `launch_cmd.rs:110,127,145`, `backups.rs:70`, `usage.rs:108`, `logins.rs:48`, `core_claims.rs:235` | | | | |
-
-Reading the table: **Claude is the full citizen, Codex is second class everywhere but one-shots, other ACP engines get a
-one-shot and a chat, and nothing else, and Hermes gets the same minus anything outside bypass.** The gaps are not
-principled limits of the harnesses. Wake, schedules, claims and cards are engine-agnostic by construction (a claim, an env, a
-launch). They are Claude-only because the check at the door matches the name.
-
-## 2. One engine interface
-
-### 2.1 Where it lives
-
-`core/kernel/src/engines/` (the existing module, split by concern). The CLI links it, and the host links the same crate
-(`serve/host` already depends on `kith_kernel::engines`, `agent/backends.rs:20`). No second copy in the host, no copy in
-Python. `kernel/bin/kith` stops matching names the moment its body is the Rust launch (P1-12 R5); until then it asks the
-binary (`kith kernel engines launch <id> --json`, already used at `bin/kith:886`), and that JSON gains the new fields.
-
-### 2.2 Shape: a capability table plus three drivers, not a trait per engine
-
-27 rows differ in data; only three differ in behaviour. So:
-
-1. **Capabilities** (data, in the table): replace `Enforces`'s bare bools with a `Caps` value per feature, where each
-   feature is a `Support`:
-
-   ```rust
-   pub enum Support {
-       Yes,
-       Partial(&'static str),   // works, with this limit; shown to the person
-       No(&'static str),        // cannot; the reason a refusal quotes
-       Refused(&'static str),   // could, but Kith decides not to (Hermes outside bypass)
-   }
-   pub enum Feature {
-       Resume, ModelChoice, Effort, PermissionModes, FolderFence, Network, ToolHooks,
-       PerRunMcp, Guests, Terminal, DetachedTurn, UsageSignal, AccountChain, CostRow, ClaimLock,
-   }
-   impl Engine { pub fn can(&self, f: Feature, run: &RunShape) -> Support; }
-   ```
-
-   `RunShape` is what the answer can depend on: `{ owner: bool, bypass: bool, platform, kind: Terminal | OneShot | Chat |
-   Wake | Sched | Ask | Channel }`. **Answers are keyed by kind from the start**: a Claude host chat runs over ACP
-   (`claude-acp`, `_meta.claudeCode`), not natively, and Hermes' row says `per_run_mcp: true` and `FirstMessage` while its
-   terminal takes no MCP and gets the prompt by env (`tui.rs:148-169`); a flat per-engine flag would lock in answers that are
-   already wrong for some kinds. The same `RunShape` is passed on to engine-run as env (#1229's `KITH_RUN_OWNER` is the first
-   field); every launch path sets every field, none inherits it (the bash path does not set `KITH_RUN_OWNER`, `bin/kith:1537`).
-   Which features each kind asks `check` for is one table in the crate, not each caller's list. Gating is in two stages: a
-   static check before spawning, and a run-time check after ACP `initialize` (`session/load`, model options).
-   `can` takes the platform because the launch is Unix-only today (Windows answers No until its port). Hermes' answer to `FolderFence` is `Refused(..)` unless `bypass`; Codex's to `Network` is
-   `Yes` for an owner in a sandbox. The existing `refuses_unbypassed` and `HERMES_REFUSES_WITHOUT_BYPASS` become one
-   row's answer; the switch (Kai's) stays a single constant.
-
-2. **Drivers** (code, three of them), a closed `enum Driver` with a `match` (not a trait object: the set is closed), chosen from the row *and* the kind of run: `Native` (Claude Code: its own argv, hooks,
-   transcripts), `Acp` (the generic `kith_acp` path; every row with `oneshot: Acp`), and a `Tui` add-on for the rows that
-   have a terminal session (Codex, Hermes). The pure parts live in `core/kernel`; the async parts (usage reads, ACP update parsing) stay in the host and call the pure ones. The run path uses these functions per driver:
-
-   ```rust
-   impl Driver {   // each a match over the three variants
-       fn start(&self, e: &Engine, run: &RunInputs) -> Start;   // argv+env, or an ACP command + RunSpec
-       fn resume(&self, e: &Engine, s: &SessionRef) -> Resume;  // Continue(id) | New{note}
-       fn limit(&self, signal: &Signal) -> Option<Depleted>;    // usage-limit detection for this engine
-       fn cost(&self, out: &Outcome) -> CostSource;             // Hook | Reported(row) | None
-   }
-   ```
-
-   `Start`, `Resume` and the argv builders exist today as free functions (`tui_argv`, `resume_id`, `session_modes`, the
-   `RunSpec` build in `engine_run.rs:278`); the trait gathers them behind the table row instead of three `if harness ==`
-   branches. Per-engine quirks (Codex's two mode spellings, Hermes' modes) stay in the row's data, as `session_modes` has
-   them.
-
-3. **A single gate** that every start path calls first:
-
-   ```rust
-   pub fn check(e: &Engine, f: &[Feature], run: &RunShape) -> Result<Notes, Refusal>;
-   ```
-
-   `Refusal` carries the engine name, the feature, the reason and the context that picks the exit code (a guest refusal is 3, or 4 under a backup walk, `plan.rs:1096`; the launch-json refusal 1 or 4), and renders the one sentence the person sees
-   (`"hermes can't be held to its folders unless the agent is in bypass mode ..."`, today `engines::refusal`). `Notes` are the
-   `Partial` limits to print on stderr ("hermes takes no MCP servers per run"). Exit codes map from `Refusal` once
-   (`CANNOT_HOLD` 79, `NOT_AVAILABLE` 78, `serves_guests` 3).
-
-### 2.3 How a caller asks
-
-A caller never matches an engine id. It asks a feature:
-
-| Today | After |
-|---|---|
-| `is_claude(engine)` (`core_ask.rs:89`) | `e.can(Feature::ClaimLock, shape)` and the driver, or just `launch` (the launch decides) |
-| `engine_gap` (`wake_clock.rs:126`) | `e.can(Feature::DetachedTurn, shape)`; `Yes` for every engine the launch can start |
-| `harness != "claude" && != "codex"` (`plan.rs:1079`, `launch_cmd.rs:145`) | `e.can(Feature::Terminal/Chat)`; the table's row, not a list |
-| `runnable()` `claude \| codex` (`backups.rs:70`) | `e.can(Feature::AccountChain)` |
-| the Claude model prefix list (`plan.rs:958`) | `engines::model_for(e, requested) -> Use(m) \| Default{note}` |
-| `--resume continues Claude sessions` (`plan.rs:994`) | `e.can(Feature::Resume, shape)` and `SessionRef` |
-| `serves_guests()` | `e.can(Feature::Guests, shape)` (same answer, same table) |
-
-Which engine runs a turn is decided once, in `engines::for_run(requested, session_ref, agent_harness) -> &Engine`: a resume
-runs on the engine that made the session; otherwise the requested engine (`-H`, the turn's); otherwise the agent's own
-(`harness:` of agent.md, unset is claude, `claude-code` an alias). Today the doors disagree: the wake door lets the agent's
-harness win (`wake_clock.rs:125`), the bg ask door lets a non-Claude turn engine win (`core_ask.rs:81-87`), and tests pin
-both. The plan's backup walk can change the engine after a door checked it (`plan.rs:865-913`), so `check` runs inside the
-plan once the engine is final, on every attempt; the doors only pre-check. Further copies of the rule: `launch_cmd.rs:108`,
-`plan.rs:798`, `bin/kith:294,767`, and the caller `core_runs.rs:167`.
-
-### 2.4 The eight things the brief names
-
-- **Start.** `Driver::start`. One entry for the terminal, one-shot, chat, wake, schedule, ask: the launch builds a
-  `RunInputs` plus `RunShape` and the driver turns it into an argv or an ACP spec. What exists in `tui.rs` and `engine_run.rs`
-  moves behind it, unchanged byte for byte (the argv is golden-tested, `engines/tui/tests.rs`).
-- **Resume.** A `SessionRef { engine, id, key }` parsed from the three stored shapes: bare uuid is `claude`, `<engine>:<id>`
-  is that engine, `acp:<chat>:<thread>` and `owner/repo#n` are host conversation keys. **Old data keeps working because the
-  parser reads exactly today's shapes and writes the same ones**: no migration. Resume support is `Yes` (Claude, Codex),
-  `Partial("if the adapter offers session/load")` for other ACP rows, found at run time from the adapter's
-  `agentCapabilities` and cached in the process; a failed load starts a new session with a note (as #1210 did for Hermes),
-  never silently continues another engine's id.
-- **Model.** `model_for`: the Claude-name guard moves from two places to the table (a row says which names it knows: prefix
-  families, or "ACP config option"); the person still sees the note that the default answers.
-- **Permissions and cards.** One `Reach` (`ReadOnly`/`Workspace`/`Full`, already in `engines.rs:117`) is what every start
-  asks for. `FolderFence` answers whether the engine can hold that reach; Claude's mode words map to `Reach` in one place
-  (`bot/hq.rs:42` `codex_reach` generalises). Card handling stays ACP's `session/request_permission`, which is already
-  engine-agnostic; the Claude-only parts (`toolName`, option ids) become an optional `ToolIdentity` the driver supplies, and
-  a guest card on an engine that supplies none refuses by name instead of falling to `kind` matching. (Guests stay Claude-only
-  for now: section 3.)
-- **Network.** A `Network` feature, with the answer depending on `owner` and `bypass`: owner in a sandbox gets network,
-  anyone else none, bypass has no sandbox. #1229 is the first row of this (Codex terminal). The ACP Codex session and chat
-  have no network rule today; whether `codex-acp` accepts one is an open question (section 6).
-- **Cost and usage.** `Driver::cost` says how a row's cost reaches the ledger: Claude's hook and transcripts, or the
-  `record()` row that `engine_run.rs:208` writes from what the engine reported. The chat path calls the same `record` for a
-  turn on a non-Claude engine (today no writer found, section 1.3). Usage windows (`usage.rs:108`) become `Driver::usage`.
-- **Account failover.** The chain stays Kith's (`accounts/chain.rs`). What becomes the driver's is the *signal*:
-  `Driver::limit` turns a Claude `_claude/rateLimit` update, an ACP RPC error kind and a failed run's text into one
-  `Depleted { resets_at }`, so the chain, the host's `mark_out` (`bot/failover.rs`) and the one-shot's `usage_limit`
-  (`engine_run.rs:84`) read one type. Accounts exist per engine only where the row has a login dir (`claude`, `codex`
-  today); `AccountChain` is `No("no account folders for X")` elsewhere, shown when a chain names it.
-- **Session and claim identity.** Today a non-Claude command-line run takes no writer claim unless a door hands one in through the env
-  (`exec.rs:496-507`, `start.rs:248-260`); a host chat already runs every engine with claim and lock under
-  `kith-stub --resident` (`bot/hq.rs:390`), and `kith-stub` does not care what it wraps (`core/stub/src/main.rs:1-4`). The
-  design makes every start (command line included) take the claim and run under `kith-stub`, keyed by the turn's
-  conversation: `ClaimLock` is `Yes` for every driver. The thread-writers model has no such writer yet (its `core-term-no-lock`
-  row fails `OneWriter`, and engine-run counts as no writer), so **the architect writes that model before phase 4 is coded**.
-  The claim row also gets the engine: `terminal/core_claims.rs:235,330` stop writing `"claude"` for every host claim and write
-  `engine.id`. One writer per thread holds per engine because the claim is one row keyed by conversation, not by engine;
-  a conversation an engine did not make is never resumed by another (the `SessionRef` check above).
-
-### 2.5 Retry and failover per engine
-
-| Engine | Failure | What happens today | After |
-|---|---|---|---|
-| Claude | usage limit | chat: `limit_seen` then `mark_out`, next account at the next turn; one-shot: `kith_accounts run-chain` walk; **bg ask: single attempt (A2 #1222 decision, follow-up pending)** | same, through `Driver::limit` |
-| Codex | usage limit | one-shot reports `usage_limit` JSON (`engine_run.rs:84`); chain walks codex accounts | same |
-| Other ACP | usage limit | only if the adapter sets an RPC error kind | `Partial("no usage signal")`; the failure is a plain error, no walk |
-| Hermes | any | exit 79 outside bypass; usage not detected | same |
-| any | writer already holds the thread | claim refused, exit 10 (`TURN_CLAIM_EXIT`), requeue by the door; two owner runs resuming the same Codex/Hermes session (`KITH_RESUME=<engine>:<id>`) both write it today, no claim | same, and closed by the claim on every start (a bug found in review, recorded in decisions.md) |
-
-## 3. Capability matrix: what each harness supports and what degrades
-
-`Y` yes, `P` partial, `N` no, `R` refused. The right column is how the person sees a degrade. The rule: **a feature is
-never silently dropped.** A degrade is a refusal naming the engine and the feature, or a stderr/chat note, both from
-`Refusal`/`Notes`.
-
-| Feature | Claude Code | Codex | Other ACP | Hermes | What the person sees |
-|---|---|---|---|---|---|
-| Terminal session | Y | Y | N | Y | `kith: no terminal session for X; give a task` (exists, `engine_run.rs:237`) |
-| One-shot, chat | Y | Y | P (adapter needed) | Y (bypass) | exit 78 text: "X has no ACP one-shot on this computer" (exists) |
-| Resume | Y | Y | P (session/load) | Y, new on failed load | a note "starting a new one" (exists, `resume_id`) |
-| Model choice | Y | Y | P (config option) | Y | note "default model answers" (exists) |
-| Folder fence / modes | Y | Y | N | R outside bypass | refusal sentence (exists for Hermes); a new one for "other ACP: runs in the adapter's own mode" (today silent, `engines.rs:149`) |
-| Network in sandbox | n/a | Y terminal (#1229), N ACP | N | n/a | note on the run for ACP Codex: "sandbox network is off here" (new) |
-| Tool hooks (guest deny rules) | Y | N | N | N | guests on X refused by name (exists at launch, `plan.rs:1090`) |
-| Guests | Y | N | N | N | same |
-| Cost row | Y (hook) | Y (one-shot) | Y (one-shot) | Y (one-shot) | chat turns on non-Claude: **gap**, a row is added in phase 5 |
-| Usage meters | Y | Y | N | N | no meter shown; "no usage reading for X" in `kith engines` |
-| Account chain / failover | Y | Y | N | N | chain entries on X rejected with "no account folders for X" |
-| Claim | Y | P (only when a door hands one in; a plain command-line run takes none) | P | P | none today for a bare run; see section 2.4 and the architect's point 3 |
-| Lock (`kith-stub`) | Y | host chat: Y (`bot/hq.rs:390`, resident stub, any engine); command line: N | same | same | none on the command line; a claim without the lock is a choice, not a harness limit, and the model does not allow dropping either (architect point 3) |
-| `--held` / take-over | Y | N | N | N | "holds claude sessions only" (exists) |
-| Wake / detached turn | Y | Y after phase 4 | Y after phase 4 | R outside bypass | today a cancel reason `ENGINE_GAP`; after: engine-agnostic launch, refusal only where the table says |
-| Schedules | Y | Y | Y | R outside bypass | a failed turn with the refusal text in the log (79) |
-| Asks (fg, bg) | Y | Y | Y | R outside bypass | same |
-| Compaction | reported | inferred | inferred | inferred | n/a |
-
-Honest limits this design does not remove: guests stay Claude-only (the hooks and the sandbox are Claude Code's, an
-Anthropic-specific setting); Hermes' shell approval is its own and Kith cannot fence it (Kai's decision).
-
-## 4. Phased plan
-
-Order: smallest, least-conflicting first. Every code phase waits for the architect's review of this doc (section 5) and for
-Kai to see the design. **Rule for every phase:** keep each file under about 1,500 lines (split `engines.rs`, 1,159 lines now
-and growing, into `engines/{table,caps,driver}.rs` in phase 1; `plan.rs` is 1,460 and `settings.rs` 1,618, so a phase that
-edits them splits the touched function out first); the old golden tests and `kernel/tests/difftest` corpora must pass
-unchanged (rule: behaviour change = changed test); the Rust and Python launches both keep working until R5 deletes the
-Python (P1-12).
-
-Open PRs, at their heads: #1220 S2 `4f0488257` (`core_cron.rs`, `sched_turn.rs`, `sched_launch.rs`), #1221 WK4c `644d38e0f`
-(`wake_clock.rs`, `channels/*`, `bot/*`, `exec.rs`), #1229 `1de0b1de2` (`tui.rs`, `exec.rs:604`, `engine_run.rs:232`), #1227 R4 (switches the Rust launch on; `bin/kith` is its rollback target).
-Merged: #1222 A2, #1228 C3L, #1210 (Hermes refusal), #1219 (prer4: `other_engine` how, Hermes exit 79).
-
-### Phase 1: the table says it, one function reads the agent's engine (S)
-
-- **Changes.** Add `Feature`, `Support`, `RunShape`, `Engine::can` to `engines` with the *existing* facts only (every `can`
-  answer is derived from today's `Enforces`, `serves_guests`, `refuses_unbypassed`, `session_modes`; no behaviour change).
-  Add `engines::for_run` (the one rule; both doors' current answers become cases of it, so their tests are updated in phase 2, not left to "pass unchanged"). Split `engines.rs` into `engines/{table,caps}.rs`.
-  `kith engines --json` and `launch_spec` print the new answers (additive).
-- **Files.** `core/kernel/src/engines.rs` (+ new `engines/caps.rs`), `engines/tests`; no caller changes yet.
-- **Done when.** A unit test lists every row's `can` answers and equals the pre-change flags; `kith kernel version` lists an
-  `engine-caps` token; nothing else changes. Builds on nothing open; conflicts with none (#1229 touches `tui.rs`, not the table).
-
-### Phase 2: replace the copies of "is this Claude?" (S, after #1221 and #1220 merge)
-
-- **Changes.** The two `harness_of_agent` copies and `is_claude` (`core_ask.rs:89,318`, `wake_clock.rs:126,132`) call
-  `engines::for_run` (the wake and ask doors' differing rules become one, so `wake_clock_tests.rs:132` and `core_ask_tests` change on purpose); S2's copy of `launch_program` moves to the shared `kernel::launch_program` (a #1222/#1220 loose end); `backups.rs:70`, `plan.rs:1079`, `launch_cmd.rs:145` ask `can(...)`. `ENGINE_GAP`
-  stays (same answer, now `can(DetachedTurn)`), so no behaviour moves.
-- **Files.** `serve/host/src/routines/core_ask.rs`, `cards/resume/wake_clock.rs`, `routines/core_runs.rs:167`, `routines/sched_launch.rs` (S2),
-  `agent/backups.rs`, `core/kernel/src/launch/plan.rs`, `serve/host/src/launch_cmd.rs`.
-- **Waits for.** #1221 and #1220 (they edit `wake_clock.rs` and `core_cron.rs` and #1222 left a `TODO(WK4c, #1221)` in
-  `core_ask.rs` for this exact dedupe). **Done when** the existing host tests (`wake_clock_tests`, `core_ask_tests`,
-  `sched_launch_tests`) pass, with the two pinned disagreements updated, and no `== "claude"` or `eq_ignore_ascii_case("claude` is left outside `engines/` (checked by a test that greps, not by hand).
-
-### Phase 3: refusals in one place (M)
-
-- **Changes.** `engines::check` and `Refusal`; the three Hermes sites (`runonce.rs:91`, `engine_run.rs:286`,
-  `bot/hq.rs:63`), the guest refusals (`plan.rs:1090`, `launch_cmd.rs:148`, `agent/hq.rs:199`) and the 78/79 exit codes call
-  it. The new text for the one silent case, "other ACP engine runs in the adapter's own mode" (`engines.rs:149`), is added as
-  a `Partial` note. Rust only: `bin/kith` is R4's rollback target (#1227, open) and is not edited; R5 deletes it. Difftest
-  `intended.json` entries are planned for each behaviour change. `model_for` moves the Claude-name guard out of `plan.rs:958` and `bin/kith:831`.
-- **Files.** `engines/caps.rs`, `runonce.rs`, `engine_run.rs`, `agent/bot/hq.rs`, `plan.rs`, `launch_cmd.rs`, nothing in `kernel/bin/kith`
-  (rollback target, see above).
-- **Waits for.** #1229 (it changes `engine_run.rs` and `tui.rs`; phase 3 then moves its owner-network into `RunShape` and
-  `Network`). **Done when** every refusal sentence is byte-identical (golden tests) and `git grep HERMES_REFUSES` shows the
-  one constant read in `engines/` only.
-
-### Phase 4: claims and detached turns for every engine (M)
-
-- **Changes.** **Model first**: the architect writes the thread-writers model with an engine-run writer (session id known only after
-  `session/new`, run under `kith-stub` keyed by the turn's conversation). Then: every non-Claude start takes the claim and
-  runs under `kith-stub`; the permit token is issued on the non-Claude path too (`start.rs:134` is Claude-only, so a Codex
-  command-line run makes no cards today); the session registry (`transcripts/mod.rs:139,171`, `rows.rs:145,156`, `held = engine == "claude"`)
-  records non-Claude sessions; `--resume THREAD` is allowed for them (`plan.rs:994`, `bin/kith:842`; `plan.rs` is split first,
-  1,460 lines); a wake on a non-Claude run is cancelled before the claim when the run is not bypass, using
-  `refuses_unbypassed` (the prer4 rule of 2026-11-26), never by reading exit 79 in a report. The conversation's `engine`
-  column is routing data, not a label: it is written only on first insert (`external.rs:206-210`) and becomes the bg ask
-  turn's engine (`asks/ledger.rs:119-123`), so it means "the engine that made the session", readers prefer the parsed
-  session id, and old rows (all `claude`) keep their meaning. The claim row records `engine.id` (`core_claims.rs:235,330`, `external.rs:336`); `SessionRef` parses the
-  three stored shapes; the wake turn for a non-Claude agent goes through `kernel launch --exec` like the bg ask already does
-  (`core_ask.rs`), so `ENGINE_GAP` answers `Yes` for a row whose `DetachedTurn` is `Yes` and the cancel goes away.
-- **Files.** `terminal/core_claims.rs`, `core/runtime/src/conversations/external.rs`, `core/kernel/src/threads/`,
-  `cards/resume/wake_clock.rs`, `routines/core_runs.rs`, `launch/plan.rs`, `core/runtime/src/transcripts/`, `launch/start.rs`.
-- **Waits for.** The architect's model, #1221 (the wake door by turn id, which is what this extends), #1220 (the launch route), C3L #1228 (merged).
-  The `thread-writers` model changes (above), then both models are re-run. Note `ENGINE_GAP` only cancels run-door wakes; bot
-  and channel wakes already take the old door on any engine (`wake_clock.rs:179`). **Done when** a wake turn on a Codex agent starts, runs once,
-  and ends its claim in the e2e (`launch_turn_e2e_tests.rs` has fake claude/codex engines already).
-
-### Phase 5: usage signal, cost row, account chain (M)
-
-- **Changes.** `Driver::limit` as the one `Depleted` producer (`updates.rs:199`, `client.rs:132`, `chain.rs:14`);
-  `Driver::cost` and the chat turn's `record()` for non-Claude engines; `usage.rs:108` becomes `Driver::usage`; the bg ask's
-  account walk returns (the A2 follow-up in #1222: one session per attempt, parent mints and records it) as an engine-blind
-  walk. Design first (architect point 6): a Claude attempt gets `--session-id` up front, an ACP attempt only after `session/new`;
-  a non-Claude attempt records its session after `session/new` and before the prompt is sent, and a resume never crosses engines
-  (a walk from a Claude account to a Codex backup starts a new session, with a note).
-- **Files.** `core/acp/src/client.rs`, `accounts/chain.rs`, `bot/{updates,failover}.rs`, `usage.rs`, `engine_run.rs`,
-  `routines/core_ask.rs`.
-- **Waits for.** The A2 follow-up (not started; the architect's corrected design is in #1222's body), and phase 2.
-  **Done when** a Codex one-shot, terminal session and chat turn all leave a ledger row, and a usage failure on a Codex callee of a bg
-  ask marks the account out and walks.
-
-### Phase 6: the host drops its own copy (M)
-
-- **Changes.** `agent/bot/launch.rs:169` `Adapter` and the wire `Harness` enum become `&'static Engine` plus the driver; the
-  `set_*_mode` trio (`bot/hq.rs:297,308,329`) collapses into the driver's `resume`/mode step; Windows: the Unix-only cost
-  `record()` follows the kernel's Windows port (W-plan), not this one.
-- **Files.** `serve/host/src/agent/{hq,bot/launch,bot/hq,bot/mod}.rs`, `hqmem/oneshot.rs`.
-- **Waits for.** Phases 3 and 5. **Done when** `git grep 'Adapter::Codex' serve` is empty and the existing host chat tests
-  pass.
-
-## 5. Architect review
-
-Asked once (`kith architect`, answer only), on the draft before this section. Verdict: **approve with changes**; the shape
-(capability table plus a few drivers, not a trait per engine) is right. Points condensed, each adopted (A, where) or
-answered (R). Where the architect corrected my facts, the doc now says the corrected thing.
-
-| # | Point | Ruling |
+| File | Function (line) | Question |
 |---|---|---|
-| 1 MUST | No single rule for which engine runs a turn: the wake door lets the agent's harness win (`wake_clock.rs:125`), the bg ask door lets a non-Claude turn engine win (`core_ask.rs:81-87`), tests pin both; more copies (`launch_cmd.rs:108`, `plan.rs:798`, `bin/kith:294,767`, `core_runs.rs:167`); the backup walk changes the engine after the door checks | A: `engines::for_run` and `check` inside the plan on every attempt (2.3); phase 2 updates the two pinned tests on purpose and lists `core_runs.rs` |
-| 2 MUST | A driver depends on engine and kind of run (a Claude chat is ACP; Hermes' MCP and role prompt differ by kind); keyed answers from phase 1 | A: `RunShape` has `kind`, answers keyed by kind (2.2) |
-| 3 MUST | Claim and lock facts wrong: a non-Claude command-line run takes no claim without a door's env; host chat has claim and lock under `kith-stub --resident` for any engine; "claim-only is covered by the writer-lock model" is false (`core-term-no-lock` fails `OneWriter`); engine-run counts as no writer | A: matrix and 2.4 corrected; claim plus lock on every start; the architect writes the model before phase 4. My earlier "claim-only is a harness limit" was wrong |
-| 4 MUST | Phase 4 misses the `--resume` refusal, the Claude-only session registry, the permit token, the prer4 pre-claim cancel, and that bot/channel wakes already use the old door | A: all in phase 4 |
-| 5 MUST | The conversation `engine` column is routing data (first insert only; becomes the ask turn's engine) | A: phase 4 defines it as "the engine that made the session"; readers prefer the parsed session id |
-| 6 MUST | Phase 5's walk: Claude has `--session-id` up front, ACP only after `session/new`; #1222's ruling: a fresh non-Claude run records no session | A: phase 5 designs session recording first; a resume never crosses engines |
-| 7 SHOULD | `Driver` an enum; pure parts in the kernel, async usage and ACP updates stay in the host | A: 2.2 |
-| 8 SHOULD | One table of which features each kind of run checks; static check, then a run-time check after `initialize` | A: 2.2 |
-| 9 SHOULD | `Refusal` needs exit-code context (3 vs 4 under a backup walk, 1 vs 4) | A: 2.2 |
-| 10 SHOULD | #1227 (R4) is open and `bin/kith` is its rollback target; "difftest unchanged" contradicts phases 4-5 | A: phase 3 edits Rust only and plans `intended.json` entries; #1227 listed in section 4 |
-| 11 SHOULD | `RunShape` crosses into engine-run as env; every path sets every field (the bash path does not set `KITH_RUN_OWNER`) | A: 2.2 |
-| 12 SHOULD | Windows: the launch is Unix-only | A: `can` takes the platform |
-| 13-17 NIT | 28 rows (25 other); `launch_cmd.rs` is a diagnostic verb, not the chat start; the launch-json check is `plan.rs:1079`, the walk `plan.rs:865-913`; a Codex terminal leaves no cost row either; phase 2's grep covers two sites; drop `is_claude_id` | A: counts and citations fixed; `is_claude_id` dropped; the grep test covers `== "claude"` |
-| extra | No file conflicts with #1220, #1221, #1229, #1222, #1228 beyond the above | noted |
-| extra | A bug found: two owner runs resuming the same Codex or Hermes session both write it (no claim) | A: closed by the claim on every start (2.5); the architect recorded it in decisions.md |
+| `core/kernel/src/engines.rs` | `session_modes` 135, `refuses_unbypassed` 162, `allows_granted_mcp_asks` 177, `serves_guests` 257 | already table functions; move to `caps.rs` |
+| `core/kernel/src/launch/plan.rs` | `plan_in` 1159 | can a host launch this engine (`!= claude && != codex` then needs an ACP row) |
+| same | `plan_in` 1171 | `harness != "claude" &&` in front of `serves_guests` (redundant) |
+| same | `plan_in` 1039 | Claude model name guard (the model tiers section replaces it) |
+| `core/kernel/src/launch/exec.rs` | `feed_wanted` 730 | does a task get the Feed token in an MCP entry (codex only) |
+| `serve/host/src/launch_cmd.rs` | `harness_of` 110, `print_settings` 145 | second copies of the harness rule and the 1159 gate (diagnostic verb) |
+| `serve/host/src/detached/core_ask.rs` | `is_claude` 98, `harness_of_agent` 344 | alias rule; second harness reader |
+| `serve/host/src/cards/resume/wake_clock.rs` | `way_of` 154, `harness_of_agent` 222 | alias rule; third harness reader |
+| `serve/host/src/runonce.rs` | `acp_command` 49, `cannot_hold` 92 | has a one-shot; holds without bypass |
+| `serve/host/src/agent/bot/hq.rs` | `start_refusal` 79 | holds without bypass |
+| `serve/host/src/agent/hq.rs` | `runnable` 97, `ThreadEngine::ask` 133 (`thread_engine` 118) | can the host run it (already asks `has_acp`) |
+| `core/kernel/src/settings/mod.rs` | `valid_call_model` 391 | which model names a call takes (gains tier names) |
+| `kernel/bin/kith-pkg` | `harness_names` 679, `cmd_set_harness` 729, `cmd_set` 709 | which harnesses can be set; model on a harness change |
+| `kernel/bin/kith-scratch` | `keep` (~127) | the model of a kept quick chat on another harness |
+| `kernel/bin/kith-doctor` | ~212 | is the agent's harness installed |
+| `serve/host/src/followups/source.rs` | `app_chat` 81, `scheduled` 119 | which engine a follow-up is pinned to |
 
-Still open after review: Kai has not yet seen `for_run`; the phase 4 model is the architect's to write; phase 5's session
-recording is designed before its brief.
+### 1b. Driver code and data (stay; they go on the guard's allow-list)
 
-## 6. Open questions for Kai
+- `engines.rs` table rows, `native_claude`, `engines/tui.rs` (`tui_argv`, `codex`, `hermes`).
+- `launch/plan.rs` `norm` 811 (moves to the shared reader), `claude` 1180 (builds Claude settings); `launch/exec.rs`
+  `run_one` 520 and `other_engine` 615 (Claude driver or the rest); `launch/start.rs` `claude`, `launch/terminal.rs`
+  `claude` (argv); `launch/assemble.rs` `claude_version`; `launch/sched_turn.rs` `build` 174 (default harness);
+  `launch/settings.rs`, `launch/guard.rs`, `launch/judge.rs`, `readfence.rs`, `threads.rs`, `threads/registry.rs`,
+  `steps/serve.rs` `wanted` (the `claude` flag, `.claude` folders, the claude process); `lifecycle/sweep.rs` `compact`;
+  `cost/ledger.rs`, `cost/mod.rs` (Claude prices and transcripts).
+- `serve/host/src/engine_run.rs` `with_network` 267, `without_apps` 307, `run` 453 (Codex network and box).
+- `agent/hq.rs` `is_codex` 254, `other_engine` 260, `codex_box` 267, `launch` 1013 (wire to engine id).
+- `agent/bot/hq.rs` `codex_mode`, `codex_apps_off`, `set_unbypassed_engine_mode`, `hq_params`, `owner_permit_lane`,
+  `ensure_hq_session_marked` (which driver: `_meta`, Codex modes, where the ask token goes, call model).
+- `agent/bot/launch.rs` `adapter`, `agent/bot/mod.rs` `instructions`, `hqmem/oneshot.rs`, `hqmem/cost.rs`.
+- `agent/own_memory.rs` `switchable`, `health/procs.rs` `is_claude`, `terminal/registry.rs`, `cards/resource.rs`,
+  `usage.rs` (each engine's usage reading), `api/botguests.rs` `provider_of` (an outside bot's label, not a run).
+- Placeholder `backend: "claude"` on a bot row: `hub/hq.rs` `new_bot`, `api/people.rs`, `chat/group.rs`.
+- `core/api/src/types.rs` `Harness` enum (contract words; it must list every table id).
+- Bash and Python (the rollback copy and its helpers, not guarded): `kernel/bin/kith` (guest block 829-841, launch gate
+  975, resume 928, model guards 913 and 919, engine dispatch 1621), `kith-info`, `kith-sessions`,
+  `kith-wake`, `kith-new`, `kith-init`, `kith-project`, `lib/kith-core.sh`, `lib/kith_migrate.py`, `lib/kith_bug.py`.
 
-| # | Question | Options | Recommended default |
+### 1c. Accounts and login (stay)
+
+`core/kernel/src/accounts.rs` (`is_claude_model`, `family`, `check_entry_model`, `check_main`, `agent_harness`,
+`logged_in`, `fix`, `check`, `present`, `entry_json`, `launch_env`) and `accounts/{backups,limits,listing,logins,mirror,
+pick,probe,set_verbs,settings}.rs`; `plan.rs` 929 (which harness picks an account); `serve/host/src/agent/backups.rs`
+`runnable` 70 (chain entries the host can run); `agent/hq.rs` `may_load` 278; `api/accounts.rs` `account_id` 169, `add`
+309; `api/backups.rs` `parts` 83; `lib/kith_accounts.py`, `lib/kith_settings.py` `migrate`.
+
+### 1d. Phases 4-5 and guests (leave)
+
+`plan.rs` 1074 (`--resume continues Claude sessions`), `guest_gets_connectors`; `launch/guest_engine.rs` (all of it),
+`launch/held.rs`; `settings/mod.rs` `guest_engines`, `guest_choice`; `lib/kith_settings.py` `GUEST_ENGINES`; the engine
+column of claims, conversations and turns: `terminal/core_claims.rs` `take_as` 235 and `turn_claim` 330,
+`agent/bot/writer_turn.rs` `turn_engine` 232, `core/runtime/src/{asks/ledger.rs, wake/turns.rs, wake/outside.rs,
+conversations/external.rs, schedules/fire.rs, import/*, transcripts/*, authority/agent_move*.rs}`.
+
+## 2. Phases 1-3
+
+Rule for every package: a file over about 1,500 lines that it touches is split first, in a commit that only moves code.
+When a move takes model-covered code to a new file, that PR adds the file to the model's `drift.sh` FILES.
+
+### Order and waits
+
+| Package | What | Waits for | Models to re-read |
 |---|---|---|---|
-| Q1 | Should Codex serve guests? It lacks tool hooks and a Kith-held sandbox, so a guest on Codex would be held only by Codex's own sandbox | A: stay Claude-only. B: Codex guests with workspace-write and no network, refusing any tool Kith cannot name | A: stay Claude-only; revisit when Codex has hooks |
-| Q2 | An ACP engine with no Kith-set modes runs in its adapter's own mode today (silently). Refuse, or run with a note? | A: note on every run. B: refuse non-bypass runs on such engines like Hermes. C: leave as is | A: note. B changes what runs for people today |
-| Q3 | Network for the Codex ACP one-shot and chat: owner gets it like the terminal (#1229)? | A: yes if `codex-acp` takes the key. B: terminal only | A, after checking the adapter takes it (not verified here) |
-| Q4 | Wake on a non-Claude agent: allow now (phase 4), or keep the cancel until after P2-2? | A: after P2-2. B: in phase 4 | B, because the launch route exists once #1220 and #1221 land; the claim is engine-blind |
-| Q5 | Cost rows for chat turns on non-Claude engines (a gap today): record from the engine's reported usage, or leave Claude-only | A: record. B: leave | A: it is the one place where the same agent costs money and the ledger says nothing |
-| Q6 | Where do per-engine facts that change with versions live (Codex's two mode spellings, `codex-acp` options) | A: table data in the crate. B: read from the adapter's `initialize` at run time | Both: table says the spellings, the adapter's list confirms (as `codex_mode` does) |
+| E5a | chats send mode, model, effort (section 3); **built** (#2188) | this doc only | team |
+| E1 | the table: split, kinds, truthful `interactive` | nothing | none |
+| E2 | callers outside contested files; follow-ups; `set harness` from the table | E1 | revoke, threads, follow-ups |
+| E3 | split `plan.rs`, its callers, the guard test | E1; #2151, #2161, #2169, #2172 | revoke, threads, guest-accounts |
+| E4 | one check and one refusal; lowered bypass | E3; the cap PR; #2150, #2161, #2169, #2172 | revoke, threads, guest-accounts, rooms, team |
+| E5b | model tiers | E3, E5a; E4 (same files) | revoke, threads, guest-accounts |
+| E6 | the host's engine list | E1, E4 | none |
+| E7 Mac, E8 iOS | pickers | E6 | none |
+
+E3 adds `launch/plan/engine_pick.rs` to the FILES of revoke, threads and guest-accounts; E4 adds `agent/hq/launch.rs` to
+rooms. #2165 touches `agent/backups.rs` and `agent/bot/{mod,offturn,queue,turn,writer_turn}.rs`: E5a's one `mod` line
+in `bot/mod.rs` is the only overlap. #2153 and #2163 change the host contract, which these do not.
+
+The Mac-wide bypass cap ships before E4 as its own PR (worker `engine-layer-global-cap`): for a non-Claude engine with
+no per-agent mode, `settings::build` prints the Mac-wide mode **without** the reads-others cap (about line 975; bash
+1586), so a reader agent's Codex chat gets full access and Hermes is not refused.
+
+### Phase 1 (E1): the table says it
+
+Files: `core/kernel/src/engines.rs` keeps the types, `find`, `detect`, `describe`, `launch_spec` and the texts; new
+`engines/table.rs` (the `ENGINES` rows) and `engines/caps.rs`. `engines::` paths stay as they are.
+
+```rust
+// engines/caps.rs
+pub enum RunKind { Terminal, OneShot, Chat }   // wake, schedule and ask runs are OneShot or Chat by their route
+impl Engine {
+    pub fn can(&self, kind: RunKind) -> bool;  // static: the table only, nothing about this computer
+}
+// session_modes, refuses_unbypassed, refusal, allows_granted_mcp_asks move here unchanged.
+```
+
+Static answers, by rule (a test asserts the sets):
+
+| Kind | Yes when | No for |
+|---|---|---|
+| Terminal | Kith has a builder: claude (its own launch), codex and hermes (`tui_argv`) | the other 25 |
+| OneShot | claude (native); else `oneshot: Acp` and (`local` set, or Kith sets its session modes) | pi, amp, vibe, antigravity (24 yes) |
+| Chat | `has_acp()` | none (all 28) |
+
+`Enforces.interactive` is removed. `describe` and `launch_spec` keep the key `interactive`, computed as
+`can(Terminal)`, and `describe` adds `"kinds": {"terminal": b, "oneshot": b, "chat": b}`. Readers of `interactive`:
+only those two printers. `json.rs` copies `engine`, `acp`, `role_prompt`, `registry` into the launch object, not
+`interactive`; `kernel/bin/kith` and the apps never read it. So the change for pi, opencode, qwen and antigravity moves
+no
+behaviour, and no existing test asserts it.
+
+Facts of this computer are **not** the table's: CLI installed, registry adapter launchable, Node needed.
+`engines::detect`
+gives installed; `serve/host/src/agent/backends.rs` `list_from` gives the other two. "Can run a chat here" is the table
+and the host combined (section 4). Rows with no registry entry (omp, kiro, hermes) need the CLI installed.
+
+Tests: `engines.rs` unit tests gain the static sets. `kith-launch-engines-check` must pass unchanged.
+
+### Phase 2 (E2, E3): callers ask
+
+Nothing that runs changes, except where marked **changes**.
+
+New shared reader (`engines/caps.rs`):
+
+```rust
+pub const DEFAULT: &str = "claude";
+pub fn canonical(name: &str) -> &str;       // "" and "claude-code" -> "claude"; anything else as given
+pub fn is_wire_named(id: &str) -> bool;     // claude, codex: the launch object names them, no table row is attached
+pub fn takes_feed_entry(id: &str) -> bool;  // codex (not per_run_mcp: that would add hermes and pi)
+```
+
+`canonical` does not rewrite `agy`: stored session ids are `agy:<id>`. It is case-sensitive, as `norm` is; the two
+doors lower-case first, so neither changes. The agent's own harness is read by the existing
+`accounts::agent_harness(agent_md)`.
+
+E2:
+
+- `core_ask.rs`, `wake_clock.rs`: delete both `harness_of_agent` bodies for one function over `accounts::agent_harness`
+  (it keeps returning `None` when the snapshot cannot be read); `is_claude` becomes `canonical(e) == DEFAULT`. The two
+  doors keep their own rules (`engine_of` and `way_of`, section 5); each gets a table test that pins its rows.
+  Existing `wake_clock_tests` and `core_ask_tests` pass unchanged.
+- `runonce.rs` `acp_command`: the guard becomes `KITH_RUN_ONCE_ACP_COMMAND unset && (claude || !can(OneShot))`, same
+  set.
+- `exec.rs` `feed_wanted`: `takes_feed_entry`. Its tests pass unchanged.
+- **Changes:** `kith-pkg` `harness_names` returns the ids of `kith kernel engines --json` with a non-empty `acp`
+  (plus `claude`, `agy`); the old seven are the fallback when the program does not answer. This is what lets a picker
+  offer Gemini. `kith-harness-check` adds one row (`set harness gemini` accepted, `nope` still refused).
+  `kith-doctor` asks the same command's `installed` instead of looking for a program named after the harness, which
+  would call many of these missing.
+- **Changes:** follow-ups. `app_chat` pins nothing for a Kith agent's chat, so the job runs as the agent does. For a
+  quick chat (the built-in bot) it pins the thread's `ThreadEngine` only when that engine has a one-shot, and otherwise
+  `followups/create.rs` refuses with "{engine} can't run a follow-up: it only chats". `scheduled` passes on no pin from
+  a `fu-` job that says `claude` while the agent's harness does not (what the old rule wrote).
+
+E3:
+
+- Split `plan.rs` (1,728 lines): the "harness and login" section (about 790-1060: harness, guest switch, account, model,
+  effort) moves to `launch/plan/engine_pick.rs`.
+- `plan.rs` 1159 and `launch_cmd.rs` 145 use `is_wire_named`; the ACP-or-registry row test stays. `plan.rs` 1171 drops
+  the redundant clause. `launch_cmd.rs` `harness_of` uses `canonical` and `agent_harness`.
+- `plan.rs` 929 stays (class c).
+
+The guard: a unit test `core/kernel/src/engines/names_test.rs`. It reads every `.rs` file under `core/*/src`,
+`serve/host/src` and `serve/host/crates/*/src` (not generated `*.gen.rs` or `wire/src`), skips test files and the
+trailing test module and comment lines, and counts matches of `"claude" | "claude-code" | "codex" | "hermes"` and
+`Harness::(Claude|Codex)` outside `core/kernel/src/engines*`. The allow-list in the test is `(file, count, class, why)`,
+built from 1b-1d. A count above or below the list fails, with the file and lines. It is a lib test of `kith-kernel`, a
+workspace member of `serve/host`, so CI's `host-test` runs it on any change under `core/**` or `serve/host/**`. It reads
+files through the runtime `CARGO_MANIFEST_DIR`. Bash and Python are not covered: they are the rollback copy.
+
+### Phase 3 (E4): one check, one refusal
+
+```rust
+// engines/caps.rs
+pub enum Refusal {
+    NoTerminal,                      // exit 1
+    NoOneShot,                       // exit 78
+    NoHostLaunch,                    // exit 1; 4 under --backup
+    NeedsBypass(Why),                // exit 79
+}
+pub enum Why { Plain, Lowered, LoweredGlobal, GlobalOnly }
+pub struct Run<'a> { pub kind: RunKind, pub bypass: bool, pub why: Why, pub backup: bool, pub agent: &'a str }
+pub fn check(e: &Engine, run: &Run) -> Result<(), Refusal>;
+impl Refusal { pub fn text(&self, e: &Engine, run: &Run) -> String; pub fn exit(&self, run: &Run) -> i32; }
+```
+
+Where `check` runs, once the harness is final (after the account pick and any backup):
+
+- One-shots: inside the plan, and again where the process is spawned.
+- Chats: **never `NeedsBypass` in the plan** when it prints `--launch-json`. The host turns a failed launch into "failed
+  (exit 79)" and loses the sentence, and tidying and summaries of a Hermes agent would start failing. `bot/hq.rs`
+  `start_refusal` calls `check` on the launch object.
+- Never for `Terminal` and bypass (a person is there), as today.
+
+Callers: `plan.rs` 1159, `launch_cmd.rs`, `runonce.rs` `run`, `engine_run.rs` `run` and `interactive`, `bot/hq.rs`
+`start_refusal`. The guest refusals (`plan.rs` 1171, `agent/hq.rs` `confine_to`) and their texts stay where they are:
+the host's is its own independent check. `CANNOT_HOLD` and `NOT_AVAILABLE` become re-exports of `exit`. All texts and
+codes stay byte for byte, except the Hermes cases below.
+
+**The lowered mode.** `settings::build` turns an owner's bypass into `auto` when the agent reads others' text and the
+owner did not type the mode, and the refusal then says "Run the agent in bypass mode" to a person whose agent is set to
+bypass. Design:
+
+- `settings::Output` gains `lowered: Why`. For a reader agent the cap decides first: `Lowered` (the agent's own setting
+  was bypass) or `LoweredGlobal` (the Mac-wide one was). Only for an agent that is not a reader can it be `GlobalOnly`:
+  the only bypass is Mac-wide, which command-line runs never pass on (`mode_arg` stays empty; unchanged). This order
+  matters: telling a reader to "set permission bypassPermissions" would lead straight to the next refusal.
+- `settings::app_mode(machine, caps_file, agent) -> (bool /* bypass */, Why)` is the same rule for the host (no
+  terminal, nothing typed). It reuses the cap PR's rule; there is one copy.
+- One-shot: `exec.rs` writes `KITH_RUN_LOWERED` (always written or removed, as `set_run_network` does; `run_vars` keeps
+  it from the engine). `engine_run.rs` reads it.
+- Chat: the launch object adds `bypass_lowered`, only when set, read by the host's `Wire` struct like `run_network`.
+
+New texts, all starting "{engine} can't be held to its folders unless the agent is in bypass mode, so this run was not
+started.":
+
+- `Lowered`: "{agent} is set to bypass, but it reads other people's text, so Kith lowered this run to auto. Run it from
+  your own terminal with `kith {agent} --bypass`, or use another engine. (An agent that only works on your own files can
+  say `reads_others: false` in capabilities.yaml.)"
+- `LoweredGlobal`: the same, but opening "Bypass is set for every agent on this Mac, but {agent} reads other people's
+  text".
+- `GlobalOnly`: "Bypass is set for every agent on this Mac, which a command-line run does not take over. Set it for this
+  one: `kith {agent} set permission bypassPermissions`, or use another engine."
+
+The cap is not loosened.
+
+Files: `launch/settings.rs` (1,823 lines: split first, the non-Claude branch and the mode rules to
+`launch/settings/mode.rs`), `agent/hq.rs` (1,788: `Launch` to `agent/hq/launch.rs`), `agent/bot/hq.rs` (1,649: modes to
+`bot/hq/modes.rs`), `launch/exec.rs`, `engine_run.rs`, `runonce.rs`, `launch_cmd.rs`, `launch/plan*`. Bash is not
+edited. A difftest case that differs by `bypass_lowered` is recorded in `intended.json`.
+
+Tests that change: the Hermes refusal tests in `runonce.rs`, `bot/hq.rs` and `engines.rs` call `check`; new ones for the
+three new `Why`s. `grep HERMES_REFUSES_WITHOUT_BYPASS` finds reads in `engines/` and tests only.
+
+## 3. Models (E5a, E5b)
+
+### E5a: every non-Claude chat selects mode, model, effort (no tiers needed)
+
+**Built** (#2188). On codex-acp 2.16.1 all three take effect after `session/new` and after `session/load`.
+
+The launch object already carries all three; the host applies only some of the modes and neither of the others.
+
+**First step:** try on a real codex-acp session whether a mode and a model set after `session/load` take effect. Nobody
+has. If they do not, stop and report.
+
+- New file `serve/host/src/agent/bot/session_setup.rs`, one function called after both `session/new` and `session/load`:
+  it holds the existing per-engine mode dispatch, then selects the model, then the effort. `bot/hq.rs` changes only at
+  those two branches (about 1040-1060 and 1100-1125), `bot/mod.rs` by one `mod` line. #2150 and #2172 have `bot/hq.rs`
+  open; their hunks are near `background_env` (150) and the folder and `hq::launch` calls (700-775), not these branches.
+- **Mode on load:** today the load branch sets none for an unboxed Codex session, though `session/new` does. Fixed here.
+- **Model:** `bot/launch.rs` `select_model` with `launch.model`, on every load. **Effort:** taken from the options the
+  model change returned (`core/acp` `run_once` reads the old ones: fix that too). One `effort_for(effort, listed)` in
+  the
+  kernel serves chats and one-shots: a listed value as it is; `max` not listed becomes `xhigh`. The terminal is
+  unchanged (`tui.rs`).
+- **Errors:** a timeout stays an error (`timed_request` has killed the process). Any other refusal is a chat notice and
+  the adapter's default.
+- **Warm owner session:** it returns before any launch, so a changed model or effort waits for the next process start,
+  as on Claude today. A person's turn already relaunches. Relaunching idle chats from `kithSetSetting` is a later
+  change.
+- **No model named:** a resumed session keeps the model it had; `set model default` takes effect in a new session.
+
+Tests: a fake ACP agent records the calls and their order after new and load, including the unboxed Codex mode on load,
+a refused model, a timeout, and a `codex@gpt-5:high` backup entry (chats ignore that model today).
+
+### E5b: tiers
+
+A neutral name each engine maps to its own model. Three tiers, and a Claude name always maps with a note: **default, Kai
+can change it** (the flow inbox's standing answer accepted it; that is not Kai's own word). All data is in
+`core/kernel/src/engines/tiers.rs`; per tier the first id is the one passed, the rest are only recognised.
+
+| Tier | claude | codex (family) |
+|---|---|---|
+| `strong` | `opus`; also `opus*`, `fable*`, `best`, `opusplan`, `claude-opus-*`, `claude-fable-*` | `gpt-6.3-astra`; `gpt-*-astra` |
+| `standard` | `sonnet`; `sonnet*`, `claude-sonnet-*` | `gpt-6.2-sol`; `gpt-*-sol`, `gpt-*-terra` |
+| `fast` | `haiku`; `haiku*`, `claude-haiku-*` | `gpt-6-luna`; `gpt-*-luna` |
+
+No per-Mac override in settings.json: it would need validation in two settings implementations, and naming a concrete
+model already overrides. Other engines have no mapping.
+
+```rust
+pub struct ModelChoice { pub model: String /* empty: the engine's default */, pub soft: bool, pub note: Option<String> }
+pub fn model_for(engine: &str, requested: &str, own_model: &str) -> ModelChoice;
+pub fn tier_of(model: &str) -> Option<Tier>;
+```
+
+Rules, in order, with `name` = `requested`, else `own_model` (agent.md's):
+
+1. `name` empty: default, no note.
+2. `name` is a tier name: the engine's model for it, soft. No mapping: default, note.
+3. `name` belongs to this engine's family, or to neither: unchanged, not soft. (Claude family is `is_claude_model`;
+   Codex family starts `gpt-`.)
+4. `name` belongs to the other family (a Claude name on any non-Claude engine): its tier's model for this engine, soft.
+   The note ("{name} is a Claude model; this run uses {mapped}") is for a name asked for this run (`-m`, a backup
+   entry);
+   a stored agent.md name does not repeat it. No tier or no mapping: default with today's note. A `gpt-` name on a third
+   engine passes through, as today.
+
+`[1m]` is ignored when looking a tier up. So every name that works today on its own engine is passed unchanged.
+
+**Precedence** (in `engine_pick.rs`; the last that applies wins, then `model_for` runs once, on the final harness):
+
+1. the agent.md `model`, on whatever harness is final: the fallback to another engine maps it (today it is not read)
+   **changes**
+2. the resumed built-in thread's model (same harness only, as today)
+3. the caller's `-m` / `KITH_MODEL` (ask, schedule, bg ask, quick chat)
+4. a backup entry's own `@model`
+5. a guest switch: clears 1-3, then entry model, then `guest_model` setting (as today; a tier name resolves on Claude)
+6. a membership model (`keeps_member_model` also accepts tier names, or `strong` would be dropped)
+
+The two clears that happen when the harness moves under the caller (account pick, `plan.rs` 953; `--backup` of another
+harness, 1003) now clear only a name with no tier, so a mappable `-m opus` survives a fallback to Codex.
+
+**Stored: agent.md keeps what the person wrote.** Moving off Claude, `set harness` (`kith-pkg` `cmd_set_harness`) keeps
+a
+Claude name (and a tier name); it maps at each launch, so moving back is exact and it follows the table. Moving to
+Claude, a Codex name with a tier is written as the alias (`opus`, `sonnet`, `haiku`), one without is dropped, as today.
+Between two other engines the Claude or tier name stays and any other is dropped. `set model` (`cmd_set_field`) and
+`set harness --model` accept a Claude name on any harness, and print what will run, asked of
+`kith kernel engines model <engine> <model> --json` (a new verb, so the mapping stays in one place; a program without
+the
+`engine-models` token means today's rules). `kith-scratch keep` passes a Claude name through. `kith-info` adds
+`model_runs` when it differs from `model`, and the apps' settings show it.
+
+**Not offered by the account.** `soft` marks a model Kith chose:
+
+- One-shot: `exec.rs` writes `KITH_RUN_MODEL_SOFT` (always written or removed). `core/acp` `RunSpec` gains
+  `model_optional`; `run_once` today fails the run when `select_model` errors, and with `model_optional` says
+  "kith: {model} is not offered here; using {engine}'s default model" and goes on. A concrete name typed for this engine
+  still fails, as today. The cost row (`engine_run.rs`) records the model that ran, not the one asked for.
+- Chats: E5a already falls back with a notice.
+- Codex terminal (`-m`): a bad id shows only at the first request (tried once with `codex exec` 0.169.0 on a ChatGPT
+  login: it starts, then exits 1, "model is not supported"; the interactive terminal was not tried). Only for a soft
+  model, inside the Codex driver code of `engine_run` `interactive`, read `models_cache.json` (`models[].slug`) of the
+  launch's own `CODEX_HOME`; drop `-m` with the note when a non-empty list lacks the id. Missing, unreadable or empty:
+  pass `-m`.
+- Claude: the three aliases are always accepted; no fallback needed.
+
+**Where a tier can be typed**
+
+| Place | What happens |
+|---|---|
+| `-m`, `kith ask -m` (a `-c` conversation stores the name), `ThreadEngine::ask`, agent.md, `guest_model`, membership model, backup `@tier` | reaches `model_for` in the plan; `ThreadEngine::ask` and the name checks already accept the words |
+| schedules (`sched_turn.rs` job `model`, `harness`) | stored as typed, resolved at each fire |
+| call model (`set call-model`, settings `call_model`) | calls are Claude only (`call_models` is None otherwise). `valid_call_model` accepts tiers; `assemble.rs` `call_model` returns Claude's id. Python validation unchanged |
+| voice provider models (`voice.rs`) | a speech API's models, not an agent's; no tiers |
+
+Old data: agent.md `model:`/`harness:`, bot `backend`, schedule rows and `codex@gpt-5:high` keep their meaning. One
+meaning changes: a Claude model on a Codex agent now runs that tier's Codex model, not the default.
+
+Files: new `engines/tiers.rs`; `launch/plan/engine_pick.rs`, `launch/exec.rs`, `launch/assemble.rs` (`call_model`),
+`launch/guest_engine.rs` (`keeps_member_model`), `settings/mod.rs` (`valid_call_model`), `lib.rs` (`engine-models` in
+`MODULES` and its version-string test), `core/acp/src/run_once.rs`, `serve/host/src/main.rs` (`EnginesAction::Model`),
+`engine_run.rs`, `kernel/bin/{kith-pkg, kith-scratch, kith-info}`. Unit tests: `model_for` over every row and each
+precedence step; `run_once` with a refused optional model.
+
+**Difftest and bash.** `kernel/bin/kith` is not changed (it drops a Claude name on Codex, so a rollback is safe for
+stored names; a typed tier name fails there: say so in the release note). The known corpus difference is
+`launch-whole-owner-claude-model-on-codex` (`-H codex -m sonnet`: Rust passes `gpt-6.2-sol`, bash none): add
+`intended.json` entries for its facets, and the same for any other case CI turns red for this reason. Checks whose
+expectation changes: `kith-harness-check` (a Claude model stays stored on Codex, the launch carries `gpt-6.2-sol`,
+`set model` accepts it), `kith-scratch-check` (keep writes `-m opus`; codex still never gets it),
+`kith-agent-set-check` (`previous_model`/`model` on set harness and `set model`).
+
+## 4. Pickers (E6-E8)
+
+Files (E6): new `serve/host/src/agent/engine_rows.rs` with its test, `api/kith_info.rs` (`kithEngines`),
+`launch/settings/mode.rs` (`app_mode`, from E4). E7 and E8 files are under Apps.
+
+**One source: the host's `kithEngines` answer.** Today it passes `kith engines --json` through. It becomes the host's
+own
+merge of the table and `backends::list()`, in a new `serve/host/src/agent/engine_rows.rs`. Owner only, as now; no member
+or bot gets it.
+
+Params: `{ "botId": string? }` (the agent whose effective mode applies; a quick chat sends the scratch bot's id; a new
+agent sends none). Answer:
+
+```json
+{"engines": [
+  {"id": "antigravity", "aliases": ["agy"], "name": "Antigravity", "installed": true, "acp": ["registry"],
+   "chat": true, "why": null, "oneshot": false, "sets_mode": false,
+   "note": "chat only: no schedules, wakes or asks. Kith can't set its permission mode",
+   "settings_why": "reads other people's text, and Kith can't set this engine's permission mode"}
+]}
+```
+
+`chat` is false for the first reason that holds, in this order, and `why` is that sentence:
+
+1. "not installed on this computer" (`backends` `installed` false)
+2. "needs Node.js" (`node` is `missing`)
+3. "no adapter for this computer" (`available` false)
+4. Hermes and `app_mode(botId)` is not bypass: "runs only for an agent in bypass mode"; with `Lowered`: "set to bypass,
+   but this agent reads other people's text, so the app can't run it on Hermes". No `botId`: the first sentence.
+
+Signed out is not a reason: the chat shows its sign-in card. Order is the table's. Registry agents Kith has no table row
+for are left out.
+
+Each row also says what the engine can't do:
+
+- `oneshot` = `can(OneShot)`. False (pi, amp, vibe, antigravity): its schedules, wakes and asks exit 78.
+- `sets_mode`: Kith sets its permission mode (claude, and rows with `session_modes`). False: it runs in the adapter's
+  own mode, whatever the app shows.
+- `note`: the sentences for those two, or null.
+- `settings_why`: set when `sets_mode` is false and the agent reads others' text (the kernel's `reads_others`, true when
+  the line is missing; no `botId` counts as true). The agent's settings and new-agent pickers then show the row
+  disabled with it. The quick-chat picker ignores it: it offers what it offers today, with `note`.
+
+Whether such engines are offered at all is **with Kai as a question**; the two rules above are the default. There is no
+new run-time refusal.
+
+**Contract:** no change. `kithEngines` is not in `serve/contract/host/contract.json`, which types member and bot
+methods;
+its generator requires a non-empty `who`. So no generated TS or Swift changes, and no overlap with #2153/#2163. A host
+test pins the shape. `installed` and `acp` stay, so an older Mac app's `parseQuickEngines` still works.
+
+**Apps.** One parser each. Rows with a `chat` field are offered; one with `chat: false` is shown disabled with `why`;
+`note` shows under an offered row. `agy` and `antigravity` are one engine (`aliases`), so a current engine never shows
+twice.
+The agent's current engine is always shown (the existing `withCurrent`), whatever the answer. An answer without `chat`
+(older host), or an error: Claude and Codex, as today. Hermes is offered disabled rather than hidden, because a person's
+terminal runs it in bypass.
+
+- Mac: `shared/engines.ts` (parser, fallback); `HqSettings.tsx` and `NewAgentSheet.tsx` use it in place of `HARNESSES`;
+  `new-agent.ts` `prefillOf` keeps the bot's `backend` when the list offers it; `quick-chat.ts` `parseQuickEngines`
+  reads `chat` and keeps its current installed-and-ACP rule for an older host. The model field sends no value on an
+  engine
+  change, so `set harness` maps the model.
+- iOS: `KithKit/Models/BotSections.swift` `HqSetting.harnesses` and `NewAgent.swift` `engines` become the fallback of a
+  small `Decodable` `EngineRow`; `HqSettingsRows.swift` and `NewAgentSheet.swift` use the host's list. iOS has no
+  quick-chat engine picker.
+
+Tests: parser cases for a new answer, an older host's and an error, in the desktop shared tests and KithKit tests.
+
+Guests: the pickers are the owner's. A guest's run of a Codex agent still switches to Claude (`guest_engine.rs`).
+
+## 5. Phases 4-6 (not agreed)
+
+- **4, claims and detached turns.** A claim and `kith-stub` lock on every start (two runs resuming one Codex session
+  write it today), the true engine in the claim and conversation columns, `--resume` and the session registry for other
+  engines, one rule for which engine a turn runs on. Needs the architect's thread-writers model first. Wake already
+  starts any engine (116e2614d). Its input is today's two rules, which answer different questions:
+
+  | | `core_ask.rs` `engine_of` (starts a run) | `wake_clock.rs` `way_of` (continues a session) |
+  |---|---|---|
+  | first | the turn's `engine`, if not Claude | a session id with no prefix is Claude's |
+  | then | the agent's harness | the agent's harness, else the turn's `engine`: Claude resumes as Claude; the same as the prefix launches; another is refused |
+  | last | the turn's `engine` (unreadable file) | |
+
+  The engine column is not true yet either: `schedules/fire.rs` (about 405) and `sched_turn.rs` (about 174) label a job
+  with no harness `claude`, the same as a job pinned to Claude.
+- **5, usage, cost and account fallback.** One usage-limit signal per driver, a cost row for non-Claude chat turns (none
+  today), the bg ask's account walk. Needs the architect's design of session recording.
+- **6, the host drops its copies** (`Adapter`, the wire `Harness` enum, the three `set_*_mode`). Not started.
+
+Open for Kai: whether an engine Kith sets no mode for is offered (section 4). Guests on Codex: decided no for now.
+
+## Architect review
+
+### Ruling, 2026-11-27 (condensed)
+
+Approve with changes; a capability table plus a few drivers, not a trait per engine. Adopted: answers keyed by kind of
+run; `check` inside the plan once the engine is final (since narrowed for chats, phase 3), on every attempt; static
+answer before spawn and run-time answer after ACP `initialize`; a refusal carries its exit-code context; drivers a
+closed
+enum, pure parts in the kernel; claim and lock on every start, with the model before phase 4; the conversation's
+`engine`
+column is routing data, not a label; a resume never crosses engines; phase 5 designs session recording first; Rust only,
+`bin/kith` is the rollback target.
+
+### Review 2026-12-23
+
+Approve with changes. Accepted as written: `for_run` waits for phase 4; no `Feature` lists or `Driver` enum yet; the
+kinds table; the file splits.
+
+| # | Ruling | Where |
+|---|---|---|
+| 1 | keep the Claude name in agent.md; map at launch; alias only moving to Claude | 3, E5b |
+| 2 | one selector after new and load; timeout stays an error; load sets Codex's mode | 3, E5a |
+| 3 | the plan never refuses bypass for `--launch-json` | phase 3 |
+| 4 | the cap wins over "Mac-wide only"; Mac-wide reader gets its own sentence; one rule | phase 3 |
+| 5 | rows say chat-only and no-mode-set; offering them is with Kai | 4 |
+| 6 | models column and FILES additions | order table |
+| 7 | E3, E4 wait for #2172; #2165 line corrected | order table |
+| 8 | follow-up fix in E2 | phase 2 |
+| 9 | cache read only for a soft model, own `CODEX_HOME`, pass `-m` on any doubt | 3, E5b |
+| 10 | split E5; chat fix first | order table, 3 |
+| 11 | guest check and texts stay out of E4 | phase 3 |
+| 12 | Codex tiers by family; terra is standard | 3, E5b |
+| 13 | cost row records the model that ran; one effort mapping | 3 |
+| 14 | both doors' rules written and pinned | phase 2, 5 |
+| 15 | `agy` is `antigravity` | 4 |
+| 16 | test backup entries with a model in chats | 3, E5a |
+| 17 | case rule unchanged and stated | phase 2 |
+| 18 | `kith-doctor` uses the table | phase 2 |

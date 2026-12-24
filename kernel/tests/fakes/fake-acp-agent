@@ -13,6 +13,7 @@ FAKE_ACP_LOAD   set (`null` or `empty`: session/load answers null or {}, as Herm
                 one agent_message_chunk "old: replayed history" (a resumed run must not take it for its answer)
 FAKE_ACP_EFFORT comma-separated values of a thought_level config option session/new lists (session/set_config_option takes
                 only these)
+FAKE_ACP_EFFORT_AFTER_MODEL  the same list as session/set_model's answer carries it: each model has its own levels
 FAKE_ACP_ASK    JSON {"call": tool_call update (or null), "request": session/request_permission params}: the agent reports the
                 call, asks, and its answer is "asked: <the outcome the client sent>"
 FAKE_ACP_PIDFILE  file to write this process's pid to (a test checks nothing is left running)
@@ -76,7 +77,13 @@ for line in sys.stdin:
         else:
             reply(id, error={'code': -32602, 'message': 'unknown option'})
     elif method == 'session/set_model':
-        reply(id, {})
+        after = [e for e in os.environ.get('FAKE_ACP_EFFORT_AFTER_MODEL', '').split(',') if e]
+        if after:
+            efforts = after
+            reply(id, {'configOptions': [{'id': 'effort', 'type': 'select', 'category': 'thought_level',
+                                          'options': [{'value': e} for e in efforts]}]})
+        else:
+            reply(id, {})
     elif method == 'session/set_mode':
         if params.get('modeId') in modes:
             reply(id, {})
