@@ -1,6 +1,7 @@
 //! What each invite made (`invite_made`): the grants the person did not have before it and whether it made the person.
-//! Cancelling an unused invite, or its expiring unused, takes that back (`api::invite_undo`). A row goes once it is taken back, handed to another
-//! invite, or the owner has set the person's access themselves.
+//! Cancelling an unused invite, or its expiring unused, takes that back (`api::invite_undo`). The claim on an agent
+//! ends when the owner changes that agent for the person, not when they send it unchanged. A row goes once it is taken
+//! back or handed to another invite, or when it claims no agent and did not make the person.
 
 use super::Store;
 use crate::LockExt;
@@ -72,7 +73,8 @@ impl Store {
         Ok(st.query_map([before], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The owner set these agents (`None`: all of them) of the person under `ids` themselves: no invite takes one back.
+    /// Ends the claim on these agents (`None`: all of them) of the person under `ids`, which the owner changed or
+    /// shared themselves: no invite takes one back.
     pub fn end_invite_claims(&self, ids: &[String], agents: Option<&[&str]>) -> Result<()> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;

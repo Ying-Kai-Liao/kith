@@ -703,19 +703,28 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // What kith-auth says they hold by their own row, whoever made it (the owner may have added one with the
             // CLI): a read that fails stops here, before anything is changed. Until the switch the file is the
             // truth and the core a copy of it; on a switched host this read goes to the core.
-            let held: Vec<String> = crate::remote::members::auth_person(&bin, id)
+            let held: BTreeMap<String, String> = crate::remote::members::auth_person(&bin, id)
                 .await
                 .context("couldn't read what kith-auth says they hold")?
                 .ok_or_else(|| anyhow!("`{id}` isn't a person in kith-auth"))?
                 .agents
                 .into_iter()
                 .filter(|r| r.via == "own")
-                .map(|r| r.agent)
+                .map(|r| (r.agent, r.role))
                 .collect();
-            // Their agents are the owner's own decision from here: no invite's cancel takes one back.
-            hub.store.end_invite_claims(&ids, None)?;
+            // An agent added, taken away or given another role is the owner's own decision from here: no invite's
+            // cancel takes it back. One sent as they already hold it (a share to a project sends them all) keeps its
+            // claim.
+            let changed: Vec<&str> = want
+                .iter()
+                .filter(|(agent, role)| held.get(*agent) != Some(*role))
+                .map(|(agent, _)| agent)
+                .chain(held.keys().filter(|a| !want.contains_key(*a)))
+                .map(String::as_str)
+                .collect();
+            hub.store.end_invite_claims(&ids, Some(&changed))?;
             // An agent taken away: a grant or a role change alone ends nothing in a room.
-            lost_agent = held.iter().any(|a| !want.contains_key(a));
+            lost_agent = held.keys().any(|a| !want.contains_key(a));
             let mut made = person.made.clone();
             // With KITH_CORE_AUTHORITY=1 the core is told after kith-auth, the order of kith-auth's own `mirror_to_core`
             // (M2-18a): the file is the truth until the switch, so a change that reached only the core would close the
@@ -739,7 +748,7 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // An unticked own row goes, whoever made it; the `*` row is never touched from here. kith-auth refusing
             // (say the agent's folder is gone) must not stop the rest: it is reported, and the row stays in `made`
             // so a later change tries again.
-            for agent in held.iter().filter(|a| !want.contains_key(*a)) {
+            for agent in held.keys().filter(|a| !want.contains_key(*a)) {
                 match super::authority::run_auth(&bin, &["member", agent, id, "--rm"]).await {
                     Ok(_) => {
                         made.retain(|m| m != agent);

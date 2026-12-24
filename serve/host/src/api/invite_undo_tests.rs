@@ -155,11 +155,59 @@ async fn nothing_is_taken_from_a_person_who_joined() {
 #[tokio::test]
 async fn access_the_owner_set_after_the_invite_stays() {
     let r = Rig::new().await;
-    let id = invite(&r, ben(&["house"])).await;
-    call(&r, "setPersonAccess", json!({"personId": "ben", "agents": {"house": "member"}})).await.unwrap();
+    let id = invite(&r, ben(&["house", "money"])).await;
+    let set = json!({"personId": "ben", "agents": {"house": "member", "money": "guest"}});
+    call(&r, "setPersonAccess", set).await.unwrap();
     cancel(&r, &id).await;
     assert!(r.allowed("ben", "house"), "the owner's own decision");
+    assert!(!r.allowed("ben", "money"), "sent unchanged: still the invite's");
     assert!(r.hub.store.person("ben").is_some());
+}
+
+/// Sharing an agent to a project sends the person's agents again with the projects.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn agents_sent_again_unchanged_are_still_the_invites() {
+    let r = Rig::new().await;
+    let cancelled = invite(&r, ben(&["house"])).await;
+    let expired = invite(&r, json!({"name": "Mia", "agents": {"house": "guest"}})).await;
+    for person in ["ben", "mia"] {
+        let set = json!({"personId": person, "agents": {"house": "guest"}, "projects": ["p1"]});
+        call(&r, "setPersonAccess", set.clone()).await.unwrap();
+        call(&r, "setPersonAccess", set).await.unwrap();
+    }
+    cancel(&r, &cancelled).await;
+    assert!(!r.allowed("ben", "house"));
+    assert!(r.hub.store.person("ben").is_some(), "the project keeps them");
+    ran_out(&r, &expired, DAY);
+    cloud_says(&r, &expired, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(!r.allowed("mia", "house"));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_agent_taken_away_loses_its_claim_and_the_one_left_keeps_it() {
+    let r = Rig::new().await;
+    let id = invite(&r, ben(&["house", "money"])).await;
+    call(&r, "setPersonAccess", json!({"personId": "ben", "agents": {"house": "guest"}})).await.unwrap();
+    // Given back by hand, with no word to the host.
+    r.auth(&["member", "money", "ben"]);
+    cancel(&r, &id).await;
+    assert!(!r.allowed("ben", "house"));
+    assert!(r.allowed("ben", "money"));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_agent_added_by_the_owner_is_not_taken_with_the_invites() {
+    let r = Rig::new().await;
+    let id = invite(&r, ben(&["house"])).await;
+    let set = json!({"personId": "ben", "agents": {"house": "guest", "money": "guest"}});
+    call(&r, "setPersonAccess", set).await.unwrap();
+    cancel(&r, &id).await;
+    assert!(!r.allowed("ben", "house"));
+    assert!(r.allowed("ben", "money"));
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
