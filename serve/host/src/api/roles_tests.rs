@@ -280,6 +280,8 @@ async fn every_router_method_is_denied_to_members_unless_listed() {
         "revokePerson",
         "shareAgent",
         "audit",
+        "addGuestSite",
+        "removeGrant",
     ] {
         assert!(!roles::member_may(m), "{m} is the owner's");
         assert!(call(&r, &sam, m, json!({})).await.unwrap_err().is::<NotAllowed>());

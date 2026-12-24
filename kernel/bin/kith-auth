@@ -2461,7 +2461,8 @@ def drop_agent_domain(auth, agent, host):
 def cmd_agent_access(args):
     """The always-for-everyone half of an edge card: a host every guest of the agent (invited people and bot guests, never
     the owner) may reach, kept on the agent, not on a person's row, so it needs no membership and a person removed leaves it
-    alone. One command is one transaction under the auth.json lock. With no host: lists them (package-declared ones too)."""
+    alone. One command is one transaction under the auth.json lock. With no host: lists them (package-declared ones too).
+    Add and remove are owner-only; a name only a local network answers is not kept."""
     if len(args) == 1 and AGENT_RE.match(args[0]) or args[1:] == ['--json']:
         auth = load_auth()
         kept = (auth['agent_access'].get(args[0]) or {}).get('domains') or []

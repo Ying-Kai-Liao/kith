@@ -955,7 +955,8 @@ pub(super) fn is_agent_name(s: &str) -> bool {
 }
 
 /// `cmd_agent_access` with a host: keeps it for every guest of the agent, or (`remove`) stops keeping it. Adding twice
-/// and removing what is not kept change nothing; a removal checks nothing about the host, as in `kith-auth`.
+/// and removing what is not kept change nothing; a removal checks nothing about the host, as in `kith-auth`. Add and remove
+/// are owner-only; a name only a local network answers is not kept.
 pub(crate) fn agent_access(
     auth: &mut Value,
     c: &Ctx,

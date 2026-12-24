@@ -75,6 +75,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "unrevokePerson" => revoke_person(hub, str_arg(&b, "personId")?, false, PersonRevokeMode::Pause).await?,
         "accessLedger" => json!({"grants": access_ledger(&b).await?}),
         "removeGrant" => remove_grant(str_arg(&b, "kind")?, str_arg(&b, "key")?).await?,
+        "addGuestSite" => add_guest_site(str_arg(&b, "agent")?, str_arg(&b, "host")?).await?,
         "audit" => json!({"audit": hub.store.audit_list(b["since"].as_i64().unwrap_or(0), b["personId"].as_str())?}),
         "startChat" => start_chat(hub, caller, &b).await?,
         "proveInvite" => super::invite_proof::prove_invite(hub, caller, &b).await?,
@@ -1224,6 +1225,79 @@ async fn remove_grant(kind: &str, key: &str) -> Result<Value> {
     Ok(json!({"removed": entry}))
 }
 
+/// `addGuestSite {agent, host}`: every guest of the agent may connect to one more website (`kith-auth agent-access`), and
+/// `{added}` is its ledger row. `host` is a host name or a pasted http(s) address. One that is kept already, by the package
+/// or the owner, is answered as it is and nothing is written. Owner only (on neither the member nor the bot list) and, like
+/// `removeGrant`, outside the contract. It applies from the guests' next message, as every launch reads the list afresh.
+async fn add_guest_site(agent: &str, given: &str) -> Result<Value> {
+    if !crate::limits::valid_agent(agent) || !agent_here(agent) {
+        bail!("There's no agent called `{agent}`.");
+    }
+    let host = site_of(given)?;
+    if let Some(row) = site_row(agent, &host).await? {
+        return Ok(json!({"added": row}));
+    }
+    let bin = account::bin().await.ok_or_else(|| anyhow!("kith-auth wasn't found on this computer"))?;
+    {
+        let _w = AUTH_WRITES.lock().await;
+        // kith-auth itself, not `run_auth`: it takes the write to the core on a switched computer.
+        account::run(&bin, &["agent-access", agent, "domain", &host])
+            .await
+            .map_err(|e| anyhow!("couldn't add it: {e:#}"))?;
+    }
+    let row = site_row(agent, &host).await?.ok_or_else(|| anyhow!("kith-auth doesn't list it; it wasn't added"))?;
+    Ok(json!({"added": row}))
+}
+
+async fn site_row(agent: &str, host: &str) -> Result<Option<Value>> {
+    let key = format!("domain:{agent}:*:{host}");
+    Ok(ledger(&["ledger", "--json", "--agent", agent]).await?.into_iter().find(|e| e["key"] == key.as_str()))
+}
+
+/// The host name in what a person typed or pasted, lower case: a name, or an http(s) address of which only the host is kept.
+fn site_of(given: &str) -> Result<String> {
+    let text = given.trim().to_ascii_lowercase();
+    let host = match text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) {
+        Some(rest) => {
+            let at = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            // A port is dropped; a user part stays and is refused below, so an address can't pass for another site's.
+            match at.rsplit_once(':') {
+                Some((host, port)) if port.parse::<u16>().is_ok() => host,
+                _ => at,
+            }
+        }
+        None => &text,
+    };
+    if !kith_kernel::access::valid_domain(host) {
+        bail!("That isn't a website name. Type one like example.org, or paste its address.");
+    }
+    if kith_kernel::webfence::local_name(host) {
+        bail!("{host} only answers on your own network, so guests can't connect to it.");
+    }
+    Ok(host.to_owned())
+}
+
+/// Whether this computer has the agent, found as a launch finds it.
+fn agent_here(agent: &str) -> bool {
+    let env = |name: &str| {
+        // Tests give the kernel its temp folders here, as `channels::hq::output` does for the tools.
+        #[cfg(test)]
+        if let Some((_, v)) = crate::channels::hq::TEST_ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|e| e.0 == name)
+        {
+            return Some(v.to_string_lossy().into_owned());
+        }
+        kith_kernel::paths::process_env(name)
+    };
+    let home = kith_kernel::paths::known_home().unwrap_or_default();
+    let kernel = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
+    let folders = kith_kernel::paths::paths(&home, &kernel, &env);
+    kith_kernel::launch::prompt::agent_dir(&folders, &kernel, agent).is_some()
+}
+
 /// `startChat`: an invited person's own chat with an agent granted to them (one per agent), made from the owner's bot
 /// of that agent so it works in the agent's own folder with the agent's own prompt.
 async fn start_chat(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value> {
@@ -1259,4 +1333,42 @@ pub(super) async fn chat_with(hub: &Arc<Hub>, person: &str, agent: &str) -> Resu
     .expect("a valid bot");
     let hub = hub.clone();
     tokio::task::spawn_blocking(move || hub.create_bot(cfg)).await?
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::site_of;
+
+    #[test]
+    fn a_name_or_a_pasted_address_gives_the_host_and_anything_else_is_refused() {
+        for (given, host) in [
+            ("example.org", "example.org"),
+            ("  Docs.Example.ORG  ", "docs.example.org"),
+            ("https://example.org/a/b?q=1#x", "example.org"),
+            ("HTTP://Example.org:8080", "example.org"),
+            ("https://example.org?next=https://other.example", "example.org"),
+        ] {
+            assert_eq!(site_of(given).unwrap(), host, "{given}");
+        }
+        for bad in [
+            "",
+            "example",
+            "*.example.org",
+            "10.0.0.1",
+            "example.org/path",
+            "example.org:443",
+            "ftp://example.org",
+            "https://",
+            "https://user@example.org",
+            "https://[::1]/",
+            "https://example.org:x",
+            "two words.example",
+            "--rm",
+            "printer.local",
+            "https://nas.home.arpa/admin",
+        ] {
+            let said = site_of(bad).unwrap_err().to_string();
+            assert!(said.ends_with('.') && !super::super::plain::leaks(&said), "{bad}: {said}");
+        }
+    }
 }

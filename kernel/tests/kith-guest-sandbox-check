@@ -441,8 +441,8 @@ printf 'guest_domains: [printer.local, pypi.org]\n' > "$KITH_HOME/agents/echo/ro
 expect "a local network name is listed" "$("$AUTH" agent-access echo --json | grep -c printer.local)" 1
 expect "and never reaches a run" "$(doms guest)" "['pypi.org']"
 "$AUTH" person vis name=Vis >/dev/null 2>&1; "$AUTH" member echo vis mode=default >/dev/null 2>&1
-expect "not in the resolved access either" "$("$AUTH" resolve echo vis | grep -c printer.local)" 0
-expect "the resolved access has the rest" "$("$AUTH" resolve echo vis | grep -c pypi.org)" 1
+expect "not in the resolved access either" "$("$AUTH" resolve echo --person vis | grep -c printer.local)" 0
+expect "the resolved access has the rest" "$("$AUTH" resolve echo --person vis | grep -c pypi.org)" 1
 "$AUTH" person vis --rm >/dev/null 2>&1
 rm -f "$KITH_HOME/agents/echo/role/capabilities.yaml"
 expect "no capabilities and nothing kept: no allowedDomains again" "$(doms guest)" "None"
