@@ -113,6 +113,8 @@ pub enum Cmd {
     /// The group's room turns stopped: drop its queued turns, stop a running one.
     CancelGroup {
         chat: String,
+        /// Only these turns (a member stopping their own, `chat::group::OwnTurns`); `None` is the whole group's.
+        only: Option<crate::chat::group::OwnTurns>,
     },
     Stop,
     /// A person's project access may have shrunk (a leave, a pause, an un-share, a room's project cleared or changed):

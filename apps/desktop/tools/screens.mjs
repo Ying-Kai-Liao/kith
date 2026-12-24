@@ -116,6 +116,8 @@ const pages = [
   // Settings › Account › Your devices' Rename… dialog: the current name filled in; then a refused save, which keeps it open with the reason.
   { name: 'rename-computer', path: '/rename.html', widths: { wide: 720 }, prepare: (page) => page.waitForTimeout(400) },
   { name: 'rename-computer-error', path: '/rename.html?s=error', widths: { wide: 720 }, prepare: renameError },
+  // A group room's catch-up line: the offer (and 100+), writing, written, failed and the usage refusal.
+  { name: 'catchup', path: '/catchup.html', widths: { wide: 760 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
@@ -166,9 +168,9 @@ try {
         await page.screenshot({ path: `${out}/desktop-${p.name}-${label}-${scheme}.png` })
         await p.extra?.(page, (name) => page.screenshot({ path: `${out}/desktop-${name}-${label}-${scheme}.png` }))
         // The people gallery also gives each scene its own shot (every `data-shot` element).
-        if (p.name === 'people') {
+        if (p.name === 'people' || p.name === 'catchup') {
           for (const el of await page.locator('[data-shot]').all()) {
-            await el.screenshot({ path: `${out}/desktop-people-${await el.getAttribute('data-shot')}-${scheme}.png` })
+            await el.screenshot({ path: `${out}/desktop-${p.name}-${await el.getAttribute('data-shot')}-${scheme}.png` })
           }
         }
         await ctx.close()

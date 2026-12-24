@@ -25,6 +25,13 @@ set -euo pipefail
 # rebinds a session the process made, a pulled schedule's fire rebinds), which RoomBind.tla already described (BeginDesign, Ensure,
 # Reload, the have and mixed branches; its host may rebind on any turn, the code's only for a session it made or a fire). The
 # covered files that changed since the last SYNC: writer_turn.rs and core_writer.rs (this step); no other covered file.
+# Moved 2026-12-23 to the commit that adds KITH_ROOM_AUTHOR=* (group routines, R1): launch/room.rs grant_in with Asked::Nobody, every
+# seat another's turn and no cap read. RoomGrants.tla now has the Nobody author, the NobodyNarrows property and the
+# grants-nobodyowner row (a scheduled run launched as Kai: expected fail); the grants-design and grants-code* rows still pass. The
+# other covered files changed since 90b2fcd6c (other PRs); skimmed for this model only:
+# read: room project sharing (room_projects, KITH_ROOM_FILES), a person's files in a room (room_post.rs), the leave's cards and
+# project cut (room_people.rs), a revoke's cut, and the New session rebinds (writer_turn.rs, core_writer.rs): none of them reads
+# an author, a grant or a seat's level, so RoomGrants is unchanged by them; RoomBind's rows are not re-read here (model unchanged: RoomBind).
 # Moved 2026-12-24 to the second core PR (hostclaim.turn's `replaces`: a rebind is a compare-and-set in the claim's transaction; a wake
 # turn binds nothing; held_elsewhere ignores old `acp:` wake rows), which RoomBind.tla now describes (Replaces, OtherLane, Wake; rows
 # bind-design-cas, bind-broken-overwrite, bind-broken-wake). The covered files that changed: hostclaim.rs, failover.rs, rows.rs.

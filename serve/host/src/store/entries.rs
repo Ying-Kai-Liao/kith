@@ -470,6 +470,51 @@ impl Store {
         Ok(rows)
     }
 
+    /// A person's read marker in a room (kv `roomread.<room>.<under>`): the seq of the newest line they were shown when
+    /// they last read it, `0` before. Their own, apart from the bot row's `read_rev`, which is the owner's.
+    pub fn room_read_through(&self, room: &str, under: &str) -> i64 {
+        self.kv_get(&format!("roomread.{room}.{under}")).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// The agent messages in the room's main chat that `under` (the stay opened at `seat`) is shown and has not read: past
+    /// their marker ([`Self::room_read_through`]). What `myRooms` says as `unread`.
+    pub fn room_unread(&self, room: &str, under: &str, seat: i64) -> i64 {
+        let through = self.room_read_through(room, under);
+        let c = self.db.locked();
+        let n = c.query_row(
+            "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND kind = 'agent' AND seq > ?2
+               AND origin_gen >= ?3",
+            params![room, through, seat],
+            |r| r.get(0),
+        );
+        logged("room unread", n).unwrap_or(0)
+    }
+
+    /// Drops the read markers of `ids` in `room` (they left or were taken out: a later stay starts unread).
+    pub fn forget_room_read(&self, room: &str, ids: &[String]) {
+        for id in ids {
+            let _ = self.kv_delete(&format!("roomread.{room}.{id}"));
+        }
+    }
+
+    /// Moves the marker to the newest main-chat line `seat` is shown (see [`Self::history_seen`]); it never moves back.
+    pub fn mark_room_read(&self, room: &str, under: &str, seat: i64) -> Result<i64> {
+        let newest: Option<i64> = {
+            let c = self.db.locked();
+            c.query_row(
+                &format!(
+                    "SELECT MAX(seq) FROM entries WHERE bot_id = ?1 AND thread_id IS NULL
+                       AND {SEEN_ROWS_SQL} AND origin_gen >= ?2"
+                ),
+                params![room, seat],
+                |r| r.get(0),
+            )?
+        };
+        let through = newest.unwrap_or(0).max(self.room_read_through(room, under));
+        self.kv_set(&format!("roomread.{room}.{under}"), &through.to_string())?;
+        Ok(through)
+    }
+
     /// [`Self::thread`] as a person in a room is shown it (see [`Self::history_seen`]).
     pub fn thread_seen(&self, bot_id: &str, root: &str, limit: i64, seat: i64) -> Result<Vec<Entry>> {
         let c = self.db.locked();

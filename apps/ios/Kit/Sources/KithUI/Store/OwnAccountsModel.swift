@@ -72,13 +72,13 @@ public struct OwnService: Hashable, Sendable {
     }
 }
 
-/// How one service shows on one agent's page.
+/// How one service shows: on one agent's page, or for the account as a whole (its page and You > Kai).
 public enum OwnAccountRowState: Equatable, Sendable {
     case notConnected
     case connecting
     case connected(email: String?, using: Bool)
     case signedOut
-    /// Kai's switch is off for this agent while the guest still has the account.
+    /// Kai's switch is off (for this agent, or for every agent) while the guest still has the account.
     case turnedOff
     /// A sign-in that didn't finish.
     case failed
@@ -207,6 +207,18 @@ public final class OwnAccountsModel {
         if !allowed(agent: agent) { return .turnedOff }
         switch account.state {
         case .connected: return .connected(email: account.email, using: account.usedBy.contains(agent))
+        case .connecting: return .connecting
+        case .signedOut: return .signedOut
+        case .failed: return .failed
+        }
+    }
+
+    /// The account as a whole, for its page and You > Kai: Kai's switch counts as off only when no agent is allowed.
+    public func state(connector: String) -> OwnAccountRowState {
+        if allowedAgents.isEmpty { return .turnedOff }
+        guard let account = account(connector) else { return .notConnected }
+        switch account.state {
+        case .connected: return .connected(email: account.email, using: !account.usedBy.isEmpty)
         case .connecting: return .connecting
         case .signedOut: return .signedOut
         case .failed: return .failed

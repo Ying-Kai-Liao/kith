@@ -124,6 +124,28 @@ private final class Opened {
         #expect(model.state(agent: "coder", connector: drive) == .turnedOff)
     }
 
+    /// The account page and You > Kai are about no one agent: Kai's switch counts as off only when no agent is allowed.
+    @Test func accountStateFollowsTheSwitchesFirstThenTheAccount() {
+        func state(_ account: HostContract.OwnAccount?, _ allowed: [HostContract.OwnAccountAgent]) -> OwnAccountRowState {
+            OwnAccountsModel(host: FakeHost(), accounts: account.map { [$0] } ?? [], agents: allowed).state(connector: drive)
+        }
+        let some = agents(("designer", true), ("coder", false))
+        let none = agents(("designer", false), ("coder", false))
+        #expect(state(nil, some) == .notConnected)
+        #expect(state(account(.connecting, email: nil), some) == .connecting)
+        #expect(state(account(.connected, used: ["designer"]), some) == .connected(email: "ben.l@example.com", using: true))
+        #expect(state(account(.connected), some) == .connected(email: "ben.l@example.com", using: false))
+        #expect(state(account(.connected, email: nil), some) == .connected(email: nil, using: false))
+        #expect(state(account(.signedOut), some) == .signedOut)
+        #expect(state(account(.failed, email: nil), some) == .failed)
+        #expect(state(nil, none) == .turnedOff)
+        for held: HostContract.OwnAccountState in [.connected, .connecting, .signedOut, .failed] {
+            #expect(state(account(held, used: ["designer"]), none) == .turnedOff)
+        }
+        // No agent shared at all is no allowed agent.
+        #expect(state(account(.connected), []) == .turnedOff)
+    }
+
     @Test func useSwitchCallsTheHostAndMovesTheRow() async {
         let host = FakeHost()
         let model = OwnAccountsModel(host: host, accounts: [account(.connected)], agents: agents(("designer", true)))
