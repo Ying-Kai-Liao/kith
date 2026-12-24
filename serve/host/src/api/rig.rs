@@ -177,6 +177,15 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
             get(|Ax(f): Ax<Arc<FakeCloud>>| async move { axum::Json(f.state.lock().unwrap().clone()) }),
         )
         .route(
+            "/v1/invites/{*rest}",
+            get(|Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri| async move {
+                match f.answers.lock().unwrap().get(uri.path()) {
+                    Some(v) => (StatusCode::OK, axum::Json(v.clone())),
+                    None => (StatusCode::NOT_FOUND, axum::Json(json!({"error": {"code": "not_found", "message": "no"}}))),
+                }
+            }),
+        )
+        .route(
             "/v1/host/{*rest}",
             get(|Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri| async move {
                 match f.answers.lock().unwrap().get(uri.path()) {

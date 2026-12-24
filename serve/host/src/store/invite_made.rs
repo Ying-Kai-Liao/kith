@@ -1,5 +1,5 @@
 //! What each invite made (`invite_made`): the grants the person did not have before it and whether it made the person.
-//! Cancelling an unused invite takes that back (`api::invite_undo`). A row goes once it is taken back, handed to another
+//! Cancelling an unused invite, or its expiring unused, takes that back (`api::invite_undo`). A row goes once it is taken back, handed to another
 //! invite, or the owner has set the person's access themselves.
 
 use super::Store;
@@ -60,6 +60,16 @@ impl Store {
              WHERE i.revoked_at IS NOT NULL AND i.used_at IS NULL",
         )?;
         Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The invites that ran out before `before` unused, not cancelled, and still with something to take back.
+    pub fn expired_unused(&self, before: i64) -> Result<Vec<String>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(
+            "SELECT m.invite_id FROM invite_made m JOIN invites i ON i.invite_id = m.invite_id
+             WHERE i.revoked_at IS NULL AND i.used_at IS NULL AND i.expires_at < ?1",
+        )?;
+        Ok(st.query_map([before], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The owner set these agents (`None`: all of them) of the person under `ids` themselves: no invite takes one back.

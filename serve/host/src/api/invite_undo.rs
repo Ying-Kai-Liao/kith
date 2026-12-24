@@ -1,17 +1,21 @@
-//! Taking back what an invite made: a `createInvite` that failed, and an unused invite the owner cancels. One
-//! implementation ([`Undo::take_back`]) for both. What a cancel takes back is what `store::invite_made` recorded; an
-//! invite with no record (made before there was one, or a share's card) takes nothing back.
+//! Taking back what an invite made: a `createInvite` that failed, and an invite that was never used, once the owner
+//! cancels it or it runs out. One implementation ([`Undo::take_back`]) for all. What is taken back is what
+//! `store::invite_made` recorded; an invite with no record (made before there was one, or a share's card) takes nothing
+//! back.
 
 use super::people::{AUTH_WRITES, auth_bin, enforce_person_access, resync_each};
 use super::roles;
 use crate::hub::Hub;
 use crate::remote::cloud;
 use crate::store::{Invite, InviteMade, now_ms};
-use anyhow::Result;
-use kith_wire::cloud::path;
+use anyhow::{Context, Result};
+use kith_wire::cloud::{InviteState, path};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
+
+/// How long past its end an invite is left alone: this computer's clock and the cloud's need not agree.
+const EXPIRED_MARGIN_MS: i64 = 60 * 60 * 1000;
 
 /// One cancel at a time, from the store's mark to the take-back: a repeat that lands while the first one waits for the
 /// cloud must not take back before the cloud has said whether the invite was already accepted.
@@ -147,9 +151,9 @@ fn has_more(hub: &Hub, person: &str) -> bool {
         || crate::chat::room_access::list(&hub.store).iter().any(|g| g["person"] == person)
 }
 
-/// Takes back what a cancelled invite made. Nothing of a person who has joined; a person set aside by a revoke keeps
+/// Takes back what a cancelled or expired invite made. Nothing of a person who has joined; a person set aside by a revoke keeps
 /// what they had until the undo (the record waits). What can't be done now keeps its record for the next try.
-async fn take_back_cancelled(hub: &Arc<Hub>, id: &str) -> Result<()> {
+async fn take_back_unused(hub: &Arc<Hub>, id: &str) -> Result<()> {
     let Some(made) = hub.store.invite_made(id)? else { return Ok(()) };
     let bin = auth_bin().await?;
     // Asked before the lock: it asks the core.
@@ -175,7 +179,7 @@ async fn take_back_cancelled(hub: &Arc<Hub>, id: &str) -> Result<()> {
         if done.kept.is_empty() {
             hub.store.delete_invite_made(id)?;
         } else {
-            tracing::warn!(invite = id, agents = ?done.kept, "couldn't take back a cancelled invite's grants yet");
+            tracing::warn!(invite = id, agents = ?done.kept, "couldn't take back an unused invite's grants yet");
             let mut left = made.clone();
             left.agents.retain(|a, _| done.kept.contains(a));
             hub.store.put_invite_made(&left)?;
@@ -212,7 +216,7 @@ pub(crate) async fn revoke_invite(hub: &Arc<Hub>, id: &str) -> Result<Value> {
             Err(e) => tracing::warn!(error = format!("{e:#}"), invite = id, "couldn't revoke an invite in the cloud"),
         }
         // The invite is cancelled whatever happens here: a take-back that fails is logged and tried again.
-        if let Err(e) = take_back_cancelled(hub, id).await {
+        if let Err(e) = take_back_unused(hub, id).await {
             tracing::warn!(error = format!("{e:#}"), invite = id, "couldn't take back what a cancelled invite made");
         }
     }
@@ -228,8 +232,40 @@ pub(crate) async fn finish_cancelled(hub: &Arc<Hub>) {
     }
 }
 
-/// [`finish_cancelled`] at a start of the host.
+/// Takes back what the invites that ran out unused made. The invite itself is left as it is, so it still reads as
+/// expired, here and on its page. Someone may have accepted it in the cloud just before it ran out while this computer
+/// was offline, so the cloud is asked first, and with no clear answer nothing happens until the next sweep.
+pub(crate) async fn sweep_expired(hub: &Arc<Hub>) {
+    for id in hub.store.expired_unused(now_ms() - EXPIRED_MARGIN_MS).unwrap_or_default() {
+        if let Err(e) = take_back_expired(hub, &id).await {
+            tracing::debug!(error = format!("{e:#}"), invite = id, "an expired invite's take-back waits");
+        }
+    }
+}
+
+async fn take_back_expired(hub: &Arc<Hub>, id: &str) -> Result<()> {
+    let _one = CANCELS.lock().await;
+    // A cancel or another sweep may have done it while this one waited.
+    let open = hub.store.invite(id).is_some_and(|i| i.revoked_at.is_none() && i.used_at.is_none());
+    if !open || hub.store.invite_made(id)?.is_none() {
+        return Ok(());
+    }
+    // The preview route only reads: a revoke would turn the invite's page from "expired" into "cancelled".
+    let answer = cloud::get(hub, &path::invite_preview(&hub.identity.computer_id(), id)).await?;
+    let state = serde_json::from_value(answer["state"].clone()).context("reading where the invite stands")?;
+    match state {
+        // Accepted: the grants stay, and there is nothing left to ask.
+        InviteState::Used => hub.store.delete_invite_made(id),
+        InviteState::Expired | InviteState::Cancelled => take_back_unused(hub, id).await,
+        _ => Ok(()),
+    }
+}
+
+/// At a start of the host: what a stopped host left half cancelled, and what ran out meanwhile.
 pub(crate) fn start(hub: &Arc<Hub>) {
     let hub = hub.clone();
-    tokio::spawn(async move { finish_cancelled(&hub).await });
+    tokio::spawn(async move {
+        finish_cancelled(&hub).await;
+        sweep_expired(&hub).await;
+    });
 }

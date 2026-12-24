@@ -6,9 +6,10 @@
 use super::access_core_tests::Core;
 use super::devices::Caller;
 use super::dispatch;
-use super::invite_undo::finish_cancelled;
+use super::invite_undo::{finish_cancelled, start, sweep_expired};
 use super::rig::Rig;
 use crate::remote::members::{self, Listed};
+use crate::store::now_ms;
 use serde_json::{Value, json};
 
 async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
@@ -30,6 +31,24 @@ fn ben(agents: &[&str]) -> Value {
 
 async fn exists(r: &Rig, person: &str) -> bool {
     super::people::person_exists(&r.bin, person).await
+}
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// Moves the invite's end to `ago` milliseconds back.
+fn ran_out(r: &Rig, id: &str, ago: i64) {
+    let mut row = r.hub.store.invite(id).unwrap();
+    row.expires_at = now_ms() - ago;
+    let made = r.hub.store.invite_made(id).unwrap().unwrap();
+    r.hub.store.delete_invite(id).unwrap();
+    r.hub.store.put_invite(&row).unwrap();
+    r.hub.store.put_invite_made(&made).unwrap();
+}
+
+/// What the cloud says of the invite.
+fn cloud_says(r: &Rig, id: &str, state: &str) {
+    let path = format!("/v1/invites/{}/{id}/preview", r.hub.identity.computer_id());
+    r.fake.answers.lock().unwrap().insert(path, json!({"state": state, "preview": null}));
 }
 
 fn refused_path(id: &str) -> String {
@@ -106,12 +125,7 @@ async fn two_cancels_at_once_take_back_once() {
 async fn an_expired_unused_invite_takes_back_when_cancelled() {
     let r = Rig::new().await;
     let id = invite(&r, ben(&["house"])).await;
-    let mut row = r.hub.store.invite(&id).unwrap();
-    row.expires_at = 1;
-    let made = r.hub.store.invite_made(&id).unwrap().unwrap();
-    r.hub.store.delete_invite(&id).unwrap();
-    r.hub.store.put_invite(&row).unwrap();
-    r.hub.store.put_invite_made(&made).unwrap();
+    ran_out(&r, &id, DAY);
     assert!(r.allowed("ben", "house"), "expiry alone keeps the grant");
     cancel(&r, &id).await;
     assert!(!r.allowed("ben", "house"));
@@ -213,6 +227,121 @@ async fn a_half_done_cancel_is_finished_by_a_start_or_the_next_cancel() {
     assert!(r.hub.store.revoke_invite(&b).unwrap());
     assert_eq!(cancel(&r, &b).await, json!({"revoked": false, "cloud": false}));
     assert!(!exists(&r, "mia").await);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_invite_that_ran_out_unused_takes_back_and_still_reads_as_expired() {
+    let r = Rig::new().await;
+    let id = invite(&r, ben(&["house"])).await;
+    ran_out(&r, &id, DAY);
+    cloud_says(&r, &id, "expired");
+    let posts = r.posts().len();
+    sweep_expired(&r.hub).await;
+    assert!(!r.allowed("ben", "house"));
+    assert!(!exists(&r, "ben").await);
+    assert_eq!(r.hub.store.invite(&id).unwrap().revoked_at, None, "expired, not cancelled");
+    assert_eq!(r.posts().len(), posts, "nothing is revoked in the cloud");
+    assert_eq!(r.hub.store.invite_made(&id).unwrap(), None);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_expired_invite_the_cloud_accepted_keeps_the_grants() {
+    let r = Rig::new().await;
+    let id = invite(&r, ben(&["house"])).await;
+    ran_out(&r, &id, DAY);
+    cloud_says(&r, &id, "used");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("ben", "house"));
+    assert!(r.hub.store.person("ben").is_some());
+    assert_eq!(r.hub.store.invite_made(&id).unwrap(), None, "not asked again");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_expired_invite_waits_for_the_margin_and_for_a_clear_answer() {
+    let r = Rig::new().await;
+    let id = invite(&r, ben(&["house"])).await;
+    ran_out(&r, &id, 60 * 1000);
+    cloud_says(&r, &id, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("ben", "house"), "only just ran out");
+
+    ran_out(&r, &id, DAY);
+    // No answer, then a cloud whose clock is behind.
+    r.fake.answers.lock().unwrap().clear();
+    sweep_expired(&r.hub).await;
+    cloud_says(&r, &id, "live");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("ben", "house"));
+    cloud_says(&r, &id, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(!r.allowed("ben", "house"));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_expired_invite_keeps_what_another_invite_a_join_or_the_owner_holds() {
+    let r = Rig::new().await;
+    // Another open invite offers the agent: it goes when that one runs out too.
+    let first = invite(&r, ben(&["house"])).await;
+    let second = invite(&r, json!({"personId": "ben", "agents": {"house": "guest"}})).await;
+    ran_out(&r, &first, DAY);
+    cloud_says(&r, &first, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("ben", "house"), "the open invite relies on it");
+    ran_out(&r, &second, DAY);
+    cloud_says(&r, &second, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(!r.allowed("ben", "house"));
+
+    // The owner's own later grant.
+    let owners = invite(&r, json!({"name": "Mia", "agents": {"house": "guest"}})).await;
+    call(&r, "setPersonAccess", json!({"personId": "mia", "agents": {"house": "member"}})).await.unwrap();
+    ran_out(&r, &owners, DAY);
+    cloud_says(&r, &owners, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("mia", "house"));
+
+    // A person who joined under another invite.
+    let joins = invite(&r, json!({"name": "Ann", "agents": {"house": "guest"}})).await;
+    let extra = invite(&r, json!({"personId": "ann", "agents": {"money": "guest"}})).await;
+    let listed = [Listed {
+        membership_id: "mem_ann".into(),
+        user_id: "user_ann".into(),
+        invite_id: joins,
+        ..Default::default()
+    }];
+    members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
+    ran_out(&r, &extra, DAY);
+    cloud_says(&r, &extra, "expired");
+    sweep_expired(&r.hub).await;
+    assert!(r.allowed("ann", "money"));
+}
+
+/// A host start and the state pull both run the sweep, beside themselves.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_host_start_and_the_state_pull_sweep_expired_invites() {
+    let r = Rig::new().await;
+    for (name, by_pull) in [("Ben", false), ("Mia", true)] {
+        let id = invite(&r, json!({"name": name, "agents": {"house": "guest"}})).await;
+        ran_out(&r, &id, DAY);
+        cloud_says(&r, &id, "expired");
+        if by_pull {
+            members::sync(&r.hub, None, None).await.unwrap();
+        } else {
+            start(&r.hub);
+        }
+        let done = async {
+            while r.hub.store.invite_made(&id).unwrap().is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), done).await.expect("swept");
+        assert!(!r.allowed(&name.to_lowercase(), "house"), "{name}");
+    }
 }
 
 /// With the core as the authority the grants and the person are the core's.
