@@ -51,6 +51,11 @@ pub(crate) mod files;
 #[cfg(test)]
 mod files_tests;
 mod folders;
+mod guest_routines;
+// Unix-only until W22b: a real core daemon holds authority.
+#[cfg(test)]
+#[cfg(unix)]
+mod guest_routines_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -456,6 +461,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match my_accounts::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match guest_routines::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

@@ -729,6 +729,20 @@ public extension HostClient {
     }
 }
 
+// MARK: - A person's routines switch (the owner's)
+
+public extension HostClient {
+    /// Each share's switch and how many routines it keeps. A failure means no switch, never an off one; a share
+    /// without `kept` has a count that couldn't be read, which is not zero.
+    func guestRoutines(agent: String? = nil, person: String? = nil) async throws -> HostContract.GuestRoutines {
+        try await call(.guestRoutines, HostContract.GuestRoutinesParams(agent: agent, person: person))
+    }
+
+    func setGuestRoutines(agent: String, person: String, on: Bool) async throws -> HostContract.GuestRoutine {
+        try await call(.setGuestRoutines, HostContract.SetGuestRoutinesParams(agent: agent, person: person, on: on), timeout: 30)
+    }
+}
+
 /// What the host's `linkCode` returns; `expiresAt` is epoch milliseconds.
 public struct LinkCode: Decodable, Sendable, Equatable {
     public var code: String
