@@ -190,3 +190,13 @@ textarea.routine-input {
 .routine-runs {
   padding: 0 24px 12px;
 }
+
+/* A group routine row (GroupRoutinesSection): the next run at the left, then name and role. */
+.group-routine-row {
+  gap: 12px;
+}
+.group-routine-when {
+  flex: none;
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
