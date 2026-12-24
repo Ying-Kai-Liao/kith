@@ -1237,6 +1237,12 @@
       "params": { "botId": "string", "uploadId": "string", "offset": "int?" },
       "result": "UploadChunk"
     },
+    "readFile": {
+      "doc": "A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
+      "who": ["member"],
+      "params": { "entryId": "string", "fileId": "string", "offset": "int" },
+      "result": "UploadChunk"
+    },
     "catchUp": {
       "doc": "What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.",
       "who": ["member"],

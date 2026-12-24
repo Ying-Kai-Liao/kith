@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e"
+    public static let sha256 = "db47cfa88e667e63cb135ebdd740e243c6f8ce5fc1af4e6bb3f5a2f53e118455"
 }
 
 extension HostContract {
@@ -3082,6 +3082,19 @@ extension HostContract {
         }
     }
 
+    /// What `readFile` takes.
+    public struct ReadFileParams: Codable, Hashable, Sendable {
+        public var entryId: String
+        public var fileId: String
+        public var offset: Int64
+
+        public init(entryId: String, fileId: String, offset: Int64) {
+            self.entryId = entryId
+            self.fileId = fileId
+            self.offset = offset
+        }
+    }
+
     /// What `catchUp` takes.
     public struct CatchUpParams: Codable, Hashable, Sendable {
         public var botId: String
@@ -4110,6 +4123,7 @@ extension HostContract {
         case unregisterDevice
         case upload
         case readUpload
+        case readFile
         case catchUp
         case react
         case respondPermission
@@ -4210,7 +4224,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4393,6 +4407,7 @@ extension HostContract {
         case "UnregisterDeviceParams": _ = try d.decode(UnregisterDeviceParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
+        case "ReadFileParams": _ = try d.decode(ReadFileParams.self, from: data)
         case "CatchUpParams": _ = try d.decode(CatchUpParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)
         case "RespondPermissionParams": _ = try d.decode(RespondPermissionParams.self, from: data)
