@@ -543,6 +543,13 @@ public extension HostClient {
         let _: Removed = try await call("removeGrant", Body(kind: grant.kind, key: grant.key), timeout: 30)
     }
 
+    /// Lets everyone `agent` is shared with reach `host`; answers the new ledger row. An older host answers "unknown
+    /// method".
+    func addGuestSite(agent: String, host: String) async throws -> AccessLedger.Added {
+        struct Body: Encodable { var agent: String; var host: String }
+        return try await call("addGuestSite", Body(agent: agent, host: host), timeout: 30)
+    }
+
     /// The backup chain (serve/host/src/api/backups.rs); this app only reads it. A host before it answers 404.
     func backups() async throws -> Backups {
         try await call("backups", timeout: 90)
