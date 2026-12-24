@@ -298,6 +298,12 @@ public extension HostClient {
         let _: Empty = try await call(.markRead, Body(botId: id, threadId: threadId, all: all))
     }
 
+    /// A short summary of the main-chat messages after `after`, for this reader alone. The host writes it with a model
+    /// and gives up at 60 s, so this call waits longer than the usual 20 s.
+    func catchUp(botId: String, after: Int64) async throws -> HostContract.CatchUp {
+        try await call(.catchUp, HostContract.CatchUpParams(botId: botId, after: after), timeout: 70)
+    }
+
     /// Toggles the user's `emoji` reaction on a chat message.
     func react(entryId: String, emoji: String) async throws -> Entry {
         struct Res: Decodable { var entry: Entry }
@@ -541,6 +547,13 @@ public extension HostClient {
         struct Body: Encodable { var kind: String; var key: String }
         struct Removed: Decodable {}
         let _: Removed = try await call("removeGrant", Body(kind: grant.kind, key: grant.key), timeout: 30)
+    }
+
+    /// Lets everyone `agent` is shared with reach `host`; answers the new ledger row. An older host answers "unknown
+    /// method".
+    func addGuestSite(agent: String, host: String) async throws -> AccessLedger.Added {
+        struct Body: Encodable { var agent: String; var host: String }
+        return try await call("addGuestSite", Body(agent: agent, host: host), timeout: 30)
     }
 
     /// The backup chain (serve/host/src/api/backups.rs); this app only reads it. A host before it answers 404.

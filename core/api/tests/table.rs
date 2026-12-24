@@ -524,6 +524,7 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
             "people.secretRepoint",
         ),
         ("people own-accounts echo ann --off", "people.ownAccounts"),
+        ("people routines echo ann --off", "people.routines"),
         (
             "people own-profile-create ann googledrive/g-1 ann",
             "people.ownProfileCreate",

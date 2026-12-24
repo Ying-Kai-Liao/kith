@@ -6,6 +6,7 @@ use crate::LockExt as _;
 use crate::chat::room_turn::{Level, RoomBasis};
 use crate::store::BotConfig;
 use anyhow::{Context, Result, anyhow, bail};
+use kith_kernel::launch::isolated;
 use kith_wire::kernel::{self, command};
 pub use kith_wire::kernel::{Agent as HqAgent, Harness, PermissionMode, Project, RolePrompt};
 use serde::Deserialize;
@@ -1320,6 +1321,22 @@ impl Launch {
         env
     }
 
+    /// Whether this run starts with only its own context (`kith_kernel::launch::isolated`): anyone but the owner's, and the
+    /// owner's in a room with other people. A launch that does not say it is the owner's is not.
+    pub fn isolated(&self) -> bool {
+        self.confined
+            || self.env.get("KITH_OWNER").is_none_or(|o| o != "1")
+            || self.env.get(MEMBERS_ENV).is_some_and(|m| !m.is_empty())
+    }
+
+    /// The kernel's machine folder, where the marks of isolated sessions are: the launch's own word, else the host's.
+    pub fn machine(&self) -> PathBuf {
+        match self.env.get("KITH_MACHINE").filter(|m| !m.is_empty()) {
+            Some(m) => PathBuf::from(m),
+            None => crate::kernel::machine_dir(&kith_kernel::paths::known_home().unwrap_or_default()),
+        }
+    }
+
     /// claude-agent-acp's `_meta` for `session/new` and `session/load`. The adapter passes `claudeCode.options`
     /// to the Claude Agent SDK as its `Options`, so hq's pieces map one to one:
     /// system prompt → `systemPrompt.append` (on top of Claude Code's own, as `hq <agent>` does);
@@ -1327,6 +1344,10 @@ impl Launch {
     /// starting mode); servers → `mcpServers` in Claude's own format, with `strictMcpConfig` so only hq's count;
     /// `add_dirs` → `additionalDirectories`; `allowed_tools` → `allowedTools`; slash commands off →
     /// `extraArgs` `disable-slash-commands`; model and effort → `model`, `effort` (hq already applied the user's pick).
+    ///
+    /// An isolated run ([`Launch::isolated`]) also gets `settingSources: []` (the adapter spreads these options over its
+    /// own default of user, project and local), the settings key that leaves out git and the environment that goes with
+    /// it. The host says so itself, whatever the kernel's version put in the settings.
     pub fn meta(&self) -> Value {
         let mut settings = match &self.settings {
             Some(s @ Value::Object(_)) => s.clone(),
@@ -1340,6 +1361,17 @@ impl Launch {
             settings["permissions"]["defaultMode"] = mode.as_str().into();
         }
         let mut options = Map::new();
+        if self.isolated() {
+            if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
+                for (name, _) in isolated::ENV {
+                    env.remove(name);
+                }
+            }
+            settings[isolated::NO_GIT] = false.into();
+            options.insert("settingSources".into(), json!([]));
+            let env: Map<String, Value> = isolated::ENV.iter().map(|(k, v)| ((*k).to_owned(), (*v).into())).collect();
+            options.insert("env".into(), env.into());
+        }
         options.insert("settings".into(), settings);
         options.insert("strictMcpConfig".into(), true.into());
         if self.confined {
@@ -1478,7 +1510,7 @@ impl Launch {
 #[cfg(test)]
 pub(crate) fn printed_launch(over: Value) -> Launch {
     let mut v = json!({
-        "version": 1, "agent": "house", "agent_version": "1", "cwd": "", "env": {}, "system_prompt": "",
+        "version": 1, "agent": "house", "agent_version": "1", "cwd": "", "env": {"KITH_OWNER": "1"}, "system_prompt": "",
         "mcp_servers": {}, "add_dirs": [], "allowed_tools": [], "disable_slash_commands": false,
         "cost_tag": {"agent": "house", "version": "1", "via": "serve"},
     });
@@ -1536,7 +1568,7 @@ mod tests {
     fn launch() -> Launch {
         serde_json::from_value(json!({
             "version": 1, "agent": "house", "agent_version": "3", "harness": "claude", "cwd": "/agents/house",
-            "env": {"KITH_AGENT": "house", "KITH_VIA": "serve"},
+            "env": {"KITH_AGENT": "house", "KITH_VIA": "serve", "KITH_OWNER": "1"},
             "system_prompt": "You are house.",
             "settings": {"hooks": {"SessionStart": []}},
             "mcp_servers": {"files": {"command": "x", "args": ["1"], "env": {}}},
@@ -1725,10 +1757,10 @@ mod tests {
         let o = &params["_meta"]["claudeCode"]["options"];
         assert_eq!(o["mcpServers"], json!({}));
         assert!(o.get("extraArgs").is_none() && o.get("allowedTools").is_none());
-        assert_eq!(
-            sparse.env(),
-            vec![("KITH_VIA".to_owned(), "serve".to_owned()), ("HQ_VIA".to_owned(), "serve".to_owned())]
-        );
+        let env = sparse.env();
+        for via in ["KITH_VIA", "HQ_VIA"] {
+            assert!(env.contains(&(via.to_owned(), "serve".to_owned())), "{env:?}");
+        }
     }
 
     #[test]
@@ -1863,5 +1895,31 @@ mod tests {
         for bad in ["", "Sam", "-x", "1x", "a b", "a;b", "sam\n"] {
             assert!(!is_person_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_the_owners_own_run_reads_setting_sources() {
+        let owner = printed_launch(json!({"env": {"KITH_OWNER": "1"}, "settings": {"env": {"A": "1"}}}));
+        assert!(!owner.isolated());
+        let options = &owner.meta()["claudeCode"]["options"];
+        assert!(options.get("settingSources").is_none() && options.get("env").is_none());
+        assert_eq!(options["settings"], json!({"env": {"A": "1"}}));
+        // Anyone else's, the owner's in a room with other people, and a launch that does not say.
+        for env in [json!({"KITH_OWNER": "0"}), json!({"KITH_OWNER": "1", "KITH_ROOM_MEMBERS": "sam"}), json!({})] {
+            let launch = printed_launch(json!({"env": env, "settings": {
+                "includeGitInstructions": true,
+                "env": {"A": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "0"},
+            }}));
+            assert!(launch.isolated());
+            let options = &launch.meta()["claudeCode"]["options"];
+            assert_eq!(options["settingSources"], json!([]));
+            assert_eq!(options["settings"], json!({"includeGitInstructions": false, "env": {"A": "1"}}));
+            assert_eq!(options["env"]["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1");
+            assert_eq!(options["env"]["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"], "0");
+            assert_eq!(options["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
+        }
+        let mut confined = printed_launch(json!({"env": {"KITH_OWNER": "1"}}));
+        confined.confined = true;
+        assert!(confined.isolated());
     }
 }

@@ -1692,3 +1692,37 @@ fn the_owners_run_takes_no_room_folder_from_the_environment() {
     let out = t.settings(&Member::owner(), "").unwrap();
     assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
 }
+
+#[test]
+fn only_the_owners_own_run_keeps_claude_codes_git_block() {
+    let mut t = Tree::new();
+    t.put(
+        "kith/agents/echo/role/settings.json",
+        r#"{"includeGitInstructions": true, "env": {"A": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "0"}}"#,
+    );
+    let owner = t.settings(&Member::owner(), "").unwrap();
+    let s = owner.settings.unwrap();
+    assert!(!owner.isolated);
+    assert_eq!(s["includeGitInstructions"], json!(true));
+    assert_eq!(s["env"]["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], json!("0"));
+
+    let guest = t.settings(&t.guest("sam", "default"), "").unwrap();
+    let s = guest.settings.unwrap();
+    assert!(guest.isolated);
+    assert_eq!(s["includeGitInstructions"], json!(false));
+    assert_eq!(s["env"]["A"], json!("1"));
+    assert!(
+        s["env"]
+            .get("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS")
+            .is_none()
+    );
+
+    // With other people in the room the owner's run answers them.
+    t.env.push(("KITH_ROOM_MEMBERS", "sam".to_owned()));
+    let room = t.settings(&Member::owner(), "").unwrap();
+    assert!(room.isolated);
+    assert_eq!(
+        room.settings.unwrap()["includeGitInstructions"],
+        json!(false)
+    );
+}

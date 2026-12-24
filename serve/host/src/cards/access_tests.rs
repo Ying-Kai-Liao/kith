@@ -566,10 +566,51 @@ async fn a_member_cant_read_the_ledger_or_remove_a_grant() {
     for (method, body) in [
         ("accessLedger", json!({"person": "sam"})),
         ("removeGrant", json!({"kind": "domain", "key": "domain:house:sam:pypi.org"})),
+        ("addGuestSite", json!({"agent": "house", "host": "example.org"})),
     ] {
         assert!(dispatch(&r.hub, &sam_phone, method, body).await.is_err(), "{method}");
     }
-    assert!(r.auth(&["ledger", "--json"]).contains("pypi.org"), "still there");
+    let ledger = r.auth(&["ledger", "--json"]);
+    assert!(ledger.contains("pypi.org") && !ledger.contains("example.org"), "unchanged: {ledger}");
+}
+
+/// `addGuestSite`: a name or a pasted address, kept once for every guest of the agent; one the package declares is answered
+/// as it is.
+#[tokio::test]
+async fn the_owner_adds_a_site_guests_may_connect_to() {
+    let r = Rig::new().await;
+    let package = r.dir.join("home").join("agents").join("house").join("capabilities.yaml");
+    std::fs::write(package, "guest_domains: [declared.example.com]\n").unwrap();
+    let call = |body: Value| {
+        let hub = r.hub.clone();
+        async move { dispatch(&hub, &Caller::Local, "addGuestSite", body).await }
+    };
+    let listed = || r.auth(&["agent-access", "house", "--json"]);
+
+    let added = call(json!({"agent": "house", "host": "https://Docs.Example.org/page?q=1"})).await.unwrap();
+    assert_eq!(added["added"]["key"], "domain:house:*:docs.example.org", "{added}");
+    assert_eq!(added["added"]["approved_by"], "owner", "{added}");
+    let again = call(json!({"agent": "house", "host": "docs.example.org"})).await.unwrap();
+    assert_eq!(again, added);
+
+    let declared = call(json!({"agent": "house", "host": "declared.example.com"})).await.unwrap();
+    assert_eq!(declared["added"]["approved_by"], "package", "{declared}");
+    let kept: Value = serde_json::from_str(&listed()).unwrap();
+    assert_eq!(
+        kept,
+        json!([{"domain": "declared.example.com", "by": "package"}, {"domain": "docs.example.org", "by": "owner"}])
+    );
+
+    for bad in [
+        json!({"agent": "nobody", "host": "example.org"}),
+        json!({"agent": "../house", "host": "example.org"}),
+        json!({"agent": "house", "host": "*.example.org"}),
+        json!({"agent": "house", "host": "printer.local"}),
+        json!({"agent": "house"}),
+    ] {
+        assert!(call(bad.clone()).await.is_err(), "{bad}");
+    }
+    assert_eq!(serde_json::from_str::<Value>(&listed()).unwrap(), kept, "nothing was written");
 }
 
 fn sorted_tuples<'a>(mut v: Vec<(&'a str, &'a str, &'a str)>) -> Vec<(&'a str, &'a str, &'a str)> {

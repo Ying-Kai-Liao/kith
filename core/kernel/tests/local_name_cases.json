@@ -1,0 +1,19 @@
+[
+  {"host": "example.org", "local": false},
+  {"host": "docs.example.com", "local": false},
+  {"host": "local.example.org", "local": false},
+  {"host": "mylan.example", "local": false},
+  {"host": "printer.local", "local": true},
+  {"host": "Printer.LOCAL", "local": true},
+  {"host": "printer.local.", "local": true},
+  {"host": "printer.local\n", "local": true},
+  {"host": "app.localhost", "local": true},
+  {"host": "svc.internal", "local": true},
+  {"host": "router.lan", "local": true},
+  {"host": "pi.home", "local": true},
+  {"host": "nas.home.arpa", "local": true},
+  {"host": "wiki.intranet", "local": true},
+  {"host": "box.tail1234.ts.net", "local": true},
+  {"host": "localhost", "local": true},
+  {"host": "intranet", "local": true}
+]

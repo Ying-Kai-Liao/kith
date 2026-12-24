@@ -130,7 +130,7 @@ fi
 if [ "$2" = --launch-json ]; then
   H=claude; M=null
   while [ $# -gt 0 ]; do case "$1" in -H) H=$2; shift;; -m) M="\"$2\"";; esac; shift; done
-  printf '{{"version":1,"agent":"scratch","agent_version":"1","harness":"%s","model":%s,"cwd":"","env":{{}},"system_prompt":"","mcp_servers":{{}},"add_dirs":[],"allowed_tools":[],"disable_slash_commands":false,"cost_tag":{{"agent":"scratch","version":"1","via":"serve"}}}}\n' "$H" "$M"
+  printf '{{"version":1,"agent":"scratch","agent_version":"1","harness":"%s","model":%s,"cwd":"","env":{{"KITH_OWNER":"1"}},"system_prompt":"","mcp_servers":{{}},"add_dirs":[],"allowed_tools":[],"disable_slash_commands":false,"cost_tag":{{"agent":"scratch","version":"1","via":"serve"}}}}\n' "$H" "$M"
   exit 0
 fi
 if [ "$2" = keep ]; then
@@ -332,7 +332,7 @@ exit 1
         std::fs::write(
             &bin,
             r#"#!/bin/sh
-printf '{"version":1,"agent":"scratch","agent_version":"1","harness":"HARNESS","cwd":"","env":{},"system_prompt":"","mcp_servers":{},"add_dirs":[],"allowed_tools":[],"disable_slash_commands":false,"cost_tag":{"agent":"scratch","version":"1","via":"serve"}}\n'
+printf '{"version":1,"agent":"scratch","agent_version":"1","harness":"HARNESS","cwd":"","env":{"KITH_OWNER":"1"},"system_prompt":"","mcp_servers":{},"add_dirs":[],"allowed_tools":[],"disable_slash_commands":false,"cost_tag":{"agent":"scratch","version":"1","via":"serve"}}\n'
 "#
             .replace("HARNESS", harness),
         )

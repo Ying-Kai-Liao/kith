@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "db47cfa88e667e63cb135ebdd740e243c6f8ce5fc1af4e6bb3f5a2f53e118455";
+pub const CONTRACT_SHA256: &str = "38977b5dc859fe651ecec722629e1eae8bb20c9c2ea13db4ee685b210a306c5b";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1047,7 +1047,7 @@ pub struct BotAnswer {
     pub bot: Bot,
 }
 
-/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -3609,7 +3609,7 @@ pub mod method {
     pub const HISTORY: &str = "history";
     /// The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.
     pub const NEW_SESSION: &str = "newSession";
-    /// Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).
+    /// Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.
     pub const UNSEND: &str = "unsend";
     /// Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.
     pub const MARK_READ: &str = "markRead";

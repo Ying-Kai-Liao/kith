@@ -165,14 +165,21 @@ export class BotStore extends BotSync {
     }
   }
 
-  /** Takes back a message that still waits for its turn; the host marks it cancelled. */
+  /**
+   * Takes back a message: one that still waits for its turn (the host marks it cancelled), or in a group room a sent one
+   * inside the unsend window (the host answers with the "Message unsent" row). A refusal ("It's too late to unsend this
+   * message.") shows as the host words it and leaves the row as it was; a member whose room closed gets the closed view.
+   */
   unsend(entry: Entry) {
-    // A room post is sent at once: there is nothing to take back (the host refuses it for a person too).
-    if (this.myRooms.has(entry.botId)) return
     this.perform(async (c) => {
-      const res = await c.callHost('unsend', { botId: entry.botId, entryId: entry.id })
-      if (res.entry) this.upsert(asEntry(res.entry))
-      this.changed()
+      try {
+        const res = await c.callHost('unsend', { botId: entry.botId, entryId: entry.id })
+        if (res.entry) this.upsert(asEntry(res.entry))
+        this.changed()
+      } catch (error) {
+        if (this.myRooms.has(entry.botId) && error instanceof Error && error.message === "You aren't in that room.") this.closeRoom(entry.botId)
+        throw error
+      }
     })
   }
 

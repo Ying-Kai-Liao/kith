@@ -37,6 +37,7 @@ mod people_json;
 mod requests;
 pub(crate) mod revoke;
 pub(crate) mod rooms;
+pub(crate) mod routines;
 mod secret_closing;
 mod secret_writes;
 pub(crate) mod store;
@@ -178,7 +179,8 @@ pub(crate) fn snapshot(conn: &Connection) -> Result<Value> {
 }
 
 /// [`snapshot`] without the connector accounts' bookkeeping (revisions, incarnations, delete marks and the counter): the
-/// rows the import writes and compares. The import never writes those, so they are no part of "the same rows as the file".
+/// rows the import writes and compares. The import never writes those, nor the share numbers it mints, so they are no part
+/// of "the same rows as the file".
 pub(crate) fn snapshot_rows(conn: &Connection) -> Result<Value> {
     let mut v = snapshot(conn)?;
     if let Some(o) = v.as_object_mut() {
@@ -193,6 +195,7 @@ pub(crate) fn snapshot_rows(conn: &Connection) -> Result<Value> {
             o.remove(k);
         }
     }
+    routines::without_shares(&mut v);
     Ok(v)
 }
 
@@ -264,7 +267,7 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
     {
         let mut q = tx.prepare(
             "SELECT agent, person, preset, mode, trusted, deny, model, env, helpers, budget, access, jobs, helper_once, \
-             access_by, access_since, helper_since, own_accounts FROM memberships ORDER BY agent, person",
+             access_by, access_since, helper_since, own_accounts, routines, share FROM memberships ORDER BY agent, person",
         )?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
@@ -296,6 +299,12 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
                 json(r, 15, "memberships.helper_since")?,
             );
             set(&mut row, "own_accounts", flag(r, 16)?);
+            set(&mut row, "routines", flag(r, 17)?);
+            set(
+                &mut row,
+                "share",
+                r.get::<_, Option<i64>>(18)?.map(Value::from),
+            );
             let agent: String = r.get(0)?;
             let rows = members
                 .entry(agent)

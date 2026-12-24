@@ -33,6 +33,8 @@ mod requests;
 mod revoke;
 mod rooms;
 mod router;
+#[cfg(unix)]
+mod routines;
 mod runs;
 #[cfg(unix)]
 mod secret_accounts;
