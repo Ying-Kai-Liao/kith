@@ -2471,6 +2471,7 @@ def cmd_agent_access(args):
     import kith_guard
     if len(args) == 4:
         auth, in_core = load_for_write()
+        once_owner_only(auth)   # owner-only for add and remove
         if drop_agent_domain(auth, agent, host):
             commit(auth, in_core, 'people.agentAccess', {'agent': agent, 'domain': host, 'remove': True})
         print(f'{host} is no longer kept for everyone {agent} is shared with')
@@ -2478,6 +2479,7 @@ def cmd_agent_access(args):
     if not kith_guard.valid_domain(host):
         die(f"'{host}' is not a plain host name (no wildcard, address or port)", 2)
     auth, in_core = load_for_write()
+    once_owner_only(auth)
     kept = auth['agent_access'].setdefault(agent, {})
     have = kept.setdefault('domains', [])
     if host not in have:
@@ -2836,7 +2838,17 @@ def remove_grant(key):
     kind, agent, pid, target = (key.split(':', 3) + [''] * 4)[:4]
     if kind not in LEDGER_KINDS or not (agent and pid and target):
         die(f'not a ledger key: {key} (<kind>:<agent>:<person>:<target>)', 2)
-    auth = load_auth(write=True)
+    auth, in_core = load_for_write()
+    once_owner_only(auth)   # owner-only for add and remove
+    if in_core:
+        # The core takes the entry away itself, told who is acting; a refusal of its rules reads as the file's.
+        ans, why, code = _core_call('people.removeGrant', {'key': key}, person=True)
+        if ans is None:
+            if code != 4:
+                route_fail(why)
+            die(why.removeprefix('authority: '))
+        print('\n'.join(_field(ans, 'lines', list)))
+        return
     gone = False
     if kind == 'service':
         svcs = auth['grants'].get(f'{agent}@{pid}')

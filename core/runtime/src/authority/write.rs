@@ -963,6 +963,8 @@ pub(crate) fn agent_access(
     host: &str,
     remove: bool,
 ) -> R<Vec<String>> {
+    // Owner-only for add and remove.
+    super::secret_writes::owner_only(c, auth)?;
     // `kith-auth` lets a trailing newline through (Python's `$`); a name with one, or any control character, is no name
     // for a table key the owner reads back.
     if agent.chars().chain(host.chars()).any(char::is_control) {
@@ -1336,6 +1338,7 @@ pub(crate) fn ledger(
 /// `kith-auth ledger --rm <key>`: that one entry goes, as it is written (a path that moved since must still go). Nothing
 /// removed is an error, never a success.
 pub(crate) fn remove_grant(auth: &mut Value, c: &Ctx, key: &str) -> R<Vec<String>> {
+    super::secret_writes::owner_only(c, auth)?;
     let mut parts = key.splitn(4, ':');
     let (kind, agent, pid, target) = (
         parts.next().unwrap_or_default(),

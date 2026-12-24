@@ -426,6 +426,13 @@ expect "a person with no access to the agent gets no run, so none of it" "$(cd "
 expect "a member has them" "$(doms temp)" "['pypi.org', 'files.pythonhosted.org', 'github.com']"
 "$AUTH" person temp --rm >/dev/null 2>&1
 expect "removing a person leaves the owner's agent-level host alone" "$("$AUTH" agent-access echo --json | grep -c github.com)" 1
+kept_before=$("$AUTH" agent-access echo --json)
+for who in temp guest bot-3f9a1c2e; do
+  expect "$who: may not keep a host" "$(KITH_PERSON=$who "$AUTH" agent-access echo domain new.example.com >/dev/null 2>&1; echo $?)" 2
+  expect "$who: may not remove a kept host" "$(KITH_PERSON=$who "$AUTH" agent-access echo domain github.com --rm >/dev/null 2>&1; echo $?)" 2
+  expect "$who: may not remove a ledger entry" "$(KITH_PERSON=$who "$AUTH" ledger --rm domain:echo:\*:github.com >/dev/null 2>&1; echo $?)" 2
+done
+expect "the refused calls changed nothing" "$("$AUTH" agent-access echo --json)" "$kept_before"
 expect "ledger --rm takes a kept host away" "$("$AUTH" ledger --rm domain:echo:\*:github.com >/dev/null 2>&1; doms guest)" "['pypi.org', 'files.pythonhosted.org']"
 expect "ledger --rm refuses a package-declared host" "$("$AUTH" ledger --rm domain:echo:\*:pypi.org >/dev/null 2>&1; echo $?)" 1
 expect "agent-access --rm of a missing host is quiet" "$("$AUTH" agent-access echo domain nowhere.com --rm >/dev/null 2>&1; echo $?)" 0
