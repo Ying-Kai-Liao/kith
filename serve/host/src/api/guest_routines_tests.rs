@@ -5,10 +5,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::access_core_tests::Core;
+use super::authority::{CoreDown, CoreRefused};
 use super::devices::{Caller, Forbidden, NotAllowed};
-use super::dispatch;
+use super::guest_routines::not_turned;
 use super::rig::Rig;
 use super::roles;
+use super::{dispatch, error_status};
 use crate::store::{Device, DeviceSource};
 use serde_json::{Value, json};
 
@@ -31,7 +33,12 @@ fn put(core: &Core, person: Option<&str>, agent: &str, id: &str) {
     if let Some(who) = person {
         p["caller"] = json!({"person": who});
     }
-    core.ask("schedule.put", p).expect("put");
+    daemon(core, "schedule.put", &p);
+}
+
+/// A `schedule.*` row, which takes no view of the caller's (`Core::ask` adds one).
+fn daemon(core: &Core, method: &str, params: &Value) {
+    crate::core_front::ask(&core.data().folders, method, params).unwrap_or_else(|| panic!("{method}"));
 }
 
 /// Sam has `house` and `money`, on a core that holds authority.
@@ -66,10 +73,10 @@ async fn a_share_reads_off_until_set_and_keeps_its_routines_while_off() {
     assert_eq!(set(&r, "house", "sam", true).await.unwrap(), on, "on twice");
     put(&core, Some("sam"), "house", "tea");
     put(&core, Some("sam"), "house", "walk");
-    write(
+    daemon(
         &core,
         "schedule.setPaused",
-        json!({"agent": "house", "id": "walk", "paused": true, "caller": {"person": "sam"}}),
+        &json!({"agent": "house", "id": "walk", "paused": true, "caller": {"person": "sam"}}),
     );
     // the owner's own job for them has no share number and is not counted
     put(&core, None, "house", "owners");
@@ -95,7 +102,7 @@ async fn only_a_persons_own_share_is_listed_or_set() {
     write(&core, "people.addPerson", json!({"id": "pat"}));
     share(&core, "pat", "house");
     write(&core, "people.addBot", json!({"id": "helper", "of": "sam"}));
-    share(&core, "helper", "house");
+    write(&core, "people.grant", json!({"person": "helper", "agent": "house", "preset": "guest"}));
     write(&core, "people.suspend", json!({"id": "pat"}));
 
     assert_eq!(read(&r, json!({"agent": "house"})).await, [row("house", "sam", false, 0)]);
@@ -116,8 +123,10 @@ async fn only_a_persons_own_share_is_listed_or_set() {
 #[tokio::test]
 async fn a_count_that_cannot_be_read_is_left_out_and_never_zero() {
     let r = Rig::new().await;
-    let _core = start(&r);
-    std::fs::write(r.dir.join("home/agents/house/jobs.json"), "not json").unwrap();
+    let core = start(&r);
+    let jobs = core.data().folders.state.join("agents/house");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(jobs.join("jobs.json"), "not json").unwrap();
     let unknown = json!({"agent": "house", "person": "sam", "on": false});
     assert_eq!(read(&r, json!({})).await, [unknown, row("money", "sam", false, 0)]);
     // the change is made all the same
@@ -162,4 +171,21 @@ async fn the_switch_is_the_owners_alone() {
         }
     }
     assert_eq!(read(&r, json!({"agent": "house"})).await, [row("house", "sam", false, 0)], "nothing changed");
+}
+
+#[test]
+fn a_refusal_of_the_core_is_said_by_the_way_the_switch_was_going() {
+    for (on, sentence) in [
+        (true, "Couldn't turn this on. Try again."),
+        (false, "Couldn't turn this off. The routines are still on. Try again."),
+    ] {
+        let refused = anyhow::Error::new(CoreRefused("house is not shared with sam".to_owned()));
+        let e = not_turned(refused, on);
+        assert_eq!(e.to_string(), sentence);
+        let (_, sent) = error_status(&e);
+        assert_eq!(sent, sentence, "the core's words stay here");
+    }
+    // a lost connection may have made the change: it never claims the routines are still on
+    let down = not_turned(anyhow::Error::new(CoreDown("gone; it may have run".to_owned())), false);
+    assert!(down.is::<CoreDown>() && !down.to_string().contains("still on"));
 }

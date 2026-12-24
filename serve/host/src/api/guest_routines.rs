@@ -9,12 +9,13 @@
 //!
 //! No event goes out for a change, as none does for `setGuestAccounts`: an app reads again when it shows the switch.
 
-use super::authority::{CoreRefused, owner_call};
+use super::authority::{CoreDown, CoreRefused, owner_call};
 use super::devices::{Caller, NotAllowed, Principal, principal};
 use super::{UserError, plain, str_arg};
 use crate::hub::Hub;
 use crate::market::access::{canonical, cut_off};
 use anyhow::{Result, anyhow};
+use kith_kernel::paths::Paths;
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
 
@@ -32,6 +33,9 @@ pub(super) async fn call(hub: &Hub, caller: &Caller, method: &str, b: Value) -> 
         set(str_arg(&b, "agent")?, str_arg(&b, "person")?, on).await?
     }))
 }
+
+const NOT_ON: &str = "Couldn't turn this on. Try again.";
+const NOT_OFF: &str = "Couldn't turn this off. The routines are still on. Try again.";
 
 /// The tables from the core itself, which refuses while auth.json is still the truth: the switch exists only there.
 async fn tables() -> Result<Value> {
@@ -64,16 +68,32 @@ fn listed(view: &Value, agent: Option<&str>, person: Option<&str>) -> Vec<(Strin
     out
 }
 
+/// The daemon's folders. A `schedule.*` row takes no view of the caller's (no home, kernel or env), so `owner_call`,
+/// which adds one, is not the way to it.
+fn folders() -> Paths {
+    #[cfg(test)]
+    if let Some(c) = super::authority::TEST_CORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+        return c.folders.clone();
+    }
+    crate::core_front::process_folders()
+}
+
 /// How many routines `person` keeps under their share of `agent`, switch on or off. `None`: the core would not say
 /// (the agent's folder is away, a jobs.json can't be read). A core that can't be asked at all is an error.
 async fn kept(agent: &str, person: &str) -> Result<Option<usize>> {
-    match owner_call("schedule.jobs", json!({"agent": agent, "caller": {"person": person}}), true).await {
-        Ok(said) => Ok(said["jobs"].as_array().map(Vec::len)),
-        Err(e) if e.is::<CoreRefused>() => {
-            tracing::warn!(error = format!("{e:#}"), "couldn't count a person's routines");
+    let folders = folders();
+    let params = json!({"agent": agent, "caller": {"person": person}});
+    let answer =
+        tokio::task::spawn_blocking(move || crate::core_front::call_owner(&folders, "schedule.jobs", &params, true))
+            .await
+            .map_err(|e| anyhow!(CoreDown(e.to_string())))?;
+    match answer {
+        crate::core_front::Answer::Done(said) => Ok(said["jobs"].as_array().map(Vec::len)),
+        crate::core_front::Answer::Refused(said) => {
+            tracing::warn!(error = %said, "couldn't count a person's routines");
             Ok(None)
         }
-        Err(e) => Err(e),
+        crate::core_front::Answer::Down { why, .. } => Err(anyhow!(CoreDown(why))),
     }
 }
 
@@ -100,6 +120,16 @@ async fn read(agent: Option<&str>, person: Option<&str>) -> Result<Value> {
     Ok(json!({"shares": out}))
 }
 
+/// The core's refusal as the sentence for the way the switch was going. Its own words name ids and its rules, and go to
+/// the log. Any other error passes as it is: a lost connection may have made the change.
+pub(super) fn not_turned(e: anyhow::Error, on: bool) -> anyhow::Error {
+    if !e.is::<CoreRefused>() {
+        return e;
+    }
+    tracing::warn!(error = format!("{e:#}"), "the core refused the routines switch");
+    e.context(plain::Plain(if on { NOT_ON } else { NOT_OFF }))
+}
+
 async fn set(agent: &str, person: &str, on: bool) -> Result<Value> {
     let (who, on) = {
         let _w = crate::api::people::AUTH_WRITES.lock().await;
@@ -110,15 +140,7 @@ async fn set(agent: &str, person: &str, on: bool) -> Result<Value> {
         if !on {
             params["off"] = true.into();
         }
-        let said = owner_call("people.routines", params, false).await.map_err(|e| {
-            // The core's words name ids and its own rules; the app reads one plain sentence.
-            if e.is::<CoreRefused>() {
-                tracing::warn!(error = format!("{e:#}"), "the core refused the routines switch");
-                e.context(plain::Plain(plain::sentence("setGuestRoutines")))
-            } else {
-                e
-            }
-        })?;
+        let said = owner_call("people.routines", params, false).await.map_err(|e| not_turned(e, on))?;
         (who, said["routines"].as_bool().unwrap_or(on))
     };
     // The change is made: a count that can't be had now is left out, never a failed change.
