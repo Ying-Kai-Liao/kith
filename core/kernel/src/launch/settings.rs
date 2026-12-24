@@ -621,6 +621,17 @@ pub fn project_dirs(reg: &Registry, project: &str, user_home: &Path) -> Vec<Stri
 
 // ---- the run
 
+/// The reader cap: an owner's run of an agent that reads other people's text is held to `auto` where `wanted` is bypass,
+/// unless bypass is the owner's own word (`owners_word`). The Mac-wide mode is never that word, on any engine. Any other
+/// mode, and anyone else's (the membership sets it), comes out as it went in.
+fn capped(wanted: &str, owner: bool, reads_others: bool, owners_word: bool) -> &str {
+    if owner && reads_others && !owners_word && wanted == "bypassPermissions" {
+        "auto"
+    } else {
+        wanted
+    }
+}
+
 /// The settings, permission mode, directories and tool allowlist of a launch.
 pub fn build(i: &Input<'_>) -> R<Output> {
     let p = i.paths;
@@ -639,7 +650,8 @@ pub fn build(i: &Input<'_>) -> R<Output> {
 
     // The agent's defaultMode is its author's suggestion: this Mac's choice wins over it, the caller's over both. An owner's
     // run of an agent that reads other people's text never starts in bypass unless the owner typed it at their terminal,
-    // or, with nothing typed, this Mac chose it for the agent and the owner launched it there; anyone else's mode is the
+    // or, with nothing typed, this Mac chose it for the agent and the owner launched it there; the Mac-wide mode never
+    // lifts that, on any engine (it is applied, and capped, where `perm` stays empty below). Anyone else's mode is the
     // membership's.
     let mut perm = i.caller_mode.to_owned();
     let mut macs = false;
@@ -650,9 +662,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     let reads_others = machine::reads_others(&i.pkg.join("capabilities.yaml"));
     let network_open = machine::network_open(&i.pkg.join("capabilities.yaml"));
     let owners_word = i.typed_bypass || (i.owner_via_terminal && macs);
-    if owner && perm == "bypassPermissions" && reads_others && !owners_word {
-        perm = "auto".to_owned();
-    }
+    perm = capped(&perm, owner, reads_others, owners_word).to_owned();
     if !owner {
         perm.clone_from(&m.mode);
         // Their reads are an allowlist (the sandbox's denyRead, and a read hook that blocks when it fails), which Claude Code
@@ -1014,14 +1024,18 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             }
             codex_box = Some(b.codex);
         }
+        // The Mac-wide mode was not there when `perm` was capped above, and no settings carry it for this engine: the
+        // same reader cap, or a host would drop the box on a bypass nobody typed.
         let launch_mode = if perm.is_empty() {
-            Some(machine::global_permission_mode(&p.machine))
+            machine::global_permission_mode(&p.machine)
+                .as_str()
+                .map(|m| capped(m, owner, reads_others, false).to_owned())
         } else {
-            Some(Value::String(perm.clone()))
+            Some(perm.clone())
         };
         return Ok(Output {
             settings: None,
-            permission_mode: launch_mode.and_then(|v| v.as_str().map(str::to_owned)),
+            permission_mode: launch_mode,
             mode_arg: perm.clone(),
             allowed_tools: vec![],
             add_dirs: dirs,
@@ -1237,9 +1251,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         if let Some(cur) = dm.as_str().map(|x| machine::current(x).to_owned()) {
             *dm = Value::String(cur);
         }
-        let cap = owner && reads_others;
-        if cap && dm.as_str() == Some("bypassPermissions") {
-            *dm = Value::String("auto".to_owned());
+        if let Some(x) = dm
+            .as_str()
+            .map(|x| capped(x, owner, reads_others, false).to_owned())
+        {
+            *dm = Value::String(x);
         }
     }
     let run_mode = if perm.is_empty() {

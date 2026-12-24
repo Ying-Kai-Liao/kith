@@ -115,6 +115,8 @@ public final class BotStore {
     public internal(set) var knownMember: Bool?
     /// Bots from outside (Grok and others) on this computer; see `BotGuestStore`.
     @ObservationIgnored public private(set) lazy var botGuests = BotGuestStore(store: self)
+    /// "Use with" choices of Drive sheets closed while Google's page was open; see `OwnAccountKept`.
+    @ObservationIgnored public let ownAccountKept = OwnAccountKept()
     /// The owner's Feed (see `FeedStore`), loaded when its screen appears. Never persisted.
     @ObservationIgnored public private(set) lazy var feed = FeedStore(host: { [weak self] in self?.client }, chats: { [weak self] in self.map { Array($0.bots.values) } ?? [] })
     /// The demos answer a room's reads themselves (and page it small), so nothing talks to a computer.
@@ -155,6 +157,8 @@ public final class BotStore {
     public internal(set) var roomConversations = RoomConversations()
     /// Bots whose older history has been fully paged in.
     public internal(set) var historyComplete: Set<String> = []
+    /// Lost chats whose messages were dropped (see `applyAccess`).
+    @ObservationIgnored var wipedChats: Set<String> = []
     var composerDrafts: [String: String] = [:]
     var sendingTopics: Set<String> = []
     /// The owner's view of each group room's people (stays, and the names behind them), read when a room opens. Never persisted.
@@ -422,7 +426,8 @@ public final class BotStore {
 
 /// A file picked in the composer, sent with the next message.
 public struct OutgoingFile: Identifiable, Sendable {
-    public let id = UUID()
+    /// Set again only for a file read back from `UnsentFiles`, which the saved entry names by this id.
+    public internal(set) var id = UUID()
     public let name: String
     public let data: Data
 

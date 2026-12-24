@@ -38,6 +38,12 @@ public final class AccountStore {
         didSet { if let id = selection?.computerId, !retired { storage.lastComputerId = id } }
     }
 
+    /// Leaves the open chat: `selection` is the app's navigation path (a store's own `selection` only carries requests
+    /// from sheets to the list). Any other chat stays open.
+    func closeChat(_ botId: String, on computerId: ComputerID) {
+        if selection?.botId == botId, selection?.computerId == computerId { selection = nil }
+    }
+
     public var onBotUpdated: (@MainActor (BotReference, Bot) -> Void)?
     public var onConnected: (@MainActor (BotStore) -> Void)?
     public var onSent: (@MainActor (BotReference, Bot, SendProgress) -> Void)?
@@ -153,6 +159,8 @@ public final class AccountStore {
         saved.removeAll { $0.id == id }
         persist()
         close(id)
+        // After the store is retired, so it writes nothing again.
+        UnsentFiles.erase(storage, computer: id)
         accessPolls.removeValue(forKey: id)?.cancel()
         setPending(id, nil)
         if selection?.computerId == id { selection = nil }
