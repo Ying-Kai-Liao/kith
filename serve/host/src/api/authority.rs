@@ -95,10 +95,14 @@ impl CoreData {
     /// This process's view, as `kith people may` sends it.
     pub fn from_process() -> Self {
         // `known_home`, not `process_home`: with HOME unset the account's own home still answers.
-        let home = kith_kernel::paths::known_home().unwrap_or_default();
+        #[cfg(not(test))]
+        let (home, env) = (kith_kernel::paths::known_home().unwrap_or_default(), crate::core_front::caller_env());
+        // A unit test's process has no machine install: its view is the confined home (`kernel::unit_folders`).
+        #[cfg(test)]
+        let (home, env) = crate::kernel::unit_view(crate::core_front::caller_env());
         let folders = crate::kernel::folders(&home);
         let kernel = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
-        Self::new(folders, home, kernel, crate::core_front::caller_env())
+        Self::new(folders, home, kernel, env)
     }
 
     /// The same view with a memo: for the catch-up of one stream, where a hundred entries of one chat are one question.

@@ -135,8 +135,49 @@ pub fn machine_dir(home: &Path) -> PathBuf {
 /// All the kernel's folders for this process (`kith paths`): `KITH_HOME`/`HQ_HOME`, else `~/kith`, else `~/hq`, and
 /// the rest of `kith_paths.py`'s rules. The folder around the kernel is the last fallback for the Kith folder.
 pub fn folders(home: &Path) -> kith_kernel::paths::Paths {
+    #[cfg(test)]
+    if let Some(unit) = unit_folders(home, kith_kernel::paths::known_home().as_deref()) {
+        return unit;
+    }
     let kernel = current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
     kith_kernel::paths::paths(home, &kernel, &kith_kernel::paths::process_env)
+}
+
+/// Unit tests never see this machine's Kith install: the one choke point for every `folders(process_home())` and
+/// `machine_dir(known_home())` caller (the core link, the run mint, the schedule calls, the socket paths). A test that
+/// gives its own home to `folders` keeps it; the process's own home (`real`) becomes a folder of this test process,
+/// shared by its tests as `service::default_data_dir` is, and the variables that would point back out of it are not read.
+#[cfg(test)]
+fn unit_folders(home: &Path, real: Option<&Path>) -> Option<kith_kernel::paths::Paths> {
+    let tmp = unit_home();
+    if real != Some(home) && home != tmp {
+        return None;
+    }
+    Some(kith_kernel::paths::paths(&tmp, &tmp.join("kith/kernel"), &unit_env))
+}
+
+/// The folder of this test process that stands for the machine's home.
+#[cfg(test)]
+fn unit_home() -> PathBuf {
+    std::env::temp_dir().join(format!("kith-unit-home-{}", std::process::id()))
+}
+
+/// The variables that would point back out of [`unit_home`] are not read.
+#[cfg(test)]
+fn unit_env(name: &str) -> Option<String> {
+    let hidden = ["STATE", "HOME", "AGENTS", "MACHINE", "KERNEL", "BIN"];
+    let from_folder_var = hidden.iter().any(|h| name == format!("KITH_{h}") || name == format!("HQ_{h}"));
+    if from_folder_var { None } else { kith_kernel::paths::process_env(name) }
+}
+
+/// The view a test's `CoreData::from_process` sends and resolves with: the confined home and the environment without the
+/// folder variables, so what it sends and what `folders` resolves are the same folders.
+#[cfg(test)]
+pub(crate) fn unit_view(
+    env: serde_json::Map<String, serde_json::Value>,
+) -> (PathBuf, serde_json::Map<String, serde_json::Value>) {
+    let env = env.into_iter().filter(|(k, _)| unit_env(k).is_some()).collect();
+    (unit_home(), env)
 }
 
 /// The Kith folder: `KITH_HOME`/`HQ_HOME`, else `~/kith`, else `~/hq`.
@@ -166,9 +207,16 @@ pub fn current_kernel() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     // The machine folder is found without a kernel (`folders` asks `current_kernel` for its last fallback, which
     // would loop back here), as `folders` itself does when there is none.
-    let machine = kith_kernel::paths::known_home()
-        .map(|h| kith_kernel::paths::paths(&h, &h.join("kith/kernel"), &kith_kernel::paths::process_env).machine);
+    let machine = kith_kernel::paths::known_home().map(|h| machine_without_kernel(&h));
     find_kernel(std::env::var_os(KERNEL_ENV), exe.as_deref(), machine.as_deref())
+}
+
+fn machine_without_kernel(home: &Path) -> PathBuf {
+    #[cfg(test)]
+    if let Some(unit) = unit_folders(home, kith_kernel::paths::known_home().as_deref()) {
+        return unit.machine;
+    }
+    kith_kernel::paths::paths(home, &home.join("kith/kernel"), &kith_kernel::paths::process_env).machine
 }
 
 /// The oldest kith CLI this host runs agents on: this host's own major.minor. The one place that names it.
@@ -341,6 +389,37 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    #[test]
+    fn a_unit_test_never_gets_the_folders_of_the_machines_own_install() {
+        let real = kith_kernel::paths::known_home().unwrap();
+        for p in [crate::core_front::process_folders(), folders(&real)] {
+            for dir in [&p.home, &p.state, &p.machine, &p.agents] {
+                assert!(!dir.starts_with(&real), "{} is under the real home {}", dir.display(), real.display());
+            }
+        }
+        assert!(machine_dir(&real).starts_with(std::env::temp_dir()));
+    }
+
+    #[test]
+    fn a_home_a_test_names_is_kept_and_only_the_process_home_is_confined() {
+        let own = std::env::temp_dir().join(format!("kith-own-home-test-{}", std::process::id()));
+        assert!(unit_folders(&own, Some(Path::new("/some/real/home"))).is_none());
+        assert!(unit_folders(Path::new("/some/real/home"), Some(Path::new("/some/real/home"))).is_some());
+    }
+
+    #[test]
+    fn the_confined_folders_do_not_see_a_switch_in_the_real_home() {
+        // A faked real home with a switched module; the confinement keeps the host out of it.
+        let fake = std::env::temp_dir().join(format!("kith-fake-real-{}", std::process::id()));
+        let switch = fake.join(".kith/core/cutover/schedules.switch");
+        std::fs::create_dir_all(switch.parent().unwrap()).unwrap();
+        std::fs::write(&switch, "").unwrap();
+        let confined = unit_folders(&fake, Some(&fake)).unwrap();
+        assert!(!confined.machine.starts_with(&fake));
+        assert!(!crate::core_front::switch_file_exists(&confined, "schedules"));
+        let _ = std::fs::remove_dir_all(&fake);
     }
 
     #[test]
