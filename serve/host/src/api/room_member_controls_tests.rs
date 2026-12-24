@@ -239,7 +239,9 @@ async fn another_seated_member_can_not_stop_unsend_or_mark_read_for_them() {
     call(&r, &sam, "markRead", json!({"botId": room})).await.unwrap();
     let sams = r.hub.store.room_read_through(&room, "sam");
     assert_eq!(sams, r.hub.store.entry(&first).unwrap().seq);
-    let second = stamped(&r, &room, EntryKind::Agent, &json!({"text": "two", "final": true}), stay);
+    // A line Tom is shown: his seat opened after Sam's stay, and a person sees nothing from before it.
+    let toms_seat = r.hub.store.room_open_seat(&room, "tom").unwrap();
+    let second = stamped(&r, &room, EntryKind::Agent, &json!({"text": "two", "final": true}), toms_seat);
     call(&r, &tom, "markRead", json!({"botId": room})).await.unwrap();
     assert_eq!(r.hub.store.room_read_through(&room, "sam"), sams, "Tom's mark is his own");
     assert_eq!(r.hub.store.room_read_through(&room, "tom"), r.hub.store.entry(&second).unwrap().seq);
