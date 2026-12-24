@@ -155,6 +155,16 @@
         "failed"
       ],
       "unknown": "failed"
+    },
+    "RoutineRunState": {
+      "doc": "Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over.",
+      "values": ["queued", "running", "done", "failed", "skipped", "stopped", "interrupted"],
+      "unknown": "unknown"
+    },
+    "RoomRoutineOp": {
+      "doc": "What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it.",
+      "values": ["pause", "resume", "run", "remove"],
+      "unknown": "pause"
     }
   },
   "types": {
@@ -291,7 +301,7 @@
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
     "Entry": {
-      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.",
+      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').",
       "fields": {
         "id": "string",
         "seq": "int",
@@ -358,6 +368,10 @@
     "Attachment": { "doc": "A sent file.", "fields": { "id": "string", "name": "string?", "size": "int" } },
     "Uploaded": { "doc": "The file, once its last chunk is in; null before.", "fields": { "attachment": "Attachment?" } },
     "UploadChunk": { "doc": "A chunk of a sent file: base64 data, and the file's whole size.", "fields": { "data": "string", "size": "int" } },
+    "CatchUp": {
+      "doc": "A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted.",
+      "fields": { "text": "string", "used": "int", "total": "int" }
+    },
     "ConnectStarted": {
       "doc": "A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now.",
       "fields": {
@@ -588,9 +602,9 @@
       "fields": { "name": "string", "owner": "bool", "you": "bool" }
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?" },
-      "mayOmit": ["agentList", "ownerName", "members", "welcome"]
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).",
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
@@ -1051,6 +1065,59 @@
         "ownAccounts": "bool",
         "dropped": "int"
       }
+    },
+    "RoomRole": {
+      "doc": "A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).",
+      "fields": { "id": "string", "name": "string", "holder": "string?", "reserved": "bool" }
+    },
+    "RoomRoles": {
+      "doc": "The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list.",
+      "fields": { "room": "string", "roles": "[RoomRole]" }
+    },
+    "RoutineSchedule": {
+      "doc": "When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone.",
+      "fields": { "cron": "string?", "trigger": "json?", "tz": "string?" }
+    },
+    "RoutineScheduleDraft": {
+      "doc": "What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both.",
+      "fields": { "cron": "string?", "tz": "string?", "draft": "json?" }
+    },
+    "RoutineLastRun": {
+      "doc": "The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted).",
+      "fields": { "state": "RoutineRunState", "at": "int", "detail": "string?" },
+      "mayOmit": ["detail"]
+    },
+    "RoomRoutine": {
+      "doc": "A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run.",
+      "fields": {
+        "id": "string",
+        "room": "string",
+        "role": "string",
+        "holder": "string?",
+        "name": "string",
+        "task": "string",
+        "schedule": "RoutineSchedule",
+        "paused": "bool",
+        "nextAt": "int?",
+        "lastRun": "RoutineLastRun?"
+      }
+    },
+    "RoomRoutines": {
+      "doc": "The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made.",
+      "fields": { "routines": "[RoomRoutine]" }
+    },
+    "RoomRoutineAnswer": {
+      "doc": "A routine after roomRoutineSave or roomRoutine; null after a remove.",
+      "fields": { "routine": "RoomRoutine?" }
+    },
+    "RoomRoutineRun": {
+      "doc": "One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms).",
+      "fields": { "id": "string", "state": "RoutineRunState", "at": "int", "agent": "string?", "entry": "string?", "detail": "string?" },
+      "mayOmit": ["detail"]
+    },
+    "RoomRoutineRuns": {
+      "doc": "The runs of one group routine, newest first.",
+      "fields": { "runs": "[RoomRoutineRun]" }
     }
   },
   "methods": {
@@ -1073,7 +1140,7 @@
       "result": "BotAnswer"
     },
     "send": {
-      "doc": "A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.",
+      "doc": "A message in their own chat, or in a group room they are in (text, their own uploads as attachments, a reply in a thread of the room (threadId, a message of the main chat they are shown), and pasted; newTask is accepted and means nothing there, a room has no tasks; no project or folder). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.",
       "who": ["member"],
       "params": {
         "botId": "string",
@@ -1109,25 +1176,25 @@
       "result": "Entries"
     },
     "newSession": {
-      "doc": "The agent starts a new session.",
+      "doc": "The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.",
       "who": ["member"],
       "params": { "botId": "string" },
       "result": "Empty"
     },
     "unsend": {
-      "doc": "Takes back a message that still waits for its turn.",
+      "doc": "Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.",
       "who": ["member"],
       "params": { "botId": "string", "entryId": "string" },
       "result": "MaybeEntry"
     },
     "markRead": {
-      "doc": "Marks the chat read, or the thread threadId; all marks every place.",
+      "doc": "Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.",
       "who": ["member"],
       "params": { "botId": "string", "threadId": "string?", "all": "bool?" },
       "result": "Empty"
     },
     "stop": {
-      "doc": "Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere.",
+      "doc": "Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere. In a group room they are in: only the turns their own messages started (or asked of an agent for them); the owner's and other people's go on.",
       "who": ["member"],
       "params": { "botId": "string", "threadId": "string?", "all": "bool?" },
       "result": "Empty"
@@ -1169,6 +1236,12 @@
       "who": ["member"],
       "params": { "botId": "string", "uploadId": "string", "offset": "int?" },
       "result": "UploadChunk"
+    },
+    "catchUp": {
+      "doc": "What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.",
+      "who": ["member"],
+      "params": { "botId": "string", "after": "int" },
+      "result": "CatchUp"
     },
     "react": {
       "doc": "Toggles one emoji on an entry of their own chat, or on a message they are shown in a group room they are in.",
@@ -1747,6 +1820,42 @@
         "on": "bool"
       },
       "result": "GuestAccountsSet"
+    },
+    "setRoomRole": {
+      "doc": "Seats an agent in a role of a group room, or (agent null) leaves the role without a holder. role is a name of 1 to 40 characters, trimmed, unique in the room whatever its case; the agent is one of the room's own Kith agents (its bot id, its agent name or its name). One holder per role; an agent may hold several roles. The role lead is the room's lead and goes through the rules of setRoomLead (refused while the room has a goal in progress). Answers the room's roles. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "role": "string", "agent": "string?" },
+      "result": "RoomRoles"
+    },
+    "roomRoles": {
+      "doc": "The roles of a group room and who holds them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string" },
+      "result": "RoomRoles"
+    },
+    "roomRoutines": {
+      "doc": "Group routines with their last runs, for one room or (no room) every room: group info and You > Routines. Until the host runs group routines this fails with 'Group routines are not available yet', and an app hides the section on that answer. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string?" },
+      "result": "RoomRoutines"
+    },
+    "roomRoutineSave": {
+      "doc": "Makes a group routine (no id) or changes one (its id): the role it is for, a name (1 to 80 characters), the task (what the agent is asked, 1 to 4000 characters) and its schedule, a draft as kithScheduleSave takes. Answers the routine. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string?", "role": "string", "name": "string", "task": "string", "schedule": "RoutineScheduleDraft" },
+      "result": "RoomRoutineAnswer"
+    },
+    "roomRoutine": {
+      "doc": "Pauses, resumes, runs now or removes a group routine. Answers the routine, null after a remove. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string", "op": "RoomRoutineOp" },
+      "result": "RoomRoutineAnswer"
+    },
+    "roomRoutineRuns": {
+      "doc": "The runs of one group routine, newest first (limit defaults to 20, at most 100). Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.",
+      "who": ["owner"],
+      "params": { "room": "string", "id": "string", "limit": "int?" },
+      "result": "RoomRoutineRuns"
     }
   }
 }

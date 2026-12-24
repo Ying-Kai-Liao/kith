@@ -18,6 +18,15 @@ pub fn readable(hub: &Hub, basis: &RoomBasis, stays: &[Stay], lines: Vec<Entry>)
     lines.into_iter().filter(|e| basis.may_read(stays, &e.kind, gens.get(&e.id).copied(), e.seq)).collect()
 }
 
+/// What the agent `me` may be told of `lines`, for its prompt and for a new session's preface alike: what a turn at `basis`
+/// may read (`readable`), without a message held for `me` until the owner allows it (`room_hold`). One place, so a filter
+/// added for the one cannot be forgotten in the other.
+pub fn readable_for(hub: &Hub, basis: &RoomBasis, stays: &[Stay], me: &str, lines: Vec<Entry>) -> Vec<Entry> {
+    let mut lines = readable(hub, basis, stays, lines);
+    lines.retain(|e| !super::room_hold::held_for(e, me));
+    lines
+}
+
 /// Whether the conversation can go on: `None` when every line of `trigger` (what this round answers) is readable under
 /// this step's basis and its author is still in the room. Otherwise it ends, and `Some(text)` is the line its author
 /// gets back (no `@` in it, so it wakes nobody), `Some(None)` when it ends without one (its author left).

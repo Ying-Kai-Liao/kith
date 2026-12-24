@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "c32943c2a1fe5b2cf9dc280eac5a841ba8cbfa9d44bbe9fd8a3777bc6f108c52";
+pub const CONTRACT_SHA256: &str = "11bcf9549f95e9d1bb468d4a1aa223b6b5d198fb9d161dd9de49a5bc156ff0e6";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -776,6 +776,70 @@ impl OwnAccountState {
     }
 }
 
+/// Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RoutineRunState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "skipped")]
+    Skipped,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl RoutineRunState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+            Self::Stopped => "stopped",
+            Self::Interrupted => "interrupted",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RoomRoutineOp {
+    #[serde(rename = "resume")]
+    Resume,
+    #[serde(rename = "run")]
+    Run,
+    #[serde(rename = "remove")]
+    Remove,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "pause", other)]
+    Pause,
+}
+
+impl RoomRoutineOp {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Run => "run",
+            Self::Remove => "remove",
+        }
+    }
+}
+
 /// An answer with nothing in it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Empty {}
@@ -983,7 +1047,7 @@ pub struct BotAnswer {
     pub bot: Bot,
 }
 
-/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -1114,6 +1178,15 @@ pub struct Uploaded {
 pub struct UploadChunk {
     pub data: String,
     pub size: i64,
+}
+
+/// A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatchUp {
+    pub text: String,
+    pub used: i64,
+    pub total: i64,
 }
 
 /// A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now.
@@ -1586,7 +1659,7 @@ pub struct MyRoomMember {
     pub you: bool,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1602,6 +1675,8 @@ pub struct MyRoom {
     pub members: Option<Vec<MyRoomMember>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub welcome: Option<Welcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<i64>,
 }
 
 /// The group rooms a person is in right now.
@@ -2460,6 +2535,115 @@ pub struct GuestAccountsSet {
     pub dropped: i64,
 }
 
+/// A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRole {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
+    pub reserved: bool,
+}
+
+/// The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoles {
+    pub room: String,
+    pub roles: Vec<RoomRole>,
+}
+
+/// When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineSchedule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
+}
+
+/// What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineScheduleDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<serde_json::Value>,
+}
+
+/// The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineLastRun {
+    pub state: RoutineRunState,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutine {
+    pub id: String,
+    pub room: String,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
+    pub name: String,
+    pub task: String,
+    pub schedule: RoutineSchedule,
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RoutineLastRun>,
+}
+
+/// The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutines {
+    pub routines: Vec<RoomRoutine>,
+}
+
+/// A routine after roomRoutineSave or roomRoutine; null after a remove.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<RoomRoutine>,
+}
+
+/// One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineRun {
+    pub id: String,
+    pub state: RoutineRunState,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// The runs of one group routine, newest first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineRuns {
+    pub runs: Vec<RoomRoutineRun>,
+}
+
 /// What `hello` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct HelloParams {}
@@ -2619,6 +2803,14 @@ pub struct ReadUploadParams {
     pub upload_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<i64>,
+}
+
+/// What `catchUp` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatchUpParams {
+    pub bot_id: String,
+    pub after: i64,
 }
 
 /// What `react` takes.
@@ -3335,6 +3527,63 @@ pub struct SetGuestAccountsParams {
     pub on: bool,
 }
 
+/// What `setRoomRole` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SetRoomRoleParams {
+    pub room: String,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// What `roomRoles` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRolesParams {
+    pub room: String,
+}
+
+/// What `roomRoutines` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutinesParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+}
+
+/// What `roomRoutineSave` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineSaveParams {
+    pub room: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub role: String,
+    pub name: String,
+    pub task: String,
+    pub schedule: RoutineScheduleDraft,
+}
+
+/// What `roomRoutine` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineParams {
+    pub room: String,
+    pub id: String,
+    pub op: RoomRoutineOp,
+}
+
+/// What `roomRoutineRuns` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRoutineRunsParams {
+    pub room: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
 /// Each method's name, as called.
 pub mod method {
     /// The connection handshake; answered to a member or a bot without paths, addresses, backends or screen state, with the agents they hold.
@@ -3343,19 +3592,19 @@ pub mod method {
     pub const KITH_INFO: &str = "kithInfo";
     /// Their own chat with an agent they hold, one per agent: made on first use.
     pub const START_CHAT: &str = "startChat";
-    /// A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.
+    /// A message in their own chat, or in a group room they are in (text, their own uploads as attachments, a reply in a thread of the room (threadId, a message of the main chat they are shown), and pasted; newTask is accepted and means nothing there, a room has no tasks; no project or folder). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.
     pub const SEND: &str = "send";
     /// A thread's replies (its newest 500); the root is in the main chat. In a group room they are in: only the messages from their stay on.
     pub const THREAD: &str = "thread";
     /// A page of the main chat, newest first before beforeSeq. In a group room they are in: only the messages from their stay on, with no folder or conversation.
     pub const HISTORY: &str = "history";
-    /// The agent starts a new session.
+    /// The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.
     pub const NEW_SESSION: &str = "newSession";
-    /// Takes back a message that still waits for its turn.
+    /// Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.
     pub const UNSEND: &str = "unsend";
-    /// Marks the chat read, or the thread threadId; all marks every place.
+    /// Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.
     pub const MARK_READ: &str = "markRead";
-    /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere.
+    /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere. In a group room they are in: only the turns their own messages started (or asked of an agent for them); the owner's and other people's go on.
     pub const STOP: &str = "stop";
     /// Stores this phone's push tickets on its own device row. A member needs it or their phone can't be alerted: the key is the caller's, relay is ignored (where pushes go is the owner's), and a ticket another device holds is refused.
     pub const REGISTER_DEVICE: &str = "registerDevice";
@@ -3365,6 +3614,8 @@ pub mod method {
     pub const UPLOAD: &str = "upload";
     /// A sent file, back in chunks (chat previews on other devices).
     pub const READ_UPLOAD: &str = "readUpload";
+    /// What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.
+    pub const CATCH_UP: &str = "catchUp";
     /// Toggles one emoji on an entry of their own chat, or on a message they are shown in a group room they are in.
     pub const REACT: &str = "react";
     /// Answers an agent's permission card in their own chat; only a member of that agent may (a guest's go to the owner).
@@ -3539,13 +3790,25 @@ pub mod method {
     pub const GUEST_ACCOUNTS: &str = "guestAccounts";
     /// The owner's switch for one share: may the guest use their own accounts on this agent. Off takes the guest's rows for it away at once; on again does not bring them back.
     pub const SET_GUEST_ACCOUNTS: &str = "setGuestAccounts";
+    /// Seats an agent in a role of a group room, or (agent null) leaves the role without a holder. role is a name of 1 to 40 characters, trimmed, unique in the room whatever its case; the agent is one of the room's own Kith agents (its bot id, its agent name or its name). One holder per role; an agent may hold several roles. The role lead is the room's lead and goes through the rules of setRoomLead (refused while the room has a goal in progress). Answers the room's roles. The owner's alone.
+    pub const SET_ROOM_ROLE: &str = "setRoomRole";
+    /// The roles of a group room and who holds them. The owner's alone.
+    pub const ROOM_ROLES: &str = "roomRoles";
+    /// Group routines with their last runs, for one room or (no room) every room: group info and You > Routines. Until the host runs group routines this fails with 'Group routines are not available yet', and an app hides the section on that answer. The owner's alone.
+    pub const ROOM_ROUTINES: &str = "roomRoutines";
+    /// Makes a group routine (no id) or changes one (its id): the role it is for, a name (1 to 80 characters), the task (what the agent is asked, 1 to 4000 characters) and its schedule, a draft as kithScheduleSave takes. Answers the routine. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.
+    pub const ROOM_ROUTINE_SAVE: &str = "roomRoutineSave";
+    /// Pauses, resumes, runs now or removes a group routine. Answers the routine, null after a remove. Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.
+    pub const ROOM_ROUTINE: &str = "roomRoutine";
+    /// The runs of one group routine, newest first (limit defaults to 20, at most 100). Fails with 'Group routines are not available yet' until the host runs them. The owner's alone.
+    pub const ROOM_ROUTINE_RUNS: &str = "roomRoutineRuns";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -3591,6 +3854,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "SectionSource", values: &["blocks"], unknown: "unknown" },
         crate::check::EnumSchema { name: "SectionState", values: &["filled", "empty"], unknown: "empty" },
         crate::check::EnumSchema { name: "OwnAccountState", values: &["connected", "connecting", "signedOut", "failed"], unknown: "failed" },
+        crate::check::EnumSchema { name: "RoutineRunState", values: &["queued", "running", "done", "failed", "skipped", "stopped", "interrupted"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "RoomRoutineOp", values: &["pause", "resume", "run", "remove"], unknown: "pause" },
     ],
     types: &[
         crate::check::TypeSchema { name: "Empty", fields: &[], may_omit: &[] },
@@ -3615,6 +3880,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Attachment", fields: &[("id", "string"), ("name", "string?"), ("size", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "Uploaded", fields: &[("attachment", "Attachment?")], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadChunk", fields: &[("data", "string"), ("size", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "CatchUp", fields: &[("text", "string"), ("used", "int"), ("total", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ConnectStarted", fields: &[("status", "ConnectStartStatus"), ("url", "string?"), ("mode", "string?"), ("fields", "json?"), ("entry", "Entry?")], may_omit: &["url", "mode", "fields", "entry"] },
         crate::check::TypeSchema { name: "PermissionAnswered", fields: &[("closed", "bool?")], may_omit: &["closed"] },
         crate::check::TypeSchema { name: "Project", fields: &[("id", "string"), ("name", "string?"), ("path", "string?"), ("paths", "[string]?"), ("parent", "string?"), ("exists", "bool?")], may_omit: &["name", "path", "paths", "parent", "exists"] },
@@ -3657,7 +3923,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Welcome", fields: &[("ownerName", "string?"), ("items", "[WelcomeItem]"), ("starters", "[string]")], may_omit: &["ownerName"] },
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?")], may_omit: &["addedBy"] },
         crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?")], may_omit: &["agentList", "ownerName", "members", "welcome"] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },
@@ -3733,6 +3999,16 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "GuestShare", fields: &[("agent", "string"), ("person", "string"), ("ownAccounts", "bool"), ("services", "[string]")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccounts", fields: &[("shares", "[GuestShare]")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccountsSet", fields: &[("person", "string"), ("ownAccounts", "bool"), ("dropped", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRole", fields: &[("id", "string"), ("name", "string"), ("holder", "string?"), ("reserved", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoles", fields: &[("room", "string"), ("roles", "[RoomRole]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoutineSchedule", fields: &[("cron", "string?"), ("trigger", "json?"), ("tz", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoutineScheduleDraft", fields: &[("cron", "string?"), ("tz", "string?"), ("draft", "json?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoutineLastRun", fields: &[("state", "RoutineRunState"), ("at", "int"), ("detail", "string?")], may_omit: &["detail"] },
+        crate::check::TypeSchema { name: "RoomRoutine", fields: &[("id", "string"), ("room", "string"), ("role", "string"), ("holder", "string?"), ("name", "string"), ("task", "string"), ("schedule", "RoutineSchedule"), ("paused", "bool"), ("nextAt", "int?"), ("lastRun", "RoutineLastRun?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutines", fields: &[("routines", "[RoomRoutine]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutineAnswer", fields: &[("routine", "RoomRoutine?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutineRun", fields: &[("id", "string"), ("state", "RoutineRunState"), ("at", "int"), ("agent", "string?"), ("entry", "string?"), ("detail", "string?")], may_omit: &["detail"] },
+        crate::check::TypeSchema { name: "RoomRoutineRuns", fields: &[("runs", "[RoomRoutineRun]")], may_omit: &[] },
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StartChatParams", fields: &[("agent", "string")], may_omit: &[] },
@@ -3747,6 +4023,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "UnregisterDeviceParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("name", "string"), ("data", "string"), ("offset", "int?"), ("done", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReadUploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("offset", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "CatchUpParams", fields: &[("botId", "string"), ("after", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReactParams", fields: &[("entryId", "string"), ("emoji", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RespondPermissionParams", fields: &[("entryId", "string"), ("optionId", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "EditHandoffParams", fields: &[("entryId", "string"), ("text", "string")], may_omit: &[] },
@@ -3834,6 +4111,12 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyAccountDisconnectParams", fields: &[("connector", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccountsParams", fields: &[("agent", "string?"), ("person", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "SetGuestAccountsParams", fields: &[("agent", "string"), ("person", "string"), ("on", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "SetRoomRoleParams", fields: &[("room", "string"), ("role", "string"), ("agent", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRolesParams", fields: &[("room", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutinesParams", fields: &[("room", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutineSaveParams", fields: &[("room", "string"), ("id", "string?"), ("role", "string"), ("name", "string"), ("task", "string"), ("schedule", "RoutineScheduleDraft")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutineParams", fields: &[("room", "string"), ("id", "string"), ("op", "RoomRoutineOp")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomRoutineRunsParams", fields: &[("room", "string"), ("id", "string"), ("limit", "int?")], may_omit: &[] },
     ],
     unions: &[
     ],
@@ -3852,6 +4135,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "unregisterDevice", who: &["member"], params: "UnregisterDeviceParams", result: "Empty" },
         crate::check::MethodSchema { name: "upload", who: &["member"], params: "UploadParams", result: "Uploaded" },
         crate::check::MethodSchema { name: "readUpload", who: &["member"], params: "ReadUploadParams", result: "UploadChunk" },
+        crate::check::MethodSchema { name: "catchUp", who: &["member"], params: "CatchUpParams", result: "CatchUp" },
         crate::check::MethodSchema { name: "react", who: &["member"], params: "ReactParams", result: "EntryAnswer" },
         crate::check::MethodSchema { name: "respondPermission", who: &["member"], params: "RespondPermissionParams", result: "PermissionAnswered" },
         crate::check::MethodSchema { name: "editHandoff", who: &["member"], params: "EditHandoffParams", result: "MaybeEntry" },
@@ -3939,6 +4223,12 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "myAccountDisconnect", who: &["member"], params: "MyAccountDisconnectParams", result: "MyAccountDone" },
         crate::check::MethodSchema { name: "guestAccounts", who: &["owner"], params: "GuestAccountsParams", result: "GuestAccounts" },
         crate::check::MethodSchema { name: "setGuestAccounts", who: &["owner"], params: "SetGuestAccountsParams", result: "GuestAccountsSet" },
+        crate::check::MethodSchema { name: "setRoomRole", who: &["owner"], params: "SetRoomRoleParams", result: "RoomRoles" },
+        crate::check::MethodSchema { name: "roomRoles", who: &["owner"], params: "RoomRolesParams", result: "RoomRoles" },
+        crate::check::MethodSchema { name: "roomRoutines", who: &["owner"], params: "RoomRoutinesParams", result: "RoomRoutines" },
+        crate::check::MethodSchema { name: "roomRoutineSave", who: &["owner"], params: "RoomRoutineSaveParams", result: "RoomRoutineAnswer" },
+        crate::check::MethodSchema { name: "roomRoutine", who: &["owner"], params: "RoomRoutineParams", result: "RoomRoutineAnswer" },
+        crate::check::MethodSchema { name: "roomRoutineRuns", who: &["owner"], params: "RoomRoutineRunsParams", result: "RoomRoutineRuns" },
     ],
     imports: &[("blocks", &crate::blocks::SCHEMA)],
 };
@@ -3968,6 +4258,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Attachment" => serde_json::from_value::<Attachment>(value).map(drop),
         "Uploaded" => serde_json::from_value::<Uploaded>(value).map(drop),
         "UploadChunk" => serde_json::from_value::<UploadChunk>(value).map(drop),
+        "CatchUp" => serde_json::from_value::<CatchUp>(value).map(drop),
         "ConnectStarted" => serde_json::from_value::<ConnectStarted>(value).map(drop),
         "PermissionAnswered" => serde_json::from_value::<PermissionAnswered>(value).map(drop),
         "Project" => serde_json::from_value::<Project>(value).map(drop),
@@ -4086,6 +4377,16 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "GuestShare" => serde_json::from_value::<GuestShare>(value).map(drop),
         "GuestAccounts" => serde_json::from_value::<GuestAccounts>(value).map(drop),
         "GuestAccountsSet" => serde_json::from_value::<GuestAccountsSet>(value).map(drop),
+        "RoomRole" => serde_json::from_value::<RoomRole>(value).map(drop),
+        "RoomRoles" => serde_json::from_value::<RoomRoles>(value).map(drop),
+        "RoutineSchedule" => serde_json::from_value::<RoutineSchedule>(value).map(drop),
+        "RoutineScheduleDraft" => serde_json::from_value::<RoutineScheduleDraft>(value).map(drop),
+        "RoutineLastRun" => serde_json::from_value::<RoutineLastRun>(value).map(drop),
+        "RoomRoutine" => serde_json::from_value::<RoomRoutine>(value).map(drop),
+        "RoomRoutines" => serde_json::from_value::<RoomRoutines>(value).map(drop),
+        "RoomRoutineAnswer" => serde_json::from_value::<RoomRoutineAnswer>(value).map(drop),
+        "RoomRoutineRun" => serde_json::from_value::<RoomRoutineRun>(value).map(drop),
+        "RoomRoutineRuns" => serde_json::from_value::<RoomRoutineRuns>(value).map(drop),
         "HelloParams" => serde_json::from_value::<HelloParams>(value).map(drop),
         "KithInfoParams" => serde_json::from_value::<KithInfoParams>(value).map(drop),
         "StartChatParams" => serde_json::from_value::<StartChatParams>(value).map(drop),
@@ -4100,6 +4401,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "UnregisterDeviceParams" => serde_json::from_value::<UnregisterDeviceParams>(value).map(drop),
         "UploadParams" => serde_json::from_value::<UploadParams>(value).map(drop),
         "ReadUploadParams" => serde_json::from_value::<ReadUploadParams>(value).map(drop),
+        "CatchUpParams" => serde_json::from_value::<CatchUpParams>(value).map(drop),
         "ReactParams" => serde_json::from_value::<ReactParams>(value).map(drop),
         "RespondPermissionParams" => serde_json::from_value::<RespondPermissionParams>(value).map(drop),
         "EditHandoffParams" => serde_json::from_value::<EditHandoffParams>(value).map(drop),
@@ -4187,6 +4489,12 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "MyAccountDisconnectParams" => serde_json::from_value::<MyAccountDisconnectParams>(value).map(drop),
         "GuestAccountsParams" => serde_json::from_value::<GuestAccountsParams>(value).map(drop),
         "SetGuestAccountsParams" => serde_json::from_value::<SetGuestAccountsParams>(value).map(drop),
+        "SetRoomRoleParams" => serde_json::from_value::<SetRoomRoleParams>(value).map(drop),
+        "RoomRolesParams" => serde_json::from_value::<RoomRolesParams>(value).map(drop),
+        "RoomRoutinesParams" => serde_json::from_value::<RoomRoutinesParams>(value).map(drop),
+        "RoomRoutineSaveParams" => serde_json::from_value::<RoomRoutineSaveParams>(value).map(drop),
+        "RoomRoutineParams" => serde_json::from_value::<RoomRoutineParams>(value).map(drop),
+        "RoomRoutineRunsParams" => serde_json::from_value::<RoomRoutineRunsParams>(value).map(drop),
         _ => return None,
     })
 }

@@ -1,0 +1,66 @@
+{
+  "method": "roomRoutines",
+  "type": "RoomRoutines",
+  "body": {
+    "routines": [
+      {
+        "id": "daily-brief",
+        "room": "room1",
+        "role": "reporter",
+        "holder": "bot-scribe",
+        "name": "Daily brief",
+        "task": "Post a short summary of yesterday's work.",
+        "schedule": {
+          "cron": "0 9 * * 1-5",
+          "trigger": null,
+          "tz": "Australia/Sydney"
+        },
+        "paused": false,
+        "nextAt": 1766440800000,
+        "lastRun": {
+          "state": "done",
+          "at": 1766354400000
+        }
+      },
+      {
+        "id": "hourly-check",
+        "room": "room1",
+        "role": "reviewer",
+        "holder": null,
+        "name": "Hourly check",
+        "task": "Look for stuck pull requests.",
+        "schedule": {
+          "cron": null,
+          "trigger": {
+            "type": "interval",
+            "every": 3600
+          },
+          "tz": null
+        },
+        "paused": true,
+        "nextAt": null,
+        "lastRun": {
+          "state": "skipped",
+          "at": 1766354400000,
+          "detail": "Nobody holds the role Reviewer."
+        }
+      },
+      {
+        "id": "weekly-wrap",
+        "room": "room2",
+        "role": "lead",
+        "holder": "bot-planner",
+        "name": "Weekly wrap",
+        "task": "Write up the week.",
+        "schedule": {
+          "cron": "0 17 * * 5",
+          "trigger": null,
+          "tz": null
+        },
+        "paused": false,
+        "nextAt": 1766736000000,
+        "lastRun": null
+      }
+    ]
+  }
+}

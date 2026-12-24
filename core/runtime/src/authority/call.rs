@@ -15,6 +15,7 @@ use super::people_json;
 use super::requests;
 use super::revoke::{self, Life};
 use super::rooms;
+use super::routines;
 use super::secret_closing::{self, Target};
 use super::secret_writes;
 use super::store;
@@ -79,6 +80,7 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.secretReopen"
             | "people.secretRepoint"
             | "people.ownAccounts"
+            | "people.routines"
             | "people.ownProfileCreate"
             | "people.ownAccountUse"
             | "people.ownAccountUnuse"
@@ -110,6 +112,7 @@ fn routed_write(method: &str) -> bool {
             | "people.secretReopen"
             | "people.secretRepoint"
             | "people.ownAccounts"
+            | "people.routines"
             | "people.ownProfileCreate"
             | "people.ownAccountUse"
             | "people.ownAccountUnuse"
@@ -315,16 +318,17 @@ fn removal_only(method: &str, params: &Value) -> bool {
             | "people.secretClose"
             | "people.secretDrop"
             | "people.secretUnset"
-    ) || (switch(params, "remove")
-        && matches!(
-            method,
-            "people.access"
-                | "people.helper"
-                | "people.job"
-                | "people.agentAccess"
-                | "people.roomGrant"
-                | "people.secretShare"
-        ))
+    ) || (method == "people.routines" && switch(params, "off"))
+        || (switch(params, "remove")
+            && matches!(
+                method,
+                "people.access"
+                    | "people.helper"
+                    | "people.job"
+                    | "people.agentAccess"
+                    | "people.roomGrant"
+                    | "people.secretShare"
+            ))
 }
 
 /// The methods that only look, which the host's guard marks with `viaSwitch` (`CoreMethod::marked`, `core_verdict`).
@@ -1303,6 +1307,13 @@ pub(super) fn write_in(
             word(params, "browser"),
         ),
         "people.ownAccounts" => own_accounts::own_accounts_set(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            !switch(params, "off"),
+        ),
+        "people.routines" => routines::routines_set(
             a,
             c,
             need(params, "agent")?,

@@ -792,6 +792,36 @@ fn only_the_host_principal_calls_the_sync_lease_writes() {
     }
 }
 
+/// The owner's switch on a share: a member, a bot and a run token are refused before the rules are asked.
+#[test]
+fn only_the_owner_principal_calls_people_routines() {
+    let (_t, m) = machine();
+    let c = open(&Layout::new(&m));
+    let params = serde_json::json!({"agent": "echo", "person": "ann", "viaSwitch": true});
+    for other in [
+        kith_api::Principal::Member,
+        kith_api::Principal::Bot,
+        kith_api::Principal::RunToken,
+    ] {
+        for off in [false, true] {
+            let mut p = params.clone();
+            p["off"] = off.into();
+            assert!(
+                matches!(
+                    c.call(other, "people.routines", &p),
+                    Err(Error::NotAllowed(_))
+                ),
+                "{} off={off}",
+                other.name()
+            );
+        }
+    }
+    assert!(!matches!(
+        c.call(kith_api::Principal::Owner, "people.routines", &params),
+        Err(Error::NotAllowed(_))
+    ));
+}
+
 #[test]
 fn the_m2_stub_rows_answer_not_served_so_the_caller_falls_back() {
     let (_t, m) = machine();
@@ -1098,6 +1128,7 @@ mod embedded_authority {
             "people.secretReopen",
             "people.secretBrowser",
             "people.ownAccounts",
+            "people.routines",
             "people.ownProfileCreate",
             "people.ownAccountUse",
             "people.ownAccountUnuse",

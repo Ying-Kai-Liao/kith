@@ -341,7 +341,8 @@ pub fn plan_in(
         if room_run {
             env.insert(
                 "KITH_COST_PERSON".to_owned(),
-                if spend_who.is_empty() {
+                // `*`: nobody seated asked, so the owner pays and it is written under them.
+                if spend_who.is_empty() || spend_who == super::room::NOBODY {
                     "owner".to_owned()
                 } else {
                     spend_who.clone()
