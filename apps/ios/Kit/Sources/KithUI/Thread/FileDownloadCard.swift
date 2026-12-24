@@ -40,10 +40,15 @@ struct FileDownloadCard: View {
         let size = ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)
         switch state {
         case .downloading(let received): return "\(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) of \(size)"
-        case .failed(let message): return "\(message) Tap to retry."
+        case .failed(let message, let retry): return Self.failureText(message, retry: retry)
         case .saved: return "\(size) · Downloaded"
         case nil: return size
         }
+    }
+
+    /// The host's sentence alone when trying again can't help; otherwise the hint that a tap starts over.
+    static func failureText(_ message: String, retry: Bool) -> String {
+        retry ? "\(message) Tap to retry." : message
     }
 }
 

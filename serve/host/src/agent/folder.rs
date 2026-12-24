@@ -206,6 +206,13 @@ pub fn for_person_run(
     for_room_person(target, if in_group_room { room_projects } else { Some(own) }, fallback)
 }
 
+/// [`for_person_run`] in `person`'s own chat, on what they have now. Someone with no person row (a bot guest) has
+/// nothing, so their run is told no project.
+pub async fn for_own_chat(store: &Store, target: &Target, person: &str, fallback: &str) -> Target {
+    let own = crate::agent::project_access::allowed(store, person).await;
+    for_person_run(target, false, None, &own, fallback)
+}
+
 /// The place's folder as clients read it: `{kind: project|folder|workspace, project?, path, name, inherited}`.
 /// `path` is null while the project's folder is unknown (no list yet), and `missing` is true when it has none here.
 pub fn describe(eff: &Effective, cfg: &BotConfig, projects: &[Project]) -> Value {
@@ -643,6 +650,14 @@ mod tests {
         assert_eq!(for_room_person(&site, Some(&both), "/agents/echo"), site_again);
         let folder = || Target { cwd: "/tmp/x".into(), project: None, explicit: true, notice: None };
         assert_eq!(for_room_person(&folder(), None, "/agents/echo"), folder(), "a picked folder is no project");
+    }
+
+    #[tokio::test]
+    async fn a_person_with_no_row_is_told_no_project() {
+        let store = temp_store();
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        assert_eq!(for_own_chat(&store, &site, "bot-3f9a1c2e", "/agents/echo").await, plain);
     }
 
     #[test]

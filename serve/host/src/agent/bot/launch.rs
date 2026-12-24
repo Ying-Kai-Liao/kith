@@ -76,8 +76,9 @@ pub(crate) fn timed_out(e: &anyhow::Error) -> bool {
 
 fn model_error(model: &str, e: anyhow::Error) -> anyhow::Error {
     tracing::warn!(model, error = format!("{e:#}"), "couldn't set model");
-    if timed_out(&e) {
-        // Kept as it is, so the caller can tell the agent is gone.
+    let exited = e.downcast_ref::<acp::Failure>().is_some_and(|f| f.kind == acp::FailureKind::Exited);
+    if exited || timed_out(&e) {
+        // A timeout or an exit: kept as it is, so the caller can tell the agent is gone.
         return e.context(format!("Couldn't select model {model}"));
     }
     anyhow!("Couldn't select model {model}: {e:#}")

@@ -56,7 +56,7 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
     match &asker {
         // Same refusal as the listing: the agents there are, named. A person is told none of them.
         None => drop(known_agent(&paths, Some(agent))?),
-        Some(_) => person::known_agent(&paths, agent)?,
+        Some(who) => person::reachable(core.conn(), &paths, agent, who)?,
     }
     // An unmounted agents folder knows no agent, and the write would make the folder: refuse, as the listing says it is off.
     if !paths.agents.is_dir() {
@@ -101,11 +101,11 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
             let out = edit(&paths, agent, |jobs| {
                 // The share is read here, under the jobs lock, never taken from the call.
                 if let Some(who) = &asker {
-                    let pair = person::pair(core.conn(), agent, who)?
-                        .filter(|p| p.on)
-                        .ok_or_else(|| {
-                            Error::Refused(format!("kith-core: schedule: {}", person::NOT_ON))
-                        })?;
+                    let pair = person::shared(core.conn(), agent, who)?;
+                    if !pair.on {
+                        let why = format!("kith-core: schedule: {}", person::NOT_ON);
+                        return Err(Error::Refused(why));
+                    }
                     pair.own(&mut job, jobs, &paths.machine)?;
                     id = text_of(&job, "id");
                 } else if jobs
@@ -461,9 +461,7 @@ fn locate(
 ) -> Result<usize> {
     match asker {
         None => find(jobs, agent, id),
-        Some(who) => person::pair(core.conn(), agent, who)?
-            .ok_or_else(|| person::no_job(id))?
-            .find(jobs, &paths.machine, id),
+        Some(who) => person::shared(core.conn(), agent, who)?.find(jobs, &paths.machine, id),
     }
 }
 

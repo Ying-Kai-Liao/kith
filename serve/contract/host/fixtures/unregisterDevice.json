@@ -1,0 +1,5 @@
+{
+  "method": "unregisterDevice",
+  "type": "Empty",
+  "body": {}
+}

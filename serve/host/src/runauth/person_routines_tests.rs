@@ -200,8 +200,22 @@ fn a_core_from_before_caller_is_sent_nothing_it_could_do_as_the_owner() {
     for args in [add("a"), Args::List, Args::Remove("a".into())] {
         assert_eq!(reason(&core.run("sam", args)), "unavailable");
     }
+    assert!(core.run("sam", Args::List)["detail"].as_str().unwrap().contains("newer version"));
     // The fake checks `caller` on each; and no put follows a listing the core refused.
     assert!(core.calls.borrow().iter().all(|(m, _)| m != "schedule.put"));
+}
+
+#[test]
+fn a_share_gone_after_the_switch_was_read_answers_as_the_switch_off() {
+    let ask = |m: &str, _: &Value, _: bool| match m {
+        "people.listPeople" => Answer::Done(json!({"rows": [row("sam", true)]})),
+        _ => Answer::Refused("kith-core: schedule: no agent 'echo'".into()),
+    };
+    for args in [add("a"), Args::List, Args::Remove("a".into())] {
+        let core = PersonCore { on: true, ask };
+        let mine = Mine { agent: "echo".into(), person: "sam".into() };
+        assert_eq!(reason(&run(&core, Call { mine, args }, NOW)), "off");
+    }
 }
 
 #[test]

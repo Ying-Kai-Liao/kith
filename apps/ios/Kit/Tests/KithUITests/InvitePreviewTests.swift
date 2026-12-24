@@ -71,3 +71,42 @@ private struct Problem: InvitePreviewProvider {
     await offline.load()
     #expect(offline.phase == .problem(.network))
 }
+
+@MainActor
+@Test func aUsedInviteMayStillBeJoinedAndTheOtherProblemsMayNot() async {
+    // "Used" may be this person's own earlier join: the cloud lets the same account in again and refuses others.
+    let cases: [(InvitePreviewProblem, Bool)] = [(.used, true), (.expired, false), (.cancelled, false), (.invalid, false), (.network, false)]
+    for (problem, may) in cases {
+        let model = InvitePreviewModel(link: link, provider: Problem(problem: problem))
+        await model.load()
+        #expect(model.mayJoin == may, "\(problem)")
+    }
+    let loading = InvitePreviewModel(link: link, provider: MockInvitePreviewProvider())
+    #expect(loading.mayJoin)
+    await loading.load()
+    #expect(loading.mayJoin)
+    let generic = InvitePreviewModel(link: link, provider: Failing())
+    await generic.load()
+    #expect(generic.mayJoin)
+}
+
+private struct Used: InvitePreviewProvider {
+    let preview: InvitePreview?
+    func preview(for link: InviteLink) async throws -> InvitePreview { throw UsedInvite(preview: preview) }
+}
+
+@MainActor
+@Test func aUsedInviteKeepsWhatItWasFor() async throws {
+    let was = try await MockInvitePreviewProvider().preview(for: link)
+    let model = InvitePreviewModel(link: link, provider: Used(preview: was))
+    await model.load()
+    #expect(model.phase == .problem(.used))
+    #expect(model.preview == was)
+    #expect(model.mayJoin)
+}
+
+@Test func onlyTheCloudsUsedRefusalMeansAnotherAccount() {
+    #expect(InvitePreviewModel.refusedAsUsed("This invite was already used"))
+    #expect(!InvitePreviewModel.refusedAsUsed("Can't reach the Kith cloud. Check your connection."))
+    #expect(!InvitePreviewModel.refusedAsUsed(nil))
+}

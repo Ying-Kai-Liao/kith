@@ -687,3 +687,70 @@ fn a_guest_starts_nothing_while_the_switch_is_off_or_for_a_server_that_skips_the
         made.notes
     );
 }
+
+/// The host's file for a connector only a guest holds: the owner never connected it, so it serves no owner run.
+#[test]
+fn a_file_written_for_a_guest_serves_that_guest_and_nobody_else() {
+    let mut t = tables();
+    t["people"]["pat"] = json!({"name": "Pat"});
+    t["people"]["sam-bot"] = json!({"bot_of": "sam"});
+    // the owner's own bot, with no row of its own
+    t["people"]["kai-bot"] = json!({"bot_of": "kai"});
+    t["members"]["echo"]["pat"] = json!({"own_accounts": true});
+    t["profiles"]["composio-googledrive/g-1"] = json!({"person": "sam", "by_person": true});
+    t["grants"]["echo@sam"] = json!({"composio-googledrive": "composio-googledrive/g-1"});
+    // a row the owner was left with from a connection of their own that is gone, and its profile as `connect` makes it
+    t["profiles"]["composio-googledrive/host"] = json!({"store": "host"});
+    t["grants"]["echo"] = json!({"composio-googledrive": "composio-googledrive/host"});
+    let file = json!({
+        "kind": "mcp",
+        "secrets": [],
+        "connector": {"id": "composio-googledrive", "kind": "composio", "guestOnly": true},
+        "mcp": {"command": "kith", "args": ["serve", "mcp", "composio", "--connector", "composio-googledrive"]}
+    });
+    let run_on = |t: &Value, name: &str, person: Option<&str>| {
+        let h = Home::new(name);
+        h.agent("echo", &[]);
+        h.service("composio-googledrive", &file);
+        h.tables(t);
+        let mut env = h.env();
+        let mut c = h.ctx();
+        if let Some(p) = person {
+            env.insert("KITH_PERSON".to_owned(), p.to_owned());
+            c.person = Some(p.to_owned());
+        }
+        mcp_config(&c, &env, "echo", &Starter::Script)
+            .unwrap()
+            .config["mcpServers"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let run = |name: &str, person: Option<&str>| run_on(&t, name, person);
+    assert_eq!(run("guest-only-sam", Some("sam")), ["composio-googledrive"]);
+    for (name, person) in [
+        ("guest-only-owner", None),
+        ("guest-only-kai", Some("kai")),
+        ("guest-only-pat", Some("pat")),
+        ("guest-only-bot", Some("sam-bot")),
+        ("guest-only-kai-bot", Some("kai-bot")),
+        ("guest-only-room", Some("room-1")),
+    ] {
+        assert_eq!(run(name, person), Vec::<String>::new(), "{person:?}");
+    }
+    // the agent is taken away from sam while pat's account keeps the file there
+    let mut unshared = t.clone();
+    unshared["members"]["echo"] = json!({"pat": {"own_accounts": true}});
+    unshared["profiles"]["composio-googledrive/g-2"] = json!({"person": "pat", "by_person": true});
+    unshared["grants"]["echo@pat"] = json!({"composio-googledrive": "composio-googledrive/g-2"});
+    assert_eq!(
+        run_on(&unshared, "guest-only-unshared", Some("sam")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        run_on(&unshared, "guest-only-still-pat", Some("pat")),
+        ["composio-googledrive"]
+    );
+}

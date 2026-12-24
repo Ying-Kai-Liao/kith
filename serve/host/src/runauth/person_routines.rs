@@ -34,6 +34,7 @@ const NOT_HERE: &str = "routines can only be set in your own chat with this agen
 const IN_A_ROOM: &str = "routines can't be set from a group room; ask in your own chat with this agent";
 const NO_JOB: &str = "you have no routine with that id";
 const UNAVAILABLE: &str = "routines can't be reached right now; try again later";
+const OLD_CORE: &str = "routines need a newer version on this computer; the owner can update it";
 const NEEDS_TZ: &str = "a cron needs tz, the time zone of the person asking: ask them where they are and pass the IANA \
                         name, such as Europe/Paris";
 
@@ -259,6 +260,8 @@ pub fn run<A: Fn(&str, &Value, bool) -> Answer>(core: &PersonCore<A>, call: Call
                 Answer::Done(_) => json!({"ok": true}),
                 // The core's one answer for a job that is not theirs and for one that is not there.
                 Answer::Refused(why) if why.contains("no job '") => refusal("not-found", NO_JOB),
+                Answer::Refused(why) if why.contains("unknown param caller") => refusal("unavailable", OLD_CORE),
+                Answer::Refused(why) if why.contains("no agent '") => refusal("off", NOT_ON),
                 Answer::Refused(_) | Answer::Down { .. } => refusal("unavailable", UNAVAILABLE),
             }
         }
@@ -269,12 +272,15 @@ pub fn run<A: Fn(&str, &Value, bool) -> Answer>(core: &PersonCore<A>, call: Call
 fn listed<A: Fn(&str, &Value, bool) -> Answer>(core: &PersonCore<A>, mine: &Mine) -> Result<Vec<Value>, Value> {
     match core.schedule(mine, "schedule.jobs", Map::new(), true) {
         Answer::Done(said) => said["jobs"].as_array().cloned().ok_or_else(|| refusal("unavailable", UNAVAILABLE)),
+        Answer::Refused(why) if why.contains("unknown param caller") => Err(refusal("unavailable", OLD_CORE)),
+        // A share gone since the switch was read: the core says of the agent what it says of one that is not there.
+        Answer::Refused(why) if why.contains("no agent '") => Err(refusal("off", NOT_ON)),
         Answer::Refused(_) | Answer::Down { .. } => Err(refusal("unavailable", UNAVAILABLE)),
     }
 }
 
 fn refused_put(why: &str) -> Value {
-    if why.contains("not turned on") {
+    if why.contains("not turned on") || why.contains("no agent '") {
         refusal("off", NOT_ON)
     } else if why.contains("can't save a job with the id") {
         refusal("bad-input", "that id can't be used; choose another")

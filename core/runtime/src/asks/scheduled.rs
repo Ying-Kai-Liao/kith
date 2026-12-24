@@ -4,9 +4,11 @@
 
 use std::collections::BTreeSet;
 
+use kith_kernel::secrets;
 use rusqlite::{Connection, Transaction, params};
 
 use super::{Ask, EndReq, end_tree_in, load_all};
+use crate::authority;
 use crate::conversations::share_off::REASON;
 use crate::error::{Error, Result};
 use crate::wake;
@@ -108,14 +110,25 @@ pub(super) fn refuse_stopped_run(
     let (Some(agent), Some(person)) = (env("KITH_AGENT"), env("KITH_PERSON")) else {
         return Ok(());
     };
-    let dying: i64 = tx.query_row(
-        "SELECT count(*) FROM claims c JOIN turns t ON t.claim_id = c.claim_id
+    // The run keeps the ids it was started with; a rename of the person or the agent since then moves the tables, and
+    // the conversation id keeps the agent's old name.
+    let mut st = tx.prepare(
+        "SELECT t.person, v.agent, v.id FROM claims c JOIN turns t ON t.claim_id = c.claim_id
            JOIN conversations v ON v.id = t.conversation
-         WHERE c.state = 'ending' AND c.end_reason = ?3 AND t.source = 'schedule' AND v.agent = ?1 AND t.person = ?2",
-        params![agent, person, REASON],
-        |r| r.get(0),
+         WHERE c.state = 'ending' AND c.end_reason = ?1 AND t.source = 'schedule'",
     )?;
-    if dying > 0 {
+    let dying: Vec<(String, String, String)> = st
+        .query_map([REASON], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    if dying.is_empty() {
+        return Ok(());
+    }
+    let auth = authority::tables_within(tx)?;
+    let id = secrets::canonical(&auth, &person);
+    let named = format!("schedule:{agent}:");
+    if dying.iter().any(|(who, now, conversation)| {
+        secrets::canonical(&auth, who) == id && (*now == agent || conversation.starts_with(&named))
+    }) {
         return Err(Error::Refused(
             "kith-core: asks: this scheduled run was stopped; it cannot ask anyone".to_owned(),
         ));

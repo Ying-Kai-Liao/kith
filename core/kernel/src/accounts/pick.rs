@@ -37,6 +37,10 @@ impl Status {
 /// `account_status`. `deep` asks the harness whether the login is good; not deep only looks for the folder or the granted
 /// key. `assume_default`: the default login counts as signed in (the host may hold its keys where `auth status` can't see
 /// them), as the main account always did.
+#[allow(
+    clippy::implicit_hasher,
+    reason = "the marks are always the map `out_marks` returns"
+)]
 pub fn account_status(
     ctx: &Ctx<'_>,
     entry: &str,

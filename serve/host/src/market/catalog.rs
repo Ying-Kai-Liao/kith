@@ -276,7 +276,7 @@ pub fn rebuild(store: &crate::store::Store) -> Result<()> {
         }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps for the catalog"),
     }
-    super::mirror::refresh(&entries);
+    super::mirror::refresh(store, &entries);
     super::migrate::wake_for(&entries);
     Ok(())
 }

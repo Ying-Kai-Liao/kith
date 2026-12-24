@@ -8,9 +8,11 @@ import Testing
 private func bot(_ json: String) throws -> Bot { try JSONDecoder().decode(Bot.self, from: Data(json.utf8)) }
 
 @Test func signingInStartsTheJoinOnceAndNothingElseDoes() {
-    #expect(InviteJoin.shouldStart(signedIn: true, started: false))
-    #expect(!InviteJoin.shouldStart(signedIn: false, started: false))
-    #expect(!InviteJoin.shouldStart(signedIn: true, started: true))
+    #expect(InviteJoin.shouldStart(signedIn: true, started: false, wished: true, used: false))
+    #expect(!InviteJoin.shouldStart(signedIn: false, started: false, wished: true, used: false))
+    #expect(!InviteJoin.shouldStart(signedIn: true, started: true, wished: true, used: false))
+    // A used invite may not be theirs: always the Join button.
+    #expect(!InviteJoin.shouldStart(signedIn: true, started: false, wished: true, used: true))
 }
 
 @Test func theInviteSaysWhereTheChatsLive() {

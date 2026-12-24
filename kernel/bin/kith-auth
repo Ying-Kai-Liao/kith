@@ -933,6 +933,13 @@ def mcp_wanted(auth, agent):
     return wanted
 
 
+def guest_only(spec):
+    """Whether the host wrote the file for a guest's own account alone: the owner connected nothing, so nothing of the
+    owner's runs or listings reads it."""
+    conn = spec.get('connector') if isinstance(spec, dict) else None
+    return isinstance(conn, dict) and bool(conn.get('guestOnly'))
+
+
 def mcp_spec(agent, svc, declared):
     """The service's spec when it is an MCP server, else None. A declared service with no file is an error as ever; a
     granted one whose file is gone (a connector the host removed) is skipped with a note, never a failure."""
@@ -963,6 +970,9 @@ def cmd_mcp_config(agent):
     for svc, declared in mcp_wanted(auth, agent):
         spec = mcp_spec(agent, svc, declared)
         if not spec:
+            continue
+        if guest_only(spec) and is_owner(auth, acting(auth)):
+            print(f'kith: {agent}: {svc} left out this run: you have not connected it, only a guest has', file=sys.stderr)
             continue
         profile, why, refused = granted(auth, agent, svc)
         if not profile:
@@ -1001,6 +1011,8 @@ def cmd_mcp_names(agent):
     servers = {}
     for svc, declared in mcp_wanted(auth, agent):
         spec = mcp_spec(agent, svc, declared)
+        if spec and guest_only(spec) and is_owner(auth, acting(auth)):
+            continue
         if spec and granted(auth, agent, svc)[0]:
             servers[svc] = {'command': mcp_command(spec)}
     print(json.dumps({'mcpServers': servers}))
@@ -1105,6 +1117,8 @@ def connector_row(auth, agent, svc, declared=False):
         spec = json.loads(f.read_text()) if f else None
     except ValueError:
         spec = None
+    if guest_only(spec):   # not a connector of the owner's: shown as before the guest connected theirs
+        spec = None
     grants = auth['grants'].get(agent)
     held = grant_list((grants if isinstance(grants, dict) else {}).get(svc))
     profile = held[0] if held else None
@@ -1156,9 +1170,9 @@ def cmd_connect(args):
     agent, svc = rest
     known_agent(agent, as_json)
     f = service_file(svc, agent) if SERVICE_RE.match(svc) else None
-    if not f:
+    spec = json.loads(f.read_text()) if f else None
+    if not f or guest_only(spec):
         jfail(f"no connector '{svc}' on this Mac (kith connectors)", as_json)
-    spec = json.loads(f.read_text())
     if spec.get('kind') in ('login', 'browser'):
         jfail(f"{svc} is not a connector (kind {spec.get('kind')}); kith-auth grant {agent} {svc} <profile>", as_json)
     for attempt in (1, 2):
@@ -1262,7 +1276,7 @@ def available_connectors(auth):
             except ValueError:
                 continue
             if not isinstance(spec, dict) or (only_mcp and spec.get('kind') != 'mcp') or \
-                    (not only_mcp and (SERVICES / f.name).is_file()):   # a kernel service wins a clash
+                    (not only_mcp and (SERVICES / f.name).is_file()) or guest_only(spec):   # a kernel service wins a clash
                 continue
             conn = spec.get('connector') if isinstance(spec.get('connector'), dict) else {}
             out.append({'name': f.stem, 'source': source_of(f), 'kind': spec.get('kind'), 'display': conn.get('name'),

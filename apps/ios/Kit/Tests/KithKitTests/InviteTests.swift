@@ -82,6 +82,31 @@ private func link(_ query: String, scheme: String = "kith") -> URL { URL(string:
     #expect(InviteLink(URL(string: "kith://invite?c=comp_1&i=inv_abc&t=\(fakeToken)")!, scheme: "kith") != nil)
 }
 
+@Test func aJoinLinkAlreadySentStillWorksWhenAllThreeAreInItsFragment() throws {
+    let t = fakeToken
+    for url in ["https://kithbot.app/join#c=comp_1&i=inv_abc&t=\(t)", "https://kithbot.app/join/#i=inv_abc&t=\(t)&c=comp_1"] {
+        let parsed = try #require(InviteLink(URL(string: url)!, scheme: "kith"), "\(url)")
+        #expect(parsed == InviteLink(computerId: "comp_1", inviteId: "inv_abc", token: t))
+        #expect(InviteLink.pasted(" \(url)\n") != nil, "\(url)")
+    }
+    for url in [
+        "https://kithbot.app/join",
+        "https://kithbot.app/join#t=\(t)",
+        "https://kithbot.app/join?c=comp_1&i=inv_abc&t=\(t)",
+        "https://kithbot.app/join?c=comp_1&i=inv_abc#t=\(t)",
+        "https://kithbot.app/join#c=comp_1&i=inv_abc&t=short",
+        "https://kithbot.app/join#c=comp%2Fx&i=inv_abc&t=\(t)",
+        "https://kithbot.app/join/extra#c=comp_1&i=inv_abc&t=\(t)",
+        "http://kithbot.app/join#c=comp_1&i=inv_abc&t=\(t)",
+    ] {
+        #expect(InviteLink(URL(string: url)!, scheme: "kith") == nil, "\(url)")
+        #expect(InviteLink.pasted(url) == nil, "\(url)")
+    }
+    let elsewhere = "https://other.example/join#c=comp_1&i=inv_abc&t=\(t)"
+    #expect(InviteLink(URL(string: elsewhere)!, scheme: "kith") != nil)
+    #expect(InviteLink.pasted(elsewhere) == nil)
+}
+
 @Test func aLinkNeverPrintsItsToken() {
     let parsed = InviteLink(computerId: "comp", inviteId: "inv_1", token: fakeToken)
     #expect(!"\(parsed)".contains(fakeToken))

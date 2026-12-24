@@ -148,13 +148,24 @@ pub(super) fn check_put(params: &Value) -> Result<()> {
 
 pub(super) const NOT_ON: &str = "routines are not turned on for you on this agent";
 
-/// The agent is there, or a refusal that names no other: a person is not told which agents there are.
-pub(super) fn known_agent(paths: &Paths, agent: &str) -> Result<()> {
+/// The one answer for an agent that is not there and for one the person has no share of: it does not say which agents
+/// there are.
+fn no_agent(agent: &str) -> Error {
+    bad(format!("no agent '{agent}'"))
+}
+
+/// The person's share of `agent`, or [`no_agent`].
+pub(super) fn shared(conn: &Connection, agent: &str, person: &str) -> Result<Pair> {
+    pair(conn, agent, person)?.ok_or_else(|| no_agent(agent))
+}
+
+/// Refuses before anything else of the call is looked at, so no other answer tells an unshared agent from a missing one.
+pub(super) fn reachable(conn: &Connection, paths: &Paths, agent: &str, person: &str) -> Result<()> {
     let idx = index(paths, Some(agent));
     if !idx.mounted || idx.agents.is_empty() {
-        return Err(bad(format!("no agent '{agent}'")));
+        return Err(no_agent(agent));
     }
-    Ok(())
+    shared(conn, agent, person).map(drop)
 }
 
 /// How the job's newest slot went, as its person reads it: `{at, state}`, or null before the first.
@@ -219,7 +230,7 @@ pub(super) fn row(
     Ok(Some(Value::Object(out)))
 }
 
-/// `schedule.jobs` for a person: their own jobs of their current share on one agent, none when they have no share.
+/// `schedule.jobs` for a person: their own jobs of their current share on one agent.
 pub(super) fn list(
     core: &Core,
     paths: &Paths,
@@ -232,16 +243,15 @@ pub(super) fn list(
         .and_then(Value::as_str)
         .filter(|a| !a.is_empty())
         .ok_or_else(|| bad("agent is required"))?;
-    known_agent(paths, agent)?;
+    reachable(core.conn(), paths, agent, person)?;
+    let pair = shared(core.conn(), agent, person)?;
     let mut jobs = Vec::new();
-    if let Some(pair) = pair(core.conn(), agent, person)? {
-        for a in index(paths, Some(agent)).agents {
-            if a.problem.is_some() {
-                return Err(refused("the jobs can't be read right now"));
-            }
-            for job in &a.jobs {
-                jobs.extend(row(core.conn(), agent, &pair, job, &paths.machine, now)?);
-            }
+    for a in index(paths, Some(agent)).agents {
+        if a.problem.is_some() {
+            return Err(refused("the jobs can't be read right now"));
+        }
+        for job in &a.jobs {
+            jobs.extend(row(core.conn(), agent, &pair, job, &paths.machine, now)?);
         }
     }
     Ok(json!({"jobs": jobs}))
