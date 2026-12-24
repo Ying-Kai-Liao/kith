@@ -51,6 +51,12 @@ export function CatchUp({ botId, entries, following, canLoadOlder }: { botId: st
   useEffect(() => {
     if (following && newest > 0 && document.visibilityState === 'visible') saveReadPoint(localStorage, botId, stay, newest)
   }, [botId, stay, newest, following])
+  // The newest seq when the room opened: taken once the first page lands, and again if the stay changes.
+  const [opened, setOpened] = useState<{ key: string; seq: number } | null>(null)
+  const key = `${botId}:${stay}`
+  useEffect(() => {
+    if (newest > 0 && opened?.key !== key) setOpened({ key, seq: newest })
+  }, [key, newest, opened])
   const [state, setState] = useState<CatchUpState | null>({ kind: 'offer' })
   const [total, setTotal] = useState<number | null>(null)
   const alive = useRef(true)
@@ -62,7 +68,7 @@ export function CatchUp({ botId, entries, following, canLoadOlder }: { botId: st
     setTotal(null)
     return () => void (alive.current = false)
   }, [botId, stay])
-  const offer = offerFor(entries, base, canLoadOlder)
+  const offer = offerFor(entries, base, canLoadOlder, opened?.key === key ? opened.seq : null)
   const start = async () => {
     // A double click is one call: the ref answers before the state has re-rendered.
     if (base === null || !state || !canStart(state) || busy.current) return

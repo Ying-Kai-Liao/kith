@@ -66,3 +66,13 @@ test('a second tap while writing does not start another', () => {
   assert.equal(canStart({ kind: 'writing' }), false)
   assert.equal(canStart({ kind: 'failed', why: null }), true)
 })
+
+test('messages that arrive after the room opened never make or grow the offer', () => {
+  const old = lines(1, 5)
+  // Opened with 3 new, then 10 arrive live: no offer.
+  assert.equal(offerFor([...old, ...lines(6, 13)], 5, false, 8), null)
+  // Opened with 12 new, 5 more arrive live: the offer stays at 12.
+  assert.deepEqual(offerFor([...old, ...lines(6, 17)], 5, false, 17), { count: 12, partial: false })
+  // History still loading at open: no offer yet.
+  assert.equal(offerFor([...old, ...lines(6, 12)], 5, false, null), null)
+})

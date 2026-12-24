@@ -49,10 +49,12 @@ export interface Offer {
 /**
  * The offer at the foot of a room: null under CATCH_UP_MIN new messages, and null without a read point. `canLoadOlder`: the
  * loaded history starts after the point, so the count is only what the window holds ("100+" until the host's total is known).
+ * `opened`: the newest main-chat seq when the room opened (null until the first page lands).
  */
-export function offerFor(entries: Entry[], point: number | null, canLoadOlder: boolean): Offer | null {
-  if (point === null) return null
-  const count = entries.filter((e) => e.seq > point && isCatchUpLine(e)).length
+export function offerFor(entries: Entry[], point: number | null, canLoadOlder: boolean, opened: number | null = Infinity): Offer | null {
+  if (point === null || opened === null) return null
+  // Only what was there when the room opened: lines that arrive while the reader is here are read live, never offered.
+  const count = entries.filter((e) => e.seq > point && e.seq <= opened && isCatchUpLine(e)).length
   const partial = canLoadOlder && !entries.some((e) => !e.threadId && e.seq <= point)
   return count >= CATCH_UP_MIN ? { count, partial } : null
 }
