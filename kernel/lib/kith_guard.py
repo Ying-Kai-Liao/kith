@@ -209,14 +209,15 @@ SECRET_CMDS = ("security find-generic-password", "security find-internet-passwor
                "gcloud auth application-default", "npm login", "npm adduser", "npm token", "docker login",
                "aws configure", "wrangler login", "kith-auth set", "kith-auth get", "kith-auth once")
 TRUST_CMDS = ("kith allow", "kith-allow", "kith-auth grant", "kith-auth revoke", "kith-auth person", "kith-auth member",
-              "kith-auth bot", "kith-auth forget", "kith-auth access", "launchctl load", "launchctl bootstrap",
+              "kith-auth bot", "kith-auth forget", "kith-auth access", "kith-auth agent-access", "launchctl load", "launchctl bootstrap",
               # the owner's access verbs of `kith people` (kith-auth member/person on a switched Mac), by both names
               "kith people grant", "kith-people grant",
               "kith people revoke", "kith-people revoke",
               "kith people suspend", "kith-people suspend",
               "kith people undo", "kith-people undo",
               "kith people approve", "kith-people approve",
-              "kith people deny", "kith-people deny")
+              "kith people deny", "kith-people deny",
+              "kith people agent-access", "kith-people agent-access")
 DESTROY_CMDS = ("shred", "srm", "mkfs", "diskutil erase", "diskutil partitionDisk", "diskutil zeroDisk",
                 "diskutil secureErase", "diskutil apfs delete", "git reset --hard", "git clean")
 OUTWARD_CMDS = ("gh pr merge", "gh repo delete", "gh release create", "gh release delete", "gh release upload",

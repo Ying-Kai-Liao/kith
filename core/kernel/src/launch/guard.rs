@@ -204,7 +204,7 @@ pub(super) const SECRET_CMDS: [&str; 22] = [
     "kith-auth get",
 ];
 pub(super) const SECRET_CMDS_LAST: &str = "kith-auth once";
-pub(super) const TRUST_CMDS: [&str; 23] = [
+pub(super) const TRUST_CMDS: [&str; 26] = [
     "kith allow",
     "kith-allow",
     "kith-auth grant",
@@ -214,6 +214,7 @@ pub(super) const TRUST_CMDS: [&str; 23] = [
     "kith-auth bot",
     "kith-auth forget",
     "kith-auth access",
+    "kith-auth agent-access",
     "launchctl load",
     "launchctl bootstrap",
     // the owner's access verbs of `kith people` (kith-auth member/person on a switched Mac), by both names
@@ -229,6 +230,8 @@ pub(super) const TRUST_CMDS: [&str; 23] = [
     "kith-people approve",
     "kith people deny",
     "kith-people deny",
+    "kith people agent-access",
+    "kith-people agent-access",
 ];
 pub(super) const DESTROY_CMDS: [&str; 10] = [
     "shred",

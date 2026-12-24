@@ -2313,7 +2313,10 @@ def with_jobs(auth, pkg, person, access, agent=None):
     """The run's access with its ticked jobs' domains and the agent's own for every guest (agent_domains) added, its
     doors (inert until the render door, step 2) and the names of its ticks, all from the person's own row of pkg."""
     g = job_grants(auth, pkg, person)
-    g = {**g, 'domains': g['domains'] + (agent_domains(auth, agent) if agent else [])}
+    # a name only a local network answers never reaches a run, whatever is stored (the ledger still lists it)
+    import kith_webfence
+    kept = [d for d in agent_domains(auth, agent) if not kith_webfence.local_name(d)] if agent else []
+    g = {**g, 'domains': g['domains'] + kept}
     own = auth['members'].get(pkg, {}).get(person)
     ticks = own.get('jobs') if isinstance(own, dict) and isinstance(own.get('jobs'), dict) else {}
     return {'access': {**access, 'domains': list(dict.fromkeys(access['domains'] + g['domains']))},
@@ -2460,7 +2463,8 @@ def drop_agent_domain(auth, agent, host):
 def cmd_agent_access(args):
     """The always-for-everyone half of an edge card: a host every guest of the agent (invited people and bot guests, never
     the owner) may reach, kept on the agent, not on a person's row, so it needs no membership and a person removed leaves it
-    alone. One command is one transaction under the auth.json lock. With no host: lists them (package-declared ones too)."""
+    alone. One command is one transaction under the auth.json lock. With no host: lists them (package-declared ones too).
+    Add and remove are owner-only; a name only a local network answers is not kept."""
     if len(args) == 1 and AGENT_RE.match(args[0]) or args[1:] == ['--json']:
         auth = load_auth()
         kept = (auth['agent_access'].get(args[0]) or {}).get('domains') or []
@@ -2473,13 +2477,18 @@ def cmd_agent_access(args):
     import kith_guard
     if len(args) == 4:
         auth, in_core = load_for_write()
+        once_owner_only(auth)   # owner-only for add and remove
         if drop_agent_domain(auth, agent, host):
             commit(auth, in_core, 'people.agentAccess', {'agent': agent, 'domain': host, 'remove': True})
         print(f'{host} is no longer kept for everyone {agent} is shared with')
         return
     if not kith_guard.valid_domain(host):
         die(f"'{host}' is not a plain host name (no wildcard, address or port)", 2)
+    import kith_webfence
+    if kith_webfence.local_name(host):
+        die(f"'{host}' only answers on a local network: guests can't connect to it", 2)
     auth, in_core = load_for_write()
+    once_owner_only(auth)
     kept = auth['agent_access'].setdefault(agent, {})
     have = kept.setdefault('domains', [])
     if host not in have:
@@ -2838,7 +2847,17 @@ def remove_grant(key):
     kind, agent, pid, target = (key.split(':', 3) + [''] * 4)[:4]
     if kind not in LEDGER_KINDS or not (agent and pid and target):
         die(f'not a ledger key: {key} (<kind>:<agent>:<person>:<target>)', 2)
-    auth = load_auth(write=True)
+    auth, in_core = load_for_write()
+    once_owner_only(auth)   # owner-only for add and remove
+    if in_core:
+        # The core takes the entry away itself, told who is acting; a refusal of its rules reads as the file's.
+        ans, why, code = _core_call('people.removeGrant', {'key': key}, person=True)
+        if ans is None:
+            if code != 4:
+                route_fail(why)
+            die(why.removeprefix('authority: '))
+        print('\n'.join(_field(ans, 'lines', list)))
+        return
     gone = False
     if kind == 'service':
         svcs = auth['grants'].get(f'{agent}@{pid}')

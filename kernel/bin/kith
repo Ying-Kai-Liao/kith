@@ -1272,7 +1272,9 @@ if os.environ["P_OWNER"] == "0":
         import subprocess
         out = subprocess.run([os.environ["KITH_ROOT"] + "/bin/kith-auth", "agent-access", os.path.basename(os.environ["AGENT_HOME"]), "--json"],
                              capture_output=True, text=True, timeout=20, check=True).stdout
-        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))]
+        import kith_webfence
+        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))
+                 and not kith_webfence.local_name(r["domain"])]
     except Exception as e:  # noqa: BLE001
         hosts = []
         print("kith: could not read the guest domains of the agent (%s); the run goes on without them" % e, file=sys.stderr)

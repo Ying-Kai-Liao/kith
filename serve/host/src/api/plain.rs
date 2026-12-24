@@ -33,6 +33,7 @@ pub fn sentence(method: &str) -> &'static str {
         "revokePerson" => "Couldn't remove access.",
         "unrevokePerson" => "Couldn't restore access.",
         "removeGrant" => "Couldn't take that access back.",
+        "addGuestSite" => "Couldn't add that site.",
         "createInvite" | "createBotInvite" => "Couldn't make the invite.",
         "revokeInvite" | "revokeBotInvite" => "Couldn't cancel the invite.",
         "revokeBot" => "Couldn't remove the bot.",

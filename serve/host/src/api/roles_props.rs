@@ -1607,6 +1607,8 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "deleteBot",
         "createInvite",
         "people",
+        "addGuestSite",
+        "removeGrant",
     ] {
         assert!(!roles::bot_may(m), "{m} must not be a bot's");
     }
