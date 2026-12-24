@@ -2311,7 +2311,10 @@ def with_jobs(auth, pkg, person, access, agent=None):
     """The run's access with its ticked jobs' domains and the agent's own for every guest (agent_domains) added, its
     doors (inert until the render door, step 2) and the names of its ticks, all from the person's own row of pkg."""
     g = job_grants(auth, pkg, person)
-    g = {**g, 'domains': g['domains'] + (agent_domains(auth, agent) if agent else [])}
+    # a name only a local network answers never reaches a run, whatever is stored (the ledger still lists it)
+    import kith_webfence
+    kept = [d for d in agent_domains(auth, agent) if not kith_webfence.local_name(d)] if agent else []
+    g = {**g, 'domains': g['domains'] + kept}
     own = auth['members'].get(pkg, {}).get(person)
     ticks = own.get('jobs') if isinstance(own, dict) and isinstance(own.get('jobs'), dict) else {}
     return {'access': {**access, 'domains': list(dict.fromkeys(access['domains'] + g['domains']))},
@@ -2478,6 +2481,9 @@ def cmd_agent_access(args):
         return
     if not kith_guard.valid_domain(host):
         die(f"'{host}' is not a plain host name (no wildcard, address or port)", 2)
+    import kith_webfence
+    if kith_webfence.local_name(host):
+        die(f"'{host}' only answers on a local network: guests can't connect to it", 2)
     auth, in_core = load_for_write()
     once_owner_only(auth)
     kept = auth['agent_access'].setdefault(agent, {})

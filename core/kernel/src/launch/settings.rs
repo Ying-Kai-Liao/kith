@@ -1873,7 +1873,10 @@ fn guest_sandbox(
     let mut network = json!({"allowUnixSockets": socks});
     match i.guest_domains {
         Ok(hosts) => {
-            let hosts = dedup(hosts.iter().filter(|h| valid_domain(h)).cloned());
+            let hosts = hosts
+                .iter()
+                .filter(|h| valid_domain(h) && !crate::webfence::local_name(h));
+            let hosts = dedup(hosts.cloned());
             if !hosts.is_empty() {
                 network["allowedDomains"] = json!(hosts);
             }

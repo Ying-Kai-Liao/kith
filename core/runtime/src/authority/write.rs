@@ -1003,6 +1003,11 @@ pub(crate) fn agent_access(
             "'{host}' is not a plain host name (no wildcard, address or port)"
         ));
     }
+    if kith_kernel::webfence::local_name(host) {
+        return usage(format!(
+            "'{host}' only answers on a local network: guests can't connect to it"
+        ));
+    }
     let row = entry(table(auth, "agent_access"), agent);
     let have = row
         .entry("domains")
