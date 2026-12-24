@@ -161,16 +161,18 @@ struct ShareAgentSheet: View {
         await service.reload()
         let host = hostPerson(contact)?.personId
         let who = PersonChatNames.display(contact)
-        let failed = await GuestRoutineWords.afterShare(
-            agent: name, person: who,
-            routines: wantsRoutines ? {
-                guard let host else { return false }
-                return await routines.set(true, agent: agent, person: host, name: who, computer: store.hostName)
-            } : nil,
-            accounts: wantsAccounts ? {
-                guard let host else { return false }
-                return await guest.set(true, agent: agent, person: host)
-            } : nil)
+        // Named first: the compiler can't type these closures inside the call.
+        let turnOnRoutines: @MainActor () async -> Bool = {
+            guard let host else { return false }
+            return await routines.set(true, agent: agent, person: host, name: who, computer: store.hostName)
+        }
+        let turnOnAccounts: @MainActor () async -> Bool = {
+            guard let host else { return false }
+            return await guest.set(true, agent: agent, person: host)
+        }
+        let failed = await GuestRoutineWords.afterShare(agent: name, person: who,
+                                                        routines: wantsRoutines ? turnOnRoutines : nil,
+                                                        accounts: wantsAccounts ? turnOnAccounts : nil)
         guard let failed else { return true }
         // The one line says it. From here on they hold the agent, so the switches show and set what the computer says.
         routines.clearError()

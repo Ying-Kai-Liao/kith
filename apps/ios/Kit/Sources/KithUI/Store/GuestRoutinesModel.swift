@@ -182,7 +182,7 @@ public enum GuestRoutineWords {
     public static func stopped(_ kept: Int, person: String) -> String {
         kept == 1
             ? "\(OwnAccountWords.possessive(person)) routine is stopped. It goes on when you turn this on."
-            : "\(OwnAccountWords.possessive(person)) \(kept) routines are stopped. They go on when you turn this on."
+            : "\(OwnAccountWords.possessive(person)) \(kept) routines are stopped. They go on when you turn this on." // pronoun-ok: the routines, not a person
     }
 
     public static func failedOff(_ person: String) -> String {
@@ -198,9 +198,9 @@ public enum GuestRoutineWords {
         case .kept(1):
             "\(OwnAccountWords.possessive(person)) routine with \(agent) ends for good. Sharing again doesn't bring it back."
         case let .kept(n):
-            "\(OwnAccountWords.possessive(person)) \(n) routines with \(agent) end for good. Sharing again doesn't bring them back."
+            "\(OwnAccountWords.possessive(person)) \(n) routines with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
         case .unknown:
-            "Any routines \(person) has with \(agent) end for good. Sharing again doesn't bring them back."
+            "Any routines \(person) has with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
         }
     }
 

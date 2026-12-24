@@ -25,7 +25,7 @@ public struct GuestRoutinesToggle: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SettingToggleRow(GuestRoutineWords.title(personName), subtitle: GuestRoutineWords.line, icon: "clock",
-                             isOn: Binding(get: { isOn }, set: set), wraps: true)
+                             isOn: Binding(get: { isOn }, set: { set($0) }), wraps: true)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(GuestRoutineWords.title(personName))
                 .accessibilityValue(isOn ? "On" : "Off")
