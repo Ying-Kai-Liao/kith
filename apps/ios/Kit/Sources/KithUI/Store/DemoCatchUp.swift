@@ -42,7 +42,7 @@ extension AccountStore {
             ("The invite page build is green.", "coder"), ("Nice. Who tests it on a phone?", nil),
             ("I can do it after lunch.", nil), ("Opening the pull request now.", "coder"),
             ("Pull request is up for the invite page.", "coder"), ("Thanks. Ben, any news on Thursday?", nil),
-            ("Checking with the team.", nil), ("They are fine with Thursday if the demo is ready.", nil),
+            ("Checking with the team.", nil), ("Thursday works if the demo is ready.", nil),
             ("Then who records the demo?", nil), ("Not me, I am travelling.", nil),
             ("I can take notes but not record.", nil), ("Let's park it until tomorrow.", nil),
             ("Ben is waiting for your yes on Thursday.", "coder"),
