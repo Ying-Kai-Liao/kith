@@ -251,7 +251,7 @@ fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_m
     let kernel = std::env::temp_dir().join(format!("kith-engine-run-box-{}", std::process::id()));
     std::fs::create_dir_all(kernel.join("lib")).unwrap();
     std::fs::write(kernel.join("lib/codex-network"), "#!/bin/sh\n").unwrap();
-    let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()], ..Default::default() };
+    let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
     let writes = vec!["/a".to_owned()];
     let (modes, env) = with_codex_box(&boxed, &writes, false, Some(kernel.as_path()), None).unwrap();
     // No plain workspace-write behind it: an adapter that does not list the mode ends the run before its task.

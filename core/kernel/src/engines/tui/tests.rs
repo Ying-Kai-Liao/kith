@@ -357,7 +357,6 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
     let boxed = CodexBox {
         read: vec!["/a/role".into(), "/k".into()],
         deny: vec!["/h/.hermes".into()],
-        write: vec!["/h/.cache/uv".into()],
     };
     for network in [false, true] {
         let r = RunInputs {
@@ -381,7 +380,7 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
         };
         let want = format!(
             "permissions.{name}={{\"extends\" = \":workspace\", \"filesystem\" = {{\"/a\" = \"write\", \
-             \"/a/role/skills/learned\" = \"write\", \"/h/.cache/uv\" = \"write\", \"/a/role\" = \"read\", \"/k\" = \"read\", \
+             \"/a/role/skills/learned\" = \"write\", \"/a/role\" = \"read\", \"/k\" = \"read\", \
              \"/h/.hermes\" = \"none\"}}{net}}}"
         );
         assert!(t.argv.contains(&want), "{network}: {:#?}", t.argv);

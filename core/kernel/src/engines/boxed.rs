@@ -4,8 +4,12 @@
 //! profile from the same JSON, handed over as `KITH_RUN_BOX`, so none of them can drift from the others.
 //! Design 2026-12-07-sandboxed-service-steps, packages A and A2.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+
+use crate::launch::codex_box::cache_dirs;
 
 /// The paths a run's sandbox sees as read-only and as unreadable, real paths, once each.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,10 +18,6 @@ pub struct CodexBox {
     pub read: Vec<String>,
     /// Neither readable nor writable.
     pub deny: Vec<String>,
-    /// Writable beyond the run's folders, and not one of them: the owner's tool caches (`launch::codex_box::cache_dirs`).
-    /// Kept apart from `dirs` because those are also `--add-dir` workspace roots. An older launch's JSON has none.
-    #[serde(default)]
-    pub write: Vec<String>,
 }
 
 impl CodexBox {
@@ -44,13 +44,22 @@ impl CodexBox {
     /// The codex permission profile: `writes` writable, `read` read-only, `deny` unreadable. A path in two lists is the
     /// stricter one. Network only through codex's managed proxy, never plain `network.enabled` (any Unix socket,
     /// `owner.sock` included); without it the profile has no network key.
+    ///
+    /// Also writes the owner's tool caches (`launch::codex_box::cache_dirs`), found from `HOME`: every renderer (the
+    /// terminal, the one-shot run, the host's ACP path) builds its profile here, and only an owner's run has a box.
     pub fn profile(&self, writes: &[String], network: bool) -> Value {
+        let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+        self.profile_in(writes, network, home.as_deref().map(Path::new))
+    }
+
+    /// [`Self::profile`] with the user's home given, so a test names its own (`None`: no caches).
+    pub fn profile_in(&self, writes: &[String], network: bool, home: Option<&Path>) -> Value {
         let mut fs = Map::new();
         for d in writes {
             fs.insert(d.clone(), Value::from("write"));
         }
-        for d in &self.write {
-            fs.insert(d.clone(), Value::from("write"));
+        for d in home.map_or_else(Vec::new, |h| cache_dirs(h, &self.deny)) {
+            fs.insert(d, Value::from("write"));
         }
         for d in &self.read {
             fs.insert(d.clone(), Value::from("read"));
