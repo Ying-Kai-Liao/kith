@@ -27,6 +27,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             "send" => Some(room_post::send(hub, person, &b).await?),
             "react" => Some(room_post::react(hub, person, &b).await?),
             "readUpload" => Some(room_post::read_upload(hub, person, &b).await?),
+            // The room's own call, never the owner's arm below: it summarises what this person may read and nothing more.
+            "catchUp" => Some(crate::chat::catch_up::call(hub, Some(person), &b).await?),
             // Only the room check is theirs; the chunk is written below, under their quota (`asMember`).
             "upload" => {
                 room_post::may_upload(hub, person, &b).await?;
@@ -56,6 +58,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             str_arg(&b, "id")?,
             b["rotate"].as_bool().unwrap_or(false),
         )?,
+        // The owner's own catch-up of a room (a member's is answered above, from their stay).
+        "catchUp" => crate::chat::catch_up::call(hub, None, &b).await?,
         "chatCall" => {
             let (bot, name) = (str_arg(&b, "botId")?, str_arg(&b, "name")?);
             if name == "call_person" {
