@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e'
+export const CONTRACT_SHA256 = '11bcf9549f95e9d1bb468d4a1aa223b6b5d198fb9d161dd9de49a5bc156ff0e6'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -341,7 +341,7 @@ export interface BotAnswer {
   bot: Bot
 }
 
-/** One line of a chat's transcript. Its data is the kind's own and is not in this contract yet. */
+/** One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent'). */
 export interface Entry {
   id: string
   seq: number
