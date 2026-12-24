@@ -70,6 +70,8 @@ enum CatchUpLogic {
     private(set) var phase: Phase = .idle
     /// What the last tap asked, for Try again.
     private(set) var request: CatchUpLogic.Offer?
+    /// The call in flight (or the last one): tests await it instead of sleeping for it.
+    private(set) var running: Task<Void, Never>?
     private var key: String?
     private var point: Int64?
     /// The newest seq loaded when the room opened (or came back to the foreground, or changed stay).
@@ -123,7 +125,7 @@ enum CatchUpLogic {
         phase = .writing(count: offer.count, plus: offer.plus)
         request = offer
         let mine = generation
-        Task {
+        running = Task {
             let next: Phase
             do {
                 let answer = try await call(offer.after)
