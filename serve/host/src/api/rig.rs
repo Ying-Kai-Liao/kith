@@ -26,6 +26,8 @@ pub struct FakeCloud {
     pub answers: Mutex<std::collections::HashMap<String, Value>>,
     /// Paths whose POST fails (500) while listed, to test what a failed call leaves for a retry.
     pub fail_posts: Mutex<std::collections::HashSet<String>>,
+    /// Paths whose POST answers 409 while listed (an invite already accepted in the cloud).
+    pub conflict_posts: Mutex<std::collections::HashSet<String>>,
 }
 
 pub struct Rig {
@@ -188,6 +190,9 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
                     f.posts.lock().unwrap().push((path.clone(), b.clone()));
                     if f.fail_posts.lock().unwrap().contains(&path) {
                         return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": {"code": "boom", "message": "no"}})));
+                    }
+                    if f.conflict_posts.lock().unwrap().contains(&path) {
+                        return (StatusCode::CONFLICT, axum::Json(json!({"error": {"code": "conflict", "message": "no"}})));
                     }
                     if let Some(v) = f.answers.lock().unwrap().get(&path) {
                         return (StatusCode::OK, axum::Json(v.clone()));

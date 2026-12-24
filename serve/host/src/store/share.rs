@@ -207,6 +207,7 @@ impl Store {
              (SELECT invite_id FROM invites WHERE person_id = ?1 UNION SELECT invite_id FROM suspended_invites WHERE person_id = ?1)",
             [person],
         )?;
+        tx.execute("DELETE FROM invite_made WHERE person_id = ?1", [person])?;
         for table in ["suspended_devices", "suspended_memberships", "suspended_invites", "memberships", "invites"] {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }

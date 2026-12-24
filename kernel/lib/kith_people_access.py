@@ -138,7 +138,8 @@ def run(verb, pos, one, js, out):
         done = core(f'people.{verb}', params,
                     f'the Kith core went away before it answered; `kith people ls` shows whether it was done')
         try:
-            host('enforcePersonAccess', {'personId': person, 'lost': verb == 'revoke'})
+            # `agents`: what the owner set here is theirs now, so no invite's cancel takes it back.
+            host('enforcePersonAccess', {'personId': person, 'lost': verb == 'revoke', 'agents': agents.split(',')})
         except Fail as e:
             raise Fail(f'the rows were changed, but what is running was not stopped ({e}); start kith serve and '
                        f'run the same line again')

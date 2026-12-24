@@ -61,6 +61,7 @@ pub(crate) mod invite_preview;
 mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
+pub(crate) mod invite_undo;
 mod kith_info;
 mod kith_new;
 mod kith_schedules;
@@ -88,6 +89,8 @@ mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
 #[cfg(test)]
 mod invite_proof_tests;
+#[cfg(test)]
+mod invite_undo_tests;
 #[cfg(test)]
 mod leave_tests;
 pub(crate) mod people;
