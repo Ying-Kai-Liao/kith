@@ -66,6 +66,9 @@ fn run_mode<T>(
         write::prune_invites(&mut after, c);
     }
     store(&tx, &before, &after)?;
+    // Before `follow`: an agent rename moves `conversations` there, and the work is looked for under the old name.
+    #[allow(clippy::cast_possible_truncation)]
+    super::routines::stop_lost(&tx, &before, &after, c.now_ms as i64)?;
     follow(&tx, &mut said)?;
     if commit {
         tx.commit()?;
@@ -101,6 +104,9 @@ pub(super) fn digest(core: &mut Core) -> Result<String> {
 pub(crate) fn tables_digest(tables: &Value) -> String {
     use sha2::{Digest as _, Sha256};
     use std::fmt::Write as _;
+    // The share numbers are left out: the migration that added them changed nothing a reader of the digest looks for.
+    let mut tables = tables.clone();
+    super::routines::without_shares(&mut tables);
     Sha256::digest(tables.to_string().as_bytes())
         .iter()
         .take(8)
@@ -146,6 +152,16 @@ fn flag(o: &Value, k: &str) -> Result<Option<i64>> {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(i64::from(*b))),
         Some(other) => Err(bad(k, format!("expected true or false, found {other}"))),
+    }
+}
+
+fn number(o: &Value, k: &str) -> Result<Option<i64>> {
+    match o.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| bad(k, format!("expected a number, found {v}"))),
     }
 }
 
@@ -218,8 +234,8 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
             }
             conn.execute(
                 "INSERT OR REPLACE INTO memberships (agent, person, preset, mode, trusted, deny, model, env, helpers, \
-                 budget, access, jobs, helper_once, access_by, access_since, helper_since, own_accounts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                 budget, access, jobs, helper_once, access_by, access_since, helper_since, own_accounts, routines, share) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     agent,
                     person,
@@ -238,10 +254,13 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
                     json(r, "access_since"),
                     json(r, "helper_since"),
                     flag(r, "own_accounts")?,
+                    flag(r, "routines")?,
+                    number(r, "share")?,
                 ],
             )?;
         }
     }
+    super::routines::mint_shares(conn)?;
 
     let (old, new) = (table(before, "presets"), table(after, "presets"));
     for name in old.keys().filter(|k| !new.contains_key(*k)) {

@@ -125,7 +125,11 @@ impl Rig {
     }
 
     pub(super) fn tables(&mut self) -> Value {
-        store::read(&mut self.core, Value::clone).unwrap()
+        let mut t = store::read(&mut self.core, Value::clone).unwrap();
+        // The share numbers come from a counter, so two worlds that did the same hold different ones. Their rules are
+        // tested on the raw tables (`routines.rs`).
+        crate::authority::routines::without_shares(&mut t);
+        t
     }
 }
 
