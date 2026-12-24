@@ -212,6 +212,8 @@ People (who may use which agent, and how; the run's person is KITH_PERSON, unset
                                           default: logins and browser profiles are the owner's, keys and bots shared
   kith-auth share <profile> <id>[,..] [--rm]   it stays its owner's, and these people's runs may use it too (through
                                           the agents granted it that they may use)
+  kith-auth routines <agent> <person> on|off   that person may have routines on that shared agent (off by default); off
+                                          stops their scheduled work there. Owner only, on the core
   kith-auth may <id> <agent> [--via AGENT] [--once]   exit 0 if the person may use the agent (--via: called as AGENT's
                                           helper; --once: a `helper --once` not used yet counts)
   kith-auth resolve <agent> [--person ID] [--via AGENT] [--take-once]   the run's effective person settings, as JSON
@@ -3781,6 +3783,16 @@ def cmd_owner(args):
                          'the agents granted it (a connector, for anyone but the owner, needs the person\'s own profile)') + (' (the default for its service)' if pid == 'default' else ''))
 
 
+def cmd_routines(args):
+    """The owner's switch on one share. Only the core holds it (auth.json has no such field), and the core checks who asks."""
+    if len(args) != 3 or args[2] not in ('on', 'off'):
+        die('routines <agent> <person> on|off', 2)
+    if not core_store():
+        die('routines needs authority on the core (kith migrate step authority)', 3)
+    ans = core_write('people.routines', {'agent': args[0], 'person': args[1], 'off': args[2] == 'off'})
+    print(f'{_field(ans, "person", str)}: routines on {args[0]} are {args[2]}')
+
+
 def cmd_share(args):
     if len(args) not in (2, 3) or (len(args) == 3 and args[2] != '--rm'):
         die('share <profile> <id>[,..] [--rm]', 2)
@@ -4456,6 +4468,8 @@ def dispatch(cmd, rest):
         cmd_owner(rest)
     elif cmd == 'share':
         cmd_share(rest)
+    elif cmd == 'routines':
+        cmd_routines(rest)
     elif cmd in ('may', 'resolve'):
         once = '--take-once' in rest if cmd == 'resolve' else '--once' in rest
         rest = [a for a in rest if a not in ('--take-once', '--once')]

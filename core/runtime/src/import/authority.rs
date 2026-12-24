@@ -74,6 +74,7 @@ const MEMBER_KEYS: &[&str] = &[
     "access_since",
     "helper_since",
     "own_accounts",
+    "routines",
 ];
 const TOP_KEYS: &[&str] = &[
     "people",
@@ -448,8 +449,8 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
             object(r, &what)?;
             conn.execute(
                 "INSERT INTO memberships (agent, person, preset, mode, trusted, deny, model, env, helpers, budget, \
-                 access, jobs, helper_once, access_by, access_since, helper_since, own_accounts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                 access, jobs, helper_once, access_by, access_since, helper_since, own_accounts, routines) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     agent,
                     person,
@@ -468,10 +469,18 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
                     json(r, "access_since"),
                     json(r, "helper_since"),
                     flag(r, "own_accounts", &what)?,
+                    // only a person's own row has the switch
+                    if person == "*" {
+                        None
+                    } else {
+                        flag(r, "routines", &what)?
+                    },
                 ],
             )?;
         }
     }
+    // the file has no share numbers: each import of a row is a new share
+    crate::authority::routines::mint_shares(conn)?;
     for (name, p) in table(auth, "presets")?.into_iter().flatten() {
         let what = format!("presets.{name}");
         object(p, &what)?;

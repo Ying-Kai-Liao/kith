@@ -17,6 +17,7 @@ pub(crate) mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
 pub(crate) mod sched_run;
+pub(crate) mod share_off;
 #[cfg(test)]
 mod tests;
 pub(crate) mod warm;
