@@ -6,6 +6,11 @@
 //!   A crash leaves the pending row, so the next poll finishes it the same way (the core answers a repeat the same).
 //!   A core that refuses (the person was removed, or is not in the start the sign-in began in) ends it: the account at
 //!   Composio is deleted, so no late finish makes an account for someone gone (G4).
+//! - A sign-in that ends without an account is remembered (`guest::FAILED`) in the step that drops its pending row.
+//! - Replace: two live accounts of one app for one person are one too many. Each agent on the older one is moved to the
+//!   newer, then the older is marked closing, under one lock; then it is disconnected as below. What is owed is read from
+//!   the tables, so a crash anywhere is finished by the next pass, and no agent's row goes before it names the new one. The
+//!   guests' apps are brought up to date there too ([`sync_apps`]): the newer account keeps the app's service file.
 //! - Disconnect: the core marks the profile closing and drops every row naming it; then the account at Composio is deleted
 //!   and revoked; then the slot; then `people.secretDrop`. [`settle_closing`] finishes any closing profile on every pass,
 //!   so a crash anywhere leaves a mark that is paid, never a token that stays.
@@ -64,6 +69,15 @@ pub fn own_profiles(view: &Value, canon: &str, connector: &str) -> Vec<(String, 
         .collect()
 }
 
+/// The newest of [`own_profiles`], by when its sign-in began (the name is random): the one a use or a list takes while
+/// two exist.
+pub fn newest(store: &Store, view: &Value, canon: &str, connector: &str) -> Option<(String, String)> {
+    own_profiles(view, canon, connector).into_iter().max_by_key(|(profile, inc)| {
+        let at = guest::read_slot(store, profile, inc).ok().flatten().map_or(0, |s| s.at);
+        (at, profile.clone())
+    })
+}
+
 /// The outcome of looking at one open sign-in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finish {
@@ -79,7 +93,10 @@ pub enum Finish {
 /// under) before the row goes, and the row goes only if it is still this one. Whoever replaced it owes its own.
 async fn abandon(store: &Store, p: &Pending, why: &str) -> Result<Finish> {
     guest::owe_delete(store, &p.account_id, &p.key_fp)?;
-    guest::drop_pending(store, p)?;
+    {
+        let _w = AUTH_WRITES.lock().await;
+        guest::end_failed(store, p)?;
+    }
     if let Err(e) = guest::pay_owed(store, &p.account_id).await {
         tracing::warn!(error = format!("{e:#}"), why, "couldn't delete a guest sign-in yet; it is owed");
     }
@@ -95,7 +112,8 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
     let open = |status: &str| matches!(status, "initiated" | "initializing" | "");
     let Some(seen) = guest::seen(store, &p.account_id, &p.key_fp).await? else {
         // Gone at Composio. The row goes only if it is still this one (a newer sign-in may hold it now).
-        guest::drop_pending(store, p)?;
+        let _w = AUTH_WRITES.lock().await;
+        guest::end_failed(store, p)?;
         return Ok(Finish::Failed);
     };
     if seen.status != "active" {
@@ -121,6 +139,7 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             user_id: p.user_id.clone(),
             account_id: p.account_id.clone(),
             key_fp: p.key_fp.clone(),
+            at: p.started_at,
         };
         guest::write_slot(store, &p.profile, &p.inc, &slot)?;
         let made = core
@@ -131,6 +150,7 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             .await;
         match made {
             Ok(_) => {
+                guest::clear_failed(store, &p.first, &p.connector)?;
                 guest::drop_pending(store, p)?;
                 true
             }
@@ -138,7 +158,7 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             Err(e) if refused(&e) => {
                 // Owed before anything is forgotten: the account is live at Composio until it is deleted.
                 guest::owe_delete(store, &p.account_id, &p.key_fp)?;
-                guest::drop_pending(store, p)?;
+                guest::end_failed(store, p)?;
                 guest::remove_slot(store, &p.profile, &p.inc)?;
                 false
             }
@@ -152,7 +172,102 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
         }
         return Ok(Finish::Failed);
     }
+    // The account this one replaces goes now; what can't be done now is the next pass's.
+    let replaced = async {
+        let canon = crate::market::access::canonical(&core.view().await?, &p.first);
+        replace_older(store, core, &canon, &p.connector).await
+    };
+    if let Err(e) = replaced.await {
+        tracing::warn!(error = format!("{e:#}"), "couldn't replace a guest's older account yet");
+    }
     Ok(Finish::Done)
+}
+
+/// Whether the account behind `profile` can be used now. An error is "could not ask", never "no".
+async fn works(store: &Store, slot: &Slot) -> Result<bool> {
+    if !slot.key_fp.is_empty() && guest::current_fp(store).as_deref() != Some(slot.key_fp.as_str()) {
+        return Ok(false);
+    }
+    let seen = guest::seen(store, &slot.account_id, &slot.key_fp).await?;
+    Ok(seen.is_some_and(|s| s.status == "active" && s.read_only))
+}
+
+/// Leaves `canon` one account of `connector`: the newest that works, else the newest.
+async fn replace_older(store: &Store, core: &impl OwnCore, canon: &str, connector: &str) -> Result<()> {
+    let held = own_profiles(&core.view().await?, canon, connector);
+    if held.len() < 2 {
+        return Ok(());
+    }
+    let mut ranked = Vec::new();
+    for (profile, inc) in held {
+        let (works, at) = match guest::read_slot(store, &profile, &inc)? {
+            Some(slot) => (works(store, &slot).await?, slot.at),
+            None => (false, 0),
+        };
+        ranked.push((works, at, profile));
+    }
+    ranked.sort();
+    let Some((_, _, keep)) = ranked.pop() else { return Ok(()) };
+    for (_, _, old) in ranked {
+        {
+            // One step against every other write of these rows: no agent takes the older one between the move and the mark.
+            let _w = AUTH_WRITES.lock().await;
+            if !move_agents(core, canon, connector, &old, &keep).await? {
+                continue;
+            }
+            core.write("people.ownAccountDisconnect", json!({"person": canon, "profile": old})).await?;
+        }
+        let closed = close(store, core, &old).await;
+        // Whether or not the delete went through: `keep` holds the app's file while `old` is still closing.
+        if let Err(e) = sync_apps(store, core).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't update the guests' apps");
+        }
+        closed?;
+    }
+    Ok(())
+}
+
+/// Puts every agent of `canon` that is on `old` onto `keep`. False when either is no longer live (another pass or the
+/// person got there first). A move the core refuses is an error: `old` then stays, so no agent loses the app unsaid.
+/// The caller holds `AUTH_WRITES`.
+async fn move_agents(core: &impl OwnCore, canon: &str, connector: &str, old: &str, keep: &str) -> Result<bool> {
+    let view = core.view().await?;
+    let live = own_profiles(&view, canon, connector);
+    if ![old, keep].iter().all(|p| live.iter().any(|(name, _)| name == p)) {
+        return Ok(false);
+    }
+    for (key, row) in view["grants"].as_object().into_iter().flatten() {
+        let Some((agent, who)) = key.rsplit_once('@') else { continue };
+        let names: Vec<&str> = match &row[connector] {
+            Value::String(s) => vec![s.as_str()],
+            Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
+            _ => continue,
+        };
+        if who != canon || !names.contains(&old) || names.contains(&keep) {
+            continue;
+        }
+        let rev = view["grant_revs"][key.as_str()][connector].as_u64().unwrap_or(0);
+        core.write("people.ownAccountUse", json!({"agent": agent, "person": canon, "profile": keep, "ifRev": rev}))
+            .await?;
+    }
+    Ok(true)
+}
+
+/// [`replace_older`] for everyone who has two accounts of one app, on every pass.
+async fn settle_replaced(store: &Store, core: &impl OwnCore) -> Result<()> {
+    let view = core.view().await?;
+    let held: std::collections::BTreeSet<(String, String)> = guest_profiles(&view, None)
+        .into_iter()
+        .filter_map(|(profile, person)| Some((person, profile.split_once('/')?.0.to_owned())))
+        .collect();
+    let mut first = None;
+    for (person, connector) in held {
+        if let Err(e) = replace_older(store, core, &person, &connector).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't replace a guest's older account yet");
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
 }
 
 /// Disconnects `profile` of `canon`, in the order that leaves a mark rather than a token on a crash.
@@ -215,7 +330,8 @@ pub async fn ready_for_use(
     if share["own_accounts"].as_bool() != Some(true) {
         bail!("The owner has turned off using your own accounts on {agent}.");
     }
-    let Some((profile, inc)) = own_profiles(&view, &canon, connector).pop() else {
+    // The same pick as [`use_account`]'s, so what is checked is what gets turned on.
+    let Some((profile, inc)) = newest(store, &view, &canon, connector) else {
         bail!("Connect your {app} first, then turn it on for {agent}.");
     };
     let Some(key) = guest::current_fp(store) else {
@@ -253,7 +369,8 @@ async fn close(store: &Store, core: &impl OwnCore, profile: &str) -> Result<()> 
         return Ok(());
     };
     if let Some(slot) = guest::read_slot(store, profile, &inc)? {
-        guest::delete_account_fp(store, &slot.account_id, &slot.key_fp).await?;
+        let revoke = !consent_in_use(store, &view, profile, &slot).await;
+        guest::delete_account_fp(store, &slot.account_id, &slot.key_fp, revoke).await?;
         guest::remove_slot(store, profile, &inc)?;
     }
     match core.write("people.secretDrop", json!({"profile": profile, "inc": inc})).await {
@@ -262,6 +379,35 @@ async fn close(store: &Store, core: &impl OwnCore, profile: &str) -> Result<()> 
         Err(e) if refused(&e) && core.view().await?["closing_profiles"].get(profile).is_none() => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+/// Whether another live account of the same person and app may hang on the same Google consent as `profile`: revoking one
+/// token takes the consent with it, so a replaced account is then deleted without revoking. Only two emails that are both
+/// known and differ say otherwise.
+async fn consent_in_use(store: &Store, view: &Value, profile: &str, slot: &Slot) -> bool {
+    let (Some(person), Some((connector, _))) = (view["profiles"][profile]["person"].as_str(), profile.split_once('/'))
+    else {
+        return false;
+    };
+    let others = own_profiles(view, person, connector);
+    if others.is_empty() {
+        return false;
+    }
+    let mine = email_of(store, slot).await;
+    for (other, inc) in others {
+        let Ok(Some(theirs)) = guest::read_slot(store, &other, &inc) else { return true };
+        let theirs = email_of(store, &theirs).await;
+        let apart = mine.as_deref().zip(theirs.as_deref()).is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
+        if !apart {
+            return true;
+        }
+    }
+    false
+}
+
+async fn email_of(store: &Store, slot: &Slot) -> Option<String> {
+    let seen = guest::seen(store, &slot.account_id, &slot.key_fp).await.ok().flatten()?;
+    seen.email.filter(|e| e.contains('@'))
 }
 
 /// Finishes every closing guest profile (level-triggered, like `removal::settle_owed`): run on every pass that looks at
@@ -289,15 +435,21 @@ pub async fn settle_closing(store: &Store, core: &impl OwnCore) -> Result<()> {
 
 /// `myAccountUse`: one agent uses (or stops using) the caller's own account of `connector`. The row's revision is read from
 /// `agent@<canonical id>` and, when a rename moved it between the read and the write, read again once.
-pub async fn use_account(core: &impl OwnCore, first: &str, agent: &str, connector: &str, on: bool) -> Result<()> {
+pub async fn use_account(
+    store: &Store,
+    core: &impl OwnCore,
+    first: &str,
+    agent: &str,
+    connector: &str,
+    on: bool,
+) -> Result<()> {
     let mut last = None;
     for _ in 0..2 {
         let view = core.view().await?;
         let canon = crate::market::access::canonical(&view, first);
         let key = format!("{agent}@{canon}");
         let done = if on {
-            let (profile, _) = own_profiles(&view, &canon, connector)
-                .pop()
+            let (profile, _) = newest(store, &view, &canon, connector)
                 .ok_or_else(|| anyhow!("connect your account first, then turn it on for {agent}"))?;
             let rev = view["grant_revs"][key.as_str()][connector].as_u64().unwrap_or(0);
             let _w = AUTH_WRITES.lock().await;
@@ -397,10 +549,23 @@ fn owed_ending(view: &Value, person: &str) -> (String, Vec<String>, Vec<(String,
     (canon, agents, profiles)
 }
 
+/// An ended person's failed sign-ins are forgotten, under every id they went by (their first is one of them).
+fn forget_failed(store: &Store, view: &Value, person: &str) -> Result<()> {
+    let canon = crate::market::access::canonical(view, person);
+    let was = view["people"][canon.as_str()]["was"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    for id in was.chain([canon.as_str(), person]) {
+        for connector in guest::failed_of(store, id) {
+            guest::clear_failed(store, id, &connector)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`end_marks`] under the write lock, then the deletes it owes.
 pub async fn end_person(store: &Store, core: &impl OwnCore, person: &str) -> Result<()> {
     {
         let _w = AUTH_WRITES.lock().await;
+        forget_failed(store, &core.view().await?, person)?;
         end_marks(core, person).await?;
     }
     settle_closing(store, core).await
@@ -431,6 +596,9 @@ async fn settle_ended(store: &Store, core: &impl OwnCore) -> Result<()> {
     people.dedup();
     let mut first = None;
     for person in people {
+        if let Err(e) = forget_failed(store, &view, &person) {
+            first.get_or_insert(e);
+        }
         let (_, agents, profiles) = owed_ending(&view, &person);
         if agents.is_empty() && profiles.is_empty() {
             continue;
@@ -467,6 +635,8 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
         note(finish(store, core, &p).await.map(drop));
     }
     note(close_stale(store, core).await);
+    note(settle_replaced(store, core).await);
+    // Last, so the list is read from the tables as this pass leaves them.
     note(sync_apps(store, core).await);
     if first.is_none() {
         // Keys kept only for what is owed under them go once nothing names them: no debt, no open sign-in, no guest account
@@ -513,8 +683,8 @@ pub async fn owe_pendings(store: &Store, connector: Option<&str>) {
             continue;
         }
         let owed = guest::owe_delete(store, &p.account_id, &p.key_fp);
-        match owed.and_then(|()| guest::drop_pending(store, &p)) {
-            Ok(_) => {}
+        match owed.and_then(|()| guest::end_failed(store, &p)) {
+            Ok(()) => {}
             Err(e) => tracing::warn!(error = format!("{e:#}"), "couldn't owe an open guest sign-in"),
         }
     }

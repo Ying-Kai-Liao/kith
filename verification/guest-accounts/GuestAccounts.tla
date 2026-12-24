@@ -1,7 +1,10 @@
 ---------------------------- MODULE GuestAccounts ----------------------------
 (* A shared agent using an invited person's OWN connector account (guest-own-connectors design, 2026-12-08).
-   One owner, one agent, guests P = 1..NP. Each guest may connect one account of their own (a person-owned profile
-   whose tokens the host holds, or a Composio connected account under a per-person user id: same shape here).
+   One owner, one agent, guests P = 1..NP. Each guest may connect accounts of their own (a person-owned profile
+   whose tokens the host holds, or a Composio connected account under a per-person user id: same shape here). A new
+   sign-in replaces the older account (own_accounts.rs replace_older): the agent's row moves to the newer one (MoveGrant),
+   then the older one goes (DropOld). They are two steps because a crash can sit between them. (The code keeps the newest
+   that works; no account expires here, so the newest is kept.)
 
    v2 (2026-12-08, G7): people have ids that a rename changes. Rows are keyed by id as core.db keys them:
      grant[i]   the agent@<i> row (one agent, one connector): the profile incarnation it names, 0 = no row
@@ -27,12 +30,15 @@
      LookupCanon    the launch and the host check key the run by canonical(person), not the id they were handed
      NoReuse        a rename takes a fresh id, never someone's old one
      CutTurnsOff    the owner's removal of one agent@person row also turns that share's own_accounts off
+     MoveFirst      a replaced account is dropped only once no row names it
+   MaxMine bounds the accounts one person holds at once: 2 lets a new sign-in replace one; 1 (design-ren2 only, the slow
+   row) is a person who never signs in again while they hold one, so that row stays the size CI can run.
 *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS NP, MaxE, MaxInc, MaxRuns, MaxRen,
+CONSTANTS NP, MaxE, MaxInc, MaxRuns, MaxRen, MaxMine,
           FinishFence, AllowInTx, NoFallback, PerCall, GoneDeletes, EndDeletes,
-          RenameTogether, FinishCanon, GrantCanon, LookupCanon, NoReuse, CutTurnsOff
+          RenameTogether, FinishCanon, GrantCanon, LookupCanon, NoReuse, CutTurnsOff, MoveFirst
 
 P    == 1..NP
 Ids  == 1..(NP + MaxRen)
@@ -86,7 +92,7 @@ Init ==
 
 \* ---- the guest's side (their device); d = the id the device or the host's pending record carries
 StartSignIn(p, d) ==
-  /\ status[p] = "live" /\ Mine(p) = {}
+  /\ status[p] = "live" /\ Cardinality(Mine(p)) < MaxMine
   /\ d \in Held(p)
   /\ Cardinality(pending) < 2
   /\ pending' = pending \cup {[p |-> p, id |-> d, e |-> epoch[p]]}
@@ -94,7 +100,7 @@ StartSignIn(p, d) ==
 
 FinishSignIn(s) ==
   LET q   == Canon(s.id)
-      ok  == q # 0 /\ (~FinishFence \/ (status[q] = "live" /\ epoch[q] = s.e)) /\ Mine(q) = {}
+      ok  == q # 0 /\ (~FinishFence \/ (status[q] = "live" /\ epoch[q] = s.e)) /\ Cardinality(Mine(q)) < MaxMine
       who == IF FinishCanon THEN cur[q] ELSE s.id
   IN /\ s \in pending
      /\ pending' = pending \ {s}
@@ -134,6 +140,25 @@ Disconnect(p) ==          \* the guest takes an account back from their own list
        /\ prof' = [prof EXCEPT ![inc] = 0]
        /\ grant' = [i \in Ids |-> IF grant[i] = inc THEN 0 ELSE grant[i]]
   /\ UNCHANGED <<status, epoch, cur, was, nextId, real, nextInc, pending, allow, reqs, moves, runs, bad, cutG>>
+
+\* ---- the host's replace (any pass; no guest or owner step needed)
+Newest(p) == CHOOSE i \in Mine(p) : \A j \in Mine(p) : j <= i
+
+MoveGrant(p) ==           \* myAccountUse's write, by the host: the same checks, onto the newer account
+  /\ status[p] = "live" /\ allow[p] /\ Mine(p) # {}
+  /\ grant[cur[p]] \in Mine(p) \ {Newest(p)}
+  /\ grant' = [grant EXCEPT ![cur[p]] = Newest(p)]
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, reqs, moves, runs, bad, cutG>>
+
+DropOld(p) ==             \* a disconnect of the older one: it takes every row naming it
+  /\ Mine(p) # {}
+  /\ \E inc \in Mine(p) \ {Newest(p)} :
+       LET named == \E i \in Ids : grant[i] = inc
+       IN /\ MoveFirst => ~named
+          /\ prof' = [prof EXCEPT ![inc] = 0]
+          /\ grant' = [i \in Ids |-> IF grant[i] = inc THEN 0 ELSE grant[i]]
+          /\ bad' = bad \cup (IF named THEN {"lost"} ELSE {})
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, real, nextInc, pending, allow, reqs, moves, runs, cutG>>
 
 Gone(p) ==                \* the core's removal (person_remove: forget_whole, or a fresh start of the contact)
   /\ status[p] \in {"live", "susp", "ended"}
@@ -256,6 +281,7 @@ Next ==
   \/ \E p \in P : \/ Disconnect(p) \/ Gone(p) \/ AllowOn(p) \/ AllowOff(p) \/ OwnerCut(p)
                   \/ End(p) \/ Suspend(p) \/ Undo(p) \/ Readd(p) \/ Rename(p)
                   \/ \E d \in Held(p) : StartSignIn(p, d) \/ RequestGrant(p, d) \/ StartRun(p, d)
+  \/ \E p \in P : MoveGrant(p) \/ DropOld(p)
   \/ \E s \in pending : FinishSignIn(s)
   \/ \E r \in reqs : WriteGrant(r)
   \/ \E m \in moves : FollowMove(m)
@@ -288,6 +314,8 @@ GrantNeedsAllow == \A i \in Ids : grant[i] # 0 =>
 RenamedTogether ==
   /\ \A i \in Ids : grant[i] # 0 => (\E p \in P : cur[p] = i) /\ prof[grant[i]] = i
   /\ \A i \in Incs : prof[i] # 0 => real[i] \in P /\ prof[i] = cur[real[i]]
+\* replacing an account never takes an agent's row away: it names the newer one before the older one goes
+NoAccessLost == "lost" \notin bad
 \* G8 an owner's cut of an agent@person row sticks: the guest can't write it back until the owner turns the switch on
 \*    again (AccountGrants A2Cut, for the rows the guest writes)
 OwnerCutSticks == \A p \in cutG : grant[cur[p]] = 0
