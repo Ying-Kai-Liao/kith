@@ -185,6 +185,13 @@ mod tests {
     #[test]
     fn a_runs_own_mcp_servers_pass() {
         assert_eq!(call("mcp__kithpermit__request_access", &json!({})), "");
+        for t in ["routine_add", "routines", "routine_remove"] {
+            assert_eq!(
+                call(&format!("mcp__kithpermit__{t}"), &json!({})),
+                "",
+                "{t}"
+            );
+        }
     }
 
     #[test]

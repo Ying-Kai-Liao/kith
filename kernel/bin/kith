@@ -960,6 +960,7 @@ fi
 # An ask token (the owner's approval cards, KITH_ASK_*) belongs to one run: a helper this run starts, or any run for a person
 # who isn't the owner, never inherits it. A helper of the owner's asks the host for its own below.
 [[ $nested -eq 1 || $p_owner == 0 ]] && unset KITH_ASK_TOKEN KITH_ASK_SOCKET HQ_ASK_TOKEN HQ_ASK_SOCKET   # (kith_env_sync would fill the KITH_ names back from the HQ_ ones)
+unset KITH_RUN_ROUTINES HQ_RUN_ROUTINES   # the key to a person's routine tools is the host's, for one chat's process: a helper has none
 # The kith ask this run answers (kith-ask sets KITH_LAUNCH_ASK_ID for the one run it starts): the ask token below carries it,
 # so a card the run parks on answers that ask later (kith-ask). The owner's runs only; a run this one starts never has it.
 ask_id=${KITH_LAUNCH_ASK_ID:-}
@@ -1511,7 +1512,7 @@ while IFS= read -r base; do
   done
 done < <(printf '%s\n' "$KITH" "$kith_real" "${KITH_KERNEL:-$KITH_MACHINE/cli/current/share/kith/kernel}" | awk '!seen[$0]++')
 # The way out of the guest sandbox is a request, not a prompt: asking is always allowed (the host makes the card, F11 2b).
-[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper")
+[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper" "mcp__kithpermit__routine_add" "mcp__kithpermit__routines" "mcp__kithpermit__routine_remove")
 # Each agent carries only its own tools: the shared services it needs and is granted (kith-auth), its own mcp.json
 # for servers no one else uses, and no global skills unless capabilities.yaml says global_skills: true (or the owner is at
 # their own terminal, below). Its own skills are files it reads on demand. A broken auth.json costs the agent its

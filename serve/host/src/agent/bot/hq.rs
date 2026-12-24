@@ -955,6 +955,12 @@ impl Actor {
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());
             }
+            // A guest's own 1:1 also gets the key to their routine tools: this process's alone, never a launch's.
+            if let (Some(p), Some((run, _))) = (person.as_deref(), &grant) {
+                let engine = launch.other_engine().is_some();
+                let offer = crate::runauth::person_routines::offer_to_chat;
+                env.extend(offer(&self.hub.store, run, p, &agent, &self.run_room(), engine));
+            }
             // A reader's or step agent's codex runs in a profile of its own (the role read-only under the folders it
             // writes, secret files unreadable). The profile is the process's, so a role that
             // changes it gets it when the process starts again.

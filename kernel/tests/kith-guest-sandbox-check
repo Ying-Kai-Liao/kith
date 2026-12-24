@@ -370,6 +370,8 @@ done
 expect "owner: no sandbox for the outbox either" "$(q "$(KITH_RUN_OUTBOX="$KITH_STATE/outbox/r1" settings)" '"sandbox" in s')" False
 ALLOWED=$(cd "$KITH_HOME/agents/echo" && KITH_PERSON=guest "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; print("mcp__kithpermit__ask_helper" in json.load(sys.stdin).get("allowed_tools",""))')
 expect "guest: the launch's allowed tools carry mcp__kithpermit__ask_helper" "$ALLOWED" True
+ALLOWED=$(cd "$KITH_HOME/agents/echo" && KITH_PERSON=guest "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; t=json.load(sys.stdin).get("allowed_tools",""); print(all("mcp__kithpermit__" + n in t for n in ("routine_add", "routines", "routine_remove")))')
+expect "guest: the launch's allowed tools carry the three routine tools" "$ALLOWED" True
 OWNER_ALLOWED=$(cd "$KITH_HOME/agents/echo" && "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; print("mcp__kithpermit__ask_helper" in json.load(sys.stdin).get("allowed_tools",""))')
 expect "owner: no ask_helper tool, nothing new" "$OWNER_ALLOWED" False
 

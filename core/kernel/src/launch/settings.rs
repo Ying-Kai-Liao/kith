@@ -923,6 +923,10 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 "mcp__kithpermit__request_access",
                 "mcp__kithpermit__report_bug",
                 "mcp__kithpermit__ask_helper",
+                // their own routines; only offered, and only answered, in their own chat
+                "mcp__kithpermit__routine_add",
+                "mcp__kithpermit__routines",
+                "mcp__kithpermit__routine_remove",
             ]
             .map(str::to_owned),
         );

@@ -66,6 +66,11 @@ mod mcp;
 mod mcp_tests;
 #[cfg(unix)]
 mod proc;
+// A guest's own routine tools: guests are refused on Windows.
+#[cfg(unix)]
+mod person_routine;
+#[cfg(all(test, unix))]
+mod person_routine_tests;
 mod pyval;
 #[cfg(windows)]
 mod refused;

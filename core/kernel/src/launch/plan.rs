@@ -1122,6 +1122,8 @@ pub fn plan_in(
         "KITH_ASK_ID",
         "KITH_LAUNCH_SID_FILE",
         "KITH_CLAUDE_ARGS",
+        // The key to a person's routine tools is the host's, for one chat's process: a run started from it (a helper) has none.
+        "KITH_RUN_ROUTINES",
         "HQ_CLAUDE_ARGS",
         // (the twins `sync_env` made: it would fill the KITH_ names back from them)
         "HQ_LAUNCH_KIND",
@@ -1131,6 +1133,7 @@ pub fn plan_in(
         "HQ_LAUNCH_ASK_ID",
         "HQ_ASK_ID",
         "HQ_LAUNCH_SID_FILE",
+        "HQ_RUN_ROUTINES",
     ] {
         env.remove(k);
     }
