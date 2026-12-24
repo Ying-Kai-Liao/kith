@@ -637,7 +637,6 @@ impl Actor {
         // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
         let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
         let mut again = false;
-        self.judge_again_for_outsider(slot);
         self.writer.judge = None;
         let mut started = self.ensure_hq_session_marked(slot, &mut marks, &mut again).await;
         // A loaded session was wider than the agent's mode and the place no longer names it: once more (`on_wider_load`).
@@ -1097,9 +1096,8 @@ impl Actor {
                         // starts a new one), and once backup sessions are saved and loaded after a restart, that is this
                         // same load.
                         let mode = self.hold_mode(&sid, &res, &launch).await?;
-                        if let Some(wider) = wider(&launch, mode.as_deref())
-                            && self.on_wider_load(slot, &sid, &wider).await?
-                        {
+                        if let Some(wider) = wider(&launch, mode.as_deref()) {
+                            self.on_wider_load(slot, &sid, &wider).await?;
                             drop(reservation);
                             *again = true;
                             return Ok(());
@@ -1154,7 +1152,7 @@ impl Actor {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        let mode = match self.hold_new_mode(slot, &sid, &res, &launch).await {
+        let mode = match self.hold_new_mode(&sid, &res, &launch).await {
             Ok(mode) => mode,
             Err(error) => {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.

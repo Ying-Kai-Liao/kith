@@ -6,8 +6,8 @@
 //! - a loaded session that is wider, or whose mode can't be told: it is dropped and one new session is made, which is
 //!   told the latest messages with its first prompt. A turn does this at most once ([`Replaced`]). A restart that cut
 //!   off work never sends it again; the person is told what became of it ([`Actor::tell_cut_off`]);
-//! - a new session that is still wider: [`Actor::still_wider`]. What the owner was let go on with is kept, so a later
-//!   load of that session keeps it, and says so again.
+//! - a new session that is still wider, or whose mode can't be told: the start is refused ([`Wider`]), whoever is
+//!   chatting, and its process is stopped. It is never prompted and the refusal is final (`queue::start_failed`).
 //!
 //! Other runs never get here: a boxed Codex one starts in its profile or not at all, Hermes starts only in bypass, and
 //! Kith knows no modes of the other engines, so it asks them for none.
@@ -23,10 +23,9 @@ use kith_kernel::engines;
 use serde_json::{Value, json};
 use std::time::Instant;
 
-/// A mode the session is in that allows more than the one the agent asks for.
+/// A mode the session is in that may allow more than the one the agent asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Wider {
-    engine: &'static str,
     /// The engine's id for the agent's mode.
     asked: &'static str,
     /// What the session reports; `None`: nothing.
@@ -34,17 +33,35 @@ pub(super) struct Wider {
 }
 
 impl Wider {
-    fn now(&self) -> &str {
-        self.now.as_deref().unwrap_or("a mode it doesn't report")
+    /// The mode the session is in, and what can be said of it next to the asked one: an unreported mode may allow more,
+    /// nobody knows that it does.
+    fn found(&self) -> (&str, &'static str) {
+        match &self.now {
+            Some(now) => (now, "allows more"),
+            None => ("a mode it doesn't report", "may allow more"),
+        }
     }
 
-    /// Why a start was stopped. Shown to whoever was chatting, so it names the two modes and nothing else.
-    pub(super) fn refusal(&self) -> String {
+    fn stopped(&self) -> String {
+        let (asked, (now, more)) = (self.asked, self.found());
         format!(
-            "This agent is set to the permission mode {}, but the engine would run this chat in {}, which allows more, \
-             so the request was not run. The agent's owner can change its mode or engine.",
-            self.asked,
-            self.now()
+            "is set to the permission mode {asked}, but the engine would run this chat in {now}, which {more}, so the \
+             request was not run."
+        )
+    }
+
+    /// Why a start was stopped, for anyone who is not the owner: it names the two modes and nothing else.
+    pub(super) fn refusal(&self) -> String {
+        format!("This agent {} The agent's owner can change its mode or engine.", self.stopped())
+    }
+
+    /// [`Self::refusal`] for the owner, who can act on it. `theirs`: the turn carried a message of theirs, which nothing
+    /// sends again.
+    pub(super) fn owners_refusal(&self, name: &str, theirs: bool) -> String {
+        let again = if theirs { " Then send your message again as a new message." } else { "" };
+        format!(
+            "{name} {} Choose a mode this engine offers for {name}, or move {name} to another engine.{again}",
+            self.stopped()
         )
     }
 }
@@ -74,7 +91,7 @@ pub(super) fn wider(launch: &hq::Launch, now: Option<&str>) -> Option<Wider> {
     if asked.iter().any(|asked| engines::mode_no_wider(engine, now, asked)) {
         return None;
     }
-    Some(Wider { engine, asked: asked.first().copied()?, now: now.map(str::to_owned) })
+    Some(Wider { asked: asked.first().copied()?, now: now.map(str::to_owned) })
 }
 
 /// Why a turn has already dropped one session for another, and may not again ([`Actor::replaced_this_turn`]).
@@ -94,18 +111,6 @@ pub(super) struct Replacement {
     /// The dropped session. A primary account's stays stored until the new one's id takes its place, so `resolveThread`
     /// keeps naming it and answering hostBusy; the turn does not load it again.
     dropped: String,
-}
-
-/// Whether what the owner was let go on with (`kept`) covers session `sid` reporting `wider`: the same session and mode
-/// asked, and a mode that allows no more than the one accepted (or still none).
-fn covers(kept: &Value, sid: &str, wider: &Wider) -> bool {
-    kept["sid"] == sid
-        && kept["asked"] == wider.asked
-        && match (wider.now.as_deref(), kept["now"].as_str()) {
-            (None, None) => true,
-            (Some(now), Some(accepted)) => engines::mode_no_wider(wider.engine, Some(now), accepted),
-            _ => false,
-        }
 }
 
 /// The environment that starts an unboxed Codex adapter in the agent's mode. It wins over the mode a loaded session
@@ -148,21 +153,18 @@ impl Actor {
     }
 
     /// [`Self::hold_mode`] for a session just made: there is no older one to go back to, so a mode that is still wider
-    /// goes to [`Self::still_wider`].
+    /// refuses the start.
     pub(super) async fn hold_new_mode(
         &mut self,
-        slot: Option<&str>,
         sid: &str,
         res: &Value,
         launch: &hq::Launch,
     ) -> Result<Option<String>> {
         let now = self.hold_mode(sid, res, launch).await?;
-        if let Some(wider) = wider(launch, now.as_deref())
-            && let Err(stopped) = self.still_wider(slot, sid, &wider)
-        {
+        if let Some(wider) = wider(launch, now.as_deref()) {
             // Never prompted, and not left in the process to be woken in that mode.
             self.writer_kill_process().await;
-            return Err(stopped);
+            bail!(wider);
         }
         Ok(now)
     }
@@ -170,7 +172,7 @@ impl Actor {
     /// Whether this chat is not the owner's alone. An invited person's, a room person's and a bot guest's conversations
     /// run on actors with that `person`. A bot guest asking in a room runs on the owner's actor (`chat::group::ask_agent`),
     /// so a room with an outside bot in it counts too.
-    pub(super) fn for_outsider(&self) -> bool {
+    fn for_outsider(&self) -> bool {
         let guest_in = |members: &[String]| members.iter().any(|m| self.hub.store.may_be_bot_guest(m));
         self.cfg.person.is_some()
             || match self.hub.store.bot(&self.lane.chat) {
@@ -179,46 +181,18 @@ impl Actor {
             }
     }
 
-    /// A new session that is still wider than the agent's mode: an outsider's chat does not start; the owner's goes on,
-    /// is told, and is remembered. The owner's half is a default that waits for Kai: without the first condition it
-    /// stops too.
-    fn still_wider(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
-        if self.for_outsider() {
-            bail!(wider.clone());
-        }
-        let kept = json!({"sid": sid, "asked": wider.asked, "now": wider.now});
-        self.set_lane_note(&self.accepted_key(slot), &kept.to_string());
-        self.tell_wider(wider);
-        Ok(())
-    }
-
-    fn tell_wider(&self, wider: &Wider) {
-        let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
-        let text = format!(
-            "{name} is set to the permission mode {asked}, but this chat runs in {now}, which allows more. It goes on. \
-             To hold it to {asked}, choose a mode this engine offers for {name}, or move {name} to another engine."
-        );
-        self.notice(&text, NoticeStyle::Divider);
-    }
-
-    /// The session `sid`, just loaded for `slot`, is wider than the agent's mode. `true`: it was dropped, or the place
-    /// was pointed back at this turn's new session, and the place is to be loaded again. `false`: the owner was let go on
-    /// with it before, and still is.
-    pub(super) async fn on_wider_load(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<bool> {
-        let outsider = self.for_outsider();
-        if !outsider && self.accepted(slot).is_some_and(|kept| covers(&kept, sid, wider)) {
-            self.tell_wider(wider);
-            return Ok(false);
-        }
+    /// The session `sid`, just loaded for `slot`, is wider than the agent's mode: it is dropped, or the place is pointed
+    /// back at this turn's new session, and the place is to be loaded again. An error: the turn stops.
+    pub(super) async fn on_wider_load(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
         let Some(done) = self.replaced.clone() else {
             if !self.wait_for_claim(sid).await {
                 self.leave_wider_session(slot, sid, wider).await?;
             }
-            return Ok(true);
+            return Ok(());
         };
-        // The turn's one replacement is used: no further session is made.
+        // The turn's one replacement is used: no further session is made. Going back to it is the owner's alone.
         let here = done.backup == self.serving && done.slot.as_deref() == slot;
-        let back = done.made.filter(|made| here && made != sid && !outsider);
+        let back = done.made.filter(|made| here && made != sid && !self.for_outsider());
         // Under a claim the error gives it up, which stops the process; without one the session is let go here.
         if back.is_some() || self.writer.run.is_none() {
             self.let_go(sid, wider, false).await?;
@@ -237,7 +211,7 @@ impl Actor {
                         self.backup_sessions.insert((entry, slot.unwrap_or_default().to_owned()), made);
                     }
                 }
-                Ok(true)
+                Ok(())
             }
             None => Err(wider.clone().into()),
         }
@@ -292,10 +266,10 @@ impl Actor {
         if left {
             // Its turn was cancelled at the core: nothing begins it again.
             self.writer.acc = None;
+            let (now, more) = wider.found();
             bail!(
-                "This chat's session ran in {}, which allows more than {} has now ({}). Its process did not stop, so \
-                 no new session was started and nothing was sent. Send it again once the process has gone.",
-                wider.now(),
+                "This chat's session ran in {now}, which {more} than {} has now ({}). Its process did not stop, so no \
+                 new session was started and nothing was sent. Send it again once the process has gone.",
                 self.cfg.name,
                 wider.asked
             );
@@ -308,11 +282,10 @@ impl Actor {
     /// or a failed start leaves the place on a session that is judged again, never on none. What else
     /// `forget_session_in` drops with an id goes now.
     async fn leave_wider_session(&mut self, slot: Option<&str>, sid: &str, wider: &Wider) -> Result<()> {
-        tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = wider.now(), "session is wider than the agent's mode");
+        tracing::info!(bot = %self.cfg.id, session = sid, asked = wider.asked, now = ?wider.now, "session is wider than the agent's mode");
         self.let_go(sid, wider, true).await?;
         match self.serving.clone() {
             None => {
-                self.forget_accepted(slot);
                 self.backup_sessions.retain(|(_, s), _| s != slot.unwrap_or_default());
             }
             Some(entry) => {
@@ -339,9 +312,9 @@ impl Actor {
         let hidden = self.turn.is_some() && self.turn_prompt.as_ref().is_some_and(|p| p.1);
         // Nothing about what comes next: there is no new session yet, and there may be none.
         let then = if hidden { " The interrupted work was not resumed." } else { "" };
-        let (name, asked, now) = (&self.cfg.name, wider.asked, wider.now());
+        let (name, asked, (now, more)) = (&self.cfg.name, wider.asked, wider.found());
         let text = format!(
-            "This chat's session ran in {now}, which allows more than {name} has now ({asked}), so it was dropped.{then}"
+            "This chat's session ran in {now}, which {more} than {name} has now ({asked}), so it was dropped.{then}"
         );
         // Told once the new session is prompted (`tell_dropped`). A restart before that says what became of the
         // message instead (`cut_off_notice`).
@@ -391,10 +364,14 @@ impl Actor {
     /// that its prompt has not gone out, and whether no message of the person's is in it. A turn going on with cut-off
     /// work notes nothing: what it goes on with may have been started.
     pub(super) fn note_turn_unsent(&self, slot: Option<&str>, entry_ids: &[String]) {
-        let yours =
-            entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.kind == EntryKind::User.as_str()));
+        let yours = self.carries_message(entry_ids);
         // A write that fails leaves no note, which reads as started.
         self.set_lane_note(&self.turn_note_key(slot), if yours { "unsent" } else { "unsent follow-up" });
+    }
+
+    /// Whether any of `entry_ids` is a message of the person's, not a notice that a card or a follow-up wrote.
+    pub(super) fn carries_message(&self, entry_ids: &[String]) -> bool {
+        entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.kind == EntryKind::User.as_str()))
     }
 
     /// Just before `session/prompt`: from here on the message may have been started. No note reads as started too.
@@ -459,31 +436,6 @@ impl Actor {
         }
     }
 
-    /// Where what the owner was let go on with in `slot` is kept, apart for each login entry.
-    fn accepted_key(&self, slot: Option<&str>) -> String {
-        let what = format!("wider-ok.{}", self.serving.as_deref().unwrap_or_default());
-        lane_key(&what, &session_owner(&self.cfg), &self.lane_of(slot))
-    }
-
-    fn accepted(&self, slot: Option<&str>) -> Option<Value> {
-        // A test of what holds without the record.
-        #[cfg(test)]
-        if self.hub.store.kv_get("test.no-wider-record").is_some() {
-            return None;
-        }
-        self.hub.store.kv_get(&self.accepted_key(slot)).and_then(|s| serde_json::from_str(&s).ok())
-    }
-
-    /// A session the owner was let go on with is judged again before an outsider's turn uses it.
-    pub(super) fn judge_again_for_outsider(&mut self, slot: Option<&str>) {
-        if self.for_outsider()
-            && let Some(kept) = self.accepted(slot)
-            && let (Some(sid), Some(conn)) = (kept["sid"].as_str(), self.conn.as_mut())
-        {
-            conn.loaded.remove(sid);
-        }
-    }
-
     fn set_lane_note(&self, key: &str, value: &str) {
         if let Err(error) = self.hub.store.kv_set(key, value) {
             tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't store the session's mode note");
@@ -518,13 +470,6 @@ impl Actor {
             self.set_moved_off(slot, "");
         }
         self.forget_cut_off(slot);
-        self.forget_accepted(slot);
-    }
-
-    fn forget_accepted(&self, slot: Option<&str>) {
-        if self.accepted(slot).is_some() {
-            self.set_lane_note(&self.accepted_key(slot), "");
-        }
     }
 
     /// Whether the session `sid`, just made for `slot`, takes the place of a wider one.
@@ -575,7 +520,14 @@ mod tests {
         assert_eq!(wider(&launch("claude", "auto"), Some("acceptEdits")), None);
         let over = wider(&launch("claude", "default"), Some("bypassPermissions")).unwrap();
         assert!(over.refusal().contains("default") && over.refusal().contains("bypassPermissions"), "{over}");
-        assert!(wider(&launch("claude", "default"), None).is_some());
+        assert!(over.refusal().contains("which allows more, so the request was not run"), "{over}");
+        let owners = over.owners_refusal("House", true);
+        assert!(owners.starts_with("House is set to the permission mode default,"), "{owners}");
+        assert!(owners.contains("move House to another engine. Then send your message again"), "{owners}");
+        assert!(!over.owners_refusal("House", false).contains("send your message"), "{owners}");
+        // A mode nobody reports may be wider; that it is, nobody knows.
+        let unknown = wider(&launch("claude", "default"), None).unwrap().refusal();
+        assert!(unknown.contains("in a mode it doesn't report, which may allow more,"), "{unknown}");
         // Either adapter's id of the asked mode.
         assert_eq!(wider(&launch("codex", "acceptEdits"), Some("auto")), None);
         assert_eq!(wider(&launch("codex", "acceptEdits"), Some("workspace-write")), None);

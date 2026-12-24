@@ -560,8 +560,13 @@ impl Actor {
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
         } else if let Some(wider) = e.downcast_ref::<super::session_mode::Wider>() {
-            // Said to anyone: it names only the two modes.
-            self.notice(&wider.refusal(), NoticeStyle::Error);
+            // Said to anyone: it names only the two modes and the agent. The owner is told what to do about it.
+            let text = if self.cfg.person.is_some() {
+                wider.refusal()
+            } else {
+                wider.owners_refusal(&self.cfg.name, self.carries_message(&self.start_entries))
+            };
+            self.notice(&text, NoticeStyle::Error);
         } else if !self.invite_sign_in(e) {
             if self.cfg.person.is_some() {
                 // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
@@ -577,7 +582,8 @@ impl Actor {
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
         // A host-native bot's refusal and one of a wider session are final, like a Stop: the wake is dropped and its cards
         // withdrawn, not offered again. A retry would meet the same refusal, post it again and make another session
-        // nothing prompts, and a core-queued turn refused before its claim would be retried without end.
+        // nothing prompts, and a core-queued turn refused before its claim would be retried without end. Whoever is
+        // chatting: one start, one notice, and a waiting message of the wake reads Not sent.
         let final_refusal = self.cfg.is_native() || wider;
         crate::cards::resume::not_started(&self.hub, &self.start_entries, !(stopped || final_refusal));
         self.release_turn_claim();
