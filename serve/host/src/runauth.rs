@@ -552,6 +552,15 @@ impl RunGrant {
         }
     }
 
+    /// Binds a guest's token again, to the process that replaced the run's (a resident stub restarted on the same launch keeps
+    /// its environment): the token answers only from the process it is bound to, so its cards, recall and routine tools
+    /// would stop. An owner grant is left as it is.
+    pub async fn rebind_guest(&self, pid: u32) {
+        if self.scope == TokenScope::Guest {
+            self.bind_pid(pid).await;
+        }
+    }
+
     /// The run's id: what its requests are known by (a once grant reserved for its launch, the cards it parks).
     pub fn run_id(&self) -> &str {
         &self.run_id

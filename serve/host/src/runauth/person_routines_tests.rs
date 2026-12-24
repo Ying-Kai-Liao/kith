@@ -387,6 +387,17 @@ fn the_call_is_the_tokens_person_and_agent_and_needs_the_runs_key() {
     assert!(!t.routine_keys.locked().contains_key(&run_id));
 }
 
+#[tokio::test]
+async fn a_chat_keeps_its_tools_when_its_process_is_replaced() {
+    let (t, s) = (table(), store());
+    let grant = granted(&t, chat("sam"));
+    let (_, key) = offer_to_chat(&s, &grant, "sam", "echo", "1:1:echo:sam", false).unwrap();
+    grant.rebind_guest(8).await;
+    let line = json!({"token": grant.token, "method": "routines", "key": key}).to_string();
+    assert!(authorize(&t, line.as_bytes(), PeerInfo { pid: Some(8) }).is_ok());
+    assert!(authorize(&t, line.as_bytes(), PeerInfo { pid: Some(7) }).is_err(), "the old process");
+}
+
 #[test]
 fn a_room_and_a_room_person_are_told_so() {
     let t = table();
@@ -424,7 +435,13 @@ fn add_list_remove_and_switch_off_on_a_real_core() {
     let lookup = |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
     let folders = kith_kernel::paths::paths(&home, &kernel, &lookup);
     std::fs::create_dir_all(&folders.secrets).unwrap();
-    for args in [&["person", "kai", "owner"][..], &["person", "sam", "name=Sam"], &["member", "house", "sam"]] {
+    for args in [
+        &["person", "kai", "owner"][..],
+        &["person", "sam", "name=Sam"],
+        &["member", "house", "sam"],
+        &["person", "amy"],
+        &["member", "house", "amy"],
+    ] {
         let out = Command::new("python3")
             .arg(kernel.join("bin/kith-auth"))
             .args(args)
@@ -441,34 +458,72 @@ fn add_list_remove_and_switch_off_on_a_real_core() {
     }
     crate::core_front::step_authority_for_test(&folders, &kernel).expect("the authority step");
     let daemon = crate::core_front::serve_for_test(&folders);
-    let switch = |off: bool| {
-        let params = json!({"agent": "house", "person": "sam", "off": off, "viaSwitch": true});
-        crate::core_front::ask(&folders, "people.routines", &params).expect("the switch");
+    let say = |method: &str, params: Value| {
+        crate::core_front::ask(&folders, method, &params).unwrap_or_else(|| panic!("{method}: no answer"));
+    };
+    let switch = |who: &str, off: bool| {
+        say("people.routines", json!({"agent": "house", "person": who, "off": off, "viaSwitch": true}));
     };
     let core = PersonCore {
         on: true,
         ask: |method: &str, params: &Value, repeatable: bool| call_owner(&folders, method, params, repeatable),
     };
-    let as_sam = |args: Args| {
-        let mine = Mine { agent: "house".into(), person: "sam".into() };
+    let as_person = |who: &str, args: Args| {
+        let mine = Mine { agent: "house".into(), person: who.into() };
         run(&core, Call { mine, args }, crate::store::now_ms())
+    };
+    let as_sam = |args: Args| as_person("sam", args);
+    let listed_ids = |who: &str| -> Vec<Value> {
+        as_person(who, Args::List)["routines"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect()
+    };
+    // Removing `id` answers `who` exactly as removing an id that never was.
+    let unknown_to = |who: &str, id: &str| {
+        let got = as_person(who, Args::Remove(id.to_owned()));
+        assert_eq!(got, as_person(who, Args::Remove("never-was".to_owned())), "{who} {id}");
+        assert_eq!(reason(&got), "not-found");
+    };
+    let owners = || {
+        let Answer::Done(v) = call_owner(&folders, "schedule.jobs", &json!({"agent": "house"}), true) else {
+            panic!("the owner's listing")
+        };
+        v["jobs"].as_array().unwrap().iter().map(|j| j["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
     };
 
     assert_eq!(reason(&as_sam(Args::List)), "off", "off by default");
-    switch(false);
+    switch("sam", false);
+    switch("amy", false);
+    let put = json!({"agent": "house", "id": "news", "cron": "0 7 * * *", "tz": "UTC", "task": "news"});
+    say("schedule.put", put);
     let out = as_sam(add("plants"));
     assert_eq!(out["ok"], true, "{out}");
     assert_eq!(as_sam(add("plants"))["replaced"], true);
-    let listed = as_sam(Args::List);
-    assert_eq!(listed["routines"][0]["id"], "plants", "{listed}");
-    assert_eq!(listed["routines"].as_array().map(Vec::len), Some(1));
-    assert_eq!(reason(&as_sam(Args::Remove("nothing".into()))), "not-found");
+    assert_eq!(listed_ids("sam"), [json!("plants")]);
+    // Another guest and the owner's job: not listed, not removable, and a put under the same name is one's own.
+    assert_eq!(listed_ids("amy"), Vec::<Value>::new());
+    unknown_to("amy", "plants");
+    unknown_to("amy", "news");
+    unknown_to("sam", "news");
+    assert_eq!(as_person("amy", add("plants"))["replaced"], false);
+    assert_eq!(as_sam(add("news"))["replaced"], false);
+    assert!(owners().contains(&"news".to_owned()), "{:?}", owners());
+    assert_eq!(as_sam(Args::Remove("news".into()))["ok"], true);
+    assert!(owners().contains(&"news".to_owned()), "{:?}", owners());
     assert_eq!(as_sam(Args::Remove("plants".into()))["ok"], true);
-    assert_eq!(as_sam(Args::List)["routines"], json!([]));
-    switch(true);
-    for args in [add("plants"), Args::List, Args::Remove("plants".into())] {
+    assert_eq!(listed_ids("sam"), Vec::<Value>::new());
+    assert_eq!(listed_ids("amy"), [json!("plants")]);
+    // The switch off.
+    assert_eq!(as_sam(add("old"))["ok"], true);
+    switch("sam", true);
+    for args in [add("old"), Args::List, Args::Remove("old".into())] {
         assert_eq!(reason(&as_sam(args)), "off");
     }
+    // Shared again: the old share's routine is not listed, not removable, and its name is free.
+    say("people.revoke", json!({"agent": "house", "person": "sam", "viaSwitch": true}));
+    say("people.grant", json!({"agent": "house", "person": "sam", "preset": "member", "viaSwitch": true}));
+    switch("sam", false);
+    assert_eq!(listed_ids("sam"), Vec::<Value>::new());
+    unknown_to("sam", "old");
+    assert_eq!(as_sam(add("old"))["replaced"], false);
     daemon.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
