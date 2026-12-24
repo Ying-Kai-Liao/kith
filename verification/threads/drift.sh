@@ -48,7 +48,15 @@ set -euo pipefail
 # owed), and begin_prompt refuses a session closed to be judged again that no claim judged (the core stopped being the writer
 # mid-start, a change of mode the model does not have). resume.rs: a comment. Whether a failed start runs again is already a
 # free choice in the model, and notices are not modelled. Model unchanged.
-SYNC=a031c2f43ecb87cb99a02ad02d4aa0a556ec38e7
+# Re-read 2026-12-24 at 7c2091453, origin/main e06fcdc7d merged in: main changed launch/plan.rs (whose cost a room run nobody
+# asked for is), bin/kith (what an unknown agent name says), bots.rs (unsend of a sent room message), core_front.rs (two core-call
+# methods) and actors.rs / queue.rs (CancelGroup may end one person's room turns): none touches a claim, a take or a release, or
+# adds a step. This change: a new session still wider than the agent's mode is refused for the owner too (session_mode.rs; the
+# record of a session let go on wider is gone, so a wider load is always replaced), queue.rs words the notice, resume.rs ends the
+# waiting message of a dropped turn. Model unchanged: HostReplaceStore / HostReplaceGiveUp do not tell the owner from a guest, and
+# neither the refusal of the new session after it was stored (it is forgotten again) nor a message's status is modelled.
+# run.sh: 145 rows, every row as expected.
+SYNC=7c2091453d5185cf6d6cab23b03b0f37cb042ba7
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
