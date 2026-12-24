@@ -59,6 +59,7 @@ src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
 src/api/push_tests.rs	api::push_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
+src/api/invite_undo_tests.rs	api::invite_undo_tests::
 src/api/share_tests.rs	api::share_tests::
 src/api/leave_tests.rs	api::leave_tests::
 src/api/contract_tests.rs	api::contract_tests::
