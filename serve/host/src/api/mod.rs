@@ -159,6 +159,8 @@ mod room_pointer_tests;
 #[cfg(test)]
 mod room_roles_tests;
 #[cfg(test)]
+mod upload_errors_tests;
+#[cfg(test)]
 mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).
 #[cfg(test)]
