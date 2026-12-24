@@ -684,6 +684,15 @@ export class HostClient {
     return this.callHost('setGuestAccounts', { agent, person, on }, 30_000)
   }
 
+  /** The owner's routines switch per share and how many routines each keeps. A failure means no switch, never an off one. */
+  guestRoutines(agent?: string, person?: string) {
+    return this.callHost('guestRoutines', { agent: agent ?? null, person: person ?? null })
+  }
+
+  setGuestRoutines(agent: string, person: string, on: boolean) {
+    return this.callHost('setGuestRoutines', { agent, person, on }, 30_000)
+  }
+
   /** Lifts the removal of a contact who is live again, by the account: the share's way back. `unrevokePerson` by person id is the old call. */
   liftRemoval(userId: string) {
     return this.call('unrevokePerson', { userId }, 60_000)

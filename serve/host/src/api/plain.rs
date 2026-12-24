@@ -38,7 +38,7 @@ pub fn sentence(method: &str) -> &'static str {
         "revokeBot" => "Couldn't remove the bot.",
         "decideBot" => "Couldn't answer the bot.",
         "setBotLimits" => "Couldn't change the bot's limits.",
-        "setAutoAllowBots" | "setGuestAccounts" => "Couldn't change the setting.",
+        "setAutoAllowBots" | "setGuestAccounts" | "setGuestRoutines" => "Couldn't change the setting.",
         "myAccountConnect" => "Couldn't connect the account.",
         "myAccountDisconnect" => "Couldn't disconnect the account.",
         "myAccountUse" => "Couldn't switch the account.",
