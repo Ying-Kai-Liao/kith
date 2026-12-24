@@ -363,20 +363,21 @@ async fn a_wide_session_an_engine_cannot_close_goes_with_its_process_on_codex_to
     assert!(s.calls("codex", from).iter().any(|c| c.0 == "mode=auto"), "the adapter's own id is still asked for");
 }
 
-/// The default that waits for Kai: the owner's chat goes on in a session that is still wider, and is told.
+/// The owner's chat too: a session that is still wider than the agent's mode is never prompted.
 #[tokio::test]
-async fn an_owners_chat_goes_on_when_even_a_new_session_is_wider_and_says_so() {
-    let mut s = start(&[], &[]).await;
+async fn an_owners_chat_stops_when_even_a_new_session_is_wider() {
+    let s = start(&[], &[]).await;
     s.modes(&json!({"new": "bypassPermissions", "load": "bypassPermissions", "refuse": true}));
-    s.ask("one").await;
-    assert_eq!(names(&s.calls("primary", 0)), ["new", "mode=default", "prompt"]);
-    let said = "is set to the permission mode default, but this chat runs in bypassPermissions";
+    s.ask_and_fail("one").await;
+    assert_eq!(names(&s.calls("primary", 0)), ["new", "mode=default"]);
+    let said =
+        "but the engine would run this chat in bypassPermissions, which allows more, so the request was not run.";
     assert_eq!(s.notices(said).await, 1);
 
-    let from = s.reload().await;
-    s.ask("two").await;
-    // The session it was let go on with is kept, with its context: asked into the mode again, and said again.
-    assert_eq!(names(&s.calls("primary", from)), ["load", "mode=default", "prompt"]);
+    // A new message is one new attempt, on a session of its own: the refused one is not kept.
+    let from = s.requests().len();
+    s.ask_and_fail("two").await;
+    assert_eq!(names(&s.calls("primary", from)), ["new", "mode=default"]);
     assert_eq!(s.notices(said).await, 2);
 }
 

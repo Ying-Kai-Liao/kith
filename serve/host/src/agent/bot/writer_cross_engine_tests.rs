@@ -343,19 +343,26 @@ async fn the_host_names_the_agents_engine_and_the_answering_account_to_the_core(
 }
 
 /// The other side of the "no notice" above: a Codex session that reports a wider mode (`agent`, where codex-acp starts one by
-/// itself) than the one asked, and does not take the asked one, is said in the thread.
+/// itself) than the one asked, and does not take the asked one, is refused in the thread and never prompted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_codex_session_wider_than_asked_answering_a_claude_agents_thread_is_said() {
+async fn a_codex_session_wider_than_asked_answering_a_claude_agents_thread_is_refused() {
     let x = Cross::new(Own::Claude);
     let root = x.first().await;
     x.own_out();
     // Only the Codex process makes a session from here on.
     std::fs::write(x.rig.dir.join("a").join("wider-new"), "agent").unwrap();
-    x.say(&root, "one in the thread").await;
+    let prompted = x.counts().2;
+    x.rig.send_thread("a", &root, "one in the thread").await;
+    let said = || {
+        let entries = x.rig.hub.store.thread("a", &root, 500).unwrap();
+        let notices = entries.into_iter().filter(|e| e.kind == "notice");
+        notices.filter_map(|e| e.data["text"].as_str().map(str::to_owned)).collect::<Vec<_>>()
+    };
+    x.rig.until("the refusal", |_| !said().is_empty()).await;
+    x.rig.until("the claim given up", |r| r.live_claims() == 0).await;
     assert_eq!(x.on("session/new", "codex").len(), 1);
-    let entries = x.rig.hub.store.thread("a", &root, 500).unwrap();
-    let said: Vec<&str> =
-        entries.iter().filter(|e| e.kind == "notice").filter_map(|e| e.data["text"].as_str()).collect();
+    assert_eq!(x.counts().2, prompted, "never prompted");
+    let said = said();
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("permission mode read-only, but this chat runs in agent,"), "{said:?}");
+    assert!(said[0].contains("permission mode read-only, but the engine would run this chat in agent,"), "{said:?}");
 }

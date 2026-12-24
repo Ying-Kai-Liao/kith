@@ -17,7 +17,7 @@
 use super::super::Cmd;
 use crate::api::devices::Caller;
 use crate::hub::Hub;
-use crate::store::{BotConfig, Lane, Store};
+use crate::store::{BotConfig, EntryKind, Lane, Store};
 use crate::terminal::core_claims::tests::{Fake, register};
 use crate::terminal::core_writer::tests::{C, World, ended};
 use kith_kernel::paths::Paths;
@@ -1361,7 +1361,7 @@ fn turns_wider(rig: &Rig, load: &'static str, new: &'static str) -> impl FnOnce(
 }
 
 /// The owner's session is replaced under its claim: one replacement, one prompt, on the new session, which the claim
-/// names. `mode`: what the engine reports from then on.
+/// names. `mode`: what the engine reports of the old session; the new one is in the asked mode.
 async fn replaced_under_the_claim_once(close: bool, mode: &'static str) {
     let rig = test_rig();
     if close {
@@ -1371,10 +1371,13 @@ async fn replaced_under_the_claim_once(close: bool, mode: &'static str) {
     let (made_before, asked_before) = (sessions_made(&rig), prompts(&rig).len());
     let old = rig.thread_session("a", &root).unwrap();
     let pid = rig.w().claims.last().unwrap().pid.and_then(|p| i32::try_from(p).ok()).unwrap();
-    moves_under_the_claim(&rig, &root, turns_wider(&rig, mode, mode));
+    moves_under_the_claim(&rig, &root, turns_wider(&rig, mode, "default"));
     // Again at the new session's claim: it loads again (the fixture loads only one with a transcript), and is kept.
-    let transcript = rig.dir.join("a").join(format!("transcript-sess-a-{made_before}"));
-    moves_under_the_claim(&rig, &root, move || std::fs::write(transcript, "").unwrap());
+    let dir = rig.dir.join("a");
+    moves_under_the_claim(&rig, &root, move || {
+        std::fs::write(dir.join(format!("transcript-sess-a-{made_before}")), "").unwrap();
+        std::fs::remove_file(dir.join("wider-load")).unwrap();
+    });
     rig.send_thread("a", &root, "go on").await;
     rig.until("the reply", |r| r.replied_in("a", &root, "go on")).await;
     rig.until("its end", |r| r.live_claims() == 0).await;
@@ -1430,14 +1433,13 @@ async fn a_guests_session_replaced_under_the_claim_stops_with_the_plain_reason()
     rig.until("the next turn", |r| r.replied_in("a", &root, "and now")).await;
 }
 
-/// The new session, loaded again in the same turn, reports more than was accepted when it was made: the turn stops. No
-/// third session.
+/// The new session, loaded again in the same turn, reports more than the asked mode: the turn stops. No third session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_replaces_a_session_at_most_once() {
     let rig = test_rig();
     let root = a_thread_to_reload(&rig).await;
     let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
-    moves_under_the_claim(&rig, &root, turns_wider(&rig, "", "acceptEdits"));
+    moves_under_the_claim(&rig, &root, turns_wider(&rig, "", "default"));
     // The new session, never prompted, has to load: the fixture loads only one with a transcript.
     let transcript = rig.dir.join("a").join(format!("transcript-sess-a-{made}"));
     moves_under_the_claim(&rig, &root, move || std::fs::write(transcript, "").unwrap());
@@ -1461,7 +1463,7 @@ async fn another_wider_session_after_the_replacement(close: bool) {
     }
     let root = a_thread_to_reload(&rig).await;
     let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
-    moves_under_the_claim(&rig, &root, turns_wider(&rig, "", ""));
+    moves_under_the_claim(&rig, &root, turns_wider(&rig, "", "default"));
     let (hub, dir) = (rig.hub.clone(), rig.dir.join("a"));
     let key = crate::store::lane_key("session", "a", &Lane::in_thread("a", &root));
     rig.after("hostclaim.redeem", move || {
@@ -1505,7 +1507,6 @@ actor_test! {
         rig.until("its end", |r| r.turn_state(1) == "done").await;
         let asked_before = prompts(&rig).len();
         flag(&rig, "wider-load");
-        flag(&rig, "wider-new");
         rig.w().kill_procs_on_turn = 1;
         wake(&rig, 501);
         pull_until(&rig, "the wake turn done", |r| r.turn_state(501) == "done").await;
@@ -1516,33 +1517,103 @@ actor_test! {
     }
 }
 
-/// The owner's session is wider than asked, and so is the one made for it: it goes on, and after a restart that session
-/// is kept with its context, and said again. A report wider than the one accepted replaces it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_owner_keeps_the_session_that_was_let_run_wider() {
+/// What the owner is told to do about a start refused as wider, in the rig (its agent is `a`).
+const DO_THIS: &str = "Choose a mode this engine offers for a, or move a to another engine.";
+const SEND_AGAIN: &str = "Then send your message again as a new message.";
+
+/// The owner's chat too: a new session that is still wider, or reports no mode, is never prompted and its process is
+/// stopped. One start and one notice for each message.
+async fn an_owners_new_session_is_refused(reported: &str, ran_in: &str) {
     let rig = test_rig();
     rig.distinct_sessions("a");
-    say_mode(&rig, "wider-new", "acceptEdits");
-    say_mode(&rig, "wider-load", "acceptEdits");
-    rig.send("a", "one").await;
-    rig.until("its end", |r| r.turn_state(1) == "done").await;
-    drop_process(&rig).await;
-    rig.send("a", "two").await;
-    rig.until("its end", |r| r.turn_state(2) == "done").await;
-    assert_eq!(sessions_made(&rig), 1, "kept");
-    // A new process loads it, and once more under its first claim (it can't tell who wrote since).
-    let said = |r: &Rig| r.texts("a", "notice").iter().filter(|t| t.contains("It goes on")).count();
-    assert_eq!(said(&rig), 1 + rig.loads("a").len(), "when made, and once per load: {:?}", rig.loads("a"));
-    assert!(rig.loads("a").iter().all(|s| s == "sess-a"), "{:?}", rig.loads("a"));
-    drop_process(&rig).await;
-    say_mode(&rig, "wider-load", "bypassPermissions");
-    rig.send("a", "three").await;
-    rig.until("its end", |r| r.turn_state(3) == "done").await;
-    assert_eq!(sessions_made(&rig), 2, "wider than accepted: replaced");
-    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"));
+    say_mode(&rig, "wider-new", reported);
+    let told = format!(
+        "a is set to the permission mode default, but the engine would run this chat in {ran_in}, so the request was \
+         not run. {DO_THIS} {SEND_AGAIN}"
+    );
+    for (n, text) in [(1, "one"), (2, "two")] {
+        rig.send("a", text).await;
+        rig.until("the refusal", |r| r.texts("a", "notice").len() >= n && r.live_claims() == 0).await;
+        rig.until("the process stopped", |r| r.w().procs.is_empty()).await;
+        assert_eq!(rig.texts("a", "notice"), vec![told.clone(); n]);
+        assert_eq!(sessions_made(&rig), n, "one start a message");
+        assert_eq!(rig.chat_session("a"), None, "the session is not kept");
+        assert!(!rig.prompted("a"), "never prompted");
+    }
 }
 
-/// A bot guest's question in a room runs on the owner's actor: it is held to a guest's rule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_new_session_that_is_still_wider_is_refused() {
+    an_owners_new_session_is_refused("", "bypassPermissions, which allows more").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_new_session_that_reports_no_mode_is_refused_as_maybe_wider() {
+    an_owners_new_session_is_refused("none", "a mode it doesn't report, which may allow more").await;
+}
+
+fn status_and_wait(rig: &Rig, entry: &str) -> (String, bool) {
+    let e = rig.hub.store.entry(entry).unwrap();
+    (e.data["status"].as_str().unwrap_or_default().to_owned(), !e.data["waitsFor"].is_null())
+}
+
+/// An owner's message that waited (on the files queue) and is refused as wider: one start, one notice, Not sent at
+/// once, and nothing offers it again, also after a restart. Sent again as a new one, it is one new attempt.
+#[test]
+fn an_owners_waiting_message_refused_as_wider_is_not_sent_and_not_begun_again() {
+    use crate::cards::resume::{drive, settle_queue, tests_seen, wait_for_terminal};
+    let not_sent = ("cancelled".to_owned(), false);
+    let host = a_hosts_runtime();
+    let (mut rig, entry, told) = host.block_on(async {
+        let rig = test_rig();
+        rig.distinct_sessions("a");
+        flag(&rig, "wider-new");
+        let text = format!("waited {}", uuid::Uuid::new_v4());
+        let data = json!({"text": text, "status": "queued"});
+        let entry = rig.hub.add_entry(&Lane::main("a"), EntryKind::User, 1, &data).unwrap().id;
+        wait_for_terminal(&rig.hub, &agent_a(&rig), &entry).await.unwrap();
+        drive(&rig.hub).await;
+        let taken = tests_seen::of("acp:a:").into_iter().filter(|s| s.entry.as_ref() == Some(&entry));
+        let prompts_of: Vec<String> = taken.map(|s| s.note).collect();
+        assert_eq!(prompts_of.len(), 1, "the door took it");
+        assert_eq!(status_and_wait(&rig, &entry), ("queued".to_owned(), true));
+        // In a test host the hand-over to the actor is the test's.
+        let items = vec![(entry.clone(), prompts_of[0].clone())];
+        rig.hub.send_cmd("a", Cmd::WakeBatch { lane: Lane::main("a"), items, by_id: None }).unwrap();
+        // No look at the queue runs here: the refusal itself says it.
+        rig.until("Not sent", |r| status_and_wait(r, &entry) == ("cancelled".to_owned(), false)).await;
+        let (state, id) = (rig.dir.join("state"), format!("msg:{entry}"));
+        rig.until("withdrawn", |_| crate::wake::status(&state, &id).as_deref() == Some("withdrawn")).await;
+        assert!(!crate::wake::has_items(&state), "nothing is owed");
+        settle_queue(&rig.hub).await;
+        drive(&rig.hub).await;
+        rig.until("its end", |r| r.live_claims() == 0).await;
+        let told = rig.texts("a", "notice");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(DO_THIS) && told[0].ends_with(SEND_AGAIN), "{told:?}");
+        assert_eq!(sessions_made(&rig), 1, "one start");
+        (rig, entry, told)
+    });
+    host_dies(host, &rig);
+    let host = a_hosts_runtime();
+    host.block_on(async {
+        start_a_new_host(&mut rig);
+        settle_queue(&rig.hub).await;
+        drive(&rig.hub).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(status_and_wait(&rig, &entry), not_sent);
+        assert_eq!(rig.texts("a", "notice"), told, "no second notice");
+        assert_eq!(sessions_made(&rig), 1, "nothing begun again");
+        assert!(!rig.prompted("a"), "never prompted");
+        let offered = tests_seen::of("acp:a:").into_iter().filter(|s| s.entry.as_ref() == Some(&entry));
+        assert_eq!(offered.count(), 1);
+        rig.send("a", "again").await;
+        rig.until("the second refusal", |r| r.texts("a", "notice").len() == 2 && r.live_claims() == 0).await;
+        assert_eq!(sessions_made(&rig), 2, "one new attempt");
+    });
+}
+
+/// A bot guest's question in a room runs on the owner's actor: it is refused like any start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bot_guests_room_question_never_runs_wider() {
     let rig = Rig::new(&["a"], SWITCHED);
@@ -1591,7 +1662,7 @@ async fn cut_off_work_is_not_sent_to_a_new_session(under_the_claim: bool) {
     rig.hub.store.kv_set("host.retire_after_ms", "600000").unwrap();
     rig.hub.store.kv_set(&super::super::inflight_key(&key), &format!("{}\t{root}", crate::store::now_ms())).unwrap();
     if under_the_claim {
-        moves_under_the_claim(&rig, &root, turns_wider(&rig, "", ""));
+        moves_under_the_claim(&rig, &root, turns_wider(&rig, "", "default"));
     } else {
         flag(&rig, "wider-load");
     }
@@ -1769,18 +1840,15 @@ async fn cut_off_work_that_parks_after_the_replacement_is_not_resumed() {
     assert_eq!(prompts(&rig).len(), asked_before + 1, "only the new message was prompted: {:?}", prompts(&rig));
 }
 
-/// Without the record of what the owner was let go on with, a second wider report in a turn still stops it.
+/// The owner's session is replaced under its claim and the new one is still wider: refused, with one replacement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_turn_replaces_at_most_once_without_the_owners_record() {
+async fn an_owners_replacement_under_the_claim_that_is_still_wider_is_refused() {
     let rig = test_rig();
-    rig.hub.store.kv_set("test.no-wider-record", "1").unwrap();
     let root = a_thread_to_reload(&rig).await;
     let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
     moves_under_the_claim(&rig, &root, turns_wider(&rig, "", ""));
-    let transcript = rig.dir.join("a").join(format!("transcript-sess-a-{made}"));
-    moves_under_the_claim(&rig, &root, move || std::fs::write(transcript, "").unwrap());
     rig.send_thread("a", &root, "go on").await;
-    rig.until("the refusal", |r| thread_says(r, &root, "the request was not run")).await;
+    rig.until("the refusal", |r| thread_says(r, &root, DO_THIS)).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
     assert_eq!(sessions_made(&rig), made + 1, "one replacement");
     assert_eq!(prompts(&rig).len(), asked_before);
@@ -2751,6 +2819,11 @@ async fn a_stop_during_the_new_session_gives_the_kept_claim_up() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_still_wider_new_session_gives_the_kept_claim_up() {
     a_kept_claim_is_given_up("still-wider", Some("u-1")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_still_wider_new_session_gives_the_kept_claim_up() {
+    a_kept_claim_is_given_up("still-wider", None).await;
 }
 
 /// A close that fails: the claim is given up before the process is stopped and another starts.

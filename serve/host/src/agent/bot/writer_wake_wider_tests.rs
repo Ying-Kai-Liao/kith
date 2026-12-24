@@ -1,5 +1,5 @@
-//! A guest's queued wake that is refused because the session would run wider than the agent's mode: the refusal is final, the
-//! wake is not begun again. The host's own clock, door and actor run. The claims are the rig's scripted core; the wake rows are a
+//! A queued wake, a guest's or the owner's, that is refused because the session would run wider than the agent's mode: the
+//! refusal is final, the wake is not begun again, and a waiting message it carried reads Not sent. The host's own clock, door and actor run. The claims are the rig's scripted core; the wake rows are a
 //! second script here ([`Queue`]) that keeps what the core's rules keep for one run (`core/runtime/src/wake/turns.rs`,
 //! `stop_unstarted_in`): a withdrawal of a run whose turn has not started cancels the turn and drops the request, one of a run
 //! whose turn was claimed and ran changes nothing.
@@ -8,7 +8,7 @@
 
 use super::{Rig, SWITCHED, drop_process, flag, prompts, sessions_made};
 use crate::agent::bot::{Cmd, Pulled};
-use crate::cards::resume::tests_seen;
+use crate::cards::resume::{settle_queue, tests_seen};
 use crate::core_front::Answer;
 use crate::store::{Card, EntryKind, Lane, NewCard, Opened, now_ms};
 use serde_json::json;
@@ -28,11 +28,13 @@ struct Queue {
     request: Option<String>,
     /// The sessions the host asked to withdraw.
     withdrawn: Vec<String>,
+    /// The core settled the request as answered, as it does one whose turn was claimed.
+    answered: bool,
     ticks: usize,
 }
 
 /// Switches the rig's `wake` module to the core and answers its rows; everything else goes to the rig's scripted core.
-fn core_queue(rig: &Rig) -> Arc<Mutex<Queue>> {
+fn core_queue(rig: &Rig, person: &'static str) -> Arc<Mutex<Queue>> {
     let run = format!("run-{}", uuid::Uuid::new_v4().simple());
     let queue = Arc::new(Mutex::new(Queue { run: run.clone(), ..Queue::default() }));
     let (q, world) = (queue.clone(), rig.world.clone());
@@ -50,20 +52,29 @@ fn core_queue(rig: &Rig) -> Arc<Mutex<Queue>> {
         let data = match method {
             "hostclaim.queued" => {
                 let turns = if waits(&world.lock().unwrap()) && q.request.is_some() {
-                    json!([{"turn": TURN, "conversation": "acp:a:", "person": GUEST, "note": note}])
+                    json!([{"turn": TURN, "conversation": "acp:a:", "person": person, "note": note}])
                 } else {
                     json!([])
                 };
                 json!({"turns": turns})
             }
             "wake.queueList" => {
-                let items = q.request.as_ref().map(|id| {
-                    json!({"session": "acp:a:", "agent": "house", "person": GUEST, "turn": {"run": run},
+                let items = q.request.as_ref().filter(|_| !q.answered).map(|id| {
+                    json!({"session": "acp:a:", "agent": "house", "person": person, "turn": {"run": run},
                            "requests": [{"id": id, "run": run, "why": "a card was answered", "text": "go on"}]})
                 });
                 json!({"items": items.into_iter().collect::<Vec<_>>()})
             }
-            "wake.queueStatus" => json!({"state": if q.request.is_some() { "running" } else { "withdrawn" }}),
+            "wake.queueStatus" => {
+                let state = if q.answered {
+                    "answered"
+                } else if q.request.is_some() {
+                    "running"
+                } else {
+                    "withdrawn"
+                };
+                json!({"state": state})
+            }
             "wake.withdraw" => {
                 q.withdrawn.push(p["session"].as_str().unwrap_or_default().to_owned());
                 let mut w = world.lock().unwrap();
@@ -90,7 +101,7 @@ fn core_queue(rig: &Rig) -> Arc<Mutex<Queue>> {
     queue
 }
 
-/// The guest's approved card of the chat with `a`, whose answer the wake carries.
+/// An approved card of the chat with `a`, whose answer the wake carries.
 fn approved_card(rig: &Rig, queue: &Mutex<Queue>) -> Card {
     let data = json!({"status": "pending", "options": [{"optionId": "allow", "kind": "allow_once"}]});
     let entry = rig.hub.add_entry(&Lane::main("a"), EntryKind::Permission, 1, &data).unwrap();
@@ -148,18 +159,42 @@ enum Case {
     UnderTheClaim,
 }
 
-async fn a_guests_wake_refused_as_wider_is_final(case: Case) {
-    let rig = Rig::new_as(&["a"], SWITCHED, Some(GUEST));
-    guest_holds_the_agent(&rig);
+#[derive(Clone, Copy, PartialEq)]
+enum Carries {
+    Card,
+    /// A message of the owner's that waited.
+    Message,
+}
+
+/// A waiting message of the chat with `a`, and the request the queue has for it.
+fn waiting_message(rig: &Rig, queue: &Mutex<Queue>) -> String {
+    let text = format!("[kith wake {}] waited", queue.lock().unwrap().run);
+    let data = json!({"text": text, "status": "queued", "waitsFor": "terminal"});
+    let entry = rig.hub.add_entry(&Lane::main("a"), EntryKind::User, 1, &data).unwrap().id;
+    queue.lock().unwrap().request = Some(format!("msg:{entry}"));
+    entry
+}
+
+/// `person`: the guest's, or `None` for the owner.
+async fn a_wake_refused_as_wider_is_final(person: Option<&'static str>, carries: Carries, case: Case) {
+    let rig = Rig::new_as(&["a"], SWITCHED, person);
+    if person.is_some() {
+        guest_holds_the_agent(&rig);
+    }
+    let person_id = person.unwrap_or_default();
     rig.distinct_sessions("a");
     if case != Case::NewChat {
         rig.send("a", "hello").await;
         rig.until("its end", |r| r.turn_state(1) == "done").await;
     }
-    let queue = core_queue(&rig);
+    let queue = core_queue(&rig, person_id);
     // The host's clock: `main` starts it, the rig's hub does not.
     crate::cards::resume::run_taker(&rig.hub);
-    let card = approved_card(&rig, &queue);
+    let (card, message) = match carries {
+        Carries::Card => (Some(approved_card(&rig, &queue)), None),
+        Carries::Message => (None, Some(waiting_message(&rig, &queue))),
+    };
+    let made_before = sessions_made(&rig);
     match case {
         Case::NewChat => flag(&rig, "wider-new"),
         Case::CannotClose => {
@@ -177,15 +212,38 @@ async fn a_guests_wake_refused_as_wider_is_final(case: Case) {
     let said_before = rig.texts("a", "notice");
     rig.w().turns.push((TURN, "queued".into(), None));
 
+    // The times a bot door took this test's wake.
+    let taken = |queue: &Mutex<Queue>| match (&card, &message) {
+        (Some(card), _) => doors(card, queue),
+        (None, message) => {
+            let all = tests_seen::of("acp:a:").into_iter();
+            all.filter(|s| s.door == "bot" && s.entry == *message).collect()
+        }
+    };
     // The clock pulls the turn and its door hands it to the bot; in a test host the hand-over itself is the test's.
-    rig.until("the door", |_| !doors(&card, &queue).is_empty()).await;
-    let door = doors(&card, &queue).remove(0);
+    rig.until("the door", |_| !taken(&queue).is_empty()).await;
+    let door = taken(&queue).remove(0);
     let entry = door.entry.clone().expect("the wake's entry");
-    let pulled = Pulled { conversation: "acp:a:".into(), person: GUEST.into() };
+    let pulled = Pulled { conversation: "acp:a:".into(), person: person_id.into() };
     let items = vec![(entry.clone(), door.note.clone())];
     rig.hub.send_cmd("a", Cmd::WakeBatch { lane: Lane::main("a"), items, by_id: Some((TURN, pulled)) }).unwrap();
     rig.until("the refusal", |r| r.noticed("a", REFUSED)).await;
     rig.until("the claim given up", |r| r.live_claims() == 0).await;
+    let not_sent = |rig: &Rig| {
+        if let Some(id) = &message {
+            let e = rig.hub.store.entry(id).unwrap();
+            assert_eq!(e.data["status"], "cancelled", "{}", e.data);
+            assert!(e.data["waitsFor"].is_null(), "{}", e.data);
+        }
+    };
+    not_sent(&rig);
+    if case == Case::UnderTheClaim {
+        // The core keeps the request with the run that ran and settles it as answered at its next tick
+        // (`core/runtime/src/wake/settle.rs`, `decide`: redeemed, no transcript).
+        queue.lock().unwrap().answered = true;
+    }
+    settle_queue(&rig.hub).await;
+    not_sent(&rig);
 
     // The clock goes on past the pause it puts before beginning a turn again.
     let (since, ticks) = (Instant::now(), queue.lock().unwrap().ticks);
@@ -193,16 +251,21 @@ async fn a_guests_wake_refused_as_wider_is_final(case: Case) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(queue.lock().unwrap().ticks >= ticks + 3, "the clock ran");
-    let begun = doors(&card, &queue);
+    let begun = taken(&queue);
     assert_eq!(begun.len(), 1, "the wake was begun again: {begun:?}");
     assert_eq!(rig.turn_state(TURN), "cancelled");
     assert_eq!(rig.live_claims(), 0);
+    assert_eq!(sessions_made(&rig), made_before + 1, "one start");
     assert_eq!(prompts(&rig).len(), asked_before, "never prompted");
+    not_sent(&rig);
+    if let Some(card) = &card {
+        let owed = rig.hub.store.cards_awaiting_resume(now_ms());
+        assert!(!owed.iter().any(|c| c.id == card.id), "the card is not offered again");
+    }
     {
         let queue = queue.lock().unwrap();
         assert!(queue.withdrawn.iter().any(|s| s == "acp:a:"), "the host asked for the withdrawal");
-        // Under a claim the core keeps the request with the run that ran, and its next tick settles it as answered
-        // (`core/runtime/src/wake/settle.rs`, `decide`: redeemed, no transcript): nothing to check here.
+        // Under a claim the core keeps the request: nothing to check here.
         if case != Case::UnderTheClaim {
             assert_eq!(queue.request, None, "withdrawn");
         }
@@ -215,21 +278,43 @@ async fn a_guests_wake_refused_as_wider_is_final(case: Case) {
         .collect();
     assert_eq!(said.len(), 1, "one notice: {said:?}");
     assert!(said[0].contains(REFUSED) && said[0].contains("the request was not run"), "{said:?}");
+    assert_eq!(said[0].contains("Choose a mode this engine offers for a"), person.is_none(), "{said:?}");
+    assert_eq!(said[0].contains("send your message again"), carries == Carries::Message, "{said:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_wake_refused_in_a_new_chat_is_not_begun_again() {
-    a_guests_wake_refused_as_wider_is_final(Case::NewChat).await;
+    a_wake_refused_as_wider_is_final(Some(GUEST), Carries::Card, Case::NewChat).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_wake_refused_where_the_engine_cannot_close_is_not_begun_again() {
-    a_guests_wake_refused_as_wider_is_final(Case::CannotClose).await;
+    a_wake_refused_as_wider_is_final(Some(GUEST), Carries::Card, Case::CannotClose).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_wake_refused_under_its_claim_is_cancelled_and_not_begun_again() {
-    a_guests_wake_refused_as_wider_is_final(Case::UnderTheClaim).await;
+    a_wake_refused_as_wider_is_final(Some(GUEST), Carries::Card, Case::UnderTheClaim).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_card_wake_refused_in_a_new_chat_is_not_offered_again() {
+    a_wake_refused_as_wider_is_final(None, Carries::Card, Case::NewChat).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_card_wake_refused_under_its_claim_is_not_offered_again() {
+    a_wake_refused_as_wider_is_final(None, Carries::Card, Case::UnderTheClaim).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_waiting_message_refused_before_a_claim_is_not_sent() {
+    a_wake_refused_as_wider_is_final(None, Carries::Message, Case::NewChat).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_waiting_message_refused_under_its_claim_stays_not_sent() {
+    a_wake_refused_as_wider_is_final(None, Carries::Message, Case::UnderTheClaim).await;
 }
 
 /// A refused start says the refusal alone, also the second time. That the chat's session was dropped stays owed and is said
