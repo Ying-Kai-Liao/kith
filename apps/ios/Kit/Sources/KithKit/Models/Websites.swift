@@ -12,7 +12,7 @@ public enum Websites {
     }
     public static func footer(_ agent: String) -> String {
         "For everyone \(agent) is shared with, its commands can download from and upload to these without asking you. "
-            + "Opening a page, even on one of them, may still ask. Changes apply from the next message."
+            + "Opening a page, even on one of them, may still ask. Changes apply from the next message." // pronoun-ok: about websites
     }
     public static let placeholder = "example.org or a link"
     public static let note = "Only this exact address. www.example.org is a separate one."
