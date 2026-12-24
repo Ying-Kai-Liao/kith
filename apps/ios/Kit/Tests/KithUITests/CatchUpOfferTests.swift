@@ -11,10 +11,21 @@ private func entry(_ seq: Int64, _ kind: String = "user", thread: String? = nil,
     return Entry(id: "e\(seq)", seq: seq, botId: "room", threadId: thread, rev: seq, kind: kind, turn: seq, data: data, createdAt: seq, updatedAt: seq, aside: aside)
 }
 
-/// Polls until `done` holds (up to 10 s): a loaded simulator can take far longer than any fixed sleep.
-@MainActor private func wait(_ done: @MainActor () -> Bool) async throws {
-    let end = ContinuousClock.now + .seconds(10)
-    while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+/// Holds a stubbed host call until the test opens it: no timing, the call finishes exactly when the test says so.
+@MainActor private final class Gate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0) } }
@@ -87,16 +98,18 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.load(key: "k", newest: nil)
     let offer = CatchUpLogic.Offer(count: 23, plus: false, after: 7)
     var calls = 0
+    let gate = Gate()
     let call: @MainActor (Int64) async throws -> HostContract.CatchUp = { after in
         calls += 1
         #expect(after == 7)
-        try await Task.sleep(for: .milliseconds(50))
+        await gate.wait()
         return HostContract.CatchUp(text: "Ben waits for a yes.", used: 23, total: 23)
     }
     session.start(offer, call: call)
     session.start(offer, call: call)
     #expect(session.busy)
-    try await wait { session.phase != .writing(count: 23, plus: false) }
+    gate.open()
+    await session.running?.value
     #expect(calls == 1)
     #expect(session.phase == .done(text: "Ben waits for a yes.", used: 23, total: 23))
 }
@@ -106,10 +119,10 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.load(key: "k", newest: nil)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in throw HostError.http(500, "no agent in this room") }
-    try await wait { session.phase != .writing(count: 12, plus: false) }
+    await session.running?.value
     #expect(session.phase == .failed("Couldn\u{2019}t catch up."))
     session.start(offer) { _ in throw HostError.http(402, "Over your usage limit.") }
-    try await wait { session.phase == .failed("Over your usage limit.") }
+    await session.running?.value
     #expect(session.phase == .failed("Over your usage limit."))
 }
 
@@ -118,20 +131,17 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.load(key: "k", newest: nil)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in HostContract.CatchUp(text: "  ", used: 0, total: 12) }
-    try await wait { session.phase == .dropped }
+    await session.running?.value
     #expect(session.phase == .dropped)
     session.load(key: "k2", newest: nil)
-    var answered = false
+    let gate = Gate()
     session.start(offer) { _ in
-        try await Task.sleep(for: .milliseconds(80))
-        answered = true
+        await gate.wait()
         return HostContract.CatchUp(text: "late", used: 1, total: 12)
     }
     session.leave()
-    try await wait { answered }
-    // The task applies (or drops) its answer right after the call returns.
-    for _ in 0..<20 { await Task.yield() }
-    try await Task.sleep(for: .milliseconds(100))
+    gate.open()
+    await session.running?.value
     #expect(session.phase == .idle)
 }
 
