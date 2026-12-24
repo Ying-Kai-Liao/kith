@@ -85,6 +85,8 @@ RUST_USERS = {"serve/host/src/main.rs", "serve/host/src/core_front.rs", "serve/h
               # WK6: host tests that run on a core whose wake queue is switched (kith_core::mark_wake_switched_for_test and nothing else).
               "serve/host/src/wake/tests.rs", "serve/host/src/wake_cmd/tests.rs", "serve/host/src/detached/core_ask_tests.rs",
               "serve/host/src/detached/launch_turn_e2e_tests.rs", "serve/host/src/cards/resume/wake_clock_core_tests.rs",
+              # Live-core isolation: a fake live core (kith_core::start in a temp home) owns the schedules; the test writes its switch row and counts its sched_tick rows.
+              "serve/host/src/detached/live_core_isolation_tests.rs",
               # WK6: `kith kernel version` appends kith_core::version_extras() (wake-runner).
               "core/kernel/src/lib.rs"};
 # Files that may say "core.db": docs, this check, and the protected-paths list (runtime-design 9b rules 1 and 2).
@@ -97,7 +99,8 @@ EXEMPT_NAME = ("kernel/tests/kith-core-boundary-check", "kernel/lib/kith_guard.p
                "serve/host/tests/schedules_cutover_e2e.rs",   # reads its own temp core's fires and turns (M4-5 F; Kai 2026-11-18)
                "serve/host/tests/wake_cutover_e2e.rs",   # reads its own temp core's wake rows and turns (WK6)
                "serve/host/src/wake/tests.rs",
-               "serve/host/src/cards/resume/wake_clock_core_tests.rs")   # names its temp core db to switch the wake queue (WK6)
+               "serve/host/src/cards/resume/wake_clock_core_tests.rs",   # names its temp core db to switch the wake queue (WK6)
+               "serve/host/src/detached/live_core_isolation_tests.rs")   # opens its fake live core's core.db to write the switch row and count sched_tick rows
 NAMES = re.compile(r"core\.db|core\.lock|core\.marker")
 SKIP_DIRS = {".git", "target", "node_modules", ".target-core", "worktrees", "build", ".build", "DerivedData"}
 
