@@ -109,3 +109,37 @@ private func entry(seq: Int64, kind: String, text: String? = nil) -> Entry {
     #expect(try JSONDecoder().decode(Shape.self, from: data).rooms?.first?.stay == 7)
     #expect(try JSONDecoder().decode(Shape.self, from: Data("{}".utf8)).rooms == nil)
 }
+
+@Test func aRoomsUnreadIsTheHostsCountAndAbsentMeansNoBadge() throws {
+    let present = try JSONDecoder().decode(HostContract.MyRoom.self, from: Data(#"{"id":"r","name":"Studio","agents":[],"stay":1,"unread":3}"#.utf8))
+    let absent = try JSONDecoder().decode(HostContract.MyRoom.self, from: Data(#"{"id":"r","name":"Studio","agents":[],"stay":1}"#.utf8))
+    #expect(present.unread == 3 && absent.unread == nil)
+    #expect(MemberRoomLogic.bot(for: present)?.unread == 3)
+    #expect(MemberRoomLogic.bot(for: absent)?.unread == 0)
+}
+
+private func post(_ seq: Int64, kind: String, mine: Bool = false, thread: String? = nil, final: Bool? = nil, status: String? = nil, at: Int64 = 0) -> Entry {
+    var data = EntryData()
+    data.text = "x"
+    data.clientNonce = mine ? "n\(seq)" : nil
+    data.final = final
+    data.status = status
+    return Entry(id: "e\(seq)", seq: seq, botId: "room", threadId: thread, rev: seq, kind: kind, turn: 1, data: data, createdAt: at, updatedAt: at)
+}
+
+@Test func stopIsOfferedOnlyWhileAnOwnTurnMayRun() {
+    let now = Date(timeIntervalSince1970: 1_000)
+    let ms = Int64(now.timeIntervalSince1970 * 1000)
+    // Their own message with no reply yet: Stop.
+    #expect(MemberRoomLogic.ownTurnMayRun(entries: [post(1, kind: "user", mine: true, at: ms)], thread: nil, now: now))
+    // The final reply ends it.
+    #expect(!MemberRoomLogic.ownTurnMayRun(entries: [post(1, kind: "user", mine: true, at: ms), post(2, kind: "agent", final: true, at: ms)], thread: nil, now: now))
+    // Somebody else's message (no nonce), a failed one, and an old one start nothing of theirs.
+    #expect(!MemberRoomLogic.ownTurnMayRun(entries: [post(1, kind: "user", at: ms)], thread: nil, now: now))
+    #expect(!MemberRoomLogic.ownTurnMayRun(entries: [post(1, kind: "user", mine: true, status: "failed", at: ms)], thread: nil, now: now))
+    #expect(!MemberRoomLogic.ownTurnMayRun(entries: [post(1, kind: "user", mine: true, at: ms - 3_600_000)], thread: nil, now: now))
+    // A thread is its own lane.
+    let inThread = [post(1, kind: "user", mine: true, thread: "t", at: ms)]
+    #expect(MemberRoomLogic.ownTurnMayRun(entries: inThread, thread: "t", now: now))
+    #expect(!MemberRoomLogic.ownTurnMayRun(entries: inThread, thread: nil, now: now))
+}
