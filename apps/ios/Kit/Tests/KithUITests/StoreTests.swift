@@ -964,7 +964,7 @@ private func windowEntry(_ id: String, seq: Int64, rev: Int64 = 1, threadId: Str
     #expect(await until { store.connection == .online })
     store.setComposerDraft("Existing reply", for: "first")
     store.setComposerDraft("Review this", for: "first", thread: "new-chat")
-    #expect(store.sendComposerDraft(to: "first", newTask: true, intent: .plan, fresh: true))
+    #expect(store.sendComposerDraft(to: "first", newTask: true, fresh: true))
     #expect(store.composerDraft(for: "first") == "Existing reply")
     #expect(store.composerDraft(for: "first", thread: "new-chat").isEmpty)
     #expect(await until { await fake.sent.count == 1 })
@@ -975,7 +975,7 @@ private func windowEntry(_ id: String, seq: Int64, rev: Int64 = 1, threadId: Str
     try #require(await until { await fake.sent.count == 3 })
     let bodies = try await fake.sentBodies.map { try JSONSerialization.jsonObject(with: $0) as? [String: Any] ?? [:] }
     #expect(bodies[0]["newTask"] as? Bool == true)
-    #expect(bodies[0]["text"] as? String == ChatIntent.plan.compose("Review this"))
+    #expect(bodies[0]["text"] as? String == "Review this")
     #expect(bodies[1]["queueOnly"] as? Bool == true)
     #expect(bodies[1]["steerEntryId"] == nil)
     #expect(bodies[2]["steerEntryId"] as? String == "active")
