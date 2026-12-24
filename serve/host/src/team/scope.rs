@@ -89,6 +89,30 @@ pub fn lead_stays(store: &Store, cfg: &mut BotConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A lead is stored by agent name, so deleting its agent leaves the name behind in every room it led. Clears each lead that
+/// no member bot of its room runs any more. A room with a live goal keeps it (as `setRoomLead` would refuse here too; the
+/// sweep ends that goal's items). Runs after the agent's bot is deleted.
+pub fn clear_gone_leads(hub: &crate::hub::Hub) {
+    let _members = crate::chat::group::membership_lock();
+    let Ok(rows) = hub.store.bots() else { return };
+    let live = hub.store.team_goals_live().unwrap_or_default();
+    for row in rows.into_iter().filter(|r| !r.deleted && r.config.is_group()) {
+        let mut cfg = row.config;
+        let Some(lead) = cfg.lead.clone() else { continue };
+        if member_bot(&hub.store, &cfg, &lead).is_some() || live.iter().any(|g| g.room == cfg.id) {
+            continue;
+        }
+        cfg.lead = None;
+        let emitting = crate::LockExt::locked(&hub.emit_lock);
+        let saved = hub.store.save_bot(&cfg);
+        drop(emitting);
+        match saved {
+            Ok(_) => hub.emit_bot(&cfg.id),
+            Err(error) => tracing::warn!(room = %cfg.id, error = format!("{error:#}"), "gone lead not cleared"),
+        }
+    }
+}
+
 /// The line a lead's room turn is told so it knows it leads (the kernel skill `kith-team` triggers on it). Only a turn that
 /// gets a team scope carries it.
 pub fn prompt_line(store: &Store, scope: &TeamScope) -> String {

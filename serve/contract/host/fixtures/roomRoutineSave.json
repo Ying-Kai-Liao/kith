@@ -1,0 +1,25 @@
+{
+  "method": "roomRoutineSave",
+  "type": "RoomRoutineAnswer",
+  "body": {
+    "routine": {
+      "id": "daily-brief",
+      "room": "room1",
+      "role": "reporter",
+      "holder": "bot-scribe",
+      "name": "Daily brief",
+      "task": "Post a short summary of yesterday's work.",
+      "schedule": {
+        "cron": "0 9 * * 1-5",
+        "trigger": null,
+        "tz": "Australia/Sydney"
+      },
+      "paused": false,
+      "nextAt": 1766440800000,
+      "lastRun": {
+        "state": "done",
+        "at": 1766354400000
+      }
+    }
+  }
+}
