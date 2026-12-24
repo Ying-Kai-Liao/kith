@@ -11,6 +11,7 @@ import { NewChatButton, SkyPatch } from '../../components/kith'
 import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { START_CALL_EVENT } from '../../lib/call-event'
+import { lastMessageLine } from '../../lib/row-line'
 import { callBlockedReason } from '../call/call-availability'
 import { useAccount } from '../../store/account'
 import { refKey, type BotRef, type Home, type RosterItem } from '../../store/app-model'
@@ -75,7 +76,7 @@ export function CrewSidebar({ compact, roster, items, listRef, onListKey, onCont
       ref: i.ref,
       name: i.bot.name,
       description: i.bot.description,
-      lastMessage: i.bot.lastMessage ?? '',
+      lastMessage: lastMessageLine(i.bot.lastMessage) ?? '',
       isGroup: isGroup(i.bot),
       threads: i.store.allEntries(i.bot.id).filter(isTask).map((t) => ({ id: t.id, title: taskTitle(t), at: taskLastAt(t) })),
   }))
