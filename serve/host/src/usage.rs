@@ -226,9 +226,17 @@ fn newest_rollout(root: &Path) -> Option<PathBuf> {
         .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
-/// Blocking: reads the newest Codex rollout file.
+/// Blocking: reads the newest Codex rollout file, from `CODEX_HOME` when it is set (as Codex itself does), else `~/.codex`.
 fn codex_usage() -> Option<Vec<Window>> {
-    codex_usage_in(&dirs::home_dir()?.join(".codex/sessions"))
+    codex_usage_in(&codex_sessions(std::env::var_os("CODEX_HOME"), dirs::home_dir())?)
+}
+
+/// The folder of Codex's rollout files: `CODEX_HOME/sessions` (an empty value counts as unset), else `<home>/.codex/sessions`.
+fn codex_sessions(codex_home: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    match codex_home.filter(|c| !c.is_empty()) {
+        Some(c) => Some(PathBuf::from(c).join("sessions")),
+        None => Some(home?.join(".codex/sessions")),
+    }
 }
 
 /// Blocking: the newest rollout file under `sessions` (a `CODEX_HOME`'s).
@@ -273,6 +281,15 @@ pub fn parse_codex(rl: &Value, observed_ms: i64) -> Vec<Window> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_home_names_the_sessions_folder_else_the_dot_codex_one() {
+        let home = Some(PathBuf::from("/h"));
+        assert_eq!(codex_sessions(Some("/c".into()), home.clone()), Some("/c/sessions".into()));
+        assert_eq!(codex_sessions(Some("".into()), home.clone()), Some("/h/.codex/sessions".into()));
+        assert_eq!(codex_sessions(None, home), Some("/h/.codex/sessions".into()));
+        assert_eq!(codex_sessions(None, None), None);
+    }
 
     #[test]
     fn parses_codex_rollout_limits() {
