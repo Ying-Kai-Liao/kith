@@ -31,6 +31,7 @@ mod person_chats;
 mod posts;
 mod room_bots;
 mod room_people;
+mod room_roles;
 mod room_secrets;
 mod schema;
 mod session_grants;

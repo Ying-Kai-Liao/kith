@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '5ec04e470068a2bca62fe07a17a2ab84c70349801653641e70fd9bb1a9c211bd'
+export const CONTRACT_SHA256 = 'e4f648cf9c3c37ce10a375b14ec6b599dc1d1d593f8131392884257e2c037576'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -181,6 +181,18 @@ export const OwnAccountStateValues = ['connected', 'connecting', 'signedOut', 'f
 export type OwnAccountState = (typeof OwnAccountStateValues)[number]
 /** How a consumer reads a OwnAccountState word: one this version doesn't know is 'failed'. */
 export const decodeOwnAccountState = (raw: unknown): OwnAccountState => known(OwnAccountStateValues, raw, 'failed')
+
+/** Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over. */
+export const RoutineRunStateValues = ['queued', 'running', 'done', 'failed', 'skipped', 'stopped', 'interrupted'] as const
+export type RoutineRunState = (typeof RoutineRunStateValues)[number]
+/** How a consumer reads a RoutineRunState word: one this version doesn't know is 'unknown'. */
+export const decodeRoutineRunState = (raw: unknown): RoutineRunState | 'unknown' => known(RoutineRunStateValues, raw, 'unknown')
+
+/** What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it. */
+export const RoomRoutineOpValues = ['pause', 'resume', 'run', 'remove'] as const
+export type RoomRoutineOp = (typeof RoomRoutineOpValues)[number]
+/** How a consumer reads a RoomRoutineOp word: one this version doesn't know is 'pause'. */
+export const decodeRoomRoutineOp = (raw: unknown): RoomRoutineOp => known(RoomRoutineOpValues, raw, 'pause')
 
 function known<T extends string, U extends string>(values: readonly T[], raw: unknown, otherwise: U): T | U {
   return (values as readonly unknown[]).includes(raw) ? (raw as T) : otherwise
@@ -1389,6 +1401,80 @@ export interface GuestAccountsSet {
   dropped: number
 }
 
+/** A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets). */
+export interface RoomRole {
+  id: string
+  name: string
+  holder?: string | null
+  reserved: boolean
+}
+
+/** The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list. */
+export interface RoomRoles {
+  room: string
+  roles: RoomRole[]
+}
+
+/** When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone. */
+export interface RoutineSchedule {
+  cron?: string | null
+  trigger?: unknown | null
+  tz?: string | null
+}
+
+/** What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both. */
+export interface RoutineScheduleDraft {
+  cron?: string | null
+  tz?: string | null
+  draft?: unknown | null
+}
+
+/** The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted). */
+export interface RoutineLastRun {
+  state: RoutineRunState
+  at: number
+  detail?: string | null
+}
+
+/** A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run. */
+export interface RoomRoutine {
+  id: string
+  room: string
+  role: string
+  holder?: string | null
+  name: string
+  task: string
+  schedule: RoutineSchedule
+  paused: boolean
+  nextAt?: number | null
+  lastRun?: RoutineLastRun | null
+}
+
+/** The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made. */
+export interface RoomRoutines {
+  routines: RoomRoutine[]
+}
+
+/** A routine after roomRoutineSave or roomRoutine; null after a remove. */
+export interface RoomRoutineAnswer {
+  routine?: RoomRoutine | null
+}
+
+/** One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms). */
+export interface RoomRoutineRun {
+  id: string
+  state: RoutineRunState
+  at: number
+  agent?: string | null
+  entry?: string | null
+  detail?: string | null
+}
+
+/** The runs of one group routine, newest first. */
+export interface RoomRoutineRuns {
+  runs: RoomRoutineRun[]
+}
+
 /** What `hello` takes. */
 export type HelloParams = Record<string, never>
 
@@ -1998,6 +2084,47 @@ export interface SetGuestAccountsParams {
   on: boolean
 }
 
+/** What `setRoomRole` takes. */
+export interface SetRoomRoleParams {
+  room: string
+  role: string
+  agent?: string | null
+}
+
+/** What `roomRoles` takes. */
+export interface RoomRolesParams {
+  room: string
+}
+
+/** What `roomRoutines` takes. */
+export interface RoomRoutinesParams {
+  room?: string | null
+}
+
+/** What `roomRoutineSave` takes. */
+export interface RoomRoutineSaveParams {
+  room: string
+  id?: string | null
+  role: string
+  name: string
+  task: string
+  schedule: RoutineScheduleDraft
+}
+
+/** What `roomRoutine` takes. */
+export interface RoomRoutineParams {
+  room: string
+  id: string
+  op: RoomRoutineOp
+}
+
+/** What `roomRoutineRuns` takes. */
+export interface RoomRoutineRunsParams {
+  room: string
+  id: string
+  limit?: number | null
+}
+
 export interface Types {
   Empty: Empty
   SendFrom: SendFrom
@@ -2140,6 +2267,16 @@ export interface Types {
   GuestShare: GuestShare
   GuestAccounts: GuestAccounts
   GuestAccountsSet: GuestAccountsSet
+  RoomRole: RoomRole
+  RoomRoles: RoomRoles
+  RoutineSchedule: RoutineSchedule
+  RoutineScheduleDraft: RoutineScheduleDraft
+  RoutineLastRun: RoutineLastRun
+  RoomRoutine: RoomRoutine
+  RoomRoutines: RoomRoutines
+  RoomRoutineAnswer: RoomRoutineAnswer
+  RoomRoutineRun: RoomRoutineRun
+  RoomRoutineRuns: RoomRoutineRuns
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
   StartChatParams: StartChatParams
@@ -2242,12 +2379,18 @@ export interface Types {
   MyAccountDisconnectParams: MyAccountDisconnectParams
   GuestAccountsParams: GuestAccountsParams
   SetGuestAccountsParams: SetGuestAccountsParams
+  SetRoomRoleParams: SetRoomRoleParams
+  RoomRolesParams: RoomRolesParams
+  RoomRoutinesParams: RoomRoutinesParams
+  RoomRoutineSaveParams: RoomRoutineSaveParams
+  RoomRoutineParams: RoomRoutineParams
+  RoomRoutineRunsParams: RoomRoutineRunsParams
 }
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource, RoutineRunState. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, RoutineRunState> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2368,6 +2511,12 @@ export const METHODS = {
   myAccountDisconnect: { who: ['member'], params: 'MyAccountDisconnectParams', result: 'MyAccountDone' },
   guestAccounts: { who: ['owner'], params: 'GuestAccountsParams', result: 'GuestAccounts' },
   setGuestAccounts: { who: ['owner'], params: 'SetGuestAccountsParams', result: 'GuestAccountsSet' },
+  setRoomRole: { who: ['owner'], params: 'SetRoomRoleParams', result: 'RoomRoles' },
+  roomRoles: { who: ['owner'], params: 'RoomRolesParams', result: 'RoomRoles' },
+  roomRoutines: { who: ['owner'], params: 'RoomRoutinesParams', result: 'RoomRoutines' },
+  roomRoutineSave: { who: ['owner'], params: 'RoomRoutineSaveParams', result: 'RoomRoutineAnswer' },
+  roomRoutine: { who: ['owner'], params: 'RoomRoutineParams', result: 'RoomRoutineAnswer' },
+  roomRoutineRuns: { who: ['owner'], params: 'RoomRoutineRunsParams', result: 'RoomRoutineRuns' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -2475,6 +2624,12 @@ export interface Params {
   myAccountDisconnect: MyAccountDisconnectParams
   guestAccounts: GuestAccountsParams
   setGuestAccounts: SetGuestAccountsParams
+  setRoomRole: SetRoomRoleParams
+  roomRoles: RoomRolesParams
+  roomRoutines: RoomRoutinesParams
+  roomRoutineSave: RoomRoutineSaveParams
+  roomRoutine: RoomRoutineParams
+  roomRoutineRuns: RoomRoutineRunsParams
 }
 
 /** What each method answers with. */
@@ -2581,10 +2736,16 @@ export interface Results {
   myAccountDisconnect: MyAccountDone
   guestAccounts: GuestAccounts
   setGuestAccounts: GuestAccountsSet
+  setRoomRole: RoomRoles
+  roomRoles: RoomRoles
+  roomRoutines: RoomRoutines
+  roomRoutineSave: RoomRoutineAnswer
+  roomRoutine: RoomRoutineAnswer
+  roomRoutineRuns: RoomRoutineRuns
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
@@ -2645,6 +2806,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     SectionSource: { values: SectionSourceValues, unknown: 'unknown' },
     SectionState: { values: SectionStateValues, unknown: 'empty' },
     OwnAccountState: { values: OwnAccountStateValues, unknown: 'failed' },
+    RoutineRunState: { values: RoutineRunStateValues, unknown: 'unknown' },
+    RoomRoutineOp: { values: RoomRoutineOpValues, unknown: 'pause' },
   },
   types: {
     Empty: { fields: {} },
@@ -2788,6 +2951,16 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     GuestShare: { fields: { agent: 'string', person: 'string', ownAccounts: 'bool', services: '[string]' } },
     GuestAccounts: { fields: { shares: '[GuestShare]' } },
     GuestAccountsSet: { fields: { person: 'string', ownAccounts: 'bool', dropped: 'int' } },
+    RoomRole: { fields: { id: 'string', name: 'string', holder: 'string?', reserved: 'bool' } },
+    RoomRoles: { fields: { room: 'string', roles: '[RoomRole]' } },
+    RoutineSchedule: { fields: { cron: 'string?', trigger: 'json?', tz: 'string?' } },
+    RoutineScheduleDraft: { fields: { cron: 'string?', tz: 'string?', draft: 'json?' } },
+    RoutineLastRun: { fields: { state: 'RoutineRunState', at: 'int', detail: 'string?' }, mayOmit: ['detail'] },
+    RoomRoutine: { fields: { id: 'string', room: 'string', role: 'string', holder: 'string?', name: 'string', task: 'string', schedule: 'RoutineSchedule', paused: 'bool', nextAt: 'int?', lastRun: 'RoutineLastRun?' } },
+    RoomRoutines: { fields: { routines: '[RoomRoutine]' } },
+    RoomRoutineAnswer: { fields: { routine: 'RoomRoutine?' } },
+    RoomRoutineRun: { fields: { id: 'string', state: 'RoutineRunState', at: 'int', agent: 'string?', entry: 'string?', detail: 'string?' }, mayOmit: ['detail'] },
+    RoomRoutineRuns: { fields: { runs: '[RoomRoutineRun]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
@@ -2890,6 +3063,12 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyAccountDisconnectParams: { fields: { connector: 'string' } },
     GuestAccountsParams: { fields: { agent: 'string?', person: 'string?' } },
     SetGuestAccountsParams: { fields: { agent: 'string', person: 'string', on: 'bool' } },
+    SetRoomRoleParams: { fields: { room: 'string', role: 'string', agent: 'string?' } },
+    RoomRolesParams: { fields: { room: 'string' } },
+    RoomRoutinesParams: { fields: { room: 'string?' } },
+    RoomRoutineSaveParams: { fields: { room: 'string', id: 'string?', role: 'string', name: 'string', task: 'string', schedule: 'RoutineScheduleDraft' } },
+    RoomRoutineParams: { fields: { room: 'string', id: 'string', op: 'RoomRoutineOp' } },
+    RoomRoutineRunsParams: { fields: { room: 'string', id: 'string', limit: 'int?' } },
   },
 }
 
