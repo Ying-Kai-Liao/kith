@@ -415,6 +415,31 @@ async fn a_member_gets_the_first_agent_they_may_run_and_a_room_without_one_is_an
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
+async fn a_member_whose_grant_on_the_rooms_only_agent_is_gone_is_out_and_no_agent_runs() {
+    let r = Rig::new().await;
+    let ledger = Ledger::new();
+    r.hub.store.kv_set(FLAG, "on").unwrap();
+    sam_with(&r, json!({"house": "member"})).await;
+    let room = room_of(&r, &["house"]);
+    let phone = r.device("sam-phone", Some("sam"));
+    let seen = model("Summary.");
+    let joined = add(&r, &room).await;
+    stamped(&r, &room, EntryKind::User, &user_line(None, "hello"), joined);
+    // A seat needs a grant on a room agent (a reader seat needs the core, not in this rig), so a seated member always has
+    // a runner. Taking the grant away ends the seat, and the owner's agent must not stand in for her.
+    call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {"money": "member"}}))
+        .await
+        .unwrap();
+    let e = catch_up(&r, &phone, &room, 0).await.unwrap_err();
+    assert!(said(&e).contains("aren't in that room"), "{e:#}");
+    // The owner's agent never stands in, and nothing was charged.
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(ledger.recorded(), "");
+    drop(ledger);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
 async fn a_second_tap_while_one_is_running_is_refused() {
     let (r, room, phone, ledger) = rig().await;
     add(&r, &room).await;
