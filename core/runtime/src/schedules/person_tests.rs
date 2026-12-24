@@ -231,11 +231,47 @@ fn a_put_is_refused_without_the_right_and_takes_no_choice_that_is_not_theirs() {
         assert!(r.call("schedule.put", &p).is_err(), "{caller}");
     }
     r.switch("sam", false);
-    for who in ["sam", "kai", "nobody", "*"] {
-        let e = r.put(who, "b", &json!({})).unwrap_err();
-        assert!(e.contains("not turned on"), "{who}: {e}");
-    }
+    let e = r.put("sam", "b", &json!({})).unwrap_err();
+    assert!(e.contains("not turned on"), "{e}");
     assert_eq!(r.file().len(), 1);
+}
+
+#[test]
+fn an_agent_not_shared_with_the_person_answers_like_one_that_is_not_there() {
+    let mut r = Rig::new();
+    for who in ["sam", "kai", "nobody", "*"] {
+        for (method, more) in [
+            (
+                "schedule.put",
+                json!({"cron": "0 8 * * *", "task": "t", "model": "x"}),
+            ),
+            ("schedule.put", json!({"cron": "0 8 * * *", "task": "t"})),
+            ("schedule.drop", json!({})),
+            ("schedule.setPaused", json!({"paused": true})),
+            ("schedule.jobs", json!({})),
+        ] {
+            let answer = |r: &mut Rig, agent: &str| {
+                let mut p = more.clone();
+                p["agent"] = json!(agent);
+                p["caller"] = json!({"person": who});
+                if method == "schedule.jobs" {
+                    return call_with(&r.core, method, &p, &super::TriggerRule, NOW)
+                        .unwrap_err()
+                        .to_string();
+                }
+                p["id"] = json!("a");
+                r.call(method, &p).unwrap_err()
+            };
+            // `ops` is there and shared with nobody; `zz` is not there.
+            let unshared = answer(&mut r, "ops").replace("ops", "zz");
+            assert_eq!(unshared, answer(&mut r, "zz"), "{method} {who}");
+            assert!(
+                unshared.ends_with("no agent 'zz'"),
+                "{method} {who}: {unshared}"
+            );
+        }
+    }
+    assert_eq!(r.file(), Vec::<Value>::new());
 }
 
 #[test]
