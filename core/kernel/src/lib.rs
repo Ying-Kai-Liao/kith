@@ -58,6 +58,8 @@ pub mod steps;
 pub mod threads;
 // Unix only in the module list below, like `readfence`: a guest launch's other `PreToolUse` hook.
 pub mod toolfence;
+// The address check of that hook for WebFetch, which runs outside the sandbox and so past its domain list.
+pub mod webfence;
 // Not Unix-only: `kith wake` on a Mac with no Python (a Windows owner) is this thin client of the core's wake rows.
 pub mod wake;
 

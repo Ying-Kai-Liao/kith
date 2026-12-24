@@ -228,8 +228,12 @@ extension BotStore {
         _ = try await withLink { try await $0.provideSecret(entryId: entry.id, account: account, values: values) }
     }
 
-    /// This account owns the computer: only the owner's hello has no member grant list.
-    public var isOwner: Bool { hello?.grantedAgents == nil }
+    /// This account owns the computer: only the owner's hello has no member grant list. Until the Mac says hello, what
+    /// was stored stands (`knownMember`); with nothing stored it is the owner, who must not lose controls offline.
+    public var isOwner: Bool {
+        if let hello { return hello.grantedAgents == nil }
+        return knownMember != true
+    }
 
     /// Members' devices waiting for the owner. A member, or a computer older than this, refuses: nothing waits then.
     func refreshAccessRequests() async {

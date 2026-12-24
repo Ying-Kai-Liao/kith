@@ -147,9 +147,48 @@ pub struct Out {
     pub since: i64,
 }
 
-/// A turn that has no account to run on: the text is the notice for the user.
+/// What a turn with no account to run on says. The text names the owner's accounts, so it is the owner's alone; anyone
+/// else gets [`OutText::for_person`].
+#[derive(Debug, Clone)]
+pub struct OutText {
+    owner: String,
+    /// The local time the first account is back; None when that isn't known.
+    back_at: Option<String>,
+}
+
+impl OutText {
+    pub fn for_person(&self) -> String {
+        match &self.back_at {
+            Some(time) => format!("The agent is out of usage until {time}. Try again after that."),
+            None => "The agent is out of usage. Try again later.".into(),
+        }
+    }
+}
+
+/// A text with no known end, as the core's own.
+impl From<String> for OutText {
+    fn from(owner: String) -> Self {
+        Self { owner, back_at: None }
+    }
+}
+
+impl std::ops::Deref for OutText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.owner
+    }
+}
+
+impl std::fmt::Display for OutText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.owner)
+    }
+}
+
+/// A turn that has no account to run on: the notice for the user.
 #[derive(Debug)]
-pub struct NoAccount(pub String);
+pub struct NoAccount(pub OutText);
 
 impl std::fmt::Display for NoAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -681,12 +720,13 @@ impl Backups {
 
     /// The notice for a turn with nothing to run on: who is out and when the first is back. An end we only guessed is
     /// said as a time to look again, not as a promise.
-    pub fn all_out_text(&self, outs: &[(String, i64)]) -> String {
+    pub fn all_out_text(&self, outs: &[(String, i64)]) -> OutText {
         let (now, guessed) = (self.now(), self.with(|inner, _| inner.guessed.clone()));
         let is_guess = |id: &str, until: i64| guessed.get(id) == Some(&until);
         let when = |until: i64| humanize(until - now);
         if outs.is_empty() {
             return "No account is ready to run this agent: none of its backup accounts is signed in and available."
+                .to_owned()
                 .into();
         }
         let list = outs
@@ -703,11 +743,22 @@ impl Backups {
         let (first_id, first) =
             outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
         if is_guess(first_id, first) {
-            format!("Every account for this agent is out of usage: {list}.")
+            format!("Every account for this agent is out of usage: {list}.").into()
         } else {
-            format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first))
+            let owner =
+                format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first));
+            OutText { owner, back_at: Some(back_at(first, now)) }
         }
     }
+}
+
+/// [`time_of_day`], with the day when it is a day or more away.
+fn back_at(epoch: i64, now: i64) -> String {
+    if epoch - now < 24 * 3600 {
+        return time_of_day(epoch);
+    }
+    chrono::DateTime::from_timestamp(epoch, 0)
+        .map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%H:%M on %-d %b").to_string())
 }
 
 /// The local time of day of an epoch second, "11:46".
@@ -1031,6 +1082,23 @@ mod tests {
         b.mark_out("claude", Some(rig.now() + 7200), RATE_LIMIT);
         let outs: Vec<_> = b.out().into_iter().map(|(id, o)| (id, o.out_until)).collect();
         assert!(b.all_out_text(&outs[..1]).contains("claude (back in 2h)"));
+    }
+
+    #[test]
+    fn a_person_is_told_when_to_try_again_and_no_account() {
+        let rig = Rig::new();
+        let b = rig.backups();
+        let soon = rig.now() + 600;
+        let text = b.all_out_text(&[("claude:work".into(), soon)]).for_person();
+        assert_eq!(text, format!("The agent is out of usage until {}. Try again after that.", time_of_day(soon)));
+        let far = b.all_out_text(&[("claude".into(), rig.now() + 3 * 86_400)]).for_person();
+        assert!(far.contains(" on ") && !far.contains("claude"), "{far}");
+        // A guessed end is not promised, and no account means no time either.
+        let unknown = "The agent is out of usage. Try again later.";
+        b.mark_out("claude", None, RATE_LIMIT);
+        let outs: Vec<_> = b.out().into_iter().map(|(id, o)| (id, o.out_until)).collect();
+        assert_eq!(b.all_out_text(&outs).for_person(), unknown);
+        assert_eq!(b.all_out_text(&[]).for_person(), unknown);
     }
 
     #[test]

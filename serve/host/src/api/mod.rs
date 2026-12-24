@@ -101,6 +101,8 @@ mod person_agents_tests;
 mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
+#[cfg(test)]
+mod push_tests;
 mod remote;
 #[cfg(test)]
 mod share_tests;
