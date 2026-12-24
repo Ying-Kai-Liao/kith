@@ -18547,6 +18547,41 @@
       }
     },
     {
+      "name": "hostclaim.scheduleEnded",
+      "summary": "The scheduled turns of persons (never the owner's) that ended at `since` or later without working, for a reason the owner did not cause: `{turns: [{turn, agent, person, job, state, interrupted}]}`, `state` being `failed`, `expired`, or `cancelled` by the host's own `hostclaim.cancel`. A turn ended by a revoke, a share switched off, or a paused or removed job is never listed. Read only; the host tells each person once.",
+      "params": [
+        {
+          "name": "since",
+          "summary": "Unix time in ms.",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [],
+        "requires": [],
+        "args": {
+          "since": {
+            "kind": "caller"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
       "name": "hostclaim.park",
       "summary": "A queued turn waits (`lock_busy` or `terminal_live`). Answers `{parked}`.",
       "params": [

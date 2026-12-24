@@ -99,7 +99,7 @@ fn open_log(folders: &Paths, agent: &str, job: &str) -> std::io::Result<(std::fs
 
 /// The run's origin as `kith-sched`'s `run_env` made it: the call key and chat of the person's app chat with the agent, and the
 /// run's outbox (not for the owner with no app chat: what they send goes where it always went). A guest with no chat has an
-/// outbox too, so what the run sends is dropped, never the owner's.
+/// outbox too: the chat is made when the run sends something (`deliver`), and it is never the owner's.
 fn origin_of(
     hub: &Hub,
     agent: &str,

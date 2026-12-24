@@ -100,3 +100,11 @@ fn the_run_leads_a_process_group_of_its_own() {
     let (lead, group) = (f.next().unwrap(), f.next().unwrap());
     assert_eq!(lead, group, "a host stop signals the host's group, not this one");
 }
+
+/// Only the owner's failed job reaches the Feed: a person's gets no hook at all.
+#[test]
+fn a_persons_failed_job_has_no_feed_hook() {
+    let hub = crate::detached::switch_tests::hub();
+    assert!(super::feed_failure(&hub, "house", "daily", 7, false).is_none());
+    assert!(super::feed_failure(&hub, "house", "daily", 7, true).is_some());
+}
