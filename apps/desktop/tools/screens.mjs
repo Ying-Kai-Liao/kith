@@ -129,6 +129,12 @@ const pages = [
   { name: 'chat', path: '/chat.html?chat&system', widths: { wide: 1280 }, height: 900, prepare: scrollChat, extra: hoverChat },
   // Edit group as the owner: People with you, a joined person, a waiting invite and one that ran out, then Add Person.
   { name: 'group-editor', path: '/group-editor.html', widths: { wide: 420 }, height: 900 },
+  // A group's roles and routines (owner): group info, a role nobody holds, the new routine sheet, a routine's page, the role sheet.
+  { name: 'group-routines', path: '/group-routines.html', widths: { wide: 340 }, height: 900 },
+  { name: 'group-routines-nobody', path: '/group-routines.html?scene=nobody', widths: { wide: 340 }, height: 900 },
+  { name: 'group-routines-sheet', path: '/group-routines.html?scene=sheet', widths: { wide: 700 }, height: 900 },
+  { name: 'group-routines-page', path: '/group-routines.html?scene=page', widths: { wide: 700 }, height: 900 },
+  { name: 'group-routines-role', path: '/group-routines.html?scene=role', widths: { wide: 700 }, height: 900 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
   // The room project: with a pick, without one, the sheet, the confirm and the Details row.
   { name: 'room-project', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomChip },

@@ -95,7 +95,7 @@ export function RoleSheet({ model, agents, role, open, onClose }: {
     <Sheet open={open} onClose={onClose} width={420} dismissOnDim>
       <VStack className="routine-editor">
         <ModalHeader title={label} />
-        <VStack gap={4} className="routine-form-body">
+        <VStack gap={8} className="routine-form-body">
           <Text size="caption" tone="secondary">{count === 0 ? 'No routines' : `${count} ${count === 1 ? 'routine' : 'routines'}`} · Who has it</Text>
           {agents.map((a) => (
             <button key={a.id} className="member-row press" disabled={busy} onClick={() => void give(a.id)}>

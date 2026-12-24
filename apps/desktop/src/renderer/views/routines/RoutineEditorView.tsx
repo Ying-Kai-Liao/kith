@@ -44,7 +44,7 @@ export function RoutineEditorView({ botId, routine, saved, group }: {
   const [checkedSchedule, setCheckedSchedule] = useState<RoutineScheduleDraft | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [started, setStarted] = useState(false)
-  const [who, setWho] = useState<Who>(() => ({ kind: 'role', id: group?.routine?.role ?? group?.role ?? '' }))
+  const [who, setWho] = useState<Who>(() => ({ kind: 'role', id: group?.routine?.role ?? group?.role ?? group?.model.roles[0]?.id ?? '' }))
   const latest = useRef(schedule)
   latest.current = schedule
 
@@ -247,7 +247,7 @@ export function RoutineEditorView({ botId, routine, saved, group }: {
               </Field>
             ) : null}
             <Field label="Task">
-              <textarea className="routine-input" value={instruction} placeholder="Describe what this agent should do each time it runs." onChange={(e) => setInstruction(e.target.value)} />
+              <textarea className="routine-input" value={instruction} placeholder={group ? 'Describe what whoever has the role should do each time it runs.' : 'Describe what this agent should do each time it runs.'} onChange={(e) => setInstruction(e.target.value)} />
             </Field>
           </VStack>
           <VStack gap={14}>

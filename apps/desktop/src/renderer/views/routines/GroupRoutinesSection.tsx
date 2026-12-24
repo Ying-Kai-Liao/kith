@@ -7,7 +7,6 @@ import { useModel } from '../../lib/observable'
 import { groupRoutinesFor, holderOf, routineLine, type GroupRoutinesModel, type RoomRoutine } from '../../store/group-routines-store'
 import type { BotStore } from '../../store/bot-store'
 import { useStore } from '../../store/context'
-import { cadenceWords } from './kith-routines'
 import { routineAsKith, type GroupRoutineTarget } from './group-routine'
 import { RoutineEditorView } from './RoutineEditorView'
 import './routines.css'
@@ -41,9 +40,10 @@ export function GroupRoutinesSection({ group, model }: { group: Bot; model: Grou
       </div>
       {model.routines.map((r) => (
         <button key={r.id} className="member-row press group-routine-row" onClick={() => setEditing({ id: crypto.randomUUID(), routine: r })}>
+          <Text as="span" size="caption" tone="secondary" className="group-routine-when">{whenBadge(r)}</Text>
           <VStack as="span" gap={1} grow>
             <span className="member-name">{r.name}</span>
-            <Text size="compactSecondary" tone={holderOf(r) ? 'secondary' : 'attention'}>{cadenceWords(routineAsKith(r))} · {routineLine(r, model.roles)}</Text>
+            <Text size="compactSecondary" tone={holderOf(r) ? 'secondary' : 'attention'}>{routineLine(r, model.roles)}</Text>
           </VStack>
         </button>
       ))}
@@ -64,6 +64,14 @@ export function GroupRoutinesSection({ group, model }: { group: Bot; model: Grou
       </Sheet>
     </div>
   )
+}
+
+/** The row's when: the next run's day and time ("Fri 17:00"), "Paused", or a dash when it will not fire again. */
+function whenBadge(r: RoomRoutine): string {
+  if (r.paused) return 'Paused'
+  if (r.nextAt == null) return '–'
+  const d = new Date(r.nextAt)
+  return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
 /** What the editor needs for this group (a plain function: the Sheet builds it when open). */
