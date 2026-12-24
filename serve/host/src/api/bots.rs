@@ -28,6 +28,38 @@ pub(crate) async fn take_back(hub: &Arc<Hub>, e: &crate::store::Entry) -> Result
     hub.store.entry(&e.id).ok_or_else(|| anyhow!("unknown message"))
 }
 
+/// How long after it was written the author of a sent group-room message may still unsend it (Kai, 2026-12-24: about ten
+/// minutes). Apps read it as `createdAt + 600 s` from the contract. Queued and cancelled messages are not bound by it.
+pub const ROOM_UNSEND_WINDOW_SECS: i64 = 600;
+
+/// Unsends a message of a group room that was already sent (a room post is written "sent" at once): within
+/// [`ROOM_UNSEND_WINDOW_SECS`] of `created_at` its content is removed from the stored row, which stays as a tombstone
+/// (`status: "unsent"`, the sender kept) so every way it is served, and the text agents are given next, shows "Message
+/// unsent". What an agent already read stays with it: no turn, session or memory is touched. Replies in its thread stay,
+/// and the uploads it carried stay on disk (other messages may name them). Unsent already is fine; any other state is
+/// the queued path's ([`take_back`]). The caller has checked whose message it is.
+pub(crate) fn unsend_sent(hub: &Hub, e: &crate::store::Entry) -> Result<crate::store::Entry> {
+    let e = hub.store.entry(&e.id).ok_or_else(|| anyhow!("unknown message"))?;
+    match e.data["status"].as_str() {
+        Some("unsent") => Ok(e),
+        Some("sent") => {
+            if now_ms() - e.created_at > ROOM_UNSEND_WINDOW_SECS * 1000 {
+                return Err(crate::api::UserError("It's too late to unsend this message.".to_owned()).into());
+            }
+            let mut data = e.data.clone();
+            if let Some(o) = data.as_object_mut() {
+                for key in ["attachments", "pasted", "reactions", "via"] {
+                    o.remove(key);
+                }
+            }
+            data["text"] = "".into();
+            data["status"] = "unsent".into();
+            hub.set_entry(&e.id, &data).ok_or_else(|| anyhow!("couldn't unsend the message"))
+        }
+        _ => bail!("This message already went to the bot. Stop ends its turn."),
+    }
+}
+
 pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     // An invited person in a group room (set by `member_call` alone): the room's rules read and write for them, never
     // the owner's arms below.
@@ -478,6 +510,16 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let (bot, entry_id) = (str_arg(&b, "botId")?, str_arg(&b, "entryId")?);
             let e = hub.store.entry(entry_id).filter(|e| e.bot_id == bot && e.kind == EntryKind::User.as_str());
             let e = e.ok_or_else(|| anyhow!("unknown message"))?;
+            // A sent message exists only in a group room; there the owner may unsend their own (no person or bot sender)
+            // for a while. Everywhere else the owner's unsend is queued-only, as before.
+            let sent = matches!(e.data["status"].as_str(), Some("sent" | "unsent"));
+            if sent && crate::chat::room_post::is_room(&hub.store, bot) {
+                ensure!(
+                    e.data["sender"]["person"].is_null() && e.data["sender"]["botId"].is_null(),
+                    "That isn't your message."
+                );
+                return Ok(ControlFlow::Break(json!({"entry": unsend_sent(hub, &e)?})));
+            }
             json!({"entry": take_back(hub, &e).await?})
         }
         "newSession" => {

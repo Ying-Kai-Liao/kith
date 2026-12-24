@@ -44,6 +44,8 @@ export interface KithRoutineRun {
   id: string
   at: number | null
   status: string | null
+  /** A group routine's run in words ("lab · done"), naming the agent of that run; an agent's own runs leave it out. */
+  line?: string
 }
 
 export interface KithRoutineResult {
