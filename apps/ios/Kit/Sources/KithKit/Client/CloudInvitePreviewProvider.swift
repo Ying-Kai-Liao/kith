@@ -9,6 +9,12 @@ public enum InvitePreviewProblem: String, Error, Equatable, Sendable {
     case network
 }
 
+/// `.used`, with what the invite was for: the person may be the one who used it, so the sheet still shows it.
+public struct UsedInvite: Error, Equatable, Sendable {
+    public let preview: InvitePreview?
+    public init(preview: InvitePreview?) { self.preview = preview }
+}
+
 /// The real preview: asks the cloud (no sign-in) and opens the sealed answer with the token from the link.
 /// The token is only ever the key material for the decryption; it is never in the request.
 public struct CloudInvitePreviewProvider: InvitePreviewProvider {
@@ -47,7 +53,8 @@ public struct CloudInvitePreviewProvider: InvitePreviewProvider {
         switch answer.state {
         case .live: break
         case .expired: throw InvitePreviewProblem.expired
-        case .used: throw InvitePreviewProblem.used
+        // A preview that won't open doesn't turn a used invite into an invalid one.
+        case .used: throw UsedInvite(preview: answer.preview.flatMap { try? decrypt($0, for: link) }.map(preview(from:)))
         case .cancelled: throw InvitePreviewProblem.cancelled
         case .unknown: throw InvitePreviewProblem.invalid
         }

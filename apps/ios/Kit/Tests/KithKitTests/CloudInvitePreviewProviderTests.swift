@@ -52,10 +52,19 @@ private let content = InvitePreviewContent(
 }
 
 @Test func eachStateMaps() throws {
+    let sealed = try CloudInvitePreviewProvider.seal(content, for: link)
     let live = try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: .live), link: link)
     #expect(live == .minimal)
     #expect(live.items.isEmpty)
-    for (state, problem) in [(InviteState.expired, InvitePreviewProblem.expired), (.used, .used), (.cancelled, .cancelled)] {
+    #expect(throws: UsedInvite(preview: nil)) { try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: .used), link: link) }
+    // The cloud still sends a used invite's preview: it is kept, and one that won't open doesn't change the answer.
+    #expect(throws: UsedInvite(preview: CloudInvitePreviewProvider.preview(from: content))) {
+        try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: .used, preview: sealed), link: link)
+    }
+    #expect(throws: UsedInvite(preview: nil)) {
+        try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: .used, preview: sealed), link: InviteLink(computerId: "comp_2", inviteId: "inv_1", token: link.token))
+    }
+    for (state, problem) in [(InviteState.expired, InvitePreviewProblem.expired), (.cancelled, .cancelled)] {
         #expect(throws: problem) { try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: state), link: link) }
     }
 }

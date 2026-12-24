@@ -56,6 +56,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     Err(e) => tracing::warn!(error = format!("{e:#}"), person = id, "couldn't refresh the people copy"),
                 }
             }
+            // What it was before the CLI's write is not known here, so always sent.
+            resync_persons(hub, id).await;
             hub.auth_changed();
             json!({})
         }
@@ -693,6 +695,14 @@ async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
     }
 }
 
+/// Tells `id`'s open apps to read again: after a change of their agents, the events that would say so (a stopped run's
+/// last state included) are no longer theirs to hear. `persons` picks the streams (`roles::route`) and is never sent.
+async fn resync_persons(hub: &Hub, id: &str) {
+    let persons = crate::remote::core_revokes::held_under(id).await;
+    // No open stream is fine.
+    let _ = hub.events.send(json!({"type": "resync", "persons": persons}));
+}
+
 async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let id = str_arg(b, "personId")?;
     let bin = auth_bin().await?;
@@ -700,11 +710,15 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let changed_agents = !b["agents"].is_null();
     let mut warnings: Vec<String> = Vec::new();
     let mut lost_agent = false;
+    // What their apps were told they may use differs, so they are told to read again.
+    let mut tell = false;
     let mut projects_changed = false;
     {
         let _w = AUTH_WRITES.lock().await;
         if changed_agents {
             let want = roles_of(&b["agents"])?;
+            let copy = || hub.store.person(id).map(|p| p.agents);
+            let before = copy();
             // What kith-auth says they hold by their own row, whoever made it (the owner may have added one with the
             // CLI): a read that fails stops here, before anything is changed. Until the switch the file is the
             // truth and the core a copy of it; on a switched host this read goes to the core.
@@ -767,6 +781,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
                 }
             }
             hub.store.set_person_made(id, &made)?;
+            // A role change shows only in the copy; an agent the `*` row still reaches, only in `lost_agent`.
+            tell = lost_agent || copy() != before;
         }
         if !b["projects"].is_null() {
             let projects: Vec<String> =
@@ -781,6 +797,10 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     if changed_agents {
         enforce_person_access(hub, id, lost_agent).await;
+        // After the rows are written and the runs stopped, so what they read again is the new state.
+        if tell {
+            resync_persons(hub, id).await;
+        }
         // The cards of what was shared hear the change (shareChanged, shareStopped), and an invite nobody can use goes.
         super::share::after_access_change(hub, id).await;
     }

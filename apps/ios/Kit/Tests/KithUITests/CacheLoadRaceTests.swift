@@ -54,10 +54,10 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     // The cached bot comes in and the one that arrived meanwhile stays.
     #expect(store.bots["dex"] != nil && store.bots["live"] != nil)
     #expect(store.rev == 77)
-    // What is saved next is the whole cached chat (a "sending" message is not kept on disk), not a shortened one.
+    // What is saved next is the whole cached chat and the message being sent, not a shortened one.
     store.saveCache()
     let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-    #expect((saved?["entries"] as? [Any])?.count == 5)
+    #expect((saved?["entries"] as? [Any])?.count == 6)
 }
 
 @MainActor @Test func queuedMessagesInTheFileAreCheckedAfterItIsRead() async throws {

@@ -511,7 +511,7 @@ private struct ScanPage: View {
         guard !pairing, done == nil else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A pasted or scanned https invite link joins that computer, as opening it from outside the app does.
-        if let url = URL(string: trimmed), InviteLink.isPageLink(url) {
+        if let url = InviteLink.pasted(trimmed) ?? URL(string: trimmed).flatMap({ InviteLink.isPageLink($0) ? $0 : nil }) {
             pasted = ""
             app.open(url)
             return

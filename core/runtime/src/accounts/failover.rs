@@ -1,9 +1,10 @@
 //! Account failover in the core (M3-9b). q216: an account is never changed under a running claim. A turn whose exit
 //! report says the account ran out of usage ends that claim; the report's ack transaction ([`on_exit`], called from
 //! `conversations::claims::report`) records why and, once the core owns account state, marks the account out, and the
-//! turn goes back in the queue with its deadline. The NEXT claim for the turn ([`claim_next`]) picks from the top of the
-//! chain with 9a's `pick` over core.db, leaving out every account this turn already ran out on (at most once per entry),
-//! sets `claims.account` and starts a new engine session row on that account, never a copy of the old one.
+//! turn goes back in the queue with its deadline. The NEXT claim for the turn ([`claim_next`]) records the account the
+//! host's process runs as (see below) or, without one, picks from the top of the chain with 9a's `pick` over core.db,
+//! leaving out every account this turn already ran out on (at most once per entry); it sets `claims.account` and starts
+//! a new engine session row on that account, never a copy of the old one.
 //!
 //! The report: an `exit` whose body carries `"out_of_usage": true` (and, when the provider said when the limit lifts,
 //! `"resets_at"`, epoch seconds). The stub or the holder says it; nothing here reads words in a message.
@@ -11,14 +12,17 @@
 //! One writer per conversation, never per (conversation, account): the main account coming back while the backup's claim
 //! is live is no reason to start another, and `claims_one_writer` refuses it.
 //!
-//! While accounts are not switched `claim_next` makes no pick: the account the host's process runs as (`req.account`) is
-//! used and recorded (P7a, architect MUST 1), because the marks a pick reads are written by nobody then. Without a
-//! `req.account` the claim is refused.
+//! The account a turn runs on is the one the host's process already runs as: the process exists before the claim, so its
+//! account is a fact, and `req.account` is recorded as it is. The core may veto it, never substitute another: a claim
+//! whose account ran out of usage on this turn, or is really out in the core's marks, is refused (`Started::Account`,
+//! everything rolled back, the turn stays queued) when the host named another account it could start instead
+//! (`req.account_else`), and only then; with nothing else to try the process runs where it is. Only a claim without
+//! `req.account` picks, with 9a's `pick` over core.db; while accounts are not switched nothing writes the marks that pick
+//! reads, so such a claim is refused as a bad request.
 //!
-//! UNSWITCHED. The account row is written only while `meta.accounts_core_writes` is `1` ([`super::core_writes`]); nothing
-//! sets it, so live Python stays the only writer of account state and this changes no account row in production. The
-//! requeue, the recorded reason and the "tried" memory (the claims of the turn that ended `out_of_usage`) are core.db's
-//! own and work either way. Nothing calls [`claim_next`] until the start protocol switches (M3-10).
+//! The account row is written only while `meta.accounts_core_writes` is `1` ([`super::core_writes`]); production has it
+//! on. The requeue, the recorded reason and the "tried" memory (the claims of the turn that ended `out_of_usage`) are
+//! core.db's own and work either way.
 //!
 //! "Tried" lives in claim rows (the turn's claims that ended `out_of_usage`). Cleaning up old claims, or a wake that
 //! makes a new turn for the same message, starts the list over; harmless once switched, because the account marks carry
@@ -50,6 +54,10 @@ use crate::transcripts::{
 
 /// `claims.end_reason` of a claim that ended on a usage limit.
 pub(crate) const OUT_OF_USAGE: &str = "out_of_usage";
+
+/// The reason of a mark the host leaves an account by at 95% usage; a warning, not a limit, so it never refuses a claim.
+#[cfg(unix)]
+const USAGE_95: &str = "usage_95";
 
 /// The furthest a reported `resets_at` is believed: a milliseconds-for-seconds slip or a bad value from a guest's run
 /// would otherwise take the owner's account out for years. Beyond it the usual `OUT_FOR` applies.
@@ -151,10 +159,6 @@ pub(crate) enum Next {
 /// 9a's `pick` over core.db, minus what this turn already ran out on. With nothing tried it is the ordinary choice (the
 /// first candidate; `pick` runs the first of the static order when everything is out, as the main account always did). Once
 /// the turn has failed over, "everything out" or "nothing untried" ends the turn instead.
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "milliseconds since 1970 fit an f64's mantissa for the next 285,000 years"
-)]
 pub(crate) fn next_account(
     core: &Core,
     ctx: &Ctx<'_>,
@@ -166,30 +170,35 @@ pub(crate) fn next_account(
         Some(t) => tried(core.conn(), t)?,
         None => Vec::new(),
     };
+    let p = pick_over(core.conn(), ctx, agent, now_ms);
+    let first = p.candidates.iter().find(|c| !tried.contains(c));
+    match first {
+        Some(c) if tried.is_empty() || !p.all_out => Ok(Next::Account(c.clone())),
+        _ => Ok(Next::Exhausted(notice(core.conn(), &p, &tried, now_ms))),
+    }
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "milliseconds since 1970 fit an f64's mantissa for the next 285,000 years"
+)]
+fn pick_over(conn: &Connection, ctx: &Ctx<'_>, agent: &str, now_ms: i64) -> accounts::Pick {
     let settings = accounts::settings::read(ctx);
-    let p = accounts::pick_from(
+    accounts::pick_from(
         ctx,
         &settings,
         agent,
         None,
         false,
         now_ms as f64 / 1000.0,
-        &CoreState(core.conn()),
-    );
-    let first = p.candidates.iter().find(|c| !tried.contains(c));
-    match first {
-        Some(c) if tried.is_empty() || !p.all_out => Ok(Next::Account(c.clone())),
-        _ => {
-            // Marks of a row that cannot be read count as reported: the notice then says the plain "back in".
-            let since = super::read_all(core.conn()).unwrap_or_default();
-            Ok(Next::Exhausted(all_out_text(
-                &p,
-                &tried,
-                now_ms / 1000,
-                &since,
-            )))
-        }
-    }
+        &CoreState(conn),
+    )
+}
+
+fn notice(conn: &Connection, p: &accounts::Pick, tried: &[String], now_ms: i64) -> String {
+    // Marks of a row that cannot be read count as reported: the notice then says the plain "back in".
+    let since = super::read_all(conn).unwrap_or_default();
+    all_out_text(p, tried, now_ms / 1000, &since)
 }
 
 /// The notice for a turn with nothing to run on: who is out and when the first is back, and the accounts this turn ran
@@ -265,6 +274,108 @@ fn humanize(secs: i64) -> String {
     }
 }
 
+/// What [`veto`] says about the account the host's process runs as.
+#[cfg(unix)]
+enum Veto {
+    Run,
+    Refuse {
+        out_until: Option<i64>,
+        reason: String,
+        why: String,
+    },
+    /// Ran out on this turn and the host has nothing else it could start.
+    Exhausted(String),
+}
+
+/// Whether the core refuses `account`, the one the host's process already runs as. It refuses only an account that ran
+/// out of usage on this turn or is really out in the core's marks (through the kernel's `account_status`, which also
+/// catches two ids of one login; a `usage_95` mark is the host's own early leave and a reading alone is no mark, so
+/// neither refuses), and only when `account_else` names another that is neither out nor tried: the host can start that
+/// one instead. Entries are compared without their `@model`. With no such account the process runs where it is, as does
+/// an account outside the agent's chain (a guest's process is not in it) or a host that sent no `account_else`; a turn
+/// that ran out on `account` with every other entry out or tried is [`Veto::Exhausted`].
+#[cfg(unix)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "milliseconds since 1970 fit an f64's mantissa for the next 285,000 years"
+)]
+fn veto(
+    conn: &Connection,
+    ctx: &Ctx<'_>,
+    agent: &str,
+    turn: Option<i64>,
+    account: &str,
+    account_else: &[String],
+    now_ms: i64,
+) -> Result<Veto> {
+    let base = |e: &str| accounts::split(e).0.to_owned();
+    let (me, tried) = (
+        base(account),
+        match turn {
+            Some(t) => tried(conn, t)?.iter().map(|a| base(a)).collect(),
+            None => Vec::new(),
+        },
+    );
+    let marks = accounts::out_marks_from(&CoreState(conn), &ctx.machine, now_ms as f64 / 1000.0);
+    let status = |e: &str| accounts::account_status(ctx, &base(e), agent, &marks, false, true);
+    let out = |e: &str| {
+        let s = status(e);
+        (s.status == "out" && s.reason.as_deref() != Some(USAGE_95)).then_some(s)
+    };
+    let ran_out = tried.contains(&me);
+    let mark = out(account);
+    if !ran_out && mark.is_none() {
+        return Ok(Veto::Run);
+    }
+    let spare = account_else
+        .iter()
+        .any(|e| base(e) != me && !tried.contains(&base(e)) && out(e).is_none());
+    if spare {
+        let (out_until, reason, why) = match mark {
+            Some(s) => (
+                s.out_until,
+                s.reason.unwrap_or_else(|| OUT_OF_USAGE.to_owned()),
+                s.why.unwrap_or_else(|| "out of usage".to_owned()),
+            ),
+            None => (
+                None,
+                OUT_OF_USAGE.to_owned(),
+                "ran out of usage on this turn".to_owned(),
+            ),
+        };
+        return Ok(Veto::Refuse {
+            out_until,
+            reason,
+            why,
+        });
+    }
+    if ran_out && !account_else.is_empty() {
+        let p = pick_over(conn, ctx, agent, now_ms);
+        let tried: Vec<String> = tried.into_iter().collect();
+        return Ok(Veto::Exhausted(notice(conn, &p, &tried, now_ms)));
+    }
+    Ok(Veto::Run)
+}
+
+/// The turn ends `failed` (nothing is left to run it on). A stopped ask's wake is cancelled, not failed: the fence is
+/// checked before the turn is marked.
+#[cfg(unix)]
+fn fail_turn(core: &mut Core, req: &NewClaim<'_>, now_ms: i64) -> Result<()> {
+    let Some(t) = req.turn else { return Ok(()) };
+    if let Some(fence) = stopped_fence(core, t)? {
+        cancel_fenced(core, req, &fence, now_ms);
+        return Err(fence.refusal(req));
+    }
+    let tx = core.claim_tx()?;
+    tx.execute(
+        "UPDATE turns SET state = 'failed', finished_at = ?2
+         WHERE id = ?1 AND conversation = ?3 AND person = ?4 AND state IN ('queued', 'parked')",
+        params![t, now_ms, req.conversation, req.person],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(unix)]
 /// How the new engine session is made on the account a failover picked.
 pub(crate) struct NewSession<'a> {
@@ -275,6 +386,9 @@ pub(crate) struct NewSession<'a> {
     /// conversation, or refused (`Started::Session`).
     pub session_id: &'a str,
     pub bind: Bind,
+    /// The other accounts the host could start for this turn (`accountElse`); empty for an older host, which is never refused
+    /// on its account.
+    pub account_else: &'a [String],
 }
 
 #[cfg(unix)]
@@ -294,17 +408,27 @@ pub(crate) enum Started {
     /// session the conversation is bound to on the account (the host loads that one), `None` when it has none and the
     /// session offered is another conversation's.
     Session { have: Option<String>, why: String },
+    /// The claim's account is out (or ran out on this turn) and the host could start another: everything was rolled back
+    /// and the turn stays as it was. The host starts the process on another account and asks again.
+    Account {
+        account: String,
+        /// When the core's mark on it ends (epoch seconds); `None` when only this turn ran out on it.
+        out_until: Option<i64>,
+        reason: String,
+        why: String,
+    },
     /// The turn is `failed`: no account is left for it.
     Exhausted(String),
 }
 
 #[cfg(unix)]
-/// The claim after a usage-limit exit (or any claim that should choose its account): picks, claims with `account` set,
-/// starts the engine session on it. `req.account` is the account the host's process runs as: while the core does not own
-/// account state (`accounts_core_writes` off) it is required, used as it is and recorded, and no pick is made (a claim
-/// without it is refused as a bad request); once the core owns it, `req.account` is ignored and the pick stands. The claim is the usual step 1, so a second writer, a
-/// revoked person or an unreconciled generation refuse it exactly as before. When nothing is left the turn is failed,
-/// once (a turn that is no longer queued or parked is left as it is).
+/// The claim after a usage-limit exit (or any claim that should choose its account), starts the engine session on its
+/// account. `req.account` is the account the host's process runs as, a fact the core records: [`veto`] may refuse it
+/// (`Started::Account`, in the claim's transaction after the claim's own checks, so a revoked, stopped, held or waiting
+/// claim answers as before) but never swaps it. Without it the core picks from its own marks; unswitched (`accounts_core_writes`
+/// off) nothing writes those, so such a claim is refused as a bad request. The claim is the usual step 1, so a second
+/// writer, a revoked person or an unreconciled generation refuse it exactly as before. When nothing is left the turn is
+/// failed, once (a turn that is no longer queued or parked is left as it is).
 pub(crate) fn claim_next(
     core: &mut Core,
     ctx: &Ctx<'_>,
@@ -323,23 +447,18 @@ pub(crate) fn claim_next(
         .ok_or_else(|| {
             Error::Refused(format!("kith-core: no conversation {}", req.conversation))
         })?;
-    // Until accounts are switched (architect MUST 1, P7a) the marks this pick reads are written by nobody, so it would
-    // ignore the account the host's warm process runs as and write a session pointer for another one: the host's account
-    // is used and recorded as it is. Once switched the core picks, and the host follows its answer.
-    let host_account = if super::core_writes(core.conn())? {
-        None
-    } else {
-        // Nothing writes the marks a pick reads while unswitched, so a pick would be a guess: the host says.
-        Some(
-            req.account
-                .ok_or_else(|| {
-                    Error::BadParams(
-                        "kith-core: until accounts are switched a turn claim names the account its process runs as".into(),
-                    )
-                })?
-                .to_owned(),
-        )
+    // The process exists before the claim, so its account is recorded as it is. Only a claim that names none picks, and
+    // while unswitched nobody writes the marks a pick reads (architect MUST 1, P7a): the host must say.
+    let host_account = match req.account {
+        Some(a) => Some(a.to_owned()),
+        None if super::core_writes(core.conn())? => None,
+        None => {
+            return Err(Error::BadParams(
+                "kith-core: until accounts are switched a turn claim names the account its process runs as".into(),
+            ));
+        }
     };
+    let from_host = host_account.is_some();
     let picked = match host_account {
         Some(a) => Next::Account(a),
         None => next_account(core, ctx, &agent, req.turn, now_ms)?,
@@ -347,20 +466,7 @@ pub(crate) fn claim_next(
     let account = match picked {
         Next::Account(a) => a,
         Next::Exhausted(text) => {
-            if let Some(t) = req.turn {
-                // A stopped ask's wake is cancelled, not failed: the fence is checked before the turn is marked.
-                if let Some(fence) = stopped_fence(core, t)? {
-                    cancel_fenced(core, req, &fence, now_ms);
-                    return Err(fence.refusal(req));
-                }
-                let tx = core.claim_tx()?;
-                tx.execute(
-                    "UPDATE turns SET state = 'failed', finished_at = ?2
-                     WHERE id = ?1 AND conversation = ?3 AND person = ?4 AND state IN ('queued', 'parked')",
-                    params![t, now_ms, req.conversation, req.person],
-                )?;
-                tx.commit()?;
-            }
+            fail_turn(core, req, now_ms)?;
             return Ok(Started::Exhausted(text));
         }
     };
@@ -397,7 +503,34 @@ pub(crate) fn claim_next(
             Ok(claimed) => claimed,
             Err(fence) => return Ok(Err(fence)),
         };
-        // After the claim's own checks (the fence: revoke epoch, R-a, a stopped ask): a refusal below rolls it all back.
+        // After the claim's own checks (the fence: revoke epoch, R-a, a stopped ask), so those refusals still come first: a
+        // refusal below rolls it all back. The account is the host's only when it named it; a pick is never vetoed.
+        if from_host {
+            match veto(
+                &tx,
+                ctx,
+                &agent,
+                req.turn,
+                &account,
+                new.account_else,
+                now_ms,
+            )? {
+                Veto::Run => {}
+                Veto::Refuse {
+                    out_until,
+                    reason,
+                    why,
+                } => {
+                    return Ok(Ok(Started::Account {
+                        account: account.clone(),
+                        out_until,
+                        reason,
+                        why,
+                    }));
+                }
+                Veto::Exhausted(text) => return Ok(Ok(Started::Exhausted(text))),
+            }
+        }
         let (fresh, session) = match transcripts::rows::bind(
             &tx,
             new.bind,
@@ -421,7 +554,13 @@ pub(crate) fn claim_next(
         }))
     })()?;
     match started {
-        Ok(started) => Ok(started),
+        Ok(started) => {
+            // The claim was rolled back above; the turn is failed in its own write.
+            if matches!(started, Started::Exhausted(_)) {
+                fail_turn(core, req, now_ms)?;
+            }
+            Ok(started)
+        }
         Err(fence) => {
             // Rolled back: a stopped ask's turn is cancelled in its own write. A revoked refusal is the claimer's stale
             // epoch and leaves the turn queued.
