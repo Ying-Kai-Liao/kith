@@ -298,6 +298,12 @@ public extension HostClient {
         let _: Empty = try await call(.markRead, Body(botId: id, threadId: threadId, all: all))
     }
 
+    /// A short summary of the main-chat messages after `after`, for this reader alone. The host writes it with a model
+    /// and gives up at 60 s, so this call waits longer than the usual 20 s.
+    func catchUp(botId: String, after: Int64) async throws -> HostContract.CatchUp {
+        try await call(.catchUp, HostContract.CatchUpParams(botId: botId, after: after), timeout: 70)
+    }
+
     /// Toggles the user's `emoji` reaction on a chat message.
     func react(entryId: String, emoji: String) async throws -> Entry {
         struct Res: Decodable { var entry: Entry }
