@@ -26,7 +26,7 @@ use super::assemble::{
     pj_indent1, plain_number, pyrepr, pystr, random_hex, s, sync_env, threads_hook_bin, truthy,
     usable_kith_bin, which_in,
 };
-use super::{guest_engine, mcp, prompt, runenv, settings};
+use super::{guest_engine, isolated, mcp, prompt, runenv, settings};
 use crate::secrets::pyjson;
 use crate::{accounts, engines, paths, secrets};
 
@@ -1300,6 +1300,30 @@ pub fn plan_in(
     };
     for w in &out.warnings {
         say(w);
+    }
+    // A session carries what every run of it loaded: one that did not start as this run does is not continued.
+    if claude
+        && out.isolated
+        && !resume.is_empty()
+        && !resume.contains(':')
+        && !isolated::marked(&p.machine, &resume)
+    {
+        if get(&env, "KITH_TURN_CONVERSATION") == resume {
+            // As for another account's session: a claimed turn runs on its session or not at all.
+            say(&format!(
+                "kith: session {resume} cannot be continued by this run; the turn on it does not run on another session"
+            ));
+            return Err(1);
+        }
+        say(&format!(
+            "kith: session {resume} cannot be continued by this run; starting a new one"
+        ));
+        resume.clear();
+    }
+    if out.isolated {
+        for (k, v) in isolated::ENV {
+            env.insert(k.to_owned(), v.to_owned());
+        }
     }
     let physical_cwd = match cwd {
         // A named folder: this process is not moved there, so the folder is resolved the way `cd` and `pwd -P` would.

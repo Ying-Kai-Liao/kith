@@ -283,6 +283,10 @@ c.execute("create table if not exists runs (session text primary key, agent text
 c.execute("insert or replace into runs (session, agent, person) values (?,?,?)", ("mine-1", "echo", "guest"))
 c.execute("insert or replace into runs (session, agent, person) values (?,?,?)", ("theirs-1", "echo", "evil"))
 c.commit()' "$(python3 "$KERNEL/lib/kith_paths.py" --sh | sed -n "s/^export KITH_MACHINE=//p" | tr -d "'")"
+# ...and only one that began with the run's own context, which is what its mark says
+MACHINE=$(python3 "$KERNEL/lib/kith_paths.py" --sh | sed -n "s/^export KITH_MACHINE=//p" | tr -d "'")
+expect "guest: KITH_RESUME of their own session with no mark starts fresh" "$(rargs guest mine-1)" False
+mkdir -p "$MACHINE/isolated-sessions" && : > "$MACHINE/isolated-sessions/mine-1" && : > "$MACHINE/isolated-sessions/theirs-1"
 expect "guest: KITH_RESUME of their own session in the ledger is kept" "$(rargs guest mine-1)" True
 expect "guest: KITH_RESUME of another person's session starts fresh" "$(rargs guest theirs-1)" False
 # the memory hook of a guest fails closed: a hook that can't run denies the write

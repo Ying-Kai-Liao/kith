@@ -190,6 +190,7 @@ pub struct Input<'a> {
 }
 
 /// What a launch takes from here.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Output {
     /// `settings`: null for an engine that is not Claude Code.
     pub settings: Option<Value>,
@@ -200,6 +201,9 @@ pub struct Output {
     pub allowed_tools: Vec<String>,
     pub add_dirs: Vec<String>,
     pub disable_slash_commands: bool,
+    /// This run starts with only its own context (`launch::isolated`): anyone but the owner's, and the owner's in a room
+    /// with other people.
+    pub isolated: bool,
     /// capabilities.yaml's `reads_others` (true when missing or unreadable): the one reading the bypass cap and the engine's network use.
     pub reads_others: bool,
     /// capabilities.yaml says `network: open` (false when missing or unreadable): the owner's runs get the engine's network
@@ -979,6 +983,9 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         );
     }
 
+    // With other people in the room the owner's run answers them: it starts as theirs do (`launch::isolated`).
+    let isolated = !owner || env("KITH_ROOM_MEMBERS").is_some();
+
     // Skills load lazily for the owner's runs between agents; off for a guest, a shared room, or a role that says so.
     let global_skills = |v: &str| {
         caps.lines().any(|l| {
@@ -1040,6 +1047,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             allowed_tools: vec![],
             add_dirs: dirs,
             disable_slash_commands,
+            isolated,
             reads_others,
             network_open,
             codex_box,
@@ -1344,6 +1352,15 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             &mut warnings,
         )?;
     }
+    if isolated {
+        // Over the role's own settings: its `env` can't bring back what the run leaves out, nor its key turn git on.
+        if let Some(Value::Object(env)) = sm.get_mut("env") {
+            for (name, _) in super::isolated::ENV {
+                env.remove(name);
+            }
+        }
+        sm.insert(super::isolated::NO_GIT.to_owned(), Value::Bool(false));
+    }
 
     if i.windows {
         windows_rules(sm)?;
@@ -1363,6 +1380,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         allowed_tools: allowed,
         add_dirs: dirs,
         disable_slash_commands,
+        isolated,
         reads_others,
         network_open,
         codex_box: None,
