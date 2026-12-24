@@ -35,7 +35,14 @@ set -euo pipefail
 # Moved 2026-12-24 to the second core PR (hostclaim.turn's `replaces`: a rebind is a compare-and-set in the claim's transaction; a wake
 # turn binds nothing; held_elsewhere ignores old `acp:` wake rows), which RoomBind.tla now describes (Replaces, OtherLane, Wake; rows
 # bind-design-cas, bind-broken-overwrite, bind-broken-wake). The covered files that changed: hostclaim.rs, failover.rs, rows.rs.
-SYNC=94f6c7a802383d6fd0d8184e5a5553e0e432483f
+# Moved 2026-12-24 to the merge of origin/main into that PR (both notes above). run.sh: every row as expected on the merged tree.
+# RoomBind and main's side (writer_turn.rs, group.rs, room_post.rs, room_input.rs): the claim, `rebind` and the bind are
+# unchanged; a backup account's thread turn that gives its claim up for a terminal is the Fail action; a member's stop only ends
+# turns. RoomGrants and this branch's side (hostclaim.rs, failover.rs, rows.rs): none reads an author, a grant or a seat's level.
+# Rooms2, RoomSeat, RoomsRename and main's room member controls (skimmed for them): a thread reply is a post under the same
+# seat check and reading rules, stop / unsend / mark read add no read of the room and no seat rule, and the read marker is
+# not modelled; they are unchanged.
+SYNC=da04f8520e453a5519e3190809e1cb7181ebb7b8
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
