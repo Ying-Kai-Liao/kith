@@ -1,5 +1,6 @@
 import { ago, type AccessGrant } from './kith-info.ts'
 import type { KeyRow } from './secret-card.ts'
+import type { AgentPeople } from './usage-limits.ts'
 
 /** The owner's service accounts and keys this agent holds (`listKeys` rows whose `agents` include it). */
 export const agentKeys = (keys: KeyRow[], agent: string): KeyRow[] => keys.filter((k) => k.agents.includes(agent))
@@ -37,6 +38,51 @@ export function groupGrants(grants: AccessGrant[]): PersonGrants[] {
 
 /** A person's heading: their name, "Everyone" for the `*` row, else their id. */
 export const personTitle = (p: Pick<PersonGrants, 'person' | 'name'>): string => (p.person === '*' ? 'Everyone' : p.name || p.person)
+
+/** A website every guest of the agent may connect to: the Websites section's rows, which People leaves out. */
+const isGuestSite = (g: AccessGrant): boolean => g.kind === 'domain' && g.person === '*'
+
+export const guestSites = (grants: AccessGrant[]): AccessGrant[] => grants.filter(isGuestSite)
+
+/** Who the agent is shared with, as far as the app can tell: the ids `agentPeople` keeps a budget for. */
+export const budgetPeople = (people: AgentPeople | null): string[] => Object.keys(people?.budgets ?? {}).filter((id) => id !== 'owner' && id !== '*')
+
+/**
+ * The People section: everyone with a grant, then everyone who only has the agent. The ledger holds extra grants only, so
+ * a person with none shows up through their budget alone. `known` names those the ledger doesn't.
+ */
+export function peopleGroups(grants: AccessGrant[], people: AgentPeople | null, known: { personId: string; name: string }[]): PersonGrants[] {
+  const groups = groupGrants(grants.filter((g) => !isGuestSite(g)))
+  for (const person of budgetPeople(people)) if (!groups.some((g) => g.person === person)) groups.push({ person, name: '', grants: [] })
+  return groups.map((g) => (g.name ? g : { ...g, name: known.find((k) => k.personId === g.person)?.name ?? '' }))
+}
+
+/** Websites shows once someone else has the agent or the owner added a site: the package's own sites alone don't bring it up. */
+export const websitesShown = (sites: AccessGrant[], people: AgentPeople | null): boolean =>
+  budgetPeople(people).length > 0 || sites.some((s) => s.approvedBy !== 'package')
+
+// kith_guard's DOMAIN: a plain host name, no wildcard, address or port.
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/
+
+/**
+ * What was typed into Add a website: the exact host it names (null when it is no plain address) and whether it was a
+ * link, for the button's label. Only for the sheet's words; the host decides what it takes.
+ */
+export function readSite(text: string): { host: string | null; link: boolean } {
+  const raw = text.trim()
+  const scheme = /^https?:\/\//i.test(raw)
+  const link = scheme || /[/?#]/.test(raw)
+  let host = raw
+  if (link) {
+    try {
+      host = new URL(scheme ? raw : `https://${raw}`).hostname
+    } catch {
+      return { host: null, link }
+    }
+  }
+  host = host.toLowerCase().replace(/\.$/, '')
+  return { host: HOST.test(host) ? host : null, link }
+}
 
 /** A host's refusal for a member (403) or its lack of the method (404): the section stays hidden. */
 export const accessHidden = (error: unknown): boolean => {

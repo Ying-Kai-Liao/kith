@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 38;
+pub(super) const SCHEMA: i64 = 39;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -51,6 +51,8 @@ pub(super) const SCHEMA: i64 = 38;
 /// not in Work).
 /// 26: the topic of each person-chat message an agent run is part of (`pc_topic_msgs`).
 /// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1). Retired by people share: the table stays, nothing writes or reads it.
+/// 39: what each invite made (`invite_made`): the grants the person did not have, and whether it made the person, so that
+/// cancelling it, or its expiring, unused takes exactly that back. An invite from before has no row and takes nothing back.
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -112,12 +114,26 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_35(c)?;
     migrate_36(c)?;
     migrate_37(c)?;
-    migrate_38(c)
+    migrate_38(c)?;
+    migrate_39(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 39: `invite_made` (see [`migrate`]).
+fn migrate_39(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS invite_made(
+            invite_id TEXT PRIMARY KEY, person_id TEXT NOT NULL, made_person INTEGER NOT NULL,
+            agents TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL);
+         INSERT INTO kv(k, v) VALUES('schema', '39') ON CONFLICT(k) DO UPDATE SET v = '39';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 38: roles in a group room (`room_roles`, designs/2026-12-23-group-routines): which member agent holds each named role.
 /// A table of its own, not a field of the room's config, so an edit of the room (`updateBot`) or a host from before cannot
@@ -1150,6 +1166,22 @@ mod tests {
             })
             .unwrap();
         assert_eq!(row, (0, 1, None, None));
+    }
+
+    #[test]
+    fn schema_thirty_nine_adds_invite_made_to_a_store_already_at_38() {
+        let dir = std::env::temp_dir().join(format!("kith-schema39-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        drop(Store::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("DROP TABLE invite_made; UPDATE kv SET v = '38' WHERE k = 'schema';").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        assert_eq!(s.invite_made("inv_x").unwrap(), None, "the table is there and empty");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

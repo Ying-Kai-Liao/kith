@@ -101,3 +101,24 @@ fn the_two_hooks_refuse_alike() {
     let lone = br#"{"tool_name":"WebFetch","tool_input":{"url":"https://1.1.1.1/\ud800"}}"#;
     assert!(py(&[script.to_str().unwrap()], lone).contains("\"deny\""));
 }
+
+#[test]
+fn both_call_the_same_names_local() {
+    let table = include_str!("local_name_cases.json");
+    let lib = lib();
+    let theirs: Vec<bool> = serde_json::from_str(&py(
+        &[
+            "-c",
+            "import json, sys\nsys.path.insert(0, sys.argv[1])\nimport kith_webfence\nprint(json.dumps([kith_webfence.local_name(c['host']) for c in json.load(sys.stdin)]))",
+            lib.to_str().unwrap(),
+        ],
+        table.as_bytes(),
+    ))
+    .unwrap();
+    let cases: Vec<Value> = serde_json::from_str(table).unwrap();
+    assert_eq!(theirs.len(), cases.len());
+    for (case, theirs) in cases.iter().zip(theirs) {
+        let host = case["host"].as_str().unwrap();
+        assert_eq!(kith_kernel::webfence::local_name(host), theirs, "{host:?}");
+    }
+}

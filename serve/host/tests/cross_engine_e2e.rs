@@ -184,6 +184,12 @@ struct Rig {
 
 impl Rig {
     async fn start(own: Own, switched: Switched) -> Self {
+        Self::start_with(own, switched, None).await
+    }
+
+    /// `host_home`: another `HOME` for the host process alone (the core of this test is started here, with the real one: the
+    /// core's key store reads the login keychain through it).
+    async fn start_with(own: Own, switched: Switched, host_home: Option<&Path>) -> Self {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let home = std::env::temp_dir().join(format!("kith-cross-e2e-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
@@ -200,23 +206,36 @@ impl Rig {
         let state = PathBuf::from("/tmp").join(format!("kce-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
         std::fs::create_dir_all(&state).unwrap();
         let given = state.display().to_string();
-        let env = |k: &str| (k == "KITH_STATE").then(|| given.clone());
+        // The folders the host and this core both read, named: the machine's own `~/kith` is never the answer.
+        let agents_given = state.join("agents").display().to_string();
+        let env = |k: &str| match k {
+            "KITH_STATE" | "KITH_HOME" => Some(given.clone()),
+            "KITH_AGENTS" => Some(agents_given.clone()),
+            _ => None,
+        };
         let paths = kith_kernel::paths::paths(&state, &state.join("kernel"), &env);
         drop(kith_core::start(&paths).expect("the core starts"));
         mark_switched(&paths);
-        if switched == Switched::Accounts {
+        if switched != Switched::Claims {
             switch_accounts(&paths, own);
         }
         let acp = common::python_agent(&fixtures.join("limit_agent.py"));
-        let host = Host::start_env(&[
-            ("KITH_KERNEL_BIN", &fixtures.join("stub_hq.py").to_string_lossy()),
-            ("STUB_HQ_HOME", &home.to_string_lossy()),
-            ("KITH_SERVE_HQ_ACP_COMMAND", &acp),
-            ("KITH_STATE", &given),
-            ("KITH_STUB_BIN", &stub_bin().display().to_string()),
-            ("KITH_HOLDER_BIN", &holder_bin().display().to_string()),
-        ])
-        .await;
+        let host_home = host_home.map(|h| h.to_string_lossy().into_owned());
+        let mut vars = vec![
+            ("KITH_KERNEL_BIN", fixtures.join("stub_hq.py").to_string_lossy().into_owned()),
+            ("STUB_HQ_HOME", home.to_string_lossy().into_owned()),
+            ("KITH_SERVE_HQ_ACP_COMMAND", acp),
+            ("KITH_STATE", given.clone()),
+            ("KITH_HOME", given.clone()),
+            ("KITH_AGENTS", agents_given.clone()),
+            ("KITH_STUB_BIN", stub_bin().display().to_string()),
+            ("KITH_HOLDER_BIN", holder_bin().display().to_string()),
+        ];
+        if let Some(h) = host_home {
+            vars.push(("HOME", h));
+        }
+        let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let host = Host::start_env(&vars).await;
         let end = Instant::now() + WAIT;
         let pid = loop {
             let said = kith_core::status(&paths);
@@ -428,8 +447,14 @@ impl Rig {
 
     /// What the core holds, after the thread's turns: every turn finished, none given up, and every conversation is the agent's, on
     /// the engine the host names (`turn_engine`: `claude`, whatever engine answered).
-    fn core_is_whole(&self, turns: usize) {
-        let states = self.core("SELECT state FROM turns");
+    async fn core_is_whole(&self, turns: usize) {
+        // The host reports a turn's end on a blocking thread after the answer is shown, so the last turn may still read `running`.
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut states = self.core("SELECT state FROM turns");
+        while !(states.len() == turns && states.iter().all(|s| s.contains("done"))) && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            states = self.core("SELECT state FROM turns");
+        }
         assert_eq!(states.len(), turns, "one turn per message: {}", self.dump(None));
         assert!(states.iter().all(|s| s.contains("done")), "every turn done: {}", self.dump(None));
         for row in self.core("SELECT engine FROM conversations") {
@@ -449,7 +474,7 @@ enum When {
 /// A new thread (nothing stored for it): its first message arrives while the other engine's account answers; then a second one.
 async fn a_new_thread(own: Own, when: When, switched: Switched) {
     let mut s = Rig::start(own, switched).await;
-    if switched == Switched::Accounts {
+    if switched != Switched::Claims {
         s.assert_core_owns_accounts();
     }
     if when == When::Before {
@@ -517,7 +542,7 @@ async fn a_new_thread(own: Own, when: When, switched: Switched) {
     );
     let notices = [s.notices().await, s.thread_notices(&root).await].concat();
     assert!(notices.is_empty(), "no notice in the chat or the thread: {notices:?}");
-    s.core_is_whole(3);
+    s.core_is_whole(3).await;
     // The account the core recorded on each turn's claim is the entry that answered it.
     let expected = if when == When::Before { vec![other; 3] } else { vec![own.own_id(), other, other] };
     assert_eq!(s.claim_accounts(), expected, "claims.account{}", s.dump(Some(&root)));
@@ -541,4 +566,24 @@ cases! {
     accounts_switched_a_new_thread_of_a_claude_agent_that_starts_on_codex_runs_once: Own::Claude, When::Before, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_codex_agent_moved_to_claude_after_a_turn_runs_once: Own::Codex, When::After, Switched::Accounts;
     accounts_switched_a_new_thread_of_a_claude_agent_moved_to_codex_after_a_turn_runs_once: Own::Claude, When::After, Switched::Accounts;
+}
+
+/// The core of a test host reads the test's agents folder, not `<HOME>/kith/agents` of the machine: a `house` with another
+/// `agent.md` is in the host's own `HOME` here, and the pick still follows the test's. Not on macOS: the core's key store
+/// there is `/usr/bin/security`, which needs the account's real `HOME`, and the shared helper never changes `HOME`.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_core_of_a_test_host_reads_the_tests_agents_folder_and_not_the_homes() {
+    let decoy_home = std::env::temp_dir().join(format!("kith-decoy-home-{}", uuid::Uuid::new_v4()));
+    let decoy = decoy_home.join("kith/agents/house");
+    std::fs::create_dir_all(&decoy).unwrap();
+    std::fs::write(decoy.join("agent.md"), "---\nharness: claude\n---\nAnother synthetic agent.\n").unwrap();
+    let _gone = Folder(decoy_home.clone());
+    let s = Rig::start_with(Own::Codex, Switched::Accounts, Some(&decoy_home)).await;
+    assert_ne!(s.paths.agents, decoy_home.join("kith/agents"));
+    assert!(s.paths.agents.join("house/agent.md").is_file(), "the test's own agent.md");
+    s.assert_core_owns_accounts();
+    s.say(None, "first").await;
+    assert_eq!(s.answers(None).await.remove(0).1, Value::Null, "the codex agent of the test's folder answered");
+    assert_eq!(s.claim_accounts(), vec!["codex"], "claims.account{}", s.dump(None));
 }

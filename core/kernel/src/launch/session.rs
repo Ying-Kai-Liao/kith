@@ -146,26 +146,48 @@ pub fn stub_argv(stub: &Path, machine: &str, csid: &str, alone: bool) -> Vec<Str
 }
 
 /// The caller's `KITH_CLAUDE_ARGS` (e.g. `--output-format json --resume <session>` from `kith serve`), split on blanks. For
-/// anyone but the owner the permission flags in them are dropped: the membership's mode stands.
-pub fn extra_args(raw: &str, owner: bool) -> Vec<String> {
+/// anyone but the owner the permission flags in them are dropped: the membership's mode stands. An isolated run
+/// (`launch::isolated`) also loses every flag that would add settings, plugins or folders, or continue a session: the launch
+/// decides those alone.
+pub fn extra_args(raw: &str, owner: bool, isolated: bool) -> Vec<String> {
     // `read -r -a` takes the first line.
     let words = raw.lines().next().unwrap_or("").split_whitespace();
-    if owner {
-        return words.map(str::to_owned).collect();
-    }
     let mut kept = vec![];
-    let mut skip = false;
+    // The words a dropped flag takes with it: its one value, or all of them for a flag that takes a list.
+    let (mut one, mut list) = (false, false);
     for a in words {
-        if skip {
-            skip = false;
+        let value = !a.starts_with('-');
+        if std::mem::take(&mut one) && value {
             continue;
         }
-        match a {
-            "--permission-mode" => skip = true,
-            "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" => {}
-            _ if a.starts_with("--permission-mode=") => {}
-            _ => kept.push(a.to_owned()),
+        if list && value {
+            continue;
         }
+        list = false;
+        let name = a.split_once('=').map_or(a, |(n, _)| n);
+        let joined = name.len() != a.len();
+        let takes_one = match name {
+            "--permission-mode" if !owner => true,
+            "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" if !owner => {
+                false
+            }
+            "--setting-sources" | "--settings" | "--plugin-dir" | "--plugin-url" | "--resume"
+            | "-r" | "--session-id" | "--from-pr"
+                if isolated =>
+            {
+                true
+            }
+            "--continue" | "-c" | "--fork-session" if isolated => false,
+            "--add-dir" if isolated => {
+                list = !joined;
+                false
+            }
+            _ => {
+                kept.push(a.to_owned());
+                continue;
+            }
+        };
+        one = takes_one && !joined;
     }
     kept
 }
@@ -269,11 +291,30 @@ mod tests {
     fn a_guest_loses_the_permission_flags_of_the_callers_arguments() {
         let raw = "--output-format json --permission-mode bypassPermissions --dangerously-skip-permissions --permission-mode=x --resume s";
         assert_eq!(
-            extra_args(raw, false),
-            v(&["--output-format", "json", "--resume", "s"])
+            extra_args(raw, false, true),
+            v(&["--output-format", "json"])
         );
-        assert_eq!(extra_args(raw, true).len(), 8);
-        assert_eq!(extra_args("a b\nc", true), v(&["a", "b"]));
+        assert_eq!(extra_args(raw, true, false).len(), 8);
+        assert_eq!(extra_args("a b\nc", true, false), v(&["a", "b"]));
+    }
+
+    #[test]
+    fn an_isolated_run_takes_no_settings_plugins_folders_or_session_from_the_caller() {
+        let raw = "--setting-sources user --settings x.json --settings=y --plugin-dir /p --add-dir /a /b --add-dir=/c \
+                   --resume s -r t --resume=u -c --continue --fork-session --session-id i --max-turns 1 --resume --verbose";
+        assert_eq!(
+            extra_args(raw, false, true),
+            v(&["--max-turns", "1", "--verbose"])
+        );
+        // The owner's run in a room with people: isolated, with their own permission flags.
+        assert_eq!(
+            extra_args("--permission-mode plan --add-dir /a --verbose", true, true),
+            v(&["--permission-mode", "plan", "--verbose"])
+        );
+        assert_eq!(
+            extra_args("--add-dir /a --resume s", true, false),
+            v(&["--add-dir", "/a", "--resume", "s"])
+        );
     }
 
     #[test]

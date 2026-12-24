@@ -4,6 +4,7 @@ import { highlight, type CrewHit, type CrewResults } from '@shared/crew-search'
 import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar } from '../../components/kith'
 import { messagePreview } from '../../lib/message-preview'
+import { lastMessageLine } from '../../lib/row-line'
 
 const isMac = window.kith.platform === 'darwin'
 const modifier = isMac ? '⌘' : 'Ctrl+'
@@ -64,7 +65,7 @@ export function SearchResults({ hint, results, query, active, bots, onActive, op
                   </span>
                   <span className="cs-card-text">
                     <b><Marked text={hit.title} query={query} /></b>
-                    <small>{bot?.botGuest ? botGuestTag(bot.botGuest) : hit.kind === 'thread' ? hit.room : bot ? messagePreview(bot.lastMessage ?? bot.description) : ''}</small>
+                    <small>{bot?.botGuest ? botGuestTag(bot.botGuest) : hit.kind === 'thread' ? hit.room : bot ? messagePreview(lastMessageLine(bot.lastMessage) ?? bot.description) : ''}</small>
                   </span>
                   {i < 9 ? <span className="cs-key">{`${modifier}${i + 1}`}</span> : null}
                 </button>

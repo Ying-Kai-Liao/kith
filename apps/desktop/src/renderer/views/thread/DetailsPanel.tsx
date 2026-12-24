@@ -17,6 +17,9 @@ import { MemoryCard } from '../bots/MemoryView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
 import { FollowUpsSection } from '../routines/FollowUpsSection'
 import { RoutinesView } from '../routines/RoutinesView'
+import { GroupRoutinesSection, useGroupRoutines } from '../routines/GroupRoutinesSection'
+import { AgentRoleSheet, RoleSheet } from '../routines/GroupWho'
+import { roleLine, unheldRoles } from '../../store/group-routines-store'
 import { canHaveRoutines } from '@shared/quick-chat'
 import { MacChatButton } from './MacChatButton'
 import { RoomProjectSheet } from '../bots/PlaceFolderPicker'
@@ -184,6 +187,11 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
   const guests = useModel(botGuestsFor(store))
   const outside = roomBotsOf(store, group)
   const total = group.members.length
+  // The owner's roles and routines (null for anyone else): the line under an agent, the empty roles, and the Routines after Agents.
+  const roles = useGroupRoutines(group.id)
+  const [rolesOf, setRolesOf] = useState<Bot | null>(null)
+  const [choosing, setChoosing] = useState<string | null>(null)
+  const agents = store.members(group).filter((b) => b.hqAgent)
   return (
     <div className="details-members">
       <RoomProjectRow groupId={group.id} />
@@ -198,12 +206,25 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
             <BotAvatar bot={bot} size={32} />
             <VStack as="span" gap={1} grow>
               <span className="member-name">{bot.name}</span>
+              {roles && roleLine(roles.roles, bot.id) ? <Text size="compactSecondary" tone="secondary" className="member-name">{roleLine(roles.roles, bot.id)}</Text> : null}
               {isWorking(bot) ? <Text size="compactSecondary" tone="secondary" className="member-name">{bot.activity || 'Working…'}</Text> : null}
             </VStack>
           </button>
+          {roles && bot.hqAgent ? <button className="press details-members-add" title={`Roles of ${bot.name}`} onClick={() => setRolesOf(bot)}>Role</button> : null}
           {total > 1 ? <IconButton title={`Remove ${bot.name} from the group`} icon="xmark" onClick={() => store.removeMember(group, bot.id)} /> : null}
         </div>
       ))}
+      {roles ? unheldRoles(roles.routines, roles.roles).map((r) => (
+        <div key={r.id} className="member-row">
+          <span className="member-open">
+            <VStack as="span" gap={1} grow>
+              <span className="member-name">{r.name}</span>
+              <Text size="compactSecondary" tone="attention">Nobody now</Text>
+            </VStack>
+          </span>
+          <button className="press details-members-add" onClick={() => setChoosing(r.id)}>Choose</button>
+        </div>
+      )) : null}
       {outside.map((bot) => (
         <div key={bot.id} className="member-row removable bot-member">
           <div className="member-open">
@@ -216,6 +237,9 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
           {store.isOwner ? <button className="press bot-member-remove" onClick={() => store.removeMember(group, bot.id)}>Remove</button> : <span />}
         </div>
       ))}
+      {roles ? <GroupRoutinesSection group={group} model={roles} /> : null}
+      {roles && rolesOf ? <AgentRoleSheet model={roles} agent={rolesOf} open onClose={() => setRolesOf(null)} /> : null}
+      {roles && choosing ? <RoleSheet model={roles} agents={agents} role={choosing} open onClose={() => setChoosing(null)} /> : null}
       <button className="member-row press" onClick={editGroup}>
         <span className="member-add-icon">
           <Icon name="square.and.pencil" size={14} color="var(--secondary)" />

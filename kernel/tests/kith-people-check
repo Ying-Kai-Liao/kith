@@ -240,10 +240,10 @@ rec; : > "$T/core.jsonl"
 run people grant sam house,garden --preset member --mode auto --budget 5 --trusted --json
 check "grant: ok, person, agents, enforced" "[ $rc = 0 ] && [ \"\$(jv \"(d['ok'], d['person'], d['agents'], d['enforced'])\")\" = \"(True, 'sam', ['house', 'garden'], True)\" ]"
 check "  core got people.grant with the settings, viaSwitch, no host-only words" "[ \"\$(cored \"(r[-1]['m'], r[-1]['body']['person'], r[-1]['body']['agent'], r[-1]['body']['preset'], r[-1]['body']['mode'], r[-1]['body']['budget'], r[-1]['body']['trusted'], r[-1]['body']['viaSwitch'])\")\" = \"('people.grant', 'sam', 'house,garden', 'member', 'auto', '5', True, True)\" ]"
-check "  then the host was told: enforcePersonAccess, lost false" "[ \"\$(sent enforcePersonAccess 'r[-1][\"body\"]')\" = \"{'personId': 'sam', 'lost': False}\" ]"
+check "  then the host was told: enforcePersonAccess, lost false" "[ \"\$(sent enforcePersonAccess 'r[-1][\"body\"]')\" = \"{'personId': 'sam', 'lost': False, 'agents': ['house', 'garden']}\" ]"
 rec
 run people revoke sam house --json
-check "revoke: core people.revoke, then enforce with lost true" "[ $rc = 0 ] && [ \"\$(cored \"r[-1]['m']\")\" = people.revoke ] && [ \"\$(sent enforcePersonAccess 'r[-1][\"body\"]')\" = \"{'personId': 'sam', 'lost': True}\" ]"
+check "revoke: core people.revoke, then enforce with lost true" "[ $rc = 0 ] && [ \"\$(cored \"r[-1]['m']\")\" = people.revoke ] && [ \"\$(sent enforcePersonAccess 'r[-1][\"body\"]')\" = \"{'personId': 'sam', 'lost': True, 'agents': ['house']}\" ]"
 run people grant sam
 check "grant with no agent: usage, exit 2" "[ $rc = 2 ]"
 run people grant sam house --bogus

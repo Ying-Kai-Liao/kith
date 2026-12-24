@@ -13,6 +13,7 @@ use crate::hub::Hub;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
 use kith_kernel::engines::{self, CodexBox, Reach};
+use kith_kernel::launch::isolated;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -71,6 +72,11 @@ fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<&'static 
         Some(listed) => modes.iter().copied().find(|m| listed.iter().any(|l| l["id"] == *m)),
         None => modes.first().copied(),
     }
+}
+
+/// Whether a session in mode `got` may be prompted: only an invited person's (`confined`) is held to the asked mode.
+fn mode_held(confined: bool, asked: Option<&str>, got: Option<&str>) -> bool {
+    !confined || got.is_none_or(|got| got == "default" || asked == Some(got))
 }
 
 /// Why `launch` must not start a process at all: its engine can't be held to its folders (see
@@ -565,6 +571,21 @@ impl Actor {
         }
     }
 
+    /// [`Actor::set_claude_mode`] to the launch's mode. The adapter picks a session's first mode from the settings files
+    /// around its folder, whatever sources the session reads, so an invited person's session that did not take the asked
+    /// mode (or the strictest one) is not prompted: its process ends and the turn fails.
+    async fn set_launch_mode(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<Option<String>> {
+        let asked = launch.permission_mode.map(hq::PermissionMode::as_str);
+        let got = self.set_claude_mode(sid, res, asked).await;
+        if !mode_held(launch.confined, asked, got.as_deref()) {
+            if let Some(conn) = self.conn.take() {
+                conn.acp.kill().await;
+            }
+            bail!("couldn't set the session's permission mode");
+        }
+        Ok(got)
+    }
+
     /// `session/new` and `session/load` for `launch`: Claude's `_meta` for Claude, ACP's own parameters for any other
     /// engine (its servers as a list, the instructions as `systemPrompt` when it takes them).
     fn hq_params(&self, launch: &hq::Launch, session: Option<&str>) -> Value {
@@ -747,9 +768,11 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
-            // A person's run in a group room reads the room files its turn's people may see (the kernel boxes it to its own
-            // folders otherwise). From the turn's own basis, never the room as it is by now.
+            // The kernel boxes a person's run to its own folders, so the files it is to read are named: in their 1:1 those
+            // attached in that chat, in a group room those its turn's people may see (from the turn's own basis, never the
+            // room as it is by now).
             let room_files = match person.as_deref() {
+                Some(p) if self.memory_room().is_none() => hq::chat_files(&self.hub.store, &self.cfg.id, p),
                 Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
                 None => Vec::new(),
             };
@@ -871,6 +894,19 @@ impl Actor {
                 current = None;
                 moved = true;
             }
+        }
+        // A session carries what every run of it loaded: an isolated run continues only one whose every run was isolated
+        // (`kith_kernel::launch::isolated`), and else starts a new one, told the conversation. Claude's sessions only.
+        let claude = launch.other_engine().is_none();
+        let mut restarted = false;
+        if claude
+            && launch.isolated()
+            && let Some(sid) = &current
+            && !isolated::marked(&launch.machine(), sid)
+        {
+            tracing::info!(session = %sid, "this run cannot continue the session; starting a new one");
+            current = None;
+            restarted = true;
         }
         if self.conn.is_none() {
             self.conn_started_as = Some(started_as);
@@ -1051,8 +1087,10 @@ impl Actor {
                         if launch.other_engine().is_some() {
                             self.set_up_session(&sid, &res, &launch).await?;
                         } else {
-                            self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
-                                .await;
+                            if !launch.isolated() {
+                                isolated::unmark(&launch.machine(), &sid);
+                            }
+                            self.set_launch_mode(&sid, &res, &launch).await?;
                         }
                         self.turn_session = Some(sid);
                         // The agent's own account came back to a session that missed what a backup answered.
@@ -1097,6 +1135,9 @@ impl Actor {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
+        if claude && launch.isolated() {
+            isolated::mark(&launch.machine(), &sid);
+        }
         if launch.other_engine().is_some() {
             if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.
@@ -1104,7 +1145,7 @@ impl Actor {
                 return Err(error);
             }
         } else {
-            let mode = self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
+            let mode = self.set_launch_mode(&sid, &res, &launch).await?;
             if let Some(entry) = &backup {
                 // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a
                 // backup that runs in the wrong mode shows in host.log, not only as approval cards.
@@ -1122,6 +1163,8 @@ impl Actor {
             self.preface = self.backup_preface();
         } else if moved {
             self.preface = self.account_preface();
+        } else if restarted {
+            self.preface = self.restart_preface();
         } else {
             self.preface = self.recovery_preface();
         }
@@ -1454,7 +1497,9 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{CodexBox, codex_apps_off, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
+    use super::{
+        CodexBox, codex_apps_off, codex_box_env, mode_held, owner_permit_lane, with_claude_permit, with_permit_entry,
+    };
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1656,5 +1701,14 @@ mod permit_entry_tests {
     fn a_launch_without_a_box_has_no_codex_box() {
         assert!(codex(json!(null)).codex_box().is_none());
         assert!(!codex(json!(null)).run_network);
+    }
+
+    #[test]
+    fn an_invited_persons_session_is_held_to_its_mode() {
+        assert!(mode_held(true, Some("auto"), Some("auto")));
+        assert!(mode_held(true, Some("auto"), Some("default")));
+        assert!(mode_held(true, Some("auto"), None));
+        assert!(!mode_held(true, Some("default"), Some("acceptEdits")));
+        assert!(mode_held(false, Some("default"), Some("acceptEdits")));
     }
 }

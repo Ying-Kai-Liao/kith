@@ -25,7 +25,7 @@ extension BotStore {
                 historyComplete.remove(room.id)
             }
             let last = chat(room.id).last { $0.seq != Int64.max }
-            if let bot = MemberRoomLogic.bot(for: room, lastAt: last?.createdAt, lastMessage: last?.data.text) { bots[room.id] = bot }
+            if let bot = MemberRoomLogic.bot(for: room, lastAt: last?.createdAt, lastMessage: RoomUnsend.preview(last: last) ?? last?.data.text) { bots[room.id] = bot }
         }
         myRooms = Dictionary(uniqueKeysWithValues: rooms.map { ($0.id, $0) })
         scheduleSave()
