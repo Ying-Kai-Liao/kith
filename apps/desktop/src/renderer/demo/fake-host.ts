@@ -201,6 +201,11 @@ export class FakeHost {
       add('room-g1', 'user', min(11), { text: 'Mostly warm. "Crew" reads as people you trust; two replies called it a gaming word. Nobody confused it with a product.', status: 'sent', sender: grok, conversation: 'rc1' })
       add('room-g2', 'user', min(5), { text: 'One more thing: nobody asked, but the domain is free.', status: 'sent', sender: grok, unprompted: true })
     }
+    // `?unsent` adds a message its author took back and a fresh one of the owner's (Unsend still shows) to the room.
+    if (typeof location !== 'undefined' && /[?&]unsent\b/.test(location.search)) {
+      add('room-unsent', 'user', min(9), { text: '', status: 'unsent' })
+      add('room-fresh', 'user', min(0.3), { text: 'Actually, hold the copy block until the name is settled.', status: 'sent' })
+    }
     add('room-a1', 'agent', min(10), { text: bot ? 'Good. Keeping it. @Grok any name clash in the AI space?' : 'The copy block is two lines: what it is, and who it is for.', final: true, author: 'scout', conversation: 'rc1' })
     if (kind === 'late' || kind === 'stopped') {
       add('room-a2', 'agent', min(9), { text: 'Yes, but still: the first frame only, no motion under 600 px.', final: true, author: 'reviewer', conversation: 'rc1' })
@@ -485,6 +490,21 @@ export class FakeHost {
       }
       case 'respondPermission':
         return this.respond(str('entryId'), str('optionId') || null)
+      case 'unsend': {
+        const e = this.entries.find((x) => x.id === str('entryId') && x.botId === str('botId'))
+        if (!e) throw fail('That message is gone.')
+        if (e.data.status === 'sent') {
+          if (Date.now() - e.createdAt > 600_000) throw fail("It's too late to unsend this message.")
+          e.data = { status: 'unsent', text: '' }
+        } else if (e.data.status === 'queued') e.data = { ...e.data, status: 'cancelled' }
+        this.emitEntry(e)
+        const bot = this.bots.get(e.botId)
+        if (bot) {
+          this.refreshPreview(bot)
+          this.emitBot(bot)
+        }
+        return { entry: e }
+      }
       case 'react': {
         const e = this.entries.find((x) => x.id === str('entryId'))
         if (!e) throw fail('That message is gone.')
