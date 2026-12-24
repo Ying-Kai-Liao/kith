@@ -22,7 +22,7 @@
 use super::room_access;
 use super::room_author::{self, OWNER};
 use super::room_hold;
-use super::room_input::{readable, unanswered_note, unreadable};
+use super::room_input::{readable, readable_for, unanswered_note, unreadable};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -109,7 +109,51 @@ pub fn stop(hub: &Hub, group: &str) {
     cancel_bot_turns(|t| t.lane.chat == group);
     let Ok(Some(row)) = hub.store.bot(group) else { return };
     for member in &row.config.members {
-        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned() });
+        let _ = hub.send_cmd(member, Cmd::CancelGroup { chat: group.to_owned(), only: None });
+    }
+}
+
+/// The turns a person's stop may cancel: those of the conversations their message opened (by conversation, never by
+/// `author`: an owner's conversation can carry a person as the author of its turns, `room_author::author_of`), and a
+/// turn held for them (`run_held`: no conversation, authored by them).
+#[derive(Clone, Debug)]
+pub struct OwnTurns {
+    pub conversations: Vec<String>,
+    pub held_by: Vec<String>,
+}
+
+impl OwnTurns {
+    pub fn covers(&self, turn: &GroupTurn) -> bool {
+        match &turn.conversation {
+            Some(c) => self.conversations.contains(c),
+            None => self.held_by.contains(&turn.author),
+        }
+    }
+}
+
+/// Stop for a person in the room: ends only the open conversations a message of theirs (under any of their `ids`) opened
+/// and cancels only their turns ([`OwnTurns`]). The owner's and other people's go on (the whole-room [`stop`] is the
+/// owner's), and so does everything on the lane that is not theirs: the owner's waiting messages and approved cards are
+/// never withdrawn here (the lane-wide `cards::resume::stopped_lane` would). Known gap: a yes already given to one of
+/// the person's own stopped turns is not withdrawn (R8 holds for the owner's stop only). Nothing of theirs running is a
+/// no-op, so a repeat is fine.
+pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
+    let stopped = match hub.store.stop_conversations_opened_by(group, ids) {
+        Ok(stopped) => stopped,
+        Err(error) => {
+            tracing::warn!(group, error = format!("{error:#}"), "couldn't stop the person's conversations");
+            return;
+        }
+    };
+    for conv in &stopped {
+        emit_conversation(hub, &conv.id);
+    }
+    cancel_bot_turns(|t| stopped.iter().any(|c| c.id == t.conversation));
+    let Ok(Some(row)) = hub.store.bot(group) else { return };
+    let own = OwnTurns { conversations: stopped.iter().map(|c| c.id.clone()).collect(), held_by: ids.to_vec() };
+    for member in &row.config.members {
+        let cmd = Cmd::CancelGroup { chat: group.to_owned(), only: Some(own.clone()) };
+        let _ = hub.send_cmd(member, cmd);
     }
 }
 
@@ -939,9 +983,7 @@ fn mentions(text: &str, handle: &str) -> bool {
 /// held for it (`room_hold`: the owner has not said yes to it yet).
 fn new_lines(hub: &Hub, lane: &Lane, me: &BotConfig, basis: &RoomBasis, stays: &[Stay]) -> Result<Vec<Entry>> {
     let seen = hub.store.last_spoke(lane, &me.id);
-    let mut lines = readable(hub, basis, stays, hub.store.messages_after(lane, seen, HISTORY_LINES)?);
-    lines.retain(|e| !room_hold::held_for(e, &me.id));
-    Ok(lines)
+    Ok(readable_for(hub, basis, stays, &me.id, hub.store.messages_after(lane, seen, HISTORY_LINES)?))
 }
 
 /// Whose turn the next turn of `me` is (`room_author`): the owner's at owner level, else from what it will be shown.
@@ -1123,7 +1165,7 @@ pub(crate) fn too_old_note() -> &'static str {
 }
 
 /// One entry as a member reads it. A file in a `too_old` folder is named without its path.
-fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
+pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.

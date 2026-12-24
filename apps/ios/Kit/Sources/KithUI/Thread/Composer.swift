@@ -420,6 +420,11 @@ struct Composer: View {
         if working, openConversation == nil, !tasks || bot?.isWorking(in: botId, thread: nil) == true {
             return ChatDockStop("Stop") { model.stop(botId, thread: tasks ? nil : place) }
         }
+        // A person's room has no live state for them: Stop while a turn their own message started may run. The host stops
+        // only theirs, so a stale guess stops nothing and says nothing.
+        if model.myRooms[botId] != nil, MemberRoomLogic.ownTurnMayRun(entries: model.allEntries(botId), thread: thread) {
+            return ChatDockStop("Stop") { model.stop(botId, thread: thread) }
+        }
         return nil
     }
 

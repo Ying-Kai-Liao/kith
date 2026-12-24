@@ -245,8 +245,9 @@ public enum RoomPeopleLogic {
 public enum MemberRoomLogic {
     /// A group-shaped bot for a room in `myRooms` (the app has no member bots for it; its agents are `MyRoom.agents`).
     public static func bot(for room: HostContract.MyRoom, lastAt: Int64? = nil, lastMessage: String? = nil) -> Bot? {
-        struct Seed: Encodable { var id: String; var kind = "group"; var name: String; var members: [String] = []; var lastAt: Int64?; var lastMessage: String? }
-        guard let data = try? JSONEncoder().encode(Seed(id: room.id, name: room.name, lastAt: lastAt, lastMessage: lastMessage)) else { return nil }
+        struct Seed: Encodable { var id: String; var kind = "group"; var name: String; var members: [String] = []; var lastAt: Int64?; var lastMessage: String?; var unread: Int }
+        // `unread` is absent from a host before it: no badge.
+        guard let data = try? JSONEncoder().encode(Seed(id: room.id, name: room.name, lastAt: lastAt, lastMessage: lastMessage, unread: Int(room.unread ?? 0))) else { return nil }
         return try? JSONDecoder().decode(Bot.self, from: data)
     }
 
@@ -324,6 +325,25 @@ public enum MemberRoomLogic {
             return asked.isEmpty ? nil : "Asked \(RoomPeopleLogic.joined(asked))"
         }
         return nil
+    }
+
+    /// How long a member's own message counts as a turn that may still run when no agent has answered yet.
+    public static let ownTurnWindow: TimeInterval = 15 * 60
+
+    /// Whether a turn this person's own message started may still be running in `thread` (nil: the room's main chat): their
+    /// newest message there, sent (not failed), with no agent line after it. The host sends nothing on a member's stream, so
+    /// this is the only sign; Stop is scoped to their own turns by the host, so a wrong guess stops nothing.
+    public static func ownTurnMayRun(entries: [Entry], thread: String?, now: Date = Date()) -> Bool {
+        for e in entries.reversed() where e.threadId == thread {
+            // A reply still being written is the turn running; a final one ends it.
+            if e.kind == "agent" { return e.data.final != true }
+            guard e.isChat else { continue }
+            guard e.kind == "user" else { continue }
+            // Only the sender's own message carries its nonce in a room (see `ChatRows`).
+            guard e.data.clientNonce != nil, e.data.status != "failed", e.data.status != "cancelled" else { return false }
+            return now.timeIntervalSince(e.date) < ownTurnWindow
+        }
+        return false
     }
 
     /// Room info for a person: one muted line, never a people list.

@@ -638,6 +638,11 @@ export class HostClient {
     return (await this.callHost('myRooms', {})).rooms
   }
 
+  /** The summary writes with a model: the host gives it 60 s, so this call waits a little longer than that (the default is 20 s). */
+  catchUp(botId: string, after: number) {
+    return this.callHost('catchUp', { botId, after }, 70_000)
+  }
+
   leaveRoom(room: string) {
     return this.callHost('leaveRoom', { room })
   }

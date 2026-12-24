@@ -336,6 +336,28 @@ impl Store {
             params![chat, now_ms()],
         )?)
     }
+
+    /// Stop for one person: only the open conversations of `chat` that a message of theirs opened (`opened_by` is any of
+    /// their `ids`) are stopped and their lanes' epochs move; the owner's and other people's go on. The conversations
+    /// stopped, so the caller can tell their apps and cancel exactly their turns.
+    pub fn stop_conversations_opened_by(&self, chat: &str, ids: &[String]) -> Result<Vec<Conversation>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!("SELECT {COLS} FROM conversations WHERE chat = ?1 AND state = 'open'"))?;
+        let mine: Vec<Conversation> = st
+            .query_map([chat], row_conversation)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|c| ids.contains(&c.opened_by))
+            .collect();
+        for conv in &mine {
+            c.execute(
+                "UPDATE conversations SET state = 'stopped', ended_why = 'stopped', epoch = epoch + 1, last_at = ?2
+                 WHERE id = ?1 AND state = 'open'",
+                params![conv.id, now_ms()],
+            )?;
+        }
+        Ok(mine)
+    }
 }
 
 #[cfg(test)]
