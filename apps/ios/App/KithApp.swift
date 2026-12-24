@@ -412,7 +412,7 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-agent": agentScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
-                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }

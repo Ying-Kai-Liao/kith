@@ -11,6 +11,12 @@ public struct BotRow: View {
     private let rowPadding: CGFloat = 10
     private let lineSpacing: CGFloat = 4
 
+    /// A room whose last message was taken back says so (the host's last-message text is empty then).
+    private var roomPreview: String? {
+        guard bot.isGroup else { return nil }
+        return RoomUnsend.preview(last: model.chat(bot.id).last { $0.seq != Int64.max })
+    }
+
     public var body: some View {
         HStack(spacing: 12) {
             AvatarWithStatus(bot: bot, members: model.members(of: bot), size: avatar)
@@ -79,7 +85,7 @@ public struct BotRow: View {
                 .foregroundStyle(Palette.danger)
                 .lineLimit(1)
         } else {
-            Text(MessagePreview.text(bot.rowLine ?? (bot.isGroup ? "\(bot.members.count) agents" : "\(model.backendName(bot.backend)) · \(bot.folderName)")))
+            Text(roomPreview ?? MessagePreview.text(bot.rowLine ?? (bot.isGroup ? "\(bot.members.count) agents" : "\(model.backendName(bot.backend)) · \(bot.folderName)")))
                 .font(.subheadline)
                 .foregroundStyle(Palette.secondary)
                 .lineLimit(1)
