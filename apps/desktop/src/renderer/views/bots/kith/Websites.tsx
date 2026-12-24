@@ -59,7 +59,7 @@ export function Websites({ agent, ledger }: { agent: string; ledger: AccessLedge
             <Button kind="secondary" disabled={store.isOffline} onClick={() => setAdding(true)}>+ Add a website</Button>
           </div>
         ) : null}
-        {sites.length ? <small className="kith-muted">For everyone {agent} is shared with, its commands can download from and upload to these without asking you. Opening a page, even on one of them, may still ask. Changes apply from their next message.</small> : null}
+        {sites.length ? <small className="kith-muted">For everyone {agent} is shared with, its commands can download from and upload to these without asking you. Opening a page, even on one of them, may still ask. Changes apply from the next message.</small> : null}
       </div>
       <AddWebsiteSheet
         open={adding}
