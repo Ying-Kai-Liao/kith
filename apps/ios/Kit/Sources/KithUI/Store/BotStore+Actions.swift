@@ -193,10 +193,18 @@ extension BotStore {
         }
     }
 
-    /// Takes back a message that still waits for its turn; the host marks it cancelled.
+    /// Takes back a message that still waits for its turn (the host marks it cancelled), or, in a group room, a sent one inside
+    /// its window (the host leaves a tombstone, see `RoomUnsend`). The row changes only on the host's answer: a refusal ("It's
+    /// too late to unsend this message.") shows its words and leaves the row as it was.
     public func unsend(_ entry: Entry) {
-        perform { client in
-            self.upsert(try await client.unsend(botId: entry.botId, entryId: entry.id))
+        Task {
+            do {
+                self.upsert(try await withLink { try await $0.unsend(botId: entry.botId, entryId: entry.id) })
+            } catch {
+                lastError = error.localizedDescription
+                // A stay that ended is told by the room list, which then closes the room.
+                if myRooms[entry.botId] != nil, MemberRoomLogic.isClosedRefusal(error) { await refreshMyRooms() }
+            }
         }
     }
 
