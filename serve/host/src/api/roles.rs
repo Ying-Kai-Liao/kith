@@ -213,11 +213,15 @@ fn owned_bot_chat_agent(hub: &Hub, person: &str, chat: &str) -> Option<String> {
 }
 
 /// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`,
-/// `readUpload` and `catchUp`, and `react` through its entry). `None` for every other call and every other chat. A file
-/// a person sends or opens in a room goes by the room rules too (`chat/room_post.rs`), never `own_bot`'s.
+/// `readUpload` and `catchUp`, their own `stop`, `unsend` and `markRead`, each scoped to what is theirs by `chat/room_post.rs`;
+/// and `react` through its entry). Not `newSession`: it resets the room for everyone, so it is the owner's alone there. `None`
+/// for every other call and every other chat. A file a person sends or opens in a room goes by the room rules too
+/// (`chat/room_post.rs`), never `own_bot`'s.
 pub fn room_named(hub: &Hub, method: &str, b: &Value) -> Option<String> {
     let id = match method {
-        "history" | "thread" | "send" | "upload" | "readUpload" | "catchUp" => b["botId"].as_str()?.to_owned(),
+        "history" | "thread" | "send" | "upload" | "readUpload" | "catchUp" | "stop" | "unsend" | "markRead" => {
+            b["botId"].as_str()?.to_owned()
+        }
         "react" => hub.store.entry(b["entryId"].as_str()?)?.bot_id,
         _ => return None,
     };
@@ -243,6 +247,9 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
     // `from` is the owner's: a person's send, in a room or not, never carries it.
     if method == "send" && !b["from"].is_null() {
         return Err(denied("Only the owner can send from a room."));
+    }
+    if method == "newSession" && crate::chat::room_post::is_room(&hub.store, b["botId"].as_str().unwrap_or_default()) {
+        return Err(denied("Only the owner can start a new session in a room."));
     }
     // A call on a group room is the room's rules, never `own_bot`'s (a room has no person): an open stay and every agent
     // of the room granted now. The handlers check again at the moment they read or write (chat/room_post.rs).

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "e4f648cf9c3c37ce10a375b14ec6b599dc1d1d593f8131392884257e2c037576";
+pub const CONTRACT_SHA256: &str = "341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1659,7 +1659,7 @@ pub struct MyRoomMember {
     pub you: bool,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1675,6 +1675,8 @@ pub struct MyRoom {
     pub members: Option<Vec<MyRoomMember>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub welcome: Option<Welcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<i64>,
 }
 
 /// The group rooms a person is in right now.
@@ -3590,19 +3592,19 @@ pub mod method {
     pub const KITH_INFO: &str = "kithInfo";
     /// Their own chat with an agent they hold, one per agent: made on first use.
     pub const START_CHAT: &str = "startChat";
-    /// A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.
+    /// A message in their own chat, or in a group room they are in (text, their own uploads as attachments, a reply in a thread of the room (threadId, a message of the main chat they are shown), and pasted; newTask is accepted and means nothing there, a room has no tasks; no project or folder). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.
     pub const SEND: &str = "send";
     /// A thread's replies (its newest 500); the root is in the main chat. In a group room they are in: only the messages from their stay on.
     pub const THREAD: &str = "thread";
     /// A page of the main chat, newest first before beforeSeq. In a group room they are in: only the messages from their stay on, with no folder or conversation.
     pub const HISTORY: &str = "history";
-    /// The agent starts a new session.
+    /// The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.
     pub const NEW_SESSION: &str = "newSession";
-    /// Takes back a message that still waits for its turn.
+    /// Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).
     pub const UNSEND: &str = "unsend";
-    /// Marks the chat read, or the thread threadId; all marks every place.
+    /// Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.
     pub const MARK_READ: &str = "markRead";
-    /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere.
+    /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere. In a group room they are in: only the turns their own messages started (or asked of an agent for them); the owner's and other people's go on.
     pub const STOP: &str = "stop";
     /// Stores this phone's push tickets on its own device row. A member needs it or their phone can't be alerted: the key is the caller's, relay is ignored (where pushes go is the owner's), and a ticket another device holds is refused.
     pub const REGISTER_DEVICE: &str = "registerDevice";
@@ -3921,7 +3923,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Welcome", fields: &[("ownerName", "string?"), ("items", "[WelcomeItem]"), ("starters", "[string]")], may_omit: &["ownerName"] },
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?")], may_omit: &["addedBy"] },
         crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?")], may_omit: &["agentList", "ownerName", "members", "welcome"] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },

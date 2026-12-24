@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "e4f648cf9c3c37ce10a375b14ec6b599dc1d1d593f8131392884257e2c037576"
+    public static let sha256 = "341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e"
 }
 
 extension HostContract {
@@ -1545,7 +1545,7 @@ extension HostContract {
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1555,8 +1555,9 @@ extension HostContract {
         public var stay: Int64
         public var members: [MyRoomMember]?
         public var welcome: Welcome?
+        public var unread: Int64?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
@@ -1565,6 +1566,7 @@ extension HostContract {
             self.stay = stay
             self.members = members
             self.welcome = welcome
+            self.unread = unread
         }
     }
 

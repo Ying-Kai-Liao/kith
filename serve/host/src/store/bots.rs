@@ -97,6 +97,8 @@ impl Store {
         // The roles it held in rooms, and (if it is a room) the room's own.
         c.execute("DELETE FROM room_roles WHERE holder = ?1 OR room = ?1", [id])?;
         c.execute("DELETE FROM kv WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1)", [id])?;
+        // The people's read markers of a room (`Store::mark_room_read`).
+        c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roomread.' || ?1 || '.'", [id])?;
         // Its threads' summaries go with it, and stay gone (a late write is refused).
         let mut threads: Vec<String> = c
             .prepare("SELECT DISTINCT thread_id FROM entries WHERE bot_id = ?1 AND thread_id IS NOT NULL")?

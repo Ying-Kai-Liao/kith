@@ -32,7 +32,7 @@ pub mod botguests;
 #[cfg(test)]
 #[cfg(unix)]
 mod botguests_props;
-mod bots;
+pub(crate) mod bots;
 mod calls;
 mod cards;
 #[cfg(test)]
@@ -145,6 +145,8 @@ mod room_hold_tests;
 #[cfg(unix)]
 mod room_invite_tests;
 mod room_member;
+#[cfg(test)]
+mod room_member_controls_tests;
 #[cfg(test)]
 mod room_member_tests;
 mod room_people;
