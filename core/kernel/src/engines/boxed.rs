@@ -14,6 +14,10 @@ pub struct CodexBox {
     pub read: Vec<String>,
     /// Neither readable nor writable.
     pub deny: Vec<String>,
+    /// Writable beyond the run's folders, and not one of them: the owner's tool caches (`launch::codex_box::cache_dirs`).
+    /// Kept apart from `dirs` because those are also `--add-dir` workspace roots. An older launch's JSON has none.
+    #[serde(default)]
+    pub write: Vec<String>,
 }
 
 impl CodexBox {
@@ -43,6 +47,9 @@ impl CodexBox {
     pub fn profile(&self, writes: &[String], network: bool) -> Value {
         let mut fs = Map::new();
         for d in writes {
+            fs.insert(d.clone(), Value::from("write"));
+        }
+        for d in &self.write {
             fs.insert(d.clone(), Value::from("write"));
         }
         for d in &self.read {

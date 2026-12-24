@@ -1613,7 +1613,7 @@ mod permit_entry_tests {
     #[test]
     fn a_reader_lane_gets_the_network_profile_with_the_proxy_only_when_its_role_says_so() {
         let kernel = box_kernel("net");
-        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()], ..Default::default() };
         let writes = vec!["/a".to_owned()];
         let get = |env: &[(String, String)], k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         let closed = codex_box_env(&boxed, &writes, false, Some(kernel.as_path()), None).unwrap();
@@ -1636,7 +1636,7 @@ mod permit_entry_tests {
     /// Bypass has no box.
     #[test]
     fn a_boxed_codex_launch_in_auto_keeps_its_box() {
-        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()], ..Default::default() };
         let launch = |mode: &str| {
             let env = json!({(CodexBox::ENV): boxed.to_env()});
             printed_launch(json!({"harness": "codex", "permission_mode": mode, "env": env}))

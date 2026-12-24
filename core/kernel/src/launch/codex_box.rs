@@ -117,9 +117,99 @@ pub fn build(r: &Roots<'_>) -> Built {
     ] {
         push(&mut deny, s(&realpath(&d)));
     }
+    let deny_all = deny.clone();
     Built {
         dirs,
         cwd,
-        codex: CodexBox { read, deny },
+        codex: CodexBox {
+            read,
+            deny,
+            write: cache_dirs(uh, &deny_all),
+        },
+    }
+}
+
+/// The owner's uv and `HuggingFace` caches, which a tool the agent runs (`uvx yt-dlp`, `uvx mlx_whisper`) fills: without
+/// them the box refuses the write and, since the host refuses every escalation from a box connection (`pre_card`), the
+/// tool simply fails. Only these two, not `~/.cache`. The default places, not `UV_CACHE_DIR`/`HF_HOME`: the launch
+/// does not hold the owner's environment. Guests never get here (the box is an owner's), and their own cache stays in
+/// their workspace (`kernel/lib/guest-env.sh`). Created when missing, since the box can't create `~/.cache`; real
+/// paths, and none that is or sits under a denied path.
+pub fn cache_dirs(user_home: &Path, deny: &[String]) -> Vec<String> {
+    let mut v = vec![];
+    for rel in [".cache/uv", ".cache/huggingface"] {
+        let d = user_home.join(rel);
+        if std::fs::create_dir_all(&d).is_err() {
+            continue;
+        }
+        let real = s(&realpath(&d));
+        if !deny.iter().any(|x| under(&real, x)) {
+            push(&mut v, real);
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn home(name: &str) -> std::path::PathBuf {
+        let h = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("kith-codex-box-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        fs::create_dir_all(&h).unwrap();
+        h
+    }
+
+    #[test]
+    fn the_owners_uv_and_huggingface_caches_are_writable_and_made_when_missing() {
+        let h = home("make");
+        let w = cache_dirs(&h, &[]);
+        assert_eq!(
+            w,
+            [s(&h.join(".cache/uv")), s(&h.join(".cache/huggingface"))]
+        );
+        assert!(h.join(".cache/uv").is_dir());
+        // Not the whole `~/.cache`, and nothing else in it.
+        assert!(!w.contains(&s(&h.join(".cache"))));
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_cache_that_is_a_link_is_the_real_path_and_a_denied_one_is_left_out() {
+        let h = home("link");
+        let ext = h.join("elsewhere/uv");
+        fs::create_dir_all(&ext).unwrap();
+        fs::create_dir_all(h.join(".cache")).unwrap();
+        std::os::unix::fs::symlink(&ext, h.join(".cache/uv")).unwrap();
+        assert!(cache_dirs(&h, &[]).contains(&s(&ext)));
+        // The secret deny list wins over the cache.
+        let deny = [s(&h.join("elsewhere"))];
+        let w = cache_dirs(&h, &deny);
+        assert_eq!(w, [s(&h.join(".cache/huggingface"))]);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn the_profile_writes_the_caches_apart_from_the_run_folders_and_denies_still_win() {
+        let h = home("profile");
+        let cache = s(&h.join(".cache/uv"));
+        let b = CodexBox {
+            read: vec![],
+            deny: vec![cache.clone()],
+            write: vec![cache.clone(), "/c/hf".into()],
+        };
+        let p = b.profile(&["/a".into()], false);
+        assert_eq!(p["filesystem"]["/c/hf"], "write");
+        assert_eq!(p["filesystem"]["/a"], "write");
+        assert_eq!(p["filesystem"][&cache], "none");
+        // A launch from before the field existed still parses, with none.
+        let old = CodexBox::from_env(r#"{"read":["/r"],"deny":["/d"]}"#).unwrap();
+        assert_eq!(old.write.len(), 0);
+        let _ = fs::remove_dir_all(&h);
     }
 }
