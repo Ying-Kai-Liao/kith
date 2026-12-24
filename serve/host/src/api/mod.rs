@@ -32,7 +32,7 @@ pub mod botguests;
 #[cfg(test)]
 #[cfg(unix)]
 mod botguests_props;
-mod bots;
+pub(crate) mod bots;
 mod calls;
 mod cards;
 #[cfg(test)]
@@ -119,6 +119,8 @@ pub mod roles;
 pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
+mod catch_up_tests;
+#[cfg(test)]
 #[cfg(unix)]
 mod group_project_tests;
 mod member_reads;
@@ -147,12 +149,16 @@ mod room_hold_tests;
 mod room_invite_tests;
 mod room_member;
 #[cfg(test)]
+mod room_member_controls_tests;
+#[cfg(test)]
 mod room_member_tests;
 mod room_people;
 #[cfg(test)]
 mod room_people_tests;
 #[cfg(test)]
 mod room_pointer_tests;
+#[cfg(test)]
+mod room_roles_tests;
 #[cfg(test)]
 mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).

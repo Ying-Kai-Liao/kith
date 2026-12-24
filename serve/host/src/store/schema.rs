@@ -121,6 +121,21 @@ fn migrate(c: &Connection) -> Result<()> {
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
 
+/// 38: roles in a group room (`room_roles`, designs/2026-12-23-group-routines): which member agent holds each named role.
+/// A table of its own, not a field of the room's config, so an edit of the room (`updateBot`) or a host from before cannot
+/// write them away. The room's lead stays `config.lead` and reads as the reserved role `lead`.
+fn migrate_38(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS room_roles(
+            room TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, holder TEXT NOT NULL, PRIMARY KEY(room, id));
+         CREATE INDEX IF NOT EXISTS room_roles_holder ON room_roles(holder);
+         INSERT INTO kv(k, v) VALUES('schema', '38') ON CONFLICT(k) DO UPDATE SET v = '38';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
 /// 37: a connect card's own row (`card_connect`, cards/connect.rs): the app and plan it is for, the pending account, and the
 /// settle's durable marks (`g0`, the app's removal generation when the claim was taken, and `granting`), so a restart can finish
 /// or take back a grant (verification/connect-settle).

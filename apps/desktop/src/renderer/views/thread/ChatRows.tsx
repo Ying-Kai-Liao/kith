@@ -364,7 +364,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
             items={() => [
               ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
               { title: 'Copy', icon: 'square.on.square', action: copy },
-              ...(status === 'queued' ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
+              ...(status === 'queued' && !store.myRooms.has(entry.botId) ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
               ...topicMenuItems(store, entry),
               ...keepAgentMenuItems(store, entry),
             ]}
@@ -409,7 +409,7 @@ function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking:
               setEditing(false)
             }}>Edit</button>
           )}
-          <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} />
+          {store.myRooms.has(entry.botId) ? null : <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} />}
         </HStack>
       )
     case 'failed':

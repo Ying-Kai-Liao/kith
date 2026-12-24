@@ -184,6 +184,13 @@ impl Store {
             done.moved.push((id.clone(), cfg.person.clone()));
             dirty.insert(id.clone());
         }
+        // A room's lead is stored by agent name: the rooms of `old` now have `new` as their lead.
+        for (id, row) in &mut rows {
+            if row.config.is_group() && row.config.lead.as_deref() == Some(rec.old.as_str()) {
+                row.config.lead = Some(rec.new.clone());
+                dirty.insert(id.clone());
+            }
+        }
         // 2. Per principal, the fresh bot of the new name is folded into the moved one.
         for (fresh, into) in &merges {
             let n = fold(&tx, fresh, into)?;

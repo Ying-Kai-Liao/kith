@@ -61,12 +61,13 @@ impl Store {
         st.query_map([bot_id], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
-    /// The room is gone: its points go with it, and its people's stays, so a room made again under the same id starts
+    /// The room is gone: its points go with it, and its people's stays and its roles, so a room made again under the same id starts
     /// with nobody in it.
     pub fn drop_room(&self, room: &str) -> Result<()> {
         let c = self.db.locked();
         c.execute("DELETE FROM room_bots WHERE room = ?1", [room])?;
         c.execute("DELETE FROM room_people WHERE room = ?1", [room])?;
+        c.execute("DELETE FROM room_roles WHERE room = ?1", [room])?;
         Ok(())
     }
 
