@@ -66,7 +66,9 @@ pub(super) fn tell(hub: &Hub, turns: &[Value]) {
         if hub.store.kv_get(&done).is_some() {
             continue;
         }
-        let name = t["job"].as_str().map_or_else(|| "A scheduled task".to_owned(), crate::rich_card::job_name);
+        let name = t["job"]
+            .as_str()
+            .map_or_else(|| "A scheduled task".to_owned(), |id| crate::rich_card::job_name_for(Some(person), id));
         let text = match (t["state"].as_str(), t["interrupted"] == true) {
             (_, true) => format!("{name} was interrupted and didn't finish."),
             (Some("failed"), _) => format!("{name} ran into a problem and didn't finish."),

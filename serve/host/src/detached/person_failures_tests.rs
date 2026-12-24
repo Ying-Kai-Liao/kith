@@ -96,6 +96,17 @@ fn each_way_a_run_did_not_work_is_one_plain_entry_and_one_push() {
 }
 
 #[test]
+fn a_persons_routine_is_named_as_they_named_it() {
+    let r = rig();
+    let name = format!("check-{}", uuid::Uuid::new_v4().simple());
+    told(&r, &r.hub, &[ended(21, &format!("p12.{name}"), "expired", false)]);
+    let chat = chats_of_sam(&r.hub)[0].clone();
+    let want = format!("{} didn't run this time.", crate::rich_card::job_name(&name));
+    assert_eq!(said(&r.hub, &chat)[0].2, want);
+    assert_eq!(pushes(&want), 1);
+}
+
+#[test]
 fn a_restart_between_the_runs_end_and_the_notice_loses_none_and_doubles_none() {
     let r = rig();
     // The first pass of this code, before the run ends.

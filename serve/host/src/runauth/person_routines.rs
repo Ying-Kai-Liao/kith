@@ -115,6 +115,24 @@ pub async fn answer(hub: &Arc<Hub>, call: Call) -> Value {
     done.unwrap_or_else(|_| refusal("unavailable", UNAVAILABLE))
 }
 
+/// One of a guest's calls as [`answer`] makes it, over a test's own core: for the tests that run a routine end to end.
+#[cfg(test)]
+pub(crate) fn call_for_test(
+    folders: &kith_kernel::paths::Paths,
+    agent: &str,
+    person: &str,
+    method: &str,
+    req: &Value,
+) -> Value {
+    let Ok(args) = routines::args(method, req) else { panic!("{method}: bad arguments {req}") };
+    let mine = Mine { agent: agent.to_owned(), person: person.to_owned() };
+    let core = PersonCore {
+        on: true,
+        ask: |method: &str, params: &Value, repeatable: bool| call_owner(folders, method, params, repeatable),
+    };
+    run(&core, Call { mine, args }, crate::store::now_ms())
+}
+
 /// The core, as a guest's call sees it: `ask` is the way to its owner socket (tests stand in for it).
 pub struct PersonCore<A: Fn(&str, &Value, bool) -> Answer> {
     /// Whether the core owns the schedules.

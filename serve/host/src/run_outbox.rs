@@ -224,6 +224,12 @@ impl Live<'_> {
     }
 }
 
+/// [`drain`] of a test's own folder, for the tests that run a routine end to end.
+#[cfg(test)]
+pub(crate) fn drain_for_test(hub: &Hub, root: &Path) {
+    drain(hub, root, &|_| None);
+}
+
 /// Posts every item waiting in `root`, each once.
 fn drain(hub: &Hub, root: &Path, jobs: &dyn Fn(&str) -> Option<Vec<Value>>) {
     let Ok(list) = std::fs::read_dir(root) else { return };
@@ -428,8 +434,9 @@ fn compose(hub: &Hub, chat: &str, meta: &Meta, run: &str, taken: &Path, item: &I
     } else if meta.via == "schedule"
         && meta.follow_up.is_none()
         && let Some(job) = &meta.job
-        && let Some(card) = rich_card::news::card(&text, &meta.agent, job, meta.cron.as_deref())
+        && let Some(mut card) = rich_card::news::card(&text, &meta.agent, job, meta.cron.as_deref())
     {
+        card["snapshot"]["name"] = json!(rich_card::job_name_for(meta.person.as_deref(), job));
         data["richCard"] = card;
     }
     Some(Draft { lane: lane_of(hub, chat, meta), data, snapshots, text, schedule: None })
