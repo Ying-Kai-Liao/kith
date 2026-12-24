@@ -192,6 +192,7 @@ modes=(
   "demo-agent-keys-give|-kithDemoScreens agent-keys-give"
   "demo-agent-keys-new|-kithDemoScreens agent-keys-new"
   "demo-agent-topics|-kithDemoScreens agent-topics"
+  "demo-agent-people|-kithDemoScreens agent-people"
   "demo-agent-routines|-kithDemoScreens agent-routines"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
