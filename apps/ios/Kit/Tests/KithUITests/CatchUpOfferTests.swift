@@ -11,6 +11,12 @@ private func entry(_ seq: Int64, _ kind: String = "user", thread: String? = nil,
     return Entry(id: "e\(seq)", seq: seq, botId: "room", threadId: thread, rev: seq, kind: kind, turn: seq, data: data, createdAt: seq, updatedAt: seq, aside: aside)
 }
 
+/// Polls until `done` holds (up to 10 s): a loaded simulator can take far longer than any fixed sleep.
+@MainActor private func wait(_ done: @MainActor () -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(10)
+    while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+}
+
 private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0) } }
 
 @Test func nineNewMessagesShowNoLineAndTenDo() {
@@ -90,7 +96,7 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.start(offer, call: call)
     session.start(offer, call: call)
     #expect(session.busy)
-    try await Task.sleep(for: .milliseconds(300))
+    try await wait { session.phase != .writing(count: 23, plus: false) }
     #expect(calls == 1)
     #expect(session.phase == .done(text: "Ben waits for a yes.", used: 23, total: 23))
 }
@@ -100,10 +106,10 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.load(key: "k", newest: nil)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in throw HostError.http(500, "no agent in this room") }
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait { session.phase != .writing(count: 12, plus: false) }
     #expect(session.phase == .failed("Couldn\u{2019}t catch up."))
     session.start(offer) { _ in throw HostError.http(402, "Over your usage limit.") }
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait { session.phase == .failed("Over your usage limit.") }
     #expect(session.phase == .failed("Over your usage limit."))
 }
 
@@ -112,15 +118,20 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     session.load(key: "k", newest: nil)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in HostContract.CatchUp(text: "  ", used: 0, total: 12) }
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait { session.phase == .dropped }
     #expect(session.phase == .dropped)
     session.load(key: "k2", newest: nil)
+    var answered = false
     session.start(offer) { _ in
         try await Task.sleep(for: .milliseconds(80))
+        answered = true
         return HostContract.CatchUp(text: "late", used: 1, total: 12)
     }
     session.leave()
-    try await Task.sleep(for: .milliseconds(250))
+    try await wait { answered }
+    // The task applies (or drops) its answer right after the call returns.
+    for _ in 0..<20 { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(100))
     #expect(session.phase == .idle)
 }
 
