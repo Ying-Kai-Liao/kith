@@ -24,11 +24,30 @@ public enum AccessTab {
         public var grants: [AccessGrant]
     }
 
-    /// The ledger grouped by person, in order of first appearance (the host's order); a name from any of the person's rows.
-    public static func people(_ grants: [AccessGrant]) -> [Person] {
+    /// A website every guest of the agent may connect to. These are the agent's, not a person's: they have their own
+    /// section and never make an "Everyone".
+    public static func isWebsite(_ grant: AccessGrant) -> Bool { grant.kind == "domain" && grant.person == "*" }
+
+    public static func websites(_ grants: [AccessGrant]) -> [AccessGrant] { grants.filter(isWebsite) }
+
+    /// Who the agent is shared with: whoever `agentPeople` has a budget entry for, with a limit or not. The ledger
+    /// only has extra grants, so someone with none is found here alone.
+    public static func shared(_ people: AgentPeople?) -> [String] {
+        (people?.budgets.keys.filter { $0 != "*" && $0 != "owner" } ?? []).sorted()
+    }
+
+    /// The Websites section: once someone has the agent, or the owner added a site. The package's own sites alone
+    /// don't bring it up.
+    public static func showsWebsites(_ grants: [AccessGrant], people: AgentPeople?) -> Bool {
+        !shared(people).isEmpty || websites(grants).contains { !$0.isFromPackage }
+    }
+
+    /// The ledger grouped by person, in order of first appearance (the host's order); a name from any of the person's
+    /// rows. Websites are left out. Someone in `shared` with no row follows, named by `name` or else their id.
+    public static func people(_ grants: [AccessGrant], shared: [String] = [], name lookup: (String) -> String? = { _ in nil }) -> [Person] {
         var order: [String] = []
         var byId: [String: Person] = [:]
-        for grant in grants {
+        for grant in grants where !isWebsite(grant) {
             let name = grant.person == "*" ? "Everyone" : (grant.name.isEmpty ? grant.person : grant.name)
             if byId[grant.person] == nil {
                 order.append(grant.person)
@@ -38,7 +57,8 @@ public enum AccessTab {
             }
             byId[grant.person]?.grants.append(grant)
         }
-        return order.compactMap { byId[$0] }
+        let without = shared.filter { byId[$0] == nil }.map { Person(id: $0, name: lookup($0) ?? $0, grants: []) }
+        return order.compactMap { byId[$0] } + without
     }
 
     /// The host's "Not found" for a rule that is already removed.
