@@ -1167,6 +1167,10 @@ pub(crate) fn too_old_note() -> &'static str {
 /// One entry as a member reads it. A file in a `too_old` folder is named without its path.
 pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
+    // An unsent message (its content is gone from the row) is told as such: a turn that has not read it yet never will.
+    if e.data["status"] == "unsent" {
+        return "(a message was unsent)".to_owned();
+    }
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
         let name = e.data["sender"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(bot);

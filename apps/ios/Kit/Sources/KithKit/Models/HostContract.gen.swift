@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e"
+    public static let sha256 = "11bcf9549f95e9d1bb468d4a1aa223b6b5d198fb9d161dd9de49a5bc156ff0e6"
 }
 
 extension HostContract {
@@ -749,7 +749,7 @@ extension HostContract {
         }
     }
 
-    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').
     public struct Entry: Codable, Hashable, Sendable {
         public var id: String
         public var seq: Int64
