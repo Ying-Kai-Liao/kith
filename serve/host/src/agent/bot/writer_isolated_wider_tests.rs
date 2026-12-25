@@ -20,6 +20,12 @@ fn machine(rig: &Rig) -> PathBuf {
     rig.dir.join("machine")
 }
 
+/// The id stored for the bot's own place: a person's actor keeps it under its own name, not on the bot.
+fn stored(rig: &Rig) -> Option<String> {
+    let key = crate::store::lane_key("session", "a#room-r-1", &Lane::main("a"));
+    rig.hub.store.kv_get(&key).filter(|s| !s.is_empty()).or_else(|| rig.chat_session("a"))
+}
+
 fn unflag(rig: &Rig, name: &str) {
     std::fs::remove_file(rig.dir.join("a").join(name)).unwrap();
 }
@@ -32,7 +38,7 @@ async fn a_stored_session(person: Option<&str>) -> Rig {
     rig.until("the reply", |r| r.replied("a", "the blue door")).await;
     rig.until("its end", |r| r.turn_state(1) == "done").await;
     drop_process(&rig).await;
-    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"));
+    assert_eq!(stored(&rig).as_deref(), Some("sess-a"));
     rig
 }
 
@@ -56,7 +62,7 @@ async fn a_refused_new_session_keeps_the_old_id(rig: &Rig, wanted: &str) {
         rig.send("a", text).await;
         rig.until("the refusal", |r| notices(r, "the request was not run") == n && r.live_claims() == 0).await;
         rig.until("the process stopped", |r| r.w().procs.is_empty()).await;
-        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"), "the old id is kept");
+        assert_eq!(stored(rig).as_deref(), Some("sess-a"), "the old id is kept");
         assert_eq!(sessions_made(rig), 1 + n, "one start a message");
         assert_eq!(rig.texts("a", "notice").len(), n, "{:?}", rig.texts("a", "notice"));
         assert_eq!(prompts(rig).len(), 1, "never prompted");
@@ -67,7 +73,7 @@ async fn a_refused_new_session_keeps_the_old_id(rig: &Rig, wanted: &str) {
     let (accounts, last) = told(rig);
     assert!(accounts == 1 && last.contains(wanted), "{last}");
     assert!(rig.loads("a").is_empty(), "the old session was never loaded: {:?}", rig.loads("a"));
-    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-3"));
+    assert_eq!(stored(rig).as_deref(), Some("sess-a-3"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -161,9 +167,14 @@ async fn a_guests_session_left_in_another_mode_is_not_prompted() {
     let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
     say_mode(&rig, "wider-new", "plan");
     rig.send("a", "one").await;
-    rig.until("the failure", |r| r.noticed("a", "couldn't set the session's permission mode")).await;
+    // A guest reads no raw error.
+    rig.until("the failure", |r| r.noticed("a", "Couldn't start the agent")).await;
     assert!(!rig.prompted("a"), "never prompted");
-    assert_eq!(rig.chat_session("a"), None);
+    assert_eq!(stored(&rig), None);
+    // Nothing else stopped it: in the asked mode the next message is answered.
+    unflag(&rig, "wider-new");
+    rig.send("a", "two").await;
+    rig.until("the reply", |r| r.replied("a", "two")).await;
 }
 
 /// A room's new session takes a dropped one's place for another reason too: what a dropped one is told stays out of a
