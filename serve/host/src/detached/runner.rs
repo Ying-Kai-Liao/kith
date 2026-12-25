@@ -1,5 +1,6 @@
-//! The runner's loop: once a second it asks the core's gate, lets the host's own routines take their step, and, when the core
-//! owns the schedules, pulls the turns the core queued and forwards the minute tick (`schedule.tick`).
+//! The runner's loop: once a second it asks the core's gate, lets the group routines and the host's own routines take
+//! their step, and, when the core owns the schedules, pulls the turns the core queued and forwards the minute tick
+//! (`schedule.tick`).
 use super::switch::Gate;
 use crate::hub::Hub;
 use crate::{LockExt, store::now_ms};
@@ -66,6 +67,8 @@ fn tick_at(hub: &Arc<Hub>, now: i64) -> Result<Option<i64>> {
     PASSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let gate = hub.routines.detached.refresh_gate();
     hub.update_keep_awake();
+    // Group routines are the host's alone (serve.db judges them), whoever owns the person schedules.
+    crate::room_routines::clock::tick(hub, now);
     // The host's own routines (serve.db): publish, fire when it owns the schedules, dispatch. Nothing more when it cannot tell.
     if !crate::routines::own_step(hub, &gate, now)? {
         return Ok(None);

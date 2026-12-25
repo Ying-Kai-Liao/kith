@@ -1,5 +1,5 @@
 //! Roles in a group room (designs/2026-12-23-group-routines): the owner names a role and seats one of the room's agents in
-//! it; a group routine (a later package) targets the role and the agent holding it when it fires runs it. One holder per
+//! it; a group routine (`room_routines`) targets the role and the agent holding it when it fires runs it. One holder per
 //! role, an agent may hold several. Owner only, by being on no member or bot list.
 //!
 //! The room's lead is the reserved role `lead` and stays `config.lead` (stored by agent name, as the team code reads it):

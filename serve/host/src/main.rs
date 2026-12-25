@@ -50,6 +50,7 @@ mod prompter;
 mod remote;
 mod rename_cmd;
 mod rich_card;
+mod room_routines;
 mod routines;
 mod run_outbox;
 mod runauth;

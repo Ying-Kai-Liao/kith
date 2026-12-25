@@ -75,6 +75,9 @@ pub struct GroupTurn {
     pub author: String,
     /// The reply the room sees, or `None` for a pass.
     pub reply: oneshot::Sender<Result<Option<String>>>,
+    /// The group routine run this turn is (`room_routines`): the actor starts it only through that run's compare-and-set,
+    /// stamps its answer with it and settles the run at the end. `None` for every other turn.
+    pub routine: Option<Box<crate::room_routines::Start>>,
 }
 
 /// The budget a `send` asks for: its `budget`, else [`DEFAULT_BUDGET`], at least 1 and at most [`MAX_BUDGET`].
@@ -88,8 +91,12 @@ pub fn current(store: &Store, lane: &Lane, epoch: u64) -> bool {
 }
 
 /// Stop: ends every conversation in `group` (main chat and threads), moving their epochs, and cancels the member
-/// turns in it.
+/// turns in it. A group routine's queued and running runs in it are stopped first, so the cancelled one is not taken
+/// for interrupted (`room_routines`).
 pub fn stop(hub: &Hub, group: &str) {
+    if let Err(error) = hub.store.rr_stop_room(group) {
+        tracing::warn!(group, error = format!("{error:#}"), "couldn't stop the room's routine runs");
+    }
     let open: Vec<String> = hub
         .store
         .open_conversations()
@@ -115,15 +122,25 @@ pub fn stop(hub: &Hub, group: &str) {
 
 /// The turns a person's stop may cancel: those of the conversations their message opened (by conversation, never by
 /// `author`: an owner's conversation can carry a person as the author of its turns, `room_author::author_of`), and a
-/// turn held for them (`run_held`: no conversation, authored by them).
-#[derive(Clone, Debug)]
+/// turn held for them (`run_held`: no conversation, authored by them). A group routine's run is covered only by its own
+/// id (`routines`): a person's stop never takes it, and its time limit takes nothing else (`room_routines::clock`).
+#[derive(Clone, Debug, Default)]
 pub struct OwnTurns {
     pub conversations: Vec<String>,
     pub held_by: Vec<String>,
+    pub routines: Vec<String>,
 }
 
 impl OwnTurns {
+    /// Only the turn of group routine run `run`.
+    pub fn run(run: &str) -> Self {
+        Self { routines: vec![run.to_owned()], ..Self::default() }
+    }
+
     pub fn covers(&self, turn: &GroupTurn) -> bool {
+        if let Some(start) = &turn.routine {
+            return self.routines.contains(&start.run);
+        }
         match &turn.conversation {
             Some(c) => self.conversations.contains(c),
             None => self.held_by.contains(&turn.author),
@@ -150,7 +167,11 @@ pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
     }
     cancel_bot_turns(|t| stopped.iter().any(|c| c.id == t.conversation));
     let Ok(Some(row)) = hub.store.bot(group) else { return };
-    let own = OwnTurns { conversations: stopped.iter().map(|c| c.id.clone()).collect(), held_by: ids.to_vec() };
+    let own = OwnTurns {
+        conversations: stopped.iter().map(|c| c.id.clone()).collect(),
+        held_by: ids.to_vec(),
+        routines: vec![],
+    };
     for member in &row.config.members {
         let cmd = Cmd::CancelGroup { chat: group.to_owned(), only: Some(own.clone()) };
         let _ = hub.send_cmd(member, cmd);
@@ -572,6 +593,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                 basis: Some(basis.clone()),
                 author,
                 reply,
+                routine: None,
             };
             if hub.send_cmd(&member.id, Cmd::Group(turn)).is_err() {
                 None
@@ -648,7 +670,8 @@ pub fn ask_agent(hub: &Arc<Hub>, room: &str, agent_id: &str) -> Result<()> {
     let epoch = hub.store.lane_epoch(&lane);
     let conversation = hub.store.newest_conversation(&lane).map(|c| c.id);
     // An outside bot's ask names no basis: it runs at owner level, and starts only while nobody is in the room.
-    let turn = GroupTurn { lane, prompt, epoch, conversation, basis: None, author: "owner".into(), reply };
+    let turn =
+        GroupTurn { lane, prompt, epoch, conversation, basis: None, author: "owner".into(), reply, routine: None };
     hub.send_cmd(agent_id, Cmd::Group(turn))?;
     // The turn is skipped once nobody holds its reply, so something has to.
     tokio::spawn(async move {
@@ -919,7 +942,7 @@ async fn wake(profile: &str, body: &Value) -> bool {
     ok
 }
 
-fn members(hub: &Hub, group: &BotConfig) -> Vec<BotConfig> {
+pub(crate) fn members(hub: &Hub, group: &BotConfig) -> Vec<BotConfig> {
     group
         .members
         .iter()
@@ -1076,8 +1099,16 @@ pub fn run_held(
     room_author::mark(&hub.store, bot_id, &super::room_turn::room_person_id(room, basis.join_gen), author);
     let (reply, answer) = oneshot::channel();
     let epoch = hub.store.lane_epoch(&lane);
-    let turn =
-        GroupTurn { lane, prompt, epoch, conversation: None, basis: Some(basis), author: author.to_owned(), reply };
+    let turn = GroupTurn {
+        lane,
+        prompt,
+        epoch,
+        conversation: None,
+        basis: Some(basis),
+        author: author.to_owned(),
+        reply,
+        routine: None,
+    };
     hub.send_cmd(bot_id, Cmd::Group(turn))?;
     // The turn is skipped once nobody holds its reply, so something has to.
     tokio::spawn(async move {
@@ -1086,7 +1117,7 @@ pub fn run_held(
     Ok(true)
 }
 
-fn member_prompt(
+pub(crate) fn member_prompt(
     hub: &Hub,
     group: &BotConfig,
     members: &[BotConfig],
