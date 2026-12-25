@@ -8,7 +8,8 @@
 //!
 //! A person's scheduled run goes through `deliver`: their chat is made if they have none yet, and they get a push. A run
 //! file that names something this host does not know (a room, say) is set aside: nothing is posted anywhere, and it is
-//! never read as the owner's.
+//! never read as the owner's. `deliver`'s `Dest::Room` is never built here: only the group routines' own step posts in a
+//! room (`room_routines::clock`), so a detached run still cannot post in a group.
 //!
 //! Two items become cards (`crate::rich_card`): a `kith-sched` change, checked against the agent's live jobs before
 //! it is shown, and a scheduled run's brief.
@@ -71,7 +72,7 @@ impl Meta {
     }
 
     /// Where the run's items go when they are delivered rather than posted in place: a person's scheduled run. The
-    /// owner's runs and everyone's app chats stay as they are.
+    /// owner's runs and everyone's app chats stay as they are. Never `Dest::Room`: a run's file may not pick a room.
     fn dest(&self) -> Option<Dest> {
         let person = self.person.clone().filter(|_| self.via == "schedule")?;
         Some(Dest::Person { agent: self.agent.clone(), person, share: self.share })

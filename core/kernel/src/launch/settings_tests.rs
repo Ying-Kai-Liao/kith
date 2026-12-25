@@ -1619,6 +1619,8 @@ fn the_owner_writes_the_folder_of_its_inbox_and_a_guest_never_does() {
     assert!(open.add_dirs.contains(&inbox), "{:?}", open.add_dirs);
     // A guest: not in its folders, rules or sandbox.
     let g = t.settings(&t.guest("sam", "default"), "").unwrap();
+    // No box, so none of the box's settings either (its uv folders): a guest keeps `kernel/lib/guest-env.sh`.
+    assert!(g.codex_box.is_none());
     assert!(!g.add_dirs.contains(&inbox), "{:?}", g.add_dirs);
     assert!(!g.settings.unwrap().to_string().contains("icloud"));
     // The home folder itself, a folder that holds it, a folder of kith's, and one that does not exist add nothing.

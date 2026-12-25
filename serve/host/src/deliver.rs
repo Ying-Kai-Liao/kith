@@ -1,5 +1,6 @@
 //! One way for something a run made to reach someone who is not the owner: their own chat with the agent, added once
-//! under a fixed id, with one push when it is new.
+//! under a fixed id, with one push when it is new. And one way for a group routine's failure or skip to reach the owner in
+//! the room it belongs to ([`Dest::Room`]).
 //!
 //! It never falls back to another chat: what cannot reach its destination is dropped.
 //!
@@ -18,6 +19,11 @@ pub enum Dest {
     /// An invited person's own 1:1 chat with `agent`. `share` is the number of the share the job was asked under; `None`
     /// for a job with none (one the owner made for them).
     Person { agent: String, person: String, share: Option<i64> },
+    /// A group room's own chat, as a line only the owner sees: added unstamped (no `origin_gen`), which no person in the
+    /// room is shown, and alerted to the room's chat, which only his devices get (`remote::push`). What a group routine did
+    /// not do (failed, skipped, interrupted), told to him once. Built only by `room_routines`, never from a run's file:
+    /// `run_outbox` builds `Person` alone and refuses a run file that names a room. `agent` is the bot that ran, if one did.
+    Room { room: String, agent: Option<String> },
 }
 
 /// What is posted, once the chat it goes to is known.
@@ -53,7 +59,10 @@ pub fn deliver(
     if hub.store.entry(id).is_some() {
         return Ok(Sent::Already);
     }
-    let Dest::Person { agent, person, share } = dest;
+    let (agent, person, share) = match dest {
+        Dest::Person { agent, person, share } => (agent, person, share),
+        Dest::Room { room, agent } => return to_room(hub, room, agent.as_deref(), id, what),
+    };
     // A renamed person is one person: their chat keeps the id this host knew first, a job may name a later one.
     let ids = ids(hub, person)?;
     if !may_reach(hub, agent, person, &ids)? {
@@ -79,6 +88,30 @@ pub fn deliver(
     let body = post.data["text"].as_str().unwrap_or_default();
     push::notify(hub, &chat, None, &chat.name, body, post.alert);
     Ok(Sent::Added { chat: chat.id, entry: Box::new(entry) })
+}
+
+/// [`Dest::Room`]: the room must still be a live room, and the post must be in its own chat. Unstamped, so the owner alone
+/// reads it.
+fn to_room(
+    hub: &Hub,
+    room: &str,
+    agent: Option<&str>,
+    id: &str,
+    what: impl FnOnce(&BotConfig) -> Result<Option<Post>>,
+) -> Result<Sent> {
+    let Some(cfg) = hub.store.bot(room)?.filter(|r| !r.deleted && r.config.is_group()).map(|r| r.config) else {
+        tracing::info!(room, agent, id, "delivery dropped: the room is gone");
+        return Ok(Sent::Gone);
+    };
+    let Some(post) = what(&cfg)? else { return Ok(Sent::Nothing) };
+    anyhow::ensure!(post.lane.chat == cfg.id, "a room's line goes in that room");
+    let (entry, added) = hub.add_entry_once(id, &post.lane, post.kind, &post.data)?;
+    if !added {
+        return Ok(Sent::Already);
+    }
+    let body = post.data["text"].as_str().unwrap_or_default();
+    push::notify(hub, &cfg, None, &cfg.name, body, post.alert);
+    Ok(Sent::Added { chat: cfg.id, entry: Box::new(entry) })
 }
 
 /// Whether `share` is still the person's share of the agent, routines on or off (`schedule.shareCurrent`). `Err` when
