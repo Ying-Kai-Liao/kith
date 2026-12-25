@@ -194,9 +194,14 @@ fn the_jobs_share_number_is_copied_into_the_run_file() {
     assert!(schedule_meta("echo", &json!({"id": "news"}), Some("sam"), None, 1).get("share").is_none());
 }
 
+/// A room is reached only through `Dest::Room`, which only the group routines build (`room_routines::clock`): a run file that
+/// names that very room, a real one, is still set aside, and the room path posts once, as a line only the owner reads.
 #[test]
 fn a_run_file_naming_a_room_or_anything_unknown_posts_nothing_anywhere() {
     let r = rig();
+    let room: BotConfig =
+        serde_json::from_value(json!({"id": "room-1", "kind": "group", "name": "Crew", "members": [r.own]})).unwrap();
+    r.hub.store.save_bot(&room).unwrap();
     let cases = [
         ("sched-echo-r-1", json!({"agent": "echo", "via": "schedule", "job": "r", "room": "room-1"})),
         ("sched-echo-r-2", json!({"agent": "echo", "person": "sam", "via": "schedule", "job": "r", "room": "room-1"})),
@@ -219,6 +224,28 @@ fn a_run_file_naming_a_room_or_anything_unknown_posts_nothing_anywhere() {
         assert!(dir.join("1.json").exists(), "{name}: nothing was taken");
         assert!(!r.root.join(format!("{name}.json")).exists(), "{name}: set aside, not asked again");
     }
+    assert_eq!(texts(&r.hub, "room-1"), Vec::<String>::new(), "nor the room, through the person path");
+    // The room path: the owner's line, once.
+    let _on = r.rt.enter();
+    let dest = Dest::Room { room: "room-1".into(), agent: Some(r.own.clone()) };
+    let line = |chat: &BotConfig| {
+        Ok(Some(deliver::Post {
+            lane: Lane::main(&chat.id),
+            kind: EntryKind::Notice,
+            data: json!({"text": "Routine \"Brief\" did not run."}),
+            alert: AlertKind::Failed,
+        }))
+    };
+    let sent = deliver::deliver(&r.hub, &dest, "room-routine-run1", line).unwrap();
+    let deliver::Sent::Added { chat, entry } = sent else { panic!("posted in the room") };
+    assert_eq!(chat, "room-1");
+    assert_eq!(r.hub.store.origin_gen(&entry.id), None, "unstamped: no person in the room is shown it");
+    assert!(matches!(deliver::deliver(&r.hub, &dest, "room-routine-run1", line).unwrap(), deliver::Sent::Already));
+    let gone = Dest::Room { room: r.own.clone(), agent: None };
+    assert!(
+        matches!(deliver::deliver(&r.hub, &gone, "room-routine-run2", line).unwrap(), deliver::Sent::Gone),
+        "a 1:1 is no room"
+    );
 }
 
 #[test]

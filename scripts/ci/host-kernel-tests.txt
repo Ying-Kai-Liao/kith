@@ -27,6 +27,7 @@ src/api/core_revokes_tests.rs	api::core_revokes_tests::
 src/api/bot_guests_tests.rs	api::bot_guests_tests::
 src/api/room_people_tests.rs	api::room_people_tests::
 src/api/room_roles_tests.rs	api::room_roles_tests::
+src/room_routines/tests.rs	room_routines::tests::
 src/api/guest_routines_tests.rs	api::guest_routines_tests::
 src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/member_work_tests.rs	api::member_work_tests::
