@@ -56,7 +56,14 @@ set -euo pipefail
 # waiting message of a dropped turn. Model unchanged: HostReplaceStore / HostReplaceGiveUp do not tell the owner from a guest, and
 # neither the refusal of the new session after it was stored (it is forgotten again) nor a message's status is modelled.
 # run.sh: 145 rows, every row as expected.
-SYNC=7c2091453d5185cf6d6cab23b03b0f37cb042ba7
+# Re-read 2026-12-25 at c55ff9da8, origin/main 8f3faab75 merged in. Main: an isolated run continues only a session marked isolated
+# (hq.rs; launch/plan.rs, exec.rs, session.rs, bin/kith), so a claimed turn there is refused or its start ends on a new session,
+# which under a claim is HostReloadFresh; a person's stopped routine cancels its queued turn at claim (claims.rs, sched_run.rs),
+# as a paused job's does; a restarted stub's guest grant is rebound (writer_turn.rs). None takes or releases a claim a new way.
+# This change: the two merged into one start (an invited person's mode check is on the path that judges the mode), and a new
+# session that is not kept puts the place's old id back (session_setup.rs). Model unchanged: it has no account or isolation,
+# and a refusal after the new session was stored is still not modelled. run.sh: 145 rows, every row as expected.
+SYNC=c55ff9da8c50ff969d2a68570745be33342be4bf
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run

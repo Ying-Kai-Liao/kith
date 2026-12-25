@@ -20,12 +20,6 @@ fn machine(rig: &Rig) -> PathBuf {
     rig.dir.join("machine")
 }
 
-/// The id stored for the bot's own place: a person's actor keeps it under its own name, not on the bot.
-fn stored(rig: &Rig) -> Option<String> {
-    let key = crate::store::lane_key("session", "a#room-r-1", &Lane::main("a"));
-    rig.hub.store.kv_get(&key).filter(|s| !s.is_empty()).or_else(|| rig.chat_session("a"))
-}
-
 fn unflag(rig: &Rig, name: &str) {
     std::fs::remove_file(rig.dir.join("a").join(name)).unwrap();
 }
@@ -38,7 +32,7 @@ async fn a_stored_session(person: Option<&str>) -> Rig {
     rig.until("the reply", |r| r.replied("a", "the blue door")).await;
     rig.until("its end", |r| r.turn_state(1) == "done").await;
     drop_process(&rig).await;
-    assert_eq!(stored(&rig).as_deref(), Some("sess-a"));
+    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"));
     rig
 }
 
@@ -62,7 +56,7 @@ async fn a_refused_new_session_keeps_the_old_id(rig: &Rig, wanted: &str) {
         rig.send("a", text).await;
         rig.until("the refusal", |r| notices(r, "the request was not run") == n && r.live_claims() == 0).await;
         rig.until("the process stopped", |r| r.w().procs.is_empty()).await;
-        assert_eq!(stored(rig).as_deref(), Some("sess-a"), "the old id is kept");
+        assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a"), "the old id is kept");
         assert_eq!(sessions_made(rig), 1 + n, "one start a message");
         assert_eq!(rig.texts("a", "notice").len(), n, "{:?}", rig.texts("a", "notice"));
         assert_eq!(prompts(rig).len(), 1, "never prompted");
@@ -73,7 +67,7 @@ async fn a_refused_new_session_keeps_the_old_id(rig: &Rig, wanted: &str) {
     let (accounts, last) = told(rig);
     assert!(accounts == 1 && last.contains(wanted), "{last}");
     assert!(rig.loads("a").is_empty(), "the old session was never loaded: {:?}", rig.loads("a"));
-    assert_eq!(stored(rig).as_deref(), Some("sess-a-3"));
+    assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-3"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -89,7 +83,7 @@ async fn a_refused_session_after_an_account_change_keeps_the_old_id() {
 /// allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_refused_session_in_place_of_one_not_isolated_keeps_the_old_id() {
-    let rig = a_stored_session(Some("room-r-1")).await;
+    let rig = a_stored_session(Some("u-1")).await;
     assert!(isolated::marked(&machine(&rig), "sess-a"), "a guest's session is marked");
     isolated::unmark(&machine(&rig), "sess-a");
     a_refused_new_session_keeps_the_old_id(&rig, RESTARTED).await;
@@ -116,7 +110,7 @@ async fn an_old_id_kept_by_a_refusal_goes_with_new_session() {
 /// reason, and it is marked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_session_not_isolated_and_wider_is_replaced_unloaded() {
-    let rig = a_stored_session(Some("room-r-1")).await;
+    let rig = a_stored_session(Some("u-1")).await;
     isolated::unmark(&machine(&rig), "sess-a");
     flag(&rig, "wider-load");
     rig.send("a", "two").await;
@@ -131,7 +125,7 @@ async fn a_guests_session_not_isolated_and_wider_is_replaced_unloaded() {
 /// A guest's session made in a wider one's place is marked too: the turn after it loads it and starts no third.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_replacement_for_a_wider_session_is_marked_isolated() {
-    let rig = a_stored_session(Some("room-r-1")).await;
+    let rig = a_stored_session(Some("u-1")).await;
     flag(&rig, "wider-load");
     rig.send("a", "two").await;
     rig.until("the reply", |r| r.replied("a", "two")).await;
@@ -164,13 +158,13 @@ async fn a_wider_session_the_owner_loads_loses_its_isolated_mark() {
 /// prompted either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_session_left_in_another_mode_is_not_prompted() {
-    let rig = Rig::new_as(&["a"], SWITCHED, Some("room-r-1"));
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
     say_mode(&rig, "wider-new", "plan");
     rig.send("a", "one").await;
     // A guest reads no raw error.
     rig.until("the failure", |r| r.noticed("a", "Couldn't start the agent")).await;
     assert!(!rig.prompted("a"), "never prompted");
-    assert_eq!(stored(&rig), None);
+    assert_eq!(rig.chat_session("a"), None);
     // Nothing else stopped it: in the asked mode the next message is answered.
     unflag(&rig, "wider-new");
     rig.send("a", "two").await;
