@@ -202,9 +202,9 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   if [ "${3:-}" = boxed ]; then
     # A reader's owner run is boxed (design 2026-12-07-sandboxed-service-steps, A2): the same wrapper with a profile of its own
     # (role, ~/.kith, kernel, store read-only; secret files unreadable), and only that profile's mode is asked for.
-    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ]"
+    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qxF 'KITH_CODEX_SHELL_ENV=shell_environment_policy.set.UV_CACHE_DIR=\"$KITH_HOME/agents/echo/files/.uv/cache\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"$KITH_HOME/agents/echo/files/.uv/bin\"' '$T/engine-env' && ! grep -q '^UV_' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ]"
   else
-    check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config, apps off" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
+    check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config, apps off" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q 'shell_environment_policy' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
   fi
   rm -f "$A/capabilities.yaml"
 }
@@ -241,6 +241,23 @@ check "codex-network: profile has network with domains (the proxy), and no Unix 
 # Without the proxy feature in CODEX_CONFIG the profile would be plain network, every Unix socket: codex starts unchanged.
 CODEX_CONFIG='{"features":{}}' PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
 check "codex-network: no network_proxy in CODEX_CONFIG, no profile" "[ \"\$(cat '$T/wrapper-args')\" = app-server ]"
+# A box run: each line of KITH_CODEX_SHELL_ENV is one `-c` value, untouched by the shell, spaces and quotes included.
+cat > "$T/shell-env" <<'EOF'
+shell_environment_policy.set.UV_CACHE_DIR="/My Agents/the \"echo\" $HOME `x` */files/.uv/cache"
+shell_environment_policy.set.UV_TOOL_DIR="/My Agents/the \"echo\" $HOME `x` */files/.uv/tools"
+EOF
+box_wrapper() { env -u KITH_CODEX_SHELL_ENV KITH_CODEX_PROFILE_NAME=kith-box KITH_CODEX_PROFILE='{}' PATH="$T/bin:$PATH" "$@" sh "$W" app-server > "$T/wrapper-args"; }
+{ echo app-server
+  while IFS= read -r line; do printf -- '-c\n%s\n' "$line"; done < "$T/shell-env"
+  printf -- '-c\npermissions.kith-box={}\n-c\ndefault_permissions="kith-box"\n'; } > "$T/wrapper-want"
+box_wrapper KITH_CODEX_SHELL_ENV="$(cat "$T/shell-env")"
+check "codex-network: a box's shell settings are one -c each, spaces and quotes kept" "cmp -s '$T/wrapper-want' '$T/wrapper-args'"
+# Without the variable (an older host) or with it empty, the box starts as before.
+printf -- 'app-server\n-c\npermissions.kith-box={}\n-c\ndefault_permissions="kith-box"\n' > "$T/wrapper-want"
+box_wrapper
+check "codex-network: a box with no shell settings is the profile alone" "cmp -s '$T/wrapper-want' '$T/wrapper-args'"
+box_wrapper KITH_CODEX_SHELL_ENV=
+check "codex-network: empty shell settings add no flag" "cmp -s '$T/wrapper-want' '$T/wrapper-args'"
 
 # pi has no ACP path: engine-run exits 78 before it starts anything, and that is the final answer (no native run).
 printf -- '---\nname: echo\ndescription: test agent, pi\nharness: pi\n---\nYou echo.\n' > "$A/agent.md"

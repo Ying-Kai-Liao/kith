@@ -17,7 +17,14 @@
 # in KITH_CODEX_PROFILE (a TOML table, built by the launcher's `engines::CodexBox`) under KITH_CODEX_PROFILE_NAME: the run's
 # writable folders, the role, `~/.kith`, the kernel, the store and other agents read-only under them, and the files that hold
 # secrets unreadable. It has network only through the managed proxy too, and only when the name is `kith-network`.
+# KITH_CODEX_SHELL_ENV then holds one `-c` value a line (uv folders of the agent's own, for the sandboxed commands only).
 if [ -n "${KITH_CODEX_PROFILE:-}" ] && [ -n "${KITH_CODEX_PROFILE_NAME:-}" ]; then
+  # A line each and `read -r`: no eval and no word splitting, whatever the agent's path holds.
+  while IFS= read -r flag; do
+    [ -z "$flag" ] || set -- "$@" -c "$flag"
+  done <<EOF
+${KITH_CODEX_SHELL_ENV:-}
+EOF
   exec codex "$@" \
     -c "permissions.${KITH_CODEX_PROFILE_NAME}=${KITH_CODEX_PROFILE}" \
     -c "default_permissions=\"${KITH_CODEX_PROFILE_NAME}\""

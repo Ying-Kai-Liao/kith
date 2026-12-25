@@ -385,6 +385,18 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
         );
         assert!(t.argv.contains(&want), "{network}: {:#?}", t.argv);
         assert!(t.argv.contains(&format!("default_permissions=\"{name}\"")));
+        // uv in the box's commands: the agent's own folders, a flag each, never the codex process's environment.
+        for (var, dir) in [
+            ("UV_CACHE_DIR", "cache"),
+            ("UV_TOOL_DIR", "tools"),
+            ("UV_TOOL_BIN_DIR", "bin"),
+            ("UV_PYTHON_INSTALL_DIR", "python"),
+            ("UV_PYTHON_BIN_DIR", "bin"),
+        ] {
+            let want = format!("shell_environment_policy.set.{var}=\"/a/files/.uv/{dir}\"");
+            assert!(t.argv.contains(&want), "{var}: {:#?}", t.argv);
+        }
+        assert!(t.env.is_empty());
         assert_eq!(
             t.argv.iter().any(|a| a == "features.network_proxy=true"),
             network
@@ -403,4 +415,22 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
     };
     let t = tui_argv("codex", &r).unwrap();
     assert!(!t.argv.iter().any(|a| a.contains("permissions")));
+    assert!(
+        !t.argv
+            .iter()
+            .any(|a| a.contains("shell_environment_policy"))
+    );
+    // Nor do runs without a box, with the network profile or without.
+    for network in [false, true] {
+        let r = RunInputs {
+            network,
+            ..run(&["/a"], &json!({}), "", "", false, false)
+        };
+        let t = tui_argv("codex", &r).unwrap();
+        assert!(
+            !t.argv
+                .iter()
+                .any(|a| a.contains("shell_environment_policy"))
+        );
+    }
 }
