@@ -44,6 +44,8 @@ export interface Env {
   WEB_ORIGINS?: string;
   /** Where "Get Kith" sends an iPhone or iPad (routes/pages.ts iosUrl). Unset: the pages say it is by invitation. */
   KITH_IOS_URL?: string;
+  /** The TestFlight address only /i/ invite pages show, while the invite is live (routes/pages.ts iosInviteUrl). A secret. */
+  KITH_IOS_INVITE_URL?: string;
   /** Seconds a web socket stays open before the DO closes it with 4100 (default 3600). */
   WEB_SOCKET_MAX_AGE?: string;
   /** Tests only: check every JSON answer against the cloud contract (strictProblems). */
