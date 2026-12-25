@@ -19,6 +19,8 @@ const PAIR: &str = "SELECT t.id FROM turns t JOIN conversations v ON v.id = t.co
 /// Queued and parked turns are cancelled; a claim with no process ends (a later attach fails); one with a process goes to
 /// `ending`. Turns that are over stay as they are. Safe to repeat.
 pub(crate) fn stop(tx: &Transaction<'_>, agent: &str, ids: &[String], now: i64) -> Result<()> {
+    // First, while the turns still say which agent names the runs had.
+    crate::asks::end_scheduled_in(tx, agent, ids, now)?;
     let ids = serde_json::Value::from(ids).to_string();
     tx.execute(
         &format!(

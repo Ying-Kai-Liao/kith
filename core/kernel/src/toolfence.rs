@@ -208,6 +208,9 @@ mod tests {
     fn a_runs_own_mcp_servers_pass() {
         for t in [
             "mcp__kithpermit__request_access",
+            "mcp__kithpermit__routine_add",
+            "mcp__kithpermit__routines",
+            "mcp__kithpermit__routine_remove",
             "mcp__kith__invoke",
             "mcp__kith-files__send",
             "mcp__ideas__add",

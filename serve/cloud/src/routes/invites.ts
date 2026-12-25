@@ -1,6 +1,7 @@
 // Invites and memberships. The Mac (Sig(host)) posts an invite it made, an account accepts it, and the cloud
 // records "account X is a member of computer Y". The host decides what that means; the cloud can only remove access.
 
+import type { Env } from "../index";
 import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
 import { ApiError, audit, body, host, notify, optStr, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
@@ -97,6 +98,22 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
 }
 
 /**
+ * The state an invite is in at `now`, with its sealed preview: the one rule the preview route and the /i/ page (which
+ * shows the invite's iPhone link only while it is live) both read. Null when no such invite belongs to that computer.
+ */
+export async function inviteStateOf(env: Env, computerId: string, inviteId: string, now: number): Promise<Responses["invitePreview"] | null> {
+  const row = await env.DB.prepare(
+    "SELECT expires_at, accepted_by, revoked_at, preview_nonce, preview_ct FROM invites WHERE invite_id = ? AND computer_id = ?",
+  )
+    .bind(inviteId, computerId)
+    .first<InviteRow>();
+  if (!row) return null;
+  const state = row.accepted_by ? "used" : row.revoked_at ? "cancelled" : row.expires_at <= now ? "expired" : "live";
+  const preview = row.preview_nonce && row.preview_ct ? { nonce: row.preview_nonce, ct: row.preview_ct } : null;
+  return { state, preview };
+}
+
+/**
  * `GET /v1/invites/:computerId/:inviteId/preview`: what the /i/ page and the app show before sign-in. Unauthenticated, so
  * it answers the state and the sealed preview and nothing else (no person, hash or email); only the token's holder can
  * open the preview. Limited per IP like the other public routes (HOOK_LIMITER's budget, its own key).
@@ -107,15 +124,9 @@ export async function invitePreview(c: Ctx, [computerId, inviteId]: string[]): P
     if (!(await c.env.HOOK_LIMITER.limit({ key: `invite-preview|${ip}` })).success) throw new ApiError("rateLimited");
   }
   if (!COMPUTER_ID.test(computerId!) || !INVITE_ID.test(inviteId!)) throw new ApiError("notFound");
-  const row = await c.env.DB.prepare(
-    "SELECT expires_at, accepted_by, revoked_at, preview_nonce, preview_ct FROM invites WHERE invite_id = ? AND computer_id = ?",
-  )
-    .bind(inviteId, computerId)
-    .first<InviteRow>();
-  if (!row) throw new ApiError("notFound");
-  const state = row.accepted_by ? "used" : row.revoked_at ? "cancelled" : row.expires_at <= c.now ? "expired" : "live";
-  const preview = row.preview_nonce && row.preview_ct ? { nonce: row.preview_nonce, ct: row.preview_ct } : null;
-  return { state, preview };
+  const found = await inviteStateOf(c.env, computerId!, inviteId!, c.now);
+  if (!found) throw new ApiError("notFound");
+  return found;
 }
 
 export async function hostRevokeInvite(c: Ctx, [inviteId]: string[]): Promise<Responses["hostRevokeInvite"]> {

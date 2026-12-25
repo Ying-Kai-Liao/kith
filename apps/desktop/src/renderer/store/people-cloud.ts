@@ -5,6 +5,7 @@ import { cacheMyCode, cachedMyCode } from './my-code-cache'
 import type { BotStore } from './bot-store'
 import { call } from './cloud'
 import type { GuestAccountsDeps } from './guest-accounts'
+import type { GuestRoutinesDeps } from './guest-routines'
 import type { ShareDeps } from './share-agents'
 
 /** The contact and code routes of the Kith cloud, signed with this device's key, as the people screens use them. */
@@ -26,6 +27,7 @@ export function shareDepsFor(store: BotStore): ShareDeps {
     shareAgent: async (params) => (await store.ready()).shareAgent(params),
     unrevokePerson: async (userId) => (await store.ready()).liftRemoval(userId),
     setGuestAccounts: async (agent, person, on) => (await store.ready()).setGuestAccounts(agent, person, on),
+    ...guestRoutinesDepsFor(store),
     contacts: peopleCloud.contacts,
     undoEnd: peopleCloud.undoEnd,
   }
@@ -59,5 +61,13 @@ export function guestAccountsDepsFor(store: BotStore): GuestAccountsDeps {
   return {
     guestAccounts: async (agent) => (await store.ready()).guestAccounts(agent),
     setGuestAccounts: async (agent, person, on) => (await store.ready()).setGuestAccounts(agent, person, on),
+  }
+}
+
+/** The owner's routines switches, from this computer's host. */
+export function guestRoutinesDepsFor(store: BotStore): GuestRoutinesDeps {
+  return {
+    guestRoutines: async (agent, person) => (await store.ready()).guestRoutines(agent, person),
+    setGuestRoutines: async (agent, person, on) => (await store.ready()).setGuestRoutines(agent, person, on),
   }
 }

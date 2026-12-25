@@ -82,7 +82,7 @@ fn distinct(mut all: Vec<i64>) -> bool {
     all.len() == n
 }
 
-fn switch(rig: &mut Rig, agent: &str, person: &str, on: bool) -> Result<Value, String> {
+pub(super) fn switch(rig: &mut Rig, agent: &str, person: &str, on: bool) -> Result<Value, String> {
     rig.call(
         "people.routines",
         &json!({"agent": agent, "person": person, "off": !on, "viaSwitch": true}),
@@ -105,7 +105,7 @@ fn give(rig: &mut Rig, agent: &str, person: &str) {
 }
 
 /// sam's switch is on for `house`.
-fn on() -> Rig {
+pub(super) fn on() -> Rig {
     let mut rig = switched(&world());
     switch(&mut rig, "house", "sam", true).unwrap();
     rig
@@ -315,7 +315,7 @@ fn exec(rig: &Rig, sql: &str) {
     rig.core.conn().execute_batch(sql).unwrap();
 }
 
-fn conversation(rig: &Rig, id: &str, agent: &str) {
+pub(super) fn conversation(rig: &Rig, id: &str, agent: &str) {
     exec(
         rig,
         &format!(
@@ -324,7 +324,7 @@ fn conversation(rig: &Rig, id: &str, agent: &str) {
     );
 }
 
-fn turn(rig: &Rig, conversation: &str, person: &str, source: &str, state: &str) -> i64 {
+pub(super) fn turn(rig: &Rig, conversation: &str, person: &str, source: &str, state: &str) -> i64 {
     let parked = if state == "parked" {
         "'lock_busy'"
     } else {
@@ -341,7 +341,13 @@ fn turn(rig: &Rig, conversation: &str, person: &str, source: &str, state: &str) 
 }
 
 /// A claim of `turn`, with a process when `pid` is set.
-fn claim(rig: &Rig, turn: i64, state: &str, pid: Option<u32>, reason: Option<&str>) -> i64 {
+pub(super) fn claim(
+    rig: &Rig,
+    turn: i64,
+    state: &str,
+    pid: Option<u32>,
+    reason: Option<&str>,
+) -> i64 {
     let pid_sql = pid.map_or("NULL, NULL".to_owned(), |p| format!("{p}, 'x'"));
     let reason = reason.map_or("NULL".to_owned(), |r| format!("'{r}'"));
     let kind = if pid.is_some() { "external" } else { "turn" };
@@ -360,14 +366,14 @@ fn claim(rig: &Rig, turn: i64, state: &str, pid: Option<u32>, reason: Option<&st
     id
 }
 
-fn turn_state(rig: &Rig, id: i64) -> String {
+pub(super) fn turn_state(rig: &Rig, id: i64) -> String {
     rig.core
         .conn()
         .query_row("SELECT state FROM turns WHERE id = ?1", [id], |r| r.get(0))
         .unwrap()
 }
 
-fn claim_state(rig: &Rig, id: i64) -> (String, Option<String>) {
+pub(super) fn claim_state(rig: &Rig, id: i64) -> (String, Option<String>) {
     rig.core
         .conn()
         .query_row(
@@ -379,7 +385,7 @@ fn claim_state(rig: &Rig, id: i64) -> (String, Option<String>) {
 }
 
 /// One conversation with one turn of a schedule in `state`, by the id `person`.
-fn job(rig: &Rig, name: &str, agent: &str, person: &str, state: &str) -> i64 {
+pub(super) fn job(rig: &Rig, name: &str, agent: &str, person: &str, state: &str) -> i64 {
     conversation(rig, name, agent);
     turn(rig, name, person, "schedule", state)
 }

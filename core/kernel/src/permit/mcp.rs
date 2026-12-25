@@ -1,6 +1,6 @@
 //! The stdio MCP server (`kith-permit` with no verb): one JSON-RPC message per line in, one reply per line out. It is the
 //! permission prompt tool of every `claude -p` run kith starts, and offers `approve`, `request_access`, `report_bug` and, to a run
-//! with a host to ask, `request_secret`; to an owner's run with no `KITH_PERSON`, `request_connection`; to a guest's run, `ask_helper` and `run_door`; to an owner's run with no `KITH_PERSON`, `feed_post` and the follow-up tools.
+//! with a host to ask, `request_secret`; to an owner's run with no `KITH_PERSON`, `request_connection`; to a guest's run, `ask_helper` and `run_door`, and in their own chat their routine tools (`person_routine.rs`); to an owner's run with no `KITH_PERSON`, `feed_post` and the follow-up tools.
 
 use super::Env;
 use super::access::{connection_offered, request_access, request_connection, request_secret};
@@ -17,6 +17,8 @@ use super::followup;
 #[cfg(unix)]
 use super::helper::ask_helper;
 use super::host::{ask_credentials, credentials};
+#[cfg(unix)]
+use super::person_routine;
 use super::pyval::{truthy, type_name};
 #[cfg(windows)]
 use super::refused::{ask_helper, report_bug, run_door};
@@ -241,6 +243,11 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             if routine::available(env) {
                 tools.extend(routine::defs());
             }
+            // a guest's own chat has the same three for that guest's routines, under its own words (`person_routine.rs`)
+            #[cfg(unix)]
+            if person_routine::available(env) {
+                tools.extend(person_routine::defs());
+            }
             // and to ask another agent (`kith ask`), for a run that cannot reach Kith from Bash; the host judges the token again
             if ask_agent::available(env) {
                 tools.extend(ask_agent::defs());
@@ -313,6 +320,18 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("follow_ups") if followup::offered(env) => args(|m, e, _| followup::follow_ups(m, e)),
         Some("follow_up_cancel") if followup::offered(env) => {
             args(|m, e, _| followup::follow_up_cancel(m, e))
+        }
+        #[cfg(unix)]
+        Some("routine_add") if person_routine::available(env) => {
+            args(|m, e, _| person_routine::routine_add(m, e))
+        }
+        #[cfg(unix)]
+        Some("routines") if person_routine::available(env) => {
+            args(|m, e, _| person_routine::routines(m, e))
+        }
+        #[cfg(unix)]
+        Some("routine_remove") if person_routine::available(env) => {
+            args(|m, e, _| person_routine::routine_remove(m, e))
         }
         Some(n) if routine::TOOLS.contains(&n) && !routine::available(env) => {
             Ok(text("Routines are not available to this run."))

@@ -117,7 +117,9 @@ esac
 who=$(basename "${CLAUDE_CONFIG_DIR:-default}")
 case " ${FAKE_LIMIT_FOR:-} " in *" $who "*) echo "You've hit your weekly limit · resets 9pm"; exit 1 ;; esac
 while [ -e "$HOLD" ]; do sleep 0.1; done
+[ -f "$FAIL" ] && { echo "the engine broke"; exit 1; }
 echo "engine-still-writing-after-the-host-restart"
+[ -f "$SEND" ] && [ -n "$KITH_RUN_OUTBOX" ] && { "$SEND_BIN" "$(cat "$SEND")" || exit 1; }
 f="$REC/$who.$$"
 {
   echo "who=$who"
@@ -151,6 +153,10 @@ exit 0
             ("PATH".to_owned(), format!("{}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", bin.display())),
             ("REC".to_owned(), p(&rec)),
             ("HOLD".to_owned(), p(&dir.join("hold"))),
+            // Absent unless a test writes them: the engine fails, or sends the text.
+            ("FAIL".to_owned(), p(&dir.join("fail"))),
+            ("SEND".to_owned(), p(&dir.join("send"))),
+            ("SEND_BIN".to_owned(), p(&kernel.join("bin/kith-send"))),
             ("KITH_AUTH".to_owned(), p(&auth)),
             ("KITH_KERNEL".to_owned(), p(&kernel)),
             ("KITH_BIN".to_owned(), p(&built_kith())),
@@ -227,8 +233,14 @@ exit 0
     /// Fires `job` now and runs the turn it queued through the host's door, the engine held until the claim has been read;
     /// returns the turn's id, its claim and the runs the engine recorded once the claim has ended.
     fn fire_and_run(&self, job: &str) -> (i64, i64, Vec<String>) {
+        self.fire_and_run_as(job, &format!("e2e-{job}"))
+    }
+
+    /// [`Self::fire_and_run`] under `key`: the same key is the same fire.
+    fn fire_and_run_as(&self, job: &str, key: &str) -> (i64, i64, Vec<String>) {
+        SPAWNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         std::fs::write(self.dir.join("hold"), "").unwrap();
-        let fired = self.core("schedule.runNow", &json!({"agent": "house", "id": job, "key": format!("e2e-{job}")}));
+        let fired = self.core("schedule.runNow", &json!({"agent": "house", "id": job, "key": key}));
         assert_eq!(fired["outcome"], "fired", "{fired}");
         let writer = Arc::new(CoreWriter::new(self.folders.clone()));
         let turns = writer.queued().expect("the core's queue");
@@ -415,4 +427,133 @@ fn a_host_restarted_mid_run_leaves_the_run_writing_its_log_and_the_core_ends_the
         let _ = crate::core_front::call_as_host(&w.folders, "hostclaim.settle", &json!({}));
         state(&w) == "ended"
     });
+}
+
+/// The parts of a guest's routine joined: their `routine_add` on the real core, the fire, the launch, what the run sends
+/// and a run that fails. Not driven here: the chat process's own call over the run socket (`runauth`'s tests), and the
+/// timers that drain the outbox and read the failed runs, which are called by hand.
+#[test]
+fn a_routine_a_guest_added_runs_and_reaches_only_their_own_chat() {
+    use crate::detached::person_failures;
+    use crate::store::{BotConfig, Store};
+
+    let w = World::start(&json!([]));
+    w.set_child_env(&[]);
+    w.core("people.routines", &json!({"agent": "house", "person": "sam", "off": false, "viaSwitch": true}));
+    let req = json!({"id": "plants", "cron": "0 7 * * *", "tz": "UTC", "task": "water the plants"});
+    let added = crate::runauth::person_routines::call_for_test(&w.folders, "house", "sam", "routineAdd", &req);
+    assert_eq!(added["ok"], true, "{added}");
+    let jobs = w.core("schedule.jobs", &json!({"agent": "house"}));
+    let stored = jobs["jobs"][0]["id"].as_str().unwrap().to_owned();
+    assert!(stored.starts_with('p') && stored.ends_with(".plants"), "{stored}");
+
+    // The host that delivers: the owner's chat with the agent, and who may use it in place of kith-auth.
+    let dir = w.dir.join("host");
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("db")).unwrap();
+    let own = uuid::Uuid::new_v4().to_string();
+    let cfg: BotConfig = serde_json::from_value(json!({
+        "id": own, "name": "House", "backend": "claude", "cwd": dir.to_string_lossy(), "hqAgent": "house", "kind": "agent",
+    }))
+    .unwrap();
+    store.save_bot(&cfg).unwrap();
+    store.kv_set("test_access", "house sam").unwrap();
+    let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
+    let hub = crate::hub::Hub::new(store, "t".into(), identity, "t".into(), 0);
+    // Whether a share still stands is asked of the real core: no `test_share` here.
+    crate::agent::bot::use_core_for_test(&hub, w.folders.clone());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let sams = || -> Vec<(String, String)> {
+        let chats = hub.store.bots().unwrap();
+        let mine = chats.iter().filter(|b| !b.deleted && b.config.person.as_deref() == Some("sam"));
+        let mut all: Vec<_> = mine.flat_map(|b| hub.store.history(&b.config.id, i64::MAX, 100).unwrap()).collect();
+        all.sort_by_key(|e| e.seq);
+        all.into_iter().map(|e| (e.kind, e.data["text"].as_str().unwrap_or_default().to_owned())).collect()
+    };
+    let owners = || hub.store.history(&own, i64::MAX, 100).unwrap().len();
+
+    std::fs::write(w.dir.join("send"), "the plants need water").unwrap();
+    let (_, _, runs) = w.fire_and_run(&stored);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let run = &runs[0];
+    assert!(run.contains("Scheduled job \"plants\" of house"), "{run}");
+    assert_eq!(value_of(run, "KITH_PERSON").as_deref(), Some("sam"));
+    assert_eq!(value_of(run, "KITH_SCHED_JOB").as_deref(), Some(stored.as_str()));
+    // This run's box alone (the folder it lies in is shared by every test of the process), moved where this test drains it.
+    let keep = |run: &str, into: &str| -> PathBuf {
+        let outbox = PathBuf::from(value_of(run, "KITH_RUN_OUTBOX").expect("an outbox"));
+        let root = w.dir.join(into);
+        let name = outbox.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::create_dir_all(root.join(&name)).unwrap();
+        for item in std::fs::read_dir(&outbox).unwrap() {
+            let item = item.unwrap();
+            std::fs::copy(item.path(), root.join(&name).join(item.file_name())).unwrap();
+        }
+        std::fs::copy(outbox.with_file_name(format!("{name}.json")), root.join(format!("{name}.json"))).unwrap();
+        let _ = std::fs::remove_dir_all(&outbox);
+        let _ = std::fs::remove_file(outbox.with_file_name(format!("{name}.json")));
+        root
+    };
+    let drain = |root: &Path| {
+        let _on = rt.enter();
+        crate::run_outbox::drain_for_test(&hub, root);
+    };
+    drain(&keep(run, "delivery"));
+    let sent = ("agent".to_owned(), "the plants need water".to_owned());
+    assert_eq!(sams(), std::slice::from_ref(&sent));
+    assert_eq!(owners(), 0, "nothing for the owner");
+
+    // A run that fails: one notice, however often the ended runs are read.
+    let writer = CoreWriter::new(w.folders.clone());
+    let read = || {
+        let _on = rt.enter();
+        person_failures::pull(&hub, &writer, &Mutex::new(None));
+    };
+    read();
+    assert_eq!(sams().len(), 1, "the run that worked is told of no failure");
+    // The runs so far each left an engine record: the newest is the one without an earlier name.
+    let seen = std::cell::RefCell::new(runs.clone());
+    let fire = |key: &str, fails: bool| -> String {
+        // What the engine stub does: fail, or send the fire's own key.
+        let (message_file, marker) = (w.dir.join("send"), w.dir.join("fail"));
+        if fails {
+            let _ = std::fs::remove_file(&message_file);
+            std::fs::write(&marker, "").unwrap();
+        } else {
+            std::fs::write(&message_file, key).unwrap();
+            let _ = std::fs::remove_file(&marker);
+        }
+        let (_, _, runs) = w.fire_and_run_as(&stored, key);
+        let new = runs.into_iter().find(|r| !seen.borrow().contains(r)).unwrap_or_default();
+        seen.borrow_mut().push(new.clone());
+        new
+    };
+    let switch = |off: bool| {
+        w.core("people.routines", &json!({"agent": "house", "person": "sam", "off": off, "viaSwitch": true}));
+    };
+
+    // The switch off: what the share's runs already made still arrives, the result and the failure.
+    let late = keep(&fire("sent-before-off", false), "late");
+    fire("fails-before-off", true);
+    switch(true);
+    drain(&late);
+    read();
+    read();
+    let notice = ("notice".to_owned(), "Plants ran into a problem and didn't finish.".to_owned());
+    let so_far = [sent, ("agent".to_owned(), "sent-before-off".to_owned()), notice];
+    assert_eq!(sams(), so_far);
+
+    // Unshared and shared again: a result and a failure of the old share are dropped, then and later.
+    switch(false);
+    let stale = keep(&fire("sent-before-unshare", false), "stale");
+    fire("fails-before-unshare", true);
+    w.core("people.revoke", &json!({"agent": "house", "person": "sam", "viaSwitch": true}));
+    w.core("people.grant", &json!({"agent": "house", "person": "sam", "preset": "member", "viaSwitch": true}));
+    switch(false);
+    drain(&stale);
+    drain(&stale);
+    read();
+    read();
+    assert_eq!(sams(), so_far);
+    assert_eq!(owners(), 0);
 }

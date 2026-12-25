@@ -32,6 +32,15 @@ const LOCAL: &[&str] = &[
     ".ts.net",
 ];
 
+/// Whether only a local network answers this name: no dot, or one of `LOCAL`. A final dot, spaces and case do not count.
+/// `tests/local_name_cases.json` is the table both languages are held to.
+#[must_use]
+pub fn local_name(host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    !host.contains('.') || LOCAL.iter().any(|end| host.ends_with(end))
+}
+
 /// The system resolver; none for no answer within [`LOOKUP_LIMIT`].
 pub fn system(host: &str) -> Option<Vec<IpAddr>> {
     let host = host.to_owned();
@@ -206,7 +215,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{REFUSAL, allowed, within};
+    use super::{REFUSAL, allowed, local_name, within};
     use crate::toolfence;
 
     #[test]
@@ -234,6 +243,16 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn local_names() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/local_name_cases.json")).unwrap();
+        for case in &cases {
+            let host = case["host"].as_str().unwrap();
+            assert_eq!(json!(local_name(host)), case["local"], "{host:?}");
+        }
     }
 
     #[test]

@@ -37,6 +37,13 @@ mod hook_keys_tests;
 mod hooks;
 #[cfg(all(test, unix))]
 mod hooks_tests;
+// A person's own jobs (a guest's routines); decided with the authority tables, so Unix only like the fire.
+#[cfg(unix)]
+mod person;
+#[cfg(unix)]
+pub(crate) use person::{miss_passed_in, share_stopped};
+#[cfg(all(test, unix))]
+mod person_tests;
 pub(crate) mod running;
 #[cfg(unix)]
 mod sync;

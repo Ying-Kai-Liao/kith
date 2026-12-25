@@ -325,6 +325,14 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // The account's email address is the owner's: it stays out of the context of a run that isn't theirs, and of their run in
+  // a room with other people (the runs `bin/kith` starts with only their own context).
+  on('prompt.context', async ($, e, next) => {
+    const result = await next(e)
+    if ((await runPerson($)) === '' && !(await $.env.get('KITH_ROOM_MEMBERS'))) return result
+    return { ...result, blocks: result.blocks.filter((b) => b.name !== 'userEmail') }
+  })
+
   // Every kith spawn, whoever starts it: project + fresh long-term memory go in front of the task.
   // A session in a project that sits in a parent, or has a home, is told so in one line; nothing for any other.
   on('prompt.compose', async ($, e, next) => {

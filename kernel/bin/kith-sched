@@ -311,8 +311,9 @@ def run_outbox(agent, job, person):
         (root / run).mkdir(parents=True)
         meta = root / (run + '.json')
         with open(str(meta) + '.tmp', 'w') as f:
+            share = {'share': job['share']} if 'share' in job else {}   # a person's job: checked again at delivery
             json.dump({'agent': agent, 'person': person, 'via': 'schedule', 'job': job['id'], 'cron': job['cron'],
-                       'at': epoch()}, f)
+                       'at': epoch(), **share}, f)
         os.replace(str(meta) + '.tmp', meta)
     except OSError:
         return None

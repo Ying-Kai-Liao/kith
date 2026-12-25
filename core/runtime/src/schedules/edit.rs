@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use super::call::{known_agent, row_of};
 use super::hook_keys;
 use super::jobs_io::{lock_jobs, write_list};
+use super::person;
 use super::{jobs_file, mac_id, not_on_this_mac};
 use crate::db::Core;
 use crate::error::{Error, Result};
@@ -50,8 +51,13 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
             .ok_or_else(|| bad(format!("{k} is required")))
     };
     let agent = need("agent")?;
-    // Same refusal as the listing: the agents there are, named.
-    known_agent(&paths, Some(agent))?;
+    // Who is asking; none is the owner. A person reaches only their own jobs (`person.rs`).
+    let asker = person::caller_of(params)?;
+    match &asker {
+        // Same refusal as the listing: the agents there are, named. A person is told none of them.
+        None => drop(known_agent(&paths, Some(agent))?),
+        Some(who) => person::reachable(core.conn(), &paths, agent, who)?,
+    }
     // An unmounted agents folder knows no agent, and the write would make the folder: refuse, as the listing says it is off.
     if !paths.agents.is_dir() {
         return Err(Error::Refused(
@@ -62,14 +68,24 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
     let mut key_note = None;
     let mut out = match method {
         "schedule.put" => {
-            let mut job = new_job(params, now)?;
+            if asker.is_some() {
+                person::check_put(params)?;
+            }
+            // A person's job is never a plain `cron`: kith-sched would fire it without asking whether it may.
+            let mut job = new_job(params, now, asker.is_some())?;
             // A job only the core fires (a `trigger` object: kith-sched skips it) belongs to this Mac, as an imported routine
             // does, or every Mac that syncs the file would fire it.
             if job.get("trigger").is_some() {
                 job["mac"] = json!(mac_id(&paths.machine)?);
             }
-            let id = text_of(&job, "id");
+            let mut id = text_of(&job, "id");
             let delivery = hook_keys::is_delivery(&job);
+            if delivery && asker.is_some() {
+                return Err(Error::Refused(
+                    "kith-core: schedule: a person's job runs on a cron, an interval or once"
+                        .into(),
+                ));
+            }
             if delivery {
                 // A guest's call carries `person`; a job's key is the owner's (defence in depth, the sandbox is the boundary).
                 if job.get("person").is_some() {
@@ -83,6 +99,23 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
             }
             let mut was_delivery = false;
             let out = edit(&paths, agent, |jobs| {
+                // The share is read here, under the jobs lock, never taken from the call.
+                if let Some(who) = &asker {
+                    let pair = person::shared(core.conn(), agent, who)?;
+                    if !pair.on {
+                        let why = format!("kith-core: schedule: {}", person::NOT_ON);
+                        return Err(Error::Refused(why));
+                    }
+                    pair.own(&mut job, jobs, &paths.machine)?;
+                    id = text_of(&job, "id");
+                } else if jobs
+                    .iter()
+                    .any(|j| text_of(j, "id") == id && j.get("share").is_some())
+                {
+                    return Err(Error::Refused(format!(
+                        "kith-core: schedule: {agent}/{id} is a person's job; remove it first or give the new job another --id"
+                    )));
+                }
                 let replaced = jobs.iter().any(|j| text_of(j, "id") == id);
                 // Another Mac's job is that Mac's to change: a replace here would move it to this one.
                 for old in jobs.iter().filter(|j| text_of(j, "id") == id) {
@@ -133,7 +166,7 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
         "schedule.drop" => {
             let id = need("id")?;
             let out = edit(&paths, agent, |jobs| {
-                let at = find(jobs, agent, id)?;
+                let at = locate(core, &paths, jobs, agent, id, asker.as_deref())?;
                 // A rollback rebuilds the routines from the jobs still in the files: a dropped one would stay enabled in
                 // serve.db and run again, its webhook key left behind. Pausing is the way to stop it.
                 if jobs[at].get("routine").is_some() {
@@ -150,8 +183,10 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                 jobs.remove(at);
                 Ok(json!({"changed": true}))
             })?;
-            // The job's key goes with it.
-            if let Err(e) = hook_keys::drop_key(core, agent, id) {
+            // The job's key goes with it. A person's job never has one.
+            if asker.is_none()
+                && let Err(e) = hook_keys::drop_key(core, agent, id)
+            {
                 key_note = Some(e.to_string());
             }
             out
@@ -163,7 +198,7 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                 .and_then(Value::as_bool)
                 .ok_or_else(|| bad("paused is required (true or false)"))?;
             edit(&paths, agent, |jobs| {
-                let at = find(jobs, agent, id)?;
+                let at = locate(core, &paths, jobs, agent, id, asker.as_deref())?;
                 let job = jobs[at]
                     .as_object_mut()
                     .ok_or_else(|| bad("the job is not an object"))?;
@@ -193,6 +228,26 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
     }
     out["ok"] = json!(true);
     out["agent"] = json!(agent);
+    if let Some(who) = &asker {
+        // Their own words back: no path of the Mac, and their name for the job, not the file's id.
+        if let Some(o) = out.as_object_mut() {
+            o.remove("indexNote");
+            o.remove("warning");
+        }
+        match put {
+            Some(job) => {
+                let row = match person::pair(core.conn(), agent, who)? {
+                    Some(pair) => {
+                        person::row(core.conn(), agent, &pair, &job, &paths.machine, now)?
+                    }
+                    None => None,
+                };
+                out["job"] = row.unwrap_or(Value::Null);
+            }
+            None => out["id"] = json!(need("id")?),
+        }
+        return Ok(out);
+    }
     match put {
         Some(job) => out["job"] = row_of(core, &paths, agent, &job)?,
         None => out["id"] = json!(need("id")?),
@@ -225,7 +280,7 @@ pub(super) fn slug(task: &str) -> String {
 
 /// The job `schedule.put` writes, in the order `kith-sched` writes its keys. A cron that follows the Mac is written as the
 /// plain `cron` of a kith-sched job; every other trigger as a `trigger` object, which kith-sched on an unswitched Mac skips.
-fn new_job(params: &Value, now: i64) -> Result<Value> {
+fn new_job(params: &Value, now: i64, always_trigger: bool) -> Result<Value> {
     let text = |k: &str| {
         params
             .get(k)
@@ -264,7 +319,7 @@ fn new_job(params: &Value, now: i64) -> Result<Value> {
         Trigger::Cron {
             expr,
             tz: Zone::Local,
-        } => job.insert("cron".into(), json!(expr)),
+        } if !always_trigger => job.insert("cron".into(), json!(expr)),
         t => job.insert("trigger".into(), serde_json::to_value(t).map_err(bad)?),
     };
     job.insert("task".into(), json!(task));
@@ -393,6 +448,21 @@ fn find(jobs: &[Value], agent: &str, id: &str) -> Result<usize> {
                 }
             ))
         })
+}
+
+/// Where the job `id` names is: for the owner the job with that id, for a person their own job of that name.
+fn locate(
+    core: &Core,
+    paths: &Paths,
+    jobs: &[Value],
+    agent: &str,
+    id: &str,
+    asker: Option<&str>,
+) -> Result<usize> {
+    match asker {
+        None => find(jobs, agent, id),
+        Some(who) => person::shared(core.conn(), agent, who)?.find(jobs, &paths.machine, id),
+    }
 }
 
 /// Changes the agent's list under the exclusive lock and writes it whole.

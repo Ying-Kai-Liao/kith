@@ -27,7 +27,7 @@ cat > "$T/bin/claude" <<'STUB'
 [[ $1 == plugin ]] && { echo '[]'; exit 0; }
 # KITH_STUB_HANG=FILE: starts a grandchild that outlives its parent, writes its pid to FILE, and never answers
 [[ -n ${KITH_STUB_HANG:-} ]] && { sleep 300 & echo $! > "$KITH_STUB_HANG"; wait; }
-printf '{"result":"pong from %s for %s ask=%s","session_id":"s1","total_cost_usd":0}' "$KITH_AGENT" "$KITH_PERSON" "${KITH_ASK_TOKEN:-none}"
+printf '{"result":"pong from %s for %s ask=%s%s","session_id":"s1","total_cost_usd":0}' "$KITH_AGENT" "$KITH_PERSON" "${KITH_ASK_TOKEN:-none}" "${KITH_RUN_ROUTINES:+ routines-key}"
 STUB
 chmod +x "$T/bin/claude"
 printf '#!/bin/sh\n[ "$1 $2 $3" = "memory hook --help" ] && echo "usage: kith memory hook <phase>"\nexit 0\n' > "$T/bin/kith-fake-host"; chmod +x "$T/bin/kith-fake-host"
@@ -69,6 +69,7 @@ loader = importlib.machinery.SourceFileLoader("kith_permit", sys.argv[1])
 spec = importlib.util.spec_from_loader("kith_permit", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
 print(kp.ask_helper({"agent": "helper", "task": "x"}, {}))' "$KERNEL/bin/kith-permit")" "guest's run only"
 has "the owner's ask token is not passed to the helper" "$(ask guest front helper "say pong" KITH_ASK_TOKEN=owner-secret)" "ask=none"
+expect "the key to the person's routine tools is not passed to the helper" "$(ask guest front helper "say pong" KITH_RUN_ROUTINES=chat-key)" "pong from helper for guest ask=none"
 has "a stranger with no membership is refused" "$(ask stranger front helper "say pong")" "may not use helper"
 
 # ask_helper starts only an installed agent this person may use, and refuses when it can't check. kith-ask is replaced by a

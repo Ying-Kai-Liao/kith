@@ -1543,6 +1543,20 @@ jobs:
             fi
           done
           [ "$failed" = 0 ] || { echo "$failed check(s) failed, see the ::error lines above"; exit 1; }
+      # The real Claude Code and the adapter the host runs it through, pinned: what a request carries is theirs to decide,
+      # against a fake API on localhost (no login, no model). The sandbox of a guest's run needs bubblewrap and socat.
+      - name: Guest context check (Claude Code 2.1.355, bash and Rust launches, the ACP adapter)
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          npm install --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.355 @agentclientprotocol/claude-agent-acp@0.119.2
+          for on in off on; do
+            echo "::group::KITH_LAUNCH_EXEC=$on"
+            KITH_LAUNCH_EXEC=$on CLAUDE_BIN="$RUNNER_TEMP/claude/node_modules/.bin/claude" \
+              KITH_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-guest-context-check \
+              --adapter "$RUNNER_TEMP/claude/node_modules/@agentclientprotocol/claude-agent-acp"
+            echo "::endgroup::"
+          done
 
   # Builds every test binary once and ships them as a nextest archive, so the shards below only run tests.
   host-build:

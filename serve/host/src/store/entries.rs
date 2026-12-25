@@ -217,6 +217,24 @@ impl Store {
         logged("attached uploads", read()).unwrap_or_default()
     }
 
+    /// The uploads (lowercase ids, newest first, each once) attached to a `user` message of the 1:1 chat `chat`, its
+    /// threads included. No gen filter: a 1:1's entries carry none.
+    pub fn chat_uploads(&self, chat: &str) -> Vec<String> {
+        let c = self.db.locked();
+        let read = || -> rusqlite::Result<Vec<String>> {
+            let mut st = c.prepare(
+                "SELECT lower(json_extract(a.value, '$.id'))
+                 FROM entries, json_each(json_extract(entries.data, '$.attachments')) a
+                 WHERE entries.bot_id = ?1 AND entries.kind = 'user'
+                 ORDER BY entries.seq DESC",
+            )?;
+            let rows = st.query_map(params![chat], |r| r.get::<_, Option<String>>(0))?;
+            let mut seen = std::collections::HashSet::new();
+            Ok(rows.filter_map(|r| r.ok().flatten()).filter(|id| seen.insert(id.clone())).collect())
+        };
+        logged("chat uploads", read()).unwrap_or_default()
+    }
+
     /// The gen of each of `ids` that has one (an unstamped entry is left out), in one read, for marking a page of a
     /// room's history for its owner.
     pub fn origin_gens(&self, ids: &[&str]) -> std::collections::HashMap<String, i64> {

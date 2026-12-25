@@ -1,0 +1,8 @@
+{
+  "method": "readFile",
+  "type": "UploadChunk",
+  "body": {
+    "data": "aGk=",
+    "size": 2
+  }
+}

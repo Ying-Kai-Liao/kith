@@ -711,6 +711,9 @@ impl Actor {
             let mut conn = super::launch::handshake(acp, rx, Duration::from_secs(180)).await?;
             conn.writer = Some(Proc::new(core.clone(), stub, pid, started, person, agent, seen));
             // The token the process runs with is the process's (a restart on the same launch keeps its grant).
+            if let (Some(grant), Some(pid)) = (&run_grant, conn.acp.pid()) {
+                grant.rebind_guest(pid).await;
+            }
             conn.run_grant = run_grant;
             self.conn = Some(conn);
             Ok(())
