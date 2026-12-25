@@ -375,6 +375,40 @@ fn a_guests_job_runs_directly_as_the_guest_with_its_own_outbox() {
 }
 
 #[test]
+fn a_one_time_job_is_told_to_always_send_and_stays_in_jobs_json_while_a_cron_job_keeps_its_text() {
+    const ALWAYS: &str = "always send a message";
+    const NOTHING: &str = "send nothing";
+    // Far enough ahead that the job is not due by the clock: the run is `runNow`, as a timed fire's launch is.
+    let once = json!({"type": "once", "at": 4_102_444_800_000i64});
+    let w = World::start(&json!([
+        {"id": "remind", "trigger": once, "task": "remind me"},
+        {"id": "nudge", "trigger": once, "task": "nudge sam", "person": "sam"},
+        {"id": "check", "cron": "0 8 * * *", "task": "check"}
+    ]));
+    w.set_child_env(&[]);
+    let jobs_file = w.folders.agents.join("house/jobs.json");
+
+    let (_, _, runs) = w.fire_and_run("remind");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].contains(ALWAYS) && !runs[0].contains(NOTHING), "{}", runs[0]);
+    let jobs: Value = serde_json::from_str(&std::fs::read_to_string(&jobs_file).unwrap()).unwrap();
+    assert!(jobs.as_array().unwrap().iter().any(|j| j["id"] == "remind" && j["trigger"] == once), "{jobs}");
+
+    let (_, _, runs) = w.fire_and_run("nudge");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].contains(ALWAYS) && !runs[0].contains(NOTHING), "{}", runs[0]);
+    let outbox = value_of(&runs[0], "KITH_RUN_OUTBOX").expect("a guest's run has an outbox");
+    let jobs: Value = serde_json::from_str(&std::fs::read_to_string(&jobs_file).unwrap()).unwrap();
+    assert!(jobs.as_array().unwrap().iter().any(|j| j["id"] == "nudge" && j["trigger"] == once), "{jobs}");
+    let _ = std::fs::remove_dir_all(&outbox);
+    let _ = std::fs::remove_file(format!("{outbox}.json"));
+
+    let (_, _, runs) = w.fire_and_run("check");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].contains(NOTHING) && !runs[0].contains(ALWAYS), "{}", runs[0]);
+}
+
+#[test]
 fn a_host_restarted_mid_run_leaves_the_run_writing_its_log_and_the_core_ends_the_claim_once_it_is_gone() {
     use crate::detached::run_door::spawn_cmd;
     use crate::detached::sched_launch::{Which, build};
