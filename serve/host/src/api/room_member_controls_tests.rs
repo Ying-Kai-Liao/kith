@@ -355,6 +355,7 @@ fn a_member_stop_covers_their_conversations_and_held_turns_not_an_owners_turn_au
             basis: None,
             author: author.to_owned(),
             reply,
+            routine: None,
         }
     };
     let own = OwnTurns { conversations: vec!["sams".into()], held_by: vec!["sam".into()] };

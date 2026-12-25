@@ -517,6 +517,10 @@ impl Actor {
                     if let Some(conversation) = &g.conversation {
                         e.data["conversation"] = conversation.clone().into();
                     }
+                    // A group routine's answer names its run: the room shows it as the routine's, and the repair finds it.
+                    if let Some(routine) = &g.routine {
+                        e.data["routine"] = routine.stamp();
+                    }
                     e.data["epoch"] = g.epoch.into();
                     if !crate::chat::group::current(&self.hub.store, &g.lane, g.epoch) {
                         e.data["late"] = true.into();
@@ -601,11 +605,15 @@ impl Actor {
             (_, "refusal") => self.notice("The agent declined to continue.", NoticeStyle::Info),
             _ => {}
         }
+        let routine_entry = reply_entry.clone();
         if let (Some(id), Some(text), "end_turn", false) = (reply_entry, &final_text, stop_reason.as_str(), stopped) {
             self.start_reply_card(id, text);
         }
         let failure = done.as_ref().err().filter(|_| !self.stop_requested);
         let failed = failure.is_some();
+        if let Some(start) = self.active_group.as_ref().and_then(|g| g.routine.as_ref()) {
+            start.finished(&self.hub, stopped, failed || stop_reason != "end_turn", routine_entry.as_deref());
+        }
         self.report_turn(stopped, failure, &stop_reason);
         if routine {
             let (status, detail) = if self.routine_timed_out {

@@ -193,6 +193,7 @@ pub(super) fn kick(hub: &Arc<Hub>, d: &Delivered) {
             basis: Some(basis),
             author: crate::chat::room_author::OWNER.into(),
             reply,
+            routine: None,
         };
         if let Err(error) = hub.send_cmd(&lead.id, Cmd::Group(turn)) {
             tracing::warn!(error = format!("{error:#}"), goal = %d.goal.id, "team: couldn't kick the lead");

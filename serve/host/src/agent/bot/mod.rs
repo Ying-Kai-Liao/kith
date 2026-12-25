@@ -48,6 +48,8 @@ mod writer_wait;
 
 pub(crate) use hq::background_env;
 pub(crate) use launch::{launch_commands, select_model, start_agent, system_prompt};
+#[cfg(test)]
+pub(crate) use room_turn::live_check;
 pub(crate) use room_turn::session_owner;
 
 use crate::agent::acp::{self, Acp, Incoming};
