@@ -3435,3 +3435,7 @@ mod cross_engine_tests;
 #[cfg(test)]
 #[path = "writer_wake_wider_tests.rs"]
 mod wake_wider_tests;
+
+#[cfg(test)]
+#[path = "writer_isolated_wider_tests.rs"]
+mod isolated_wider_tests;

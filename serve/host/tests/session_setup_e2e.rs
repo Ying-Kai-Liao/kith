@@ -411,3 +411,52 @@ async fn a_failed_mode_step_on_a_backup_keeps_the_agents_own_session() {
     let (loaded, _) = set_up_then_prompted(&s.calls("primary", from), "load", &[]);
     assert_eq!(loaded, own);
 }
+
+/// The main account and the default login's session: the new account's first session is refused as wider. The old id
+/// stays, also over a restart of the host, so the session that goes through later is told the earlier messages.
+#[tokio::test]
+async fn a_refused_session_after_an_account_change_is_still_told_later() {
+    let mut s = start(&[], &[]).await;
+    s.ask("remember the blue door").await;
+    std::fs::write(s.home.join("main"), "claude:home").unwrap();
+    s.modes(&json!({"new": "bypassPermissions", "refuse": true}));
+    let from = s.reload().await;
+    let said = "so the request was not run.";
+    for (n, text) in [(1, "one"), (2, "two")] {
+        s.ask_and_fail(text).await;
+        assert_eq!(s.notices(said).await, n);
+        assert_eq!(s.notices("main account changed").await, 0);
+    }
+    assert_eq!(names(&s.calls("claude:home", from)), ["new", "mode=default", "new", "mode=default"]);
+
+    s.modes(&json!({}));
+    let from = s.reload().await;
+    s.ask("three").await;
+    assert_eq!(names(&s.calls("claude:home", from)), ["new", "prompt"]);
+    let prompt = &s.prompts("claude:home", from)[0];
+    assert!(prompt.contains("main account changed") && prompt.contains("remember the blue door"), "{prompt}");
+    assert_eq!(s.notices("main account changed").await, 1);
+}
+
+/// The same when the engine changed and the set-up of the new, non-Claude session failed.
+#[tokio::test]
+async fn a_failed_setup_after_an_engine_change_is_still_told_later() {
+    let mut s = start(&[], &[]).await;
+    s.ask("remember the blue door").await;
+    for (name, value) in CODEX {
+        std::fs::write(s.home.join(name), value).unwrap();
+    }
+    std::fs::write(s.home.join("die"), "codex").unwrap();
+    s.reload().await;
+    s.ask_and_fail("one").await;
+    assert_eq!(s.notices("main account changed").await, 0);
+
+    std::fs::remove_file(s.home.join("die")).unwrap();
+    let from = s.requests().len();
+    s.ask("two").await;
+    let calls = s.calls("codex", from);
+    assert_eq!(names(&calls), ["new", "mode=read-only", "model=gpt-a", "reasoning_effort=max", "prompt"], "{calls:?}");
+    let prompt = &s.prompts("codex", from)[0];
+    assert!(prompt.contains("main account changed") && prompt.contains("remember the blue door"), "{prompt}");
+    assert_eq!(s.notices("main account changed").await, 1);
+}
