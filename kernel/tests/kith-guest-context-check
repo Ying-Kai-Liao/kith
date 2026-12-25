@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""kith-guest-context-check — a run for anyone but the owner starts with only its own context.
+
+A tree with a marker in every place Claude Code takes context from (CLAUDE.md, rules, settings and their hooks, skills,
+agents, commands, git, the account's email), around the agents folder and in a shared project. The real kernel launches the
+real Claude Code against a fake Messages API on localhost, for a guest and for the owner, and what each request carried and
+which hooks ran are compared: none of the markers reach a guest, and the same ones do reach the owner (the control: a check
+that captured nothing fails). No account, no model, no network but localhost. Throwaway HOME.
+
+    KITH_BIN=path/to/kith kernel/tests/kith-guest-context-check [--adapter DIR]
+
+Needs `claude` (CLAUDE_BIN, else on PATH) at the version below, and a built kith program (KITH_BIN). `--adapter DIR` is an
+installed @agentclientprotocol/claude-agent-acp package: the host's session options are then also driven through it.
+KITH_LAUNCH_EXEC=off runs the bash launch (`kernel/bin/kith`): a copy of the kernel with `launch-exec` switched off, as
+kith-direct-lock-check does. Anything else runs what the checkout switches on, the program's launch. A claude of another version: KITH_ANY_CLAUDE=1.
+"""
+import http.server
+import json
+import os
+import pathlib
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+
+VERSION = "2.1.355"
+EMAIL = "mark-email@example.com"
+KERNEL = pathlib.Path(__file__).resolve().parent.parent
+ROOT = KERNEL.parent
+MARKER = re.compile(r"MARK_[A-Z_]+|markbranch|gitStatus|mark-email")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+bodies = []
+fails = 0
+
+
+def expect(name, ok, detail=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok or not detail else f"\n     {detail}"))
+    fails += 0 if ok else 1
+
+
+class Api(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def do_GET(self):
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        if "/v1/messages" not in self.path or "count" in self.path:
+            self.send_response(404)
+            self.end_headers()
+            return
+        request = json.loads(body)
+        # What the model is given. Claude Code's server-side permission classifier (auto mode) is also sent the folder's
+        # git state, beside the conversation and not in it.
+        for guard in request.get("safeguards") or []:
+            guard.get("classifier_context", {}).pop("git_state", None)
+        bodies.append(json.dumps(request))
+        events = [
+            ("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "model": "claude-sonnet-5",
+                                           "content": [], "stop_reason": None,
+                                           "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+            ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "ok"}}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+            ("message_stop", {}),
+        ]
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        for name, data in events:
+            self.wfile.write(f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n".encode())
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def settings(path, name, log):
+    """A settings file with an allow rule and a hook that says it was read."""
+    put(path, json.dumps({
+        "permissions": {"allow": [f"Bash(mark_{name}:*)"]},
+        "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"echo {name} >> '{log}'"}]}]},
+    }))
+
+
+def mark(path, name):
+    put(path, f"MARK_{name}\n")
+
+
+def described(path, name, kind):
+    """A skill, agent or command: its description is what a request lists."""
+    put(path, f"---\nname: {kind}\ndescription: MARK_{name}\n---\nMARK_{name}\n")
+
+
+def git(cwd, *args, env):
+    subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def repo(path, env):
+    git(path, "init", "-q", "-b", "markbranch", env=env)
+    git(path, "config", "user.name", "MARK_GITUSER", env=env)
+    git(path, "config", "user.email", "git@example.com", env=env)
+    git(path, "add", "-A", env=env)
+    git(path, "commit", "-q", "-m", "MARK_COMMIT", env=env)
+
+
+class Tree:
+    def __init__(self, t, claude, port):
+        self.t = t
+        self.log = t / "hooks.log"
+        self.home, self.kith, self.shared = t / "home", t / "repo", t / "shared"
+        self.state = t / "state"
+        self.agents = self.kith / "agents"
+        self.a = self.agents / "a"
+        self.guest = self.a / "files/people/guest"
+        (t / "bin").mkdir()
+        (t / "bin/claude").symlink_to(claude)
+        self.env = {
+            "PATH": f"{t / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "TMPDIR": str(t / "tmp"),
+            "TERM": "dumb",
+            "KITH_HOME": str(self.kith),
+            "KITH_STATE": str(self.state),
+            "KITH_AUTH": str(t / "auth.json"),
+            "KITH_BIN": os.environ["KITH_BIN"],
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
+            "CLAUDE_CODE_OAUTH_TOKEN": "dummy",
+            "DISABLE_AUTOUPDATER": "1",
+            "DISABLE_TELEMETRY": "1",
+            # What an owner's shell may hold: none of it reaches a guest's run.
+            "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+            "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "0",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
+        }
+        self.kernel = KERNEL
+        if os.environ.get("KITH_LAUNCH_EXEC") == "off":
+            # Not `<t>/kernel`: a state folder named `state` beside a `kernel/` is read as the old layout, not as KITH_STATE.
+            self.kernel = t / "off/kernel"
+            shutil.copytree(KERNEL, self.kernel, symlinks=True)
+            switched = self.kernel / "lib/core-switched.txt"
+            text = switched.read_text()
+            if "\nlaunch-exec\t" not in text:
+                sys.exit("FAIL core-switched.txt has no launch-exec line to switch off")
+            switched.write_text(text.replace("\nlaunch-exec\t", "\n#launch-exec\t"))
+        for d in (t / "tmp", self.state / "projects"):
+            d.mkdir(parents=True)
+        self.build()
+
+    def build(self):
+        for agent in ("a", "b"):
+            put(self.agents / agent / "role/agent.md", f"---\nname: {agent}\ndescription: t\n---\nYou are {agent}.\n")
+            put(self.agents / agent / "role/settings.json", json.dumps({"permissions": {"allow": []}}))
+        auth = str(self.kernel / "bin/kith-auth")
+        for args in (("person", "kai", "owner"), ("person", "guest", "name=Guest"),
+                     ("member", "a", "guest", "mode=default", "helpers=b"), ("member", "b", "guest", "mode=default")):
+            out = self.run(auth, *args)
+            if out.returncode:
+                sys.exit(f"kith-auth {' '.join(args)}: {out.stdout}{out.stderr}")
+        user = self.home / ".claude"
+        mark(user / "CLAUDE.md", "USER")
+        mark(user / "rules/r.md", "USER_RULE")
+        described(user / "skills/uskill/SKILL.md", "USER_SKILL", "uskill")
+        described(user / "agents/ua.md", "USER_AGENT", "ua")
+        described(user / "commands/uc.md", "USER_COMMAND", "uc")
+        settings(user / "settings.json", "user", self.log)
+        put(self.home / ".claude.json", json.dumps({
+            "hasCompletedOnboarding": True,
+            "oauthAccount": {"emailAddress": EMAIL, "accountUuid": "00000000-0000-4000-8000-000000000001",
+                             "organizationUuid": "00000000-0000-4000-8000-000000000002"},
+        }))
+        for base, tag in ((self.kith, "ROOT"), (self.shared, "SHARED")):
+            mark(base / "CLAUDE.md", f"{tag}_MD")
+            mark(base / "CLAUDE.local.md", f"{tag}_LOCAL_MD")
+            mark(base / ".claude/CLAUDE.md", f"{tag}_DOT_MD")
+            mark(base / ".claude/rules/r.md", f"{tag}_RULE")
+            described(base / ".claude" / "skills" / "pskill/SKILL.md", f"{tag}_SKILL", "pskill")
+            described(base / ".claude/agents/pa.md", f"{tag}_AGENT", "pa")
+            described(base / ".claude/commands/pc.md", f"{tag}_COMMAND", "pc")
+            settings(base / ".claude/settings.json", f"{tag.lower()}_project", self.log)
+            settings(base / ".claude/settings.local.json", f"{tag.lower()}_local", self.log)
+        mark(self.agents / "CLAUDE.md", "AGENTS_MD")
+        mark(self.agents / ".claude/rules/r.md", "AGENTS_RULE")
+        settings(self.agents / ".claude/settings.local.json", "agents_local", self.log)
+        mark(self.guest / "CLAUDE.md", "GUEST_MD")
+        settings(self.guest / ".claude/settings.local.json", "guest_local", self.log)
+        # A folder every run is given with --add-dir.
+        mark(self.a / "memory/shared/CLAUDE.md", "ADDED_MD")
+        described(self.a / "memory/shared/.claude" / "skills" / "addskill/SKILL.md", "ADDED_SKILL", "addskill")
+        repo(self.kith, self.env)
+        repo(self.shared, self.env)
+        self.run(str(self.kernel / "bin/project-id"), "--register", "shared", str(self.shared))
+        for args in (("marketplace", "add", str(ROOT)), ("install", "kith@kith")):
+            out = self.run("claude", "plugin", *args)
+            if out.returncode:
+                sys.exit(f"could not install the plugin: {out.stdout}{out.stderr}")
+
+    def run(self, *argv, cwd=None, **env):
+        return subprocess.run(argv, cwd=cwd or self.t, env={**self.env, **env}, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=180)
+
+    def kithrun(self, *args, cwd=None, agent="a", **env):
+        """One run through the kernel: its output, what its requests carried and the hooks that ran."""
+        bodies.clear()
+        self.log.write_text("")
+        out = self.run(str(self.kernel / "bin/kith"), agent, *args, cwd=cwd or self.guest, **env)
+        return out, "\n".join(bodies), set(self.log.read_text().split())
+
+    def marked(self):
+        d = self.state / "isolated-sessions"
+        return {p.name for p in d.iterdir()} if d.is_dir() else set()
+
+
+def found(request):
+    return sorted(set(MARKER.findall(request)))
+
+
+def isolated(name, result):
+    out, request, hooks = result
+    expect(f"{name}: a request was captured", bool(request), f"exit {out.returncode}: {out.stderr[-1500:]}")
+    expect(f"{name}: no marker reaches the run", not found(request), f"carried {found(request)}")
+    expect(f"{name}: no settings file's hook ran", not hooks, f"ran {sorted(hooks)}")
+
+
+def control(name, result, marks, ran):
+    out, request, hooks = result
+    expect(f"{name}: a request was captured", bool(request), f"exit {out.returncode}: {out.stderr[-1500:]}")
+    missing = [m for m in marks if m not in request]
+    expect(f"{name} (control): the markers do reach the owner", not missing, f"missing {missing}")
+    expect(f"{name} (control): the settings' hooks ran", ran <= hooks, f"ran {sorted(hooks)}")
+
+
+def kernel_runs(tree):
+    owner = tree.kithrun("hi")
+    control("owner", owner, ["MARK_USER", "MARK_ROOT_MD", "MARK_ROOT_LOCAL_MD", "MARK_AGENTS_MD", "MARK_GUEST_MD",
+                             "MARK_USER_SKILL", "markbranch", "gitStatus", EMAIL],
+            {"user", "guest_local"})
+    guest = tree.kithrun("hi", KITH_PERSON="guest")
+    isolated("guest", guest)
+    expect("guest: told not to reveal account details", "Never reveal account details" in guest[1])
+    isolated("bot guest of the owner's flags", tree.kithrun(
+        "hi", KITH_PERSON="guest", KITH_CLAUDE_ARGS=f"--setting-sources user,project,local --add-dir {tree.shared}"))
+    isolated("guest's helper", tree.kithrun("hi", agent="b", KITH_PERSON="guest", KITH_AGENT="a"))
+
+    # A project the owner shared: the run works there, and its CLAUDE.md is not loaded by itself.
+    owner = tree.kithrun("-p", "shared", "hi", cwd=tree.shared)
+    control("owner in a project", owner, ["MARK_SHARED_MD", "MARK_SHARED_LOCAL_MD"], {"shared_project", "shared_local"})
+    guest = tree.kithrun("-p", "shared", "hi", cwd=tree.shared, KITH_PERSON="guest")
+    isolated("guest in a shared project", guest)
+    expect("guest in a shared project: it works in the project", str(tree.shared) in guest[1])
+
+    # A session that did not begin isolated: its transcript holds what it loaded.
+    old = "11111111-2222-4333-8444-555555555555"
+    bodies.clear()
+    tree.run("claude", "-p", "hi", "--session-id", old, cwd=tree.guest)
+    expect("old session: made with everything loaded", "MARK_ROOT_MD" in "\n".join(bodies))
+    db = sqlite3.connect(tree.state / "cost.db")
+    db.execute("insert into runs (session, agent, person) values (?, 'a', 'guest')", (old,))
+    db.commit()
+    db.close()
+    out, request, hooks = tree.kithrun("again", KITH_PERSON="guest", KITH_RESUME=old)
+    isolated("guest resuming a session with no mark", (out, request, hooks))
+    expect("guest resuming a session with no mark: a new one starts",
+           f"session {old} cannot be continued" in out.stderr, out.stderr[-800:])
+    # The control: the same resume, marked, carries what the transcript holds.
+    (tree.state / "isolated-sessions").mkdir(exist_ok=True)
+    (tree.state / "isolated-sessions" / old).touch()
+    _, request, _ = tree.kithrun("again", KITH_PERSON="guest", KITH_RESUME=old)
+    expect("control: a resume of that transcript would carry its markers", "MARK_ROOT_MD" in request, found(request))
+
+    # A session an isolated run began is continued, until a run that is not isolated takes it.
+    before = tree.marked()
+    tree.kithrun("first-turn-words", KITH_PERSON="guest")
+    new = tree.marked() - before
+    expect("a guest's new session is marked", len(new) == 1, str(new))
+    sid = next(iter(new), "")
+    out, request, _ = tree.kithrun("again", KITH_PERSON="guest", KITH_RESUME=sid)
+    expect("a marked session is continued", "first-turn-words" in request, out.stderr[-800:])
+    isolated("guest continuing its own session", (out, request, set()))
+    tree.kithrun("-p", "shared", "hi")  # an owner run, unrelated
+    tree.run(str(tree.kernel / "bin/kith"), "a", "hi", cwd=tree.guest, KITH_RESUME=sid)
+    expect("an owner's run of that session takes the mark away", sid not in tree.marked())
+
+
+def adapter_runs(tree, adapter):
+    """The host's session options through the ACP adapter: an empty `settingSources` reaches Claude Code as one."""
+    out = tree.run(str(tree.kernel / "bin/kith"), "a", "--launch-json", cwd=tree.guest, KITH_PERSON="guest")
+    launch = json.loads(out.stdout)
+    for name, isolate in (("adapter, guest", True), ("adapter, control without the option", False)):
+        bodies.clear()
+        tree.log.write_text("")
+        options = {"settings": launch["settings"], "strictMcpConfig": True,
+                   "additionalDirectories": launch["add_dirs"]}
+        if isolate:
+            # What `Launch::meta` adds (serve/host/src/agent/hq.rs, whose test names these).
+            options["settingSources"] = []
+            options["env"] = {"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "0",
+                              "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                              "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"}
+        env = {**tree.env, **launch["env"], "CLAUDE_CODE_EXECUTABLE": str(tree.t / "bin/claude")}
+        err = acp(tree, adapter, env, {"systemPrompt": {"append": launch["system_prompt"]},
+                                       "claudeCode": {"options": options}})
+        request, hooks = "\n".join(bodies), set(tree.log.read_text().split())
+        if isolate:
+            isolated(name, (subprocess.CompletedProcess([], 0, "", err), request, hooks))
+        else:
+            expect(f"{name}: the markers reach the session", "MARK_ROOT_MD" in request and "user" in hooks,
+                   f"{found(request)} {sorted(hooks)} {err[-800:]}")
+
+
+def acp(tree, adapter, env, meta):
+    """One session and one prompt over ACP; the adapter's stderr."""
+    entry = json.loads((adapter / "package.json").read_text())["bin"]
+    entry = entry if isinstance(entry, str) else next(iter(entry.values()))
+    log = tree.t / "adapter.log"
+    with log.open("w") as err:
+        p = subprocess.Popen(["node", str(adapter / entry)], cwd=tree.guest, env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=err, text=True)
+        timer = threading.Timer(120, p.kill)
+        timer.start()
+
+        def call(n, method, params):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n")
+            p.stdin.flush()
+            for line in p.stdout:
+                msg = json.loads(line)
+                if msg.get("id") == n and "method" not in msg:
+                    if "error" in msg:
+                        print(f"     adapter refused {method}: {msg['error']}")
+                    return msg.get("result") or {}
+            return {}
+
+        try:
+            call(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+            sid = call(2, "session/new", {"cwd": str(tree.guest), "mcpServers": [], "_meta": meta}).get("sessionId")
+            if sid:
+                call(3, "session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "hi"}]})
+        finally:
+            timer.cancel()
+            p.kill()
+            p.wait()
+    return log.read_text()
+
+
+def main():
+    claude = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
+    if not claude:
+        sys.exit("FAIL no claude (CLAUDE_BIN or PATH)")
+    if not os.access(os.environ.get("KITH_BIN", ""), os.X_OK):
+        sys.exit("FAIL KITH_BIN names no kith program")
+    version = subprocess.run([claude, "--version"], capture_output=True, text=True).stdout
+    if VERSION not in version and os.environ.get("KITH_ANY_CLAUDE") != "1":
+        sys.exit(f"FAIL claude is {version.strip()}, this check is for {VERSION} (KITH_ANY_CLAUDE=1 to try another)")
+    adapter = pathlib.Path(sys.argv[2]).resolve() if sys.argv[1:2] == ["--adapter"] else None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Claude Code reads no CLAUDE.md inside its own temp folders, so the tree is not under one.
+    base = os.environ.get("KITH_CHECK_TMP") or "/tmp"
+    with tempfile.TemporaryDirectory(prefix="kgc-", dir=base) as t:
+        tree = Tree(pathlib.Path(t).resolve(), os.path.realpath(claude), server.server_port)
+        kernel_runs(tree)
+        if adapter:
+            adapter_runs(tree, adapter)
+    server.shutdown()
+    print("all passed" if not fails else f"{fails} failed")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

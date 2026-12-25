@@ -41,6 +41,8 @@ mod team;
 mod turn;
 mod updates;
 mod writer;
+#[cfg(test)]
+pub(crate) use writer::use_core_for_test;
 pub(crate) use writer::{Pulled, core as writer_core};
 mod writer_turn;
 mod writer_wait;

@@ -49,7 +49,11 @@ def launch(agent):
         tools = []
     env = {"KITH_AGENT": agent, "HQ_AGENT": agent, "KITH_VIA": via, "HQ_VIA": via, "KITH_MODEL": model,
            "HQ_MODEL": model, "KITH_PROVIDER": "claude", "KITH_ACCOUNT": "", "KITH_ACCOUNT_ID": account,
-           "KITH_BACKUP": ""}
+           "KITH_BACKUP": "", "KITH_OWNER": "0" if os.environ.get("KITH_PERSON") else "1"}
+    # A unit test's marks of isolated sessions stay in its own folder, beside the agent's. With `STUB_AGENTS_HOME` a
+    # folder there would read as one more agent, so those runs use the host's.
+    if not os.environ.get("STUB_AGENTS_HOME"):
+        env["KITH_MACHINE"] = os.path.join(os.path.dirname(home), "machine")
     print(json.dumps({
         "version": 1, "agent": agent, "agent_version": "v1", "harness": "claude", "cwd": home,
         "backup": None, "provider": "claude", "account": None, "account_id": account, "env": env,

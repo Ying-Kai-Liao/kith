@@ -364,39 +364,19 @@ impl Acp {
             let pending = pending.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
+                // Codex's capability-root warnings come out of the agent's text here, before anyone sees it.
+                let mut noise = crate::noise::Chunks::default();
                 while let Ok(Some(line)) = lines.next_line().await {
                     let Ok(msg) = serde_json::from_str::<Value>(&line) else {
                         tracing::debug!(target: "agent", stdout = %line, "ignoring non-JSON output");
                         continue;
                     };
-                    let method = msg["method"].as_str().map(str::to_owned);
-                    match (method, msg.get("id").cloned()) {
-                        (Some(method), Some(id)) if !id.is_null() => {
-                            let _ = tx.send(Incoming::Request {
-                                id,
-                                method,
-                                params: msg["params"].clone(),
-                            });
-                        }
-                        (Some(method), _) => {
-                            let _ = tx.send(Incoming::Notification {
-                                method,
-                                params: msg["params"].clone(),
-                            });
-                        }
-                        (None, Some(id)) => {
-                            if let Some(id) = id.as_i64()
-                                && let Some(waiter) = pending.locked().remove(&id)
-                            {
-                                let res = match msg.get("error") {
-                                    Some(err) => Err(err.clone()),
-                                    None => Ok(msg["result"].clone()),
-                                };
-                                let _ = waiter.send(res);
-                            }
-                        }
-                        _ => {}
+                    for msg in noise.pass(msg) {
+                        route(&tx, &pending, &msg);
                     }
+                }
+                for msg in noise.drain() {
+                    route(&tx, &pending, &msg);
                 }
                 // Stdout can hit EOF before the last stderr lines are read (it does on Linux): let the
                 // stderr reader finish so the tail says why the process died. Bounded, since a
@@ -541,6 +521,38 @@ async fn outlived(pid: u32, deadline: Instant) -> bool {
 #[allow(clippy::unused_async)] // the Unix check's signature
 async fn outlived(_pid: u32, _deadline: Instant) -> bool {
     false
+}
+
+/// One message from the agent to where it goes: a request or notification to the queue, a response to its waiter.
+fn route(tx: &mpsc::UnboundedSender<Incoming>, pending: &Pending, msg: &Value) {
+    let method = msg["method"].as_str().map(str::to_owned);
+    match (method, msg.get("id").cloned()) {
+        (Some(method), Some(id)) if !id.is_null() => {
+            let _ = tx.send(Incoming::Request {
+                id,
+                method,
+                params: msg["params"].clone(),
+            });
+        }
+        (Some(method), _) => {
+            let _ = tx.send(Incoming::Notification {
+                method,
+                params: msg["params"].clone(),
+            });
+        }
+        (None, Some(id)) => {
+            if let Some(id) = id.as_i64()
+                && let Some(waiter) = pending.locked().remove(&id)
+            {
+                let res = match msg.get("error") {
+                    Some(err) => Err(err.clone()),
+                    None => Ok(msg["result"].clone()),
+                };
+                let _ = waiter.send(res);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Plain-text rendering of an ACP content block list / tool-call content list.

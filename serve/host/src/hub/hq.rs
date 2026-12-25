@@ -48,6 +48,7 @@ pub fn start(hub: &Arc<Hub>) {
         return;
     }
     crate::remote::members::start_mirror(hub);
+    crate::api::invite_undo::start(hub);
     let hub = hub.clone();
     tokio::spawn(async move {
         loop {

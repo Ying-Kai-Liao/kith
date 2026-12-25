@@ -8,6 +8,7 @@ import { useModel } from '../../lib/observable'
 import type { BotStore } from '../../store/bot-store'
 import { shareDepsFor } from '../../store/people-cloud'
 import { ShareModel, type ShareDeps } from '../../store/share-agents'
+import { sharedSwitchNote } from '../../store/guest-routines'
 import { AgentFace } from './AgentFace'
 import { InkButton, LevelLine, Tick } from './Ink'
 import './people.css'
@@ -19,7 +20,8 @@ export function ShareNote({ share, name }: { share: ShareModel; name: string }) 
   if (phase.kind === 'failed') return <Text size="footnote" tone="secondary" role="status">{phase.text}</Text>
   if (phase.kind === 'shared') {
     const line = phase.result.sent ? `Shared with ${name}.` : `Shared with ${name}. The card sends when the cloud is reachable.`
-    return <Text size="footnote" tone="secondary" role="status">{phase.accountsFailed ? `${line} Couldn't turn on ${name}'s accounts. Try again from ${name}'s page.` : line}</Text>
+    const missed = sharedSwitchNote(name, !!phase.routinesFailed, !!phase.accountsFailed)
+    return <Text size="footnote" tone="secondary" role="status">{missed ? `${line} ${missed}` : line}</Text>
   }
   return null
 }

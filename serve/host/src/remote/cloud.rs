@@ -1476,6 +1476,10 @@ pub async fn post<B: Serialize>(hub: &Hub, path: &str, body: &B) -> Result<Value
     call(hub, &base(hub)?, Method::POST, path, Some(&serde_json::to_value(body)?)).await
 }
 
+pub async fn get(hub: &Hub, path: &str) -> Result<Value> {
+    call(hub, &base(hub)?, Method::GET, path, None).await
+}
+
 /// Whether `e` is the cloud answering with `status`.
 pub fn refused_with(e: &anyhow::Error, status: u16) -> bool {
     cloud_status_of(e) == Some(status)

@@ -1,0 +1,4 @@
+\* a guest's job under their share: the owner switches, unshares and shares again (3 changes)
+Routine = TRUE
+MaxShareActs = 3
+ShareGate = FALSE

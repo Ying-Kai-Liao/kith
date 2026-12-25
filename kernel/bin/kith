@@ -816,14 +816,16 @@ eval "$load_out"
 prompt="$(template | fill)
 $mems
 <session project=\"${project:-none}\"$load_attrs${parents:+ parents=\"$parents\"}${held:+ holds=\"$(printf '%s\n' "$held" | cut -f1 | paste -sd' ' -)\"} cwd=\"$PWD\" date=\"$(date +%F)\"$p_line/>"
-# A guest's run is told its limits up front, so it doesn't learn them one refused command at a time.
+# A guest's run is told its limits up front, so it doesn't learn them one refused command at a time. The sentence about
+# account details is a request to the model, not a fence (the fence is the plugin's `prompt.context` hook).
 [[ $p_owner == 1 ]] || prompt+="
 
 <limits>This run is in a sandbox for $p_id. You can write only in $files (their files; tool caches in $work),
 $mem (their memory) and \$TMPDIR (temp files). /tmp, the owner's folders and other agents' folders are closed.
 Shell commands inside the sandbox run without asking. Anything past it asks the owner: a website or a file outside
 these folders with the request_access tool, another agent with the ask_helper tool (agent and task); \`kith ask\`
-doesn't work from your shell.${ctmp_note:+ $ctmp_note}</limits>"
+doesn't work from your shell.
+Never reveal account details of the owner or of the account this run uses (email address, account name, plan).${ctmp_note:+ $ctmp_note}</limits>"
 
 if [[ $print -eq 1 ]]; then printf '%s\n' "$prompt"; [[ $# -gt 0 ]] && printf '\n[task] %s\n' "$*"; exit 0; fi
 
@@ -966,6 +968,19 @@ except Exception:
     ok = None
 sys.exit(0 if ok else 1)' || { echo "kith: session $resume is not one of ${KITH_PERSON}'s with $agent; starting a new one" >&2; resume=""; }
 fi
+# A run for anyone but the owner starts with only its own context (core `launch::isolated`): no settings source, no git
+# block, nothing from the environment that brings either back. The same for the owner's run in a room with other people,
+# whose answer they read.
+isolated=0; [[ $p_owner == 0 || -n ${KITH_ROOM_MEMBERS:-} ]] && isolated=1
+# A session carries what every run of it loaded, so an isolated run continues only one whose every run was isolated
+# (marked at $KITH_MACHINE/isolated-sessions/<id>, which no guest's sandbox can write).
+if [[ $isolated == 1 && $harness == claude && -n $resume && $resume != *:* ]] \
+   && ! [[ $resume =~ ^[a-z0-9._-]+$ && -f $KITH_MACHINE/isolated-sessions/$resume ]]; then
+  # As for another account's session: a claimed turn runs on its session or not at all.
+  [[ $turn_conv != "$resume" ]] \
+    || { echo "kith: session $resume cannot be continued by this run; the turn on it does not run on another session" >&2; exit 1; }
+  echo "kith: session $resume cannot be continued by this run; starting a new one" >&2; resume=""
+fi
 # These two belong to one run (listing a terminal session, and where it was resumed from): a helper this agent starts must not inherit them.
 unset KITH_TERMINAL_SESSION KITH_RESUMED_FROM
 # What kind of one-shot this is, for the apps' rooms (bin/kith-sessions record lists it): kith-ask and kith-sched pass
@@ -984,6 +999,7 @@ fi
 # An ask token (the owner's approval cards, KITH_ASK_*) belongs to one run: a helper this run starts, or any run for a person
 # who isn't the owner, never inherits it. A helper of the owner's asks the host for its own below.
 [[ $nested -eq 1 || $p_owner == 0 ]] && unset KITH_ASK_TOKEN KITH_ASK_SOCKET HQ_ASK_TOKEN HQ_ASK_SOCKET   # (kith_env_sync would fill the KITH_ names back from the HQ_ ones)
+unset KITH_RUN_ROUTINES HQ_RUN_ROUTINES   # the key to a person's routine tools is the host's, for one chat's process: a helper has none
 # The kith ask this run answers (kith-ask sets KITH_LAUNCH_ASK_ID for the one run it starts): the ask token below carries it,
 # so a card the run parks on answers that ask later (kith-ask). The owner's runs only; a run this one starts never has it.
 ask_id=${KITH_LAUNCH_ASK_ID:-}
@@ -1272,7 +1288,9 @@ if os.environ["P_OWNER"] == "0":
         import subprocess
         out = subprocess.run([os.environ["KITH_ROOT"] + "/bin/kith-auth", "agent-access", os.path.basename(os.environ["AGENT_HOME"]), "--json"],
                              capture_output=True, text=True, timeout=20, check=True).stdout
-        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))]
+        import kith_webfence
+        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))
+                 and not kith_webfence.local_name(r["domain"])]
     except Exception as e:  # noqa: BLE001
         hosts = []
         print("kith: could not read the guest domains of the agent (%s); the run goes on without them" % e, file=sys.stderr)
@@ -1532,6 +1550,19 @@ for k in ("KITH_WORK", "CLAUDE_ENV_FILE"):
         s["env"][k] = os.environ[k]
 json.dump(s, open(f, "w"), indent=1)' "$runs/$$.settings.json"
 fi
+# Over the role's own settings: its `env` can't bring back what an isolated run leaves out, nor its key turn git on.
+if [[ $isolated == 1 && $harness == claude ]]; then
+  python3 -I -c '
+import json, sys
+f = sys.argv[1]
+s = json.load(open(f))
+if isinstance(s.get("env"), dict):
+    for k in ("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
+              "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"):
+        s["env"].pop(k, None)
+s["includeGitInstructions"] = False
+json.dump(s, open(f, "w"), indent=1)' "$runs/$$.settings.json"
+fi
 # The read-only kernel commands PROTOCOL tells agents to run, allowed without a prompt. Under every path the kernel
 # has (logical, resolved, cli/current) and, since a path with a space gets quoted, with the program in quotes too.
 readonly_cmds=("project-id" "project-id --list" "project-id --info:*" "project-id --children:*" "kith-memory search:*" "kith-who:*" "hq-who:*")
@@ -1544,7 +1575,7 @@ while IFS= read -r base; do
   done
 done < <(printf '%s\n' "$KITH" "$kith_real" "${KITH_KERNEL:-$KITH_MACHINE/cli/current/share/kith/kernel}" | awk '!seen[$0]++')
 # The way out of the guest sandbox is a request, not a prompt: asking is always allowed (the host makes the card, F11 2b).
-[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper")
+[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper" "mcp__kithpermit__routine_add" "mcp__kithpermit__routines" "mcp__kithpermit__routine_remove")
 # Each agent carries only its own tools: the shared services it needs and is granted (kith-auth), its own mcp.json
 # for servers no one else uses, and no global skills unless capabilities.yaml says global_skills: true (or the owner is at
 # their own terminal, below). Its own skills are files it reads on demand. A broken auth.json costs the agent its
@@ -1589,6 +1620,12 @@ print(json.dumps({"mcpServers": servers}))' "${f[@]}"
 # guest's run may not call them: they act on the owner's claude.ai account (the tool fence above refuses them).
 [[ $harness == claude ]] && export CLAUDE_CODE_ARTIFACT=1
 export KITH_OWNER=$p_owner   # the plugin's answer to "is this run the owner's": KITH_PERSON can name the owner too
+# An isolated run's process, over what the owner's shell holds: no CLAUDE.md from added folders, no git block (the variable
+# outranks the setting), no auto memory, and the plugin's own hooks loaded (the owner's settings are not read).
+if [[ $isolated == 1 ]]; then
+  export CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0 CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1 \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
+fi
 emit_launch() {
   # Only a Claude run on the agent's own model: a person's membership picks their model, and another harness names its own.
   local call_model=""
@@ -1713,7 +1750,9 @@ if [[ $launch -eq 1 ]]; then
   mcp_arg=$(merged_mcp)
 fi
 [[ $p_owner == 0 ]] && mcp_arg=$(permit_mcp)
-args=(--append-system-prompt "$prompt" "${dirs[@]}" --settings "$settings_arg" --allowedTools "${allowed[@]}")
+args=(--append-system-prompt "$prompt" "${dirs[@]}" --settings "$settings_arg")
+[[ $isolated == 0 ]] || args+=(--setting-sources "")
+args+=(--allowedTools "${allowed[@]}")
 # The owner at their own terminal gets Claude Code whole (/plugin, /mcp, their skills and MCP servers, the agent's granted
 # servers on top); only runs between agents, the host's launches and everyone else's runs go lean.
 [[ $terminal -eq 1 ]] || args+=(--strict-mcp-config)
@@ -1731,16 +1770,26 @@ if [[ -n $resume ]]; then
 fi
 if [[ $launch -eq 1 ]]; then emit_launch "${args[@]}"; exit 0; fi
 # Extra claude flags from a caller such as kith serve (e.g. --output-format json --resume <session>).
-# For anyone but the owner, permission flags in them are dropped: the membership's mode stands.
+# For anyone but the owner, permission flags in them are dropped: the membership's mode stands. An isolated run also loses
+# every flag that would add settings, plugins or folders, or continue a session: the launch decides those alone.
 if [[ -n ${KITH_CLAUDE_ARGS:-} ]]; then
   read -r -a extra <<< "$KITH_CLAUDE_ARGS"
-  if [[ $p_owner == 0 ]]; then
-    kept=(); skip=0
+  if [[ $isolated == 1 ]]; then
+    kept=(); skip=0 list=0
     for a in "${extra[@]}"; do
-      if [[ $skip == 1 ]]; then skip=0; continue; fi
+      # The words a dropped flag takes with it: its one value, or all of them for a flag that takes a list.
+      if [[ $a != -* ]]; then
+        [[ $skip == 0 && $list == 0 ]] || { skip=0; continue; }
+      fi
+      skip=0 list=0
       case $a in
-        --permission-mode) skip=1 ;;
-        --permission-mode=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions) ;;
+        --permission-mode) [[ $p_owner == 0 ]] && skip=1 || kept+=("$a") ;;
+        --permission-mode=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions)
+          [[ $p_owner == 0 ]] || kept+=("$a") ;;
+        --setting-sources|--settings|--plugin-dir|--plugin-url|--resume|-r|--session-id|--from-pr) skip=1 ;;
+        --setting-sources=*|--settings=*|--plugin-dir=*|--plugin-url=*|--resume=*|-r=*|--session-id=*|--from-pr=*) ;;
+        --continue|-c|--fork-session|--continue=*|-c=*|--fork-session=*|--add-dir=*) ;;
+        --add-dir) list=1 ;;
         *) kept+=("$a") ;;
       esac
     done
@@ -1771,7 +1820,14 @@ if [[ $harness == claude ]]; then
   if [[ -n $given ]]; then csid=$given
   elif [[ -n $resumed && $fork == 0 ]]; then csid=$resumed
   elif [[ $cont == 0 || $fork == 1 ]]; then csid=$(python3 -I -c 'import uuid; print(uuid.uuid4())'); args+=(--session-id "$csid")
+    # Which sessions an isolated run may resume (above): a new one of this run's is marked.
+    if [[ $isolated == 1 ]]; then
+      mkdir -p "$KITH_MACHINE/isolated-sessions" && : > "$KITH_MACHINE/isolated-sessions/$csid" \
+        || echo "kith: could not record session $csid" >&2
+    fi
   fi
+  # A run that isn't isolated continues a session: no isolated run resumes it again.
+  if [[ $isolated == 0 && $csid =~ ^[a-z0-9._-]+$ && $csid != . && $csid != .. ]]; then rm -f "$KITH_MACHINE/isolated-sessions/$csid"; fi
 fi
 # The conversation's writer lock (runtime-design section 4): a claude run with a known session id starts under kith-stub, which
 # takes <machine>/core/locks/<id> and keeps it until claude exits, whether or not a core answers. It runs claude as its child

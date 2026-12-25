@@ -22,6 +22,7 @@ mod chat;
 mod compat;
 mod core_front;
 mod delegation;
+mod deliver;
 mod detached;
 mod doors;
 mod engine_run;

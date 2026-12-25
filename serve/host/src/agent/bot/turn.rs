@@ -39,7 +39,19 @@ impl Actor {
             (Some(m), Some(r)) => Some(format!("{m}\n\n{r}")),
             (m, r) => m.or(r),
         };
-        Ok(self.compose_hq(text, recalled))
+        let prompt = self.compose_hq(text, recalled);
+        Ok(match self.too_old_in_own_chat() {
+            Some(note) => format!("{prompt}\n\n{note}"),
+            None => prompt,
+        })
+    }
+
+    /// The note for a person's 1:1 turn whose launch leaves older files out (`hq::split_chat_files`). A room turn's
+    /// prompt carries its own (`chat::group`), and the owner's run is named no files.
+    fn too_old_in_own_chat(&self) -> Option<&'static str> {
+        let person = self.cfg.person.as_deref().filter(|_| self.memory_room().is_none())?;
+        let files = crate::agent::hq::split_chat_files(&self.hub.store, &self.cfg.id, person);
+        (!files.too_old.is_empty()).then(crate::chat::group::too_old_note)
     }
 
     /// A start the terminal's hold refused: the owner's own messages go to the wake queue, quietly (no notice, not

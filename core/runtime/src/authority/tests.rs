@@ -35,6 +35,8 @@ mod rooms;
 mod router;
 #[cfg(unix)]
 mod routines;
+#[cfg(unix)]
+mod routines_helpers;
 mod runs;
 #[cfg(unix)]
 mod secret_accounts;

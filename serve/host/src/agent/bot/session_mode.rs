@@ -2,7 +2,8 @@
 //! makes a Claude or unboxed Codex session the host asks it into the agent's permission mode, then judges the mode it is
 //! in (`engines::mode_no_wider`). A warm session is not asked again: a changed mode applies when a process next starts.
 //!
-//! - no wider than asked: it goes on, whether or not the ask was taken;
+//! - no wider than asked: it goes on, whether or not the ask was taken (an invited person's Claude session must also
+//!   be in the asked mode or `default`, `hq::mode_held`, and else the start fails);
 //! - a loaded session that is wider, or whose mode can't be told: it is dropped and one new session is made, which is
 //!   told the latest messages with its first prompt. A turn does this at most once ([`Replaced`]). A restart that cut
 //!   off work never sends it again; the person is told what became of it ([`Actor::tell_cut_off`]);
@@ -142,7 +143,14 @@ impl Actor {
         } else if launch.is_codex() {
             return self.set_codex_mode(sid, res, permission).await;
         } else if launch.other_engine().is_none() {
-            return self.set_claude_mode(sid, res, permission).await;
+            let got = self.set_claude_mode(sid, res, permission).await?;
+            // A wider one is left to the judgement, which replaces or refuses it and says why.
+            if wider(launch, got.as_deref()).is_none()
+                && !super::hq::mode_held(launch.confined, permission, got.as_deref())
+            {
+                bail!("couldn't set the session's permission mode");
+            }
+            return Ok(got);
         } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
             self.set_unbypassed_engine_mode(engine, sid, res).await?;
         }

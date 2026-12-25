@@ -564,6 +564,47 @@ fn agent_access_answers_a_refusal_as_an_answer_and_still_needs_a_switched_core()
 }
 
 #[test]
+fn keeping_and_removing_a_guest_host_is_owner_only() {
+    let mut rig = rig();
+    let add = json!({"agent": "house", "domain": "new.example.com", "viaSwitch": true});
+    let rm =
+        json!({"agent": "house", "domain": "kept.example.com", "remove": true, "viaSwitch": true});
+    let ledger_rm = json!({"key": "domain:house:*:kept.example.com"});
+    rig.call(
+        "people.agentAccess",
+        &json!({"agent": "house", "domain": "kept.example.com", "viaSwitch": true}),
+    )
+    .unwrap();
+    rig.call("people.addBot", &json!({"id": "sambot", "of": "sam"}))
+        .unwrap();
+    rig.call("people.addPerson", &json!({"id": "gus"})).unwrap();
+    rig.call(
+        "people.grant",
+        &json!({"person": "gus", "agent": "house", "preset": "guest"}),
+    )
+    .unwrap();
+    let before = rig.tables();
+    for who in ["sam", "gus", "sambot"] {
+        rig.c.person = Some(who.to_owned());
+        for (method, params) in [
+            ("people.agentAccess", &add),
+            ("people.agentAccess", &rm),
+            ("people.removeGrant", &ledger_rm),
+        ] {
+            let e = rig.call(method, params).unwrap_err();
+            assert!(
+                e.contains("not available to this run"),
+                "{who} {method}: {e}"
+            );
+        }
+        assert_eq!(rig.tables(), before, "{who}");
+    }
+    rig.c.person = None;
+    rig.call("people.removeGrant", &ledger_rm).unwrap();
+    assert!(rig.tables()["agent_access"].get("house").is_none());
+}
+
+#[test]
 fn a_helper_since_survives_the_core_and_comes_back() {
     let mut rig = rig();
     rig.call(

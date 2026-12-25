@@ -203,6 +203,12 @@ impl Actor {
         )
     }
 
+    /// The chat's earlier session is not one this run continues (`kith_kernel::launch::isolated`): the new one is told the
+    /// latest messages.
+    pub(super) fn restart_preface(&self) -> Option<String> {
+        self.latest_preface("This is a new session of this chat.")
+    }
+
     /// The agent's own account, back after its limit, loads its old session, which missed what the backup answered:
     /// those messages, if there are any.
     pub(super) fn recovery_preface(&self) -> Option<String> {

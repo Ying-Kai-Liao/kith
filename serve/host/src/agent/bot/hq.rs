@@ -15,6 +15,7 @@ use crate::hub::Hub;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
 use kith_kernel::engines::{self, CodexBox, Reach};
+use kith_kernel::launch::isolated;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -75,6 +76,14 @@ fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<Result<&'
         Some(listed) => modes.iter().copied().find(|m| listed.iter().any(|l| l["id"] == *m)).ok_or(first),
         None => Ok(first),
     })
+}
+
+/// Whether a session in mode `got` may be prompted: only an invited person's (`confined`) is held to the asked mode.
+/// The adapter picks a session's first mode from the settings files around its folder, whatever sources the session
+/// reads. A wider mode than asked is `session_mode`'s to judge, for everyone; this also stops an invited person's
+/// session that stayed in another one (`Actor::hold_mode`).
+pub(super) fn mode_held(confined: bool, asked: Option<&str>, got: Option<&str>) -> bool {
+    !confined || got.is_none_or(|got| got == "default" || asked == Some(got))
 }
 
 /// Why `launch` must not start a process at all: its engine can't be held to its folders (see
@@ -794,9 +803,11 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
-            // A person's run in a group room reads the room files its turn's people may see (the kernel boxes it to its own
-            // folders otherwise). From the turn's own basis, never the room as it is by now.
+            // The kernel boxes a person's run to its own folders, so the files it is to read are named: in their 1:1 those
+            // attached in that chat, in a group room those its turn's people may see (from the turn's own basis, never the
+            // room as it is by now).
             let room_files = match person.as_deref() {
+                Some(p) if self.memory_room().is_none() => hq::chat_files(&self.hub.store, &self.cfg.id, p),
                 Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
                 None => Vec::new(),
             };
@@ -921,9 +932,24 @@ impl Actor {
                 moved = true;
             }
         }
-        // A replaced session's claim is never held while another process starts (`let_go`).
+        // A session this turn dropped as wider is not `current` (`hq_session`), so the rule below never looks at it.
+        // Its claim is never held while another process starts (`let_go`), so it goes first.
         if self.conn.is_none() && self.dropped_wider(slot).is_some() {
             self.writer_give_up(super::writer::Rel::Replaced { stop: false }).await;
+        }
+        // A session carries what every run of it loaded: an isolated run continues only one whose every run was isolated
+        // (`kith_kernel::launch::isolated`), and else starts a new one, told the conversation. Claude's sessions only.
+        // Decided before any load, so a session that is both this and too wide is never loaded: the new one is judged.
+        let claude = launch.other_engine().is_none();
+        let mut restarted = false;
+        if claude
+            && launch.isolated()
+            && let Some(sid) = &current
+            && !isolated::marked(&launch.machine(), sid)
+        {
+            tracing::info!(session = %sid, "this run cannot continue the session; starting a new one");
+            current = None;
+            restarted = true;
         }
         if self.conn.is_none() {
             self.conn_started_as = Some(started_as);
@@ -1002,6 +1028,12 @@ impl Actor {
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());
             }
+            // A guest's own 1:1 also gets the key to their routine tools: this process's alone, never a launch's.
+            if let (Some(p), Some((run, _))) = (person.as_deref(), &grant) {
+                let engine = launch.other_engine().is_some();
+                let offer = crate::runauth::person_routines::offer_to_chat;
+                env.extend(offer(&self.hub.store, run, p, &agent, &self.run_room(), engine));
+            }
             // A reader's or step agent's codex runs in a profile of its own (the role read-only under the folders it
             // writes, secret files unreadable). The profile is the process's, so a role that
             // changes it gets it when the process starts again.
@@ -1078,6 +1110,12 @@ impl Actor {
                 self.hub.set_runtime(&self.rt, |r| r.activity = "Resuming session…".into());
                 // The writer claim comes before the load (access-arch rule 4); in Writer mode it is the process's row.
                 self.claim_before_load(&sid, &lane).await?;
+                // A run that is not isolated takes the session's mark away before the load, so that nothing after it
+                // (dropped as wider, closed to be judged under its claim, a failure, a host that stops) leaves a
+                // session this run has loaded marked as isolated.
+                if claude && !launch.isolated() {
+                    isolated::unmark(&launch.machine(), &sid);
+                }
                 let params = self.hq_params(&launch, Some(&sid));
                 let res = self.session_request("session/load", params).await;
                 let Some(conn) = self.conn.as_mut() else { return res.map(drop) };
@@ -1152,6 +1190,11 @@ impl Actor {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
+        // Marked as soon as it exists: its options were an isolated run's. A guest's session made in a dropped one's
+        // place too, or their next turn would start over again.
+        if claude && launch.isolated() {
+            isolated::mark(&launch.machine(), &sid);
+        }
         let mode = match self.hold_new_mode(&sid, &res, &launch).await {
             Ok(mode) => mode,
             Err(error) => {
@@ -1188,6 +1231,8 @@ impl Actor {
             self.preface = self.backup_preface();
         } else if moved {
             self.preface = self.account_preface();
+        } else if restarted {
+            self.preface = self.restart_preface();
         } else {
             self.preface = self.recovery_preface();
         }
@@ -1521,7 +1566,9 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{CodexBox, codex_apps_off, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
+    use super::{
+        CodexBox, codex_apps_off, codex_box_env, mode_held, owner_permit_lane, with_claude_permit, with_permit_entry,
+    };
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1723,5 +1770,14 @@ mod permit_entry_tests {
     fn a_launch_without_a_box_has_no_codex_box() {
         assert!(codex(json!(null)).codex_box().is_none());
         assert!(!codex(json!(null)).run_network);
+    }
+
+    #[test]
+    fn an_invited_persons_session_is_held_to_its_mode() {
+        assert!(mode_held(true, Some("auto"), Some("auto")));
+        assert!(mode_held(true, Some("auto"), Some("default")));
+        assert!(mode_held(true, Some("auto"), None));
+        assert!(!mode_held(true, Some("default"), Some("acceptEdits")));
+        assert!(mode_held(false, Some("default"), Some("acceptEdits")));
     }
 }
