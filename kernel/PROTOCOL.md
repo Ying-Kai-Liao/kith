@@ -79,3 +79,4 @@ Read `{{KITH}}/skills/<name>/SKILL.md` when its case comes up.
 | Not the owner's run, a refused action, a bug in Kith | `kith-guests` |
 | Code, parents and holds, `codebase.md`/`verify.md` formats | `kith-project-files` |
 | Writing an .html or .md page (a design, report, diagram) the person reads in the app | `kith-pages` |
+| The person asks you to plan first, or to propose a team for a goal | `kith-plan` |
