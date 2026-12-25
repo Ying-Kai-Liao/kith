@@ -190,6 +190,9 @@ pub struct TokenTable {
     /// the end of each. Held here, not in a file of the run's folder, which the run can write itself. A restart loses them:
     /// the retry is then refused, as if the card had been answered no.
     onces: Mutex<HashMap<(String, String), Instant>>,
+    /// The runs that may set their person's routines: run id to the digest of the key that run's process was given
+    /// ([`RunGrant::offer_routines`]). The token alone is not enough: a run started by this one inherits it.
+    routine_keys: Mutex<HashMap<String, [u8; 32]>>,
     /// `(peer, ancestor)`: whether `peer` is `ancestor` or one of its descendants. Replaceable for tests.
     ancestry: fn(u32, u32) -> bool,
     /// Where the tokens of [`Self::insert_ask`] are kept so a host restart does not end them ([`ASK_TOKENS_FILE`]): the
@@ -214,7 +217,13 @@ fn digest(token: &str) -> [u8; 32] {
 
 impl TokenTable {
     pub fn new() -> Self {
-        Self { entries: Mutex::new(HashMap::new()), onces: Mutex::new(HashMap::new()), ancestry: descends, saved: None }
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            onces: Mutex::new(HashMap::new()),
+            routine_keys: Mutex::new(HashMap::new()),
+            ancestry: descends,
+            saved: None,
+        }
     }
 
     /// A table that keeps its API-issued owner tokens in `path` and starts with the ones there that have not ended and
@@ -312,9 +321,11 @@ impl TokenTable {
         }
     }
 
-    /// A run that lost its token keeps no yes: nothing could ask for it, and it would only sit until it expires.
+    /// A run that lost its token keeps no yes (nothing could ask for it, and it would only sit until it expires) and no
+    /// routine key.
     pub(crate) fn drop_onces(&self, run_id: &str) {
         self.onces.locked().retain(|(run, _), _| run != run_id);
+        self.routine_keys.locked().remove(run_id);
     }
 
     /// A token for an owner run the kernel starts itself (over the API): bound to the process that will start the
@@ -541,9 +552,30 @@ impl RunGrant {
         }
     }
 
+    /// Binds a guest's token again, to the process that replaced the run's (a resident stub restarted on the same launch keeps
+    /// its environment): the token answers only from the process it is bound to, so its cards, recall and routine tools
+    /// would stop. An owner grant is left as it is.
+    pub async fn rebind_guest(&self, pid: u32) {
+        if self.scope == TokenScope::Guest {
+            self.bind_pid(pid).await;
+        }
+    }
+
     /// The run's id: what its requests are known by (a once grant reserved for its launch, the cards it parks).
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// Lets this guest run set its person's routines, and gives the name and value of the key its process needs for it (the
+    /// kernel drops that name from every run it launches itself, so a run started by this one has no key). `None` for an owner
+    /// grant. Only [`person_routines::offer_to_chat`] calls this.
+    fn offer_routines(&self) -> Option<(String, String)> {
+        if self.scope != TokenScope::Guest {
+            return None;
+        }
+        let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        self.table.routine_keys.locked().insert(self.run_id.clone(), digest(&key));
+        Some((person_routines::KEY_ENV.to_owned(), key))
     }
 
     /// The environment the run gets. The only place the token leaves this module. A guest's run gets the token, the core's
@@ -932,6 +964,8 @@ pub enum AccessCall {
     FollowUp(followups::Call),
     /// An owner run's routine call (`routineAdd`, `routines`, `routineRemove`): see `routines.rs`.
     Routine(routines::Call),
+    /// The same three from a guest's own chat, for that guest's routines alone: see `person_routines.rs`.
+    PersonRoutine(person_routines::Call),
     /// An owner run's `ask_agent` (`askAgent`): see `ask_agent.rs`.
     AskAgent(ask_agent::Call),
     /// A lead's team verb (`teamGoal`, `teamHand`, ...): see `team.rs`.
@@ -1193,6 +1227,11 @@ pub fn authorize_with(
             let call = followups::parse(method, &req, &identity)?;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::FollowUp(call)) })
         }
+        // A guest's call goes to the person's path alone: the owner's names no caller to the core.
+        m if routines::is_routine_method(m) && identity.scope == TokenScope::Guest => {
+            let call = person_routines::parse(table, method, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::PersonRoutine(call)) })
+        }
         m if routines::is_routine_method(m) => {
             let call = routines::parse(method, &req, &identity)?;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::Routine(call)) })
@@ -1301,6 +1340,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
             }
             (Some(hub), AccessCall::FollowUp(call)) => Response::Line(followups::answer(&hub, &identity, call).await),
             (Some(hub), AccessCall::Routine(call)) => Response::Line(routines::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::PersonRoutine(call)) => Response::Line(person_routines::answer(&hub, call).await),
             (Some(hub), AccessCall::AskAgent(call)) => Response::Line(ask_agent::answer(&hub, &identity, call).await),
             (Some(hub), AccessCall::Team(verb)) => Response::Line(team::answer(&hub, &identity, verb).await),
             (None, _) => Response::refused("Approvals aren't available right now."),
@@ -2306,7 +2346,7 @@ mod tests {
     // `routineAdd`, `routines`, `routineRemove` (runauth/routines.rs): the follow-ups' rules for the token, and what the request
     // may name is the task and the time alone: a webhook or event trigger, a person and a harness are not read.
     #[test]
-    fn routine_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
+    fn an_owners_routine_methods_take_nothing_of_who_from_the_request() {
         let t = open_table();
         let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
         let line = json!({"token": token, "method": "routineAdd", "task": "t", "cron": "0 8 * * *", "agent": "other",
@@ -2351,11 +2391,10 @@ mod tests {
             RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
                 .unwrap();
         room.bind_local(7);
-        for (tok, pid, why) in [
-            (g.token.as_str(), 6, "not-owner"),
-            (room.token.as_str(), 7, "not-owner"),
-            (room_owner.as_str(), 8, "room"),
-        ] {
+        // (A guest's own path, `person_routines.rs`: this run was given no key.)
+        for (tok, pid, why) in
+            [(g.token.as_str(), 6, "not-here"), (room.token.as_str(), 7, "room"), (room_owner.as_str(), 8, "room")]
+        {
             for method in ["routineAdd", "routines", "routineRemove"] {
                 let l = json!({"token": tok, "method": method, "task": "t", "cron": "0 8 * * *", "id": "x"});
                 let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
@@ -2535,6 +2574,7 @@ mod tests {
 
 mod ask_agent;
 mod followups;
+pub(crate) mod person_routines;
 pub(crate) mod room;
 mod routines;
 mod team;

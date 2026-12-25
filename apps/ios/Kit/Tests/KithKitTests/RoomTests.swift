@@ -181,16 +181,13 @@ private final class FakeTopicHost: TopicHost, @unchecked Sendable {
     #expect(old.topicId == nil && old.aside == nil)
 }
 
-@Test func chatStyleAndSteeringStayWithTheirDraft() {
-    #expect(ChatIntent.ask.compose("/review") == "/review")
-    #expect(ChatIntent.plan.compose("fix it").contains("Do not execute"))
-    #expect(ChatIntent.team.compose("ship it").contains("approval"))
+@Test func steeringTargetsTheLatestSentMessage() {
     var root = entry(1, "user", task: true)
     root.data.status = "sent"
     var waiting = entry(2, "user", thread: "e1")
     waiting.data.status = "queued"
-    #expect(ChatIntent.target([root, waiting], thread: "e1") == "e1")
-    #expect(ChatIntent.target([root, waiting], thread: nil) == nil)
+    #expect(ChatCorrection.target([root, waiting], thread: "e1") == "e1")
+    #expect(ChatCorrection.target([root, waiting], thread: nil) == nil)
 }
 
 @Test func aRoomDraftPinsItsAudienceAndRetriesOnlyMissingReplies() throws {

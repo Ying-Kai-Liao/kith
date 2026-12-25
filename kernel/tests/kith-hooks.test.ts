@@ -2,7 +2,8 @@
 //   a helper's report is never replaced (SubagentStop never blocks; a stale session file gets a stub written from the
 //   helper's last message), mcp__kith__invoke returns the report (also from a helper that runs past the hook's time
 //   budget, and says what failed when the hook does), a helper in the owner's session registers with its own
-//   permissions and one in a guest's does not, every helper checks MCP tools against its own grants.
+//   permissions and one in a guest's does not, every helper checks MCP tools against its own grants, and only the owner's
+//   own run is told the account's email.
 //
 //   bun test kernel/tests/kith-hooks.test.ts
 import { expect, test } from 'bun:test'
@@ -589,4 +590,19 @@ test('a guest never reads the message of a failure inside invoke', async () => {
   const failed = (t.handlers['tool.call'][0] as any).onError
   const out = failed(t.$, {}, { error: { kind: 'throw', message: 'available: kith:ledger', budget: 1 }, called: false })
   expect(out.result).toBe('kith: invoke failed inside the kith plugin (throw).')
+})
+
+test('the account email is left out of every context but the owner\'s own', async () => {
+  const context = { blocks: [{ name: 'claudeMd', text: 'c' }, { name: 'userEmail', text: 'e' }] }
+  const names = async (env: Record<string, string>) =>
+    (await setup(env).fire('prompt.context', context)).blocks.map((b: { name: string }) => b.name)
+  for (const owner of [{}, { KITH_OWNER: '1' }, { KITH_OWNER: '1', KITH_PERSON: 'kai' }])
+    expect(await setup(owner).fire('prompt.context', context)).toBe(context)
+  for (const other of [
+    { KITH_OWNER: '0', KITH_PERSON: 'mia' },
+    { KITH_PERSON: 'bot-ab12' },
+    { KITH_OWNER: '0', KITH_PERSON: 'Not An Id' },
+    { KITH_OWNER: '1', KITH_ROOM_MEMBERS: 'mia' },
+  ])
+    expect(await names(other as Record<string, string>)).toEqual(['claudeMd'])
 })

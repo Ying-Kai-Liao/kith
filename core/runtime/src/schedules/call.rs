@@ -13,7 +13,11 @@ use crate::error::{Error, Result};
 pub(crate) fn serves(method: &str) -> bool {
     matches!(
         method,
-        "schedule.jobs" | "schedule.show" | "schedule.next" | "schedule.runs"
+        "schedule.jobs"
+            | "schedule.show"
+            | "schedule.next"
+            | "schedule.runs"
+            | "schedule.shareCurrent"
     )
 }
 
@@ -32,6 +36,22 @@ pub(crate) fn call_with(
 ) -> Result<Value> {
     let (paths, _) = core.folders_for(params)?;
     let agent = params.get("agent").and_then(Value::as_str);
+    // A person's own jobs, and the host's question about a share, are decided with the authority tables.
+    #[cfg(unix)]
+    if method == "schedule.shareCurrent" {
+        return super::person::share_current(core, params);
+    }
+    #[cfg(unix)]
+    if method == "schedule.jobs"
+        && let Some(who) = super::person::caller_of(params)?
+    {
+        return super::person::list(core, &paths, params, &who, now);
+    }
+    // No way to judge a person here: never answer one with the owner's listing.
+    #[cfg(not(unix))]
+    if params.get("caller").is_some() {
+        return Err(bad("a person's jobs are not answered on this platform"));
+    }
     let conn = core.conn();
     let local = local_mac(&paths.machine);
     let ctx = Ctx {
@@ -168,6 +188,15 @@ impl Ctx<'_> {
             job.get("task").cloned().unwrap_or(Value::Null),
         );
         row.insert("paused".into(), json!(paused));
+        // A person's job: whether it is stopped (the switch off, the share gone or replaced).
+        #[cfg(unix)]
+        if job.get("share").is_some() {
+            let auth = crate::authority::tables_within(self.conn)?;
+            row.insert(
+                "stopped".into(),
+                json!(super::share_stopped(&auth, agent, job)),
+            );
+        }
         for k in ["person", "model", "effort", "harness"] {
             if let Some(v) = text(job, k).filter(|v| !v.is_empty()) {
                 row.insert(k.into(), json!(v));

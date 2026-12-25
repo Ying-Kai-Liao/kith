@@ -955,7 +955,8 @@ pub(super) fn is_agent_name(s: &str) -> bool {
 }
 
 /// `cmd_agent_access` with a host: keeps it for every guest of the agent, or (`remove`) stops keeping it. Adding twice
-/// and removing what is not kept change nothing; a removal checks nothing about the host, as in `kith-auth`.
+/// and removing what is not kept change nothing; a removal checks nothing about the host, as in `kith-auth`. Add and remove
+/// are owner-only; a name only a local network answers is not kept.
 pub(crate) fn agent_access(
     auth: &mut Value,
     c: &Ctx,
@@ -963,6 +964,8 @@ pub(crate) fn agent_access(
     host: &str,
     remove: bool,
 ) -> R<Vec<String>> {
+    // Owner-only for add and remove.
+    super::secret_writes::owner_only(c, auth)?;
     // `kith-auth` lets a trailing newline through (Python's `$`); a name with one, or any control character, is no name
     // for a table key the owner reads back.
     if agent.chars().chain(host.chars()).any(char::is_control) {
@@ -999,6 +1002,11 @@ pub(crate) fn agent_access(
     if !secrets::valid_domain(host) {
         return usage(format!(
             "'{host}' is not a plain host name (no wildcard, address or port)"
+        ));
+    }
+    if kith_kernel::webfence::local_name(host) {
+        return usage(format!(
+            "'{host}' only answers on a local network: guests can't connect to it"
         ));
     }
     let row = entry(table(auth, "agent_access"), agent);
@@ -1339,6 +1347,7 @@ pub(crate) fn ledger(
 /// `kith-auth ledger --rm <key>`: that one entry goes, as it is written (a path that moved since must still go). Nothing
 /// removed is an error, never a success.
 pub(crate) fn remove_grant(auth: &mut Value, c: &Ctx, key: &str) -> R<Vec<String>> {
+    super::secret_writes::owner_only(c, auth)?;
     let mut parts = key.splitn(4, ':');
     let (kind, agent, pid, target) = (
         parts.next().unwrap_or_default(),
