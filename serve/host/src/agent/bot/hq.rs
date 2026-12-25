@@ -922,13 +922,16 @@ impl Actor {
         // A session is loaded only under the account that made it: after a change of the main account the agent starts
         // a new one, told the conversation, rather than fail to load (or load) another login's.
         let mut moved = false;
+        // The place's id this start set aside to make a new session: it goes back if the new one is not kept
+        // (`forget_new_session`), so the next start meets the same condition and tells its new session the messages.
+        let mut aside = None;
         if reload.is_none()
             && let Some(sid) = &current
         {
             let made = hq::session_account(&self.hub.store, sid);
             if !made.as_ref().is_ok_and(|made| launch.may_load(made.as_deref())) {
                 tracing::info!(session = %sid, made = ?made.ok().flatten(), now = ?launch.account_id, "session made under another account; starting a new one");
-                current = None;
+                aside = current.take();
                 moved = true;
             }
         }
@@ -948,7 +951,7 @@ impl Actor {
             && !isolated::marked(&launch.machine(), sid)
         {
             tracing::info!(session = %sid, "this run cannot continue the session; starting a new one");
-            current = None;
+            aside = current.take();
             restarted = true;
         }
         if self.conn.is_none() {
@@ -1172,10 +1175,6 @@ impl Actor {
                 self.set_session(slot, None);
             }
         }
-        if moved {
-            self.forget_moved_off(slot);
-            self.notice("The agent's main account changed — starting a fresh session.", NoticeStyle::Divider);
-        }
         let params = self.hq_params(&launch, None);
         let res = self.session_request("session/new", params).await?;
         let Some(conn) = self.conn.as_mut() else { bail!("agent not running") };
@@ -1199,7 +1198,7 @@ impl Actor {
             Ok(mode) => mode,
             Err(error) => {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.
-                self.forget_new_session(slot);
+                self.forget_new_session(slot, &sid, aside.as_deref());
                 return Err(error);
             }
         };
@@ -1209,7 +1208,7 @@ impl Actor {
         }
         if launch.other_engine().is_some() {
             if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
-                self.forget_new_session(slot);
+                self.forget_new_session(slot, &sid, aside.as_deref());
                 return Err(error);
             }
         } else if let Some(entry) = &backup {
@@ -1222,20 +1221,32 @@ impl Actor {
                 launch.permission_mode.map_or("none", hq::PermissionMode::as_str),
             );
         }
+        // Said once the new session is kept. One that was refused leaves the old id stored, so the next start finds
+        // the account changed again, and says it then.
+        if moved {
+            self.forget_moved_off(slot);
+            self.notice("The agent's main account changed — starting a fresh session.", NoticeStyle::Divider);
+        }
         self.session_fresh = true;
         self.turn_session = Some(sid);
-        if self.succeeds_wider(slot, self.turn_session.clone().as_deref()) {
-            // What it is told of the chat is made with its first prompt (`moved_off_preface`), which may be a later start's.
-            self.preface = None;
-        } else if backup.is_some() {
-            self.preface = self.backup_preface();
+        // Why the new session knows nothing of the chat, apart from one dropped as wider.
+        let other = if backup.is_some() {
+            self.backup_preface()
         } else if moved {
-            self.preface = self.account_preface();
+            self.account_preface()
         } else if restarted {
-            self.preface = self.restart_preface();
+            self.restart_preface()
         } else {
-            self.preface = self.recovery_preface();
-        }
+            None
+        };
+        // One account of the earlier chat, never two. In a dropped session's place it is made with the first prompt
+        // (`moved_off_preface`), which may be a later start's; that one says nothing in a room, so there the other
+        // reason's stays.
+        self.preface = if self.succeeds_wider(slot, self.turn_session.clone().as_deref()) {
+            if self.preface_in_room() { other } else { None }
+        } else {
+            other.or_else(|| self.recovery_preface())
+        };
         // Another engine takes the agent's instructions as ACP's `systemPrompt`; one that can't, or whose table row
         // says they go in front of the first message, gets them first.
         if launch.other_engine().is_some() && !launch.system_prompt.is_empty() {

@@ -493,6 +493,12 @@ impl Actor {
         true
     }
 
+    /// Whether the lane's turn is a room's, where [`Self::moved_off_preface`] says nothing.
+    pub(super) fn preface_in_room(&self) -> bool {
+        self.active_group.is_some()
+            || self.hub.store.bot(&self.lane.chat).ok().flatten().is_none_or(|r| r.config.is_group())
+    }
+
     /// The latest messages, for the first prompt of a session that took a wider one's place. None in a room: the
     /// preface does not follow the room's reading rules.
     pub(super) fn moved_off_preface(&self) -> Option<String> {
@@ -500,9 +506,7 @@ impl Actor {
         if self.moved_off(slot.as_deref()) != self.turn_session || self.turn_session.is_none() {
             return None;
         }
-        let room = self.active_group.is_some()
-            || self.hub.store.bot(&self.lane.chat).ok().flatten().is_none_or(|r| r.config.is_group());
-        if room { None } else { self.narrowed_preface() }
+        if self.preface_in_room() { None } else { self.narrowed_preface() }
     }
 
     /// `sid` was prompted: it has been told.

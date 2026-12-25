@@ -12,7 +12,7 @@ use super::launch::{REQUEST_TIMEOUT, select_model, timed_request};
 use super::{Actor, NoticeStyle};
 use crate::agent::acp::{self, Acp, FailureKind};
 use crate::agent::hq;
-use crate::store::BotConfig;
+use crate::store::{BotConfig, Lane, lane_key};
 use anyhow::{Result, bail};
 use kith_kernel::engines;
 use serde_json::{Value, json};
@@ -30,13 +30,24 @@ impl Actor {
         done
     }
 
-    /// Drops the stored id of a session just made and not set up, from where `hq_set_session` put it: a backup's own
-    /// list, else the agent's, which a backup's failure must leave alone. One made in a wider session's place gives the
-    /// place back to that one, to be judged again.
-    pub(super) fn forget_new_session(&mut self, slot: Option<&str>) {
+    /// Drops the stored id of `made`, a session just made and not kept, from where `hq_set_session` put it: a backup's
+    /// own list, else the agent's, which a backup's failure must leave alone. The place goes back to the session the
+    /// start set `aside` to make it (another account's, one not isolated), or to the one dropped as wider: the next
+    /// start checks it again, makes a new session and tells it the earlier messages. Nothing else keeps the id, so
+    /// New session, another folder or a deletion drop it as they drop any.
+    pub(super) fn forget_new_session(&mut self, slot: Option<&str>, made: &str, aside: Option<&str>) {
         match &self.serving {
             None => {
-                let was = self.dropped_wider(slot).map(str::to_owned);
+                // A thread's session can be dropped by another actor during the start (`reset_place`): nothing comes
+                // back then.
+                if let Some(root) = slot {
+                    let key = lane_key("session", &self.cfg.id, &Lane::in_thread(&self.cfg.id, root));
+                    if self.hub.store.kv_get(&key).is_some_and(|stored| stored != made) {
+                        self.thread_sessions.remove(root);
+                        return;
+                    }
+                }
+                let was = aside.or_else(|| self.dropped_wider(slot)).map(str::to_owned);
                 self.set_session(slot, was.as_deref());
             }
             Some(entry) => {
