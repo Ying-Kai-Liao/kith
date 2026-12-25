@@ -2,8 +2,8 @@
 //! for one of its roles; when it fires, whichever agent holds the role then runs it as one turn in the room, at that turn's
 //! rights, and its answer is the turn's own message.
 //!
-//! Two stores, one rule: the core judges a person's routines (jobs.json and the core's own store); a room's are judged here, by the host,
-//! from serve.db (`store/room_routines.rs`), where the room, its agents, roles and people are. Every routine belongs to
+//! Two stores, one rule: the core judges a person's routines (jobs.json and the core's own store); a room's are judged
+//! here, by the host, from serve.db (`store/room_routines.rs`), where the room, its agents, roles and people are. Every routine belongs to
 //! exactly one room, checked at save ([`api`]) and again at fire and at start ([`clock`], [`Start::begin`]). Nothing of it is
 //! ever written to an agent's jobs.json: an older reader runs a job with no person as the owner.
 //!
