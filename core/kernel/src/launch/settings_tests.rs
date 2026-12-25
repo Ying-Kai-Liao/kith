@@ -554,6 +554,26 @@ fn guest_work_dir_is_never_the_home_folder() {
 /// (where it works, whether it was told that was too wide, the person's files folder).
 #[cfg(unix)]
 fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (String, bool, String) {
+    let (out, files) = launched_in(t, owner, kith, cwd, home, "", &[]);
+    let wide = out
+        .warnings
+        .iter()
+        .any(|w| w.contains("wider than a guest may read"));
+    (out.cwd, wide, files)
+}
+
+/// [`started_in`] for a run given `project` (its folders: `project_dirs`), as the host names it with `-p`; `cwd` is that
+/// project's. A person's run is in their own 1:1. Returns what was built and the person's files folder.
+#[cfg(unix)]
+fn launched_in(
+    t: &Tree,
+    owner: bool,
+    kith: &str,
+    cwd: &str,
+    home: &str,
+    project: &str,
+    project_dirs: &[String],
+) -> (settings::Output, String) {
     let root = t.root.clone();
     let spelled = root.join(kith);
     let env = |k: &str| match k {
@@ -573,7 +593,11 @@ fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (Stri
     let files = settings::Folders::new(&p, &src_pkg, "echo", &member);
     settings::prepare_folders(&p, &files, &member).unwrap();
     let cwd = root.join(cwd).to_string_lossy().into_owned();
-    let no_env = |_: &str| None;
+    let run_env = |k: &str| match k {
+        "KITH_ROOM" if !project.is_empty() => Some("1:1:echo:sam".to_owned()),
+        "KITH_PERSON" if !project.is_empty() => Some("sam".to_owned()),
+        _ => None,
+    };
     let out = settings::build(&Input {
         agent: "echo",
         paths: &p,
@@ -583,9 +607,9 @@ fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (Stri
         member: &member,
         claude: true,
         caller_mode: "",
-        project: "",
-        folder_project: Ok(""),
-        project_dirs: &[],
+        project,
+        folder_project: Ok(project),
+        project_dirs,
         cwd: &cwd,
         user_home: &home,
         kith_bin: Some("/usr/local/bin/kith"),
@@ -605,14 +629,10 @@ fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (Stri
         claude_version: Some("2.1.309"),
         guest_domains: Ok(&[]),
         windows: false,
-        env: &no_env,
+        env: &run_env,
     })
     .unwrap();
-    let wide = out
-        .warnings
-        .iter()
-        .any(|w| w.contains("wider than a guest may read"));
-    (out.cwd, wide, files.files)
+    (out, files.files)
 }
 
 #[cfg(unix)]
@@ -668,6 +688,49 @@ fn a_link_does_not_hide_that_a_guests_work_dir_is_too_wide() {
         let (got, wide, files) = started_in(&t, false, "kith", cwd, "people/me");
         assert_eq!((got, wide), (files, true), "{cwd}");
     }
+}
+
+/// A project the guest was given may be the repo that holds the agent folders: their run still does not work there.
+/// This reads the lists the sandbox is given; `kith-guest-sandbox-check` tries the same paths for real.
+#[cfg(unix)]
+#[test]
+fn a_granted_project_that_holds_the_agent_folders_is_closed_by_the_lists() {
+    let t = Tree::new();
+    t.put("kith/agents/other/files/report.md", "other\n");
+    t.put("kith/state/secrets/key", "dummy\n");
+    std::os::unix::fs::symlink(t.root.join("kith"), t.root.join("linked")).unwrap();
+    let repo = t.root.join("kith").to_string_lossy().into_owned();
+    let dirs = [repo.clone()];
+    let (out, files) = launched_in(&t, false, "linked", "kith", "home", "dev", &dirs);
+    assert_eq!(out.cwd, files);
+
+    let s = out.settings.expect("claude settings");
+    let listed = |name: &str| -> Vec<String> {
+        s["sandbox"]["filesystem"][name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The entries as written: both spellings of a folder are listed, and following `/var` would open the whole tree.
+    let under = |list: &[String], rel: &str| {
+        let path = t.root.join("kith").join(rel);
+        list.iter().any(|x| x != "/" && path.starts_with(x))
+    };
+    let (read, write) = (listed("allowRead"), listed("allowWrite"));
+    for rel in [
+        "agents/other/memory/MEMORY.md",
+        "agents/other/files/report.md",
+        "agents/echo/files/people/ann/note.md",
+        "state/user.md",
+        "state/secrets/key",
+    ] {
+        assert!(!under(&read, rel), "read {rel}: {read:?}");
+        assert!(!under(&write, rel), "write {rel}: {write:?}");
+    }
+    let own = "agents/echo/files/people/sam/own.txt";
+    assert!(under(&read, own) && under(&write, own));
 }
 
 /// A guest's run in a group room, its cwd the project's folder: (cwd, warnings, `add_dirs`, their files folder).
