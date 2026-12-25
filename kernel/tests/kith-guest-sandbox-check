@@ -511,6 +511,30 @@ export KITH_BIN=$T/bin/kith-fake-host
 rm -rf "$KITH_STATE/projects.json" "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side" "$KITH_HOME/$VF/sub"
 "$AUTH" person visitor --rm >/dev/null 2>&1
 
+# --- A link must not hide that the working folder is too wide: the rule compares real paths too, by whole parts -------------
+ln -s "$T" "$T/above"                # a folder that holds the Kith folder, through a link
+ln -s "$HOME" "$T/homelink"
+mkdir -p "$KITH_HOME-old" "$T/plain"
+# wide KITH_FOLDER WORK_DIR: where a guest's run from WORK_DIR works (from the real Kith folder) and whether it was told why.
+wide() { (cd "$2" && KITH_HOME=$1 KITH_PERSON=guest "$KITH" echo --launch-json 2>"$T/wide.err") | python3 -c '
+import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"
+  grep -c 'wider than a guest may read' "$T/wide.err"; }
+own=agents/echo/files/people/guest
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+expect "$lname: Kith folder through a link, the work dir by its real path: moved" "$(echo $(wide "$T/linkhome" "$KITH_HOME"))" "$own 1"
+expect "$lname: a link to the work dir: moved" "$(echo $(wide "$KITH_HOME" "$T/linkhome"))" "$own 1"
+expect "$lname: a link to a folder that holds the Kith folder: moved" "$(echo $(wide "$KITH_HOME" "$T/above"))" "$own 1"
+expect "$lname: the home folder through a link: moved" "$(echo $(wide "$KITH_HOME" "$T/homelink"))" "$own 1"
+expect "$lname: a folder with a similar name: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME-old"))" "../$(basename "$KITH_HOME")-old 0"
+expect "$lname: a folder that holds none of the run's: stays" "$(echo $(wide "$T/linkhome" "$T/plain"))" "../plain 0"
+expect "$lname: their own files under another spelling: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME/$own"))" "$own 0"
+expect "$lname: owner, a link to the Kith folder: works where it was started" "$(cd "$T/linkhome" && "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,os,sys; print(os.path.realpath(json.load(sys.stdin)["cwd"]))' 2>/dev/null)" "$KITH_HOME"
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$KITH_HOME-old" "$T/plain" "$T/above" "$T/homelink"
+
 # --- The real thing (KITH_REAL_SANDBOX=1, macOS, a logged-in claude): a guest run under Claude Code's own sandbox ------------
 # Everything above reads the generated JSON; this runs a real `claude -p` as the guest (the model is told to run one probe
 # script) and checks what the OS let the shell do. Throwaway KITH_HOME / KITH_STATE; the real home folder is only the

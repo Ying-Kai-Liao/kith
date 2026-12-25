@@ -550,6 +550,119 @@ fn guest_work_dir_is_never_the_home_folder() {
     );
 }
 
+/// A run started in `cwd` (from the tree's root) with the Kith folder spelled `kith` and the home folder `home`:
+/// (where it works, whether it was told that was too wide, the person's files folder).
+#[cfg(unix)]
+fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, pkg: Option<&str>) -> (String, bool, String) {
+    let root = t.root.clone();
+    let spelled = root.join(kith);
+    let env = |k: &str| match k {
+        "KITH_HOME" => Some(spelled.to_string_lossy().into_owned()),
+        "KITH_STATE" => Some(spelled.join("state").to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let home = root.join("home");
+    let kernel = root.join("kernel");
+    let p = paths::paths(&home, &kernel, &env);
+    let src_pkg = spelled.join("agents/echo/role");
+    let pkg = pkg.map_or_else(|| src_pkg.clone(), |x| root.join(x));
+    let member = if owner {
+        Member::owner()
+    } else {
+        t.guest("sam", "default")
+    };
+    let files = settings::Folders::new(&p, &src_pkg, "echo", &member);
+    settings::prepare_folders(&p, &files, &member).unwrap();
+    let cwd = root.join(cwd).to_string_lossy().into_owned();
+    let no_env = |_: &str| None;
+    let out = settings::build(&Input {
+        agent: "echo",
+        paths: &p,
+        kernel: &kernel,
+        src_pkg: &src_pkg,
+        pkg: &pkg,
+        member: &member,
+        claude: true,
+        caller_mode: "",
+        project: "",
+        folder_project: Ok(""),
+        project_dirs: &[],
+        cwd: &cwd,
+        user_home: &home,
+        kith_bin: Some("/usr/local/bin/kith"),
+        fence_bin: Some("/usr/local/bin/kith"),
+        ledger_bin: None,
+        cost_bin: None,
+        permit_bin: None,
+        threads_bin: None,
+        plugins_json: "[]",
+        owner_terminal: false,
+        owner_via_terminal: false,
+        typed_bypass: false,
+        api_helper: "",
+        once_id: "x",
+        developer_dir: "",
+        ctmp: "",
+        claude_version: Some("2.1.309"),
+        guest_domains: Ok(&[]),
+        windows: false,
+        env: &no_env,
+    })
+    .unwrap();
+    let wide = out
+        .warnings
+        .iter()
+        .any(|w| w.contains("wider than a guest may read"));
+    (out.cwd, wide, files.files)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_hide_that_a_guests_work_dir_is_too_wide() {
+    let t = Tree::new();
+    t.put("kith-old/README.md", "old\n");
+    t.put("work/site/README.md", "site\n");
+    let link = |to: &str, name: &str| {
+        std::os::unix::fs::symlink(t.root.join(to), t.root.join(name)).unwrap();
+    };
+    link("kith", "linked");
+    link(".", "above");
+    link("home", "homelink");
+    link("kith-old", "linked-old");
+    let at = |p: &str| t.root.join(p).to_string_lossy().into_owned();
+
+    for (kith, cwd) in [
+        ("linked", "kith"),   // the Kith folder through a link, the work dir by its real path
+        ("kith", "linked"),   // the reverse: a link to the work dir itself
+        ("kith", "above"),    // a link to a folder that holds it
+        ("kith", "homelink"), // the home folder through a link
+    ] {
+        let (got, wide, files) = started_in(&t, false, kith, cwd, None);
+        assert_eq!((got, wide), (files, true), "{kith} {cwd}");
+    }
+
+    // a similar name, an ordinary project, and a given folder that isn't there all leave the run where it was
+    for (kith, cwd, pkg) in [
+        ("kith", "kith-old", None),
+        ("linked", "kith-old", None),
+        ("linked", "work/site", None),
+        ("kith", "linked-old", Some("kith-old/missing")),
+    ] {
+        let (got, wide, _) = started_in(&t, false, kith, cwd, pkg);
+        assert_eq!((got, wide), (at(cwd), false), "{kith} {cwd}");
+    }
+
+    // their own files folder under another spelling stays as spelled, without a warning
+    let own = "kith/agents/echo/files/people/sam";
+    let (got, wide, _) = started_in(&t, false, "linked", own, None);
+    assert_eq!((got, wide), (at(own), false));
+
+    for (kith, cwd) in [("linked", "kith"), ("kith", "linked")] {
+        let (got, wide, _) = started_in(&t, true, kith, cwd, None);
+        assert_eq!((got, wide), (at(cwd), false), "owner {kith} {cwd}");
+    }
+}
+
 /// A guest's run in a group room, its cwd the project's folder: (cwd, warnings, `add_dirs`, their files folder).
 fn guest_in_project(
     t: &Tree,
