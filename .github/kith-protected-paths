@@ -57,6 +57,7 @@ kernel/tests/kith-auth-embedded-check
 kernel/tests/kith-guest-sandbox-check
 kernel/tests/kith-guest-helper-check
 kernel/tests/kith-guest-door-check
+kernel/tests/kith-guest-context-check
 kernel/tests/kith-auth-c2-check
 kernel/tests/kith-helper-mcp-check
 kernel/tests/kith-hooks.test.ts
