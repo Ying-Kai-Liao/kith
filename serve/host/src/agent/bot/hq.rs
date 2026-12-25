@@ -6,6 +6,7 @@ use super::launch::{launch_commands, start_agent};
 use super::start_marks::StartMarks;
 use super::{Actor, NoticeStyle, Profile};
 use crate::agent::acp::Incoming;
+use crate::agent::background_accounts;
 use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, OutText, Pick};
 use crate::agent::{folder, hq, project};
 use crate::cards::access::Reservation;
@@ -130,17 +131,29 @@ fn runs_on_own_login(launch: &hq::Launch, backup: bool) -> bool {
 /// A background run's environment, and the `apiKeyHelper` of its account.
 type BackgroundEnv = (Vec<(String, String)>, Option<String>);
 
-/// The environment of a background Claude run (tidying, summaries, catch-up) for `agent`: the first Claude account of
-/// the agent's set that a turn could start on ([`Backups::pick_claude`]), even when its turns run on another harness,
-/// and nothing else of the agent's launch. A run on a named account gets `CLAUDE_CONFIG_DIR` (and the account's
+/// The environment of a background Claude run (tidying, summaries, catch-up) for `agent`: a Claude account even when its
+/// turns run on another harness, and nothing else of the agent's launch. Which accounts it may use is
+/// [`background_accounts`]'s rule (the agent's own list or pin when it has one; else its order and the shared set's
+/// Claude accounts, whatever cross-harness says; with no set, the default login), and it takes the first that is ready
+/// and not out. A run on a named account gets `CLAUDE_CONFIG_DIR` (and the account's
 /// `KITH_ACCOUNT*` names) and none of the default login's saved keys; a run on the default login keeps `saved` as it
 /// is, wherever that login stands in the set: the keys are its own. The second value is the account's `apiKeyHelper`
 /// (an API profile), which the run's settings need as the account has no folder. No Claude account to run on is a
 /// [`NoAccount`], never another account's environment.
 pub(crate) async fn background_env(hub: &Arc<Hub>, agent: &str, saved: Vec<(String, String)>) -> Result<BackgroundEnv> {
+    background_env_in(hub, agent, saved, crate::kernel::folders(&crate::service::home())).await
+}
+
+/// [`background_env`] with the kernel folders named.
+pub(super) async fn background_env_in(
+    hub: &Arc<Hub>,
+    agent: &str,
+    saved: Vec<(String, String)>,
+    folders: kith_kernel::paths::Paths,
+) -> Result<BackgroundEnv> {
     let Some(bin) = tokio::task::spawn_blocking(hq::bin).await.ok().flatten() else { return Ok((saved, None)) };
     let chain = chain_for(hub, agent).await;
-    let backup = hub.backups.pick_claude(agent, &chain, !saved.is_empty()).map_err(NoAccount)?;
+    let backup = background_accounts::pick(hub, &bin, folders, agent, &chain, !saved.is_empty()).await?;
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
     let launch = hq::launch(

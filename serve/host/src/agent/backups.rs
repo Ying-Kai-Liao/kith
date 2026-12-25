@@ -65,6 +65,13 @@ pub struct ChainEntry {
 }
 
 impl ChainEntry {
+    /// An account nothing was read about: taken as ready, so the launch is what says.
+    pub(crate) fn unread(id: &str) -> Self {
+        let account = id.split('@').next().unwrap_or_default().split_once(':').map(|(_, a)| a.to_owned());
+        let harness = Some("claude".to_owned());
+        Self { id: id.to_owned(), harness, account, kind: String::new(), ready: true, why: None }
+    }
+
     /// The host can start these harnesses; others in the registry are skipped until it learns them.
     fn runnable(&self) -> bool {
         matches!(self.harness.as_deref(), Some("claude" | "codex"))
@@ -228,6 +235,8 @@ struct Inner {
     loaded: bool,
     out: BTreeMap<String, Out>,
     chains: HashMap<String, (Instant, Vec<ChainEntry>)>,
+    /// Per agent, what [`Backups::set_extras`] kept: when, the write count then, and the accounts.
+    extras: HashMap<String, (Instant, u64, Vec<ChainEntry>)>,
     readings: HashMap<String, Reading>,
     /// Marks whose end is our guess ([`UNKNOWN_RESET_SECS`]), not a reset the provider reported: id -> its `out_until`. A
     /// mark the kernel hands back with another end counts as reported. Kept here, not in `backups.json` or the kernel.
@@ -480,20 +489,7 @@ impl Backups {
                     }
                 }
             }
-            let pushing = self.pushing.locked();
-            let handed: HashSet<&String> = first.iter().map(|(id, _)| id).collect();
-            for entry in view.chain.iter().filter(|e| !pushing.contains_key(&e.id) && !handed.contains(&e.id)) {
-                match view.out.get(&entry.id) {
-                    Some(out) => {
-                        let since = inner.out.get(&entry.id).map_or(out.since, |o| o.since);
-                        inner.out.insert(entry.id.clone(), Out { since, ..out.clone() });
-                    }
-                    None if inner.out.get(&entry.id).is_some_and(|o| o.reason != USAGE_95) => {
-                        inner.out.remove(&entry.id);
-                    }
-                    None => {}
-                }
-            }
+            self.merge_marks(inner, view, &first.iter().map(|(id, _)| id).collect());
             true
         });
         if retire {
@@ -510,6 +506,44 @@ impl Backups {
             }
         }
         applied
+    }
+
+    /// The kernel's marks for the ids of `view` replace the host's, except those on their way to it (`handed`, and any
+    /// still being pushed).
+    fn merge_marks(&self, inner: &mut Inner, view: &KernelAccounts, handed: &HashSet<&String>) {
+        let pushing = self.pushing.locked();
+        for entry in view.chain.iter().filter(|e| !pushing.contains_key(&e.id) && !handed.contains(&e.id)) {
+            match view.out.get(&entry.id) {
+                Some(out) => {
+                    let since = inner.out.get(&entry.id).map_or(out.since, |o| o.since);
+                    inner.out.insert(entry.id.clone(), Out { since, ..out.clone() });
+                }
+                None if inner.out.get(&entry.id).is_some_and(|o| o.reason != USAGE_95) => {
+                    inner.out.remove(&entry.id);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Accounts outside `agent`'s chain that its background runs may use, when `ids` were all read lately and nothing
+    /// was written since.
+    pub fn known_extras(&self, agent: &str, ids: &[String]) -> Option<Vec<ChainEntry>> {
+        let inner = self.inner.locked();
+        let (at, generation, entries) = inner.extras.get(agent)?;
+        let fresh = at.elapsed() < CHAIN_FRESH && *generation == self.generation();
+        (fresh && ids.iter().all(|id| entries.iter().any(|e| e.id == *id))).then(|| entries.clone())
+    }
+
+    /// Keeps a read of those accounts begun at `generation`, with its out marks; a read a write overtook is dropped.
+    /// The chains, which turns pick from, are not touched.
+    pub fn set_extras(&self, agent: &str, view: &KernelAccounts, generation: u64) {
+        self.with(|inner, _| {
+            if generation == self.generation() {
+                self.merge_marks(inner, view, &HashSet::new());
+                inner.extras.insert(agent.to_owned(), (Instant::now(), generation, view.chain.clone()));
+            }
+        });
     }
 
     #[cfg(test)]
@@ -591,13 +625,14 @@ impl Backups {
         !self.out().is_empty()
     }
 
-    /// Every account entry any agent's chain named, for the usage poll: `(id, harness, account)`.
+    /// Every account entry any agent's chain named, or its background runs may use besides, for the usage poll: `(id, harness, account)`.
     pub fn accounts(&self) -> Vec<(String, String, String)> {
         let inner = self.inner.locked();
         let mut all: Vec<_> = inner
             .chains
             .values()
             .flat_map(|(_, chain)| chain)
+            .chain(inner.extras.values().flat_map(|(_, _, entries)| entries))
             .filter_map(|e| Some((e.id.clone(), e.harness.clone()?, e.account.clone()?)))
             .filter(|(id, harness, _)| id.starts_with(&format!("{harness}:")))
             .collect();
@@ -666,42 +701,39 @@ impl Backups {
             return Pick::Primary;
         }
         let usable = |e: &ChainEntry| e.runnable() && e.ready;
-        self.with(|inner, now| Self::pick_in(inner, now, agent, chain, skip, usable))
+        match self.with(|inner, now| Self::pick_in(inner, now, agent, chain, skip, usable)) {
+            Ok(i) => Self::chosen(chain, i),
+            Err(outs) => Pick::AllOut(outs),
+        }
     }
 
-    /// [`Backups::pick`] for a background Claude run (tidying, summaries, catch-up), which only Claude can do: the
-    /// entries of other harnesses are passed over, under the same limit rules. `Ok(None)` is the plain launch,
-    /// `Ok(Some(id))` the account to launch on. `default_held`: the host holds keys for the default Claude login, which
-    /// `claude auth status` can't see, so `claude` counts as ready wherever it stands. An unknown (empty) chain and a
-    /// chain of one Claude entry are the plain launch, out or not, as a turn's are.
+    /// [`Backups::pick`] among `candidates`, the Claude accounts a background run may use
+    /// ([`crate::agent::background_accounts`]), under the same limit rules. `Ok(None)` is the plain launch: the pick is
+    /// the chain's main account, or the chain is that one account (out or not, as a turn's). `Ok(Some(id))` is the
+    /// account to launch on by name. `held`: the host holds keys for the default Claude login, which
+    /// `claude auth status` can't see, so `claude` counts as ready wherever it stands.
     pub fn pick_claude(
         &self,
         agent: &str,
         chain: &[ChainEntry],
-        default_held: bool,
+        candidates: &[ChainEntry],
+        held: bool,
     ) -> Result<Option<String>, OutText> {
-        if chain.is_empty() {
+        if let ([only], [candidate]) = (chain, candidates)
+            && only.id == candidate.id
+        {
             return Ok(None);
         }
-        let claude = |e: &ChainEntry| e.harness.as_deref() == Some("claude");
-        let ids: Vec<&str> = chain.iter().filter(|e| claude(e)).map(|e| e.id.as_str()).collect();
-        if ids.is_empty() {
-            return Err(OutText::cant_run(format!(
-                "This agent has no Claude account, and its background work (tidying, thread summaries, catch-up) runs \
-                 only on Claude. Add one to its accounts (`kith account set ID... --agent {agent}`, naming the ones it \
-                 has too), or unpin it if it is pinned to another account."
-            )));
-        }
-        if chain.len() == 1 {
-            return Ok(None);
-        }
-        let usable = |e: &ChainEntry| claude(e) && (e.ready || (default_held && e.account.is_none()));
-        match self.with(|inner, now| Self::pick_in(inner, now, agent, chain, &HashSet::new(), usable)) {
-            Pick::Primary => Ok(None),
-            Pick::Backup(entry) => Ok(Some(entry.id)),
-            Pick::AllOut(outs) if !outs.is_empty() => Err(self.claude_out_text(&outs)),
-            Pick::AllOut(_) => {
-                let why = if chain.iter().any(usable) { "can be started just now" } else { "is signed in" };
+        let usable = |e: &ChainEntry| e.ready || (held && e.account.is_none());
+        match self.with(|inner, now| Self::pick_in(inner, now, agent, candidates, &HashSet::new(), usable)) {
+            Ok(i) => {
+                let id = &candidates[i].id;
+                Ok((!chain.iter().any(|e| e.kind == "primary" && e.id == *id)).then(|| id.clone()))
+            }
+            Err(outs) if !outs.is_empty() => Err(self.claude_out_text(&outs)),
+            Err(_) => {
+                let why = if candidates.iter().any(usable) { "can be started just now" } else { "is signed in" };
+                let ids: Vec<&str> = candidates.iter().map(|e| e.id.as_str()).collect();
                 Err(OutText::cant_run(format!(
                     "None of this agent's Claude accounts ({}) {why}, and its background work runs only on Claude. \
                      `kith account list --agent {agent}` says how to fix each.",
@@ -711,7 +743,7 @@ impl Backups {
         }
     }
 
-    /// The first entry that is `usable` and not out. Which of them is the plain launch is judged on the whole chain.
+    /// Where the first entry that is `usable` and not out stands, else who is out.
     fn pick_in(
         inner: &mut Inner,
         now: i64,
@@ -719,7 +751,7 @@ impl Backups {
         chain: &[ChainEntry],
         skip: &HashSet<String>,
         usable: impl Fn(&ChainEntry) -> bool,
-    ) -> Pick {
+    ) -> Result<usize, Vec<(String, i64)>> {
         let mut outs = Vec::new();
         let mut soft = None;
         for (i, entry) in chain.iter().enumerate() {
@@ -748,12 +780,9 @@ impl Backups {
                 soft.get_or_insert(i);
                 continue;
             }
-            return Self::chosen(chain, i);
+            return Ok(i);
         }
-        match soft {
-            Some(i) => Self::chosen(chain, i),
-            None => Pick::AllOut(outs),
-        }
+        soft.ok_or(outs)
     }
 
     /// The entry the agent's plain launch starts on (`kith <agent> --launch-json` without an account): the one marked
@@ -1002,17 +1031,22 @@ mod tests {
         vec![main, entry("claude:main", true), entry("claude-api:work", true)]
     }
 
+    fn claude_pick(b: &Backups, chain: &[ChainEntry], held: bool) -> Result<Option<String>, OutText> {
+        let claude: Vec<_> = chain.iter().filter(|e| e.harness.as_deref() == Some("claude")).cloned().collect();
+        b.pick_claude("a", chain, &claude, held)
+    }
+
     #[test]
     fn a_background_run_takes_the_first_claude_account_that_is_ready_and_not_out() {
         let rig = Rig::new();
         let b = rig.backups();
-        let picked = |b: &Backups| b.pick_claude("a", &codex_first(), false).map_err(|e| e.to_string());
+        let picked = |b: &Backups| claude_pick(b, &codex_first(), false).map_err(|e| e.to_string());
         assert_eq!(picked(&b), Ok(Some("claude:main".into())));
         assert_eq!(b.pick("a", &codex_first(), &HashSet::new()), Pick::Primary, "a turn still runs on codex");
         b.mark_out("claude:main", Some(rig.now() + 600), RATE_LIMIT);
         assert_eq!(picked(&b), Ok(Some("claude-api:work".into())));
         b.mark_out("claude-api:work", Some(rig.now() + 900), RATE_LIMIT);
-        let out = b.pick_claude("a", &codex_first(), false).unwrap_err();
+        let out = claude_pick(&b, &codex_first(), false).unwrap_err();
         assert!(out.contains("claude:main (back in 10m)") && out.contains("claude-api:work"), "{}", &*out);
         assert!(!out.contains("Every account") && !out.contains("codex"), "codex is ready: {}", &*out);
         assert!(out.for_person().contains("out of usage until"), "{}", out.for_person());
@@ -1023,53 +1057,41 @@ mod tests {
     fn a_background_run_keeps_the_limit_rules_of_a_turn() {
         let rig = Rig::new();
         let b = rig.backups();
-        let picked = |b: &Backups| b.pick_claude("a", &codex_first(), false).ok().flatten();
+        let picked = |b: &Backups| claude_pick(b, &codex_first(), false).ok().flatten();
         b.record_reading("claude:main", windows(96.0, 10.0, None));
         assert_eq!(picked(&b).as_deref(), Some("claude-api:work"), "the early 95% mark");
         b.note_unavailable("a", "claude-api:work");
         assert_eq!(picked(&b).as_deref(), Some("claude:main"), "out only by the early mark still runs");
-        let held = [entry("codex", true), entry("claude:work", true)];
         b.note_unavailable("a", "claude:work");
-        let e = b.pick_claude("a", &held, false).unwrap_err();
+        let e = claude_pick(&b, &[entry("codex", true), entry("claude:work", true)], false).unwrap_err();
         assert!(e.contains("can be started just now"), "{}", &*e);
-    }
-
-    #[test]
-    fn a_background_run_with_no_claude_account_to_use_says_so() {
-        let b = Rig::new().backups();
-        let unread = ChainEntry { harness: None, ..entry("claude:work", true) };
-        // A pin with `only` is a chain of one.
-        for chain in [vec![entry("codex", true)], vec![entry("codex", true), unread]] {
-            let e = b.pick_claude("house", &chain, true).unwrap_err();
-            assert!(e.contains("no Claude account") && e.contains("--agent house"), "{}", &*e);
-            assert!(!e.for_person().contains("account"), "{}", e.for_person());
-        }
-        let out = [entry("codex", true), entry("claude:work", false)];
-        let e = b.pick_claude("house", &out, true).unwrap_err();
-        assert!(e.contains("(claude:work) is signed in") && !e.contains("no Claude account"), "{}", &*e);
+        let e = claude_pick(&b, &[entry("codex", true), entry("claude:x", false)], true).unwrap_err();
+        assert!(e.contains("(claude:x) is signed in"), "{}", &*e);
     }
 
     #[test]
     fn the_default_claude_login_counts_wherever_it_stands() {
-        let rig = Rig::new();
-        let b = rig.backups();
+        let b = Rig::new().backups();
         // `entry` calls `claude` the primary; here it stands second.
         let chain = |ready| {
             let second = ChainEntry { kind: "subscription".into(), ..entry("claude", ready) };
             vec![ChainEntry { kind: "primary".into(), ..entry("codex", true) }, second]
         };
-        assert_eq!(b.pick_claude("a", &chain(true), false).ok(), Some(Some("claude".into())));
+        assert_eq!(claude_pick(&b, &chain(true), false).ok(), Some(Some("claude".into())));
         // Held only as the host's saved keys, so the kernel reads it as signed out.
-        assert_eq!(b.pick_claude("a", &chain(false), true).ok(), Some(Some("claude".into())));
-        assert!(b.pick_claude("a", &chain(false), false).is_err());
+        assert_eq!(claude_pick(&b, &chain(false), true).ok(), Some(Some("claude".into())));
+        assert!(claude_pick(&b, &chain(false), false).is_err());
     }
 
     #[test]
-    fn a_background_run_keeps_the_plain_launch_when_there_is_nothing_to_choose() {
+    fn a_background_run_on_the_main_account_is_the_plain_launch() {
         let b = Rig::new().backups();
-        assert_eq!(b.pick_claude("a", &[], false).ok(), Some(None), "accounts not read yet");
         b.mark_out("claude:work", None, RATE_LIMIT);
-        assert_eq!(b.pick_claude("a", &[entry("claude:work", true)], false).ok(), Some(None), "one entry, out or not");
+        assert_eq!(claude_pick(&b, &[entry("claude:work", true)], false).ok(), Some(None), "one entry, out or not");
+        let main = ChainEntry { kind: "primary".into(), ..entry("claude:a", true) };
+        assert_eq!(claude_pick(&b, &[main, entry("codex", true)], false).ok(), Some(None));
+        // Before the chain is read there is no main account to compare with.
+        assert_eq!(b.pick_claude("a", &[], &[entry("claude", true)], false).ok(), Some(Some("claude".into())));
     }
 
     #[test]
