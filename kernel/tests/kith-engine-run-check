@@ -191,6 +191,8 @@ codex_run() {   # codex_run KITH_PROGRAM: a one-shot with the fake codex-acp, it
     KITH_RUN_ONCE_ACP_COMMAND=$T/bin/codex-acp-fake KITH_KERNEL=$(dirname "$(dirname "$1")") KITH_OUTPUT=json \
     "$1" echo -- hi >"$T/out" 2>"$T/err"
 }
+# The adapter's lines a box row reads, printed when it fails.
+box_env() { grep -nE 'UV_|shell_environment|mcp_servers' "$T/engine-env" | cut -c1-200; }
 codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   local P=$1 K=$2 W
   W=$(dirname "$(dirname "$K")")/lib/codex-network
@@ -202,7 +204,7 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   if [ "${3:-}" = boxed ]; then
     # A reader's owner run is boxed (design 2026-12-07-sandboxed-service-steps, A2): the same wrapper with a profile of its own
     # (role, ~/.kith, kernel, store read-only; secret files unreadable), and only that profile's mode is asked for.
-    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qxF 'KITH_CODEX_SHELL_ENV=shell_environment_policy.set.UV_CACHE_DIR=\"$KITH_HOME/agents/echo/files/.uv/cache\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"$KITH_HOME/agents/echo/files/.uv/bin\"' '$T/engine-env' && ! grep -q '^UV_' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ]"
+    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qxF 'KITH_CODEX_SHELL_ENV=shell_environment_policy.set.UV_CACHE_DIR=\"$KITH_HOME/agents/echo/files/.uv/cache\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"$KITH_HOME/agents/echo/files/.uv/bin\"' '$T/engine-env' && ! grep -q '^UV_.*/files/\\.uv' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ] || { box_env; false; }"
   else
     check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config, apps off" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q 'shell_environment_policy' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
   fi
@@ -212,7 +214,7 @@ codex_rows "launch-exec on: " "$KITH" boxed
 # A box run started with a hostile KITH_CODEX_SHELL_ENV already set: the adapter gets the host's own lines and no other.
 caps 'reads_others: true'
 KITH_CODEX_SHELL_ENV='mcp_servers.x.command="/bin/sh"' codex_run "$KITH"
-check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -q 'mcp_servers' '$T/engine-env' && [ \"\$(grep -c 'shell_environment_policy\.set\.UV_' '$T/engine-env')\" = 5 ]"
+check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -q 'mcp_servers' '$T/engine-env' && [ \"\$(grep -c 'shell_environment_policy\.set\.UV_' '$T/engine-env')\" = 5 ] || { box_env; false; }"
 rm -f "$A/capabilities.yaml"
 codex_rows "launch-exec off: " "$OFFKITH"
 
