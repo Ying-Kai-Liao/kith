@@ -159,9 +159,18 @@ fn build(
     } else {
         person_job_name(id)
     };
+    // A one-time job is a reminder someone is waiting for, so it always sends. A follow-up is set by the agent for itself,
+    // and its `once` trigger must not make it send noise.
+    let once =
+        !id.starts_with("fu-") && job.get("trigger").and_then(|t| text(t, "type")) == Some("once");
+    let ending = if once {
+        "This runs once and someone is waiting for it: always send a message, even if there is nothing to add. At the least, send the reminder itself."
+    } else {
+        "If there is nothing worth sending, send nothing."
+    };
     let task = format!(
         "{prompt}\n\n(Scheduled job \"{shown}\" of {agent}, cron `{cron}`, {why}. No one is watching this session: finish the task and \
-         deliver the result with {}/bin/kith-send. If there is nothing worth sending, send nothing.)",
+         deliver the result with {}/bin/kith-send. {ending})",
         kernel.display()
     );
     let header = format!("# {} {agent} {id} ({why})\n", now_minute(env));
@@ -509,6 +518,38 @@ mod tests {
             assert_eq!(person_job_name(id), id);
             assert_eq!(filed_parts(id), None);
         }
+    }
+
+    #[test]
+    fn a_one_time_job_always_sends_and_the_others_keep_their_text() {
+        const ONCE: &str = "This runs once and someone is waiting for it: always send a message, even if there is nothing to add. At the least, send the reminder itself.";
+        const SEND_NOTHING: &str = "If there is nothing worth sending, send nothing.";
+        let task_of = |job: Value| {
+            let spec = json!({"prompt": "p", "settings": null, "person": null, "job": job});
+            built(&spec, &mut Env::new()).unwrap().0
+        };
+        let once = json!({"type": "once", "at": 1000});
+        let owners = task_of(json!({"id": "remind", "trigger": once}));
+        assert!(owners.ends_with(&format!("kith-send. {ONCE})")), "{owners}");
+        let spec = json!({"prompt": "p", "settings": null, "person": "sam",
+            "job": {"id": "p12.remind", "person": "sam", "share": 12, "trigger": once}});
+        let persons = built(&spec, &mut Env::new()).unwrap().0;
+        assert!(
+            persons.ends_with(&format!("kith-send. {ONCE})")),
+            "{persons}"
+        );
+        for job in [
+            json!({"id": "a", "cron": "c"}),
+            json!({"id": "a", "trigger": {"type": "interval", "every": 5}}),
+            json!({"id": "a", "trigger": {"type": "cron", "cron": "0 8 * * *"}}),
+        ] {
+            assert!(task_of(job).ends_with(&format!("kith-send. {SEND_NOTHING})")));
+        }
+        let follow_up = task_of(json!({"id": "fu-0123456789ab", "trigger": once}));
+        assert!(
+            follow_up.ends_with(&format!("kith-send. {SEND_NOTHING})")),
+            "{follow_up}"
+        );
     }
 
     #[test]
