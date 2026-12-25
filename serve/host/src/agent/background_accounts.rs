@@ -139,15 +139,15 @@ pub(crate) async fn pick(
         // With a chain not read yet and nothing to say what it holds, the plain launch is checked once made.
         if chain.is_empty() && configured.is_none() {
             return Err(NoAccount(OutText::cant_run(
-                "Background work runs only on Claude, and this Mac's account settings can't be read. Fix \\
+                "Background work runs only on Claude, and this Mac's account settings can't be read. Fix \
                  settings.json."
                     .to_owned(),
             ))
             .into());
         }
         return Err(NoAccount(OutText::cant_run(format!(
-            "This agent has no Claude account, and its background work (tidying, thread summaries, catch-up) runs \\
-             only on Claude. Add one to its accounts (`kith account set ID... --agent {agent}`, naming the ones it has \\
+            "This agent has no Claude account, and its background work (tidying, thread summaries, catch-up) runs \
+             only on Claude. Add one to its accounts (`kith account set ID... --agent {agent}`, naming the ones it has \
              too), or unpin it if it is pinned to another account."
         )))
         .into());

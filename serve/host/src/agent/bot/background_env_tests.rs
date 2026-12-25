@@ -111,7 +111,9 @@ impl Rig {
     async fn refused(&self) -> String {
         let e = self.run().await.unwrap_err();
         assert!(e.is::<NoAccount>(), "{e:#}");
-        e.to_string()
+        let text = e.to_string();
+        assert!(!text.contains(['\\', '\n']) && !text.contains("  "), "{text:?}");
+        text
     }
 }
 
