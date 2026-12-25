@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '11bcf9549f95e9d1bb468d4a1aa223b6b5d198fb9d161dd9de49a5bc156ff0e6'
+export const CONTRACT_SHA256 = '38977b5dc859fe651ecec722629e1eae8bb20c9c2ea13db4ee685b210a306c5b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1580,6 +1580,13 @@ export interface ReadUploadParams {
   offset?: number | null
 }
 
+/** What `readFile` takes. */
+export interface ReadFileParams {
+  entryId: string
+  fileId: string
+  offset: number
+}
+
 /** What `catchUp` takes. */
 export interface CatchUpParams {
   botId: string
@@ -2292,6 +2299,7 @@ export interface Types {
   UnregisterDeviceParams: UnregisterDeviceParams
   UploadParams: UploadParams
   ReadUploadParams: ReadUploadParams
+  ReadFileParams: ReadFileParams
   CatchUpParams: CatchUpParams
   ReactParams: ReactParams
   RespondPermissionParams: RespondPermissionParams
@@ -2424,6 +2432,7 @@ export const METHODS = {
   unregisterDevice: { who: ['member'], params: 'UnregisterDeviceParams', result: 'Empty' },
   upload: { who: ['member'], params: 'UploadParams', result: 'Uploaded' },
   readUpload: { who: ['member'], params: 'ReadUploadParams', result: 'UploadChunk' },
+  readFile: { who: ['member'], params: 'ReadFileParams', result: 'UploadChunk' },
   catchUp: { who: ['member'], params: 'CatchUpParams', result: 'CatchUp' },
   react: { who: ['member'], params: 'ReactParams', result: 'EntryAnswer' },
   respondPermission: { who: ['member'], params: 'RespondPermissionParams', result: 'PermissionAnswered' },
@@ -2537,6 +2546,7 @@ export interface Params {
   unregisterDevice: UnregisterDeviceParams
   upload: UploadParams
   readUpload: ReadUploadParams
+  readFile: ReadFileParams
   catchUp: CatchUpParams
   react: ReactParams
   respondPermission: RespondPermissionParams
@@ -2649,6 +2659,7 @@ export interface Results {
   unregisterDevice: Empty
   upload: Uploaded
   readUpload: UploadChunk
+  readFile: UploadChunk
   catchUp: CatchUp
   react: EntryAnswer
   respondPermission: PermissionAnswered
@@ -2749,7 +2760,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2976,6 +2987,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     UnregisterDeviceParams: { fields: {} },
     UploadParams: { fields: { botId: 'string', uploadId: 'string', name: 'string', data: 'string', offset: 'int?', done: 'bool?' } },
     ReadUploadParams: { fields: { botId: 'string', uploadId: 'string', offset: 'int?' } },
+    ReadFileParams: { fields: { entryId: 'string', fileId: 'string', offset: 'int' } },
     CatchUpParams: { fields: { botId: 'string', after: 'int' } },
     ReactParams: { fields: { entryId: 'string', emoji: 'string' } },
     RespondPermissionParams: { fields: { entryId: 'string', optionId: 'string?' } },

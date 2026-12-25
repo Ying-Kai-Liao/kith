@@ -2,6 +2,7 @@
 //! message at 1 MiB), then names the uploads in `send`; the agent gets their paths.
 
 use crate::agent::workspace;
+use crate::api::UserError;
 use crate::service;
 use crate::store::BotConfig;
 use anyhow::{Context as _, Result, bail};
@@ -33,8 +34,11 @@ fn dir(root: &Path, upload: &str) -> Result<PathBuf> {
 /// The file's own name only: no folders, no hidden or empty names.
 fn clean_name(name: &str) -> Result<String> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
-    if name.is_empty() || name.starts_with('.') || name.len() > 200 {
-        bail!("invalid file name");
+    if name.len() > 200 {
+        return Err(UserError("That file's name is too long. Shorten it and send the file again.".into()).into());
+    }
+    if name.is_empty() || name.starts_with('.') {
+        return Err(UserError("A file with that name can't be sent here. Rename it and send it again.".into()).into());
     }
     Ok(name.to_owned())
 }
@@ -140,7 +144,7 @@ pub fn append(
                 return Err(e).context("marking the upload");
             }
         } else if std::fs::read_to_string(dir.join(OWNER_MARK)).ok().as_deref() != Some(person) {
-            bail!("That file isn't yours to add to.");
+            return Err(UserError("That file isn't yours to add to.".into()).into());
         }
     }
     // A link in the file's place is refused, whatever it points at.
@@ -151,7 +155,7 @@ pub fn append(
     };
     let end = offset + data.len() as u64;
     if end > MAX_FILE {
-        bail!("file is larger than {} MB", MAX_FILE / 1024 / 1024);
+        return Err(UserError(format!("That file is too big. The most is {} MB.", MAX_FILE / 1024 / 1024)).into());
     }
     if offset == len {
         if let Uploader::Guest(person) = who
@@ -161,7 +165,11 @@ pub fn append(
             if fresh {
                 let _ = std::fs::remove_dir_all(&dir);
             }
-            bail!("Upload limit reached: you can keep up to {} MB of files here", GUEST_QUOTA / 1024 / 1024);
+            return Err(UserError(format!(
+                "Upload limit reached: you can keep up to {} MB of files here.",
+                GUEST_QUOTA / 1024 / 1024
+            ))
+            .into());
         }
         let mut opts = std::fs::OpenOptions::new();
         #[cfg(unix)]

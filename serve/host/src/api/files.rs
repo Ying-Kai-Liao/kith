@@ -4,6 +4,7 @@ use crate::hub::Hub;
 use anyhow::{Result, anyhow, ensure};
 use base64::Engine as _;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Arc;
 
 pub async fn read(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
@@ -38,6 +39,23 @@ async fn read_file(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
     let offset = body["offset"].as_u64().ok_or_else(|| anyhow!("offset must be a nonnegative integer"))?;
     let root = files::root(bot);
     let size = meta.size;
-    let data = crate::watchdog::blocking("file-read", move || files::read(&root, &meta, offset)).await??;
+    let data = crate::watchdog::blocking("file-read", move || {
+        files::read(&root, &meta, offset).map_err(|e| if lost(&root, &meta) { gone(&e) } else { e })
+    })
+    .await??;
     Ok(json!({"data": base64::engine::general_purpose::STANDARD.encode(data), "size": size}))
+}
+
+/// Whether the stored copy is missing, or is a file of another size than the one sent.
+fn lost(root: &Path, meta: &SharedFile) -> bool {
+    match std::fs::symlink_metadata(root.join(&meta.id)) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(found) => found.is_file() && found.len() != meta.size,
+    }
+}
+
+/// What the reader is told of a lost file. The reason stays in the log: it can hold a path on this computer.
+fn gone(why: &anyhow::Error) -> anyhow::Error {
+    tracing::warn!(method = "readFile", reason = %format!("{why:#}"), "a sent file is gone or damaged");
+    super::UserError("That file is no longer on the host computer.".into()).into()
 }

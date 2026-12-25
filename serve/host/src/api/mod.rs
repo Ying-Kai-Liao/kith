@@ -51,6 +51,8 @@ pub(crate) mod files;
 #[cfg(test)]
 mod files_tests;
 mod folders;
+#[cfg(test)]
+mod guest_files_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -61,6 +63,7 @@ pub(crate) mod invite_preview;
 mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
+pub(crate) mod invite_undo;
 mod kith_info;
 mod kith_new;
 mod kith_schedules;
@@ -88,6 +91,8 @@ mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
 #[cfg(test)]
 mod invite_proof_tests;
+#[cfg(test)]
+mod invite_undo_tests;
 #[cfg(test)]
 mod leave_tests;
 pub(crate) mod people;
@@ -156,6 +161,8 @@ mod room_people_tests;
 mod room_pointer_tests;
 #[cfg(test)]
 mod room_roles_tests;
+#[cfg(test)]
+mod upload_errors_tests;
 #[cfg(test)]
 mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).

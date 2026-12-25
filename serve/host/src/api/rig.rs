@@ -26,6 +26,8 @@ pub struct FakeCloud {
     pub answers: Mutex<std::collections::HashMap<String, Value>>,
     /// Paths whose POST fails (500) while listed, to test what a failed call leaves for a retry.
     pub fail_posts: Mutex<std::collections::HashSet<String>>,
+    /// Paths whose POST answers 409 while listed (an invite already accepted in the cloud).
+    pub conflict_posts: Mutex<std::collections::HashSet<String>>,
 }
 
 pub struct Rig {
@@ -175,6 +177,15 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
             get(|Ax(f): Ax<Arc<FakeCloud>>| async move { axum::Json(f.state.lock().unwrap().clone()) }),
         )
         .route(
+            "/v1/invites/{*rest}",
+            get(|Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri| async move {
+                match f.answers.lock().unwrap().get(uri.path()) {
+                    Some(v) => (StatusCode::OK, axum::Json(v.clone())),
+                    None => (StatusCode::NOT_FOUND, axum::Json(json!({"error": {"code": "not_found", "message": "no"}}))),
+                }
+            }),
+        )
+        .route(
             "/v1/host/{*rest}",
             get(|Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri| async move {
                 match f.answers.lock().unwrap().get(uri.path()) {
@@ -188,6 +199,9 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
                     f.posts.lock().unwrap().push((path.clone(), b.clone()));
                     if f.fail_posts.lock().unwrap().contains(&path) {
                         return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": {"code": "boom", "message": "no"}})));
+                    }
+                    if f.conflict_posts.lock().unwrap().contains(&path) {
+                        return (StatusCode::CONFLICT, axum::Json(json!({"error": {"code": "conflict", "message": "no"}})));
                     }
                     if let Some(v) = f.answers.lock().unwrap().get(&path) {
                         return (StatusCode::OK, axum::Json(v.clone()));

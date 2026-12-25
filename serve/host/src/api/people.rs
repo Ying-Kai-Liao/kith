@@ -6,13 +6,14 @@
 //! and learns of memberships back through `remote::members`.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
+use super::invite_undo::{Undo, revoke_invite};
 use super::{invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::chat::{invite_rooms, room_people};
 use crate::hub::Hub;
 use crate::remote::{account, cloud, crypto};
-use crate::store::{Invite, PersonRow, now_ms};
+use crate::store::{Invite, InviteMade, PersonRow, now_ms};
 use anyhow::{Context, Result, anyhow, bail};
 use kith_wire::cloud::{ContactChange, CreateInvite, PersonRevoke, PersonRevokeMode, PersonRevoked, path};
 use serde_json::{Value, json};
@@ -41,6 +42,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         // `kith people grant|revoke` write the core, then ask the host to end what the rows no longer allow.
         "enforcePersonAccess" => {
             let id = str_arg(&b, "personId")?;
+            // The owner set these from the terminal: no invite's cancel takes them back any more.
+            let agents: Vec<&str> = b["agents"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !agents.is_empty() {
+                let ids = crate::remote::core_revokes::held_under(id).await;
+                hub.store.end_invite_claims(&ids, Some(&agents))?;
+            }
             // First what must stop: it needs no kith-auth, so a missing one never leaves a turn running.
             enforce_person_access(hub, id, b["lost"].as_bool().unwrap_or(false)).await;
             // The CLI wrote the core outside this lock: bring the People list's copy of their agents up to date. It gates
@@ -164,62 +171,6 @@ async fn core_grant(person: &str, agent: &str, role: &str, _fresh: bool) -> Resu
 /// `member agent person --rm` through the core.
 async fn core_revoke(person: &str, agent: &str) -> Result<()> {
     super::authority::owner_call("people.revoke", json!({"person": person, "agent": agent}), false).await.map(drop)
-}
-
-/// What a failed `createInvite` puts back.
-#[derive(Default)]
-struct Undo {
-    person: Option<String>,
-    agents: Vec<(String, String)>,
-    invite: Option<String>,
-}
-
-impl Undo {
-    /// Run under `AUTH_WRITES`. The lock was let go for the cloud post, so another invite may have come to rely on what this
-    /// one made: an agent another open, unexpired, unrevoked invite of the person offers stays granted, and a person with
-    /// another open or used invite stays (S7). Nothing else keeps a grant. Not a used invite: its row keeps the agents it
-    /// offered after the owner takes one away. Not the host's mirror either: kith-auth already holds this invite's grant
-    /// during the post, so any refresh in that window copies it into the mirror, and trusting the mirror would keep a grant
-    /// from an invite that never went out. An owner who granted the agent meanwhile grants it again (default-deny).
-    /// Returns the people whose copy the mirror changed: the caller resyncs them once it lets go of the lock.
-    async fn run(self, hub: &Hub, bin: &Path) -> Vec<String> {
-        if let Some(i) = &self.invite {
-            hub.store.delete_invite(i).ok();
-        }
-        let now = now_ms();
-        let others: Vec<Invite> = hub
-            .store
-            .invites()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|i| self.invite.as_ref() != Some(&i.invite_id))
-            .filter(|i| i.revoked_at.is_none() && (i.used_at.is_some() || i.expires_at > now))
-            .collect();
-        let relied = |person: &str, agent: &str| {
-            others.iter().any(|i| i.used_at.is_none() && i.person_id == person && i.agents.contains_key(agent))
-        };
-        for (person, agent) in &self.agents {
-            if !relied(person, agent) {
-                super::authority::run_auth(bin, &["member", agent, person, "--rm"]).await.ok();
-            }
-        }
-        // What a refresh in the window copied into the mirror is gone from kith-auth now: bring the mirror back in step.
-        let mut changed = Vec::new();
-        if !self.agents.is_empty()
-            && let Ok(auth) = crate::remote::members::auth_people_now(bin).await
-        {
-            changed = crate::remote::members::mirror_agents(&hub.store, &auth);
-        }
-        // No link went out, so the id isn't retired (--unused, which kith-auth refuses if they have anything). Refused,
-        // they stay in both: a retry with the same name finds them again.
-        if let Some(p) = &self.person
-            && !others.iter().any(|i| &i.person_id == p)
-            && super::authority::run_auth(bin, &["person", p, "--rm", "--unused"]).await.is_ok()
-        {
-            hub.store.delete_person(p).ok();
-        }
-        changed
-    }
 }
 
 /// The `rooms` of a `createInvite`: group rooms that take people, and only while the setting is on. Plain invites
@@ -417,6 +368,18 @@ async fn reserve_invite(
     hub.store.put_invite(&invite)?;
     undo.invite = Some(invite_id.clone());
     hub.store.put_invite_rooms(&invite_id, rooms)?;
+    // What this invite made, so that cancelling it unused takes exactly that back (`invite_undo`).
+    let made: BTreeMap<String, String> =
+        undo.agents.iter().filter_map(|(_, a)| agents.get(a).map(|role| (a.clone(), role.clone()))).collect();
+    if undo.person.is_some() || !made.is_empty() {
+        hub.store.put_invite_made(&InviteMade {
+            invite_id: invite_id.clone(),
+            person_id: person.clone(),
+            made_person: undo.person.is_some(),
+            agents: made,
+            created_at: now,
+        })?;
+    }
     // Sealed with the token, so only the link opens it; one that can't be made leaves the invite with the generic text.
     let note = invite_preview::parse_note(b["note"].as_str())?;
     let content = invite_preview::build(hub, agents, rooms, note.as_deref(), invite.expires_at).await;
@@ -526,20 +489,6 @@ fn invite_room_waiting(hub: &Hub, invite: &Invite, room: &str) -> String {
         Err(e) => format!("not yet joined: {e}"),
         Ok(_) => "not yet joined: the person isn't granted every agent in the room".into(),
     }
-}
-
-pub(crate) async fn revoke_invite(hub: &Arc<Hub>, id: &str) -> Result<Value> {
-    let revoked = hub.store.revoke_invite(id)?;
-    let mut in_cloud = false;
-    if revoked {
-        match cloud::post(hub, &path::host_revoke_invite(id), &json!({})).await {
-            Ok(_) => in_cloud = true,
-            // Accepted there already: the membership is the thing to revoke, and this host won't honour it.
-            Err(e) if cloud::refused_with(&e, 404) || cloud::refused_with(&e, 409) => {}
-            Err(e) => tracing::warn!(error = format!("{e:#}"), invite = id, "couldn't revoke an invite in the cloud"),
-        }
-    }
-    Ok(json!({"revoked": revoked, "cloud": in_cloud}))
 }
 
 /// The owner's people list. Who a person is, their name, whether they are revoked and which agents they hold come
@@ -696,7 +645,7 @@ pub(super) async fn invited_or_core_person(hub: &Hub, bin: &Path, id: &str) -> R
 /// under: a rename leaves their turns, bots and room stays under the old one. `lost` is that an agent was taken away: a
 /// room turn they are part of runs on the meet of everyone's grant, so one of them losing an agent ends it, and its
 /// cards go (adding an agent ends nothing). Changes no row, so it is safe to run again.
-async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
+pub(super) async fn enforce_person_access(hub: &Arc<Hub>, id: &str, lost: bool) {
     let ids = crate::remote::core_revokes::held_under(id).await;
     // An agent taken away can unseat them from a group room, and with the seat goes its project.
     if lost {
@@ -742,6 +691,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let mut projects_changed = false;
     // Everyone whose copy this call's mirror changed: `id`, and whoever's CLI-made change it was the first to find.
     let mut mirrored: Vec<String> = Vec::new();
+    // Asked before the lock: it asks the core.
+    let ids = if changed_agents { crate::remote::core_revokes::held_under(id).await } else { Vec::new() };
     // Boxed for CI's `large_futures`. It yields rather than returns, so a failure after the mirror still tells them.
     let written = Box::pin(async {
         let _w = AUTH_WRITES.lock().await;
@@ -752,17 +703,28 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // What kith-auth says they hold by their own row, whoever made it (the owner may have added one with the
             // CLI): a read that fails stops here, before anything is changed. Until the switch the file is the
             // truth and the core a copy of it; on a switched host this read goes to the core.
-            let held: Vec<String> = crate::remote::members::auth_person(&bin, id)
+            let held: BTreeMap<String, String> = crate::remote::members::auth_person(&bin, id)
                 .await
                 .context("couldn't read what kith-auth says they hold")?
                 .ok_or_else(|| anyhow!("`{id}` isn't a person in kith-auth"))?
                 .agents
                 .into_iter()
                 .filter(|r| r.via == "own")
-                .map(|r| r.agent)
+                .map(|r| (r.agent, r.role))
                 .collect();
+            // An agent added, taken away or given another role is the owner's own decision from here: no invite's
+            // cancel takes it back. One sent as they already hold it (a share to a project sends them all) keeps its
+            // claim.
+            let changed: Vec<&str> = want
+                .iter()
+                .filter(|(agent, role)| held.get(*agent) != Some(*role))
+                .map(|(agent, _)| agent)
+                .chain(held.keys().filter(|a| !want.contains_key(*a)))
+                .map(String::as_str)
+                .collect();
+            hub.store.end_invite_claims(&ids, Some(&changed))?;
             // An agent taken away: a grant or a role change alone ends nothing in a room.
-            lost_agent = held.iter().any(|a| !want.contains_key(a));
+            lost_agent = held.keys().any(|a| !want.contains_key(a));
             let mut made = person.made.clone();
             // With KITH_CORE_AUTHORITY=1 the core is told after kith-auth, the order of kith-auth's own `mirror_to_core`
             // (M2-18a): the file is the truth until the switch, so a change that reached only the core would close the
@@ -786,7 +748,7 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // An unticked own row goes, whoever made it; the `*` row is never touched from here. kith-auth refusing
             // (say the agent's folder is gone) must not stop the rest: it is reported, and the row stays in `made`
             // so a later change tries again.
-            for agent in held.iter().filter(|a| !want.contains_key(*a)) {
+            for agent in held.keys().filter(|a| !want.contains_key(*a)) {
                 match super::authority::run_auth(&bin, &["member", agent, id, "--rm"]).await {
                     Ok(_) => {
                         made.retain(|m| m != agent);

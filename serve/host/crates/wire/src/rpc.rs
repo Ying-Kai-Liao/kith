@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "11bcf9549f95e9d1bb468d4a1aa223b6b5d198fb9d161dd9de49a5bc156ff0e6";
+pub const CONTRACT_SHA256: &str = "38977b5dc859fe651ecec722629e1eae8bb20c9c2ea13db4ee685b210a306c5b";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2805,6 +2805,15 @@ pub struct ReadUploadParams {
     pub offset: Option<i64>,
 }
 
+/// What `readFile` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFileParams {
+    pub entry_id: String,
+    pub file_id: String,
+    pub offset: i64,
+}
+
 /// What `catchUp` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3614,6 +3623,8 @@ pub mod method {
     pub const UPLOAD: &str = "upload";
     /// A sent file, back in chunks (chat previews on other devices).
     pub const READ_UPLOAD: &str = "readUpload";
+    /// A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.
+    pub const READ_FILE: &str = "readFile";
     /// What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.
     pub const CATCH_UP: &str = "catchUp";
     /// Toggles one emoji on an entry of their own chat, or on a message they are shown in a group room they are in.
@@ -3808,7 +3819,7 @@ pub mod method {
 pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -4023,6 +4034,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "UnregisterDeviceParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("name", "string"), ("data", "string"), ("offset", "int?"), ("done", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReadUploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("offset", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ReadFileParams", fields: &[("entryId", "string"), ("fileId", "string"), ("offset", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "CatchUpParams", fields: &[("botId", "string"), ("after", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReactParams", fields: &[("entryId", "string"), ("emoji", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RespondPermissionParams", fields: &[("entryId", "string"), ("optionId", "string?")], may_omit: &[] },
@@ -4135,6 +4147,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "unregisterDevice", who: &["member"], params: "UnregisterDeviceParams", result: "Empty" },
         crate::check::MethodSchema { name: "upload", who: &["member"], params: "UploadParams", result: "Uploaded" },
         crate::check::MethodSchema { name: "readUpload", who: &["member"], params: "ReadUploadParams", result: "UploadChunk" },
+        crate::check::MethodSchema { name: "readFile", who: &["member"], params: "ReadFileParams", result: "UploadChunk" },
         crate::check::MethodSchema { name: "catchUp", who: &["member"], params: "CatchUpParams", result: "CatchUp" },
         crate::check::MethodSchema { name: "react", who: &["member"], params: "ReactParams", result: "EntryAnswer" },
         crate::check::MethodSchema { name: "respondPermission", who: &["member"], params: "RespondPermissionParams", result: "PermissionAnswered" },
@@ -4401,6 +4414,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "UnregisterDeviceParams" => serde_json::from_value::<UnregisterDeviceParams>(value).map(drop),
         "UploadParams" => serde_json::from_value::<UploadParams>(value).map(drop),
         "ReadUploadParams" => serde_json::from_value::<ReadUploadParams>(value).map(drop),
+        "ReadFileParams" => serde_json::from_value::<ReadFileParams>(value).map(drop),
         "CatchUpParams" => serde_json::from_value::<CatchUpParams>(value).map(drop),
         "ReactParams" => serde_json::from_value::<ReactParams>(value).map(drop),
         "RespondPermissionParams" => serde_json::from_value::<RespondPermissionParams>(value).map(drop),

@@ -33,7 +33,9 @@ src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
 src/api/room_facts_tests.rs	api::room_facts_tests::
 src/api/group_project_tests.rs	api::group_project_tests::
 src/api/welcome_tests.rs	api::welcome_tests::
+src/api/guest_files_tests.rs	api::guest_files_tests::
 src/api/room_files_tests.rs	api::room_files_tests::
+src/api/upload_errors_tests.rs	api::upload_errors_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
 src/api/catch_up_tests.rs	api::catch_up_tests::
 src/api/room_hold_tests.rs	api::room_hold_tests::
@@ -57,6 +59,7 @@ src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
 src/api/push_tests.rs	api::push_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
+src/api/invite_undo_tests.rs	api::invite_undo_tests::
 src/api/share_tests.rs	api::share_tests::
 src/api/leave_tests.rs	api::leave_tests::
 src/api/contract_tests.rs	api::contract_tests::
