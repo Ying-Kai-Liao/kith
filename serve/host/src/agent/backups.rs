@@ -147,17 +147,27 @@ pub struct Out {
     pub since: i64,
 }
 
-/// What a turn with no account to run on says. The text names the owner's accounts, so it is the owner's alone; anyone
+/// What a run with no account to run on says. The text names the owner's accounts, so it is the owner's alone; anyone
 /// else gets [`OutText::for_person`].
 #[derive(Debug, Clone)]
 pub struct OutText {
     owner: String,
     /// The local time the first account is back; None when that isn't known.
     back_at: Option<String>,
+    /// What anyone else is told when the reason is not usage running out.
+    person: Option<&'static str>,
 }
 
 impl OutText {
+    /// A reason other than usage that there is nothing to run on; `owner` says what and how to fix it.
+    pub fn cant_run(owner: String) -> Self {
+        Self { owner, back_at: None, person: Some("The agent can't do this right now. Its owner has to fix that.") }
+    }
+
     pub fn for_person(&self) -> String {
+        if let Some(text) = self.person {
+            return text.into();
+        }
         match &self.back_at {
             Some(time) => format!("The agent is out of usage until {time}. Try again after that."),
             None => "The agent is out of usage. Try again later.".into(),
@@ -168,7 +178,7 @@ impl OutText {
 /// A text with no known end, as the core's own.
 impl From<String> for OutText {
     fn from(owner: String) -> Self {
-        Self { owner, back_at: None }
+        Self { owner, back_at: None, person: None }
     }
 }
 
@@ -186,7 +196,7 @@ impl std::fmt::Display for OutText {
     }
 }
 
-/// A turn that has no account to run on: the notice for the user.
+/// A turn or a background run that has no account to run on: the notice for the user.
 #[derive(Debug)]
 pub struct NoAccount(pub OutText);
 
@@ -655,10 +665,61 @@ impl Backups {
         if chain.len() < 2 {
             return Pick::Primary;
         }
-        self.with(|inner, now| Self::pick_in(inner, now, agent, chain, skip))
+        let usable = |e: &ChainEntry| e.runnable() && e.ready;
+        self.with(|inner, now| Self::pick_in(inner, now, agent, chain, skip, usable))
     }
 
-    fn pick_in(inner: &mut Inner, now: i64, agent: &str, chain: &[ChainEntry], skip: &HashSet<String>) -> Pick {
+    /// [`Backups::pick`] for a background Claude run (tidying, summaries, catch-up), which only Claude can do: the
+    /// entries of other harnesses are passed over, under the same limit rules. `Ok(None)` is the plain launch,
+    /// `Ok(Some(id))` the account to launch on. `default_held`: the host holds keys for the default Claude login, which
+    /// `claude auth status` can't see, so `claude` counts as ready wherever it stands. An unknown (empty) chain and a
+    /// chain of one Claude entry are the plain launch, out or not, as a turn's are.
+    pub fn pick_claude(
+        &self,
+        agent: &str,
+        chain: &[ChainEntry],
+        default_held: bool,
+    ) -> Result<Option<String>, OutText> {
+        if chain.is_empty() {
+            return Ok(None);
+        }
+        let claude = |e: &ChainEntry| e.harness.as_deref() == Some("claude");
+        let ids: Vec<&str> = chain.iter().filter(|e| claude(e)).map(|e| e.id.as_str()).collect();
+        if ids.is_empty() {
+            return Err(OutText::cant_run(format!(
+                "This agent has no Claude account, and its background work (tidying, thread summaries, catch-up) runs \
+                 only on Claude. Add one to its accounts (`kith account set ID... --agent {agent}`, naming the ones it \
+                 has too), or unpin it if it is pinned to another account."
+            )));
+        }
+        if chain.len() == 1 {
+            return Ok(None);
+        }
+        let usable = |e: &ChainEntry| claude(e) && (e.ready || (default_held && e.account.is_none()));
+        match self.with(|inner, now| Self::pick_in(inner, now, agent, chain, &HashSet::new(), usable)) {
+            Pick::Primary => Ok(None),
+            Pick::Backup(entry) => Ok(Some(entry.id)),
+            Pick::AllOut(outs) if !outs.is_empty() => Err(self.claude_out_text(&outs)),
+            Pick::AllOut(_) => {
+                let why = if chain.iter().any(usable) { "can be started just now" } else { "is signed in" };
+                Err(OutText::cant_run(format!(
+                    "None of this agent's Claude accounts ({}) {why}, and its background work runs only on Claude. \
+                     `kith account list --agent {agent}` says how to fix each.",
+                    ids.join(", ")
+                )))
+            }
+        }
+    }
+
+    /// The first entry that is `usable` and not out. Which of them is the plain launch is judged on the whole chain.
+    fn pick_in(
+        inner: &mut Inner,
+        now: i64,
+        agent: &str,
+        chain: &[ChainEntry],
+        skip: &HashSet<String>,
+        usable: impl Fn(&ChainEntry) -> bool,
+    ) -> Pick {
         let mut outs = Vec::new();
         let mut soft = None;
         for (i, entry) in chain.iter().enumerate() {
@@ -666,7 +727,7 @@ impl Backups {
                 .unavailable
                 .get(&(agent.to_owned(), entry.id.clone()))
                 .is_some_and(|at| at.elapsed() < UNAVAILABLE_FOR);
-            if !entry.runnable() || !entry.ready || unavailable {
+            if !usable(entry) || unavailable {
                 continue;
             }
             // An entry this turn already tried is out for the notice, but never started again.
@@ -721,14 +782,23 @@ impl Backups {
     /// The notice for a turn with nothing to run on: who is out and when the first is back. An end we only guessed is
     /// said as a time to look again, not as a promise.
     pub fn all_out_text(&self, outs: &[(String, i64)]) -> OutText {
-        let (now, guessed) = (self.now(), self.with(|inner, _| inner.guessed.clone()));
-        let is_guess = |id: &str, until: i64| guessed.get(id) == Some(&until);
-        let when = |until: i64| humanize(until - now);
         if outs.is_empty() {
             return "No account is ready to run this agent: none of its backup accounts is signed in and available."
                 .to_owned()
                 .into();
         }
+        self.out_text("Every account for this agent is out of usage", outs)
+    }
+
+    /// [`Backups::all_out_text`] for a background run: only the Claude accounts are out, another may well be ready.
+    fn claude_out_text(&self, outs: &[(String, i64)]) -> OutText {
+        self.out_text("Background work runs only on Claude, and this agent's Claude accounts are out of usage", outs)
+    }
+
+    fn out_text(&self, lead: &str, outs: &[(String, i64)]) -> OutText {
+        let (now, guessed) = (self.now(), self.with(|inner, _| inner.guessed.clone()));
+        let is_guess = |id: &str, until: i64| guessed.get(id) == Some(&until);
+        let when = |until: i64| humanize(until - now);
         let list = outs
             .iter()
             .map(|(id, until)| {
@@ -743,11 +813,10 @@ impl Backups {
         let (first_id, first) =
             outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
         if is_guess(first_id, first) {
-            format!("Every account for this agent is out of usage: {list}.").into()
+            format!("{lead}: {list}.").into()
         } else {
-            let owner =
-                format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first));
-            OutText { owner, back_at: Some(back_at(first, now)) }
+            let owner = format!("{lead}: {list}. The first is back in {}.", when(first));
+            OutText { owner, back_at: Some(back_at(first, now)), person: None }
         }
     }
 }
@@ -925,6 +994,82 @@ mod tests {
         b.note_unavailable("a", "codex");
         assert_eq!(b.pick("a", &chain, &HashSet::new()), Pick::AllOut(vec![]));
         assert_eq!(b.pick("b", &chain, &HashSet::new()), backup("codex"), "another agent may be allowed it");
+    }
+
+    /// Codex first, then the Claude accounts: what a background run picks on.
+    fn codex_first() -> Vec<ChainEntry> {
+        let main = ChainEntry { kind: "primary".into(), ..entry("codex", true) };
+        vec![main, entry("claude:main", true), entry("claude-api:work", true)]
+    }
+
+    #[test]
+    fn a_background_run_takes_the_first_claude_account_that_is_ready_and_not_out() {
+        let rig = Rig::new();
+        let b = rig.backups();
+        let picked = |b: &Backups| b.pick_claude("a", &codex_first(), false).map_err(|e| e.to_string());
+        assert_eq!(picked(&b), Ok(Some("claude:main".into())));
+        assert_eq!(b.pick("a", &codex_first(), &HashSet::new()), Pick::Primary, "a turn still runs on codex");
+        b.mark_out("claude:main", Some(rig.now() + 600), RATE_LIMIT);
+        assert_eq!(picked(&b), Ok(Some("claude-api:work".into())));
+        b.mark_out("claude-api:work", Some(rig.now() + 900), RATE_LIMIT);
+        let out = b.pick_claude("a", &codex_first(), false).unwrap_err();
+        assert!(out.contains("claude:main (back in 10m)") && out.contains("claude-api:work"), "{}", &*out);
+        assert!(!out.contains("Every account") && !out.contains("codex"), "codex is ready: {}", &*out);
+        assert!(out.for_person().contains("out of usage until"), "{}", out.for_person());
+        assert!(!out.for_person().contains("claude"), "{}", out.for_person());
+    }
+
+    #[test]
+    fn a_background_run_keeps_the_limit_rules_of_a_turn() {
+        let rig = Rig::new();
+        let b = rig.backups();
+        let picked = |b: &Backups| b.pick_claude("a", &codex_first(), false).ok().flatten();
+        b.record_reading("claude:main", windows(96.0, 10.0, None));
+        assert_eq!(picked(&b).as_deref(), Some("claude-api:work"), "the early 95% mark");
+        b.note_unavailable("a", "claude-api:work");
+        assert_eq!(picked(&b).as_deref(), Some("claude:main"), "out only by the early mark still runs");
+        let held = [entry("codex", true), entry("claude:work", true)];
+        b.note_unavailable("a", "claude:work");
+        let e = b.pick_claude("a", &held, false).unwrap_err();
+        assert!(e.contains("can be started just now"), "{}", &*e);
+    }
+
+    #[test]
+    fn a_background_run_with_no_claude_account_to_use_says_so() {
+        let b = Rig::new().backups();
+        let unread = ChainEntry { harness: None, ..entry("claude:work", true) };
+        // A pin with `only` is a chain of one.
+        for chain in [vec![entry("codex", true)], vec![entry("codex", true), unread]] {
+            let e = b.pick_claude("house", &chain, true).unwrap_err();
+            assert!(e.contains("no Claude account") && e.contains("--agent house"), "{}", &*e);
+            assert!(!e.for_person().contains("account"), "{}", e.for_person());
+        }
+        let out = [entry("codex", true), entry("claude:work", false)];
+        let e = b.pick_claude("house", &out, true).unwrap_err();
+        assert!(e.contains("(claude:work) is signed in") && !e.contains("no Claude account"), "{}", &*e);
+    }
+
+    #[test]
+    fn the_default_claude_login_counts_wherever_it_stands() {
+        let rig = Rig::new();
+        let b = rig.backups();
+        // `entry` calls `claude` the primary; here it stands second.
+        let chain = |ready| {
+            let second = ChainEntry { kind: "subscription".into(), ..entry("claude", ready) };
+            vec![ChainEntry { kind: "primary".into(), ..entry("codex", true) }, second]
+        };
+        assert_eq!(b.pick_claude("a", &chain(true), false).ok(), Some(Some("claude".into())));
+        // Held only as the host's saved keys, so the kernel reads it as signed out.
+        assert_eq!(b.pick_claude("a", &chain(false), true).ok(), Some(Some("claude".into())));
+        assert!(b.pick_claude("a", &chain(false), false).is_err());
+    }
+
+    #[test]
+    fn a_background_run_keeps_the_plain_launch_when_there_is_nothing_to_choose() {
+        let b = Rig::new().backups();
+        assert_eq!(b.pick_claude("a", &[], false).ok(), Some(None), "accounts not read yet");
+        b.mark_out("claude:work", None, RATE_LIMIT);
+        assert_eq!(b.pick_claude("a", &[entry("claude:work", true)], false).ok(), Some(None), "one entry, out or not");
     }
 
     #[test]

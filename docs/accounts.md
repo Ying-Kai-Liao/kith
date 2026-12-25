@@ -139,6 +139,8 @@ five minutes and after every write below, so a `kith account clear` in a termina
 marks replace the host's own (a limit met after the read began is kept until the next read). When every candidate is out,
 the host does not run an account that is out: it tells the user which are out and when the first is back (the kernel's own
 runs start the first one anyway). A pin with `only` that is out is a chain of one, so it runs, as in the kernel.
+The host's background Claude runs (tidying, thread summaries, catch-up) take the first Claude account of that chain
+under the same limit rules, whatever harness the turns are on, and fail with the reason when it has none to run on.
 
 With a kith that has no `--accounts-json` the host reads `--backups-json` and keeps its own `backups.json` (the kernel reads
 it live) as before. With one that has it, the host writes no `backups.json`; an old file is still honoured by the kernel until
