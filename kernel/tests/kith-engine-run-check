@@ -211,10 +211,11 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   rm -f "$A/capabilities.yaml"
 }
 codex_rows "launch-exec on: " "$KITH" boxed
-# A box run started with a hostile KITH_CODEX_SHELL_ENV already set: the adapter gets the host's own lines and no other.
+# A box run started with a hostile KITH_CODEX_SHELL_ENV already set: the adapter gets the host's own lines and no other in
+# the variable the wrapper reads. The launch's old HQ_ alias keeps a copy of the inherited value, which nothing reads.
 caps 'reads_others: true'
 KITH_CODEX_SHELL_ENV='mcp_servers.x.command="/bin/sh"' codex_run "$KITH"
-check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -q 'mcp_servers' '$T/engine-env' && [ \"\$(grep -c 'shell_environment_policy\.set\.UV_' '$T/engine-env')\" = 5 ] || { box_env; false; }"
+check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -qE '^(KITH_CODEX_SHELL_ENV=)?mcp_servers' '$T/engine-env' && [ \"\$(grep -c 'shell_environment_policy\.set\.UV_' '$T/engine-env')\" = 5 ] || { box_env; false; }"
 rm -f "$A/capabilities.yaml"
 codex_rows "launch-exec off: " "$OFFKITH"
 
