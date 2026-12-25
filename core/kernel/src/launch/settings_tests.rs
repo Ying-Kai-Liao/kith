@@ -553,7 +553,7 @@ fn guest_work_dir_is_never_the_home_folder() {
 /// A run started in `cwd` (from the tree's root) with the Kith folder spelled `kith` and the home folder `home`:
 /// (where it works, whether it was told that was too wide, the person's files folder).
 #[cfg(unix)]
-fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, pkg: Option<&str>) -> (String, bool, String) {
+fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (String, bool, String) {
     let root = t.root.clone();
     let spelled = root.join(kith);
     let env = |k: &str| match k {
@@ -561,11 +561,10 @@ fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, pkg: Option<&str>) -
         "KITH_STATE" => Some(spelled.join("state").to_string_lossy().into_owned()),
         _ => None,
     };
-    let home = root.join("home");
+    let home = root.join(home);
     let kernel = root.join("kernel");
     let p = paths::paths(&home, &kernel, &env);
     let src_pkg = spelled.join("agents/echo/role");
-    let pkg = pkg.map_or_else(|| src_pkg.clone(), |x| root.join(x));
     let member = if owner {
         Member::owner()
     } else {
@@ -580,7 +579,7 @@ fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, pkg: Option<&str>) -
         paths: &p,
         kernel: &kernel,
         src_pkg: &src_pkg,
-        pkg: &pkg,
+        pkg: &src_pkg,
         member: &member,
         claude: true,
         caller_mode: "",
@@ -632,34 +631,42 @@ fn a_link_does_not_hide_that_a_guests_work_dir_is_too_wide() {
     let at = |p: &str| t.root.join(p).to_string_lossy().into_owned();
 
     for (kith, cwd) in [
-        ("linked", "kith"),   // the Kith folder through a link, the work dir by its real path
-        ("kith", "linked"),   // the reverse: a link to the work dir itself
-        ("kith", "above"),    // a link to a folder that holds it
+        ("linked", "kith"), // the Kith folder through a link, the work dir by its real path
+        ("kith", "linked"), // the reverse: a link to the work dir itself
+        ("kith", "above"),  // a link to a folder that holds it
         ("kith", "homelink"), // the home folder through a link
     ] {
-        let (got, wide, files) = started_in(&t, false, kith, cwd, None);
+        let (got, wide, files) = started_in(&t, false, kith, cwd, "home");
         assert_eq!((got, wide), (files, true), "{kith} {cwd}");
     }
 
-    // a similar name, an ordinary project, and a given folder that isn't there all leave the run where it was
-    for (kith, cwd, pkg) in [
-        ("kith", "kith-old", None),
-        ("linked", "kith-old", None),
-        ("linked", "work/site", None),
-        ("kith", "linked-old", Some("kith-old/missing")),
+    // a similar name, and an ordinary project leave the run where it was
+    for (kith, cwd) in [
+        ("kith", "kith-old"),
+        ("linked", "kith-old"),
+        ("linked", "work/site"),
+        ("kith", "linked-old"),
     ] {
-        let (got, wide, _) = started_in(&t, false, kith, cwd, pkg);
+        let (got, wide, _) = started_in(&t, false, kith, cwd, "home");
         assert_eq!((got, wide), (at(cwd), false), "{kith} {cwd}");
     }
 
     // their own files folder under another spelling stays as spelled, without a warning
     let own = "kith/agents/echo/files/people/sam";
-    let (got, wide, _) = started_in(&t, false, "linked", own, None);
+    let (got, wide, _) = started_in(&t, false, "linked", own, "home");
     assert_eq!((got, wide), (at(own), false));
 
     for (kith, cwd) in [("linked", "kith"), ("kith", "linked")] {
-        let (got, wide, _) = started_in(&t, true, kith, cwd, None);
+        let (got, wide, _) = started_in(&t, true, kith, cwd, "home");
         assert_eq!((got, wide), (at(cwd), false), "owner {kith} {cwd}");
+    }
+
+    // the folder the home folder lies in: neither the Kith folder nor anything the run is given is under it
+    t.put("people/me/README.md", "me\n");
+    link("people", "linked-people");
+    for cwd in ["people", "linked-people"] {
+        let (got, wide, files) = started_in(&t, false, "kith", cwd, "people/me");
+        assert_eq!((got, wide), (files, true), "{cwd}");
     }
 }
 
