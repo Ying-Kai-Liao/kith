@@ -418,13 +418,17 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-agent": agentScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
-                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
                     if screen == "invitee-group-add" || screen == "invitee-group-invite" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
+                    }
+                case _ where screen.hasPrefix("catch-up"):
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
                 case "invitee-welcome-group", "invitee-welcome-agent":
                     if let computer = app.accounts.computers.first {
@@ -433,7 +437,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-people", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm", "call", "incoming-call": agentScreen = screen
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 case "contact-sheet", "contact-sheet-long":
                     contactSheet = Self.demoContact(long: screen == "contact-sheet-long")

@@ -23,6 +23,8 @@
 .kith-access-row { align-items: center; }
 .kith-access-person { display: flex; flex-direction: column; gap: 6px; }
 .kith-access-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* A website: the globe, then the host filling the row. */
+.kith-site { flex: 1; }
 
 .kith-schedule { display: flex; flex-direction: column; gap: 4px; }
 .kith-task { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -7,7 +7,7 @@
 #   (is_hq_live; Fire.tla's HasBot is fixed per person); the job topic and the routine prompt text; a person's job (rows share*): put racing the owner's write
 #   beyond Edit reading the share in one step, the claim's re-check (a belt: with the fire and the stop nothing reaches it),
 #   the helpers a scheduled run asked for and the kill of their processes, the missed mark of a one-time job when the right
-#   comes back, a rename, a suspension (it is a revoke and an off), and the host's delivery of the run's output.
+#   comes back, a rename, a suspension (it is a revoke and an off), and the host's delivery of the run's output (the host asks `schedule.shareCurrent` just before it posts a person's result or failure notice: one read, tested in serve/host's run_outbox/person_tests.rs, detached/person_failures_tests.rs and detached/sched_turn_e2e_tests.rs).
 # variant	kind	property	expected
 # --- the design: one transaction per fire, every property holds ----------------------------------
 fixed	INVARIANT	TypeOK	pass

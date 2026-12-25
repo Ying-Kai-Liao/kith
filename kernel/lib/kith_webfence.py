@@ -22,6 +22,13 @@ PRIVATE_V4 = [ipaddress.ip_network(n) for n in """0.0.0.0/8 10.0.0.0/8 100.64.0.
 240.0.0.0/4""".split()]
 
 
+def local_name(host):
+    """Whether only a local network answers this name: no dot, or one of LOCAL. A final dot, spaces and case do not count.
+    core/kernel/tests/local_name_cases.json is the table both languages are held to."""
+    host = host.strip().lower().removesuffix(".")
+    return "." not in host or host.endswith(LOCAL)
+
+
 def system(host):
     """The system resolver; None for no answer within LOOKUP_LIMIT."""
     answer = []

@@ -5,17 +5,29 @@
 import type { Env } from "../index";
 import type { Ctx } from "../api";
 import { webOrigins } from "../auth";
+import { inviteStateOf } from "./invites";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Where "Get Kith" goes on a Mac. An iPhone or iPad goes to iosUrl; anything else to /download, never to a disk image. */
+/** Where "Get Kith" goes on a Mac. An iPhone or iPad goes to iosUrl (an invite page: its invite's link first); anything else to /download, never to a disk image. */
 export const GET_KITH_URL = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/kith-macos.dmg";
 
-/** The one iPhone download address: the KITH_IOS_URL variable (wrangler.toml). Only Apple's two stores; anything else,
- *  and unset, is null, and the pages then say IOS_INVITE_ONLY instead of showing a button that can't help. */
+/** Only Apple's two store hosts; anything else, and unset, is null. */
+const appleStore = (v: string | undefined): string | null => {
+  const t = v?.trim() ?? "";
+  return /^https:\/\/(testflight|apps)\.apple\.com\//.test(t) ? t : null;
+};
+
+/** The one iPhone download address: the KITH_IOS_URL variable (wrangler.toml), a public store page. Anything else, and
+ *  unset, is null, and the pages then say IOS_INVITE_ONLY instead of showing a button that can't help. */
 export function iosUrl(env: Env): string | null {
-  const v = env.KITH_IOS_URL?.trim() ?? "";
-  return /^https:\/\/(testflight|apps)\.apple\.com\//.test(v) ? v : null;
+  return appleStore(env.KITH_IOS_URL);
+}
+
+/** The TestFlight address that only /i/ invite pages show, and only while that invite is live: the KITH_IOS_INVITE_URL
+ *  secret. It is never a var, because vars are in this public repo. */
+export function iosInviteUrl(env: Env): string | null {
+  return appleStore(env.KITH_IOS_INVITE_URL);
 }
 
 export const IOS_INVITE_ONLY = "Kith for iPhone is by invitation. Ask the person who invited you to add you.";
@@ -182,10 +194,21 @@ const hashOf = (src: string) => {
 const hashOfScript = () => hashOf(INVITE_SCRIPT);
 
 /** The addresses "Get Kith" reads, as data attributes on <body>. */
-const storeAttrs = (env: Env) => {
-  const ios = iosUrl(env);
-  return `data-store="${escapeHtml(GET_KITH_URL)}"${ios ? ` data-ios="${escapeHtml(ios)}"` : ""}`;
-};
+const storeAttrs = (ios: string | null) => `data-store="${escapeHtml(GET_KITH_URL)}"${ios ? ` data-ios="${escapeHtml(ios)}"` : ""}`;
+
+/** The iPhone address an /i/ page shows: the invite's own link while that invite is live, else KITH_IOS_URL. A failed
+ *  lookup shows the page without the invite's link, as if it were not live. */
+async function invitePhoneUrl(env: Env, computerId: string, inviteId: string): Promise<string | null> {
+  const invite = iosInviteUrl(env);
+  if (invite) {
+    try {
+      if ((await inviteStateOf(env, computerId, inviteId, Date.now()))?.state === "live") return invite;
+    } catch {
+      // The page still loads; it falls back to KITH_IOS_URL below.
+    }
+  }
+  return iosUrl(env);
+}
 const invitedOnly = `<p id="invited" hidden>${IOS_INVITE_ONLY}</p>`;
 
 export async function invitePage(c: Ctx, [cid, iid]: string[]): Promise<Response> {
@@ -196,7 +219,7 @@ export async function invitePage(c: Ctx, [cid, iid]: string[]): Promise<Response
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Open in Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}</style></head>
-<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" ${storeAttrs(c.env)}><div class="sky" aria-hidden="true"></div><main>
+<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" ${storeAttrs(await invitePhoneUrl(c.env, cid!, iid!))}><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <h1 id="title">You're invited to Kith</h1>
 <div class="lead" id="lead"><p id="intro">Someone invited you to talk to an agent. An agent is a helper that runs on a Mac, and Kith is the app where you talk to it.</p></div>
@@ -302,7 +325,7 @@ export async function contactPage(c: Ctx, [code]: string[]): Promise<Response> {
   const initial = escapeHtml(Array.from(name)[0]!.toUpperCase());
   const hash = await hashOf(CONTACT_SCRIPT);
   const html = `${head}
-<body data-code="${escapeHtml(code!)}" ${storeAttrs(c.env)}><div class="sky" aria-hidden="true"></div><main>
+<body data-code="${escapeHtml(code!)}" ${storeAttrs(iosUrl(c.env))}><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <div class="face" aria-hidden="true">${initial}</div>
 <h1>${escapeHtml(name)}</h1>

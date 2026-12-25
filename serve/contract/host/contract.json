@@ -301,7 +301,7 @@
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
     "Entry": {
-      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.",
+      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').",
       "fields": {
         "id": "string",
         "seq": "int",
@@ -1198,7 +1198,7 @@
       "result": "Empty"
     },
     "unsend": {
-      "doc": "Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).",
+      "doc": "Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.",
       "who": ["member"],
       "params": { "botId": "string", "entryId": "string" },
       "result": "MaybeEntry"
@@ -1251,6 +1251,12 @@
       "doc": "A sent file, back in chunks (chat previews on other devices).",
       "who": ["member"],
       "params": { "botId": "string", "uploadId": "string", "offset": "int?" },
+      "result": "UploadChunk"
+    },
+    "readFile": {
+      "doc": "A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
+      "who": ["member"],
+      "params": { "entryId": "string", "fileId": "string", "offset": "int" },
       "result": "UploadChunk"
     },
     "catchUp": {

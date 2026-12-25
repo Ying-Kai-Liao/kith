@@ -6,14 +6,21 @@
 //! group. The run may still be writing, so items and their files are moved into `.taken/<run>/`, where nothing but the
 //! host writes, before anything in them is trusted.
 //!
+//! A person's scheduled run goes through `deliver`: their chat is made if they have none yet, and they get a push. A run
+//! file that names something this host does not know (a room, say) is set aside: nothing is posted anywhere, and it is
+//! never read as the owner's.
+//!
 //! Two items become cards (`crate::rich_card`): a `kith-sched` change, checked against the agent's live jobs before
 //! it is shown, and a scheduled run's brief.
 use crate::chat::files;
+use crate::deliver::{self, Dest};
 use crate::hub::Hub;
+use crate::remote::push::AlertKind;
 use crate::rich_card;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
@@ -28,7 +35,10 @@ const MAX_FILES: usize = 10;
 const KEEP_EMPTY: Duration = Duration::from_secs(24 * 3600);
 const TAKEN: &str = ".taken";
 
+/// Every field a starter writes (`schedule_meta`, `make`, `kith-sched`). Another one is a destination this host does
+/// not know, so it refuses the file.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Meta {
     agent: String,
     person: Option<String>,
@@ -42,6 +52,30 @@ struct Meta {
     /// Set for a fired follow-up's run: its row, so the reply says what it is and the row learns where the reply landed.
     #[serde(default, rename = "followUp")]
     follow_up: Option<FollowUpMeta>,
+    #[serde(default, rename = "at")]
+    _at: IgnoredAny,
+    /// The share number of a person's job, when it has one: [`deliver`] asks that the share still stands. Anything but
+    /// a whole number refuses the file, so a broken one is never taken for none.
+    #[serde(default, deserialize_with = "whole")]
+    share: Option<i64>,
+}
+
+/// A field that is there must be a number: `null` too is refused.
+fn whole<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+impl Meta {
+    fn read(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice::<Self>(bytes).ok().filter(|m| matches!(m.via.as_str(), "" | "app" | "schedule"))
+    }
+
+    /// Where the run's items go when they are delivered rather than posted in place: a person's scheduled run. The
+    /// owner's runs and everyone's app chats stay as they are.
+    fn dest(&self) -> Option<Dest> {
+        let person = self.person.clone().filter(|_| self.via == "schedule")?;
+        Some(Dest::Person { agent: self.agent.clone(), person, share: self.share })
+    }
 }
 
 #[derive(Deserialize)]
@@ -120,6 +154,10 @@ fn schedule_meta(
     let id = job["id"].as_str().unwrap_or_default();
     let mut meta =
         json!({"agent": agent, "person": person, "via": "schedule", "job": id, "cron": job["cron"], "at": at});
+    // As it is, a broken one too: the reader refuses it.
+    if let Some(share) = job.get("share") {
+        meta["share"] = share.clone();
+    }
     if let Some(f) = follow {
         meta["thread"] = json!(f.source_thread);
         meta["followUp"] = json!({"id": f.id, "job": f.job_id, "quote": f.source_excerpt});
@@ -192,6 +230,12 @@ impl Live<'_> {
     }
 }
 
+/// [`drain`] of a test's own folder, for the tests that run a routine end to end.
+#[cfg(test)]
+pub(crate) fn drain_for_test(hub: &Hub, root: &Path) {
+    drain(hub, root, &|_| None);
+}
+
 /// Posts every item waiting in `root`, each once.
 fn drain(hub: &Hub, root: &Path, jobs: &dyn Fn(&str) -> Option<Vec<Value>>) {
     let Ok(list) = std::fs::read_dir(root) else { return };
@@ -210,7 +254,11 @@ fn drain(hub: &Hub, root: &Path, jobs: &dyn Fn(&str) -> Option<Vec<Value>>) {
 }
 
 fn drain_run(hub: &Hub, root: &Path, run: &str, meta_path: &Path, live: &mut Live) -> Result<()> {
-    let meta: Meta = serde_json::from_slice(&std::fs::read(meta_path)?).context("reading the run's meta")?;
+    let Some(meta) = Meta::read(&std::fs::read(meta_path).context("reading the run's meta")?) else {
+        tracing::warn!(run, "run outbox refused: its run file names something this host does not know");
+        std::fs::rename(meta_path, root.join(format!("{run}.json.refused")))?;
+        return Ok(());
+    };
     let dir = root.join(run);
     let taken = root.join(TAKEN).join(run);
     let in_box = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
@@ -297,66 +345,35 @@ fn post(
     let at = taken.join(format!("{stem}.json"));
     let item = read_item(&at);
     let id = format!("outbox-{run}-{stem}");
-    if let (Some(chat), Some(Item { schedule: Some(op), sender, .. })) = (chat, &item)
+    if let Some(item) = &item
         && hub.store.entry(&id).is_none()
     {
-        post_schedule(hub, chat, meta, &id, op, sender, live)?;
-    } else if let (Some(chat), Some(item)) = (chat, &item)
-        && hub.store.entry(&id).is_none()
-    {
-        let root = files::root(chat);
-        let mut snapshots = Vec::new();
-        for f in item.files.iter().take(MAX_FILES) {
-            let ok = valid(&f.file) && regular(&taken.join(&f.file));
-            let shot = files::name(&f.name)
-                .and_then(|name| ok.then_some(name).context("not a plain file"))
-                .and_then(|name| files::snapshot(&root, taken, &f.file, Some(&name), None, &AtomicBool::new(false)));
-            match shot {
-                Ok(s) => snapshots.push(s),
-                Err(error) => tracing::warn!(run, file = f.name, error = format!("{error:#}"), "outbox file skipped"),
+        if let Some(dest) = meta.dest() {
+            let mut draft = None;
+            let sent = deliver::deliver(hub, &dest, &id, |chat| {
+                draft = compose(hub, &chat.id, meta, run, taken, item, live);
+                Ok(draft.as_ref().map(|d| deliver::Post {
+                    lane: d.lane.clone(),
+                    kind: EntryKind::Agent,
+                    data: d.data.clone(),
+                    alert: AlertKind::Done,
+                }))
+            })?;
+            if let (deliver::Sent::Added { chat, entry, .. }, Some(draft)) = (sent, draft) {
+                landed(hub, &chat, meta, &id, draft, &entry, true)?;
             }
-        }
-        let caption = item.caption.as_deref().or(item.text.as_deref()).unwrap_or_default().trim().to_owned();
-        let text = if caption.is_empty() {
-            snapshots.iter().map(|s| format!("{} ({} bytes)", s.meta.name, s.meta.size)).collect::<Vec<_>>().join(", ")
+        } else if let Some(chat) = chat {
+            if let Some(draft) = compose(hub, chat, meta, run, taken, item, live) {
+                let (entry, added) = hub.add_entry_once(&id, &draft.lane, EntryKind::Agent, &draft.data)?;
+                landed(hub, chat, meta, &id, draft, &entry, added)?;
+            }
         } else {
-            caption
-        };
-        if !text.is_empty() {
-            let mut data = json!({
-                "text": text,
-                "final": true,
-                "outbox": outbox(meta, &item.sender),
-            });
-            if let Some(f) = &meta.follow_up {
-                data["followUp"] = json!({"id": f.id, "job": f.job, "quote": f.quote});
-            }
-            if !snapshots.is_empty() {
-                data["files"] = Value::from(snapshots.iter().map(|s| json!(s.meta)).collect::<Vec<_>>());
-            } else if meta.via == "schedule"
-                && meta.follow_up.is_none()
-                && let Some(job) = &meta.job
-                && let Some(card) = rich_card::news::card(&text, &meta.agent, job, meta.cron.as_deref())
-            {
-                data["richCard"] = card;
-            }
-            let lane = lane_of(hub, chat, meta);
-            let (entry, added) = hub.add_entry_once(&id, &lane, EntryKind::Agent, &data)?;
-            snapshots.iter_mut().for_each(files::Snapshot::commit);
-            // Told every time, not only when added: a restart between the entry and the mark must still leave the row its reply.
-            if let Some(f) = &meta.follow_up {
-                crate::followups::sweep::mark_fired(&hub.store, &f.id, Some((chat, &entry.id)), crate::store::now_ms());
-            }
-            if added {
-                if meta.via == "schedule" {
-                    let thread = lane.thread.as_deref();
-                    crate::feed::point_detached_in(hub, chat, thread, &meta.agent, entry.created_at, &entry.id);
-                }
-                feed_posts(hub, chat, meta, &entry, &id, &text, &data, &snapshots);
-            }
+            tracing::info!(
+                run,
+                agent = meta.agent,
+                "run outbox item dropped: the person has no app chat with the agent"
+            );
         }
-    } else if chat.is_none() {
-        tracing::info!(run, agent = meta.agent, "run outbox item dropped: the person has no app chat with the agent");
     }
     for f in item.iter().flat_map(|i| &i.files) {
         if is_data(&f.file) {
@@ -364,6 +381,106 @@ fn post(
         }
     }
     std::fs::remove_file(&at)?;
+    Ok(())
+}
+
+/// An item as the entry it will be in one chat.
+struct Draft {
+    lane: Lane,
+    data: Value,
+    /// Copied into the chat's files, and kept only once the entry is in.
+    snapshots: Vec<files::Snapshot>,
+    text: String,
+    schedule: Option<ScheduleDraft>,
+}
+
+/// What a Schedule card changes besides its own entry.
+struct ScheduleDraft {
+    key: String,
+    prior: Option<crate::store::Entry>,
+    removed: bool,
+}
+
+/// `None`: the item has nothing to show.
+fn compose(hub: &Hub, chat: &str, meta: &Meta, run: &str, taken: &Path, item: &Item, live: &mut Live) -> Option<Draft> {
+    if let Some(op) = &item.schedule {
+        return schedule_card(hub, chat, meta, op, &item.sender, live);
+    }
+    let root = files::root(chat);
+    let mut snapshots = Vec::new();
+    for f in item.files.iter().take(MAX_FILES) {
+        let ok = valid(&f.file) && regular(&taken.join(&f.file));
+        let shot = files::name(&f.name)
+            .and_then(|name| ok.then_some(name).context("not a plain file"))
+            .and_then(|name| files::snapshot(&root, taken, &f.file, Some(&name), None, &AtomicBool::new(false)));
+        match shot {
+            Ok(s) => snapshots.push(s),
+            Err(error) => tracing::warn!(run, file = f.name, error = format!("{error:#}"), "outbox file skipped"),
+        }
+    }
+    let caption = item.caption.as_deref().or(item.text.as_deref()).unwrap_or_default().trim().to_owned();
+    let text = if caption.is_empty() {
+        snapshots.iter().map(|s| format!("{} ({} bytes)", s.meta.name, s.meta.size)).collect::<Vec<_>>().join(", ")
+    } else {
+        caption
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let mut data = json!({
+        "text": text,
+        "final": true,
+        "outbox": outbox(meta, &item.sender),
+    });
+    if let Some(f) = &meta.follow_up {
+        data["followUp"] = json!({"id": f.id, "job": f.job, "quote": f.quote});
+    }
+    if !snapshots.is_empty() {
+        data["files"] = Value::from(snapshots.iter().map(|s| json!(s.meta)).collect::<Vec<_>>());
+    } else if meta.via == "schedule"
+        && meta.follow_up.is_none()
+        && let Some(job) = &meta.job
+        && let Some(mut card) = rich_card::news::card(&text, &meta.agent, job, meta.cron.as_deref())
+    {
+        card["snapshot"]["name"] = json!(rich_card::job_name_for(meta.person.as_deref(), job));
+        data["richCard"] = card;
+    }
+    Some(Draft { lane: lane_of(hub, chat, meta), data, snapshots, text, schedule: None })
+}
+
+/// What follows the entry: its files are kept, and, when it is new, whatever hangs off a new message.
+fn landed(
+    hub: &Hub,
+    chat: &str,
+    meta: &Meta,
+    id: &str,
+    mut draft: Draft,
+    entry: &crate::store::Entry,
+    added: bool,
+) -> Result<()> {
+    draft.snapshots.iter_mut().for_each(files::Snapshot::commit);
+    if let Some(card) = draft.schedule {
+        // Its words in their chat on Telegram, Discord or Slack too, unless they turned that off; the card stays either way.
+        if added && schedule_messages(&hub.store, meta.person.as_deref()) {
+            crate::channels::tell(meta.person.clone(), meta.agent.clone(), draft.text);
+        }
+        if let Some(mut prior) = card.prior {
+            prior.data["richCard"]["snapshot"]["folded"] = json!(if card.removed { "removed" } else { "changed" });
+            hub.set_entry(&prior.id, &prior.data);
+        }
+        return hub.store.kv_set(&card.key, id);
+    }
+    // Told every time, not only when added: a restart between the entry and the mark must still leave the row its reply.
+    if let Some(f) = &meta.follow_up {
+        crate::followups::sweep::mark_fired(&hub.store, &f.id, Some((chat, &entry.id)), crate::store::now_ms());
+    }
+    if added {
+        if meta.via == "schedule" {
+            let thread = draft.lane.thread.as_deref();
+            crate::feed::point_detached_in(hub, chat, thread, &meta.agent, entry.created_at, &entry.id);
+        }
+        feed_posts(hub, chat, meta, entry, id, &draft.text, &draft.data, &draft.snapshots);
+    }
     Ok(())
 }
 
@@ -436,18 +553,17 @@ fn outbox(meta: &Meta, sender: &str) -> Value {
 
 /// A run changed one of the agent's jobs: its Schedule card, when the live jobs show that change for the run's
 /// person, and the job's previous card in this chat folds to a line.
-fn post_schedule(
+fn schedule_card(
     hub: &Hub,
     chat: &str,
     meta: &Meta,
-    id: &str,
     op: &rich_card::Op,
     sender: &str,
     live: &mut Live,
-) -> Result<()> {
+) -> Option<Draft> {
     let Some(jobs) = live.jobs(&meta.agent) else {
         tracing::warn!(agent = meta.agent, job = op.id, "schedule card dropped: the agent's jobs couldn't be read");
-        return Ok(());
+        return None;
     };
     let key = format!("richcard.schedule.{chat}.{}.{}", meta.agent, op.id);
     let prior = hub.store.kv_get(&key).and_then(|p| hub.store.entry(&p));
@@ -455,20 +571,12 @@ fn post_schedule(
     let snapshot = prior.as_ref().map(|p| &p.data["richCard"]["snapshot"]);
     let Some(mut data) = rich_card::schedule(&meta.agent, meta.person.as_deref(), op, jobs, snapshot, now) else {
         tracing::info!(agent = meta.agent, job = op.id, op = op.op, "schedule card dropped: the jobs don't show it");
-        return Ok(());
+        return None;
     };
     data["outbox"] = outbox(meta, sender);
-    let (_, added) = hub.add_entry_once(id, &Lane::main(chat), EntryKind::Agent, &data)?;
-    // Its words in their chat on Telegram, Discord or Slack too, unless they turned that off; the card stays either way.
-    if added && schedule_messages(&hub.store, meta.person.as_deref()) {
-        let text = data["text"].as_str().unwrap_or_default().to_owned();
-        crate::channels::tell(meta.person.clone(), meta.agent.clone(), text);
-    }
-    if let Some(mut prior) = prior {
-        prior.data["richCard"]["snapshot"]["folded"] = json!(if op.op == "removed" { "removed" } else { "changed" });
-        hub.set_entry(&prior.id, &prior.data);
-    }
-    hub.store.kv_set(&key, id)
+    let text = data["text"].as_str().unwrap_or_default().to_owned();
+    let schedule = Some(ScheduleDraft { key, prior, removed: op.op == "removed" });
+    Some(Draft { lane: Lane::main(chat), data, snapshots: Vec::new(), text, schedule })
 }
 
 fn schedule_messages_key(person: Option<&str>) -> String {
@@ -490,3 +598,11 @@ pub fn set_schedule_messages(store: &crate::store::Store, person: Option<&str>, 
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod person_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod person_rig_tests;

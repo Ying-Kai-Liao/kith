@@ -151,6 +151,7 @@ modes=(
   "demo-invitee-group-add|-kithDemoScreens invitee-group-add"
   "demo-invitee-group-invite|-kithDemoScreens invitee-group-invite"
   "demo-invitee-group-asked|-kithDemoScreens invitee-group-asked"
+  "demo-invitee-group-unsent|-kithDemoScreens invitee-group-unsent"
   "demo-invitee-welcome-group|-kithDemoScreens invitee-welcome-group"
   "demo-invitee-welcome-agent|-kithDemoScreens invitee-welcome-agent"
   "demo-invitee-invite|-kithDemoScreens invitee-invite"
@@ -199,6 +200,7 @@ modes=(
   "demo-agent-keys-give|-kithDemoScreens agent-keys-give"
   "demo-agent-keys-new|-kithDemoScreens agent-keys-new"
   "demo-agent-topics|-kithDemoScreens agent-topics"
+  "demo-agent-people|-kithDemoScreens agent-people"
   "demo-agent-routines|-kithDemoScreens agent-routines"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
@@ -332,6 +334,11 @@ modes=(
   "demo-you-extensions|-kithDemoScreens you-extensions"
   "demo-contact-sheet|-kithDemoScreens contact-sheet"
   "demo-contact-sheet-long|-kithDemoScreens contact-sheet-long"
+  "demo-catch-up-offer|-kithDemoScreens catch-up-offer"
+  "demo-catch-up-writing|-kithDemoScreens catch-up-writing"
+  "demo-catch-up-written|-kithDemoScreens catch-up-written"
+  "demo-catch-up-failed|-kithDemoScreens catch-up-failed"
+  "demo-catch-up-written-xxl|-kithDemoScreens catch-up-written-xxl"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
