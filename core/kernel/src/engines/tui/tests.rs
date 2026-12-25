@@ -396,7 +396,7 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
             let want = format!("shell_environment_policy.set.{var}=\"/a/files/.uv/{dir}\"");
             assert!(t.argv.contains(&want), "{var}: {:#?}", t.argv);
         }
-        assert!(t.env.is_empty());
+        assert_eq!(t.env.len(), 0, "{:?}", t.env);
         assert_eq!(
             t.argv.iter().any(|a| a == "features.network_proxy=true"),
             network

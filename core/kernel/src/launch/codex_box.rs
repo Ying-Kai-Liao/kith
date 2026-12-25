@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(cache_dirs(&h, std::slice::from_ref(&hermes)), [s(&ext)]);
         // The secret deny list wins over the cache.
         let deny = [hermes, s(&h.join("elsewhere"))];
-        assert!(cache_dirs(&h, &deny).is_empty());
+        assert_eq!(cache_dirs(&h, &deny).len(), 0);
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -278,6 +278,14 @@ mod tests {
         // The launcher makes no uv folder, in the agent or the owner's home.
         assert!(!Path::new(&format!("{echo}/files/.uv")).exists());
         assert!(!h.join(".cache/uv").exists());
+        // A newline or a quote in the agent's path stays inside its flag: the wrapper reads one flag a line.
+        let odd = CodexBox {
+            read: vec!["/a \"b\nc/role".into()],
+            deny: vec![],
+        };
+        let flags = odd.shell_env_flags();
+        assert_eq!(flags.len(), 5);
+        assert_eq!(flags.join("\n").lines().count(), 5, "{flags:?}");
         // A box whose first read is no role, or none at all, sets nothing.
         for read in [
             vec![],

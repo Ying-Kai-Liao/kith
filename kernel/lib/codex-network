@@ -18,10 +18,23 @@
 # writable folders, the role, `~/.kith`, the kernel, the store and other agents read-only under them, and the files that hold
 # secrets unreadable. It has network only through the managed proxy too, and only when the name is `kith-network`.
 # KITH_CODEX_SHELL_ENV then holds one `-c` value a line (uv folders of the agent's own, for the sandboxed commands only).
+# Only `shell_environment_policy.set.UV_*` passes, and any other line starts no codex: another `-c` (`mcp_servers.*`,
+# `permissions.*`, `sandbox_mode`) could loosen the box or start a program outside it.
 if [ -n "${KITH_CODEX_PROFILE:-}" ] && [ -n "${KITH_CODEX_PROFILE_NAME:-}" ]; then
   # A line each and `read -r`: no eval and no word splitting, whatever the agent's path holds.
   while IFS= read -r flag; do
-    [ -z "$flag" ] || set -- "$@" -c "$flag"
+    [ -n "$flag" ] || continue
+    var=
+    case "$flag" in
+      shell_environment_policy.set.UV_*=*) var=${flag#shell_environment_policy.set.UV_}; var=${var%%=*} ;;
+    esac
+    # The letters are spelt out: a range such as A-Z takes lower case too in some shells' locales.
+    case "$var" in
+      '' | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*)
+        echo "codex-network: KITH_CODEX_SHELL_ENV may only set UV_ variables of the box's commands; codex not started" >&2
+        exit 1 ;;
+    esac
+    set -- "$@" -c "$flag"
   done <<EOF
 ${KITH_CODEX_SHELL_ENV:-}
 EOF
