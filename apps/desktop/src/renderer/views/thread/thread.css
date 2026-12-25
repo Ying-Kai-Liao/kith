@@ -223,6 +223,22 @@
   font-style: italic;
   padding: 4px 0;
 }
+/* "Routine Reading list" under a group routine's answer: muted, the word Routine in ink. A button for the owner. */
+.routine-line {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+}
+button.routine-line {
+  cursor: pointer;
+}
+.routine-line-label {
+  color: var(--text);
+  font-weight: 600;
+}
 .chat-notice {
   text-align: center;
 }
