@@ -376,8 +376,9 @@ fn a_guests_job_runs_directly_as_the_guest_with_its_own_outbox() {
 
 #[test]
 fn a_one_time_job_is_told_to_always_send_and_stays_in_jobs_json_while_a_cron_job_keeps_its_text() {
-    const ALWAYS: &str = "always send a message";
-    const NOTHING: &str = "send nothing";
+    // The whole sentence, so nothing else in the record (argv, env) can match it.
+    const ALWAYS: &str = "This runs once and someone is waiting for it: always send a message, even if there is nothing to add. At the least, send the reminder itself.";
+    const NOTHING: &str = "If there is nothing worth sending, send nothing.";
     // Far enough ahead that the job is not due by the clock: the run is `runNow`, as a timed fire's launch is.
     let once = json!({"type": "once", "at": 4_102_444_800_000i64});
     let w = World::start(&json!([
@@ -387,25 +388,32 @@ fn a_one_time_job_is_told_to_always_send_and_stays_in_jobs_json_while_a_cron_job
     ]));
     w.set_child_env(&[]);
     let jobs_file = w.folders.agents.join("house/jobs.json");
+    // `runs` holds every engine record so far, so each job's own is the one whose KITH_SCHED_JOB is its id.
+    let own = |runs: Vec<String>, job: &str| -> String {
+        let mut mine = runs.into_iter().filter(|r| value_of(r, "KITH_SCHED_JOB").as_deref() == Some(job));
+        let run = mine.next().unwrap_or_else(|| panic!("no engine record for {job}"));
+        assert!(mine.next().is_none(), "one record for {job}");
+        run
+    };
 
     let (_, _, runs) = w.fire_and_run("remind");
-    assert_eq!(runs.len(), 1, "{runs:?}");
-    assert!(runs[0].contains(ALWAYS) && !runs[0].contains(NOTHING), "{}", runs[0]);
+    let run = own(runs, "remind");
+    assert!(run.contains(ALWAYS) && !run.contains(NOTHING), "{run}");
     let jobs: Value = serde_json::from_str(&std::fs::read_to_string(&jobs_file).unwrap()).unwrap();
     assert!(jobs.as_array().unwrap().iter().any(|j| j["id"] == "remind" && j["trigger"] == once), "{jobs}");
 
     let (_, _, runs) = w.fire_and_run("nudge");
-    assert_eq!(runs.len(), 1, "{runs:?}");
-    assert!(runs[0].contains(ALWAYS) && !runs[0].contains(NOTHING), "{}", runs[0]);
-    let outbox = value_of(&runs[0], "KITH_RUN_OUTBOX").expect("a guest's run has an outbox");
+    let run = own(runs, "nudge");
+    assert!(run.contains(ALWAYS) && !run.contains(NOTHING), "{run}");
+    let outbox = value_of(&run, "KITH_RUN_OUTBOX").expect("a guest's run has an outbox");
     let jobs: Value = serde_json::from_str(&std::fs::read_to_string(&jobs_file).unwrap()).unwrap();
     assert!(jobs.as_array().unwrap().iter().any(|j| j["id"] == "nudge" && j["trigger"] == once), "{jobs}");
     let _ = std::fs::remove_dir_all(&outbox);
     let _ = std::fs::remove_file(format!("{outbox}.json"));
 
     let (_, _, runs) = w.fire_and_run("check");
-    assert_eq!(runs.len(), 1, "{runs:?}");
-    assert!(runs[0].contains(NOTHING) && !runs[0].contains(ALWAYS), "{}", runs[0]);
+    let run = own(runs, "check");
+    assert!(run.contains(NOTHING) && !run.contains(ALWAYS), "{run}");
 }
 
 #[test]
