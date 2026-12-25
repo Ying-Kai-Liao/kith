@@ -4,7 +4,10 @@
 #   UTC ms instant; a fire that errors and rolls back (enqueue refused while the agent is renamed, STUCK_TICKS, skipped:error);
 #   a tick with the agents folder unmounted (holds the watermark; the liveness rows' TickGuard assumes it is mounted); a
 #   routine's ("f") timeout on the bot actor (HostRuns times out only the cron turn "c"); the host's bot being live
-#   (is_hq_live; Fire.tla's HasBot is fixed per person); the job topic and the routine prompt text.
+#   (is_hq_live; Fire.tla's HasBot is fixed per person); the job topic and the routine prompt text; a person's job (rows share*): put racing the owner's write
+#   beyond Edit reading the share in one step, the claim's re-check (a belt: with the fire and the stop nothing reaches it),
+#   the helpers a scheduled run asked for and the kill of their processes, the missed mark of a one-time job when the right
+#   comes back, a rename, a suspension (it is a revoke and an off), and the host's delivery of the run's output (the host asks `schedule.shareCurrent` just before it posts a person's result or failure notice: one read, tested in serve/host's run_outbox/person_tests.rs, detached/person_failures_tests.rs and detached/sched_turn_e2e_tests.rs).
 # variant	kind	property	expected
 # --- the design: one transaction per fire, every property holds ----------------------------------
 fixed	INVARIANT	TypeOK	pass
@@ -171,3 +174,13 @@ hook-rotate	PROPERTY	HookRuns	fail
 hook-rotate	INVARIANT	AnswerIsRecorded	pass
 hook-only	INVARIANT	NeverAdHocFired	fail
 hook-rotate	INVARIANT	NeverUnauthorized	fail
+# --- a guest's routine: the fire reads the switch and the share, the write that takes the right away cancels what waits or
+# runs in its own transaction, and the job carries the share's number; each row takes one of the three out ---
+share	INVARIANT	ShareHeld	pass
+share	INVARIANT	CrashSafe	pass
+share	INVARIANT	NoStacking	pass
+share-no-gate	INVARIANT	ShareHeld	fail
+share-no-stop	INVARIANT	ShareHeld	fail
+share-no-stamp	INVARIANT	ShareHeld	fail
+share	INVARIANT	NeverSkipShare	fail
+share	INVARIANT	NeverSharedAgain	fail

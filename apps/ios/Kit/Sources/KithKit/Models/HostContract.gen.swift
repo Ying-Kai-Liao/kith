@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "38977b5dc859fe651ecec722629e1eae8bb20c9c2ea13db4ee685b210a306c5b"
+    public static let sha256 = "c5f545eaf122cd75c68a3c1d73007fba7036066ca1b7b24531cb4b81ee3c3baa"
 }
 
 extension HostContract {
@@ -2748,6 +2748,30 @@ extension HostContract {
         }
     }
 
+    /// One share and the owner's switch "may have routines" for it. kept is how many routines that person has under this share, paused and stopped ones included: a number only. kept is absent when it can't be read just now; that is not zero, so an app must not treat it as none.
+    public struct GuestRoutine: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var on: Bool
+        public var kept: Int64?
+
+        public init(agent: String, person: String, on: Bool, kept: Int64? = nil) {
+            self.agent = agent
+            self.person = person
+            self.on = on
+            self.kept = kept
+        }
+    }
+
+    /// The owner's view of the routines switch of every share a person holds in their own name.
+    public struct GuestRoutines: Codable, Hashable, Sendable {
+        public var shares: [GuestRoutine]
+
+        public init(shares: [GuestRoutine]) {
+            self.shares = shares
+        }
+    }
+
     /// A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).
     public struct RoomRole: Codable, Hashable, Sendable {
         public var id: String
@@ -4031,6 +4055,30 @@ extension HostContract {
         }
     }
 
+    /// What `guestRoutines` takes.
+    public struct GuestRoutinesParams: Codable, Hashable, Sendable {
+        public var agent: String?
+        public var person: String?
+
+        public init(agent: String? = nil, person: String? = nil) {
+            self.agent = agent
+            self.person = person
+        }
+    }
+
+    /// What `setGuestRoutines` takes.
+    public struct SetGuestRoutinesParams: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var on: Bool
+
+        public init(agent: String, person: String, on: Bool) {
+            self.agent = agent
+            self.person = person
+            self.on = on
+        }
+    }
+
     /// What `setRoomRole` takes.
     public struct SetRoomRoleParams: Codable, Hashable, Sendable {
         public var room: String
@@ -4212,6 +4260,8 @@ extension HostContract {
         case myAccountDisconnect
         case guestAccounts
         case setGuestAccounts
+        case guestRoutines
+        case setGuestRoutines
         case setRoomRole
         case roomRoles
         case roomRoutines
@@ -4221,7 +4271,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
@@ -4383,6 +4433,8 @@ extension HostContract {
         case "GuestShare": _ = try d.decode(GuestShare.self, from: data)
         case "GuestAccounts": _ = try d.decode(GuestAccounts.self, from: data)
         case "GuestAccountsSet": _ = try d.decode(GuestAccountsSet.self, from: data)
+        case "GuestRoutine": _ = try d.decode(GuestRoutine.self, from: data)
+        case "GuestRoutines": _ = try d.decode(GuestRoutines.self, from: data)
         case "RoomRole": _ = try d.decode(RoomRole.self, from: data)
         case "RoomRoles": _ = try d.decode(RoomRoles.self, from: data)
         case "RoutineSchedule": _ = try d.decode(RoutineSchedule.self, from: data)
@@ -4496,6 +4548,8 @@ extension HostContract {
         case "MyAccountDisconnectParams": _ = try d.decode(MyAccountDisconnectParams.self, from: data)
         case "GuestAccountsParams": _ = try d.decode(GuestAccountsParams.self, from: data)
         case "SetGuestAccountsParams": _ = try d.decode(SetGuestAccountsParams.self, from: data)
+        case "GuestRoutinesParams": _ = try d.decode(GuestRoutinesParams.self, from: data)
+        case "SetGuestRoutinesParams": _ = try d.decode(SetGuestRoutinesParams.self, from: data)
         case "SetRoomRoleParams": _ = try d.decode(SetRoomRoleParams.self, from: data)
         case "RoomRolesParams": _ = try d.decode(RoomRolesParams.self, from: data)
         case "RoomRoutinesParams": _ = try d.decode(RoomRoutinesParams.self, from: data)

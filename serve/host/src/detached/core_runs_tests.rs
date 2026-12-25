@@ -51,6 +51,8 @@ fn notices(hub: &Hub, bot: &str) -> Vec<String> {
         .into_iter()
         .filter(|e| e.kind == "notice")
         .filter_map(|e| e.data["text"].as_str().map(str::to_owned))
+        // The rig's own, from making the routine.
+        .filter(|t| !t.starts_with("Created routine"))
         .collect()
 }
 
@@ -119,7 +121,9 @@ fn a_turn_the_host_cannot_place_is_cancelled_at_once_with_a_reason_not_left_to_i
     hub.routines.take(&hub, &[nameless, others], &ops);
     let why: Vec<_> = ops.cancelled.borrow().iter().map(|(t, w)| (*t, w.clone())).collect();
     assert_eq!(why, vec![(1, "the fire names no job".to_owned()), (2, "a routine runs for the owner only".to_owned())]);
-    assert!(notices(&hub, &bot).iter().any(|n| n.contains("a routine runs for the owner only")));
+    // The second turn is a person's: it is theirs to hear of (`person_failures.rs`), never the owner's chat.
+    assert_eq!(notices(&hub, &bot).len(), 1, "{:?}", notices(&hub, &bot));
+    assert!(notices(&hub, &bot)[0].contains("the fire names no job"));
     assert_eq!(hub.routines.pulled_items(), []);
 }
 
@@ -194,4 +198,54 @@ fn a_routine_of_two_triggers_is_one_topic_from_the_core_and_from_the_host_runner
     let (a, b) = (topic("core-1"), topic("core-2"));
     assert_eq!(a, b, "one topic per routine, not per trigger");
     assert_eq!(hub.store.job_topic("mel", &id, "x").unwrap(), a, "the host runner keys on the routine id");
+}
+
+/// Every way the runner gives a turn up, with a person's turn: the owner's chat and Feed hear nothing of it.
+#[test]
+fn no_notice_path_writes_a_persons_job_to_the_owner() {
+    let hub = hub();
+    let (bot, id) = routine(&hub, Some("mel"), &json!([{"type": "interval", "seconds": 60}]));
+    own_bot(&hub, "b2", "ann");
+    let persons = |turn, agent, job: &str| {
+        let mut t = fired(turn, agent, job);
+        t["person"] = json!("sam");
+        t["owner"] = json!(false);
+        t["settings"] = json!({"person": "sam"});
+        t
+    };
+    let mut interrupted = persons(1, "mel", &id);
+    interrupted["redeemedBefore"] = json!(true);
+    let mut interrupted_cron = persons(2, "ann", "daily");
+    interrupted_cron["redeemedBefore"] = json!(true);
+    let mut nameless = persons(3, "ann", "x");
+    nameless["job"] = Value::Null;
+    // The core cannot say whose turn it is, but the job names a person.
+    let mut unread = persons(4, "ann", "daily");
+    unread["owner"] = Value::Null;
+    let ops = Fake::default();
+    hub.routines.take(&hub, &[interrupted, interrupted_cron, nameless, persons(5, "mel", &id), unread], &ops);
+    *ops.start.borrow_mut() = Some(Started::Failed("couldn't start: /some/path".to_owned()));
+    hub.routines.take(&hub, &[persons(6, "ann", "daily")], &ops);
+    *ops.start.borrow_mut() = Some(Started::Cancelled("no kith kernel here".to_owned()));
+    hub.routines.take(&hub, &[persons(7, "ann", "daily")], &ops);
+    let mut unread = persons(8, "ann", "daily");
+    unread["owner"] = Value::Null;
+    *ops.start.borrow_mut() = Some(Started::Failed("the core can't say whose turn this is".to_owned()));
+    hub.routines.take(&hub, &[unread], &ops);
+    assert!(ops.cancelled.borrow().len() >= 6, "they are still cancelled: {:?}", ops.cancelled.borrow());
+    assert_eq!(notices(&hub, &bot), Vec::<String>::new());
+    assert_eq!(notices(&hub, "b2"), Vec::<String>::new());
+    assert_eq!(hub.store.posts_page(None, 10).unwrap().len(), 0);
+}
+
+#[test]
+fn the_owners_turn_is_still_told_where_it_shows_when_the_owner_cannot_be_read() {
+    let hub = hub();
+    own_bot(&hub, "b2", "ann");
+    let mut unread = fired(4, "ann", "daily");
+    unread["owner"] = Value::Null;
+    let ops = Fake::default();
+    *ops.start.borrow_mut() = Some(Started::Failed("the core can't say whose turn this is".to_owned()));
+    hub.routines.take(&hub, &[unread], &ops);
+    assert_eq!(notices(&hub, "b2").len(), 1);
 }

@@ -26,18 +26,39 @@ fn share_of(row: &Value) -> Option<i64> {
     row.get("share").and_then(Value::as_i64)
 }
 
+/// `person`'s own share of `agent` now: its number, and whether the switch is on. None for who may never hold a guest's
+/// routines (the owner, a bot, everyone, an unknown id), for one cut off, and for one with no row of their own.
+pub(crate) fn share_now(auth: &Value, agent: &str, person: &str) -> Option<(i64, bool)> {
+    let id = secrets::canonical(auth, person);
+    if id == EVERYONE
+        || secrets::is_owner(auth, &id)
+        || is_bot(auth, &id)
+        || !people(auth).contains_key(&id)
+        || secrets::cut_off(auth, &id)
+    {
+        return None;
+    }
+    let row = share_row(auth, agent, &id)?;
+    Some((share_of(row)?, truthy(row.get("routines"))))
+}
+
 /// Whether `person`'s scheduled work on `agent`, asked for under `share`, is allowed: their own row is there with the
 /// switch on and that number, and they are not cut off. For persons only: never the owner or a bot, and never by the `*`
 /// row.
 pub(crate) fn routines_ok(auth: &Value, agent: &str, person: &str, share: i64) -> bool {
+    share_now(auth, agent, person) == Some((share, true))
+}
+
+/// The person's first id, which a rename keeps at the head of `was`: what a job stores.
+pub(crate) fn first_id(auth: &Value, person: &str) -> String {
     let id = secrets::canonical(auth, person);
-    id != EVERYONE
-        && !secrets::is_owner(auth, &id)
-        && !is_bot(auth, &id)
-        && people(auth).contains_key(&id)
-        && !secrets::cut_off(auth, &id)
-        && share_row(auth, agent, &id)
-            .is_some_and(|r| truthy(r.get("routines")) && share_of(r) == Some(share))
+    people(auth)
+        .get(&id)
+        .and_then(|p| p.get("was"))
+        .and_then(Value::as_array)
+        .and_then(|w| w.first())
+        .and_then(Value::as_str)
+        .map_or(id.clone(), str::to_owned)
 }
 
 /// The owner's switch `members[agent][person].routines`. Off keeps the share; the write's own transaction stops their
@@ -158,6 +179,8 @@ pub(crate) fn stop_lost(
     after: &Value,
     now: i64,
 ) -> Result<()> {
+    #[cfg(unix)]
+    miss_gained(tx, before, after, now)?;
     let members = before.get("members").and_then(Value::as_object);
     for (agent, rows) in members.into_iter().flatten() {
         for (person, row) in rows.as_object().into_iter().flatten() {
@@ -172,6 +195,25 @@ pub(crate) fn stop_lost(
                 continue;
             }
             share_off::stop(tx, agent, &ids_of(before, after, person), now)?;
+        }
+    }
+    Ok(())
+}
+
+/// The other direction: a pair that gets its right back (the switch on again, a suspension undone) does not run late the
+/// one-time jobs whose time passed meanwhile. A tick decides such a slot while the right is off; this is for one no tick
+/// saw (the Mac asleep, no host running).
+#[cfg(unix)]
+fn miss_gained(tx: &Transaction<'_>, before: &Value, after: &Value, now: i64) -> Result<()> {
+    let members = after.get("members").and_then(Value::as_object);
+    for (agent, rows) in members.into_iter().flatten() {
+        for (person, row) in rows.as_object().into_iter().flatten() {
+            let Some(share) = share_of(row) else {
+                continue;
+            };
+            if routines_ok(after, agent, person, share) && !kept(before, share) {
+                crate::schedules::miss_passed_in(tx, agent, share, now)?;
+            }
         }
     }
     Ok(())

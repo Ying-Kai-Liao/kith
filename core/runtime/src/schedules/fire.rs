@@ -32,6 +32,7 @@ use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
 use super::chain;
+use super::person::Gate;
 use super::sync::{self, Read, Synced};
 use super::{
     AgentJobs, index, mac_id, ms_of_slot, names_other_mac, not_on_this_mac, slot_of_local,
@@ -353,6 +354,20 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
         finish(tx, f, seen)?;
         return Ok(o);
     }
+    // A person's job runs only while their share says so, read in this transaction; for a timed, caught-up or manual slot
+    // alike. It runs as the id they have now.
+    let (person, revoke_seen, persons) = match super::person::gate(&auth, agent, &job.def) {
+        Gate::Owners => (person, f.revoke_seen, false),
+        Gate::Run(now_id) => {
+            let seen = claims::revoke_epoch_in(tx, &now_id)?;
+            (now_id, seen, true)
+        }
+        Gate::Off => {
+            let o = skip(tx, f, slot, "share_off")?;
+            finish(tx, f, seen)?;
+            return Ok(o);
+        }
+    };
     let missed_before = crate::packages::miss_count();
     let refusal = if person.is_empty() {
         Some("denied: no one to run it as".to_owned())
@@ -422,7 +437,7 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
             person: &person,
             prompt: &prompt,
             deadline: Some(deadline_of(kind, trigger.as_ref(), slot_ms, f.now)),
-            revoke_seen: f.revoke_seen,
+            revoke_seen,
         },
         f.now,
     )?;
@@ -437,11 +452,17 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
         claims::park_in(tx, turn, "lock_busy", f.now)?;
     }
 
+    let mut settings = settings_of(&job.def);
+    // The run must be the turn's person (`run-turn` refuses otherwise): the job keeps their first id.
+    if persons {
+        settings["person"] = json!(person);
+    }
+
     // 6. The turn id, so the next fire's skip rule finds it, and the settings the run will use: fixed here, as the prompt
     // is, so an edit of the job between this fire and the run cannot mix the two (`hostclaim.queued` hands them on).
     tx.execute(
         "UPDATE sched_fires SET turn_id = ?4, settings = ?5 WHERE agent = ?1 AND job = ?2 AND slot = ?3",
-        params![agent, f.job, slot, turn.to_string(), settings_of(&job.def).to_string()],
+        params![agent, f.job, slot, turn.to_string(), settings.to_string()],
     )?;
     (f.after)(Step::TurnId)?;
 

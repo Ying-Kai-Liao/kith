@@ -1319,6 +1319,16 @@ async fn start_chat(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value>
 /// `person`'s chat with `agent` (one per agent): the one they have, else a new one made from the owner's bot of that
 /// agent. The caller has checked the person may use the agent. Shared with bot guests, whose runs are a person's too.
 pub(super) async fn chat_with(hub: &Arc<Hub>, person: &str, agent: &str) -> Result<Value> {
+    let (hub, person, agent) = (hub.clone(), person.to_owned(), agent.to_owned());
+    tokio::task::spawn_blocking(move || chat_with_now(&hub, &person, &agent)).await?
+}
+
+/// [`chat_with`] for a caller already off the async threads (`deliver`, which reaches a person who has not opened the
+/// agent yet).
+pub(crate) fn chat_with_now(hub: &Arc<Hub>, person: &str, agent: &str) -> Result<Value> {
+    // The app and a delivery may both find none: one of them makes it.
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _making = MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let rows = hub.store.bots()?;
     let mine = |r: &&crate::store::BotRow| r.config.hq_agent.as_deref() == Some(agent) && r.is_hq_live();
     if let Some(row) = rows.iter().filter(mine).find(|r| r.config.person.as_deref() == Some(person)) {
@@ -1334,8 +1344,7 @@ pub(super) async fn chat_with(hub: &Arc<Hub>, person: &str, agent: &str) -> Resu
         "hqAgent": agent, "permission": "default", "tasks": false, "connectors": [], "skills": [], "person": person,
     }))
     .expect("a valid bot");
-    let hub = hub.clone();
-    tokio::task::spawn_blocking(move || hub.create_bot(cfg)).await?
+    hub.create_bot(cfg)
 }
 
 #[cfg(test)]
