@@ -86,25 +86,23 @@ async fn a_member_stops_the_turn_their_message_started_and_nobody_elses() {
 async fn a_member_unsends_only_their_own_message() {
     let (r, room, phone, stay) = rig().await;
     let mine = sam_says(&r, &phone, &room, stay, "oops", json!({})).await["entry"]["id"].as_str().unwrap().to_owned();
-    // A message of a room goes out at once ("sent"): nothing of it waits, so it is refused like the owner's own.
-    assert!(call(&r, &phone, "unsend", json!({"botId": room, "entryId": mine})).await.is_err());
-    // One already taken back stays taken back, however often it is asked.
-    let mut data = r.hub.store.entry(&mine).unwrap().data;
-    data["status"] = "cancelled".into();
-    r.hub.store.update_entry(&mine, &data).unwrap();
+    // One already taken back stays taken back, however often it is asked and however old (it never was sent).
+    let d = json!({"text": "never went", "status": "cancelled", "sender": {"person": "sam"}});
+    let old = stamped(&r, &room, EntryKind::User, &d, stay);
+    r.hub.store.exec_for_test(&format!("UPDATE entries SET created_at = 1 WHERE id = '{old}'"));
     for _ in 0..2 {
-        let v = call(&r, &phone, "unsend", json!({"botId": room, "entryId": mine})).await.unwrap();
+        let v = call(&r, &phone, "unsend", json!({"botId": room, "entryId": old})).await.unwrap();
         assert_eq!(v["entry"]["data"]["status"], "cancelled");
     }
     // The owner's message, another person's, one with no sender and an agent's line are not theirs.
-    let cancelled = |sender: Value| {
-        let mut d = json!({"text": "x", "status": "cancelled"});
+    let sent = |sender: Value| {
+        let mut d = json!({"text": "x", "status": "sent"});
         if !sender.is_null() {
             d["sender"] = sender;
         }
         r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &d).unwrap().id
     };
-    for id in [cancelled(Value::Null), cancelled(json!({"person": "tom"}))] {
+    for id in [sent(Value::Null), sent(json!({"person": "tom"}))] {
         let e = call(&r, &phone, "unsend", json!({"botId": room, "entryId": id})).await.unwrap_err();
         assert!(denied(&e), "{e}");
     }
@@ -112,6 +110,86 @@ async fn a_member_unsends_only_their_own_message() {
     assert!(denied(&call(&r, &phone, "unsend", json!({"botId": room, "entryId": agent.id})).await.unwrap_err()));
     let e = call(&r, &phone, "unsend", json!({"botId": room, "entryId": "nope"})).await.unwrap_err();
     assert!(denied(&e), "{e}");
+    assert_eq!(r.hub.store.entry(&mine).unwrap().data["status"], "sent", "none of that touched their own message");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_sent_room_message_is_unsent_for_everyone_within_ten_minutes_and_never_after() {
+    let (r, room, sam, stay) = rig().await;
+    let tom = tom_joins(&r, &room).await;
+    let said =
+        sam_says(&r, &sam, &room, stay, "secret plan", json!({"pasted": ["secret plan"], "clientNonce": "n1"})).await;
+    let id = said["entry"]["id"].as_str().unwrap().to_owned();
+    let reply = json!({"text": "ok", "status": "sent", "sender": {"person": "tom"}});
+    let under = r.hub.add_entry(&Lane::in_thread(&room, &id), EntryKind::User, 1, &reply).unwrap().id;
+    let v = call(&r, &sam, "unsend", json!({"botId": room, "entryId": id})).await.unwrap();
+    assert_eq!(v["entry"]["data"]["status"], "unsent");
+    assert_eq!(v["entry"]["data"]["text"], "");
+    assert_eq!(v["entry"]["data"]["sender"]["person"], "sam", "the sender stays on the tombstone");
+    // The stored row lost its content; the thread reply stays.
+    let stored = r.hub.store.entry(&id).unwrap();
+    assert!(stored.data.get("pasted").is_none() && stored.data["text"] == "");
+    assert!(r.hub.store.entry(&under).is_some());
+    // Everyone is served the tombstone: the owner's history and each member's.
+    for who in [&Caller::Local, &tom, &sam] {
+        let h = call(&r, who, "history", json!({"botId": room})).await.unwrap();
+        let row = h["entries"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+        assert_eq!(row["data"]["status"], "unsent");
+        assert!(!row.to_string().contains("secret plan"));
+    }
+    // A repeat is the same tombstone.
+    let again = call(&r, &sam, "unsend", json!({"botId": room, "entryId": id})).await.unwrap();
+    assert_eq!(again["entry"]["data"]["status"], "unsent");
+    // An agent that reads the room next is told no more than that something was unsent.
+    let cfg = r.hub.store.bot(&room).unwrap().unwrap().config;
+    let entry = r.hub.store.entry(&id).unwrap();
+    let line = crate::chat::group::line(&r.hub, &cfg, &entry, &cfg, &std::collections::HashSet::default());
+    assert!(!line.contains("secret plan") && line.contains("unsent"), "{line}");
+
+    // Past the window it is refused, and the message stays as it was.
+    let late = sam_says(&r, &sam, &room, stay, "too late", json!({})).await["entry"]["id"].as_str().unwrap().to_owned();
+    let past = crate::store::now_ms() - (crate::api::bots::ROOM_UNSEND_WINDOW_SECS + 1) * 1000;
+    r.hub.store.exec_for_test(&format!("UPDATE entries SET created_at = {past} WHERE id = '{late}'"));
+    let e = call(&r, &sam, "unsend", json!({"botId": room, "entryId": late})).await.unwrap_err();
+    assert!(e.to_string().contains("too late"), "{e}");
+    assert_eq!(r.hub.store.entry(&late).unwrap().data["text"], "too late");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_owner_unsends_their_own_room_message_for_ten_minutes_but_not_anyone_elses() {
+    let (r, room, _sam, stay) = rig().await;
+    let own = |text: &str| {
+        let d = json!({"text": text, "status": "sent"});
+        r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &d).unwrap().id
+    };
+    let fresh = own("fresh");
+    let v = call(&r, &Caller::Local, "unsend", json!({"botId": room, "entryId": fresh})).await.unwrap();
+    assert_eq!(v["entry"]["data"]["status"], "unsent");
+    assert_eq!(v["entry"]["data"]["text"], "");
+    let old = own("old");
+    r.hub.store.exec_for_test(&format!("UPDATE entries SET created_at = 1 WHERE id = '{old}'"));
+    let e = call(&r, &Caller::Local, "unsend", json!({"botId": room, "entryId": old})).await.unwrap_err();
+    assert!(e.to_string().contains("too late"), "{e}");
+    let d = json!({"text": "hi", "status": "sent", "sender": {"person": "sam"}});
+    let sams = stamped(&r, &room, EntryKind::User, &d, stay);
+    assert!(call(&r, &Caller::Local, "unsend", json!({"botId": room, "entryId": sams})).await.is_err());
+    assert_eq!(r.hub.store.entry(&sams).unwrap().data["text"], "hi");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_one_to_one_owner_unsend_stays_queued_only_at_any_age() {
+    let r = Rig::new().await;
+    let lane = Lane::main("house");
+    let sent = r.hub.add_entry(&lane, EntryKind::User, 1, &json!({"text": "hi", "status": "sent"})).unwrap();
+    let e = call(&r, &Caller::Local, "unsend", json!({"botId": "house", "entryId": sent.id})).await.unwrap_err();
+    assert!(e.to_string().contains("already went"), "{e}");
+    let gone = r.hub.add_entry(&lane, EntryKind::User, 1, &json!({"text": "hi", "status": "cancelled"})).unwrap();
+    r.hub.store.exec_for_test(&format!("UPDATE entries SET created_at = 1 WHERE id = '{}'", gone.id));
+    let v = call(&r, &Caller::Local, "unsend", json!({"botId": "house", "entryId": gone.id})).await.unwrap();
+    assert_eq!(v["entry"]["data"]["status"], "cancelled");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

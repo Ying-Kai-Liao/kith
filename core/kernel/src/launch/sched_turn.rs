@@ -96,6 +96,21 @@ fn now_minute(env: &Env) -> String {
     at.format("%Y-%m-%dT%H:%M").to_string()
 }
 
+/// The name a person gave their routine, from the id it is filed under (`p<share>.<name>`, the core's
+/// `schedules/person.rs`): the one they and their run are told. For a person's job only. Logs, file names, the run's own
+/// variables and core calls keep the id.
+pub fn person_job_name(id: &str) -> &str {
+    filed_parts(id).map_or(id, |(_, name)| name)
+}
+
+/// The share number and the name in a person's filed id; `None` for any other id. The number is the one the job was
+/// asked under, for when its definition is gone.
+pub fn filed_parts(id: &str) -> Option<(i64, &str)> {
+    let (share, name) = id.strip_prefix('p')?.split_once('.')?;
+    (share.bytes().all(|b| b.is_ascii_digit()) && !name.is_empty())
+        .then(|| share.parse().ok().map(|share| (share, name)))?
+}
+
 /// Reads the turn from `spec` into `env` (the run's environment, as `run_env` built it) and returns the task text.
 /// `Err` is the exit code, said on stderr.
 fn build(
@@ -139,8 +154,13 @@ fn build(
     }
     let why = format!("core turn {turn}");
     let cron = text(job, "cron").unwrap_or_default();
+    let shown = if who(person).is_empty() {
+        id
+    } else {
+        person_job_name(id)
+    };
     let task = format!(
-        "{prompt}\n\n(Scheduled job \"{id}\" of {agent}, cron `{cron}`, {why}. No one is watching this session: finish the task and \
+        "{prompt}\n\n(Scheduled job \"{shown}\" of {agent}, cron `{cron}`, {why}. No one is watching this session: finish the task and \
          deliver the result with {}/bin/kith-send. If there is nothing worth sending, send nothing.)",
         kernel.display()
     );
@@ -464,6 +484,31 @@ mod tests {
         }
         assert_eq!(get(&env, "KITH_VIA"), "schedule");
         assert_eq!(get(&env, "KITH_SCHED_SESSION"), "schedule:house:a:claude");
+    }
+
+    #[test]
+    fn a_persons_run_knows_its_routine_by_the_name_they_gave_it() {
+        let spec = json!({"prompt": "p", "settings": null, "person": "sam",
+            "job": {"id": "p12.daily-check", "cron": "c", "person": "sam", "share": 12}});
+        let mut env = Env::new();
+        let (task, header) = built(&spec, &mut env).unwrap();
+        assert!(
+            task.contains("Scheduled job \"daily-check\" of house"),
+            "{task}"
+        );
+        assert!(!task.contains("p12."), "{task}");
+        assert!(header.contains("p12.daily-check"), "{header}");
+        assert_eq!(get(&env, "KITH_SCHED_JOB"), "p12.daily-check");
+        // The owner's job of such a name keeps it, and only the number prefix is taken off.
+        let spec = json!({"prompt": "p", "settings": null, "person": null,
+            "job": {"id": "p12.daily-check", "cron": "c"}});
+        let (task, _) = built(&spec, &mut Env::new()).unwrap();
+        assert!(task.contains("\"p12.daily-check\""), "{task}");
+        assert_eq!(filed_parts("p12.daily.check"), Some((12, "daily.check")));
+        for id in ["plan.b", "p.x", "p12.", "daily"] {
+            assert_eq!(person_job_name(id), id);
+            assert_eq!(filed_parts(id), None);
+        }
     }
 
     #[test]

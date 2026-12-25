@@ -219,6 +219,10 @@
   text-align: center;
   padding: 18px 0 6px;
 }
+.message-unsent {
+  font-style: italic;
+  padding: 4px 0;
+}
 .chat-notice {
   text-align: center;
 }

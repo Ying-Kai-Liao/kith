@@ -316,10 +316,11 @@ pub async fn stop(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-/// `person` takes back a message of their own, on exactly the owner's terms (`api::bots::take_back`): one that still waits
-/// for its turn, or is already taken back (a repeat is fine). A room post is written "sent" at once, so the owner cannot
-/// take one back either and a member is refused the same way. Another's message, one with no sender and one from before
-/// their stay are refused in the same words.
+/// `person` takes back a message of their own. One that still waits for its turn, or is already taken back, goes on the
+/// owner's terms (`api::bots::take_back`). A sent one (a room post is written "sent" at once) is unsent within
+/// `ROOM_UNSEND_WINDOW_SECS` of being written (`api::bots::unsend_sent`: a tombstone for everyone); after that it is
+/// refused. The stay is checked again under the membership lock the write is made under, as a post's and a read marker's
+/// are. Another's message, one with no sender and one from before their stay are refused in the same words.
 pub async fn unsend(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     let room = b["botId"].as_str().unwrap_or_default();
     let seat = seat_of(hub, person, room).await?;
@@ -328,7 +329,16 @@ pub async fn unsend(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     let Some(entry) = hub.store.entry(id).filter(mine) else {
         return Err(NotAllowed("That isn't your message.".to_owned()).into());
     };
-    let unsent = crate::api::bots::take_back(hub, &entry).await?;
+    let written = matches!(entry.data["status"].as_str(), Some("sent" | "unsent"));
+    let unsent = if written {
+        let _members = super::group::membership_lock();
+        if hub.store.room_open_seat(room, &seat.under) != Some(seat.joined) {
+            return Err(not_in_room());
+        }
+        crate::api::bots::unsend_sent(hub, &entry)?
+    } else {
+        crate::api::bots::take_back(hub, &entry).await?
+    };
     Ok(json!({"entry": shown_entries(person, &[unsent]).remove(0)}))
 }
 

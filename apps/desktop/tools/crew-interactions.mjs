@@ -41,13 +41,11 @@ try {
   await newChat()
   await fresh.waitFor()
   assert.equal(await fresh.inputValue(), 'Check the rollout dates')
-  assert.match(await page.locator('.intent-preview').innerText(), /approval/)
   await fresh.press('Enter')
   await page.locator('.message.user').filter({ hasText: 'Check the rollout dates' }).first().waitFor()
   await newChat()
   await fresh.waitFor()
   assert.equal(await fresh.inputValue(), '')
-  assert.equal(await page.locator('.intent-preview').count(), 0)
   await button('Close new chat').click()
 
   await page.getByText('Scout', { exact: true }).first().click()

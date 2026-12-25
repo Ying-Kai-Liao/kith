@@ -17,6 +17,7 @@ pub mod exec;
 pub mod facets;
 pub mod guard;
 pub mod guest_engine;
+pub mod isolated;
 // Unix only: it takes the session's claim through `threads` (W12).
 #[cfg(unix)]
 pub mod held;

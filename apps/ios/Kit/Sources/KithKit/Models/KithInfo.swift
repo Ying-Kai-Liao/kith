@@ -511,7 +511,8 @@ public struct KithSearchHit: Decodable, Hashable, Sendable, Identifiable {
 /// One entry of the grants ledger (`accessLedger`, serve/docs/bot-info.md): `person` may `kind` `target` on `agent` in
 /// every run, until it is removed. read, write and domain are an escape card's "always" (a folder, a website); service is
 /// a person's own account for a service (`target` is its profile). `key` is kith-auth's for this entry, what `removeGrant`
-/// takes. `since` is nil for one kith-auth kept no time for.
+/// takes. `since` is nil for one kith-auth kept no time for. `approvedBy` is `package` for a website the agent's own
+/// package declares; anything else (or nothing) is the owner's.
 public struct AccessGrant: Decodable, Hashable, Sendable, Identifiable {
     public var key: String
     public var kind: String
@@ -520,9 +521,11 @@ public struct AccessGrant: Decodable, Hashable, Sendable, Identifiable {
     public var name: String
     public var target: String
     public var since: Double?
+    public var approvedBy: String?
     public var id: String { key }
 
-    public init(key: String, kind: String, agent: String = "", person: String, name: String = "", target: String, since: Double? = nil) {
+    public init(key: String, kind: String, agent: String = "", person: String, name: String = "", target: String, since: Double? = nil,
+                approvedBy: String? = nil) {
         self.key = key
         self.kind = kind
         self.agent = agent
@@ -530,7 +533,11 @@ public struct AccessGrant: Decodable, Hashable, Sendable, Identifiable {
         self.name = name
         self.target = target
         self.since = since
+        self.approvedBy = approvedBy
     }
+
+    /// A website the agent came with, which can't be removed from the app.
+    public var isFromPackage: Bool { approvedBy == "package" }
 
     /// What it lets them do: "Read ~/docs", "Read and write ~/notes", "Connect to pypi.org", "Use notion/sam".
     public var text: String {
@@ -558,6 +565,25 @@ public struct AccessLedger: Decodable, Sendable {
     private enum CodingKeys: String, CodingKey { case grants }
     private struct Raw: Decodable {
         var key: String?; var kind: String; var agent: String?; var person: String; var name: String?; var target: String; var since: Double?
+        var approved_by: String?
+
+        var grant: AccessGrant? {
+            guard let key, !key.isEmpty, ["read", "write", "domain", "service"].contains(kind), !person.isEmpty, !target.isEmpty else { return nil }
+            return AccessGrant(key: key, kind: kind, agent: agent ?? "", person: person, name: name ?? "", target: target, since: since,
+                               approvedBy: approved_by)
+        }
+    }
+
+    /// `addGuestSite`'s answer: the row it added, nil when this app can't read it.
+    public struct Added: Decodable, Sendable {
+        public var added: AccessGrant?
+
+        private enum CodingKeys: String, CodingKey { case added }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            added = (try? c.decode(Raw.self, forKey: .added))?.grant
+        }
     }
 
     public init(grants: [AccessGrant] = []) { self.grants = grants }
@@ -565,10 +591,6 @@ public struct AccessLedger: Decodable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let raw: [Raw] = c.list(.grants)
-        grants = raw.compactMap { r in
-            guard let key = r.key, !key.isEmpty, ["read", "write", "domain", "service"].contains(r.kind),
-                  !r.person.isEmpty, !r.target.isEmpty else { return nil }
-            return AccessGrant(key: key, kind: r.kind, agent: r.agent ?? "", person: r.person, name: r.name ?? "", target: r.target, since: r.since)
-        }
+        grants = raw.compactMap(\.grant)
     }
 }

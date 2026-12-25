@@ -75,6 +75,16 @@ impl Kernel {
         person: Option<&str>,
         access: Option<&(RunGrant, Vec<(String, String)>)>,
     ) -> anyhow::Result<hq::Launch> {
+        self.launch_in(person, "1:1:house:owner", &[], access).await
+    }
+
+    async fn launch_in(
+        &self,
+        person: Option<&str>,
+        room: &str,
+        files: &[PathBuf],
+        access: Option<&(RunGrant, Vec<(String, String)>)>,
+    ) -> anyhow::Result<hq::Launch> {
         hq::launch(
             &self.kith,
             "house",
@@ -82,10 +92,10 @@ impl Kernel {
             None,
             None,
             person,
-            "1:1:house:owner",
+            room,
             &hq::Members::Unknown,
             None,
-            &[],
+            files,
             access,
             None,
         )
@@ -128,6 +138,30 @@ async fn a_members_run_is_theirs_and_the_owners_is_not() {
     let owner = k.launch(None).await.unwrap();
     assert!(!owner.env.contains_key("KITH_PERSON"), "the owner's run has no person");
     assert!(!owner.system_prompt.contains("memory/people/"));
+}
+
+/// The files of a person's own chat reach the real kernel, and the profile a warm session is held to changes with them,
+/// so a photo sent in a later turn loads the session again and opens.
+#[tokio::test]
+async fn a_file_named_for_a_persons_own_chat_opens_in_their_run_and_changes_its_profile() {
+    let k = Kernel::new().await;
+    k.auth(&["member", "house", "sam", "preset=member"]);
+    let dir = k.dir.join("data/bots/c1/uploads/0f8e6a1c-2b3d-4c5e-8f90-a1b2c3d4e5f6");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let files = [dir.clone()];
+    let opens = |l: &hq::Launch| {
+        let read = &l.settings.as_ref().unwrap()["sandbox"]["filesystem"]["allowRead"];
+        read.as_array().unwrap().iter().any(|p| p.as_str() == dir.to_str())
+    };
+    let chat = "1:1:house:sam";
+
+    let without = k.launch_in(Some("sam"), chat, &[], None).await.unwrap();
+    let again = k.launch_in(Some("sam"), chat, &[], None).await.unwrap();
+    let with = k.launch_in(Some("sam"), chat, &files, None).await.unwrap();
+    assert!(!opens(&without) && opens(&with));
+    assert_eq!(without.profile_digest(), again.profile_digest());
+    assert_ne!(without.profile_digest(), with.profile_digest());
 }
 
 #[tokio::test]

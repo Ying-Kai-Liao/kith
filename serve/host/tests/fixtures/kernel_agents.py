@@ -36,7 +36,7 @@ def launch(agent):
         account = "claude"
     env = {"KITH_AGENT": agent, "HQ_AGENT": agent, "KITH_VIA": via, "HQ_VIA": via, "KITH_MODEL": model,
            "HQ_MODEL": model, "KITH_PROVIDER": "claude", "KITH_ACCOUNT": "", "KITH_ACCOUNT_ID": account,
-           "KITH_BACKUP": ""}
+           "KITH_BACKUP": "", "KITH_OWNER": "0" if os.environ.get("KITH_PERSON") else "1"}
     print(json.dumps({
         "version": 1, "agent": agent, "agent_version": "v1", "harness": "claude", "cwd": home,
         "backup": None, "provider": "claude", "account": None, "account_id": account, "env": env,

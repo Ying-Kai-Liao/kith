@@ -37,6 +37,9 @@ use crate::db::Core;
 use crate::error::{Error, Result};
 use crate::transcripts::rows;
 
+#[path = "hostclaim_ended.rs"]
+mod ended;
+
 /// `hostclaim.*` methods this module answers.
 pub(crate) fn serves(method: &str) -> bool {
     method.starts_with("hostclaim.")
@@ -400,6 +403,9 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
             let reason = need(p, "reason")?;
             let tx = core.claim_tx()?;
             let done = claims::cancel_waiting_in(&tx, &[turn], reason, now)?;
+            if !done.is_empty() {
+                ended::mark(&tx, turn, reason)?;
+            }
             tx.commit()?;
             Ok(json!({ "cancelled": !done.is_empty() }))
         }
@@ -422,6 +428,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
             Ok(json!({ "turns": turns }))
         }
         "hostclaim.queued" => queued(core, &sources_of(p)?),
+        "hostclaim.scheduleEnded" => ended::list(core, owner_id(core).as_deref(), int(p, "since")?),
         "hostclaim.park" => match claims::park(core, int(p, "turn")?, need(p, "reason")?, now) {
             Ok(parked) => Ok(json!({ "parked": parked })),
             Err(e) => refusal(e),
@@ -692,6 +699,11 @@ mod tests;
 #[cfg(test)]
 #[path = "hostclaim_bind_tests.rs"]
 mod bind_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+#[path = "hostclaim_ended_tests.rs"]
+mod ended_tests;
 
 #[cfg(test)]
 #[path = "hostclaim_account_tests.rs"]

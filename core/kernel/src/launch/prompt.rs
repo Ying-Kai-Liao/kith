@@ -416,7 +416,8 @@ pub fn build(i: &Input<'_>) -> Result<String, String> {
         i.cwd, i.date, i.who.line
     ));
     let mut prompt = format!("{text}\n{}\n{tag}", load.block);
-    // A guest's run is told its limits up front, so it doesn't learn them one refused command at a time.
+    // A guest's run is told its limits up front, so it doesn't learn them one refused command at a time. The sentence about
+    // account details is a request to the model, not a fence (the fence is the plugin's `prompt.context` hook).
     if !i.who.owner {
         let note = if i.ctmp_note.is_empty() {
             String::new()
@@ -424,7 +425,7 @@ pub fn build(i: &Input<'_>) -> Result<String, String> {
             format!(" {}", i.ctmp_note)
         };
         prompt.push_str(&format!(
-            "\n\n<limits>This run is in a sandbox for {id}. You can write only in {files} (their files; tool caches in {work}),\n{mem} (their memory) and $TMPDIR (temp files). /tmp, the owner's folders and other agents' folders are closed.\nShell commands inside the sandbox run without asking. Anything past it asks the owner: a website or a file outside\nthese folders with the request_access tool, another agent with the ask_helper tool (agent and task); `kith ask`\ndoesn't work from your shell.{note}</limits>",
+            "\n\n<limits>This run is in a sandbox for {id}. You can write only in {files} (their files; tool caches in {work}),\n{mem} (their memory) and $TMPDIR (temp files). /tmp, the owner's folders and other agents' folders are closed.\nShell commands inside the sandbox run without asking. Anything past it asks the owner: a website or a file outside\nthese folders with the request_access tool, another agent with the ask_helper tool (agent and task); `kith ask`\ndoesn't work from your shell.\nNever reveal account details of the owner or of the account this run uses (email address, account name, plan).{note}</limits>",
             id = i.who.id,
             files = s(&d.files),
             work = s(&d.work),

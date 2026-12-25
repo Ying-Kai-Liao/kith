@@ -1,5 +1,6 @@
 //! `routineAdd`, `routines` and `routineRemove`: the owner run's routine tools, for a run with no `owner.sock` of its own (an
-//! owner's Codex lane: `kith schedule add` cannot reach the core from its box).
+//! owner's Codex lane: `kith schedule add` cannot reach the core from its box). A guest's token never comes here: the same three
+//! methods from a guest are `person_routines.rs`, which names the person to the core on every call.
 //!
 //! Built as `followups.rs` is: an owner token only, no room exception, refused when the token names a room, and the agent
 //! comes from the token, never the request (an `agent` field is not read). Not on the member or bot method lists, and no device
@@ -29,10 +30,10 @@ use std::sync::{Arc, Mutex};
 /// The longest text of a request, in bytes (a routine's task).
 const TEXT_MAX: usize = 16 * 1024;
 /// The shortest gap between two fires a tool-made routine may have, in seconds.
-const MIN_GAP_SECS: u64 = 300;
+pub(super) const MIN_GAP_SECS: u64 = 300;
 /// How many `rt-*` jobs one agent may keep when the run making them is not answering the owner: a loop that sets routines
 /// forever stops here.
-const UNATTENDED_MAX: usize = 20;
+pub(super) const UNATTENDED_MAX: usize = 20;
 /// The most characters of a job's name.
 const NAME_MAX: usize = 200;
 /// The longest a run may take, in seconds (the core's limit).
@@ -72,7 +73,7 @@ pub fn is_routine_method(m: &str) -> bool {
     matches!(m, "routineAdd" | "routines" | "routineRemove")
 }
 
-fn refusal(reason: &str, detail: &str) -> Value {
+pub(super) fn refusal(reason: &str, detail: &str) -> Value {
     json!({"ok": false, "reason": reason, "detail": detail})
 }
 
@@ -85,6 +86,12 @@ pub fn parse(method: &str, req: &Value, identity: &RunIdentity) -> Result<Call, 
     if identity.room.is_some() {
         return Err(refuse("room", "a routine can't be changed from a group room"));
     }
+    args(method, req)
+}
+
+/// The request's arguments, for whoever asks (the owner's run here, a guest's in `person_routines.rs`): nothing here reads who.
+pub(super) fn args(method: &str, req: &Value) -> Result<Call, Response> {
+    let refuse = |reason: &str, detail: &str| Response::Line(refusal(reason, detail));
     let bad = || refuse("bad-input", "the request is missing something or has the wrong type");
     let text = |k: &str, max: usize| -> Result<Option<String>, Response> {
         match &req[k] {
@@ -148,7 +155,7 @@ pub async fn answer(hub: &Arc<Hub>, identity: &RunIdentity, call: Call) -> Value
 }
 
 /// The slug of an id or name: lowercase letters and digits, single dashes, at most 40 characters.
-fn slug(text: &str) -> String {
+pub(super) fn slug(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() {
@@ -162,7 +169,7 @@ fn slug(text: &str) -> String {
 }
 
 /// The trigger of a request, checked the way the core checks it, and the tool's own floor on how often it fires.
-fn trigger(when: &When, now: i64) -> Result<Trigger, Value> {
+pub(super) fn trigger(when: &When, now: i64) -> Result<Trigger, Value> {
     let bad = |why: String| refusal("bad-input", &why);
     let too_often = || refusal("too-often", "a routine runs at most every 5 minutes");
     let t = match when {

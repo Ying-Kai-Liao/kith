@@ -55,8 +55,15 @@ fn tick(hub: &Arc<Hub>) -> Result<Option<i64>> {
     tick_at(hub, now_ms())
 }
 
+/// How many passes the runners of this test process made: a test that needs the runner to have run (and not merely not
+/// failed) reads it.
+#[cfg(test)]
+pub(super) static PASSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// `tick` at a given time, so tests need not race the wall clock's minute edge.
 fn tick_at(hub: &Arc<Hub>, now: i64) -> Result<Option<i64>> {
+    #[cfg(test)]
+    PASSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let gate = hub.routines.detached.refresh_gate();
     hub.update_keep_awake();
     // The host's own routines (serve.db): publish, fire when it owns the schedules, dispatch. Nothing more when it cannot tell.

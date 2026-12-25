@@ -128,7 +128,7 @@ test('unread from myRooms shows on the room row; an absent value is no badge', a
   assert.equal(store.bots.get('room-1')?.unread, 0)
 })
 
-test("a member's Stop in a room reaches the host and never shows an error; unsend and new session stay home", async () => {
+test("a member's Stop in a room reaches the host and never shows an error; new session stays home", async () => {
   const { store } = await rig([{ id: 'room-1', name: 'Studio', agents: [], stay: 7 }])
   await store.refreshMyRooms()
   const calls: [string, unknown][] = []
@@ -140,7 +140,6 @@ test("a member's Stop in a room reaches the host and never shows an error; unsen
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.deepEqual(calls.map(([m]) => m), ['stop', 'stop'])
   assert.equal(store.lastError, null)
-  store.unsend({ id: 'e', botId: 'room-1' } as never)
   store.newSession('room-1')
   assert.equal(calls.length, 2)
   refused = false

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "0f709a1d055ec653f9f4276bdafa7d4f34d6d272b982a1b89259f52f688676c6"
+    public static let sha256 = "c5f545eaf122cd75c68a3c1d73007fba7036066ca1b7b24531cb4b81ee3c3baa"
 }
 
 extension HostContract {
@@ -749,7 +749,7 @@ extension HostContract {
         }
     }
 
-    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar this: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent').
     public struct Entry: Codable, Hashable, Sendable {
         public var id: String
         public var seq: Int64
@@ -3106,6 +3106,19 @@ extension HostContract {
         }
     }
 
+    /// What `readFile` takes.
+    public struct ReadFileParams: Codable, Hashable, Sendable {
+        public var entryId: String
+        public var fileId: String
+        public var offset: Int64
+
+        public init(entryId: String, fileId: String, offset: Int64) {
+            self.entryId = entryId
+            self.fileId = fileId
+            self.offset = offset
+        }
+    }
+
     /// What `catchUp` takes.
     public struct CatchUpParams: Codable, Hashable, Sendable {
         public var botId: String
@@ -4158,6 +4171,7 @@ extension HostContract {
         case unregisterDevice
         case upload
         case readUpload
+        case readFile
         case catchUp
         case react
         case respondPermission
@@ -4260,7 +4274,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4445,6 +4459,7 @@ extension HostContract {
         case "UnregisterDeviceParams": _ = try d.decode(UnregisterDeviceParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
+        case "ReadFileParams": _ = try d.decode(ReadFileParams.self, from: data)
         case "CatchUpParams": _ = try d.decode(CatchUpParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)
         case "RespondPermissionParams": _ = try d.decode(RespondPermissionParams.self, from: data)

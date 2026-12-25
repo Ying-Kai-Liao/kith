@@ -20,6 +20,9 @@ public struct RoutinesByAgentView: View {
     @State private var busy: Set<String> = []
     @State private var creating = false
     @State private var opened: RoutineRef?
+    /// Every group's routines (the owner's), as the host lists them; empty while the host has no group routines yet.
+    @State private var groupRoutines: [HostContract.RoomRoutine] = []
+    @State private var openedGroup: GroupRoutineRef?
 
     public init(store: BotStore, computers: [Computer] = [], pick: @escaping (ComputerID) -> Void = { _ in }) {
         self.store = store
@@ -69,6 +72,7 @@ public struct RoutinesByAgentView: View {
                 if let loadError { PageErrorState(loadError) { Task { await load(refresh: true) } } }
                 FollowUpsSection(followUps: followUps, store: store) { _ in await load(refresh: true) }
                 sections(groups, plain: plain)
+                groupSections
                 if let error { PageErrorLine(error) }
                 if !plain.isEmpty { PageFooter("Each run posts in its agent’s chat.") }
             }
@@ -85,6 +89,10 @@ public struct RoutinesByAgentView: View {
                             changed: { Task { await load(refresh: true) } })
                     .environment(store)
             }
+        }
+        .navigationDestination(item: $openedGroup) { ref in
+            GroupRoutinePageHost(ref: ref, back: "Routines", changed: { Task { await load(refresh: true) } })
+                .environment(store)
         }
         .kithSheet(isPresented: $creating) {
             NewRoutineSheet(agents: agents, changed: { Task { await load(refresh: true) } })
@@ -112,7 +120,7 @@ public struct RoutinesByAgentView: View {
     @ViewBuilder private func sections(_ groups: [KithScheduleGroup], plain: [KithSchedule]) -> some View {
         if !loaded {
             PageSection("Routines") { PageSkeleton(rows: 3) }
-        } else if plain.isEmpty, groups.allSatisfy({ $0.error == nil }) {
+        } else if plain.isEmpty, groupRoutines.isEmpty, groups.allSatisfy({ $0.error == nil }) {
             PageEmptyLine("No routines yet.", hint: "Ask an agent in its chat, or tap + to make one.")
         }
         ForEach(groups) { group in
@@ -131,6 +139,37 @@ public struct RoutinesByAgentView: View {
                 }
                 if group.error != nil { loadErrorLine() }
             }
+        }
+    }
+
+    /// One section per group that has routines, as for an agent: the group's name and its routines. A group's routine is made
+    /// in the group, so + above still makes an agent's.
+    @ViewBuilder private var groupSections: some View {
+        ForEach(groupRoutineRooms, id: \.room.id) { entry in
+            let roles = GroupRoles(routines: entry.routines, rolesKnown: false)
+            PageSection(entry.room.name, picture: { GroupAvatar(members: store.members(of: entry.room), size: 26) }, accessory: {
+                PageSectionCount(text: "\(entry.routines.count)")
+            }) {
+                PageGrid {
+                    ForEach(entry.routines, id: \.id) { routine in
+                        GroupRoutineRow(routine: routine, roles: roles, open: { openedGroup = GroupRoutineRef(room: entry.room.id, routineId: routine.id) })
+                    }
+                }
+            }
+        }
+    }
+
+    /// The listed group routines by room, in the order the host gave them; a room this phone doesn't know has no section.
+    private var groupRoutineRooms: [(room: Bot, routines: [HostContract.RoomRoutine])] {
+        var order: [String] = []
+        var byRoom: [String: [HostContract.RoomRoutine]] = [:]
+        for routine in groupRoutines {
+            if byRoom[routine.room] == nil { order.append(routine.room) }
+            byRoom[routine.room, default: []].append(routine)
+        }
+        return order.compactMap { id in
+            guard let room = store.bots[id], room.isGroup, let routines = byRoom[id] else { return nil }
+            return (room, routines)
         }
     }
 
@@ -209,7 +248,19 @@ public struct RoutinesByAgentView: View {
         } catch {
             loadError = error.localizedDescription
         }
+        await loadGroups()
         loaded = true
+    }
+
+    /// The groups' routines, for the owner. "Not available yet" (or a host that doesn't know the call) is no error: no group
+    /// sections. Any other failure keeps what was shown.
+    private func loadGroups() async {
+        guard store.isOwner, let client = store.client else { return }
+        do {
+            groupRoutines = try await client.roomRoutines(room: nil)
+        } catch {
+            if GroupRoutines.isUnavailable(error) { groupRoutines = [] }
+        }
     }
 
     #if DEBUG
