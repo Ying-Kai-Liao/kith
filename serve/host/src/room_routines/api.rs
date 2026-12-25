@@ -34,6 +34,9 @@ pub fn call(hub: &crate::hub::Hub, method: &str, b: &Value) -> Result<Value> {
                 "pause" => store.rr_pause(&r.id, true, None)?,
                 "resume" => store.rr_pause(&r.id, false, trigger_of(&r)?.next_after(now_ms()))?,
                 "run" => {
+                    if r.paused {
+                        bail!("it is paused: resume it to run it");
+                    }
                     if store.rr_has_live(&r.id)? {
                         bail!("it is running already");
                     }

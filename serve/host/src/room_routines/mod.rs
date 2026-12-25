@@ -77,22 +77,28 @@ pub struct Start {
     pub run: String,
     pub routine: String,
     pub name: String,
+    /// The slot it fired for: it starts only within `clock::START_MS` of it.
+    pub slot: i64,
     /// The room's people the turn was composed for: it starts only in that room.
     pub people: Vec<String>,
     guard: Option<RunGuard>,
 }
 
 impl Start {
-    pub fn new(run: &str, routine: &str, name: &str, people: Vec<String>) -> Self {
-        Self { run: run.to_owned(), routine: routine.to_owned(), name: name.to_owned(), people, guard: None }
+    pub fn new(run: &str, routine: &str, name: &str, slot: i64, people: Vec<String>) -> Self {
+        Self { run: run.to_owned(), routine: routine.to_owned(), name: name.to_owned(), slot, people, guard: None }
     }
 
     /// The start's compare-and-set, on the actor of `bot` before its room turn begins. Registered first, so the repair
     /// never takes a run that is starting for one that lost its turn; then, under the membership lock (no member, role or
     /// person change lands between the check and the write), `queued -> running` only while the room is live, the routine
-    /// not paused, `bot` seated and the role's holder, and the people the ones composed for.
+    /// not paused, `bot` seated and the role's holder, the people the ones composed for, and its slot no more than
+    /// `clock::START_MS` ago (a turn that waited behind others past that does not start: the clock skips it).
     pub fn begin(&mut self, hub: &Hub, bot: &str) -> Result<(), &'static str> {
         let _members = crate::chat::group::membership_lock();
+        if crate::store::now_ms() - self.slot > clock::START_MS {
+            return Err("its time to start is over");
+        }
         let guard = RunGuard::register(&self.run).ok_or("another turn is running it")?;
         let row = hub.store.rr_get(&self.routine).ok().flatten().ok_or("the routine is gone")?;
         let room = live_room(&hub.store, &row.room).ok_or("the room is gone")?;
@@ -122,14 +128,15 @@ impl Start {
         json!({"id": self.routine, "name": self.name, "run": self.run})
     }
 
-    /// The turn ended. Stopped (a cut, a Stop, a restart of the agent): the repair settles it from what was posted. Failed:
-    /// failed, and the owner is told. Otherwise done, with its answer's entry (none for a pass).
-    pub fn finished(&self, hub: &Hub, stopped: bool, failed: bool, entry: Option<&str>) {
+    /// The turn ended. Stopped (a cut, a Stop, a restart of the agent): the repair settles it from what was posted.
+    /// `failed` (why): failed, and the owner is told. Otherwise done, with its answer's entry (none for a pass); the turn
+    /// counts an answer it posted as done even when the agent stopped short of `end_turn`.
+    pub fn finished(&self, hub: &Hub, stopped: bool, failed: Option<&str>, entry: Option<&str>) {
         if stopped || self.guard.is_none() {
             return;
         }
-        let settled = if failed {
-            hub.store.rr_settle(&self.run, &["running"], "failed", None, Some("The agent did not finish."), true)
+        let settled = if let Some(why) = failed {
+            hub.store.rr_settle(&self.run, &["running"], "failed", None, Some(why), true)
         } else {
             hub.store.rr_settle(&self.run, &["running"], "done", entry, None, false)
         };

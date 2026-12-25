@@ -122,15 +122,25 @@ pub fn stop(hub: &Hub, group: &str) {
 
 /// The turns a person's stop may cancel: those of the conversations their message opened (by conversation, never by
 /// `author`: an owner's conversation can carry a person as the author of its turns, `room_author::author_of`), and a
-/// turn held for them (`run_held`: no conversation, authored by them).
-#[derive(Clone, Debug)]
+/// turn held for them (`run_held`: no conversation, authored by them). A group routine's run is covered only by its own
+/// id (`routines`): a person's stop never takes it, and its time limit takes nothing else (`room_routines::clock`).
+#[derive(Clone, Debug, Default)]
 pub struct OwnTurns {
     pub conversations: Vec<String>,
     pub held_by: Vec<String>,
+    pub routines: Vec<String>,
 }
 
 impl OwnTurns {
+    /// Only the turn of group routine run `run`.
+    pub fn run(run: &str) -> Self {
+        Self { routines: vec![run.to_owned()], ..Self::default() }
+    }
+
     pub fn covers(&self, turn: &GroupTurn) -> bool {
+        if let Some(start) = &turn.routine {
+            return self.routines.contains(&start.run);
+        }
         match &turn.conversation {
             Some(c) => self.conversations.contains(c),
             None => self.held_by.contains(&turn.author),
@@ -157,7 +167,11 @@ pub fn stop_own(hub: &Hub, group: &str, ids: &[String]) {
     }
     cancel_bot_turns(|t| stopped.iter().any(|c| c.id == t.conversation));
     let Ok(Some(row)) = hub.store.bot(group) else { return };
-    let own = OwnTurns { conversations: stopped.iter().map(|c| c.id.clone()).collect(), held_by: ids.to_vec() };
+    let own = OwnTurns {
+        conversations: stopped.iter().map(|c| c.id.clone()).collect(),
+        held_by: ids.to_vec(),
+        routines: vec![],
+    };
     for member in &row.config.members {
         let cmd = Cmd::CancelGroup { chat: group.to_owned(), only: Some(own.clone()) };
         let _ = hub.send_cmd(member, cmd);

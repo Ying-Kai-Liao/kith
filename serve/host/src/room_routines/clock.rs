@@ -5,7 +5,7 @@
 
 use super::{NOBODY, Start, holder, live_room, registered, role_name};
 use crate::agent::bot::Cmd;
-use crate::chat::group::{self, GroupTurn, membership_lock};
+use crate::chat::group::{self, GroupTurn, OwnTurns, membership_lock};
 use crate::chat::room_author::OWNER;
 use crate::chat::room_turn::{Level, RoomBasis};
 use crate::deliver::{self, Dest, Post};
@@ -153,7 +153,7 @@ pub(super) fn compose(
     let author = if basis.level() == Level::Room { NOBODY } else { OWNER };
     let (reply, answer) = tokio::sync::oneshot::channel();
     let epoch = hub.store.lane_epoch(&lane);
-    let start = Start::new(&run.id, &r.id, &r.name, basis.people.clone());
+    let start = Start::new(&run.id, &r.id, &r.name, run.slot, basis.people.clone());
     let turn = GroupTurn {
         lane,
         prompt,
@@ -167,7 +167,8 @@ pub(super) fn compose(
     Ok((turn, answer))
 }
 
-/// A running run. Held by a turn of this process: stopped once it runs past its time limit (failed). Not held (a cut, a stop,
+/// A running run. Held by a turn of this process: stopped once it runs past its time limit (failed; only this run's turn is
+/// cancelled, never another turn of the room queued behind it). Not held (a cut, a stop,
 /// a restart): done when its answer was posted, else interrupted. Never run again.
 pub(super) fn repair(hub: &Hub, run: &RoomRunRow, now: i64) -> Result<()> {
     let Some(r) = hub.store.rr_get(&run.routine)? else { return Ok(()) };
@@ -177,7 +178,8 @@ pub(super) fn repair(hub: &Hub, run: &RoomRunRow, now: i64) -> Result<()> {
             if hub.store.rr_settle(&run.id, &["running"], "failed", None, Some(why), true)?
                 && let Some(agent) = &run.agent
             {
-                let _ = hub.send_cmd(agent, Cmd::CancelGroup { chat: r.room.clone(), only: None });
+                let _ =
+                    hub.send_cmd(agent, Cmd::CancelGroup { chat: r.room.clone(), only: Some(OwnTurns::run(&run.id)) });
             }
         }
         return Ok(());

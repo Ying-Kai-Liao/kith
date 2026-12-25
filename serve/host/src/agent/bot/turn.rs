@@ -612,7 +612,15 @@ impl Actor {
         let failure = done.as_ref().err().filter(|_| !self.stop_requested);
         let failed = failure.is_some();
         if let Some(start) = self.active_group.as_ref().and_then(|g| g.routine.as_ref()) {
-            start.finished(&self.hub, stopped, failed || stop_reason != "end_turn", routine_entry.as_deref());
+            // An answer it posted is the run's result, however the agent stopped after it.
+            let why = if failed {
+                Some("The agent failed.".to_owned())
+            } else if routine_entry.is_none() && stop_reason != "end_turn" {
+                Some(format!("The agent stopped before it answered ({stop_reason})."))
+            } else {
+                None
+            };
+            start.finished(&self.hub, stopped, why.as_deref(), routine_entry.as_deref());
         }
         self.report_turn(stopped, failure, &stop_reason);
         if routine {

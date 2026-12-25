@@ -8,7 +8,7 @@
 
 use super::clock::{self, START_MS};
 use super::{NOBODY, registered};
-use crate::agent::bot::{actor_key_as, live_check};
+use crate::agent::bot::{actor_key_as, author_may_ask, live_check};
 use crate::api::devices::Caller;
 use crate::api::dispatch;
 use crate::api::rig::Rig;
@@ -121,7 +121,7 @@ async fn a_revoke_heard_mid_run_stops_the_run_and_the_owner_alone_is_told() {
     crate::api::people::cut_off(&t.r.hub, "sam").await;
     assert!(!t.r.hub.room_turn_registered(&key), "the host heard: the turn's actor was told to stop");
     // The stopped turn ends on its actor: nothing settles it there, and the run goes with the turn.
-    turn.routine.as_ref().unwrap().finished(&t.r.hub, true, false, None);
+    turn.routine.as_ref().unwrap().finished(&t.r.hub, true, None, None);
     drop(turn);
     assert!(!registered(&run.id));
     t.repair_and_tell(now_ms());
@@ -176,7 +176,8 @@ async fn a_revoke_made_while_the_host_was_down_starts_and_posts_nothing() {
     assert!(told.iter().any(|l| l.starts_with("Routine \"Digest\" did not run.")), "{told:?}");
 }
 
-/// The start's compare-and-set needs the agent to hold the role and the room to be as composed; a slot starts once.
+/// The start's compare-and-set needs the agent to hold the role, the room to be as composed and the slot no more than
+/// `START_MS` ago; a slot starts once.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_run_starts_only_for_the_holder_in_the_room_it_was_composed_for_and_only_once() {
@@ -185,6 +186,11 @@ async fn a_run_starts_only_for_the_holder_in_the_room_it_was_composed_for_and_on
     let run = t.queued(&id).await;
     let r = t.r.hub.store.rr_get(&id).unwrap().unwrap();
     let compose = || clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &run).unwrap().0;
+    // A turn that waited behind others past its time to start does not start.
+    let late = RoomRunRow { slot: now_ms() - START_MS - 1, ..run.clone() };
+    let mut stale = clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &late).unwrap().0;
+    assert_eq!(stale.routine.as_mut().unwrap().begin(&t.r.hub, &t.house), Err("its time to start is over"));
+    assert_eq!(t.run(&run.id).state, "queued");
     let mut turn = compose();
     assert_eq!(turn.author, "owner", "nobody seated: the owner's own turn in the room");
     assert!(turn.prompt.contains("scheduled routine \"Brief\"") && turn.prompt.contains("Sum up the day."));
@@ -199,7 +205,7 @@ async fn a_run_starts_only_for_the_holder_in_the_room_it_was_composed_for_and_on
     let mut twice = clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &run).unwrap().0;
     assert!(twice.routine.as_mut().unwrap().begin(&t.r.hub, &t.house).is_err(), "the slot never starts twice");
     // It ends well: done with its answer.
-    again.routine.as_ref().unwrap().finished(&t.r.hub, false, false, Some("e1"));
+    again.routine.as_ref().unwrap().finished(&t.r.hub, false, None, Some("e1"));
     assert_eq!((t.run(&run.id).state.as_str(), t.run(&run.id).entry.as_deref()), ("done", Some("e1")));
 }
 
@@ -252,10 +258,62 @@ async fn pause_and_stop_stop_runs_and_a_deleted_room_takes_its_routines() {
     let queued = t.queued(&a).await;
     call(&t.r, "roomRoutine", json!({"room": t.room, "id": a, "op": "pause"})).await.unwrap();
     assert_eq!(t.run(&queued.id).state, "stopped");
+    let paused = call(&t.r, "roomRoutine", json!({"room": t.room, "id": a, "op": "run"})).await.unwrap_err();
+    assert!(format!("{paused:#}").contains("it is paused"), "{paused:#}");
+    assert_eq!(
+        t.r.hub.store.rr_in_state("queued").unwrap(),
+        Vec::<RoomRunRow>::new(),
+        "Run now queues nothing while paused"
+    );
     let running = t.queued(&b).await;
     assert!(t.r.hub.store.rr_start(&running.id, &t.house).unwrap());
     crate::chat::group::stop(&t.r.hub, &t.room);
     assert_eq!(t.run(&running.id).state, "stopped");
     t.r.hub.delete_bot(&t.room).unwrap();
     assert_eq!(t.r.hub.store.rr_list(None).unwrap(), Vec::<crate::store::RoomRoutineRow>::new());
+}
+
+/// A run past its time limit cancels its own turn only (`OwnTurns::run`, the filter the actor's queue keeps by): another
+/// member's turn queued behind it in the room survives, and a person's own Stop never takes the routine's turn.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_routine_timeout_cancels_only_its_own_turn_and_another_members_queued_turn_survives() {
+    let t = rig().await;
+    t.join("sam");
+    let id = t.routine("Brief").await;
+    let run = t.queued(&id).await;
+    let r = t.r.hub.store.rr_get(&id).unwrap().unwrap();
+    let (routine_turn, _answer) = clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &run).unwrap();
+    let (reply, _sams_answer) = tokio::sync::oneshot::channel();
+    let sams = crate::chat::group::GroupTurn {
+        lane: Lane::main(&t.room),
+        prompt: "sam asks".into(),
+        epoch: 0,
+        conversation: None,
+        basis: routine_turn.basis.clone(),
+        author: "sam".into(),
+        reply,
+        routine: None,
+    };
+    // Only a routine's run may be asked by nobody seated.
+    let people = ["sam".to_owned()];
+    assert_eq!(author_may_ask(&routine_turn, &people), Ok(()));
+    assert_eq!(author_may_ask(&sams, &people), Ok(()));
+    let (reply, _nobodys_answer) = tokio::sync::oneshot::channel();
+    let nobodys = crate::chat::group::GroupTurn {
+        lane: Lane::main(&t.room),
+        prompt: "nobody asks".into(),
+        epoch: 0,
+        conversation: None,
+        basis: None,
+        author: NOBODY.into(),
+        reply,
+        routine: None,
+    };
+    assert!(author_may_ask(&nobodys, &people).is_err(), "`*` on a turn that is not a routine's");
+    let timeout = crate::chat::group::OwnTurns::run(&run.id);
+    assert!(timeout.covers(&routine_turn));
+    assert!(!timeout.covers(&sams), "another member's queued turn is not the routine's");
+    let sams_stop = crate::chat::group::OwnTurns { held_by: vec!["sam".into(), NOBODY.into()], ..Default::default() };
+    assert!(sams_stop.covers(&sams) && !sams_stop.covers(&routine_turn), "a person's Stop is theirs alone");
 }

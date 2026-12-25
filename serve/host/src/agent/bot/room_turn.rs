@@ -15,6 +15,22 @@ use crate::room_routines::NOBODY;
 use crate::store::{BotConfig, Entry, EntryKind, Lane};
 use serde_json::Value;
 
+/// Rule 3 of [`Actor::begin_room_turn`] at room level: the author is the owner, a seated person, or nobody seated (`*`)
+/// only when the turn is a group routine's run.
+pub(crate) fn author_may_ask(turn: &GroupTurn, people: &[String]) -> Result<(), &'static str> {
+    if turn.author == NOBODY {
+        return if turn.routine.is_some() {
+            Ok(())
+        } else {
+            Err("only a group routine's run is asked by nobody seated")
+        };
+    }
+    if turn.author != "owner" && !people.contains(&turn.author) {
+        return Err("the person who asked is not in the room any more");
+    }
+    Ok(())
+}
+
 /// Step 2 of [`Actor::begin_room_turn`]: the turn of the actor `key` is registered for `people`, and only then is each of them
 /// asked live whether they may still use `agent` in `room`; a refusal takes it out again. The author holds the agent (given,
 /// or allowed in this room); everyone else only has to be seated: an agent somebody was not given is met as its reader, and
@@ -97,7 +113,7 @@ impl Actor {
     /// 2. a turn at room level is registered (`Hub::room_turn_begins`), and only then is every basis person asked live
     ///    whether they may still use this agent: a revoke writes no room row, so one that lands after the registration
     ///    finds the turn and stops it, and one before it is seen by the check;
-    /// 3. the author is the owner, nobody seated (`*`, a group routine's run: `room_routines`), or in the basis (a person
+    /// 3. the author is the owner, nobody seated (`*`, only a group routine's run: `room_routines`), or in the basis (a person
     ///    who left asked nothing more).
     ///
     /// On `Ok` the basis is the turn's until [`Self::end_room_turn`].
@@ -108,9 +124,7 @@ impl Actor {
             return Err("the room's people changed before the turn started");
         }
         if now.level() == Level::Room {
-            if turn.author != "owner" && turn.author != NOBODY && !now.people.contains(&turn.author) {
-                return Err("the person who asked is not in the room any more");
-            }
+            author_may_ask(turn, &now.people)?;
             // No agent behind the row (a native row never gets here): nobody could be checked, so no turn.
             let Some(agent) = self.cfg.hq_agent.as_deref().map(str::to_owned) else {
                 return Err("this row has no kith agent behind it");

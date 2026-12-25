@@ -537,7 +537,7 @@ impl Actor {
             self.finish_routine(status, Some(detail), None);
         }
         if let Some(start) = self.active_group.as_ref().and_then(|g| g.routine.as_ref()) {
-            start.finished(&self.hub, stopped, true, None);
+            start.finished(&self.hub, stopped, Some("The agent couldn't start."), None);
         }
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {
