@@ -313,7 +313,7 @@ exit 1
         let codex = go(ask(Some("codex"), Some("gpt-5"), None)).await.unwrap();
         assert_eq!((codex.harness, codex.model.as_deref()), (Some(hq::Harness::Codex), Some("gpt-5")));
         go(ask(None, None, Some("max"))).await.unwrap();
-        go(ask(Some("opencode"), Some("openrouter/x/y:free"), Some("low"))).await.unwrap();
+        go(ask(Some("codex"), Some("openrouter/x/y:free"), Some("low"))).await.unwrap();
         let calls: Vec<String> = rig.calls().into_iter().filter(|c| c.contains("--launch-json")).collect();
         assert_eq!(
             calls,
@@ -322,7 +322,7 @@ exit 1
                 "scratch --launch-json -H claude -m opus",
                 "scratch --launch-json -H codex -m gpt-5",
                 "scratch --launch-json -H claude -e max",
-                "scratch --launch-json -H opencode -m openrouter/x/y:free -e low"
+                "scratch --launch-json -H codex -m openrouter/x/y:free -e low"
             ]
         );
         // Every engine of the kernel's table starts, whoever asked (A2: all through `--launch-json`).
