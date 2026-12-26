@@ -27,9 +27,9 @@ by the host's `kith memory` (kith-mem). The files are the truth: deleting memory
 The files stay the only copy: each search indexes them afresh in memory (SQLite FTS5, ranked by bm25), so nothing
 goes stale and there is no index to commit. A passage is a heading or paragraph, and inside one each unindented list
 item or dated line, so a hit on a long list of decisions or lessons is its own line. Words are ANDed; "a phrase"
-in quotes, prefix*, OR and NOT work as in FTS5. When no such passage holds them all, the whole headings and paragraphs
-are searched. When the words match nothing, it falls back to a plain substring search, which also finds text FTS
-doesn't split into words (Chinese, for one).
+in quotes, prefix*, OR and NOT work as in FTS5. While there is room under -n, whole headings and paragraphs that hold
+them all follow, except those already shown by one of their entries. When the words match nothing, it falls back to a
+plain substring search, which also finds text FTS doesn't split into words (Chinese, for one).
 
 In a run for someone other than the owner (KITH_PERSON, checked with kith-auth) it searches only that agent's shared
 memory and theirs (memory/shared/, memory/people/<id>/), its learned skills, their people/<id>.md and the current
@@ -170,11 +170,16 @@ def search(words, scope, limit, guest=None):
         return [(a, p, n, t) for a, p, text in texts for n, t in passages(text, entries)]
     rows = split(True)
     hits = matches(rows, words, limit)
-    if hits:
+    if len(hits) >= limit:
         return hits, len(rows)
-    # words are ANDed per passage: those spread over several entries are found in the whole paragraph
+    # words are ANDed per passage: a paragraph that has them spread over several entries is only found whole
     whole = split(False)
-    hits = matches(whole, words, limit)
+    starts = {}
+    for _, path, line, _ in whole:
+        starts.setdefault(path, []).append(line)
+    shown = {(p, max(s for s in starts[p] if s <= line)) for _, p, line, _ in hits}
+    more = [h for h in matches(whole, words, limit + len(shown)) if (h[1], h[2]) not in shown]
+    hits += more[:limit - len(hits)]
     ws = [w.lower() for w in words.split()]
     for some in (rows, whole):   # substring fallback: every word must appear
         hits = hits or [(a, p, n, t if len(t) < 300 else t[:300] + ' …') for a, p, n, t in some

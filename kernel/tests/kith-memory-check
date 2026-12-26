@@ -133,6 +133,12 @@ check "search: a wrapped bullet is one hit at its first line, nested items with 
 OUT=$(FIND 'ferret walrus' --agent echo --json)
 check "search: words in two bullets of one list still find the list" "is \"len(d['hits'])\" 1"
 
+# one paragraph matching by an entry must not hide another that only matches whole
+printf '## Saved thought t1 kumquat\nText:\n- nothing here\n## Saved thought t2\nText:\n- kumquat again\n' > "$M/thoughts.md"
+OUT=$(FIND '"saved thought" AND (kumquat OR durian)' --agent echo --json)
+check "search: a paragraph whose words are spread over entries is returned beside an entry hit, once each" \
+  "is \"[h['line'] for h in d['hits']]\" '[1, 4]'"
+
 # another person's run searches the files it searched before, and no other
 echo '- quokka shared' >> "$M/shared/MEMORY.md"
 printf -- '- quokka of sam\n- numbat of sam\n' > "$M/people/sam/MEMORY.md"
