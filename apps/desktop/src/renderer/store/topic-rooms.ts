@@ -16,6 +16,12 @@ export function mergeRoom(fetched: Entry[], live: Entry[]): Entry[] {
 }
 
 /**
+ * Moves whenever the live entries do. The host turns a reply final by updating the same entry, so the count alone would
+ * leave a room on the old copy; `rev` is host-wide, so any update raises the newest.
+ */
+export const liveVersion = (live: Entry[]): string => `${live.length}:${live.reduce((m, e) => Math.max(m, e.rev), 0)}`
+
+/**
  * Topics as the main chat and a room read them: the title each divider shows (from the owner's Work) and the entries of
  * a room opened by a divider. Owner only; a member's host answers neither, and the divider keeps its plain title.
  */
