@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub mod bot;
+pub mod consolidate;
 mod undo;
 pub use undo::undo;
 
@@ -440,7 +441,8 @@ fn memory_files(dir: &Path) -> Vec<String> {
             }
             let path = rel.join(&name);
             if ty.is_dir() {
-                if depth < 4 {
+                // Archived lines are kept for search, not tidied or retagged again.
+                if depth < 4 && !matches!(path.to_str(), Some("archive" | "shared/archive")) {
                     walk(base, &path, depth + 1, out);
                 }
             } else if super::is_markdown(&name) {
