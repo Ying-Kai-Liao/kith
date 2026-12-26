@@ -318,6 +318,14 @@ public extension HostClient {
         return res.entry
     }
 
+    /// Sends again a message the host holds (`data.send`); nil when the host didn't save it. The host answers only once
+    /// the old engine is gone, which it waits up to 30 s for, so this call waits longer than the usual 20 s.
+    func retrySend(botId: String, entryId: String) async throws -> Entry? {
+        struct Res: Decodable { var entry: Entry? }
+        let res: Res = try await call(.retrySend, ["botId": botId, "entryId": entryId], timeout: 45)
+        return res.entry
+    }
+
     /// `threadId`: reply in the thread on that main-chat message.
     /// `pasted`: what the user pasted rather than typed, which memory never takes as their own words.
     /// `newTask`: start a task of its own rather than go on with the current one.
