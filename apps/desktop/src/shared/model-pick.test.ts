@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-import { chipAria, chipTitle, parsePick, pickModel, usablePick } from './model-pick.ts'
+import { chipAria, chipTitle, engineLogo, parsePick, pickModel, usablePick } from './model-pick.ts'
 
 const astra = { id: 'gpt-6', name: 'GPT-6' }
 
@@ -34,4 +35,11 @@ test('a remembered engine that is gone or signed out is Default', () => {
   assert.equal(usablePick(pick, [{ id: 'codex' }], () => false), pick)
   assert.equal(usablePick(pick, [{ id: 'claude' }], () => false), null)
   assert.equal(usablePick(pick, [{ id: 'codex' }], () => true), null)
+})
+
+test("an engine's logo file is named by its backend's registry id, else by its own", () => {
+  // As the host's backends list them (core/kernel/src/engines/table.rs).
+  const backends = [['claude', 'claude-acp'], ['codex', 'codex-acp'], ['pi', 'pi-acp'], ['opencode', 'opencode'], ['qwen', 'qwen-code'], ['antigravity', 'antigravity-acp'], ['omp', null]].map(([id, registry]) => ({ id: id!, registry }))
+  for (const { id } of backends) assert.ok(existsSync(new URL(`../renderer/assets/agents/${engineLogo(backends, id)}.svg`, import.meta.url)), id)
+  assert.equal(engineLogo([], 'claude'), 'claude')
 })

@@ -11,9 +11,11 @@ import './model-picker.css'
  * New chat's model chip and its popover: engine, model and effort for one quick chat. `value` is what is remembered;
  * what shows and is sent is `onUsable`'s, which is Default when the remembered engine is gone or signed out.
  */
-export function ModelControl({ computer, source, fallbackEngine, value, onChange, onUsable, onOpenChange, storage, initialOpen = false, initialQuery = '' }: {
+export function ModelControl({ computer, source, logo, fallbackEngine, value, onChange, onUsable, onOpenChange, storage, initialOpen = false, initialQuery = '' }: {
   computer: string
   source: ModelSource
+  /** The logo name of an engine id, for `AgentIcon`. */
+  logo: (engine: string) => string
   /** Quick chat's own engine: where the rail starts on Default. */
   fallbackEngine: string
   value: ModelPick | null
@@ -73,7 +75,7 @@ export function ModelControl({ computer, source, fallbackEngine, value, onChange
       >
         {text ? (
           <>
-            <AgentIcon registry={engine?.registry} size={12} color="var(--text)" />
+            <AgentIcon registry={logo(pick!.engine)} size={12} color="var(--text)" />
             <span className="model-chip-engine">{text.engine}</span>
             {text.model ? <span className="model-chip-model"><span className="model-chip-dot">· </span>{text.model}</span> : null}
             {text.effort ? <span className="model-chip-effort">· {text.effort}</span> : null}
@@ -89,6 +91,7 @@ export function ModelControl({ computer, source, fallbackEngine, value, onChange
       {open ? (
         <ModelPopover
           lists={lists}
+          logo={logo}
           snapshot={snapshot}
           pick={pick}
           fallbackEngine={fallbackEngine}

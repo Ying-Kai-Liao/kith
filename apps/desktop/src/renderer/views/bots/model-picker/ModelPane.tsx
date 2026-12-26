@@ -30,7 +30,8 @@ const Skeleton = ({ width }: { width: number }) => (
 )
 
 /** The list in the middle: one engine's models, or a search's results from all of them. */
-export function ModelPane({ engine, enginesError, state, sections, rows, typedRow, searching, query, lit, current, onHighlight, onClick, onRetry }: {
+export function ModelPane({ logo, engine, enginesError, state, sections, rows, typedRow, searching, query, lit, current, onHighlight, onClick, onRetry }: {
+  logo: (engine: string) => string
   engine: QuickEngineOption | undefined
   enginesError: string | null
   state: ListState | null
@@ -122,7 +123,7 @@ export function ModelPane({ engine, enginesError, state, sections, rows, typedRo
             </span>
             <span className="model-message-detail" title={failed}>{failed}</span>
             <button type="button" data-stop className="model-retry" onClick={onRetry}>Retry</button>
-            {engine ? <span className="model-message-detail">Or type a model ID above.</span> : null}
+            {engine && !state?.signedOut ? <span className="model-message-detail">Or type a model ID above.</span> : null}
           </div>
         ) : null}
         {!searching && catalog && !catalog.models.length ? (
@@ -136,7 +137,7 @@ export function ModelPane({ engine, enginesError, state, sections, rows, typedRo
           <div key={s.key} role="group" aria-label={s.engine?.label ?? s.provider}>
             {s.engine ? (
               <div className="model-subheader engine">
-                <AgentIcon registry={s.engine.registry} size={12} />
+                <AgentIcon registry={logo(s.engine.id)} size={12} />
                 {s.engine.label}
                 {s.loading ? ` · Starting ${s.engine.label}…` : ''}
               </div>

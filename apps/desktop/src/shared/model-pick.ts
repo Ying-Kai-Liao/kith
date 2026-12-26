@@ -56,3 +56,8 @@ export function usablePick(pick: ModelPick | null, engines: readonly { id: strin
   if (!pick || signedOut(pick.engine)) return null
   return engines && !engines.some((e) => e.id === pick.engine) ? null : pick
 }
+
+/** The name of an engine's logo: its ACP registry id from the host's `backends` (`kith engines` has none), else its id. */
+export function engineLogo(backends: readonly { id: string; registry?: string | null }[], engine: string): string {
+  return backends.find((b) => b.id === engine)?.registry ?? engine
+}

@@ -14,8 +14,9 @@ const BODY = 262
  * The popover above the model chip. It has every key while it is open: the window listener runs before the New chat
  * view's, so Escape clears or closes this and never the sheet.
  */
-export function ModelPopover({ lists, snapshot, pick, fallbackEngine, initialQuery, anchor, onPick, onClose }: {
+export function ModelPopover({ lists, logo, snapshot, pick, fallbackEngine, initialQuery, anchor, onPick, onClose }: {
   lists: ModelLists
+  logo: (engine: string) => string
   snapshot: ListsSnapshot
   pick: ModelPick | null
   fallbackEngine: string
@@ -93,7 +94,7 @@ export function ModelPopover({ lists, snapshot, pick, fallbackEngine, initialQue
   const rows = sections.flatMap((s) => s.rows)
   // A typed id goes to the engine picked in the rail: when nothing matches, or when that engine has no list to match.
   const typed = query.trim()
-  const useTyped = shown && searching && isModelName(typed) && (!rows.length || (!state?.loading && !catalog?.models.length))
+  const useTyped = shown && !state?.signedOut && searching && isModelName(typed) && (!rows.length || (!state?.loading && !catalog?.models.length))
   const typedRow: Row | null = useTyped ? { key: 'typed', engine: shown.id, typed } : null
   if (typedRow) rows.push(typedRow)
 
@@ -215,6 +216,7 @@ export function ModelPopover({ lists, snapshot, pick, fallbackEngine, initialQue
       <div className="model-divider" />
       <div className="model-body" style={{ height: body }}>
         <EngineRail
+          logo={logo}
           engines={engines}
           shown={found.length ? null : (engine ?? null)}
           matches={searching ? found : null}
@@ -227,6 +229,7 @@ export function ModelPopover({ lists, snapshot, pick, fallbackEngine, initialQue
           }}
         />
         <ModelPane
+          logo={logo}
           engine={shown}
           enginesError={snapshot.engines ? null : snapshot.enginesError}
           state={state}

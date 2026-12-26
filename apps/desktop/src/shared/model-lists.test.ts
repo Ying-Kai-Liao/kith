@@ -59,3 +59,22 @@ test('a failed refresh keeps the cached list; signed out only when the computer 
   await lists.load('codex')
   assert.equal(lists.list('codex').signedOut, true)
 })
+
+test('a signed-out engine offers no cached model, and gets them back once it lists again', async () => {
+  let out = false
+  const { s } = source({
+    models: async () => {
+      if (out) throw new Error('Authentication required')
+      return answer('a')
+    },
+    signedOut: async () => out,
+  })
+  const lists = new ModelLists('mac', s, storage())
+  await lists.load('codex')
+  out = true
+  await lists.load('codex')
+  assert.deepEqual([lists.list('codex').signedOut, lists.list('codex').catalog, lists.list('codex').error], [true, null, 'Authentication required'])
+  out = false
+  await lists.load('codex')
+  assert.equal(lists.list('codex').catalog?.models[0]?.id, 'a')
+})

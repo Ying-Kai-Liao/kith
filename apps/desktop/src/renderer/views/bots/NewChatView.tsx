@@ -5,7 +5,7 @@ import { Button, Hairline, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SheetPage } from '../../components/Overlay'
 import { parseLabels } from '@shared/room-labels'
-import type { ModelPick } from '@shared/model-pick'
+import { engineLogo, type ModelPick } from '@shared/model-pick'
 import { quickEngine } from '@shared/quick-chat'
 import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -226,6 +226,7 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
                 key={store.computer.id}
                 computer={store.computer.id}
                 source={source}
+                logo={(id) => engineLogo(store.hello?.backends ?? [], id)}
                 fallbackEngine={picked[0]!.backend}
                 value={remembered}
                 onChange={setRemembered}

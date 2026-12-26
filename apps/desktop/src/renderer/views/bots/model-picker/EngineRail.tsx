@@ -3,8 +3,9 @@ import type { QuickEngineOption } from '@shared/quick-chat'
 import { AgentIcon } from '../../../components/AgentIcon'
 
 /** One tile per engine. While searching (`matches` set) none is picked, and engines without a match fade. */
-export function EngineRail({ engines, shown, matches, signedOut, onShow }: {
+export function EngineRail({ engines, logo, shown, matches, signedOut, onShow }: {
   engines: QuickEngineOption[]
+  logo: (engine: string) => string
   shown: string | null
   matches: string[] | null
   signedOut: (engine: string) => boolean
@@ -30,7 +31,7 @@ export function EngineRail({ engines, shown, matches, signedOut, onShow }: {
             aria-pressed={shown === e.id}
             onClick={() => onShow(e.id)}
           >
-            <AgentIcon registry={e.registry} size={18} />
+            <AgentIcon registry={logo(e.id)} size={18} />
           </button>
         )
       })}

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
 import type { ModelSource, Stored } from '@shared/model-lists'
-import type { ModelPick } from '@shared/model-pick'
+import { engineLogo, type ModelPick } from '@shared/model-pick'
 import { SheetPage } from '../components/Overlay'
 import { ModelControl } from '../views/bots/model-picker/ModelControl'
 import { PlaceFolderChip } from '../views/bots/PlaceFolderPicker'
@@ -13,19 +13,22 @@ import '../views/bots/place-folder.css'
 
 const state = new URLSearchParams(location.search).get('s') ?? 'open'
 
-const engine = (id: string, name: string, registry?: string) => ({ id, name, installed: true, acp: ['registry'], ...(registry ? { registry } : {}) })
+// As `kith engines --json` lists an engine (of which the picker reads id, name, installed and acp).
+const engine = (id: string, name: string, acp = ['registry']) => ({ id, name, aliases: [], installed: true, path: `/usr/local/bin/${id}`, signed_in: null, acp, oneshot: 'acp', enforces: {}, kinds: { terminal: false, oneshot: true, chat: true } })
 const engines = {
   engines: [
-    engine('claude', 'Claude Code', 'claude-acp'),
-    engine('codex', 'Codex', 'codex-acp'),
-    engine('pi', 'Pi', 'pi-acp'),
-    engine('opencode', 'OpenCode', 'opencode'),
-    engine('qwen', 'Qwen Code', 'qwen-code'),
-    engine('agy', 'Google Antigravity', 'antigravity-acp'),
-    engine('hermes', 'Hermes Agent'),
+    engine('claude', 'Claude Code'),
+    engine('codex', 'Codex'),
+    engine('pi', 'Pi'),
+    engine('opencode', 'OpenCode', ['local', 'registry']),
+    engine('qwen', 'Qwen Code', ['local', 'registry']),
+    engine('antigravity', 'Google Antigravity'),
+    engine('hermes', 'Hermes Agent', ['local']),
   ],
 }
-const levels = (...ids: string[]) => ids.map((id) => ({ id, name: id }))
+// The host's `backends`, which name each engine's logo.
+const backends = Object.entries({ claude: 'claude-acp', codex: 'codex-acp', pi: 'pi-acp', opencode: 'opencode', qwen: 'qwen-code', antigravity: 'antigravity-acp', hermes: null }).map(([id, registry]) => ({ id, registry }))
+const levels = (...ids: string[]) => ids.map((id) => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) }))
 const answer = (models: [string, string, string?][], effort: string[]) => ({
   currentModelId: models[0]?.[0] ?? null,
   effortLevels: levels(...effort),
@@ -33,7 +36,7 @@ const answer = (models: [string, string, string?][], effort: string[]) => ({
     id,
     name,
     description: description ?? null,
-    options: i === 0 && effort.length ? [{ id: 'effort', category: 'thought_level', fromSession: true, values: levels('default', ...effort) }] : [],
+    options: i === 0 && effort.length ? [{ id: 'effort', name: 'Effort', category: 'thought_level', default: 'default', fromSession: true, values: levels('default', ...effort) }] : [],
   })),
 })
 const answers: Record<string, unknown> = {
@@ -72,11 +75,11 @@ const source: ModelSource = {
   models: async (id) => {
     if (state === 'loading') return never()
     if (state === 'failed' && id === 'pi') throw new Error('pi exited: no API key is configured for any provider')
-    if (id === 'agy') throw new Error('Authentication required')
+    if (id === 'antigravity') throw new Error('Authentication required')
     if (id === 'pi') return never()
     return answers[id] ?? never()
   },
-  signedOut: async (id) => id === 'agy',
+  signedOut: async (id) => id === 'antigravity',
 }
 
 const astra: ModelPick = { engine: 'codex', model: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', effort: 'high' }
@@ -112,7 +115,7 @@ function Scene() {
         <div className="compose-content">
           <div style={{ flex: 1 }} />
           <div className="model-row-chips">
-            <ModelControl computer={state} source={source} fallbackEngine="claude" value={value} onChange={setValue} onUsable={() => {}} onOpenChange={() => {}} storage={storage} initialOpen={open} initialQuery={queries[state] ?? ''} />
+            <ModelControl computer={state} source={source} logo={(id) => engineLogo(backends, id)} fallbackEngine="claude" value={value} onChange={setValue} onUsable={() => {}} onOpenChange={() => {}} storage={storage} initialOpen={open} initialQuery={queries[state] ?? ''} />
             <PlaceFolderChip folder={{ kind: 'folder', path: null, name: 'kith', inherited: true }} onClick={() => {}} />
           </div>
           <div className="compose-box">

@@ -8,8 +8,6 @@ import type { Bot } from './models.ts'
 export interface QuickEngineOption {
   id: string
   label: string
-  /** The ACP registry id, which names the engine's logo; absent for one outside the registry. */
-  registry?: string
 }
 
 /** Scratch's own engine, first in the list. */
@@ -26,7 +24,7 @@ export function parseQuickEngines(raw: unknown): QuickEngineOption[] {
   if (!known.some((r) => Array.isArray(r.acp))) throw new Error('this kith does not say which engines have an ACP mode; update kith')
   const out = known
     .filter((r) => typeof r.id === 'string' && r.id !== '' && r.installed === true && Array.isArray(r.acp) && r.acp.length > 0)
-    .map((r) => ({ id: r.id as string, label: typeof r.name === 'string' && r.name ? r.name : (r.id as string), ...(typeof r.registry === 'string' && r.registry ? { registry: r.registry } : {}) }))
+    .map((r) => ({ id: r.id as string, label: typeof r.name === 'string' && r.name ? r.name : (r.id as string) }))
   return [OWN, ...out]
 }
 

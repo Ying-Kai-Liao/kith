@@ -65,7 +65,13 @@ export class ModelLists {
     return () => void this.listeners.delete(listener)
   }
 
+  /** What may be shown and picked: a signed-out engine offers no model, its cached list included. */
   list(engine: string): ListState {
+    const state = this.stored(engine)
+    return state.signedOut ? { ...state, catalog: null } : state
+  }
+
+  private stored(engine: string): ListState {
     return this.snapshot.lists[engine] ?? EMPTY
   }
 
@@ -123,7 +129,7 @@ export class ModelLists {
   }
 
   private setList(engine: string, patch: Partial<ListState>) {
-    this.set({ lists: { ...this.snapshot.lists, [engine]: { ...this.list(engine), ...patch } } })
+    this.set({ lists: { ...this.snapshot.lists, [engine]: { ...this.stored(engine), ...patch } } })
   }
 
   private cached<T>(key: string, parse: (raw: unknown) => T): T | null {
