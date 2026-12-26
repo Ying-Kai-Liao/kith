@@ -347,18 +347,181 @@ fn a_projects_start_files_are_the_tail_and_the_agents_own_open_lines() {
     let o = t.prompt(None, "alpha", &[]);
     assert!(o.contains("OWNER-SESSION") && o.contains("MAP") && !o.contains("SAM-SESSION"));
     assert!(
-        o.contains("decision 40 ") && o.contains("decision 11 ") && !o.contains("decision 10 ")
+        o.contains("decision 40 ") && o.contains("decision 31 ") && !o.contains("decision 30 ")
     );
     assert!(
-        o.contains("(12, the newest 10 here")
+        o.contains("(12, the newest 3 here")
             && o.contains(" q12 ")
-            && o.contains(" q3 ")
-            && !o.contains(" q2 ")
+            && o.contains(" q10 ")
+            && !o.contains(" q9 ")
             && !o.contains("theirs")
+    );
+    // 53 lines, 10 in the tail and 3 open lines shown
+    assert!(
+        o.contains("The last 10 of 53 lines (40 left out; find them with `\"")
+            && o.contains("/bin/kith-memory\" search <words>`)"),
+        "{o}"
     );
     assert!(o.contains("parents=\"acme\" holds=\"beta\""));
     let s = t.prompt(Some("sam"), "alpha", &[]);
     assert!(s.contains("SAM-SESSION") && !s.contains("OWNER-SESSION") && s.contains("MAP"));
+}
+
+#[test]
+fn a_long_decision_line_is_clipped_and_a_short_file_leaves_nothing_out() {
+    let t = secrets_tree();
+    t.put("kith/state/projects.json", r#"{"projects": {"alpha": {}}}"#);
+    let long = format!(
+        "2026-10-02 \u{b7} echo \u{b7} open: {}END",
+        "\u{e9}".repeat(300)
+    );
+    let exact = "x".repeat(240);
+    t.put(
+        "kith/state/projects/alpha/decisions.md",
+        &format!("{long}\n{exact}\n"),
+    );
+    let p = t.prompt(None, "alpha", &[]);
+    let line = p.lines().find(|l| l.contains(" open: ")).unwrap();
+    assert!(
+        line.chars().count() == 240 && line.ends_with(" [clipped]") && !line.contains("END"),
+        "{line}"
+    );
+    assert!(p.contains("The last 2 of 2 lines:\n") && p.contains(&exact));
+    assert!(!p.contains("left out"));
+}
+
+/// The block of the file whose path ends in `rel`.
+fn block<'a>(prompt: &'a str, rel: &str) -> &'a str {
+    let at = prompt.find(&format!("{rel}\"")).unwrap();
+    let body = &prompt[at..];
+    let start = body.find('\n').unwrap() + 1;
+    &body[start..body.find("\n</long-term-memory>").unwrap()]
+}
+
+#[test]
+fn a_shared_index_over_the_cap_is_cut_at_a_line_end_and_own_indexes_stay_whole() {
+    let t = secrets_tree();
+    let line = format!("{}\n", "s".repeat(99));
+    let own = format!("{}OWN-END\n", "o".repeat(9000));
+    t.mem("MEMORY.md", &own);
+    t.mem("people/sam/MEMORY.md", &own);
+    // 80 lines are 7999 characters without the last newline: whole
+    t.mem("shared/MEMORY.md", &line.repeat(80));
+    let p = t.prompt(None, "", &[]);
+    assert!(!p.contains("[cut:") && p.contains("OWN-END"));
+    t.mem(
+        "shared/MEMORY.md",
+        &format!("{}SHARED-END\n", line.repeat(81)),
+    );
+    for person in [None, Some("sam")] {
+        let p = t.prompt(person, "", &[]);
+        let shared = block(&p, "shared/MEMORY.md");
+        let (kept, note) = shared.rsplit_once('\n').unwrap();
+        assert_eq!(kept, line.repeat(80).trim_end_matches('\n'));
+        assert!(
+            note.starts_with("[cut:") && note.contains("/bin/kith-memory\" search <words>`"),
+            "{note}"
+        );
+        assert!(p.contains("OWN-END") && !p.contains("SHARED-END"));
+    }
+    // a first line longer than the cap is cut inside it, by characters
+    t.mem("shared/MEMORY.md", &"\u{e9}".repeat(9000));
+    let p = t.prompt(None, "", &[]);
+    let shared = block(&p, "shared/MEMORY.md");
+    assert_eq!(shared.matches('\u{e9}').count(), 8000);
+}
+
+#[test]
+fn a_group_rooms_pointer_names_the_file_and_not_the_search() {
+    let t = secrets_tree();
+    t.mem("shared/MEMORY.md", &"line\n".repeat(2000));
+    t.put("kith/state/projects.json", r#"{"projects": {"alpha": {}}}"#);
+    t.put(
+        "kith/state/projects/alpha/decisions.md",
+        &"2026-10-02 \u{b7} other \u{b7} d \u{b7} w\n".repeat(20),
+    );
+    for person in [None, Some("sam")] {
+        let p = t.prompt(
+            person,
+            "alpha",
+            &[
+                ("KITH_ROOM", "grp1"),
+                ("KITH_ROOM_MEMBERS", "sam"),
+                ("KITH_ROOM_PROJECTS", "alpha"),
+            ],
+        );
+        for rel in ["shared/MEMORY.md", "alpha/decisions.md"] {
+            assert!(
+                block(&p, rel).contains("`grep -i <words> \"")
+                    && block(&p, rel).contains(&format!("{rel}\"` (or read that file)")),
+                "{person:?} {rel}: {p}"
+            );
+        }
+        // the protocol text may name the search; no pointer does
+        assert!(!p.contains("search <words>`"), "{p}");
+    }
+}
+
+#[test]
+fn user_md_sections_for_other_agents_load_as_their_heading() {
+    let t = secrets_tree();
+    let user = "# About\nABOUT\n## Taste (shared by designer, echo)\nMINE\n## Visual (shared by designer, video)\n\
+                VISUAL\n```\n# not a heading\n```\n### Sub\nSUB\n## Next\nNEXT\n";
+    t.put("kith/state/user.md", user);
+    let p = t.prompt(None, "", &[]);
+    for kept in [
+        "ABOUT",
+        "MINE",
+        "## Visual (shared by designer, video)",
+        "NEXT",
+    ] {
+        assert!(p.contains(kept), "{kept}: {p}");
+    }
+    for gone in ["VISUAL", "not a heading", "### Sub", "SUB\n"] {
+        assert!(!p.contains(gone), "{gone}: {p}");
+    }
+    assert!(block(&p, "user.md").contains("[not loaded: this section is for those agents."));
+    // the owner alone in a group room: the file, not the search
+    let g = t.prompt(
+        None,
+        "",
+        &[("KITH_ROOM", "grp1"), ("KITH_ROOM_OWNER_ONLY", "1")],
+    );
+    assert!(!g.contains("VISUAL") && block(&g, "user.md").contains("`grep -i <words> \""));
+    // no such heading: as written
+    let plain = "# About\nABOUT\n## Taste\nMINE\n";
+    t.put("kith/state/user.md", plain);
+    assert_eq!(
+        block(&t.prompt(None, "", &[]), "user.md"),
+        plain.trim_end_matches('\n')
+    );
+}
+
+#[test]
+fn cutting_the_shared_index_never_adds_notes_to_another_persons_run() {
+    let t = secrets_tree();
+    t.put("kith/state/projects.json", r#"{"projects": {"alpha": {}}}"#);
+    t.put(
+        "kith/agents/echo/role/agent.md",
+        "---\nname: echo\nmemory_cap: 9000\n---\nYou.\n",
+    );
+    t.mem("shared/MEMORY.md", &"line\n".repeat(2000));
+    t.mem(
+        "projects/alpha/README.md",
+        "---\naudience: owner\n---\nALPHA-NOTE\n",
+    );
+    // the owner's cap counts what loads, so the note now fits
+    assert!(t.prompt(None, "alpha", &[]).contains("ALPHA-NOTE"));
+    // a shared note in a person's run is counted as before: the whole index leaves no room for it
+    t.mem(
+        "rooms/grp1/a.md",
+        "---\naudience: shared\n---\nSHARED-NOTE\n",
+    );
+    let p = t.prompt(Some("sam"), "", &[("KITH_ROOM", "grp1")]);
+    assert!(
+        p.contains("[cut:") && !p.contains("SHARED-NOTE") && p.contains("more=\"1\""),
+        "{p}"
+    );
 }
 
 #[test]
