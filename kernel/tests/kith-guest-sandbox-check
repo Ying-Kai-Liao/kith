@@ -63,9 +63,11 @@ expect "bot guest: kith-permit is the only MCP server" "$(KITH_PERSON=bot-3f9a1c
 expect "owner: MCP servers unchanged (no kith-permit forced)" "$(mcp_servers)" "[]"
 expect "owner: no rule W denyWrite, no Edit deny on the home shell files" "$(q "$OWNER" "not any('.zshrc' in r for r in s['permissions']['deny'])")" True
 expect "owner: no sandbox key" "$(q "$OWNER" '"sandbox" in s')" False
+expect "owner: no tool fence and no hidden tools" "$(q "$OWNER" '"toolfence" in json.dumps(s.get("hooks", {})) or "Artifact" in s["permissions"]["deny"]')" False
 expect "owner: settings not empty" "$(q "$OWNER" 'bool(s.get("permissions"))')" True
 
-# The Artifact tools are off under the SDK and -p unless CLAUDE_CODE_ARTIFACT=1: every Claude launch carries it, guests' included (they publish to the owner's account).
+# The Artifact tools are off under the SDK and -p unless CLAUDE_CODE_ARTIFACT=1: every Claude launch carries it, guests' included,
+# though a guest's run may not call them (the tool fence: they would act on the owner's account).
 launch_env() { (cd "$KITH_HOME/agents/echo" && "$KITH" echo --launch-json 2>/dev/null) | python3 -c '
 import json,sys
 print(json.load(sys.stdin).get("env",{}).get("CLAUDE_CODE_ARTIFACT","unset"))'; }
@@ -180,6 +182,19 @@ print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow
   expect "$who: read fence: a hook that cannot run (script missing) denies" "$(printf '{}' | (cd "$T" && /bin/sh -c "$BROKEN") | grep -c 'permissionDecision')" 1
   # python3 by absolute path: a PATH with no python (a guest's shell can change it) does not stop the fence, which still checks
   expect "$who: read fence: python3 is an absolute path, so an emptied PATH does not break it" "$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}' "$HOME/.ssh/id_rsa" "$WD" | (cd "$T" && PATH=/nonexistent /bin/sh -c "$FENCE") | grep -c 'deny')" 1
+  # A second hook with no matcher keeps the run to a fixed list of tools (lib/kith_toolfence.py).
+  TOOLS=$(q "$S" '[h["hooks"][0]["command"] for h in s["hooks"]["PreToolUse"] if "matcher" not in h and ("kith_toolfence.py" in h["hooks"][0]["command"] or " kernel toolfence)" in h["hooks"][0]["command"])][0]')
+  tool() { printf '{"tool_name":"%s","tool_input":{}}' "$1" | (cd "$T" && sh -c "$TOOLS") | python3 -c '
+import json,sys
+t=sys.stdin.read().strip()
+print(json.loads(t)["hookSpecificOutput"]["permissionDecision"] if t else "allow")'; }
+  expect "$who: tool fence: an unknown tool, the artifact tools and cloud tasks are refused; Read passes" "$(tool BrandNewTool) $(tool Artifact) $(tool RemoteTrigger) $(tool Read)" "deny deny deny allow"
+  # WebFetch passes the list and is then judged by its address (literal ones, so nothing is looked up).
+  web() { printf '{"tool_name":"WebFetch","tool_input":{"url":"%s"}}' "$1" | (cd "$T" && sh -c "$TOOLS") | grep -c '"deny"'; }
+  expect "$who: web fence: WebFetch of a local address is refused, of a public one passes" "$(web http://127.0.0.1:8080/) $(web http://192.168.1.1/) $(web https://1.1.1.1/)" "1 1 0"
+  BROKEN=${TOOLS//kith_toolfence.py/no-such-toolfence.py}; BROKEN=${BROKEN// kernel toolfence/ kernel no-such-toolfence}
+  expect "$who: tool fence: a hook that cannot run refuses" "$(printf '{"tool_name":"Read"}' | (cd "$T" && /bin/sh -c "$BROKEN") | grep -c '"deny"')" 1
+  expect "$who: the account tools are not even offered" "$(q "$S" 'all(t in s["permissions"]["deny"] for t in ["Artifact", "RemoteTrigger", "ListAgents", "SendMessage", "CronCreate"])')" True
   expect "$who: read fence: the hook's python3 is an absolute path" "$(printf '%s' "$FENCE" | grep -c '^out=$(/')" 1
   expect "$who: the denies stay on top of the allowlist (index not allowed)" "$(q "$S" "not any(a == '$T/real state/index' or a == '$T/real state' for a in fs['allowRead'])")" True
   expect "$who: global config of the owner is not read" "$(q "$S" 's["env"]["GIT_CONFIG_GLOBAL"]')" /dev/null
@@ -268,6 +283,10 @@ c.execute("create table if not exists runs (session text primary key, agent text
 c.execute("insert or replace into runs (session, agent, person) values (?,?,?)", ("mine-1", "echo", "guest"))
 c.execute("insert or replace into runs (session, agent, person) values (?,?,?)", ("theirs-1", "echo", "evil"))
 c.commit()' "$(python3 "$KERNEL/lib/kith_paths.py" --sh | sed -n "s/^export KITH_MACHINE=//p" | tr -d "'")"
+# ...and only one that began with the run's own context, which is what its mark says
+MACHINE=$(python3 "$KERNEL/lib/kith_paths.py" --sh | sed -n "s/^export KITH_MACHINE=//p" | tr -d "'")
+expect "guest: KITH_RESUME of their own session with no mark starts fresh" "$(rargs guest mine-1)" False
+mkdir -p "$MACHINE/isolated-sessions" && : > "$MACHINE/isolated-sessions/mine-1" && : > "$MACHINE/isolated-sessions/theirs-1"
 expect "guest: KITH_RESUME of their own session in the ledger is kept" "$(rargs guest mine-1)" True
 expect "guest: KITH_RESUME of another person's session starts fresh" "$(rargs guest theirs-1)" False
 # the memory hook of a guest fails closed: a hook that can't run denies the write
@@ -358,6 +377,8 @@ done
 expect "owner: no sandbox for the outbox either" "$(q "$(KITH_RUN_OUTBOX="$KITH_STATE/outbox/r1" settings)" '"sandbox" in s')" False
 ALLOWED=$(cd "$KITH_HOME/agents/echo" && KITH_PERSON=guest "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; print("mcp__kithpermit__ask_helper" in json.load(sys.stdin).get("allowed_tools",""))')
 expect "guest: the launch's allowed tools carry mcp__kithpermit__ask_helper" "$ALLOWED" True
+ALLOWED=$(cd "$KITH_HOME/agents/echo" && KITH_PERSON=guest "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; t=json.load(sys.stdin).get("allowed_tools",""); print(all("mcp__kithpermit__" + n in t for n in ("routine_add", "routines", "routine_remove")))')
+expect "guest: the launch's allowed tools carry the three routine tools" "$ALLOWED" True
 OWNER_ALLOWED=$(cd "$KITH_HOME/agents/echo" && "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; print("mcp__kithpermit__ask_helper" in json.load(sys.stdin).get("allowed_tools",""))')
 expect "owner: no ask_helper tool, nothing new" "$OWNER_ALLOWED" False
 
@@ -402,6 +423,7 @@ expect "kith-pkg check reports the dropped hosts and still passes" "$("$KERNEL/b
 expect "an owner-kept host joins the package's" "$(doms guest)" "['pypi.org', 'files.pythonhosted.org', 'github.com']"
 expect "a bot guest gets it too" "$(doms bot-3f9a1c2e)" "['pypi.org', 'files.pythonhosted.org', 'github.com']"
 expect "a second save of the same host is one entry" "$("$AUTH" agent-access echo domain github.com >/dev/null 2>&1; "$AUTH" agent-access echo --json | python3 -c 'import json,sys; print([r["domain"] for r in json.load(sys.stdin)])')" "['pypi.org', 'files.pythonhosted.org', 'github.com']"
+expect "agent-access refuses a local network name" "$("$AUTH" agent-access echo domain printer.local >/dev/null 2>&1; echo $?)" 2
 expect "agent-access refuses a wildcard" "$("$AUTH" agent-access echo domain '*.x.com' >/dev/null 2>&1; echo $?)" 2
 expect "another agent's guests get none of it" "$("$AUTH" agent-access other --json)" "[]"
 expect "the ledger lists them under person *, the package's marked" "$("$AUTH" ledger --json | python3 -c 'import json,sys; print(sorted((e["target"], e["approved_by"]) for e in json.load(sys.stdin) if e["person"] == "*"))')" "[('files.pythonhosted.org', 'package'), ('github.com', 'owner'), ('pypi.org', 'package')]"
@@ -411,11 +433,187 @@ expect "a person with no access to the agent gets no run, so none of it" "$(cd "
 expect "a member has them" "$(doms temp)" "['pypi.org', 'files.pythonhosted.org', 'github.com']"
 "$AUTH" person temp --rm >/dev/null 2>&1
 expect "removing a person leaves the owner's agent-level host alone" "$("$AUTH" agent-access echo --json | grep -c github.com)" 1
+kept_before=$("$AUTH" agent-access echo --json)
+for who in temp guest bot-3f9a1c2e; do
+  expect "$who: may not keep a host" "$(KITH_PERSON=$who "$AUTH" agent-access echo domain new.example.com >/dev/null 2>&1; echo $?)" 2
+  expect "$who: may not remove a kept host" "$(KITH_PERSON=$who "$AUTH" agent-access echo domain github.com --rm >/dev/null 2>&1; echo $?)" 2
+  expect "$who: may not remove a ledger entry" "$(KITH_PERSON=$who "$AUTH" ledger --rm domain:echo:\*:github.com >/dev/null 2>&1; echo $?)" 2
+done
+expect "the refused calls changed nothing" "$("$AUTH" agent-access echo --json)" "$kept_before"
 expect "ledger --rm takes a kept host away" "$("$AUTH" ledger --rm domain:echo:\*:github.com >/dev/null 2>&1; doms guest)" "['pypi.org', 'files.pythonhosted.org']"
 expect "ledger --rm refuses a package-declared host" "$("$AUTH" ledger --rm domain:echo:\*:pypi.org >/dev/null 2>&1; echo $?)" 1
 expect "agent-access --rm of a missing host is quiet" "$("$AUTH" agent-access echo domain nowhere.com --rm >/dev/null 2>&1; echo $?)" 0
+printf 'guest_domains: [printer.local, pypi.org]\n' > "$KITH_HOME/agents/echo/role/capabilities.yaml"
+expect "a local network name is listed" "$("$AUTH" agent-access echo --json | grep -c printer.local)" 1
+expect "and never reaches a run" "$(doms guest)" "['pypi.org']"
+"$AUTH" person vis name=Vis >/dev/null 2>&1; "$AUTH" member echo vis mode=default >/dev/null 2>&1
+expect "not in the resolved access either" "$("$AUTH" resolve echo --person vis | grep -c printer.local)" 0
+expect "the resolved access has the rest" "$("$AUTH" resolve echo --person vis | grep -c pypi.org)" 1
+"$AUTH" person vis --rm >/dev/null 2>&1
 rm -f "$KITH_HOME/agents/echo/role/capabilities.yaml"
 expect "no capabilities and nothing kept: no allowedDomains again" "$(doms guest)" "None"
+
+# --- A guest's project is the one named, never one guessed from the folder ------------------------------------------------------
+# The Kith folder lies inside a registered project's repo, so every agent's folder is that project to the folder lookup. A
+# person's run takes a project only from -p (the host's pick, or the owner's word); the owner's run still guesses.
+"$AUTH" person visitor name=Visitor >/dev/null 2>&1; "$AUTH" member echo visitor mode=default >/dev/null 2>&1
+mkdir -p "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side"
+echo SHOP-CODEBASE-MARKER > "$KITH_STATE/projects/shop/codebase.md"
+printf '{"projects":{"shop":{"remotes":[],"paths":["%s"]},"side":{"remotes":[],"paths":["%s"]}}}\n' "$KITH_HOME" "$T/side" > "$KITH_STATE/projects.json"
+# seen DIR [ARGS]: what a launch from DIR holds of project shop: its codebase map, its shared folder (added, readable), KITH_PROJECT.
+# The working folder, readable too, is checked by `moved`.
+seen() { local d=$1; shift; (cd "$d" && "$KITH" echo "$@" --launch-json 2>/dev/null) | SHOP=$KITH_STATE/projects/shop python3 -c '
+import json,os,sys
+j=json.load(sys.stdin); shop=os.path.realpath(os.environ["SHOP"])
+has=lambda ds: any(os.path.realpath(d)==shop for d in ds)
+read=(j.get("settings") or {}).get("sandbox",{}).get("filesystem",{}).get("allowRead",[])
+print("SHOP-CODEBASE-MARKER" in j["system_prompt"], has(j["add_dirs"]), has(read), j["env"].get("KITH_PROJECT") or "-")'; }
+moved() { (cd "$1" && shift && "$KITH" echo "$@" --launch-json 2>/dev/null) | python3 -c '
+import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"; }
+AD=$KITH_HOME/agents/echo
+# Both launchers: the script's (KITH_BIN is the stand-in) and the program's, on the one a test run names (KITH_DIFFTEST_BIN) or,
+# in CI, the built one the shards have on PATH. An installed kith on a developer's Mac is some older release, so it is not used.
+PROGRAM=${KITH_DIFFTEST_BIN:-}; [ -n "$PROGRAM" ] || [ -z "${CI:-}" ] || PROGRAM=$RUST_KITH
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+for room in 1:1:echo:visitor "" group-1; do
+  expect "$lname: guest, room '$room', no project named: none of the folder's project" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD")" "False False False -"
+done
+for room in 1:1:echo:visitor ""; do
+  expect "$lname: guest, room '$room', -p shop: the project is theirs as before" "$(KITH_PERSON=visitor KITH_ROOM=$room seen "$AD" -p shop)" "True True True shop"
+done
+expect "$lname: guest, group room everyone has shop in, -p shop: the project as before" "$(KITH_PERSON=visitor KITH_ROOM=group-1 KITH_ROOM_MEMBERS=visitor KITH_ROOM_PROJECTS=shop seen "$AD" -p shop)" "True True True shop"
+expect "$lname: owner, no project named: still the folder's" "$(seen "$AD" | cut -d' ' -f1,4)" "True shop"
+VF=agents/echo/files/people/visitor
+expect "$lname: guest, a plain folder inside another project, none named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor seen "$KITH_HOME/notes")" "$VF False False False -"
+expect "$lname: guest, a folder inside another project than the one named: works in their files folder" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p side)" "$VF"
+expect "$lname: guest, a folder inside the project named: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" -p shop)" notes
+mkdir -p "$KITH_HOME/$VF/sub"
+expect "$lname: guest, a folder of their own files (inside the project's repo): stays, no project" "$(KITH_PERSON=visitor moved "$KITH_HOME/$VF/sub") $(KITH_PERSON=visitor seen "$KITH_HOME/$VF/sub")" "$VF/sub False False False -"
+expect "$lname: owner: works where it was started" "$(moved "$KITH_HOME/notes")" notes
+# A folder whose project can't be checked counts as one that wasn't given; with no registry at all there is nothing to check.
+said() { (cd "$1" && "$KITH" echo --launch-json 2>&1 >/dev/null) | grep -c 'could not check which project'; }
+REG=$KITH_STATE/projects.json; mv "$REG" "$T/registry"
+mkdir "$REG"
+expect "$lname: guest, the registry can't be read: works in their files folder and says why" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor said "$KITH_HOME/notes")" "$VF 1"
+expect "$lname: guest, the registry can't be read, in their own files: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/$VF/sub") $(KITH_PERSON=visitor said "$KITH_HOME/$VF/sub")" "$VF/sub 0"
+expect "$lname: owner, the registry can't be read: works where it was started" "$(moved "$KITH_HOME/notes") $(said "$KITH_HOME/notes")" "notes 0"
+rmdir "$REG"; printf '{"projects": []}' > "$REG"
+expect "$lname: guest, projects is no object: works in their files folder and says why" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor said "$KITH_HOME/notes")" "$VF 1"
+printf 'not json' > "$REG"   # the program refuses the whole launch; the script runs, so it moves them
+expect "$lname: guest, a broken registry: no run of theirs stays in the folder" "$([ "$(KITH_PERSON=visitor moved "$KITH_HOME/notes" 2>/dev/null)" = notes ] && echo stays || echo no)" no
+rm "$REG"
+expect "$lname: guest, no registry at all: stays" "$(KITH_PERSON=visitor moved "$KITH_HOME/notes") $(KITH_PERSON=visitor said "$KITH_HOME/notes")" "notes 0"
+mv "$T/registry" "$REG"
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$KITH_STATE/projects.json" "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side" "$KITH_HOME/$VF/sub"
+"$AUTH" person visitor --rm >/dev/null 2>&1
+
+# --- A link must not hide that the working folder is too wide: the rule compares real paths too, by whole parts -------------
+ln -s "$T" "$T/above"                # a folder that holds the Kith folder, through a link
+ln -s "$HOME" "$T/homelink"
+mkdir -p "$KITH_HOME-old" "$T/plain" "$T/people/me"
+# wide KITH_FOLDER WORK_DIR: where a guest's run from WORK_DIR works (from the real Kith folder) and whether it was told why.
+wide() { (cd "$2" && KITH_HOME=$1 KITH_PERSON=guest "$KITH" echo --launch-json 2>"$T/wide.err") | python3 -c '
+import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"
+  grep -c 'wider than a guest may read' "$T/wide.err"; }
+own=agents/echo/files/people/guest
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+expect "$lname: Kith folder through a link, the work dir by its real path: moved" "$(echo $(wide "$T/linkhome" "$KITH_HOME"))" "$own 1"
+expect "$lname: a link to the work dir: moved" "$(echo $(wide "$KITH_HOME" "$T/linkhome"))" "$own 1"
+expect "$lname: a link to a folder that holds the Kith folder: moved" "$(echo $(wide "$KITH_HOME" "$T/above"))" "$own 1"
+expect "$lname: the home folder through a link: moved" "$(echo $(wide "$KITH_HOME" "$T/homelink"))" "$own 1"
+expect "$lname: the folder the home folder lies in: moved" "$(echo $(export HOME=$T/people/me; wide "$KITH_HOME" "$T/people"))" "$own 1"
+expect "$lname: a folder with a similar name: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME-old"))" "../$(basename "$KITH_HOME")-old 0"
+expect "$lname: a folder that holds none of the run's: stays" "$(echo $(wide "$T/linkhome" "$T/plain"))" "../plain 0"
+expect "$lname: their own files under another spelling: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME/$own"))" "$own 0"
+expect "$lname: owner, a link to the Kith folder: works where it was started" "$(cd "$T/linkhome" && "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,os,sys; print(os.path.realpath(json.load(sys.stdin)["cwd"]))' 2>/dev/null)" "$KITH_HOME"
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$KITH_HOME-old" "$T/plain" "$T/people" "$T/above" "$T/homelink"
+
+# --- A guest in a granted project that holds the agent folders, launched as the app's host launches it --------------------
+# `-p <project>`, the guest's 1:1 room, the Kith home through a link, the working folder by its real path. The run works in
+# their own files folder, and the other folders stay closed. Each path is tried on the profile the run gets: on macOS with
+# real reads and writes under sandbox-exec (planted dummy files), elsewhere from the lists alone, as the row's name says.
+# The profile is our reading of those lists (the narrower path wins; also tried with every allowRead over every deny);
+# Claude Code builds its own, and may make its start folder writable, so writes are tried with that added too.
+G=$T/granted
+mkdir -p "$G/agents/echo/role" "$G/agents/echo/files/people/guest" "$G/agents/echo/files/people/other" "$G/agents/other/role" \
+  "$G/agents/other/memory" "$G/agents/other/files" "$G/state/projects/dev" "$G/state/secrets" "$G/state/logs"
+cp "$KITH_HOME/agents/echo/role/agent.md" "$G/agents/echo/role/"; cp "$KITH_HOME/agents/other/role/agent.md" "$G/agents/other/role/"
+printf '{"projects":{"dev":{"remotes":[],"paths":["%s"]}}}\n' "$G" > "$G/state/projects.json"
+ln -s "$G" "$T/grantedlink"
+cat > "$T/box.py" <<'PY'
+import json, os, re, subprocess, sys
+launch, how, *paths = sys.argv[1:]
+j = json.load(open(launch))
+s = j["settings"]; s = json.load(open(s)) if isinstance(s, str) else s
+fs, perms = s["sandbox"]["filesystem"], s["permissions"]
+def rules(kind, tool):   # "Read(//a/**)" -> /a
+    return [r[len(tool) + 2:-1].removesuffix("/**") for r in perms.get(kind, []) if r.startswith(tool + "(//")]
+def regex(p):
+    out = re.sub(r"\*\*/|\*\*|\*|[^*]+", lambda m: {"**/": "(.*/)?", "**": ".*", "*": "[^/]*"}.get(m[0]) or re.escape(m[0]), p)
+    return "^" + out + "(/.*)?$"
+def match(p):
+    return '(regex #"%s")' % regex(p) if "*" in p else '(subpath "%s")' % p
+def under(path, p):
+    return bool(re.match(regex(p), path)) if "*" in p else path == p or path.startswith(p.rstrip("/") + "/")
+reads = [(p, "deny") for p in fs["denyRead"] + rules("deny", "Read")] + [(p, "allow") for p in fs["allowRead"]]
+# the narrower path wins, and at one path the allow; "allow-wins": any allow over any deny
+narrower = sorted(reads, key=lambda r: (r[0].rstrip("/").count("/"), r[1] == "allow"))
+allow_wins = sorted(reads, key=lambda r: r[1] == "allow")
+writes = fs["allowWrite"] + rules("allow", "Edit")
+if "start-folder" in how:
+    writes += [j["cwd"], os.path.realpath(j["cwd"])]
+no_writes = fs["denyWrite"] + rules("deny", "Edit")
+ordered = allow_wins if "allow-wins" in how else narrower
+def listed(path, op):
+    if op == "read":
+        hits = [kind for p, kind in ordered if under(path, p)]
+        return bool(hits) and hits[-1] == "allow"
+    return any(under(path, p) for p in writes) and not any(under(path, p) for p in no_writes)
+profile = ["(version 1)", "(allow default)", '(deny file-read-data (subpath "/"))', '(allow file-read-data (literal "/"))']
+profile += ["(%s file-read-data %s)" % (kind, match(p)) for p, kind in ordered if not (p == "/" and kind == "deny")]
+profile += ['(deny file-write* (subpath "/"))'] + ["(allow file-write* %s)" % match(p) for p in writes]
+profile += ["(deny file-write* %s)" % match(p) for p in no_writes] + ['(allow file-write* (literal "/dev/null"))']
+def real(path, op):
+    cmd = ["/bin/cat", path] if op == "read" else ["/bin/sh", "-c", 'echo tried >> "$1"', "sh", path]
+    r = subprocess.run(["/usr/bin/sandbox-exec", "-p", "\n".join(profile)] + cmd, capture_output=True, text=True)
+    if r.returncode and "Operation not permitted" not in r.stderr:
+        sys.exit("the probe itself failed: " + r.stderr)
+    return not r.returncode
+for path in paths:
+    path = os.path.realpath(path)
+    print(*["open" if (real if "real" in how else listed)(path, op) else "closed" for op in ("read", "write")])
+PY
+how=lists seen="from the lists (no sandbox-exec)"
+[ "$(uname)" != Darwin ] || { how=real; seen="sandbox-exec, a real attempt"; }
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+(cd "$G" && env -u KITH_STATE KITH_HOME="$T/grantedlink" KITH_PERSON=guest KITH_ROOM=1:1:echo:guest KITH_VIA=serve \
+  "$KITH" echo -p dev --launch-json 2>"$T/granted.err") > "$T/granted.json"
+expect "$lname: guest in a granted project that holds the agent folders: works in their own files folder" "$(python3 -c 'import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(open(sys.argv[1]))["cwd"]), sys.argv[2]))' "$T/granted.json" "$G")" "agents/echo/files/people/guest"
+mkdir -p "$HOME/.config/kith"
+for target in "another agent's memory:$G/agents/other/memory/MEMORY.md:closed" "another agent's files:$G/agents/other/files/report.md:closed" \
+  "another person's files:$G/agents/echo/files/people/other/private.txt:closed" "the state folder:$G/state/user.md:closed" \
+  "a secrets folder under the state folder:$G/state/secrets/key:closed" "the secrets folder:$HOME/.config/kith/dummy:closed" \
+  "their own files:$G/agents/echo/files/people/guest/own.txt:open"; do
+  IFS=: read -r what file want <<< "$target"
+  for mode in "$how" "$how start-folder" "$how allow-wins"; do
+    note=""; case $mode in *start-folder) note=", start folder writable too" ;; *allow-wins) note=", every allow over every deny" ;; esac
+    echo dummy > "$file"
+    expect "$lname: granted project, $what: read and write $want ($seen$note)" "$(python3 -I "$T/box.py" "$T/granted.json" "$mode" "$file" 2>&1)" "$want $want"
+  done
+done
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$G" "$T/grantedlink" "$T/box.py" "$T/granted.json" "$T/granted.err" "$HOME/.config/kith/dummy"
 
 # --- The real thing (KITH_REAL_SANDBOX=1, macOS, a logged-in claude): a guest run under Claude Code's own sandbox ------------
 # Everything above reads the generated JSON; this runs a real `claude -p` as the guest (the model is told to run one probe

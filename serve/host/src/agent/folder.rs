@@ -178,6 +178,41 @@ pub async fn resolve(store: &Store, cfg: &BotConfig, lane: &Lane) -> Target {
     locate(eff.pick.as_ref(), &cfg.cwd, listed.as_deref().map_err(String::as_str))
 }
 
+/// `target` for a person's run in a group room: a project works there only when every person in the room has it shared
+/// (`shared`, [`hq::room_projects`]; None is none of them). Otherwise the run is not told the project and starts in the
+/// bot's `cwd`, which the kernel moves to the person's own files folder when it is wider than they may read. The kernel
+/// keeps the same rule for a launch it is asked for directly (`launch::settings`).
+pub fn for_room_person(target: &Target, shared: Option<&[String]>, fallback: &str) -> Target {
+    match &target.project {
+        Some(id) if !shared.is_some_and(|ps| ps.contains(id)) => {
+            Target { cwd: fallback.to_owned(), project: None, explicit: false, notice: None }
+        }
+        _ => {
+            Target { cwd: target.cwd.clone(), project: target.project.clone(), explicit: target.explicit, notice: None }
+        }
+    }
+}
+
+/// `target` for a person's launch: in a group room (`room_projects`: what everyone in it has) or in their own chat
+/// (`own`: what they have, shared with them or through a group they are in). A saved pick of a project they no longer
+/// have starts in `fallback` with no project; the pick itself is never touched, so it works again with the access.
+pub fn for_person_run(
+    target: &Target,
+    in_group_room: bool,
+    room_projects: Option<&[String]>,
+    own: &[String],
+    fallback: &str,
+) -> Target {
+    for_room_person(target, if in_group_room { room_projects } else { Some(own) }, fallback)
+}
+
+/// [`for_person_run`] in `person`'s own chat, on what they have now. Someone with no person row (a bot guest) has
+/// nothing, so their run is told no project.
+pub async fn for_own_chat(store: &Store, target: &Target, person: &str, fallback: &str) -> Target {
+    let own = crate::agent::project_access::allowed(store, person).await;
+    for_person_run(target, false, None, &own, fallback)
+}
+
 /// The place's folder as clients read it: `{kind: project|folder|workspace, project?, path, name, inherited}`.
 /// `path` is null while the project's folder is unknown (no list yet), and `missing` is true when it has none here.
 pub fn describe(eff: &Effective, cfg: &BotConfig, projects: &[Project]) -> Value {
@@ -599,5 +634,42 @@ mod tests {
         std::fs::remove_dir_all(elsewhere).unwrap();
         assert!(list(Path::new("/"), false, &[]).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_person_in_a_room_works_in_its_project_only_when_everyone_has_it_shared() {
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for shared in [None, Some(ids(&[])), Some(ids(&["kith"]))] {
+            assert_eq!(for_room_person(&site, shared.as_deref(), "/agents/echo"), plain, "{shared:?}");
+        }
+        let both = ids(&["kith", "site"]);
+        let site_again =
+            Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        assert_eq!(for_room_person(&site, Some(&both), "/agents/echo"), site_again);
+        let folder = || Target { cwd: "/tmp/x".into(), project: None, explicit: true, notice: None };
+        assert_eq!(for_room_person(&folder(), None, "/agents/echo"), folder(), "a picked folder is no project");
+    }
+
+    #[tokio::test]
+    async fn a_person_with_no_row_is_told_no_project() {
+        let store = temp_store();
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        assert_eq!(for_own_chat(&store, &site, "bot-3f9a1c2e", "/agents/echo").await, plain);
+    }
+
+    #[test]
+    fn a_person_s_own_chat_keeps_a_project_pick_only_while_they_have_it() {
+        let site = Target { cwd: "/work/site".into(), project: Some("site".into()), explicit: true, notice: None };
+        let plain = Target { cwd: "/agents/echo".into(), project: None, explicit: false, notice: None };
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // no longer shared and in no group: the bot's default folder, no project
+        assert_eq!(for_person_run(&site, false, None, &ids(&["kith"]), "/agents/echo"), plain);
+        // through a group (or a share of their own): the pick works
+        assert_eq!(for_person_run(&site, false, None, &ids(&["kith", "site"]), "/agents/echo"), site);
+        // in a group room the room's list decides, not their own
+        assert_eq!(for_person_run(&site, true, Some(&ids(&["kith"])), &ids(&["site"]), "/agents/echo"), plain);
     }
 }

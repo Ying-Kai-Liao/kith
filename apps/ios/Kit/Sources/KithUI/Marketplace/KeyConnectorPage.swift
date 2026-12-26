@@ -13,6 +13,8 @@ struct KeyConnectorPage: View {
     @State private var disconnecting: Disconnect?
     @State private var replacing: InstalledConnector?
     @State private var removingBusy = false
+    /// The text of the last failed remove, so only that error shows "Try again".
+    @State private var removeFailed: String?
     @Environment(\.dismiss) private var pop
     @Environment(\.dismissModal) private var dismiss
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -74,7 +76,10 @@ struct KeyConnectorPage: View {
                     PageEmptyLine("Couldn't read who has it.")
                 }
             }
-            if let error = keys.changeError { PageErrorLine(error) }
+            if let error = keys.changeError {
+                // The remove's own failure can be tried again; another action's error keeps no retry here.
+                PageErrorLine(error, retry: error == removeFailed ? { Task { await removeConnector(c) } } : nil)
+            }
             ForEach(c.keyList.filter(\.set)) { key in
                 let name = c.keyList.count == 1 ? "the key" : key.name
                 PageEndButton("Delete \(name)", role: .destructive,
@@ -84,6 +89,13 @@ struct KeyConnectorPage: View {
                     Task { await keys.clear(key: key.name, of: c.id) }
                 }
                 .disabled(keys.busy.contains(c.id + ":" + key.name))
+            }
+            if c.canSignOut {
+                PageEndButton("Sign out",
+                              confirm: (title: "Sign out of \(c.name)?", message: "Agents that have it can't use \(c.name) until you sign in again.", action: "Sign out")) {
+                    Task { await keys.signOut(c.id) }
+                }
+                .disabled(keys.busy.contains(c.id + ":signout") || keys.store.isOffline)
             }
             PageEndButton("Remove \(c.name)", role: .destructive,
                           confirm: (title: "Remove \(c.name)?", message: c.keyList.isEmpty ? "Agents that have it lose it. The sign-in saved for it is deleted."
@@ -150,6 +162,7 @@ struct KeyConnectorPage: View {
             leave()
         } catch {
             keys.changeError = error.localizedDescription
+            removeFailed = keys.changeError
         }
     }
 }

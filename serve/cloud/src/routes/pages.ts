@@ -2,12 +2,57 @@
 // The token rides in the URL fragment, which the browser never sends: this route only ever sees the two ids.
 // And the add-by-code page behind https://kithbot.app/p/<code>: the code's owner's name and face, nothing else of theirs.
 
+import type { Env } from "../index";
 import type { Ctx } from "../api";
+import { webOrigins } from "../auth";
+import { inviteStateOf } from "./invites";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Where "Get Kith" goes. TODO(main): set the real TestFlight public link now, the App Store page later. */
+/** Where "Get Kith" goes on a Mac. An iPhone or iPad goes to iosUrl (an invite page: its invite's link first); anything else to /download, never to a disk image. */
 export const GET_KITH_URL = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/kith-macos.dmg";
+
+/** Only Apple's two store hosts; anything else, and unset, is null. */
+const appleStore = (v: string | undefined): string | null => {
+  const t = v?.trim() ?? "";
+  return /^https:\/\/(testflight|apps)\.apple\.com\//.test(t) ? t : null;
+};
+
+/** The one iPhone download address: the KITH_IOS_URL variable (wrangler.toml), a public store page. Anything else, and
+ *  unset, is null, and the pages then say IOS_INVITE_ONLY instead of showing a button that can't help. */
+export function iosUrl(env: Env): string | null {
+  return appleStore(env.KITH_IOS_URL);
+}
+
+/** The TestFlight address that only /i/ invite pages show, and only while that invite is live: the KITH_IOS_INVITE_URL
+ *  secret. It is never a var, because vars are in this public repo. */
+export function iosInviteUrl(env: Env): string | null {
+  return appleStore(env.KITH_IOS_INVITE_URL);
+}
+
+export const IOS_INVITE_ONLY = "Kith for iPhone is by invitation. Ask the person who invited you to add you.";
+
+/** "ios", "mac", "linux" or "" (anything else). An iPad is "ios" too (the app runs on it), also the one that calls
+ *  itself a Mac and has a touch screen. Run by the pages' scripts, so one text decides everywhere. */
+export const DEVICE_SRC = `function device(n){
+var p=n.userAgent||"";
+if(/iPhone|iPad|iPod/i.test(p))return "ios";
+if(/Android/i.test(p))return "";
+if(/Mac/i.test(p))return n.maxTouchPoints>1?"ios":"mac";
+return /Linux|X11/i.test(p)?"linux":"";
+}`;
+
+/** "Get Kith" on /i/ and /p/. It copies this very link before it leaves, so the app finds it on the pasteboard after
+ *  the install. */
+const GET_SRC = `function getKith(d,$){
+var k=device(navigator);
+var store=k==="ios"?d.ios:k==="mac"?d.store:"/download";
+if(!store){$("get").hidden=true;$("again").hidden=true;$("invited").hidden=false;return;}
+$("get").onclick=function(){
+var go=function(){location.href=store;};
+try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
+};
+}`;
 
 /** Opens the sealed preview (contract InviteSealed): HKDF-SHA256 of the token (salt = inviteId) into an AES-256-GCM key,
  *  AAD "<computerId>/<inviteId>". Its own constant so the tests can run exactly the text the page runs. */
@@ -38,15 +83,17 @@ return "The link works once, for "+span+", and for one person."+tail;
 export const INVITE_SCRIPT = `(function(){
 ${DECRYPT_SRC}
 ${LIFE_SRC}
+${DEVICE_SRC}
+${GET_SRC}
 var d=document.body.dataset;
 var $=function(id){return document.getElementById(id);};
 var t=new URLSearchParams(location.hash.slice(1)).get("t");
 if(!t||!/^[A-Za-z0-9_-]{8,512}$/.test(t)){$("bad").hidden=false;return;}
 $("open").href="kith://invite?c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);
-$("get").onclick=function(){
-var go=function(){location.href=d.store;};
-try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
-};
+getKith(d,$);
+// Only a cloud that serves the web client renders the link. The token goes back into a fragment, so no request has it.
+var web=$("web");
+if(web){web.href="/join#c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);web.hidden=false;}
 $("ok").hidden=false;
 var stop=function(id,text){
 if(text)$(id).textContent=text;
@@ -146,14 +193,33 @@ const hashOf = (src: string) => {
 };
 const hashOfScript = () => hashOf(INVITE_SCRIPT);
 
-export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Response> {
+/** The addresses "Get Kith" reads, as data attributes on <body>. */
+const storeAttrs = (ios: string | null) => `data-store="${escapeHtml(GET_KITH_URL)}"${ios ? ` data-ios="${escapeHtml(ios)}"` : ""}`;
+
+/** The iPhone address an /i/ page shows: the invite's own link while that invite is live, else KITH_IOS_URL. A failed
+ *  lookup shows the page without the invite's link, as if it were not live. */
+async function invitePhoneUrl(env: Env, computerId: string, inviteId: string): Promise<string | null> {
+  const invite = iosInviteUrl(env);
+  if (invite) {
+    try {
+      if ((await inviteStateOf(env, computerId, inviteId, Date.now()))?.state === "live") return invite;
+    } catch {
+      // The page still loads; it falls back to KITH_IOS_URL below.
+    }
+  }
+  return iosUrl(env);
+}
+const invitedOnly = `<p id="invited" hidden>${IOS_INVITE_ONLY}</p>`;
+
+export async function invitePage(c: Ctx, [cid, iid]: string[]): Promise<Response> {
   // The route regex already limits these; the check stays so the page never trusts its caller.
   if (!ID.test(cid ?? "") || !ID.test(iid ?? "")) return new Response("Not found", { status: 404 });
   const hash = await hashOfScript();
+  const web = webOrigins(c.env).includes(c.url.origin) ? `\n<a id="web" class="alt" hidden>Continue in browser</a>` : "";
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Open in Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}</style></head>
-<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
+<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" ${storeAttrs(await invitePhoneUrl(c.env, cid!, iid!))}><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <h1 id="title">You're invited to Kith</h1>
 <div class="lead" id="lead"><p id="intro">Someone invited you to talk to an agent. An agent is a helper that runs on a Mac, and Kith is the app where you talk to it.</p></div>
@@ -161,8 +227,9 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
 <p id="trust" hidden></p>
 <div id="ok" hidden>
 <button id="get" type="button">Get Kith</button>
-<p class="quiet">Then tap the link in Messages again</p>
-<a id="open" class="alt">Open in Kith</a>
+<p id="again" class="quiet">Then tap the link in Messages again</p>
+${invitedOnly}
+<a id="open" class="alt">Open in Kith</a>${web}
 </div>
 <p id="bad" hidden>This invite link is incomplete. Ask for a new one.</p>
 <p id="gone" hidden></p>
@@ -210,13 +277,12 @@ const CODE = /^[A-Za-z0-9_-]{1,64}$/;
  *  opens kith:// only from the "Open in Kith" tap, and "Get Kith" copies this very link first, so the app finds the
  *  code on the pasteboard after the install (the /i/ handoff). */
 export const CONTACT_SCRIPT = `(function(){
+${DEVICE_SRC}
+${GET_SRC}
 var d=document.body.dataset;
 var $=function(id){return document.getElementById(id);};
 $("open").href="kith://contact?code="+encodeURIComponent(d.code);
-$("get").onclick=function(){
-var go=function(){location.href=d.store;};
-try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
-};
+getKith(d,$);
 })();`;
 
 const CONTACT_STYLE = `
@@ -259,14 +325,15 @@ export async function contactPage(c: Ctx, [code]: string[]): Promise<Response> {
   const initial = escapeHtml(Array.from(name)[0]!.toUpperCase());
   const hash = await hashOf(CONTACT_SCRIPT);
   const html = `${head}
-<body data-code="${escapeHtml(code!)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
+<body data-code="${escapeHtml(code!)}" ${storeAttrs(iosUrl(c.env))}><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <div class="face" aria-hidden="true">${initial}</div>
 <h1>${escapeHtml(name)}</h1>
 <p>wants to be your contact on Kith. Adding someone shares nothing: you choose later what, if anything, to share.</p>
 <div id="ok">
 <button id="get" type="button">Get Kith</button>
-<p class="quiet">Then tap the link again</p>
+<p id="again" class="quiet">Then tap the link again</p>
+${invitedOnly}
 <a id="open" class="alt">Open in Kith</a>
 </div>
 <noscript><p>Open this link in a browser with JavaScript on.</p></noscript>

@@ -73,10 +73,13 @@ export class BotStore extends BotSync {
   threadFolder(botId: string, root: string) { return this.threadFolders.get(`${botId}:${root}`) ?? null }
 
   /** `newTask`: in a bot's chat, start a task rather than go on with the current one. */
-  send(text: string, botId: string, thread: string | null = null, files: OutgoingFile[] = [], nonce: string = crypto.randomUUID(), pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null) {
+  send(text: string, botId: string, thread: string | null = null, files: OutgoingFile[] = [], nonce: string = crypto.randomUUID(), pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null, followUp?: { queueOnly: true } | { steerEntryId: string }) {
     const trimmed = text.trim()
     if ((!trimmed && !files.length) || this.retired) return
     const data: Entry['data'] = { text: trimmed, status: 'sending', clientNonce: nonce }
+    if (newTask) data.newTask = true
+    if (followUp) data.followUpDelivery = followUp
+    if (pasted.length) data.pasted = pasted
     if (place) this.outgoingPlaces.set(nonce, place)
     if (budget !== null) this.outgoingBudgets.set(nonce, budget)
     if (engine) this.outgoingEngines.set(nonce, engine)
@@ -104,9 +107,11 @@ export class BotStore extends BotSync {
               ids.push(id)
             }
           }
-          // A person's room takes neither pasted marks nor a turn budget (the host refuses them).
-          const room = this.myRooms.has(botId)
-          return client.send(botId, trimmed, nonce, thread, ids, room ? [] : pasted, newTask, place, via, room ? null : budget, this.outgoingEngines.get(nonce) ?? null, this.myRooms.get(botId)?.stay ?? null)
+          // A person's room takes pasted marks but no turn budget (the host refuses it); a room has no tasks, so newTask is dropped.
+          const room = this.myRooms.get(botId)
+          const quickEngine = this.outgoingEngines.get(nonce) ?? null
+          if (room) return client.send(botId, trimmed, nonce, thread, ids, pasted, false, place, via, null, quickEngine, room.stay)
+          return client.send(botId, trimmed, nonce, thread, ids, pasted, newTask, place, via, budget, quickEngine, null, null, followUp)
         }, true)
         this.outgoingFiles.delete(nonce)
         this.outgoingPlaces.delete(nonce)
@@ -131,7 +136,7 @@ export class BotStore extends BotSync {
     const place = (entry.data.clientNonce && this.outgoingPlaces.get(entry.data.clientNonce)) || null
     const budget = (entry.data.clientNonce ? this.outgoingBudgets.get(entry.data.clientNonce) : undefined) ?? null
     const engine = (entry.data.clientNonce ? this.outgoingEngines.get(entry.data.clientNonce) : undefined) ?? null
-    this.send(text, entry.botId, entry.threadId ?? null, files, entry.data.clientNonce ?? crypto.randomUUID(), [], !!engine, place, null, budget, engine)
+    this.send(text, entry.botId, entry.threadId ?? null, files, entry.data.clientNonce ?? crypto.randomUUID(), entry.data.pasted ?? [], !!engine || !!entry.data.newTask, place, null, budget, engine, entry.data.followUpDelivery)
   }
 
   discard(entry: Entry) {
@@ -146,12 +151,35 @@ export class BotStore extends BotSync {
     this.scheduleSave()
   }
 
-  /** Takes back a message that still waits for its turn; the host marks it cancelled. */
+  /** Restore a queued draft only once the host confirms it never reached the agent. */
+  async editQueued(entry: Entry) {
+    try {
+      const res = await this.withLink((c) => c.callHost('unsend', { botId: entry.botId, entryId: entry.id }))
+      if (!res.entry || asEntry(res.entry).data.status !== 'cancelled') throw new Error('This message is no longer queued.')
+      this.upsert(asEntry(res.entry))
+      this.setRoutineDraft(entry.botId, entry.data.text ?? '')
+      return true
+    } catch (error) {
+      this.setError(error instanceof Error ? error.message : String(error))
+      return false
+    }
+  }
+
+  /**
+   * Takes back a message: one that still waits for its turn (the host marks it cancelled), or in a group room a sent one
+   * inside the unsend window (the host answers with the "Message unsent" row). A refusal ("It's too late to unsend this
+   * message.") shows as the host words it and leaves the row as it was; a member whose room closed gets the closed view.
+   */
   unsend(entry: Entry) {
     this.perform(async (c) => {
-      const res = await c.callHost('unsend', { botId: entry.botId, entryId: entry.id })
-      if (res.entry) this.upsert(asEntry(res.entry))
-      this.changed()
+      try {
+        const res = await c.callHost('unsend', { botId: entry.botId, entryId: entry.id })
+        if (res.entry) this.upsert(asEntry(res.entry))
+        this.changed()
+      } catch (error) {
+        if (this.myRooms.has(entry.botId) && error instanceof Error && error.message === "You aren't in that room.") this.closeRoom(entry.botId)
+        throw error
+      }
     })
   }
 
@@ -183,6 +211,12 @@ export class BotStore extends BotSync {
 
   /** Stops the bot in its chat, or in the thread on `thread`; its other places keep working. */
   stop(botId: string, thread: string | null = null) {
+    // A person's room: the host stops only the turns their own messages started, so a refusal or "nothing of yours is running"
+    // is no error to show; a removed seat shows up in the next room list.
+    if (this.myRooms.has(botId)) {
+      void this.withLink((c) => c.callHost('stop', thread ? { botId, threadId: thread } : { botId }), true).catch(() => this.refreshMyRooms())
+      return
+    }
     this.perform((c) => c.callHost('stop', thread ? { botId, threadId: thread } : { botId }), true)
   }
 
@@ -222,6 +256,8 @@ export class BotStore extends BotSync {
   }
 
   newSession(botId: string) {
+    // Owner-only in a room: a person's app offers no control for it, and a stray call must not reach the host.
+    if (this.myRooms.has(botId)) return
     this.perform((c) => c.callHost('newSession', { botId }))
   }
 
@@ -877,7 +913,7 @@ export class BotStore extends BotSync {
       }
       const old = this.bots.get(r.id)
       const last = this.chat(r.id).at(-1)
-      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
+      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], unread: Math.max(0, r.unread ?? 0), ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
     }
     this.myRooms = next
     this.onRosterChanged?.()

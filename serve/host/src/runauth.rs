@@ -190,6 +190,9 @@ pub struct TokenTable {
     /// the end of each. Held here, not in a file of the run's folder, which the run can write itself. A restart loses them:
     /// the retry is then refused, as if the card had been answered no.
     onces: Mutex<HashMap<(String, String), Instant>>,
+    /// The runs that may set their person's routines: run id to the digest of the key that run's process was given
+    /// ([`RunGrant::offer_routines`]). The token alone is not enough: a run started by this one inherits it.
+    routine_keys: Mutex<HashMap<String, [u8; 32]>>,
     /// `(peer, ancestor)`: whether `peer` is `ancestor` or one of its descendants. Replaceable for tests.
     ancestry: fn(u32, u32) -> bool,
     /// Where the tokens of [`Self::insert_ask`] are kept so a host restart does not end them ([`ASK_TOKENS_FILE`]): the
@@ -214,7 +217,13 @@ fn digest(token: &str) -> [u8; 32] {
 
 impl TokenTable {
     pub fn new() -> Self {
-        Self { entries: Mutex::new(HashMap::new()), onces: Mutex::new(HashMap::new()), ancestry: descends, saved: None }
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            onces: Mutex::new(HashMap::new()),
+            routine_keys: Mutex::new(HashMap::new()),
+            ancestry: descends,
+            saved: None,
+        }
     }
 
     /// A table that keeps its API-issued owner tokens in `path` and starts with the ones there that have not ended and
@@ -312,9 +321,11 @@ impl TokenTable {
         }
     }
 
-    /// A run that lost its token keeps no yes: nothing could ask for it, and it would only sit until it expires.
+    /// A run that lost its token keeps no yes (nothing could ask for it, and it would only sit until it expires) and no
+    /// routine key.
     pub(crate) fn drop_onces(&self, run_id: &str) {
         self.onces.locked().retain(|(run, _), _| run != run_id);
+        self.routine_keys.locked().remove(run_id);
     }
 
     /// A token for an owner run the kernel starts itself (over the API): bound to the process that will start the
@@ -541,9 +552,30 @@ impl RunGrant {
         }
     }
 
+    /// Binds a guest's token again, to the process that replaced the run's (a resident stub restarted on the same launch keeps
+    /// its environment): the token answers only from the process it is bound to, so its cards, recall and routine tools
+    /// would stop. An owner grant is left as it is.
+    pub async fn rebind_guest(&self, pid: u32) {
+        if self.scope == TokenScope::Guest {
+            self.bind_pid(pid).await;
+        }
+    }
+
     /// The run's id: what its requests are known by (a once grant reserved for its launch, the cards it parks).
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// Lets this guest run set its person's routines, and gives the name and value of the key its process needs for it (the
+    /// kernel drops that name from every run it launches itself, so a run started by this one has no key). `None` for an owner
+    /// grant. Only [`person_routines::offer_to_chat`] calls this.
+    fn offer_routines(&self) -> Option<(String, String)> {
+        if self.scope != TokenScope::Guest {
+            return None;
+        }
+        let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        self.table.routine_keys.locked().insert(self.run_id.clone(), digest(&key));
+        Some((person_routines::KEY_ENV.to_owned(), key))
     }
 
     /// The environment the run gets. The only place the token leaves this module. A guest's run gets the token, the core's
@@ -742,7 +774,7 @@ fn owner_env_identity(
 /// The group room an owner run is in. A channel thread's (`thread`, from `channels::owner_thread_room`) wins, so a card's
 /// resume and the wake clock, which set no `KITH_ROOM`, carry the same room as the thread's own run. Otherwise any room
 /// `KITH_ROOM` names but a one-to-one (`1:1:<agent>:<person>`, `agent::hq::room_of`); an empty or missing one is none.
-fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
+pub(crate) fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
     match thread {
         Some(ThreadRoom::Private) => None,
         Some(ThreadRoom::Group(room)) => Some(room),
@@ -932,6 +964,8 @@ pub enum AccessCall {
     FollowUp(followups::Call),
     /// An owner run's routine call (`routineAdd`, `routines`, `routineRemove`): see `routines.rs`.
     Routine(routines::Call),
+    /// The same three from a guest's own chat, for that guest's routines alone: see `person_routines.rs`.
+    PersonRoutine(person_routines::Call),
     /// An owner run's `ask_agent` (`askAgent`): see `ask_agent.rs`.
     AskAgent(ask_agent::Call),
     /// A lead's team verb (`teamGoal`, `teamHand`, ...): see `team.rs`.
@@ -959,6 +993,9 @@ pub struct Ask {
 pub fn authorize(table: &TokenTable, line: &[u8], peer: PeerInfo) -> Result<Authorized, Response> {
     authorize_with(table, line, peer, |_| None)
 }
+
+/// What an owner run in a group room is told when it asks for the owner's Feed (`feedPost`, `feedTopics`, `feedEnd`).
+const FEED_ROOM_REFUSAL: &str = "the Feed can't be used from a group room";
 
 /// What a room's run is told when it asks for a key: its token holds the room's people, so a key given to it would work
 /// for them as well. `authorize_with` is sync and says "the owner"; `handle_request` puts the owner's name in.
@@ -1043,10 +1080,12 @@ pub fn authorize_with(
             Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "requestSecret" => {
-            // The owner's run asks the owner for a key; a guest's never does (v1: only the owner's agents hold keys).
-            if identity.scope != TokenScope::OwnerAsk {
+            // The owner's run asks the owner for a key; a guest's never does (v1: only the owner's agents hold keys), and
+            // neither does an owner run in a group room (`room` set, as for `requestConnection`): the group's text is
+            // other people's.
+            if identity.scope != TokenScope::OwnerAsk || identity.room.is_some() {
                 // A room's run is told why (no card is opened): a key asked for there would work for the guests too.
-                if !identity.members.is_empty() {
+                if !identity.members.is_empty() || identity.scope == TokenScope::OwnerAsk {
                     return Err(Response::refused(&room_secret_refusal(OWNER_FALLBACK)));
                 }
                 return Err(Response::refused("not authorized"));
@@ -1081,7 +1120,12 @@ pub fn authorize_with(
         "feedPost" => {
             // The Feed is the owner's: a guest's run never posts, and it is not told why (as for `requestSecret`). The one
             // guest that may is a room person's run (a turn of a group room with people in it): its post is the room's,
-            // by the token (`feed::agent_post`), and an invitee's own run or a bot guest's still gets nothing.
+            // by the token (`feed::agent_post`), and an invitee's own run or a bot guest's still gets nothing. An owner run
+            // in a group room (`room` set, as for `requestConnection`) does not post as the owner: the group's text is
+            // other people's.
+            if identity.scope == TokenScope::OwnerAsk && identity.room.is_some() {
+                return Err(Response::refused(FEED_ROOM_REFUSAL));
+            }
             if identity.scope != TokenScope::OwnerAsk && !is_room_run(&identity) {
                 return Err(Response::refused("not authorized"));
             }
@@ -1139,7 +1183,10 @@ pub fn authorize_with(
         }
         "feedTopics" | "feedEnd" => {
             // The owner run's own topics (the agent is the token's): a room person's run posts but reads and ends nothing,
-            // and any other guest is not told why.
+            // and any other guest is not told why. An owner run in a group room reads and ends nothing either.
+            if identity.scope == TokenScope::OwnerAsk && identity.room.is_some() {
+                return Err(Response::refused(FEED_ROOM_REFUSAL));
+            }
             if identity.scope != TokenScope::OwnerAsk {
                 return Err(Response::refused("not authorized"));
             }
@@ -1179,6 +1226,11 @@ pub fn authorize_with(
         "followUp" | "followUps" | "followUpCancel" => {
             let call = followups::parse(method, &req, &identity)?;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::FollowUp(call)) })
+        }
+        // A guest's call goes to the person's path alone: the owner's names no caller to the core.
+        m if routines::is_routine_method(m) && identity.scope == TokenScope::Guest => {
+            let call = person_routines::parse(table, method, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::PersonRoutine(call)) })
         }
         m if routines::is_routine_method(m) => {
             let call = routines::parse(method, &req, &identity)?;
@@ -1288,6 +1340,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
             }
             (Some(hub), AccessCall::FollowUp(call)) => Response::Line(followups::answer(&hub, &identity, call).await),
             (Some(hub), AccessCall::Routine(call)) => Response::Line(routines::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::PersonRoutine(call)) => Response::Line(person_routines::answer(&hub, call).await),
             (Some(hub), AccessCall::AskAgent(call)) => Response::Line(ask_agent::answer(&hub, &identity, call).await),
             (Some(hub), AccessCall::Team(verb)) => Response::Line(team::answer(&hub, &identity, verb).await),
             (None, _) => Response::refused("Approvals aren't available right now."),
@@ -2121,6 +2174,40 @@ mod tests {
         assert_eq!(job.identity.room, None);
     }
 
+    // An owner run in a group room (a channel run, a resumed group thread, a `kith` run the kernel started with KITH_ROOM)
+    // raises no key card and neither posts to, reads nor ends topics on the owner's Feed; the owner's private thread does.
+    #[test]
+    fn an_owner_run_in_a_group_asks_no_key_and_uses_no_feed() {
+        let t = open_table();
+        let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
+        let private = crate::agent::hq::room_of("echo", None, None);
+        let pid = std::cell::Cell::new(40);
+        let call = |room: Option<String>, line: &Value| {
+            pid.set(pid.get() + 1);
+            let who = owner_env_identity("echo", "wk#1", None, false, room);
+            let mut l = line.clone();
+            l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
+            authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
+        };
+        let lines = [
+            (json!({"method": "requestSecret", "service": "github", "purpose": "x"}), room_secret_refusal("the owner")),
+            (json!({"method": "feedPost", "kind": "k", "title": "t"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedTopics"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedEnd", "topic": "x"}), FEED_ROOM_REFUSAL.to_owned()),
+        ];
+        for room in [
+            owner_group_room(None, Some(group.clone())),
+            owner_group_room(Some(ThreadRoom::Group(group.clone())), None),
+        ] {
+            for (line, why) in &lines {
+                assert_eq!(call(room.clone(), line), Err(Response::refused(why)), "{line}");
+            }
+        }
+        for (line, _) in &lines {
+            assert!(call(owner_group_room(None, Some(private.clone())), line).is_ok(), "the owner's own chat: {line}");
+        }
+    }
+
     // I6: a room's run that asks for a key opens no card and is told why; a plain guest's is still "not authorized".
     #[test]
     fn a_room_runs_secret_ask_is_refused_with_its_own_words() {
@@ -2259,7 +2346,7 @@ mod tests {
     // `routineAdd`, `routines`, `routineRemove` (runauth/routines.rs): the follow-ups' rules for the token, and what the request
     // may name is the task and the time alone: a webhook or event trigger, a person and a harness are not read.
     #[test]
-    fn routine_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
+    fn an_owners_routine_methods_take_nothing_of_who_from_the_request() {
         let t = open_table();
         let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
         let line = json!({"token": token, "method": "routineAdd", "task": "t", "cron": "0 8 * * *", "agent": "other",
@@ -2304,11 +2391,10 @@ mod tests {
             RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
                 .unwrap();
         room.bind_local(7);
-        for (tok, pid, why) in [
-            (g.token.as_str(), 6, "not-owner"),
-            (room.token.as_str(), 7, "not-owner"),
-            (room_owner.as_str(), 8, "room"),
-        ] {
+        // (A guest's own path, `person_routines.rs`: this run was given no key.)
+        for (tok, pid, why) in
+            [(g.token.as_str(), 6, "not-here"), (room.token.as_str(), 7, "room"), (room_owner.as_str(), 8, "room")]
+        {
             for method in ["routineAdd", "routines", "routineRemove"] {
                 let l = json!({"token": tok, "method": method, "task": "t", "cron": "0 8 * * *", "id": "x"});
                 let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
@@ -2488,6 +2574,7 @@ mod tests {
 
 mod ask_agent;
 mod followups;
+pub(crate) mod person_routines;
 pub(crate) mod room;
 mod routines;
 mod team;

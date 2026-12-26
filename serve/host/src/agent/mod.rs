@@ -4,6 +4,7 @@
 pub mod acp;
 pub mod auth;
 pub mod backends;
+pub mod background_accounts;
 pub mod backups;
 pub mod bot;
 pub mod folder;
@@ -16,6 +17,7 @@ mod hq_person_tests;
 pub mod node;
 pub mod own_memory;
 pub mod project;
+pub mod project_access;
 pub mod registry;
 pub mod term;
 pub mod workspace;

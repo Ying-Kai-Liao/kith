@@ -22,6 +22,7 @@ mod backups;
 #[cfg(test)]
 #[cfg(unix)]
 mod migrate_core_tests;
+mod plain;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -31,7 +32,7 @@ pub mod botguests;
 #[cfg(test)]
 #[cfg(unix)]
 mod botguests_props;
-mod bots;
+pub(crate) mod bots;
 mod calls;
 mod cards;
 #[cfg(test)]
@@ -50,6 +51,13 @@ pub(crate) mod files;
 #[cfg(test)]
 mod files_tests;
 mod folders;
+mod guest_routines;
+// Unix-only until W22b: a real core daemon holds authority.
+#[cfg(test)]
+mod guest_files_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod guest_routines_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -60,9 +68,10 @@ pub(crate) mod invite_preview;
 mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
+pub(crate) mod invite_undo;
 mod kith_info;
 mod kith_new;
-mod kith_schedules;
+pub(crate) mod kith_schedules;
 pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;
@@ -88,6 +97,8 @@ mod peers_tests;
 #[cfg(test)]
 mod invite_proof_tests;
 #[cfg(test)]
+mod invite_undo_tests;
+#[cfg(test)]
 mod leave_tests;
 pub(crate) mod people;
 #[cfg(test)]
@@ -100,6 +111,8 @@ mod person_agents_tests;
 mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
+#[cfg(test)]
+mod push_tests;
 mod remote;
 #[cfg(test)]
 mod share_tests;
@@ -112,6 +125,11 @@ pub(crate) mod rig;
 pub mod roles;
 pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+#[cfg(test)]
+mod catch_up_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod group_project_tests;
 mod member_reads;
 #[cfg(test)]
 mod member_reads_tests;
@@ -130,11 +148,15 @@ mod roles_tests;
 #[cfg(test)]
 mod room_facts_tests;
 #[cfg(test)]
+mod room_files_tests;
+#[cfg(test)]
 mod room_hold_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod room_invite_tests;
 mod room_member;
+#[cfg(test)]
+mod room_member_controls_tests;
 #[cfg(test)]
 mod room_member_tests;
 mod room_people;
@@ -142,6 +164,10 @@ mod room_people;
 mod room_people_tests;
 #[cfg(test)]
 mod room_pointer_tests;
+#[cfg(test)]
+mod room_roles_tests;
+#[cfg(test)]
+mod upload_errors_tests;
 #[cfg(test)]
 mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).
@@ -209,6 +235,8 @@ pub fn error_status(e: &anyhow::Error) -> (StatusCode, String) {
         (StatusCode::CONFLICT, e.to_string())
     } else if let Some(bot) = e.downcast_ref::<botguests::BotError>() {
         (StatusCode::from_u16(bot.status).unwrap_or(StatusCode::BAD_REQUEST), bot.message.clone())
+    } else if let Some(said) = e.downcast_ref::<plain::Plain>() {
+        (StatusCode::BAD_REQUEST, said.0.to_owned())
     } else {
         // `{:#}` keeps the context chain ("starting `npx …`: No such file or directory").
         (StatusCode::BAD_REQUEST, format!("{e:#}"))
@@ -270,9 +298,16 @@ fn user_facing(e: &anyhow::Error) -> bool {
         || e.is::<crate::agent::backups::NoAccount>()
 }
 
-/// Owner calls keep the full error text; anyone else gets only what `user_facing` allows.
+/// Owner calls keep the full error text except words of the plumbing (`plain::leaks`: kith-auth's passthrough, the core's
+/// method list), which show one plain sentence with the error still under it; anyone else gets only what `user_facing` allows.
 fn hide_internals(owner: bool, method: &str, r: Result<Value>) -> Result<Value> {
     match r {
+        // The owner keeps the text of an error, except words of the plumbing (kith-auth, the core's method list): those
+        // go to the log and the app shows one plain sentence.
+        Err(e) if owner && !user_facing(&e) && plain::leaks(&format!("{e:#}")) => {
+            tracing::warn!(method, "call failed: {e:#}");
+            Err(e.context(plain::Plain(plain::sentence(method))))
+        }
         Err(e) if !owner && !user_facing(&e) => {
             let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
             tracing::warn!(%id, method, "call failed for a guest: {e:#}");
@@ -436,6 +471,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match guest_routines::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match member_work::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
@@ -520,7 +559,13 @@ async fn member_call(
     let allowed = outcome.is_ok()
         || (method != "proveInvite" && !matches!(&outcome, Err(e) if e.is::<NotAllowed>() || e.is::<Forbidden>()));
     hub.store.audit_add(person, caller.device_key(), method, target.as_deref(), allowed);
-    let mut shaped = roles::shape(hub, person, method, outcome?);
+    let outcome = outcome?;
+    // The projects list is cut to what they may work in now: their shares and their groups' (`agent::project_access`).
+    let mut shaped = if method == "projects" {
+        roles::shape_projects(outcome, &crate::agent::project_access::allowed(&hub.store, person).await)
+    } else {
+        roles::shape(hub, person, method, outcome)
+    };
     if method == "hello" && shaped.is_object() {
         shaped["grantedAgents"] = roles::granted_agents(hub, person).await.into();
         // The member's app asks this computer whether Leave works here: a flag, no access (`shape` keeps names and keys only).

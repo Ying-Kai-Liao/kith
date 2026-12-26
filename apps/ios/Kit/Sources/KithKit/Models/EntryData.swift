@@ -13,6 +13,9 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var topic: EntryTopic?
     public var routineId: String?
     public var runId: String?
+    /// agent, in a group room: the group routine whose run posted it (host contract `Entry`: data.routine {id, name, run}).
+    /// Nil on every other message and from an older host; a stamp without an id or a name reads as nil (`EntryRoutine`).
+    public var routine: EntryRoutine?
     public var text: String?
     public var final: Bool?
     /// agent: the backup chain entry that answered (`codex`, `claude:work`); nil when the agent's own account did.
@@ -22,6 +25,11 @@ public struct EntryData: Codable, Hashable, Sendable {
     /// user: queued | sent | cancelled | failed · tool: pending | in_progress | completed | failed · permission: pending | answered | cancelled | expired
     public var status: String?
     public var clientNonce: String?
+    public var pasted: [String]?
+    public var localDelivery: ChatDelivery?
+    /// A local, unsent message only: it starts a new session, and the turns it gives a group. A resend needs both.
+    public var localNewTask: Bool?
+    public var localBudget: Int?
     /// user, queued: what the message waits for. `terminal`: a terminal holds the thread and the message goes out
     /// when it lets go (host `cards/resume.rs`). Nil otherwise, and from an older host.
     public var waitsFor: String?
@@ -206,6 +214,35 @@ public struct EntryPerson: Codable, Hashable, Sendable, ExpressibleByStringLiter
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(id, forKey: .id)
         try c.encodeIfPresent(name, forKey: .name)
+    }
+}
+
+/// The group routine an agent's room message came from: its id and name when it ran, and the run's id. Read leniently,
+/// so an odd stamp leaves the message whole and draws no routine line.
+public struct EntryRoutine: Codable, Hashable, Sendable {
+    public var id: String?
+    public var name: String?
+    public var run: String?
+
+    public init(id: String?, name: String?, run: String? = nil) {
+        self.id = id
+        self.name = name
+        self.run = run
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, run }
+
+    public init(from decoder: Decoder) throws {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c?.decodeIfPresent(String.self, forKey: .id)) ?? nil
+        name = (try? c?.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        run = (try? c?.decodeIfPresent(String.self, forKey: .run)) ?? nil
+    }
+
+    /// The name the chat draws under the message; nil when the stamp has no id or no name.
+    public var shownName: String? {
+        guard let id, !id.isEmpty, let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 }
 

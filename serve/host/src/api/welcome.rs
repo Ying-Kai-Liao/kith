@@ -115,10 +115,20 @@ fn finish(owner: Option<&str>, items: &[Value], starters: &[String]) -> Value {
     out
 }
 
-/// The first non-empty line of a description, cut to [`MAX_LINE`] characters.
+/// The first non-empty line of a description, in at most [`MAX_LINE`] characters: a longer one is cut after a whole word,
+/// with an ellipsis (inside the word only when the first word alone is too long).
 pub(crate) fn one_line(description: &str) -> String {
     let line = description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-    line.chars().take(MAX_LINE).collect()
+    // Where the ellipsis would go: the last of the MAX_LINE characters.
+    let Some((end, next)) = line.char_indices().nth(MAX_LINE - 1) else { return line.to_owned() };
+    if line[end..].chars().nth(1).is_none() {
+        return line.to_owned();
+    }
+    let head = &line[..end];
+    // A head that stops right before a space already ends a word.
+    let words = if next.is_whitespace() { head } else { head.rfind(char::is_whitespace).map_or("", |i| &head[..i]) };
+    let words = words.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '，' | '、'));
+    format!("{}…", if words.is_empty() { head } else { words })
 }
 
 /// An agent's starters from its folder: the package is `role/` when it has an agent.md, else the folder itself.
@@ -260,6 +270,23 @@ mod tests {
     fn a_description_is_one_short_line() {
         assert_eq!(one_line("\n  Keeps the house\nmore"), "Keeps the house");
         assert_eq!(one_line("").len(), 0);
-        assert_eq!(one_line(&"z".repeat(500)).chars().count(), MAX_LINE);
+        assert_eq!(one_line(&"z".repeat(500)), format!("{}…", "z".repeat(MAX_LINE - 1)));
+    }
+
+    #[test]
+    fn a_long_description_is_cut_after_a_word_with_an_ellipsis() {
+        let fits = "é".repeat(MAX_LINE);
+        assert_eq!(one_line(&fits), fits, "exactly the limit is unchanged");
+        let words = "new papers, ".repeat(30);
+        let cut = one_line(&words);
+        assert!(cut.chars().count() <= MAX_LINE);
+        // The limit falls inside "papers", so the twelfth "new" is the last whole word.
+        assert_eq!(cut, format!("{}new…", "new papers, ".repeat(11)));
+        // The cut falls in the middle of the last word, and right after it.
+        let base = "a".repeat(MAX_LINE - 8);
+        assert_eq!(one_line(&format!("{base} listed daily")), format!("{base} listed…"));
+        assert_eq!(one_line(&format!("{base}, listening")), format!("{base}…"));
+        let whole = format!("{} end", "b".repeat(MAX_LINE - 5));
+        assert_eq!(one_line(&format!("{whole} more")), format!("{whole}…"));
     }
 }

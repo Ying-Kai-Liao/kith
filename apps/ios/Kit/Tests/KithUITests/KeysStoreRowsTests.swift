@@ -36,6 +36,13 @@ private let tokenMissing = [ConnectorKey(name: "TOKEN", set: false)]
     #expect(keys.keychainEntries.isEmpty)
 }
 
+@Test func signOutIsOfferedOnlyForASignedInOAuthConnector() throws {
+    #expect(try connector("n", "Notion", auth: "signedIn").canSignOut)
+    #expect(try !connector("n", "Notion", auth: "signedOut").canSignOut)
+    #expect(try !connector("g", "GitHub", keys: tokenSet, auth: "none").canSignOut)
+    #expect(try !connector("composio-gmail", "Gmail", kind: "composio", auth: "signedIn").canSignOut)
+}
+
 @MainActor @Test func signedInOAuthWithNoHoldersIsNotInUse() throws {
     let (keys, store) = makeKeys([try connector("n", "Notion", auth: "signedIn")], available: [])
     defer { store.retire() }
@@ -107,4 +114,18 @@ private let tokenMissing = [ConnectorKey(name: "TOKEN", set: false)]
     #expect(keys.line(forService: [record("library", agents: ["ada"])]) == "Key · ada")
     #expect(keys.line(forService: [record("library", agents: [])]) == "Key · Not in use")
     #expect(keys.line(forService: [record("library", agents: ["ada"]), record("work", agents: [])]) == "Keys · library, work")
+}
+
+@MainActor @Test func serviceSiteCoversEveryShippedServiceAndIgnoresCaseAndSpaces() {
+    #expect(KeysStore.serviceSite("discord") == "discord.com")
+    #expect(KeysStore.serviceSite("Discord") == "discord.com")
+    #expect(KeysStore.serviceSite("grok") == "x.ai")
+    #expect(KeysStore.serviceSite("One Password") == "1password.com")
+    #expect(KeysStore.serviceSite("nothing-we-ship") == nil)
+}
+
+@MainActor @Test func serviceNameSpellsOnePasswordOpenRouterAndDeepSeek() {
+    #expect(KeysStore.serviceName("onepassword") == "1Password")
+    #expect(KeysStore.serviceName("openrouter") == "OpenRouter")
+    #expect(KeysStore.serviceName("deepseek") == "DeepSeek")
 }

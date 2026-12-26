@@ -46,6 +46,9 @@ public struct AgentIcon: View {
         if let name = registry.map({ "agent-\($0)" }), exists(name) { Image(name, bundle: .module) } else { Image(systemName: "terminal") }
     }
 
+    /// Whether a bundled mark exists for a registry id.
+    static func hasMark(_ registry: String) -> Bool { exists("agent-\(registry)") }
+
     private static func exists(_ name: String) -> Bool {
         UIImage(named: name, in: .module, with: nil) != nil
     }

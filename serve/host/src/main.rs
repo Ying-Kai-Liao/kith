@@ -22,6 +22,7 @@ mod chat;
 mod compat;
 mod core_front;
 mod delegation;
+mod deliver;
 mod detached;
 mod doors;
 mod engine_run;
@@ -49,6 +50,7 @@ mod prompter;
 mod remote;
 mod rename_cmd;
 mod rich_card;
+mod room_routines;
 mod routines;
 mod run_outbox;
 mod runauth;
@@ -676,6 +678,13 @@ enum KernelCmd {
     /// run may read; prints a deny decision or nothing. A launch writes this as the hook when it knows a kith binary.
     #[command(disable_help_flag = true)]
     Readfence {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// The guest tool fence (`kernel/lib/kith_toolfence.py`): the `PreToolUse` hook JSON on stdin; prints a deny decision or
+    /// nothing. A launch of a run that is not the owner's writes this as a hook with no matcher.
+    #[command(disable_help_flag = true)]
+    Toolfence {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -1841,6 +1850,21 @@ async fn main() -> Result<()> {
                 let _ = std::io::stdout().flush();
                 std::process::exit(0);
             }
+            if let KernelCmd::Toolfence { args } = &cmd {
+                // Before the account store and the core, like the read fence: it runs on every tool call of a guest run.
+                use std::io::{Read as _, Write as _};
+                if args.len() == 1 && args[0] == "--help" {
+                    println!("usage: kith kernel toolfence < hook.json");
+                    std::process::exit(0);
+                }
+                let mut stdin = Vec::new();
+                if std::io::stdin().read_to_end(&mut stdin).is_err() {
+                    stdin.clear();
+                }
+                print!("{}", kith_kernel::toolfence::run(&stdin));
+                let _ = std::io::stdout().flush();
+                std::process::exit(0);
+            }
             // Every kernel verb's notes (the accounts state, the settings migration) reach core.log, also the ones that
             // exit before `through_core`.
             kith_core::route_kernel_notes(&kernel::folders(&kith_kernel::paths::process_home()));
@@ -2064,6 +2088,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::SelfEdit { .. }
                     | KernelCmd::Steps { .. }
                     | KernelCmd::Readfence { .. }
+                    | KernelCmd::Toolfence { .. }
                     | KernelCmd::Permit { .. }
                     | KernelCmd::AccountState { .. }
                     | KernelCmd::Account { .. }

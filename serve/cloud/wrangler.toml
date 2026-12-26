@@ -72,6 +72,11 @@ ratelimits = [{ name = "REGISTER_LIMITER", namespace_id = "1003", simple = { lim
 name = "kith-cloud"
 routes = [{ pattern = "api.kithbot.app", custom_domain = true }, { pattern = "kithbot.app", custom_domain = true }]
 workers_dev = false
+# KITH_IOS_URL is the iPhone address for a public store page (apps.apple.com) on /download, /p/ and invite pages. Add it
+# to these vars once one exists. Unset for now.
+# The TestFlight address goes in the secret KITH_IOS_INVITE_URL, shown only on live /i/ invite pages, never on /download
+# or /p/: `npx wrangler secret put KITH_IOS_INVITE_URL --env kith`. It is a secret, not a var, because vars are in this
+# public repo.
 vars = { CLERK_ISSUER = "https://clerk.kithbot.app", WEB_ORIGINS = "https://kithbot.app" }
 d1_databases = [{ binding = "DB", database_name = "kith", database_id = "1afedb14-ed5c-488c-af33-901e9aa0d123", migrations_dir = "migrations" }]
 durable_objects.bindings = [{ name = "RELAY", class_name = "ComputerRelay" }]

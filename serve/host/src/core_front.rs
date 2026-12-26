@@ -596,6 +596,10 @@ const CORE_CALL_METHODS: &[&str] = &[
     "people.secretShare",
     "people.secretBrowser",
     "people.agentAccess",
+    // `kith-auth routines`: the owner's switch on one share
+    "people.routines",
+    // `kith-auth ledger --rm`, see `ROUTED_WRITES`
+    "people.removeGrant",
     // `kith people grant`, see `ROUTED_WRITES`; `people.revoke` above is the mirror's and takes the same call
     "people.grant",
     // `kith schedule` once the schedules are the core's (bin/kith, kernel/lib/kith_sched_core.py): the reads, the edits of a
@@ -686,6 +690,10 @@ const ROUTED_WRITES: &[&str] = &[
     "people.secretShare",
     "people.secretBrowser",
     "people.agentAccess",
+    // `kith-auth routines`: the owner's switch on one share
+    "people.routines",
+    // `kith-auth ledger --rm`: it only takes away, but only the daemon runs it
+    "people.removeGrant",
     // `kith people grant` (kernel/lib/kith_people_access.py): a write that widens access, so it needs `viaSwitch`
     "people.grant",
 ];

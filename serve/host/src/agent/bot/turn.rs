@@ -38,7 +38,19 @@ impl Actor {
             (Some(m), Some(r)) => Some(format!("{m}\n\n{r}")),
             (m, r) => m.or(r),
         };
-        Ok(self.compose_hq(text, recalled))
+        let prompt = self.compose_hq(text, recalled);
+        Ok(match self.too_old_in_own_chat() {
+            Some(note) => format!("{prompt}\n\n{note}"),
+            None => prompt,
+        })
+    }
+
+    /// The note for a person's 1:1 turn whose launch leaves older files out (`hq::split_chat_files`). A room turn's
+    /// prompt carries its own (`chat::group`), and the owner's run is named no files.
+    fn too_old_in_own_chat(&self) -> Option<&'static str> {
+        let person = self.cfg.person.as_deref().filter(|_| self.memory_room().is_none())?;
+        let files = crate::agent::hq::split_chat_files(&self.hub.store, &self.cfg.id, person);
+        (!files.too_old.is_empty()).then(crate::chat::group::too_old_note)
     }
 
     /// A start the terminal's hold refused: the owner's own messages go to the wake queue, quietly (no notice, not
@@ -83,31 +95,10 @@ impl Actor {
         let stopping = |c: &Cmd| matches!(c, Cmd::Stop | Cmd::Shutdown);
         let cancelled = self.deferred.iter().any(stopping);
         if !cancelled && let Some(mut rx) = self.cmd_rx.take() {
-            let mut open = true;
-            let mut arrived = Vec::new();
-            let mut finished = None;
-            {
+            let (finished, arrived) = {
                 let start = self.start_turn_inner(lane, entry_ids, text, hidden, done_tx);
-                tokio::pin!(start);
-                loop {
-                    tokio::select! {
-                        result = &mut start => {
-                            finished = Some(result);
-                            break;
-                        }
-                        cmd = rx.recv(), if open => match cmd {
-                            Some(cmd) => {
-                                let stop = stopping(&cmd);
-                                arrived.push(cmd);
-                                if stop {
-                                    break;
-                                }
-                            }
-                            None => open = false,
-                        },
-                    }
-                }
-            }
+                defer_while(start, &mut rx, stopping).await
+            };
             self.cmd_rx = Some(rx);
             self.deferred.extend(arrived);
             if let Some(result) = finished {
@@ -526,6 +517,10 @@ impl Actor {
                     if let Some(conversation) = &g.conversation {
                         e.data["conversation"] = conversation.clone().into();
                     }
+                    // A group routine's answer names its run: the room shows it as the routine's, and the repair finds it.
+                    if let Some(routine) = &g.routine {
+                        e.data["routine"] = routine.stamp();
+                    }
                     e.data["epoch"] = g.epoch.into();
                     if !crate::chat::group::current(&self.hub.store, &g.lane, g.epoch) {
                         e.data["late"] = true.into();
@@ -579,12 +574,29 @@ impl Actor {
                 let tail = self.exit_tail.take().filter(|t| !t.is_empty());
                 if let Some(text) = self.exhausted.take() {
                     // Every account for this agent is out of usage: say who and until when, not the adapter's error.
+                    // A person or a room reads no account.
+                    let text = if self.cfg.person.is_some() {
+                        tracing::warn!(bot = %self.cfg.id, error = %text, "out of usage");
+                        text.for_person()
+                    } else {
+                        text.to_string()
+                    };
                     self.notice(&text, NoticeStyle::Info);
                 } else if self.throttle(done) {
                     self.notice(THROTTLED, NoticeStyle::Info);
                 } else if !self.invite_sign_in(e) {
                     let detail = tail.map(|t| format!("\n\n{}", acp::truncate(&t, 1200))).unwrap_or_default();
-                    self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    if self.cfg.person.is_some() {
+                        // As for a failed start: the error and the adapter's last words stay in the host log.
+                        tracing::warn!(bot = %self.cfg.id, error = format!("{e:#}{detail}"), "the agent failed");
+                        self.tell_person(NoticeStyle::Error, |owner| {
+                            format!(
+                                "The agent couldn't finish. Try again in a moment; if it keeps happening, tell {owner}."
+                            )
+                        });
+                    } else {
+                        self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);
+                    }
                 }
             }
             (_, "cancelled") | (Err(_), _) => self.notice("Stopped.", NoticeStyle::Info),
@@ -593,11 +605,23 @@ impl Actor {
             (_, "refusal") => self.notice("The agent declined to continue.", NoticeStyle::Info),
             _ => {}
         }
+        let routine_entry = reply_entry.clone();
         if let (Some(id), Some(text), "end_turn", false) = (reply_entry, &final_text, stop_reason.as_str(), stopped) {
             self.start_reply_card(id, text);
         }
         let failure = done.as_ref().err().filter(|_| !self.stop_requested);
         let failed = failure.is_some();
+        if let Some(start) = self.active_group.as_ref().and_then(|g| g.routine.as_ref()) {
+            // An answer it posted is the run's result, however the agent stopped after it.
+            let why = if failed {
+                Some("The agent failed.".to_owned())
+            } else if routine_entry.is_none() && stop_reason != "end_turn" {
+                Some(format!("The agent stopped before it answered ({stop_reason})."))
+            } else {
+                None
+            };
+            start.finished(&self.hub, stopped, why.as_deref(), routine_entry.as_deref());
+        }
         self.report_turn(stopped, failure, &stop_reason);
         if routine {
             let (status, detail) = if self.routine_timed_out {
@@ -817,3 +841,64 @@ impl std::fmt::Display for StartCancelled {
 }
 
 impl std::error::Error for StartCancelled {}
+
+/// Runs `start`, taking commands off `rx` meanwhile: they are not acted on but handed back, in order, to be handled
+/// after it. Only a `stopping` one ends the wait early (then there is no result). This is what puts a
+/// [`Cmd::RecheckProject`] that arrives during a launch behind it: the launch read the person's access before the cut,
+/// the prompt goes, and the recheck then compares with the access as it is now (`recheck_project`). Every read of the
+/// access and the prompt send are inside one start, so no cut slips between them.
+async fn defer_while<R>(
+    start: impl Future<Output = R>,
+    rx: &mut mpsc::UnboundedReceiver<Cmd>,
+    stopping: impl Fn(&Cmd) -> bool,
+) -> (Option<R>, Vec<Cmd>) {
+    let mut open = true;
+    let mut arrived = Vec::new();
+    tokio::pin!(start);
+    loop {
+        tokio::select! {
+            result = &mut start => return (Some(result), arrived),
+            cmd = rx.recv(), if open => match cmd {
+                Some(cmd) => {
+                    let stop = stopping(&cmd);
+                    arrived.push(cmd);
+                    if stop {
+                        return (None, arrived);
+                    }
+                }
+                None => open = false,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod defer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_recheck_sent_during_a_start_waits_for_the_start_and_comes_after_it() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let started = std::sync::atomic::AtomicBool::new(false);
+        let start = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
+            "prompt sent"
+        };
+        tx.send(Cmd::RecheckProject).unwrap();
+        let (done, arrived) = defer_while(start, &mut rx, |c| matches!(c, Cmd::Stop)).await;
+        assert_eq!(done, Some("prompt sent"), "the start ran to its end first");
+        assert!(started.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(arrived.as_slice(), [Cmd::RecheckProject]), "and the recheck is handed back to run after it");
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_wait_and_keeps_what_arrived_before_it_in_order() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(Cmd::RecheckProject).unwrap();
+        tx.send(Cmd::Stop).unwrap();
+        let (done, arrived) = defer_while(std::future::pending::<()>(), &mut rx, |c| matches!(c, Cmd::Stop)).await;
+        assert!(done.is_none());
+        assert!(matches!(arrived.as_slice(), [Cmd::RecheckProject, Cmd::Stop]));
+    }
+}

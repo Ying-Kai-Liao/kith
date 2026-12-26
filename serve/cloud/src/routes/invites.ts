@@ -1,6 +1,7 @@
 // Invites and memberships. The Mac (Sig(host)) posts an invite it made, an account accepts it, and the cloud
 // records "account X is a member of computer Y". The host decides what that means; the cloud can only remove access.
 
+import type { Env } from "../index";
 import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
 import { ApiError, audit, body, host, notify, optStr, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
@@ -97,6 +98,22 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
 }
 
 /**
+ * The state an invite is in at `now`, with its sealed preview: the one rule the preview route and the /i/ page (which
+ * shows the invite's iPhone link only while it is live) both read. Null when no such invite belongs to that computer.
+ */
+export async function inviteStateOf(env: Env, computerId: string, inviteId: string, now: number): Promise<Responses["invitePreview"] | null> {
+  const row = await env.DB.prepare(
+    "SELECT expires_at, accepted_by, revoked_at, preview_nonce, preview_ct FROM invites WHERE invite_id = ? AND computer_id = ?",
+  )
+    .bind(inviteId, computerId)
+    .first<InviteRow>();
+  if (!row) return null;
+  const state = row.accepted_by ? "used" : row.revoked_at ? "cancelled" : row.expires_at <= now ? "expired" : "live";
+  const preview = row.preview_nonce && row.preview_ct ? { nonce: row.preview_nonce, ct: row.preview_ct } : null;
+  return { state, preview };
+}
+
+/**
  * `GET /v1/invites/:computerId/:inviteId/preview`: what the /i/ page and the app show before sign-in. Unauthenticated, so
  * it answers the state and the sealed preview and nothing else (no person, hash or email); only the token's holder can
  * open the preview. Limited per IP like the other public routes (HOOK_LIMITER's budget, its own key).
@@ -107,15 +124,9 @@ export async function invitePreview(c: Ctx, [computerId, inviteId]: string[]): P
     if (!(await c.env.HOOK_LIMITER.limit({ key: `invite-preview|${ip}` })).success) throw new ApiError("rateLimited");
   }
   if (!COMPUTER_ID.test(computerId!) || !INVITE_ID.test(inviteId!)) throw new ApiError("notFound");
-  const row = await c.env.DB.prepare(
-    "SELECT expires_at, accepted_by, revoked_at, preview_nonce, preview_ct FROM invites WHERE invite_id = ? AND computer_id = ?",
-  )
-    .bind(inviteId, computerId)
-    .first<InviteRow>();
-  if (!row) throw new ApiError("notFound");
-  const state = row.accepted_by ? "used" : row.revoked_at ? "cancelled" : row.expires_at <= c.now ? "expired" : "live";
-  const preview = row.preview_nonce && row.preview_ct ? { nonce: row.preview_nonce, ct: row.preview_ct } : null;
-  return { state, preview };
+  const found = await inviteStateOf(c.env, computerId!, inviteId!, c.now);
+  if (!found) throw new ApiError("notFound");
+  return found;
 }
 
 export async function hostRevokeInvite(c: Ctx, [inviteId]: string[]): Promise<Responses["hostRevokeInvite"]> {
@@ -191,7 +202,7 @@ const personRevoked = (o: ContactOutcome | null): Responses["hostRevokePerson"] 
  * `GET /v1/host/state` lists it under `revoked` and the Mac sets the person's revoked state in its own kith-auth.
  * Revoking again is a no-op that still tells the Macs.
  *
- * When the owner is the one whose invite made the contact with this account, the revoke is a pause by default: one batch
+ * When the owner has a contact with this account (whoever added whom: a connection is mutual), the revoke is a pause by default: one batch
  * does the revocation row and every cut and the contact stays live, so a host from before contacts can never end a chat.
  * Only `mode: "remove"` ends it, naming the epoch the host saw (§2.4, §2.6). A stale epoch or pause generation changes
  * nothing and says so.
@@ -201,10 +212,10 @@ export async function hostRevokePerson(c: Ctx): Promise<Responses["hostRevokePer
   const contact = await contactBetween(c.env, owner, userId);
   // A remove ends the pair's contact whichever side made it (the owner's own end: the other side's Mac is told too).
   if (contact && mode === "remove") return personRevoked(await endContact(c, contact, epoch!, `computer:${computerId}`, owner));
-  // A pause is only for a contact the owner made (a host from before codes sends no mode: it never ends one).
-  const mine = contact && contact.inviter_user_id === owner ? contact : null;
+  // A connection is mutual: a pause on either side of a contact is that owner's own (their row, cutting only their
+  // computers), whoever added whom. A host from before codes sends no mode: it never ends one.
   // No mode (a host from before 4a) is a pause that ignores the generation; it can never end a contact.
-  if (mine) return personRevoked(await pauseContact(c, mine, mode === null ? null : pgen, `computer:${computerId}`));
+  if (contact) return personRevoked(await pauseContact(c, contact, mode === null ? null : pgen, `computer:${computerId}`, owner));
   // The row first: an accept that races this either lands before (and its membership is cut below) or sees the row.
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) VALUES (?, ?, ?)").bind(owner, userId, c.now),
@@ -229,13 +240,13 @@ export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevok
   // revocation rows (both directions, C-R) are never deleted by the raw path below.
   if (contact && !contact.live && contact.ender_user_id !== null && contact.ender_user_id !== owner) throw new ApiError("forbidden", "Only the person who removed this contact can bring it back");
   if (contact && mode === "remove") return personRevoked(await undoContact(c, contact, epoch!, actor, owner));
-  if (contact && (contact.inviter_user_id === owner || !contact.live)) {
+  if (contact) {
     // What is being undone is said by the request, never guessed from the contact's state or from which fields are there:
     // a second copy of an undo that finds the contact live must not run as a resume (§2.4).
-    if (mode === "pause") return personRevoked(await resumeContact(c, contact, pgen!, actor));
+    if (mode === "pause") return personRevoked(await resumeContact(c, contact, pgen!, actor, owner));
     // A host from before 4a: the epoch ended now, or when live an ungated resume. It reads only the HTTP status, so a
     // refusal is an error, never a 200 with ok:false (it would run its local undo anyway).
-    const out = contact.live ? await resumeContact(c, contact, null, actor) : await undoContact(c, contact, contact.epoch, actor, owner);
+    const out = contact.live ? await resumeContact(c, contact, null, actor, owner) : await undoContact(c, contact, contact.epoch, actor, owner);
     if (out.status === "staleEpoch" || out.status === "stalePause" || out.status === "removed") throw new ApiError(out.status);
     return personRevoked(out);
   }
@@ -415,9 +426,12 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
   const P = [membershipId, computerId, u.userId, c.now, op];
   const run = (sql: string) => c.env.DB.prepare(sql).bind(...P);
   const guard = "EXISTS (SELECT 1 FROM memberships WHERE membership_id = ?1 AND left_op = ?5)";
-  // A late copy naming an older membership of a person who was re-shared since must not cut the new one: the rest only
-  // runs when the caller holds no other live membership here.
-  const alone = `NOT EXISTS (SELECT 1 FROM memberships WHERE computer_id = ?2 AND user_id = ?3 AND revoked_at IS NULL AND membership_id != ?1)`;
+  // A late copy naming an older membership of a person who was re-shared since must not end the new one: the rest only
+  // runs when the caller holds no newer membership here they have not left. Cut or not: a pause cuts the newer one too,
+  // and the owner's resume must find its grants still labelled `membershipRevoked`. An older one an owner cut is no
+  // reason to stop: leaving the newest is the person's own end.
+  const alone = `NOT EXISTS (SELECT 1 FROM memberships o WHERE o.computer_id = ?2 AND o.user_id = ?3 AND o.left_at IS NULL
+    AND o.membership_id != ?1 AND (o.created_at, o.rowid) > (SELECT created_at, rowid FROM memberships WHERE membership_id = ?1))`;
   const mine = "(SELECT id FROM devices WHERE owner_user_id = ?3)";
   const [left] = await c.env.DB.batch([
     run(
@@ -438,8 +452,8 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
       `UPDATE invites SET revoked_at = ?4
        WHERE computer_id = ?2 AND for_user = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND ${alone} AND ${guard}`,
     ),
-    // A leave that named an older membership while a newer live one exists was only marking the old row for the restore
-    // guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
+    // A leave that named an older membership while a newer one exists (live or paused) was only marking the old row for
+    // the restore guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
     run(`UPDATE memberships SET left_acked_at = ?4 WHERE membership_id = ?1 AND NOT ${alone} AND ${guard}`),
     run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?3, 'membership.leave', ?1, 'ok', ?4 WHERE ${guard}`),
   ]);

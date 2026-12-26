@@ -502,3 +502,81 @@ fn revoked_held_and_unreadable_people_still_refuse_the_room() {
         assert!(room_grant_in("scout", &[broken], author).is_err());
     }
 }
+
+// ---- `KITH_ROOM_AUTHOR=*`: a scheduled run nobody seated asked for
+
+#[test]
+fn nobody_seated_asked_is_never_wider_than_any_seated_persons_turn() {
+    let sam = guest("sam", "acceptEdits", &[], &[], &["a", "b"], &[], &["x.com"]);
+    let ann = guest("ann", "default", &["t"], &[], &["b", "c"], &[], &[]);
+    let nobody = |b: &[Value]| grant_in("scout", b, Asked::Nobody).unwrap();
+    let both = nobody(&[sam.clone(), ann.clone()]);
+    for author in [0, 1] {
+        let theirs = room_grant_in("scout", &[sam.clone(), ann.clone()], Some(author)).unwrap();
+        assert!(both.deny.len() >= theirs.deny.len(), "{author}");
+    }
+    assert_eq!(both.mode, "default");
+    assert_eq!(both.deny, ["t"]);
+    assert_eq!(both.domains, Vec::<String>::new());
+}
+
+#[test]
+fn nobody_seated_asked_is_a_seated_persons_grant_when_one_other_asked() {
+    // one seat who is given the agent: a turn nobody asked for is that seat's grant, as another's turn is
+    let jas = given("jas");
+    let g = grant_in("scout", std::slice::from_ref(&jas), Asked::Nobody).unwrap();
+    let a = grant_in("scout", &[jas, given("ann")], Asked::Seat(1)).unwrap();
+    assert_eq!((g.mode, g.trusted), (a.mode, a.trusted));
+}
+
+#[test]
+fn nobody_seated_asked_narrows_a_person_who_lacks_the_agent_and_never_skips_them() {
+    // the owner's turn under keep skips jas (no narrowing); a scheduled run reads her as the reader
+    let owner = room_grant_in("scout", &[lacking("jas", false)], None).unwrap();
+    assert_eq!(owner.mode, "acceptEdits");
+    let g = grant_in("scout", &[lacking("jas", false)], Asked::Nobody).unwrap();
+    assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
+    assert!(g.jobs.is_empty() && g.doors.is_empty() && g.read.is_empty() && g.helpers.is_empty());
+    // with someone who has the agent, jas still narrows it, whatever the keep/drop setting
+    let sam = guest("sam", "acceptEdits", &[], &[], &[], &[], &[]);
+    let g = grant_in("scout", &[sam, lacking("jas", false)], Asked::Nobody).unwrap();
+    assert_eq!(g.mode, "default");
+    // nothing seated is no launch, as for the owner
+    assert!(grant_in("scout", &[], Asked::Nobody).is_err());
+}
+
+#[test]
+fn nobody_seated_asked_still_refuses_revoked_held_and_unreadable_people() {
+    let revoked =
+        json!({"person": "x", "owner": false, "allowed": false, "held": false, "why": "revoked"});
+    let held = json!({"person": "x", "held": true});
+    assert!(grant_in("scout", &[revoked], Asked::Nobody).is_err());
+    assert!(grant_in("scout", &[held], Asked::Nobody).is_err());
+    assert!(grant_in("scout", &[json!("junk")], Asked::Nobody).is_err());
+}
+
+#[test]
+fn the_star_is_never_a_seat() {
+    let ctx = secrets::Ctx::from_process(std::path::Path::new("/nonexistent"));
+    let err = launch_answer(&ctx, "scout", "room-g-1", "g", "ann,*", "*").unwrap_err();
+    assert!(err.to_string().contains("not a person"), "{err}");
+    let err = launch_answer(&ctx, "scout", "room-g-1", "g", "ann", "*").unwrap_err();
+    assert!(!err.to_string().contains("not in the room"), "{err}");
+}
+
+// The real kith-auth resolve behind `Renamed` does not run on the windows runner.
+#[cfg(unix)]
+#[test]
+fn nobody_seated_asked_spends_no_cap() {
+    let home = Renamed::new("star-cap", Some(json!({"budget": "5"})));
+    let a = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "*").unwrap();
+    assert!(
+        a.get("budget").is_none()
+            && a.get("person_budget").is_none()
+            && a.get("person_was").is_none()
+    );
+    assert_eq!(a["mode"], "default");
+    // her own turn does carry it
+    let a = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "jas").unwrap();
+    assert_eq!(a["budget"], "5");
+}

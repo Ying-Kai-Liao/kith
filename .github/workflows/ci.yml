@@ -70,7 +70,7 @@ jobs:
       # scripts/ci/main-proved.sh asks for the batch PR's ci run.
       actions: read
     outputs:
-      # The heavy tier (macOS builds, all e2e, guest-linux) runs on everything but a pull request. A pull request
+      # The heavy tier (macOS builds, the desktop and bot e2e, guest-linux; host-e2e is not in it) runs on everything but a pull request. A pull request
       # runs it when it is ready (non-draft) and carries the ci:full label. Ordinary drafts stay cheap-only.
       # The flow reviewer's batch PR (head ref flow/batch-<sha>) is heavy on its own `ci` run, whatever its label or draft
       # state, so the batch is checked by that one run and needs no workflow_dispatch beside it. Other flow/ branches stay light.
@@ -477,6 +477,9 @@ jobs:
               - 'serve/host/src/remote/members.rs'
               - 'serve/cloud/src/routes/invites.ts'
               - 'serve/cloud/src/routes/host.ts'
+              - 'serve/cloud/src/routes/contacts.ts'
+              - 'serve/host/src/store/share.rs'
+              - 'serve/host/src/store/suspended.rs'
             # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'
@@ -852,6 +855,7 @@ jobs:
               Install drain check|kernel/tests/kith-install-drain-check
               Install gate check (install.sh asks the new release for cutover status --require before cli/current moves)|kernel/tests/kith-install-gate-check
               Agent dirs check|kernel/tests/kith-agent-dirs-check
+              Inbox dirs check (the owner's run writes its inbox: folder, a guest's never)|kernel/tests/kith-inbox-dirs-check
               Market check|kernel/tests/kith-market-check
               Cutover check|kernel/tests/kith-cutover-check
               Serve launch check|kernel/tests/kith-serve-launch-check
@@ -1066,8 +1070,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-latest
     # A full run is ~154 min of rows in one piece (the kill rows' liveness checks and the always rows are the bulk), so it runs
-    # as 6 shards (verification/revoke/run.sh --shard I/6): every row exactly once, the slow ones spread, the slowest
-    # (switched-always-kill NoLiveProc, ~25 min liveness alone) on shard 6 by itself. A leg re-runs on its own.
+    # as 6 shards (verification/revoke/run.sh --shard I/6): every row exactly once, the slow ones (every passing NoLiveProc
+    # row among them) spread, the slowest (switched-always-kill NoLiveProc, ~25 min liveness alone) on shard 6 by itself.
+    # A leg re-runs on its own. A leg near 60 min means a slow row is not marked heavy in shard_rows: fix that, not the timeout.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1538,6 +1543,20 @@ jobs:
             fi
           done
           [ "$failed" = 0 ] || { echo "$failed check(s) failed, see the ::error lines above"; exit 1; }
+      # The real Claude Code and the adapter the host runs it through, pinned: what a request carries is theirs to decide,
+      # against a fake API on localhost (no login, no model). The sandbox of a guest's run needs bubblewrap and socat.
+      - name: Guest context check (Claude Code 2.1.355, bash and Rust launches, the ACP adapter)
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          npm install --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.355 @agentclientprotocol/claude-agent-acp@0.119.2
+          for on in off on; do
+            echo "::group::KITH_LAUNCH_EXEC=$on"
+            KITH_LAUNCH_EXEC=$on CLAUDE_BIN="$RUNNER_TEMP/claude/node_modules/.bin/claude" \
+              KITH_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-guest-context-check \
+              --adapter "$RUNNER_TEMP/claude/node_modules/@agentclientprotocol/claude-agent-acp"
+            echo "::endgroup::"
+          done
 
   # Builds every test binary once and ships them as a nextest archive, so the shards below only run tests.
   host-build:
@@ -1626,6 +1645,7 @@ jobs:
               Run kind check, launch-exec on (the one-shot in one process)|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-run-kind-check
               Terminal flags check, launch-exec on (the terminal in one process)|KITH_LAUNCH_EXEC=on KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-terminal-flags-check
               kith-launch-engines-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-launch-engines-check
+              kith-inbox-dirs-check, Rust launch|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-inbox-dirs-check
               kith-auth-mixed-race-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-auth-mixed-race-check
               kith-account-state-switch-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-account-state-switch-check
               kith-agent-set-check|KITH_DIFFTEST_BIN="$PWD/serve/host/target/debug/kith" kernel/tests/kith-agent-set-check
@@ -1810,13 +1830,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: sh scripts/ci/host-kernel-tests.sh check
 
-  # The slow integration tests (tests/*.rs, each spawns a real kith-serve and python fixtures) in three shards
-  # (heavy tier). The test binaries bake in absolute paths (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_kith-serve), so the
+  # The slow integration tests (tests/*.rs, each spawns a real kith-serve and python fixtures) in three shards. They run
+  # on every host_core change, a pull request included, not only in the heavy tier: they are Linux-only and each shard
+  # takes about 3 minutes from the archive host-build made, and a pull request that skipped them (#2125) left main red.
+  # The test binaries bake in absolute paths (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_kith-serve), so the
   # archive is unpacked into serve/host/target, where it was built.
   host-e2e:
     name: host-e2e (${{ matrix.shard }}/3)
     needs: [changes, host-build]
-    if: needs.changes.outputs.host_core == 'true' && needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.host_core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

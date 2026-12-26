@@ -268,6 +268,11 @@ public extension HostClient {
         let _: Empty = try await call("removeConnector", ["id": id])
     }
 
+    /// Forgets this computer's sign-in of an OAuth connector and keeps it installed (owner-only `connectorSignOut`).
+    func connectorSignOut(_ id: String) async throws {
+        let _: Installed = try await call("connectorSignOut", ["id": id])
+    }
+
     func composioStatus() async throws -> ComposioStatus { try await call("composioStatus") }
 
     /// Checks the key with Composio before keeping it; an empty key forgets Composio.

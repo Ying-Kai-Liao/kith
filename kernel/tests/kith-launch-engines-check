@@ -2,8 +2,8 @@
 # kith-launch-engines-check — `kith <agent> --launch-json` for every engine (docs/plans/one-bot-model.md A2b-2): claude and
 # codex print what they always printed (golden: kernel/tests/fixtures/launch-claude.json, launch-codex.json; UPDATE_GOLDEN=1
 # rewrites them, only from a base whose output is the intended one), another ACP engine (a fake `gemini`) prints the engine
-# and acp keys the host starts it with, and a run for anyone but the owner is refused unless the engine can hold the
-# guest rules. Throwaway HOME / KITH_HOME; fake engines only.
+# and acp keys the host starts it with, and a run for anyone but the owner of an engine that can't hold the guest rules
+# runs on the agent's guest engine (Claude Code) instead. Throwaway HOME / KITH_HOME; fake engines only.
 #
 #   kernel/tests/kith-launch-engines-check     a few seconds; prints each check, exits 1 when one fails
 #   KITH_DIFFTEST_BIN=/path/to/kith            also the cases that need the Rust program (kith kernel engines)
@@ -128,16 +128,16 @@ check "an unknown engine is an error, never a silent wrong launch" "[ $rc != 0 ]
 
 "$AUTH" person sam name=Sam >/dev/null 2>&1
 for a in cl cx gm; do "$AUTH" member $a sam mode=default >/dev/null 2>&1; done
-# Guests: an agent whose engine has no hooks is not refused to its guests on the Rust launch: their run is switched to Claude
-# (launch/guest_engine.rs, with a line saying so). The Python launch is the rollback path and still refuses with 3.
+# Guests: an agent whose engine has no hooks is not refused to its guests: their run is switched to Claude, with a line saying
+# so, on the Rust launch (launch/guest_engine.rs) and on the script's alike (the host's claimed turns run the script).
 (cd "$T/home" && KITH_PERSON=sam "$KITH" gm --launch-json >"$T/out" 2>"$T/err"); rc=$?
 [ $HAVE = 1 ] && check "guest run on gemini is switched to Claude Code" "[ $rc = 0 ] && grep -q 'runs on Claude Code' '$T/err' && grep -q '\"provider\": \"claude\"' '$T/out'"
 (cd "$T/home" && KITH_PERSON=sam "$KITH" cx --launch-json >"$T/out" 2>"$T/err"); rc=$?
-if [ -n "$BIN" ]; then
-  check "guest run on codex is switched to Claude Code" "[ $rc = 0 ] && grep -q 'runs on Claude Code' '$T/err' && grep -q '\"provider\": \"claude\"' '$T/out'"
-else
-  check "guest run on codex is refused, exit 3 (the Python launch)" "[ $rc = 3 ] && grep -q 'anyone but the owner' '$T/err'"
-fi
+check "guest run on codex is switched to Claude Code" "[ $rc = 0 ] && grep -q 'runs on Claude Code' '$T/err' && grep -q '\"provider\": \"claude\"' '$T/out'"
+(cd "$T/home" && KITH_CORE=python KITH_PERSON=sam "$KITH" cx --launch-json >"$T/out" 2>"$T/err"); rc=$?
+check "guest run on codex is switched to Claude Code on the script too (KITH_CORE=python)" "[ $rc = 0 ] && grep -q 'runs on Claude Code' '$T/err' && grep -q '\"provider\": \"claude\"' '$T/out'"
+(cd "$T/home" && KITH_CORE=python "$KITH" cx --launch-json >"$T/out" 2>"$T/err"); rc=$?
+check "the owner's run of the same agent stays on codex (KITH_CORE=python)" "[ $rc = 0 ] && ! grep -q 'runs on Claude Code' '$T/err' && grep -q '\"provider\": \"codex\"' '$T/out'"
 (cd "$T/home" && KITH_PERSON=sam "$KITH" cl --launch-json >/dev/null 2>"$T/err"); rc=$?
 check "guest run on claude still starts" "[ $rc = 0 ]"
 if [ -n "$BIN" ]; then

@@ -1262,17 +1262,58 @@ async fn a_rooms_project_reaches_the_kernel_as_shared_only_when_every_person_in_
     let group = group["bot"]["id"].as_str().unwrap().to_owned();
     let last_projects = |s: &Setup| s.launches().pop().expect("a launch")["room_projects"].as_str().map(str::to_owned);
 
-    // The room works in alpha, which kim does not have shared: the member runs there, the kernel is not told to load its files.
+    // The room works in alpha, which kim does not have shared: the member's run does not start there (it would read
+    // kim's files as sam's cwd) but in the bot's own folder, and it is told only what every person has shared.
     s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
     s.host.reply(&group, "first").await;
-    let launches = s.launches_in(&s.dir("alpha"));
-    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
-    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
+    assert!(s.launches_in(&s.dir("alpha")).is_empty(), "the member does not run in alpha: {:?}", s.launches());
+    let launches = s.launches_in(&s.home);
+    assert!(!launches.is_empty(), "the member runs in the bot's own folder: {:?}", s.launches());
+    assert!(!launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
     assert_eq!(last_projects(&s).as_deref(), Some("beta"), "only what every person has shared, not alpha");
 
-    // Every person has it: now it is listed.
+    // Every person has it: now the member runs in it, and it is listed.
     s.host.restart(people(r#"["alpha","beta"]"#, r#"["alpha","beta"]"#)).await;
     s.house().await;
     s.host.reply(&group, "second").await;
+    let launches = s.launches_in(&s.dir("alpha"));
+    assert!(!launches.is_empty(), "the member runs in the room's project: {:?}", s.launches());
+    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
     assert_eq!(last_projects(&s).as_deref(), Some("alpha,beta"));
+}
+
+/// A person row with no project shared, as the host writes it (see [`stay`]).
+fn person_row(s: &Setup, person: &str) {
+    let db = rusqlite::Connection::open(s.host.home.join("serve.db")).unwrap();
+    db.execute(
+        "INSERT INTO people(person_id, name, projects, created_at) VALUES(?1, ?1, '[]', 0)
+         ON CONFLICT(person_id) DO UPDATE SET projects = '[]'",
+        [person],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_rooms_project_is_shared_with_the_people_in_it_without_an_individual_share() {
+    let home = std::env::temp_dir().join(format!("kith-hq-e2e-{}", uuid::Uuid::new_v4()));
+    let auth = home.join("auth.json").to_string_lossy().into_owned();
+    let s = start_in("instructions_agent.py claude", home, &[("KITH_AUTH", &auth), ("STUB_AUTH_ALLOW", "ann")]).await;
+    s.register_projects();
+    let house_bot = s.house().await;
+    let house = house_bot["id"].as_str().unwrap().to_owned();
+    let name = house_bot["name"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    // ann has nothing shared with her one by one, and is in the room.
+    person_row(&s, "ann");
+    stay(&s, &group, "ann", 1, None);
+    s.host.call("setRoomProject", json!({"room": group, "project": "alpha"})).await;
+
+    s.host.reply(&group, &format!("@{name} work on alpha")).await;
+    settled(&s).await;
+    let launches = s.launches_in(&s.dir("alpha"));
+    assert!(!launches.is_empty(), "the room's project is the person's in the room: {:?}", s.launches());
+    assert!(launches.last().unwrap()["args"].as_array().unwrap().iter().any(|a| a == "alpha"));
+    assert_eq!(s.launches().pop().expect("a launch")["room_projects"].as_str(), Some("alpha"));
 }

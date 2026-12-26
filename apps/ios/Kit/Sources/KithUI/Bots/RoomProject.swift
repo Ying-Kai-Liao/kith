@@ -5,7 +5,12 @@ import SwiftUI
 enum RoomProjectText {
     static let none = "Each agent's folder"
     static let noneDetail = "As each agent works alone"
-    static let footer = "Every agent here works in it, and any you add later."
+    /// People get the project only while seated in the group, so the line names them only when there are some.
+    static func footer(hasPeople: Bool) -> String {
+        hasPeople
+            ? "Every agent here works in it. People in the group can use it too, here and in 1:1 chats with your agents, while in the group."
+            : "Every agent here works in it, and any you add later."
+    }
 
     /// "Switch the room to kith?", or back to each agent's folder.
     static func confirmTitle(_ project: String?) -> String {
@@ -29,6 +34,7 @@ enum RoomProjectText {
 /// folder browsing): a project is what carries the context every agent there loads.
 struct RoomProjectPicker: View {
     let current: PlaceFolder?
+    let groupId: String
     /// Called with the project id, or nil for each agent's folder. The sheet closes after.
     let onChoose: (String?) -> Void
 
@@ -36,6 +42,10 @@ struct RoomProjectPicker: View {
     @Environment(\.dismissModal) private var dismiss
     @State private var projects: ProjectList?
     @State private var loadError: String?
+    @State private var roomPeople: RoomPeopleStore?
+
+    /// Someone is seated in the room now; the host's `rooms.people` setting off counts as nobody.
+    private var hasPeople: Bool { roomPeople.map { $0.showsPeople && $0.stays.contains { $0.leftGen == nil } } ?? false }
 
     private var picked: String? { current?.inherited == false ? current?.project : nil }
 
@@ -64,6 +74,13 @@ struct RoomProjectPicker: View {
         }
         .background(Palette.background)
         .task { await load() }
+        .task {
+            // Only the owner reads a room's people.
+            guard model.isOwner else { return }
+            let store = RoomPeopleStore(room: groupId, store: model)
+            roomPeople = store
+            await store.load()
+        }
     }
 
     @ViewBuilder private var projectsSection: some View {
@@ -73,7 +90,7 @@ struct RoomProjectPicker: View {
                     .font(.footnote)
                     .foregroundStyle(Palette.secondary)
             } else {
-                CardSection("Projects", footer: RoomProjectText.footer) {
+                CardSection("Projects", footer: RoomProjectText.footer(hasPeople: hasPeople)) {
                     ForEach(projects.projects) { project in
                         row(project.id,
                             detail: project.exists ? project.path.map { ($0 as NSString).abbreviatingWithTildeInPath } : "Not on this computer",
@@ -143,7 +160,7 @@ struct RoomProjectPicking: ViewModifier {
     func body(content: Content) -> some View {
         content
             .kithSheet(isPresented: $isPresented) {
-                RoomProjectPicker(current: model.roomFolder(groupId)) { project in
+                RoomProjectPicker(current: model.roomFolder(groupId), groupId: groupId) { project in
                     guard project != current else { return }
                     if model.chat(groupId).isEmpty {
                         apply(project)

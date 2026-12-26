@@ -103,13 +103,21 @@ public final class KeysStore {
 
     /// A service's own spelling; plain capitalising gives "Github".
     public static func serviceName(_ service: String) -> String {
-        let known = ["github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "aws": "AWS"]
+        let known = ["github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "aws": "AWS",
+                     "onepassword": "1Password", "openrouter": "OpenRouter", "deepseek": "DeepSeek"]
         return known[service.lowercased()] ?? service.capitalized
     }
 
-    /// The domain for a service's logo, where it isn't just `<service>.com`.
+    /// The domain for every service Kith ships (the Mac twin is keys-rows.ts); nil for any other name.
     public static func serviceSite(_ service: String) -> String? {
-        ["github": "github.com", "stripe": "stripe.com", "gitlab": "gitlab.com", "openai": "openai.com"][service.lowercased()]
+        let sites = [
+            "github": "github.com", "gitlab": "gitlab.com", "stripe": "stripe.com", "openai": "openai.com",
+            "codex": "openai.com", "anthropic": "anthropic.com", "claude": "anthropic.com", "discord": "discord.com",
+            "slack": "slack.com", "telegram": "telegram.org", "notion": "notion.so", "linear": "linear.app",
+            "deepseek": "deepseek.com", "grok": "x.ai", "openrouter": "openrouter.ai",
+            "onepassword": "1password.com", "1password": "1password.com",
+        ]
+        return sites[service.lowercased().replacingOccurrences(of: " ", with: "")]
     }
 
     /// A connector row's sub-line, "<how> · <who>": how it is held (Signed in, Signed out, Key, Key not set) and the
@@ -308,6 +316,33 @@ public final class KeysStore {
         }
     }
 
+    /// Signs the computer out of an OAuth connector: the registration stays, so Sign in works again. The list is read
+    /// again after, never patched.
+    public func signOut(_ connector: String) async {
+        let token = connector + ":signout"
+        guard !busy.contains(token) else { return }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            store.installedConnectors = store.installedConnectors.map { c in
+                guard c.id == connector else { return c }
+                var c = c
+                c.auth = "signedOut"
+                return c
+            }
+            return
+        }
+        #endif
+        do {
+            try await store.connectorSignOut(connector)
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
     /// Clears one field of a connector (`credentialUpdateConnector` with an empty value). The value was never here.
     public func clear(key: String, of connector: String) async {
         let token = connector + ":" + key
@@ -351,6 +386,8 @@ public final class KeysStore {
 extension InstalledConnector {
     /// A connector held by signing in, not by a key: no keys of its own, signed in or out.
     var isOAuth: Bool { keyList.isEmpty && (auth == "signedIn" || needsSignIn) }
+    /// The host can forget this sign-in (`connectorSignOut`): signed in by OAuth, not a Composio app (those are disconnected).
+    var canSignOut: Bool { isOAuth && !needsSignIn && kind != "composio" }
 }
 
 struct KeysTimeout: LocalizedError {

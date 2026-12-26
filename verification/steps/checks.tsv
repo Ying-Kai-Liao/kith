@@ -20,7 +20,7 @@ p1_a	fail	ci
 p1_b	fail	ci
 p1_c	fail	ci
 p2_base_verb	pass	full
-p2_base_broker	pass	full
+p2_base_broker	pass	ci
 p2_strong	fail	ci
 p2_nocheck	fail	ci
 p3_base	pass	full
@@ -29,7 +29,7 @@ p3_nofilelock	fail	full
 p5_base	pass	full
 p5_now	fail	ci
 # P6 (S10) with calls recorded: a step_ or call_ runs inside the long-lived broker, which must drop the key with the job
-p6_base	pass	full
+p6_base	pass	ci
 p6_keepkey	fail	ci
 p7_base	pass	full
 p7_guest	fail	ci

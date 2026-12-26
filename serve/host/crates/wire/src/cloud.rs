@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "915e5edbd32f0a67225e6ed96fc5c63998d9048fe213bd1650f0eda24594fd6f";
+pub const CONTRACT_SHA256: &str = "276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -568,6 +568,8 @@ pub struct CloudComputer {
     pub role: Option<ComputerRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub membership_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]

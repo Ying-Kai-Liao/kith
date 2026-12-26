@@ -5,7 +5,7 @@
 //! `room_grant` is a pure function of the answers. `resolve_basis` runs `kith-auth resolve` through the router (the same
 //! call `assemble` makes, so it works with the authority switched or not) and feeds it. `launch_answer` is what the launch
 //! of a room person (`KITH_PERSON=room-<id>`, set by the host for a turn of a group room with people) takes in place of
-//! one `resolve`: the basis is `KITH_ROOM_MEMBERS`, and the run spends the cap of its author (`KITH_ROOM_AUTHOR`).
+//! one `resolve`: the basis is `KITH_ROOM_MEMBERS`, and the run spends the cap of its author (`KITH_ROOM_AUTHOR`; `*` is nobody seated, and nobody's cap).
 //!
 //! The rules, field by field (a person's answer is the widest the meet may be on that field):
 //! - mode: the strictest. `default` < `acceptEdits`; a free-shell mode (`bypassPermissions`, `auto`) counts as
@@ -298,10 +298,26 @@ pub fn room_grant_in(
     basis: &[Value],
     author: Option<usize>,
 ) -> Result<RoomGrant, Refusal> {
+    grant_in(agent, basis, author.map_or(Asked::Owner, Asked::Seat))
+}
+
+/// Who asked for a turn, as the launch reads `KITH_ROOM_AUTHOR`.
+#[derive(Clone, Copy)]
+enum Asked {
+    /// Unset: the owner's own turn.
+    Owner,
+    /// The person of this basis entry.
+    Seat(usize),
+    /// `*` ([`NOBODY`]): no seated person, a scheduled run. Everyone seated is "someone else", so it is never wider than
+    /// any seated person's own turn, and one who lacks the agent narrows it to the reader instead of being skipped.
+    Nobody,
+}
+
+fn grant_in(agent: &str, basis: &[Value], author: Asked) -> Result<RoomGrant, Refusal> {
     if basis.is_empty() {
         return Err(Refusal::NoBasis);
     }
-    if author.is_some_and(|a| a >= basis.len()) {
+    if matches!(author, Asked::Seat(a) if a >= basis.len()) {
         return Err(Refusal::Person {
             person: String::new(),
             why: "they are not in the room".to_owned(),
@@ -311,9 +327,9 @@ pub fn room_grant_in(
     let mut skipped = false;
     for (i, r) in basis.iter().enumerate() {
         let whose = match author {
-            None => Whose::Owner,
-            Some(a) if a == i => Whose::Theirs,
-            Some(_) => Whose::Another,
+            Asked::Owner => Whose::Owner,
+            Asked::Seat(a) if a == i => Whose::Theirs,
+            Asked::Seat(_) | Asked::Nobody => Whose::Another,
         };
         match seat(r, whose)? {
             Seat::Row(b) => rows.push(*b),
@@ -378,13 +394,17 @@ fn meet_of(agent: &str, rows: &[Basis]) -> RoomGrant {
     }
 }
 
+/// The `KITH_ROOM_AUTHOR` of a run nobody seated asked for (a scheduled one). Never a person's id: ids start with a letter or
+/// digit, and `launch_answer` refuses it among the people anyway.
+pub const NOBODY: &str = "*";
+
 /// Whether `person` is a room person's id (the host's own, never a human's: kith-auth refuses to create one).
 pub fn is_room_person(person: &str) -> bool {
     person.starts_with("room-")
 }
 
 /// The answer of `resolve` the launch reads for a room person: the grant of its basis (the people in `KITH_ROOM_MEMBERS`),
-/// and the cap of the author of the message that asked (`KITH_ROOM_AUTHOR`; none is the owner, who has none).
+/// and the cap of the author of the message that asked (`KITH_ROOM_AUTHOR`; none is the owner, who has none; `*` is nobody seated, a scheduled run: every seat is someone else's, no cap).
 ///
 /// Fail closed, as `room_grant`: no room or no basis, a basis person who may not use the agent, an author who is not in
 /// the basis, a held or unreadable answer for any of them, is a refusal and no launch.
@@ -405,7 +425,14 @@ pub fn launch_answer(
         .filter(|m| !m.is_empty())
         .collect();
     let author = author.trim();
-    if !author.is_empty() && !basis.iter().any(|p| p == author) {
+    let nobody = author == NOBODY;
+    if basis.iter().any(|p| p == NOBODY) {
+        return Err(Refusal::Person {
+            person: NOBODY.to_owned(),
+            why: "that is not a person".to_owned(),
+        });
+    }
+    if !author.is_empty() && !nobody && !basis.iter().any(|p| p == author) {
         return Err(Refusal::Person {
             person: author.to_owned(),
             why: "they are not in the room".to_owned(),
@@ -414,7 +441,8 @@ pub fn launch_answer(
     let grant = resolve_basis(sctx, agent, &basis, room, author)?;
     // The author's own cap: their answer says it (the budget and the agent it is for), and the launch holds the run to
     // the ledger of their runs.
-    let (budget, budget_agent, person_budget, person_was) = if author.is_empty() {
+    // Nobody seated asked: the owner pays, so no person's cap is read or charged.
+    let (budget, budget_agent, person_budget, person_was) = if author.is_empty() || nobody {
         (Value::Null, Value::Null, Value::Null, Value::Null)
     } else {
         let mut c = sctx.clone();
@@ -490,16 +518,18 @@ pub fn resolve_basis(
         };
         answers.push(r);
     }
-    let at = if author.is_empty() {
-        None
+    let asked = if author.is_empty() {
+        Asked::Owner
+    } else if author == NOBODY {
+        Asked::Nobody
     } else {
         let at = people.iter().position(|p| p == author);
-        Some(at.ok_or_else(|| Refusal::Person {
+        Asked::Seat(at.ok_or_else(|| Refusal::Person {
             person: author.to_owned(),
             why: "they are not in the room".to_owned(),
         })?)
     };
-    room_grant_in(agent, &answers, at)
+    grant_in(agent, &answers, asked)
 }
 
 #[cfg(test)]

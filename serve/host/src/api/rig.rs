@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::agent::bot::Cmd;
 use crate::api::devices::Caller;
 use crate::channels::hq::TEST_ENV;
 use crate::hub::Hub;
@@ -25,6 +26,8 @@ pub struct FakeCloud {
     pub answers: Mutex<std::collections::HashMap<String, Value>>,
     /// Paths whose POST fails (500) while listed, to test what a failed call leaves for a retry.
     pub fail_posts: Mutex<std::collections::HashSet<String>>,
+    /// Paths whose POST answers 409 while listed (an invite already accepted in the cloud).
+    pub conflict_posts: Mutex<std::collections::HashSet<String>>,
 }
 
 pub struct Rig {
@@ -130,6 +133,18 @@ impl Rig {
         self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned()
     }
 
+    /// A bot of `person` whose commands come to the test instead of its actor.
+    pub fn tapped_bot(&self, person: &str) -> tokio::sync::mpsc::UnboundedReceiver<Cmd> {
+        let cfg: BotConfig = serde_json::from_value(json!({
+            "id": "", "name": person, "backend": "claude", "cwd": self.dir.to_string_lossy(),
+            "person": person, "hqAgent": "house", "permission": "default", "tasks": false, "connectors": [], "skills": [],
+        }))
+        .unwrap();
+        let id = self.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+        assert_eq!(self.hub.store.bot(&id).unwrap().unwrap().config.person.as_deref(), Some(person));
+        self.hub.tap(&id)
+    }
+
     pub fn posts(&self) -> Vec<(String, Value)> {
         self.fake.posts.lock().unwrap().clone()
     }
@@ -146,6 +161,12 @@ impl Drop for Rig {
     }
 }
 
+/// Whether a tapped bot was told to check its project again since the last look.
+pub fn rechecked(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> bool {
+    // Counted, not `any`: every waiting command is taken, so the next look starts from here.
+    std::iter::from_fn(|| commands.try_recv().ok()).filter(|cmd| matches!(cmd, Cmd::RecheckProject)).count() > 0
+}
+
 async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
     use axum::extract::{OriginalUri, State as Ax};
     use axum::http::StatusCode;
@@ -154,6 +175,15 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
         .route(
             "/v1/host/state",
             get(|Ax(f): Ax<Arc<FakeCloud>>| async move { axum::Json(f.state.lock().unwrap().clone()) }),
+        )
+        .route(
+            "/v1/invites/{*rest}",
+            get(|Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri| async move {
+                match f.answers.lock().unwrap().get(uri.path()) {
+                    Some(v) => (StatusCode::OK, axum::Json(v.clone())),
+                    None => (StatusCode::NOT_FOUND, axum::Json(json!({"error": {"code": "not_found", "message": "no"}}))),
+                }
+            }),
         )
         .route(
             "/v1/host/{*rest}",
@@ -169,6 +199,9 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
                     f.posts.lock().unwrap().push((path.clone(), b.clone()));
                     if f.fail_posts.lock().unwrap().contains(&path) {
                         return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": {"code": "boom", "message": "no"}})));
+                    }
+                    if f.conflict_posts.lock().unwrap().contains(&path) {
+                        return (StatusCode::CONFLICT, axum::Json(json!({"error": {"code": "conflict", "message": "no"}})));
                     }
                     if let Some(v) = f.answers.lock().unwrap().get(&path) {
                         return (StatusCode::OK, axum::Json(v.clone()));

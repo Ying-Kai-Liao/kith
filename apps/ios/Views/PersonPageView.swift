@@ -28,6 +28,20 @@ struct PersonPageView: View {
     /// The agent whose one-share page is open (Can do, the accounts switch, Stop sharing).
     @State private var page: String?
     @State private var guest = GuestAccountsModel(host: NoGuestAccountsHost())
+    /// Made with the view, not in `.task`: the page can open before that ends.
+    @State private var routines: GuestRoutinesModel
+
+    init(personId: String, people: PeopleStore, store: BotStore, memoryDemo: [String: [String]]? = nil,
+         contactId: String? = nil, back: String? = nil, spendDemo: [String: PeopleSpend]? = nil) {
+        self.personId = personId
+        self.people = people
+        self.store = store
+        self.memoryDemo = memoryDemo
+        self.contactId = contactId
+        self.back = back
+        self.spendDemo = spendDemo
+        _routines = State(initialValue: GuestRoutinesModel(host: LiveGuestRoutinesHost(client: { [weak store] in store?.client })))
+    }
 
     private enum Confirm: Identifiable {
         case undo
@@ -68,9 +82,11 @@ struct PersonPageView: View {
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if removed == nil {
                 notifications
-                if let person, !person.agents.isEmpty {
-                    canUse(person)
-                    limits(person)
+                if let person {
+                    if !person.agents.isEmpty { canUse(person) }
+                    // A person can reach a project through a group alone, with no agent shared one to one.
+                    if !person.groupProjects.isEmpty { groupProjects(person) }
+                    if !person.agents.isEmpty { limits(person) }
                 }
                 botsSection
                 if person != nil { activityRow }
@@ -100,7 +116,7 @@ struct PersonPageView: View {
             .navigationDestination(item: $page) { agent in
                 if let person {
                     GuestSharePage(personName: displayName, personId: contact?.contactId ?? personId, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
-                                   level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest,
+                                   level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest, routines: routines,
                                    backLabel: displayName, setLevel: { setRole($0.role, of: agent) },
                                    stop: { setRole(nil, of: agent); page = nil }, back: { page = nil })
                         .hidesSystemNavigationBar()
@@ -209,6 +225,19 @@ struct PersonPageView: View {
                                             source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
                     }
                     .disabled(disabled)
+                }
+            }
+        }
+    }
+
+    /// Projects reached through a group room: read-only, never part of the individual list `setRole` writes back.
+    private func groupProjects(_ person: HostPerson) -> some View {
+        PageSection("Projects") {
+            PageGrid {
+                ForEach(person.groupProjectRows) { item in
+                    PageRow(title: item.project, subtitle: "via \(item.rooms.joined(separator: ", "))", trailing: .none) {
+                        TileIcon(systemName: "arrow.triangle.branch")
+                    }
                 }
             }
         }

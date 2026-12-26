@@ -537,3 +537,13 @@ fn two_renames_in_a_row_apply_in_seq_order() {
     assert!(!s.bot(OWNER_FRESH).unwrap().unwrap().is_hq_live());
     assert_eq!(s.renames_seen(), 2);
 }
+
+#[test]
+fn a_room_led_by_the_renamed_agent_follows_it_to_the_new_name() {
+    let s = kai();
+    bot(&s, "led", None, None, &json!({"kind": "group", "name": "Crew", "members": [OWNER_OLD], "lead": "ask-kai"}));
+    bot(&s, "other", None, None, &json!({"kind": "group", "name": "Other", "members": [OWNER_OLD], "lead": "someone"}));
+    applied(s.apply_agent_rename(&rec(false), Some(&homes()), &never_busy).unwrap());
+    assert_eq!(cfg(&s, "led").lead.as_deref(), Some("whos-kai"));
+    assert_eq!(cfg(&s, "other").lead.as_deref(), Some("someone"), "another agent's room is not touched");
+}

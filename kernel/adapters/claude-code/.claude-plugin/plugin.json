@@ -1,6 +1,6 @@
 {
   "name": "kith",
-  "version": "0.9.0",
+  "version": "0.9.4",
   "description": "Claude Code adapter for kith: your persistent specialist agents, with their memory and projects, as subagents in every session.",
   "author": {
     "name": "Ying-Kai Liao"

@@ -566,6 +566,13 @@ async fn a_bot_guest_and_a_member_cannot_call_the_room_people_methods() {
             assert!(e.is::<NotAllowed>() || e.is::<super::devices::Forbidden>(), "{m}: {e:#}");
         }
     }
+    // Nor is the list of sites guests may connect to.
+    for m in ["addGuestSite", "removeGrant"] {
+        for who in [&active.caller, &sam] {
+            let e = call(&r, who, m, json!({"agent": "house", "host": "example.org"})).await.unwrap_err();
+            assert!(e.is::<NotAllowed>() || e.is::<super::devices::Forbidden>(), "{m}: {e:#}");
+        }
+    }
     // A person's own room methods are not a bot guest's either.
     for m in ["myRooms", "leaveRoom", "addRoomAgent", "removeRoomAgent", "proposeRoomInvite"] {
         let e = call(&r, &active.caller, m, json!({"room": "r"})).await.unwrap_err();

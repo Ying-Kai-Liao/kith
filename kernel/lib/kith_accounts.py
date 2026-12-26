@@ -30,7 +30,7 @@ SessionStart): it is resumed only under that account.
   kith_accounts.py accounts-json AGENT AGENT.MD  `kith AGENT --accounts-json`: set, status, usage, candidates (docs/accounts.md)
   kith_accounts.py launch-env AGENT ID [--record]  shell assignments for bin/kith; exit 4 + one line on stderr when not runnable
   kith_accounts.py main-id AGENT AGENT.MD        the static main account's id
-  kith_accounts.py main-env AGENT AGENT.MD [--state] [--prefer ID] [--record]
+  kith_accounts.py main-env AGENT AGENT.MD [--harness H] [--state] [--prefer ID] [--record]
                                                  the account a plain run starts on for bin/kith: main_id=ID plus launch-env's
                                                  assignments (empty for the default login); --state: pick()'s first candidate
                                                  (--prefer ID first when it is one), else the static main. Exit 4 + one line when it can't run
@@ -1120,12 +1120,13 @@ def env_for(agent, entry, record=False):
     return f'main_id={shlex.quote(entry)} {env}'
 
 
-def main_env(agent, agent_md, use_state=False, record=False, prefer=None):
+def main_env(agent, agent_md, use_state=False, record=False, prefer=None, harness=None):
     """The account a plain run starts on, for bin/kith. By default the static main (pin, else the set's first): what a
     host launch and a guest's run use. use_state: pick()'s first candidate, so a run skips accounts that are out; prefer
-    (the account a handed-on session was made under) goes first when it is one of the candidates."""
-    entry = main_id(agent, agent_md)
-    if use_state:
+    (the account a handed-on session was made under) goes first when it is one of the candidates. harness: the static main
+    for that engine (a guest's run switched off the agent's own engine), never the state pick."""
+    entry = main_id(agent, agent_md, harness)
+    if use_state and not harness:
         picked = pick(agent, agent_md, deep=False)
         cands = picked['candidates']
         if prefer and prefer in cands and not picked['all_out']:
@@ -1185,6 +1186,11 @@ def run_chain(agent, agent_md, kith, args):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
+    harness = None
+    if '--harness' in a and a.index('--harness') + 1 < len(a):
+        i = a.index('--harness')
+        harness = a[i + 1]
+        del a[i:i + 2]
     record = '--record' in a
     use_state = '--state' in a
     prefer = a[a.index('--prefer') + 1] if '--prefer' in a and a.index('--prefer') + 1 < len(a) else None
@@ -1200,7 +1206,7 @@ if __name__ == '__main__':
         elif len(a) == 3 and a[0] == 'launch-env':
             print(launch_env(a[1], a[2], record=record))
         elif len(a) == 3 and a[0] == 'main-env':
-            print(main_env(a[1], a[2], use_state=use_state, record=record, prefer=prefer))
+            print(main_env(a[1], a[2], use_state=use_state, record=record, prefer=prefer, harness=harness))
         elif len(a) in (2, 3) and a[0] == 'session-run':
             r = session_run(a[1]) or {}
             if len(a) == 3 and a[2] == '--sh':   # for bin/kith: the harness and model a resumed thread keeps

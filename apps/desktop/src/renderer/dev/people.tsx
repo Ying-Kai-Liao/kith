@@ -34,7 +34,7 @@ const person = (personId: string, name: string, agents: Record<string, 'guest' |
 })
 
 const contacts = [contact('u-ben', 'Ben'), contact('u-ann', 'Ann'), contact('u-leo', 'Leo', { live: false, endedBy: 'me', mayUndo: true })]
-const people = [person('ben', 'Ben', { designer: 'guest', coder: 'member' }, 'u-ben'), person('ann', 'Ann', {}, 'u-ann')]
+const people = [{ ...person('ben', 'Ben', { designer: 'guest', coder: 'member' }, 'u-ben'), groupProjects: [{ project: 'kith', room: 'g1', roomName: 'Run club' }, { project: 'weekly-totals', room: 'g2', roomName: 'Design crit' }] }, person('ann', 'Ann', {}, 'u-ann')]
 
 const bot = (id: string, name: string, description: string) => ({ id, hqAgent: id, name, description })
 const store = {
@@ -132,7 +132,7 @@ function Gallery() {
         </Frame>
         <Frame id="someone-new" title="Share Designer · Someone new">
           <ModalHeader title="Share Designer" subtitle="Link ready" />
-          <SomeoneNewLink invite={{ inviteId: 'inv', link: 'https://kithbot.app/i/mac-1/inv_1#t=abcdefghijkl', expiresAt: Date.now() + 7 * 86_400_000, personId: 'guest-1a2b3c' }} onDone={() => {}} />
+          <SomeoneNewLink agent="Designer" invite={{ inviteId: 'inv', link: 'https://kithbot.app/i/mac-1/inv_1#t=abcdefghijkl', expiresAt: Date.now() + 7 * 86_400_000, personId: 'guest-1a2b3c' }} onDone={() => {}} />
         </Frame>
       </div>
       <div>

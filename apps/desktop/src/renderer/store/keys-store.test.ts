@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context)
 } })
 
-const { keyRows, onePasswordLine, fromOnePassword, keychainKeys, keychainLine, onePasswordKeys } = await import('../../shared/keys-rows.ts')
+const { keyRows, onePasswordLine, fromOnePassword, keychainKeys, keychainLine, onePasswordKeys, serviceSite, serviceName } = await import('../../shared/keys-rows.ts')
 const { KeysStore } = await import('./keys-store.ts')
 type HostClient = import('../client/host-client').HostClient
 
@@ -89,6 +89,19 @@ test('removeConnector calls removeConnector once, then reads again', async () =>
   assert.ok(calls.includes('connectors:'))
 })
 
+test('signOut calls connectorSignOut once, then reads again', async () => {
+  const calls: string[] = []
+  const client = {
+    listKeys: async () => [],
+    kithConnectorsAvailable: async () => [],
+    call: async (method: string, args?: { id?: string }) => { calls.push(`${method}:${args?.id ?? ''}`); return method === 'connectors' ? { items: [] } : {} },
+  } as unknown as HostClient
+  const store = new KeysStore(async () => client)
+  await Promise.all([store.signOut('notion-2'), store.signOut('notion-2')])
+  assert.equal(calls.filter((c) => c === 'connectorSignOut:notion-2').length, 1)
+  assert.ok(calls.indexOf('connectors:') > calls.indexOf('connectorSignOut:notion-2'))
+})
+
 test('1Password line counts the keys that come from it', () => {
   const c = [{ id: 'a', name: 'A', kind: 'local', keys: ['K'], keyStatus: [{ name: 'K', set: true, op: true }, { name: 'L', set: true, op: false }] }]
   assert.equal(fromOnePassword(c), 1)
@@ -162,4 +175,17 @@ test('a failed change shows its error and still frees the row', async () => {
   await store.remove('coder', key('github', 'work', ['coder']))
   assert.equal(store.changeError, 'no')
   assert.equal(store.busy.size, 0)
+})
+
+test('logos: a known service or connector name maps to its domain; unknown names have none', () => {
+  assert.equal(serviceSite('discord'), 'discord.com')
+  assert.equal(serviceSite('Discord'), 'discord.com')
+  assert.equal(serviceSite('Open Router'), 'openrouter.ai')
+  assert.equal(serviceSite('grok'), 'x.ai')
+  assert.equal(serviceSite('nope'), null)
+  assert.equal(serviceName('onepassword'), '1Password')
+  assert.equal(serviceName('deepseek'), 'DeepSeek')
+  const rows = keyRows([], [{ id: 'd', name: 'Discord', kind: 'remote', keys: ['TOKEN'], keyStatus: null, auth: null }], null)
+  assert.equal(rows[0].site, 'discord.com')
+  assert.equal(rows[0].registryName, null)
 })

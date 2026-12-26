@@ -21,12 +21,12 @@ use serde_json::{Value, json};
 
 use super::assemble::{
     AGENT_ACCESS_TIMEOUT, Env, Sys, assignments, call_model, claude_version, cost_core,
-    cost_hook_bin, field, get, guest_mcp_arg, guest_setting, guest_tmp_ready, in_guest_sandbox,
-    knows_module, knows_readfence, ledger_hook_bin, lists_module, parse_args, permit_hook_bin,
+    cost_hook_bin, fence_program, field, get, guest_mcp_arg, guest_setting, guest_tmp_ready,
+    in_guest_sandbox, knows_module, ledger_hook_bin, lists_module, parse_args, permit_hook_bin,
     pj_indent1, plain_number, pyrepr, pystr, random_hex, s, sync_env, threads_hook_bin, truthy,
     usable_kith_bin, which_in,
 };
-use super::{guest_engine, mcp, prompt, runenv, settings};
+use super::{guest_engine, isolated, mcp, prompt, runenv, settings};
 use crate::secrets::pyjson;
 use crate::{accounts, engines, paths, secrets};
 
@@ -341,7 +341,8 @@ pub fn plan_in(
         if room_run {
             env.insert(
                 "KITH_COST_PERSON".to_owned(),
-                if spend_who.is_empty() {
+                // `*`: nobody seated asked, so the owner pays and it is written under them.
+                if spend_who.is_empty() || spend_who == super::room::NOBODY {
                     "owner".to_owned()
                 } else {
                     spend_who.clone()
@@ -448,20 +449,10 @@ pub fn plan_in(
             );
             let spent = match spent {
                 None if p_owner => "0".to_owned(),
-                None => {
-                    say(&format!(
-                        "kith: can't read what {person} has spent this month (kith-cost failed); not running without the budget check"
-                    ));
+                Some(t) if p_owner || plain_number(&t) => t,
+                _ => {
+                    say(&super::person_cap::unread_text(&person));
                     return Err(3);
-                }
-                Some(t) => {
-                    if !p_owner && !plain_number(&t) {
-                        say(&format!(
-                            "kith: can't read what {person} has spent this month (kith-cost gave '{t}'); not running without the budget check"
-                        ));
-                        return Err(3);
-                    }
-                    t
                 }
             };
             let f = |x: &str| x.trim().parse::<f64>().ok();
@@ -720,22 +711,30 @@ pub fn plan_in(
         say(&e);
         1
     })?;
+    // The project of the working folder. The owner's run takes it when none is named. A run for anyone else never does: its
+    // project is the one the host or the owner named (-p), else none, and the folder only narrows (the settings move such a
+    // run out of another project's folder).
+    // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run is
+    // for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
+    let ctx = crate::project::Ctx {
+        state: p.state.clone(),
+        home: home_dir.clone(),
+        cwd: here(),
+        guest: None,
+    };
+    let folder_project = if p_owner {
+        let out = a.project.is_empty().then(|| crate::project::run(&ctx, &[]));
+        Ok(out
+            .filter(|o| o.code == 0)
+            .map_or_else(String::new, |o| o.stdout.trim_end_matches('\n').to_owned()))
+    } else {
+        crate::project::folder(&ctx, None).map(Option::unwrap_or_default)
+    };
     let mut project = a.project.clone();
     if project.is_empty() {
-        // The core answers, in process. Never as a guest (`guest: None`): the launch's own lookup is the kernel's, whoever the run
-        // is for; a guest's own `project-id` calls go through the stub to `kith kernel project-id`, which asks the host.
-        let ctx = crate::project::Ctx {
-            state: p.state.clone(),
-            home: home_dir.clone(),
-            cwd: here(),
-            guest: None,
-        };
-        let out = crate::project::run(&ctx, &[]);
-        project = if out.code == 0 {
-            out.stdout.trim_end_matches('\n').to_owned()
-        } else {
-            String::new()
-        };
+        if p_owner {
+            project = folder_project.clone().unwrap_or_default();
+        }
     } else if !reg.has(&project) {
         let known: String = reg.known().iter().map(|k| format!("{k} ")).collect();
         say(&format!(
@@ -1122,6 +1121,8 @@ pub fn plan_in(
         "KITH_ASK_ID",
         "KITH_LAUNCH_SID_FILE",
         "KITH_CLAUDE_ARGS",
+        // The key to a person's routine tools is the host's, for one chat's process: a run started from it (a helper) has none.
+        "KITH_RUN_ROUTINES",
         "HQ_CLAUDE_ARGS",
         // (the twins `sync_env` made: it would fill the KITH_ names back from them)
         "HQ_LAUNCH_KIND",
@@ -1131,6 +1132,7 @@ pub fn plan_in(
         "HQ_LAUNCH_ASK_ID",
         "HQ_ASK_ID",
         "HQ_LAUNCH_SID_FILE",
+        "HQ_RUN_ROUTINES",
     ] {
         env.remove(k);
     }
@@ -1222,11 +1224,8 @@ pub fn plan_in(
             .filter(|b| lists_module(Path::new(b), "project-guest"))
             .or_else(|| std::env::current_exe().ok().map(|e| s(&e)))
     };
-    // An older kith has no `kernel readfence`; this program always has it.
-    let fence_bin = kith_bin
-        .clone()
-        .filter(|b| knows_readfence(Path::new(b)))
-        .or_else(|| std::env::current_exe().ok().map(|e| s(&e)));
+    // An older kith has no `kernel readfence` or `toolfence`; this program always has both.
+    let fence_bin = fence_program(kith_bin.as_deref());
     let ledger_bin = ledger_hook_bin(kernel, &env, kith_bin.as_deref());
     let cost_bin = cost_hook_bin(kith_bin.as_deref());
     let permit_bin = permit_hook_bin(kernel, &env, kith_bin.as_deref());
@@ -1271,6 +1270,7 @@ pub fn plan_in(
             claude,
             caller_mode: &perm_mode,
             project: &project,
+            folder_project: folder_project.as_deref().map_err(String::as_str),
             project_dirs: &project_dirs,
             cwd: &cwd_logical,
             user_home: &home_dir,
@@ -1303,6 +1303,30 @@ pub fn plan_in(
     };
     for w in &out.warnings {
         say(w);
+    }
+    // A session carries what every run of it loaded: one that did not start as this run does is not continued.
+    if claude
+        && out.isolated
+        && !resume.is_empty()
+        && !resume.contains(':')
+        && !isolated::marked(&p.machine, &resume)
+    {
+        if get(&env, "KITH_TURN_CONVERSATION") == resume {
+            // As for another account's session: a claimed turn runs on its session or not at all.
+            say(&format!(
+                "kith: session {resume} cannot be continued by this run; the turn on it does not run on another session"
+            ));
+            return Err(1);
+        }
+        say(&format!(
+            "kith: session {resume} cannot be continued by this run; starting a new one"
+        ));
+        resume.clear();
+    }
+    if out.isolated {
+        for (k, v) in isolated::ENV {
+            env.insert(k.to_owned(), v.to_owned());
+        }
     }
     let physical_cwd = match cwd {
         // A named folder: this process is not moved there, so the folder is resolved the way `cd` and `pwd -P` would.

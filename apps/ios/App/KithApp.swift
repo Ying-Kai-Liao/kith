@@ -122,7 +122,8 @@ private struct DebugHooks: ViewModifier {
     @State private var shareScreen: String?
     /// The share extension's composer over the app (`share-ext-<opening>-<content>`, see ShareDemo).
     @State private var shareExtScreen: String?
-    /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
+    /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`), a used invite (`invitee-used`,
+    /// `-in` signed in, `-other` refused) and a failed sign-in (`invitee-signin-error`).
     @State private var inviteeJoinScreen: String?
     /// The bot guest demo shots (`bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
@@ -156,10 +157,15 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { shareScreen != nil }, set: { if !$0 { shareScreen = nil } })) {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
+                let routinesPage = ["share-routines-page", "share-routines-page-off", "share-routines-failed", "share-routines-stop"].contains(screen)
+                let first = screen == "share-routines-off"
+                ShareAgentSheet(store: store, agent: first ? "pip" : "ada", name: first ? "Pip" : "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil, guest: DemoScreens.guestAccounts,
-                                picked: screen.hasPrefix("share-accounts-") ? DemoScreens.peopleShareContactId : nil,
-                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm", confirming: screen == "share-accounts-confirm", failed: screen == "share-accounts-failed")
+                                routines: DemoScreens.guestRoutines,
+                                picked: screen.hasPrefix("share-accounts-") || screen.hasPrefix("share-routines-") ? DemoScreens.peopleShareContactId : nil,
+                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm" || routinesPage,
+                                confirming: screen == "share-accounts-confirm",
+                                stopQuestion: screen == "share-routines-stop" ? .kept(2) : nil, failed: screen == "share-accounts-failed")
                     .personChats(app.personChats)
             }
         }
@@ -198,8 +204,15 @@ private struct DebugHooks: ViewModifier {
             if inviteeJoinScreen == "invitee-wait" {
                 InviteWaitView(owner: "Kai", items: DemoScreens.inviteeDemoItems).padding(24).frame(maxHeight: .infinity, alignment: .top)
                     .background(Palette.background)
+            } else if inviteeJoinScreen == "invitee-used-other" {
+                InviteOtherAccountView(items: DemoScreens.inviteeDemoItems, inviter: "Kai", email: "ben@fastmail.com")
+                    .environment(app.account)
             } else {
-                InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
+                InvitePreviewView(
+                    model: DemoScreens.inviteePreviewModel(used: inviteeJoinScreen?.hasPrefix("invitee-used") == true),
+                    signedIn: inviteeJoinScreen == "invitee-used-in", showsApple: true,
+                    demoError: inviteeJoinScreen == "invitee-signin-error" ? "Couldn't sign in. Check your connection and try again." : nil,
+                    demoEmail: "ben@fastmail.com", join: {})
                     .environment(app.account)
             }
         }
@@ -264,6 +277,7 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
             if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
+            if DemoScreens.name == "limit-cards" { LimitCardGallery() }
             if let screen = DemoScreens.name, screen.hasPrefix("connect-") { ConnectCardGallery(name: screen) }
             if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 FollowUpChipDemo(store: store)
@@ -365,11 +379,13 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
+                case "invitee-invite", "invitee-wait", "invitee-used", "invitee-used-in", "invitee-used-other", "invitee-signin-error":
+                    inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
                 case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts", "person-mute", "person-muted": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
+                case _ where screen.hasPrefix("share-routines-"): shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
                     if screen == "people-share-sheet" || screen == "people-share-removed" {
@@ -400,15 +416,19 @@ private struct DebugHooks: ViewModifier {
                     youScreen = screen
                 case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
-                case "invitee-accounts-you": youScreen = screen
+                case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
-                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
                     if screen == "invitee-group-add" || screen == "invitee-group-invite" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
+                    }
+                case _ where screen.hasPrefix("catch-up"):
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
                 case "invitee-welcome-group", "invitee-welcome-agent":
                     if let computer = app.accounts.computers.first {
@@ -417,7 +437,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-people", "agent-routines", "agent-connectors", "agent-end", "agent-hidden", "agent-delete-confirm", "call", "incoming-call": agentScreen = screen
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 case "contact-sheet", "contact-sheet-long":
                     contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
@@ -657,13 +677,14 @@ final class AppStore {
             openContact(code: code)
             return
         }
-        if InviteLink.isPageLink(url) {
-            // Only `/i/...` paths are ours; any other https link stays ignored.
-            guard let invite = InviteLink(url, scheme: AppEnvironment.current.urlScheme) else {
-                accounts.lastError = "That invite link isn't valid. Ask for a new one."
-                return
-            }
+        if url.scheme?.lowercased() == "https", let invite = InviteLink(url, scheme: AppEnvironment.current.urlScheme) {
+            // `/i/...`, or a pasted `/join` with its invite in the fragment.
             joinInvite(invite)
+            return
+        }
+        if InviteLink.isPageLink(url) {
+            // A broken `/i/...` link says so; any other https link stays ignored.
+            accounts.lastError = "That invite link isn't valid. Ask for a new one."
             return
         }
         guard let scheme = url.scheme, AppEnvironment.current.accepts(scheme: scheme) else { return }

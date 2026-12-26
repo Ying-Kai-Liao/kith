@@ -12,6 +12,12 @@ export interface PersonDevice {
   connected: boolean
 }
 
+export interface GroupProject {
+  project: string
+  room: string
+  roomName: string
+}
+
 export interface Person {
   personId: string
   name: string
@@ -24,6 +30,8 @@ export interface Person {
   /** Null for a person made only in kith-auth (from the terminal). */
   createdAt: number | null
   projects: string[]
+  /** Projects a group room shares with them, derived live by the host; read-only, never sent back as `projects`. Absent from an older host. */
+  groupProjects?: GroupProject[]
   joined: boolean
   openInvites: number
   devices: PersonDevice[]
@@ -83,6 +91,7 @@ export function parsePeople(raw: unknown): Person[] {
       everyoneAgents: roles(r.everyoneAgents),
       createdAt: num(r.createdAt),
       projects: list(r.projects).map(str),
+      groupProjects: list(r.groupProjects).map((g) => ({ project: str(rec(g).project), room: str(rec(g).room), roomName: str(rec(g).roomName) })).filter((g) => g.project),
       joined: r.joined === true,
       openInvites: num(r.openInvites) ?? 0,
       autoBots: r.autoBots === true,
@@ -129,4 +138,16 @@ export function parseAudit(raw: unknown): AuditRow[] {
 /** Settings pages by role. Someone invited to a Mac sees only what is theirs: no computers, devices, connectors, voice keys or updates. */
 export function pagesFor<T extends string>(role: ComputerRole, all: readonly T[], ownerOnly: readonly T[]): T[] {
   return role === 'owner' ? [...all] : all.filter((p) => !ownerOnly.includes(p))
+}
+
+/** Group-derived projects as read-only rows: one per project, naming every group that gives it ("via A, B"). */
+export function groupProjectRows(person: Pick<Person, 'groupProjects'>): { project: string; via: string }[] {
+  const byProject = new Map<string, string[]>()
+  for (const g of person.groupProjects ?? []) {
+    const names = byProject.get(g.project) ?? []
+    const name = g.roomName || g.room
+    if (!names.includes(name)) names.push(name)
+    byProject.set(g.project, names)
+  }
+  return [...byProject].map(([project, names]) => ({ project, via: `via ${names.join(', ')}` }))
 }

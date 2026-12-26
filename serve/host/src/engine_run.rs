@@ -298,11 +298,16 @@ fn with_network(
 /// The key is `features.apps` (<https://learn.chatgpt.com/docs/config-file/config-reference>). `CODEX_CONFIG` is a JSON object
 /// of config keys, the form `network_proxy` already travels in (`kernel/tests/kith-codex-box-live` sets it so for codex-acp);
 /// a terminal run says the same as `--disable apps` (`-c features.apps=false`).
-fn without_apps(engine: &str, mut env: Vec<(String, String)>, config: Option<&str>) -> Vec<(String, String)> {
+/// A bot lane (`agent/bot/hq.rs`) passes its whole environment list, where the last `CODEX_CONFIG` is the one that applies.
+pub(crate) fn without_apps(
+    engine: &str,
+    mut env: Vec<(String, String)>,
+    config: Option<&str>,
+) -> Vec<(String, String)> {
     if engine != "codex" {
         return env;
     }
-    let current = env.iter().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).or(config);
+    let current = env.iter().rev().find(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.as_str()).or(config);
     let mut config =
         current.and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(Value::is_object).unwrap_or(json!({}));
     config["features"] = match config.get("features").cloned() {
@@ -343,6 +348,8 @@ pub(crate) fn with_codex_box(
         ("CODEX_PATH".to_owned(), wrapper.to_string_lossy().into_owned()),
         (CodexBox::PROFILE_NAME_ENV.to_owned(), name.to_owned()),
         (CodexBox::PROFILE_ENV.to_owned(), engines::toml_value(&boxed.profile(writes, network))),
+        // The uv folders of the box's commands; set even when empty, so a parent run's never stays.
+        (CodexBox::SHELL_ENV.to_owned(), boxed.shell_env_flags().join("\n")),
     ];
     if network {
         // The proxy feature has to come in CODEX_CONFIG, as for the network profile (see `with_network`).
@@ -476,7 +483,7 @@ pub async fn run(a: Args) -> Result<i32> {
         task: task.clone(),
         fresh_task: Some(instructions_first(&prompt, &task)),
         resume,
-        effort: Some(if effort == "max" { "xhigh".to_owned() } else { effort }).filter(|e| !e.is_empty()),
+        effort: Some(effort).filter(|e| !e.is_empty()),
         env_remove: run_vars(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())),
         timeout: TIMEOUT,
         approve,

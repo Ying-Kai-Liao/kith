@@ -1,6 +1,6 @@
 [package]
 name = "kith-serve"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 # let-chains (`if let … && let …`) need 1.88.
 rust-version = "1.88"
@@ -157,6 +157,8 @@ incremental = false
 
 
 [dev-dependencies]
+# A stopped clock, to reach a request's timeout.
+tokio = { version = "1.53.1", features = ["test-util"] }
 kith-core = { path = "../../core/runtime", features = ["test-support"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 

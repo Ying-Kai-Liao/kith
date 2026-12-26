@@ -80,7 +80,13 @@ extension BotStore {
         guard stopping.begin(key) else { return }
         Task {
             defer { stopping.end(key) }
-            do { try await withLink(replay: true) { try await $0.stop(botId, thread: thread) } } catch { lastError = error.localizedDescription }
+            do {
+                try await withLink(replay: true) { try await $0.stop(botId, thread: thread) }
+            } catch {
+                // A member's Stop is scoped to their own turns: a refusal (nothing of theirs running, a host before it, a
+                // stay that ended) is no error to show; the room list says whether the room closed.
+                if myRooms[botId] != nil { await refreshMyRooms() } else { lastError = error.localizedDescription }
+            }
         }
     }
     public func isStopping(_ botId: String, thread: String? = nil) -> Bool { stopping.contains(Self.stopKey(botId, thread)) }
@@ -187,10 +193,18 @@ extension BotStore {
         }
     }
 
-    /// Takes back a message that still waits for its turn; the host marks it cancelled.
+    /// Takes back a message that still waits for its turn (the host marks it cancelled), or, in a group room, a sent one inside
+    /// its window (the host leaves a tombstone, see `RoomUnsend`). The row changes only on the host's answer: a refusal ("It's
+    /// too late to unsend this message.") shows its words and leaves the row as it was.
     public func unsend(_ entry: Entry) {
-        perform { client in
-            self.upsert(try await client.unsend(botId: entry.botId, entryId: entry.id))
+        Task {
+            do {
+                self.upsert(try await withLink { try await $0.unsend(botId: entry.botId, entryId: entry.id) })
+            } catch {
+                lastError = error.localizedDescription
+                // A stay that ended is told by the room list, which then closes the room.
+                if myRooms[entry.botId] != nil, MemberRoomLogic.isClosedRefusal(error) { await refreshMyRooms() }
+            }
         }
     }
 
@@ -228,8 +242,12 @@ extension BotStore {
         _ = try await withLink { try await $0.provideSecret(entryId: entry.id, account: account, values: values) }
     }
 
-    /// This account owns the computer: only the owner's hello has no member grant list.
-    public var isOwner: Bool { hello?.grantedAgents == nil }
+    /// This account owns the computer: only the owner's hello has no member grant list. Until the Mac says hello, what
+    /// was stored stands (`knownMember`); with nothing stored it is the owner, who must not lose controls offline.
+    public var isOwner: Bool {
+        if let hello { return hello.grantedAgents == nil }
+        return knownMember != true
+    }
 
     /// Members' devices waiting for the owner. A member, or a computer older than this, refuses: nothing waits then.
     func refreshAccessRequests() async {
@@ -315,6 +333,7 @@ extension BotStore {
     /// The main chat on screen (or the thread on `thread`) is read; the host ignores it
     /// when nothing there is unread.
     public func markRead(_ botId: String, thread: String? = nil) {
+        if thread == nil, myRooms[botId] != nil { bots[botId]?.unread = 0 }
         // Entry events may arrive before the roster's unread count. The host is
         // authoritative and treats a redundant scoped acknowledgement as a no-op.
         Task {
@@ -337,6 +356,8 @@ extension BotStore {
     public func markAllRead(_ botId: String) {
         guard (bots[botId]?.unread ?? 0) > 0 else { return }
         bots[botId]?.unread = 0
+        // In a person's room it moves only their own marker, and a host before this refuses: nothing to show.
+        if myRooms[botId] != nil { markRead(botId); return }
         perform(replay: true) { try await $0.markRead(botId, all: true) }
     }
 

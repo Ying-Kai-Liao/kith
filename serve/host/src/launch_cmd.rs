@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
-use kith_kernel::launch::{mcp, prompt, settings};
+use kith_kernel::launch::{guest_engine, mcp, prompt, settings};
 use serde_json::{Value, json};
 
 use crate::kernel;
@@ -145,15 +145,21 @@ pub fn print_settings(a: &Args) -> Result<()> {
     if harness != "claude" && harness != "codex" {
         return Err(anyhow!("kith: {} runs on {harness}; --launch-json covers claude and codex only for now", a.agent));
     }
-    let claude = harness == "claude";
     let owner = c.member.owner;
-    if !owner && !claude {
-        eprintln!(
-            "kith: {} for {}: runs for anyone but the owner need Claude Code (path rules), not {harness}",
-            a.agent, c.person
-        );
-        std::process::exit(3);
-    }
+    // A guest's run of an agent whose engine can't serve guests is switched to its guest engine, as the plan does
+    // (launch/guest_engine.rs); a guest engine setting that can't serve guests is the refusal, exit 3.
+    let harness = match guest_engine::switch_for(&c.p.machine, &a.agent, owner, &harness) {
+        Ok(None) => harness,
+        Ok(Some(to)) => {
+            eprintln!("{}", guest_engine::notice(&a.agent, &c.person, &harness, &to));
+            to
+        }
+        Err(why) => {
+            eprintln!("kith: {} for {}: {why}", a.agent, c.person);
+            std::process::exit(3);
+        }
+    };
+    let claude = harness == "claude";
     let reg = prompt::Registry::load(&c.p.state).map_err(|e| anyhow!(e))?;
     let project = a.project.clone().unwrap_or_default();
     if !project.is_empty() && !reg.has(&project) {
@@ -216,6 +222,19 @@ pub fn print_settings(a: &Args) -> Result<()> {
     let cost_bin = kith_kernel::launch::assemble::cost_hook_bin(kith_bin.as_deref());
     let permit_bin = kith_kernel::launch::assemble::permit_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
     let threads_bin = kith_kernel::launch::assemble::threads_hook_bin(&c.kernel, &process_env, kith_bin.as_deref());
+    // It only narrows a run for anyone but the owner, as in a launch.
+    let folder_project = if owner {
+        Ok(String::new())
+    } else {
+        let ctx = kith_kernel::project::Ctx {
+            state: c.p.state.clone(),
+            home: c.home.clone(),
+            cwd: cwd.clone().into(),
+            guest: None,
+        };
+        kith_kernel::project::folder(&ctx, None).map(Option::unwrap_or_default)
+    };
+    let fence_bin = kith_kernel::launch::assemble::fence_program(kith_bin.as_deref());
     let input = settings::Input {
         agent: &a.agent,
         paths: &c.p,
@@ -226,11 +245,12 @@ pub fn print_settings(a: &Args) -> Result<()> {
         claude,
         caller_mode: &mode,
         project: &project,
+        folder_project: folder_project.as_deref().map_err(String::as_str),
         project_dirs: &project_dirs,
         cwd: &cwd,
         user_home: &c.home,
         kith_bin: kith_bin.as_deref(),
-        fence_bin: kith_bin.as_deref(),
+        fence_bin: fence_bin.as_deref(),
         ledger_bin: ledger_bin.as_deref(),
         cost_bin: cost_bin.as_deref(),
         permit_bin: permit_bin.as_deref(),

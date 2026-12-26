@@ -7,6 +7,32 @@ import { classifyPrompt, type Prompter } from './others-run.ts'
 /** The event a topic divider raises to open that topic's room. */
 export const OPEN_ROOM = 'kith:open-room'
 
+/**
+ * Which topic's room is open over a chat (null: the chat shows). Every way out lands on the chat, never further: Back,
+ * Escape and picking the same chat again in the sidebar all clear it; picking another chat remounts the thread, which
+ * starts from null. Opening replaces, so a second open never stacks two rooms.
+ */
+export type RoomNav = string | null
+export type RoomNavEvent = { kind: 'open'; topic: string } | { kind: 'back' } | { kind: 'escape'; blocked: boolean } | { kind: 'reselect' }
+
+export function roomNav(state: RoomNav, event: RoomNavEvent): RoomNav {
+  switch (event.kind) {
+    case 'open': return event.topic
+    case 'back':
+    case 'reselect': return null
+    // A sheet, menu or dropdown owns its Escape: it closed itself (or marked the key handled); the room stays.
+    case 'escape': return event.blocked ? state : null
+  }
+}
+
+/** Escape and ⌘[ are Back. */
+export const isBackKey = (e: { key: string; metaKey: boolean }): boolean => e.key === 'Escape' || (e.metaKey && e.key === '[')
+
+/** Escape leaves a room only when nothing else took the key: not handled by a layer, not a held key, no dialog or menu open. */
+export function escapeBlocked(e: { defaultPrevented: boolean; repeat: boolean; isComposing: boolean }, overlayOpen: boolean): boolean {
+  return e.defaultPrevented || e.repeat || e.isComposing || overlayOpen
+}
+
 /** A reply longer than this many lines reads as a summary and "more · N lines". */
 export const LONG_LINES = 4
 /** How many messages a room shows before "Earlier · N more". */

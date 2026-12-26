@@ -18,8 +18,13 @@
 //! its own per group lane, written to the group's transcript; see `group`). The bot's
 //! own-chat actor also runs its routines and the requests other bots send it.
 
+#[cfg(test)]
+#[cfg(unix)]
+mod background_env_tests;
 mod call_model;
 mod compaction;
+#[cfg(test)]
+mod expiry_tests;
 mod failover;
 mod files;
 mod hq;
@@ -32,11 +37,14 @@ mod room;
 mod room_turn;
 mod run_events;
 mod session;
+mod session_setup;
 mod start_marks;
 mod team;
 mod turn;
 mod updates;
 mod writer;
+#[cfg(test)]
+pub(crate) use writer::use_core_for_test;
 pub(crate) use writer::{Pulled, core as writer_core};
 mod writer_turn;
 mod writer_wait;
@@ -44,6 +52,8 @@ mod writer_wait;
 pub(crate) use hq::background_env;
 pub(crate) use launch::{launch_commands, select_model, start_agent, system_prompt};
 pub(crate) use room_turn::session_owner;
+#[cfg(test)]
+pub(crate) use room_turn::{author_may_ask, live_check};
 
 use crate::agent::acp::{self, Acp, Incoming};
 use crate::agent::gate::{Admission, Permit};
@@ -110,8 +120,13 @@ pub enum Cmd {
     /// The group's room turns stopped: drop its queued turns, stop a running one.
     CancelGroup {
         chat: String,
+        /// Only these turns (a member stopping their own, `chat::group::OwnTurns`); `None` is the whole group's.
+        only: Option<crate::chat::group::OwnTurns>,
     },
     Stop,
+    /// A person's project access may have shrunk (a leave, a pause, an un-share, a room's project cleared or changed):
+    /// a turn or a warm process started in a project they no longer have ends. A no-op when nothing runs there.
+    RecheckProject,
     /// The gate wants memory back: how long this actor has been at rest with an agent it could stop, if it is.
     IdleFor(tokio::sync::oneshot::Sender<Option<Duration>>),
     /// Stops the agent if it is still at rest. Whether it did.
@@ -119,6 +134,10 @@ pub enum Cmd {
     Permission {
         entry_id: String,
         option_id: Option<String>,
+    },
+    /// The card behind `entry_id` passed its deadline unanswered: the actor still holding its request answers it.
+    CardExpired {
+        entry_id: String,
     },
     NewSession,
     /// A new session for one thread of the bot's own chat (the task a plain message goes on with; see `Hub::send_cmd`).
@@ -237,6 +256,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         conn_serving: None,
         conn_account: None,
         conn_room: String::new(),
+        conn_project: None,
         conn_members: crate::agent::hq::Members::Unknown,
         conn_gen: 0,
         conn_team: false,
@@ -479,6 +499,9 @@ struct Actor {
     conn_account: Option<String>,
     /// The room the agent process was started for (`KITH_ROOM`): another room starts it again.
     conn_room: String,
+    /// The project the process was started in (`KITH_PROJECT`): what [`Cmd::RecheckProject`] compares with the person's
+    /// access now.
+    conn_project: Option<String>,
     /// The room's members the process was started with (`KITH_ROOM_MEMBERS` / `KITH_ROOM_OWNER_ONLY`): any change
     /// starts it again, so a guest added to a room is never read by a process that thinks the room is the owner's.
     conn_members: crate::agent::hq::Members,
@@ -514,7 +537,7 @@ struct Actor {
     /// A tool call completed in this attempt of the turn: it did something that can't be run again.
     attempt_effects: bool,
     /// Set when the turn ended out of usage with nowhere left to go: what to tell the user.
-    exhausted: Option<String>,
+    exhausted: Option<crate::agent::backups::OutText>,
     /// Connectors changed: restart the agent before the next turn so the
     /// session is resumed with the new MCP servers.
     tools_changed: bool,

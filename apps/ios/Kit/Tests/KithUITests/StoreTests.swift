@@ -11,6 +11,8 @@ actor FakeRemote: RemoteTransport {
     private var eventSinks: [AsyncThrowingStream<Data, Error>.Continuation] = []
     private var mailboxSinks: [AsyncStream<MailboxEvent>.Continuation] = []
     private(set) var sent: [String] = []
+    private(set) var sentBodies: [Data] = []
+    private(set) var uploadBodies: [Data] = []
     private(set) var readReceipts: [Data] = []
     private var failReadReceipts = false
     private(set) var readAttempts = 0
@@ -62,16 +64,24 @@ actor FakeRemote: RemoteTransport {
         switch method {
         case "hello":
             return Data(hello.utf8)
+        case "upload":
+            uploadBodies.append(body)
+            return Data("{}".utf8)
         case "markRead":
             readAttempts += 1
             if failReadReceipts { throw HostError.unreachable }
             readReceipts.append(body)
             return Data("{}".utf8)
         case "send":
-            let b = (try JSONSerialization.jsonObject(with: body) as? [String: String]) ?? [:]
-            sent.append(b["text"] ?? "")
-            let entry = #"{"id":"e\#(sent.count)","seq":\#(sent.count),"botId":"\#(b["botId"] ?? "")","rev":\#(sent.count),"kind":"user","turn":1,"data":{"text":"\#(b["text"] ?? "")","clientNonce":"\#(b["clientNonce"] ?? "")"},"createdAt":1,"updatedAt":1}"#
-            return Data(#"{"entry":\#(entry)}"#.utf8)
+            sentBodies.append(body)
+            let b = (try JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            sent.append(b["text"] as? String ?? "")
+            let entry: [String: Any] = [
+                "id": "e\(sent.count)", "seq": sent.count, "botId": b["botId"] as? String ?? "",
+                "rev": sent.count, "kind": "user", "turn": 1, "createdAt": 1, "updatedAt": 1,
+                "data": ["text": sent.last ?? "", "clientNonce": b["clientNonce"] as? String ?? ""]
+            ]
+            return try JSONSerialization.data(withJSONObject: ["entry": entry])
         default:
             return Data("{}".utf8)
         }
@@ -940,4 +950,35 @@ private func windowEntry(_ id: String, seq: Int64, rev: Int64 = 1, threadId: Str
     await fake.emit(entryEvent("e50", seq: 50, rev: 2, turn: 0))
     await fake.emit(entryEvent("e5", seq: 5, rev: 3, turn: 0))
     #expect(await until { store.chat("b1").map(\.id) == ["e5", "e50", "sent"] })
+}
+
+@MainActor @Test func freshPlansAndCorrectionsUseSeparateDraftsAndDeliveryOptions() async throws {
+    let (storage, suite) = context()
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.direct))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.setActive(true)
+    #expect(await until { await fake.subscribed })
+    await fake.emit(botEvent("first", name: "First", rev: 1))
+    #expect(await until { store.connection == .online })
+    store.setComposerDraft("Existing reply", for: "first")
+    store.setComposerDraft("Review this", for: "first", thread: "new-chat")
+    #expect(store.sendComposerDraft(to: "first", newTask: true, fresh: true))
+    #expect(store.composerDraft(for: "first") == "Existing reply")
+    #expect(store.composerDraft(for: "first", thread: "new-chat").isEmpty)
+    #expect(await until { await fake.sent.count == 1 })
+    #expect(store.sendComposerDraft(to: "first", into: "root", delivery: .queue))
+    #expect(await until { await fake.sent.count == 2 })
+    store.setComposerDraft("Correction", for: "first")
+    #expect(store.sendComposerDraft(to: "first", into: "root", delivery: .steer("active")))
+    try #require(await until { await fake.sent.count == 3 })
+    let bodies = try await fake.sentBodies.map { try JSONSerialization.jsonObject(with: $0) as? [String: Any] ?? [:] }
+    #expect(bodies[0]["newTask"] as? Bool == true)
+    #expect(bodies[0]["text"] as? String == "Review this")
+    #expect(bodies[1]["queueOnly"] as? Bool == true)
+    #expect(bodies[1]["steerEntryId"] == nil)
+    #expect(bodies[2]["steerEntryId"] as? String == "active")
+    #expect(bodies[2]["threadId"] as? String == "root")
+    #expect(bodies[2]["queueOnly"] == nil)
 }

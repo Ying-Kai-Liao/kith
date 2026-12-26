@@ -3,12 +3,13 @@ import type { EngineInterface, Register } from 'claude-code'
 // Claude Code adapter for kith. The kernel (bin/, PROTOCOL.md) lives in the kith repo; the installed agents in the
 // agents folder (<kith>/agents/<name>/role, each its own git repo, next to the agent's memory, data and files; listed by bin/kith-pkg); this plugin only reads them:
 //   session.start      register every installed agent's agent.md as `kith:<name>`, pinned for this session to the
-//                      package version bin/kith-pkg resolves (edits made meanwhile apply to the next session)
+//                      package version bin/kith-pkg resolves (edits made meanwhile apply to the next session); a run for
+//                      anyone but the owner registers, lists and names only those its person may use (`kith-auth may`)
 //   agent.spawn        resolve the project, prepend it and the agent's memory to the task
 //   turn.step          the agent's `effort:` (agent.md frontmatter) on its model requests; `model:` is set at register
 //   classic.SubagentStop  if the agent didn't write its session file, write a short stub from its last message (never
 //                      blocks: a second turn would replace the helper's report with the answer to the nudge)
-//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it, however long the helper runs)
+//   /kith, mcp__kith__invoke  list agents; call one with an explicit project (invoke waits for the report and returns it, up to 20 min, then says the helper is still running and its id)
 // The kernel comes from kith_path (default the installed CLI's, ~/.kith/cli/current/share/kith/kernel); agents and state from the resolver, as every
 // kernel tool finds them (lib/kith_paths.py).
 
@@ -98,12 +99,13 @@ async function resolvePackages($: EngineInterface, kith: string): Promise<Record
 
 // One line on where this session sits among the user's projects (bin/project-id --info, --children), or '' for a
 // project with no parent, home or children. In a repo: its parents and their files. At a parent: what it holds.
+// The project is the folder's for the owner; anyone else's run has only its own (KITH_PROJECT).
 async function projectContext($: EngineInterface, kith: string, cwd: string): Promise<string> {
   const run = async (...args: string[]) => {
     const r = await $.process.run([`${kith}/bin/project-id`, ...args], { timeoutMs: 10_000 })
     return r.exitCode === 0 ? r.stdout.trim() : null
   }
-  const id = await run(cwd)
+  const id = (await runPerson($)) === '' ? await run(cwd) : await $.env.get('KITH_PROJECT')
   if (!id) return ''
   const rows = (out: string | null) => (out ? out.split('\n').map((l) => l.split('\t')) : [])
   const chain = rows(await run('--info', id))
@@ -157,6 +159,43 @@ async function ownPermissions($: EngineInterface, kith: string, name: string, di
   }
 }
 
+type AgentSpecOf = Parameters<EngineInterface['agent']['register']>[0]
+type Told = { as: string; dispose: () => Promise<void> }   // a type the engine holds: its spec, and how to take it out
+
+// The one question of whether a run for `person` may use agent `name` as this agent's helper. No answer is no.
+async function mayUse($: EngineInterface, kith: string, person: string, name: string): Promise<boolean> {
+  try {
+    const caller = (await $.env.get('KITH_AGENT')) ?? ''
+    const r = await $.process.run([`${kith}/bin/kith-auth`, 'may', person, name, ...(caller ? ['--via', caller] : [])],
+      { timeoutMs: 10_000 })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+// What a run for anyone but the owner is told about an agent it can't use: the same whether or not there is one.
+const notShared = (name: string) =>
+  `no agent '${name}' for this run: it may use only what the owner shares with its person, and only the owner can change that.`
+
+// The agent types of a run for anyone but the owner: those `person` may use, and no other (null: no valid person, so
+// none). Asked again each time, all at once, so one shared since is added and one taken away is dropped. Returns them.
+// A type told as it is stays as it is, and a changed one is taken out first: nothing rests on a second registration
+// replacing the first.
+async function tellShared($: EngineInterface, kith: string, person: string | null,
+                          specs: Map<string, AgentSpecOf>, told: Map<string, Told>): Promise<string[]> {
+  const names = [...new Set([...specs.keys(), ...told.keys()])].sort()
+  const ok = await Promise.all(names.map(async (n) => !!person && specs.has(n) && (await mayUse($, kith, person, n))))
+  for (const [i, name] of names.entries()) {
+    const as = ok[i] ? JSON.stringify(specs.get(name)) : ''
+    if (told.get(name)?.as === as) continue
+    await told.get(name)?.dispose()
+    told.delete(name)
+    if (ok[i]) told.set(name, { as, dispose: (await $.agent.register(specs.get(name)!)).dispose })
+  }
+  return names.filter((_, i) => ok[i])
+}
+
 export const register: Register = (on, options) => {
 
   // agentDir: the pinned snapshot from kith-pkg (or the live folder when versioning is unavailable).
@@ -186,6 +225,9 @@ export const register: Register = (on, options) => {
       : { mem: `${life}/memory`, files: `${life}/files`, personFile: `${state || kith}/user.md`, shared: `${life}/memory/shared` }
   }
   let runWho: string | null = ''
+  // A run for anyone but the owner: every agent's type as built at session start, and the ones it has been told of.
+  const specs = new Map<string, AgentSpecOf>()
+  const told = new Map<string, Told>()
   const fill = (text: string, kith: string, agent: string, agentDir = installed[agent] ?? `${kith}/agents/${agent}`) => {
     const l = layout(agent, kith, runWho ?? '')
     return text
@@ -230,6 +272,7 @@ export const register: Register = (on, options) => {
     // bin/kith says whether the run is the owner's (KITH_OWNER; KITH_PERSON can name the owner too); without it, no person means owner.
     runWho = await runPerson($)
     const isOwner = runWho === ''
+    specs.clear()
     for (const [name, dir] of Object.entries(installed)) {
       const file = `${dir}/agent.md`
       if (!(await $.fs.exists(file))) continue
@@ -240,7 +283,7 @@ export const register: Register = (on, options) => {
       if (EFFORTS.has(fields.effort ?? '')) agentEffort.set(name, fields.effort)
       else agentEffort.delete(name)
       const rendered = pkg && (await $.fs.exists(`${pkg.dir}/prompt.md`)) ? await $.fs.read(`${pkg.dir}/prompt.md`) : ''
-      await $.agent.register({
+      const spec: AgentSpecOf = {
         name,
         description: fields.description ?? `kith specialist: ${name}`,
         prompt: rendered
@@ -254,8 +297,11 @@ export const register: Register = (on, options) => {
               `${state || kith}/projects`, ...(stateReal ? [`${stateReal}/projects`] : []),
             ])
           : { hooks: { PreToolUse: [mcpGate(kith, name, 'deny')] } }),
-      })
+      }
+      if (isOwner) await $.agent.register(spec)
+      else specs.set(name, spec)
     }
+    if (!isOwner) await tellShared($, kith, runWho, specs, told)
     await $.command.register({
       name: 'kith',
       description: 'kith specialists: list them, or delegate a task (/kith <agent> [-p project] <task>)',
@@ -269,7 +315,7 @@ export const register: Register = (on, options) => {
       inputSchema: {
         type: 'object',
         properties: {
-          agent: { type: 'string', description: 'Agent name, e.g. branding' },
+          agent: { type: 'string', description: isOwner ? 'Agent name, e.g. branding' : 'Agent name' },
           task: { type: 'string', description: 'What to do' },
           project: { type: 'string', description: 'Project ID from projects.json (optional)' },
         },
@@ -277,6 +323,14 @@ export const register: Register = (on, options) => {
       },
     })
     return result
+  })
+
+  // The account's email address is the owner's: it stays out of the context of a run that isn't theirs, and of their run in
+  // a room with other people (the runs `bin/kith` starts with only their own context).
+  on('prompt.context', async ($, e, next) => {
+    const result = await next(e)
+    if ((await runPerson($)) === '' && !(await $.env.get('KITH_ROOM_MEMBERS'))) return result
+    return { ...result, blocks: result.blocks.filter((b) => b.name !== 'userEmail') }
   })
 
   // Every kith spawn, whoever starts it: project + fresh long-term memory go in front of the task.
@@ -294,24 +348,20 @@ export const register: Register = (on, options) => {
     const cwd = e.cwd ?? (await $.session.cwd())
 
     // A run for someone other than the owner (KITH_PERSON, from bin/kith) may start only the helpers that person may
-    // use, checked as this agent's helper. Fails closed: no answer from kith-auth, no spawn.
+    // use, checked as this agent's helper. Fails closed: no answer from kith-auth, or no person named, no spawn.
     const person = (await $.env.get('KITH_PERSON')) ?? ''
-    if (person) {
-      const caller = (await $.env.get('KITH_AGENT')) ?? ''
-      let why = ''
-      try {
-        const r = await $.process.run([`${kith}/bin/kith-auth`, 'may', person, agent, ...(caller ? ['--via', caller] : [])],
-          { timeoutMs: 10_000 })
-        if (r.exitCode !== 0) why = r.stdout.trim() || r.stderr.trim() || `${person} may not use ${agent}`
-      } catch {
-        why = `can't check whether ${person} may use ${agent}`
-      }
-      if (why) return { deny: `kith: ${why}. This run is for ${person}; only the owner can give them ${agent}.` }
-    }
+    const who = await runPerson($)
+    if ((person || who !== '') && !(person && (await mayUse($, kith, person, agent))))
+      return { deny: `kith: ${notShared(agent)}` }
 
     const named = /^<(?:kith|hq) project="([a-z0-9][a-z0-9._-]*)"\/>\n?/.exec(e.prompt)
     let project = named?.[1] ?? ''
-    if (!project) {
+    // Anyone but the owner: the only project a helper may get is the run's own (KITH_PROJECT, which bin/kith sets from what
+    // the host or owner named). This hook runs outside their sandbox, so neither a name in the prompt nor the folder counts.
+    if (who !== '') {
+      const own = (await $.env.get('KITH_PROJECT')) ?? ''
+      project = !project || project === own ? own : ''
+    } else if (!project) {
       const found = await $.process.run([`${kith}/bin/project-id`, cwd], { timeoutMs: 10_000 })
       project = found.exitCode === 0 ? found.stdout.trim() : ''
     }
@@ -327,7 +377,6 @@ export const register: Register = (on, options) => {
     // Whose memory the helper gets: what kith_facets.py loads (memory and the project's start files), as bin/kith does
     // for the same run. The owner's: kind owner, or the agent's MEMORY.md alone when the load fails. Anyone else's: that
     // person (a bot guest, bot-*, is a guest), failing closed: no memory, never the owner's.
-    const who = await runPerson($)
     let memoryBlock = ''
     let sessionsDir = who === null ? '' : `${layout(agent, kith, who).mem}/sessions`
     if (who === '') {
@@ -380,7 +429,7 @@ export const register: Register = (on, options) => {
     const startedMs = Date.now()   // before the spawn: a spawn that waits for the run must not date its files before it
     const started = await next({ ...e, prompt })
     if (started.agentId) {
-      spawned.set(started.agentId, { agent, project, isNamed: !!named, cwd, task, startedMs, sessionsDir })
+      spawned.set(started.agentId, { agent, project, isNamed: !!named || who !== '', cwd, task, startedMs, sessionsDir })
       const effort = agentEffort.get(agent)
       if (effort) runningEffort.set(started.agentId, effort)
     }
@@ -443,20 +492,26 @@ export const register: Register = (on, options) => {
     const kith = await kithRoot($, (options.kith_path || options.hq_path))
     const words = e.args.trim().split(/\s+/).filter(Boolean)
     if (!Object.keys(installed).length) installed = await listAgents($, kith)
-    const agents = Object.keys(installed).sort()
+    const who = await runPerson($)
+    const agents = who === '' ? Object.keys(installed).sort() : await tellShared($, kith, who, specs, told)
+    const listed = agents.join(', ') || (who === '' ? '' : 'none')
 
     if (words.length === 0) {
-      const project = await $.process.run([`${kith}/bin/project-id`, await $.session.cwd()])
+      let here = (await $.env.get('KITH_PROJECT')) ?? ''
+      if (who === '') {
+        const found = await $.process.run([`${kith}/bin/project-id`, await $.session.cwd()])
+        here = found.exitCode === 0 ? found.stdout.trim() : ''
+      }
       return {
         text:
-          `kith agents: ${agents.join(', ')}\n` +
-          `project here: ${project.exitCode === 0 ? project.stdout.trim() : 'none'}\n` +
+          `kith agents: ${listed}\n` +
+          `project here: ${here || 'none'}\n` +
           'Delegate with /kith <agent> [-p project] <task>.',
       }
     }
 
     const [agent, ...rest] = words
-    if (!agents.includes(agent)) return { text: `kith: no agent '${agent}'. Agents: ${agents.join(', ')}` }
+    if (!agents.includes(agent)) return { text: `kith: no agent '${agent}'. Agents: ${listed}` }
     let project = ''
     if (rest[0] === '-p') {
       project = rest[1] ?? ''
@@ -479,10 +534,22 @@ export const register: Register = (on, options) => {
   // wait on a promise counts, and a helper runs far longer. So the wait is a loop of one-second `/bin/sleep` calls
   // through $.process.run, checking the report each time it comes back (`$.clock.sleep` would count against the budget).
   // The helper's own turn.complete (or SubagentStop) fills `reports`; the wait ends on that, or when the caller's turn is
-  // interrupted (next.signal), which leaves the helper running.
+  // interrupted (next.signal), which leaves the helper running. It is capped at INVOKE_WAIT_MS (the host's 20 min for a
+  // tool.call): a helper whose report never reaches the hook would otherwise hold an unattended caller for good, so past
+  // the cap the caller is told it is still running, with its id. A sleep that comes back at once (non-zero exit, or
+  // under INVOKE_POLL_MIN_MS) waited for nothing: three in a row end the wait the same way instead of spinning.
+  const INVOKE_WAIT_MS = Number(options.invoke_wait_ms) || 20 * 60_000
+  const INVOKE_POLL_MIN_MS = options.invoke_poll_min_ms === undefined ? 500 : Number(options.invoke_poll_min_ms)
   on('tool.call', { tool: 'mcp__kith__invoke' }, async ($, e, next) => {
     const input = e as unknown as { agent: string; task: string; project?: string }
     const prompt = (input.project ? `<kith project="${input.project}"/>\n` : '') + input.task
+    // A type the run was not told of can't be started: look again, for one shared since.
+    const who = await runPerson($)
+    if (who !== '') {
+      const kith = await kithRoot($, (options.kith_path || options.hq_path))
+      if (!(await tellShared($, kith, who, specs, told)).includes(input.agent))
+        return { result: `kith: could not start ${input.agent}: ${notShared(input.agent)}` }
+    }
     const started = await $.agent.spawn({
       subagentType: `kith:${input.agent}`,
       description: `kith ${input.agent}`,
@@ -491,10 +558,18 @@ export const register: Register = (on, options) => {
     if (started.deny) return { result: `kith: could not start ${input.agent}: ${started.deny}` }
     const id = started.agentId as string
     waiting.add(id)
+    const from = Date.now()
+    let broken = 0
     try {
       while (!reports.has(id)) {
         if (next.signal.aborted) return { result: `kith: stopped waiting for ${input.agent} (the call was interrupted); it keeps running.` }
-        await $.process.run(['/bin/sleep', '1'], { timeoutMs: 10_000 })
+        if (Date.now() - from >= INVOKE_WAIT_MS)
+          return { result: `kith: ${input.agent} is still running (agent id ${id}); no report within ${Math.round(INVOKE_WAIT_MS / 60_000)} min, so this call stopped waiting. It keeps running.` }
+        const slept = Date.now()
+        const r = await $.process.run(['/bin/sleep', '1'], { timeoutMs: 10_000 })
+        broken = r.exitCode !== 0 || Date.now() - slept < INVOKE_POLL_MIN_MS ? broken + 1 : 0
+        if (broken >= 3)
+          return { result: `kith: could not wait for ${input.agent} (the wait's sleep kept returning at once); it is still running (agent id ${id}).` }
       }
       const report = reports.get(id)
       reports.delete(id)
@@ -503,6 +578,7 @@ export const register: Register = (on, options) => {
       waiting.delete(id)
     }
   }).catch(($, e, next) => ({
-    result: `kith: invoke failed inside the kith plugin (${next.error.kind}${next.error.message ? `: ${next.error.message}` : ''}).`,
+    // The engine's message can name agents and paths: only the owner reads it.
+    result: `kith: invoke failed inside the kith plugin (${next.error.kind}${runWho === '' && next.error.message ? `: ${next.error.message}` : ''}).`,
   }))
 }

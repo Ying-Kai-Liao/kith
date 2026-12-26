@@ -2,12 +2,13 @@
 //! outside the host's own launch path, so before it starts `claude` it asks the host, with its owner credentials (the
 //! serve token), for a token that can do one thing: `requestPermission` on the run socket.
 //!
-//! `issueAskToken {agent, session, pid, replyTo?, askedBy?, interactive?, schedule?}` -> `{token, socket, env, expiresInS}`
+//! `issueAskToken {agent, session, pid, replyTo?, askedBy?, interactive?, schedule?, room?}` -> `{token, socket, env, expiresInS}`
 //!   - `agent`: the hq agent the run is for. `session`: what the run continues (a card is per session and resource, and a
 //!     once grant is only good in its own session). `pid`: the process the run will be started under (usually the
 //!     kernel's own pid): the socket only accepts the token from that process or one of its children.
 //!   - `replyTo`: the `kith ask` id the run was started by, and `askedBy` the agent that asked (empty for a terminal). A
 //!     card the run parks on answers that ask when it is answered, denied or expires (`kith-ask --answer`/`--reply`).
+//!   - `room`: the room the run was started in (`KITH_ROOM`); a group room goes into the token (see `owner_group_room`).
 //!   - Give the run `env` (`KITH_ASK_TOKEN`, `KITH_ASK_SOCKET`) so the `--permission-prompt-tool` server it starts can
 //!     call the socket. The token ends after `expiresInS`, when the process is gone, or on `revokeAskToken {token}`.
 //!
@@ -43,14 +44,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, mut b: Value) -> Result<C
             };
             let Some(socket) = crate::runauth::socket() else { bail!("the run socket isn't listening") };
             let ttl = crate::runauth::ASK_TOKEN_TTL;
-            let mut identity = crate::runauth::ask_identity(agent, session, reply);
-            // Said by the kernel for a tty launch only; the host takes it as one of the signals that the owner asked (follow-ups).
-            identity.interactive = b["interactive"].as_bool() == Some(true);
-            // A turn of a job (the kernel names it from the turn it runs): three words, none of them empty.
-            identity.schedule = b["schedule"]
-                .as_str()
-                .filter(|s| s.len() <= 200 && s.split(':').count() == 3 && s.split(':').all(|w| !w.is_empty()))
-                .map(str::to_owned);
+            let identity = kernel_identity(&b, agent, session, reply);
             let token = crate::runauth::table().insert_ask(identity, pid, ttl)?;
             json!({
                 "token": token,
@@ -150,4 +144,41 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, mut b: Value) -> Result<C
         "revokeAskToken" => json!({"revoked": crate::runauth::table().revoke_token(str_arg(&b, "token")?)}),
         _ => return Ok(ControlFlow::Continue(b)),
     }))
+}
+
+/// The identity of the token `issueAskToken` gives a run the kernel starts: the owner's, with what the kernel says of it.
+fn kernel_identity(
+    b: &Value,
+    agent: &str,
+    session: &str,
+    reply: Option<crate::runauth::AskReply>,
+) -> crate::runauth::RunIdentity {
+    let mut identity = crate::runauth::ask_identity(agent, session, reply);
+    // Said by the kernel for a tty launch only; the host takes it as one of the signals that the owner asked (follow-ups).
+    identity.interactive = b["interactive"].as_bool() == Some(true);
+    // A turn of a job (the kernel names it from the turn it runs): three words, none of them empty.
+    identity.schedule = b["schedule"]
+        .as_str()
+        .filter(|s| s.len() <= 200 && s.split(':').count() == 3 && s.split(':').all(|w| !w.is_empty()))
+        .map(str::to_owned);
+    // The room the run is in (the kernel's `KITH_ROOM`): a group's goes into the token, so what refuses a room run (a key
+    // card, the Feed, a follow-up) refuses this one too; a one-to-one or an empty one is none.
+    identity.room =
+        crate::runauth::owner_group_room(None, b["room"].as_str().filter(|r| r.len() <= 256).map(str::to_owned));
+    identity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kernel_run_in_a_group_room_carries_the_room_and_a_one_to_one_does_not() {
+        let room = |b: Value| kernel_identity(&b, "echo", "s", None).room;
+        assert_eq!(room(json!({"room": "telegram:-1001"})).as_deref(), Some("telegram:-1001"));
+        assert_eq!(room(json!({"room": "1:1:echo:kai"})), None, "the owner's own chat");
+        assert_eq!(room(json!({"room": ""})), None);
+        assert_eq!(room(json!({})), None);
+        assert_eq!(room(json!({"room": "x".repeat(257)})), None);
+    }
 }

@@ -129,3 +129,22 @@ private func entry(seq: Int64, kind: String, _ edit: (inout EntryData) -> Void =
     let invite = try JSONDecoder().decode(HostInvite.self, from: Data(#"{"inviteId":"i","personId":"p","agents":{},"createdAt":1,"expiresAt":2,"rooms":[{"room":"r","done":true}]}"#.utf8))
     #expect(invite.rooms == [InviteRoom(room: "r", done: true)])
 }
+
+@Test func groupProjectsFoldToOneRowPerProjectNamingEveryGroup() {
+    let ben = HostPerson(personId: "ben", name: "Ben", groupProjects: [
+        HostGroupProject(project: "site", room: "g1", roomName: "Run club"),
+        HostGroupProject(project: "docs", room: "g1", roomName: "Run club"),
+        HostGroupProject(project: "site", room: "g2", roomName: "Crit"),
+    ])
+    #expect(ben.groupProjectRows == [GroupProjectRow(project: "site", rooms: ["Run club", "Crit"]), GroupProjectRow(project: "docs", rooms: ["Run club"])])
+}
+
+@Test func groupProjectsDecodeSeparatelyAndDefaultToEmpty() throws {
+    let old = try JSONDecoder().decode(HostPerson.self, from: Data(#"{"personId":"ben","name":"Ben","projects":["kith"]}"#.utf8))
+    #expect(old.groupProjects.isEmpty)
+    let json = #"{"personId":"ben","name":"Ben","projects":["kith"],"groupProjects":[{"project":"site","room":"g1","roomName":"Crew"}]}"#
+    let ben = try JSONDecoder().decode(HostPerson.self, from: Data(json.utf8))
+    #expect(ben.groupProjects == [HostGroupProject(project: "site", room: "g1", roomName: "Crew")])
+    // The page saves person.projects, so a group project never lands in what is written back.
+    #expect(ben.projects == ["kith"])
+}

@@ -22,19 +22,27 @@ struct ShareAgentSheet: View {
     /// Kai's switch for a picked person: live for someone who holds the agent, kept until Share for someone who doesn't.
     @State private var accountsOn = false
     @State private var guest: GuestAccountsModel
+    /// The routines switch kept until Share, as `accountsOn` is.
+    @State private var routinesOn = false
+    /// Made with the view, not in `.task`: the page can open before that ends.
+    @State private var routines: GuestRoutinesModel
+    private let demoStop: GuestRoutinesModel.StopQuestion?
     private let demoPage: Bool
     private let demoConfirm: Bool
     private let demoGuest: Bool
 
     /// The rest are for the DEBUG demo screens; the app passes none.
     init(store: BotStore, agent: String, name: String, people: PeopleStore? = nil, created: CreatedInvite? = nil,
-         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false, failed: Bool = false) {
+         guest: GuestAccountsModel? = nil, routines: GuestRoutinesModel? = nil, picked: String? = nil, page: Bool = false,
+         confirming: Bool = false, stopQuestion: GuestRoutinesModel.StopQuestion? = nil, failed: Bool = false) {
         self.store = store
         demoPage = page
         demoConfirm = confirming
         demoGuest = guest != nil
         _guest = State(initialValue: guest ?? GuestAccountsModel(host: NoGuestAccountsHost()))
         _picked = State(initialValue: picked)
+        demoStop = stopQuestion
+        _routines = State(initialValue: routines ?? GuestRoutinesModel(host: LiveGuestRoutinesHost(client: { [weak store] in store?.client })))
         self.agent = agent
         self.name = name
         let people = people ?? PeopleStore(store: store)
@@ -84,7 +92,9 @@ struct ShareAgentSheet: View {
         .task {
             await service.reload()
             if !demoGuest, let client = store.client { guest = GuestAccountsModel(host: client) }
-            await guest.load()
+            async let accounts: Void = guest.load()
+            await routines.load(agent: agent)
+            await accounts
             if demoPage, page == nil { page = holders.first { $0.person.id == "ben" }?.person }
         }
     }
@@ -100,33 +110,78 @@ struct ShareAgentSheet: View {
 
     private func holds(_ contact: Contact) -> HostPerson? { has(contact) ? hostPerson(contact) : nil }
 
+    /// "Routines for Ben" under the level line, for a picked person. For someone the computer has a share for, the live
+    /// value; for someone who doesn't hold the agent, the choice kept until Share. Nothing while neither is known.
+    @ViewBuilder private func routinesSwitch(_ contact: Contact) -> some View {
+        if !routines.unsupported, routines.answered, contact.live {
+            let who = PersonChatNames.display(contact)
+            let host = hostPerson(contact)
+            let row = host.flatMap { routines.row(agent: agent, person: $0.personId) }
+            if let host, let row {
+                GuestRoutinesToggle(personName: who, isOn: row.on, enabled: !routines.busy,
+                                    stopped: routines.stoppedLine(agent: agent, person: host.personId, name: who),
+                                    error: routines.error(agent: agent, person: host.personId)) { on in
+                    failure = nil
+                    Task { await routines.set(on, agent: agent, person: host.personId, name: who, computer: store.hostName) }
+                }
+                .padding(.top, 14)
+            } else if !has(contact), service.store.loaded {
+                GuestRoutinesToggle(personName: who, isOn: routinesOn) { on in
+                    if on { failure = nil }
+                    routinesOn = on
+                }
+                .padding(.top, 14)
+            }
+        }
+    }
+
     /// "Can use Ben's accounts" under the level line, for a picked person (not for Someone new: a link can't carry it).
     @ViewBuilder private func accountsSwitch(_ contact: Contact) -> some View {
         if !guest.unsupported, contact.live {
             let host = holds(contact)
-            GuestAccountsToggle(personName: PersonChatNames.display(contact), agentName: name, computer: store.hostName,
-                                isOn: host.map { guest.isOn(agent: agent, person: $0.personId) } ?? accountsOn,
-                                inUse: host.map { guest.services(agent: agent, person: $0.personId) } ?? [],
-                                enabled: !guest.busy) { on in
-                if on { failure = nil }
-                if let host { Task { await guest.set(on, agent: agent, person: host.personId) } } else { accountsOn = on }
+            VStack(alignment: .leading, spacing: 6) {
+                GuestAccountsToggle(personName: PersonChatNames.display(contact), agentName: name, computer: store.hostName,
+                                    isOn: host.map { guest.isOn(agent: agent, person: $0.personId) } ?? accountsOn,
+                                    inUse: host.map { guest.services(agent: agent, person: $0.personId) } ?? [],
+                                    enabled: !guest.busy) { on in
+                    if on { failure = nil }
+                    if let host { Task { await guest.set(on, agent: agent, person: host.personId) } } else { accountsOn = on }
+                }
+                if let error = guest.error { PageErrorLine(error) }
             }
             .padding(.top, 14)
         }
     }
 
-    /// After a share with a person who didn't hold the agent: the switch they asked for goes to the computer.
-    private func applyAccounts(_ contact: Contact) async -> Bool {
-        guard accountsOn else { return true }
+    /// After a share with a person who didn't hold the agent: the switches they asked for go to the computer.
+    private func applySwitches(_ contact: Contact) async -> Bool {
+        let wantsRoutines = routinesOn && !routines.unsupported
+        let wantsAccounts = accountsOn
+        guard wantsRoutines || wantsAccounts else { return true }
         await service.reload()
-        var applied = false
-        if let host = hostPerson(contact) { applied = await guest.set(true, agent: agent, person: host.personId) }
-        guard applied else {
-            let who = PersonChatNames.display(contact)
-            failure = "Shared \(name) with \(who), but \(OwnAccountWords.possessive(who)) accounts didn't turn on. Turn the switch on to try again."
-            return false
+        let host = hostPerson(contact)?.personId
+        let who = PersonChatNames.display(contact)
+        // Named first: the compiler can't type these closures inside the call.
+        let turnOnRoutines: @MainActor () async -> Bool = {
+            guard let host else { return false }
+            return await routines.set(true, agent: agent, person: host, name: who, computer: store.hostName)
         }
-        return true
+        let turnOnAccounts: @MainActor () async -> Bool = {
+            guard let host else { return false }
+            return await guest.set(true, agent: agent, person: host)
+        }
+        let failed = await GuestRoutineWords.afterShare(agent: name, person: who,
+                                                        routines: wantsRoutines ? turnOnRoutines : nil,
+                                                        accounts: wantsAccounts ? turnOnAccounts : nil)
+        guard let failed else { return true }
+        // The one line says it. From here on they hold the agent, so the switches show and set what the computer says.
+        routines.clearError()
+        guest.error = nil
+        routinesOn = false
+        accountsOn = false
+        await routines.load(agent: agent)
+        failure = failed
+        return false
     }
 
     private func sharePage(_ person: SharingPerson) -> some View {
@@ -135,8 +190,8 @@ struct ShareAgentSheet: View {
         let added = contact.flatMap { chats?.addedAt($0.contactId) }.map { OwnAccountWords.added(atMs: $0) }
         return GuestSharePage(personName: person.name, personId: person.id, hostPerson: person.id, agent: agent, agentName: name,
                               level: share?.level ?? .chat, added: added, computer: store.hostName,
-                              model: guest,
-                              backLabel: "Share \(name)", confirming: demoConfirm,
+                              model: guest, routines: routines,
+                              backLabel: "Share \(name)", confirming: demoConfirm, stopQuestion: demoStop,
                               setLevel: { level in Task { _ = await service.setLevel(level, of: agent, for: person.id) } },
                               stop: { Task { _ = await service.unshare(.agent(agent), from: person.id); page = nil } },
                               back: { page = nil })
@@ -153,7 +208,10 @@ struct ShareAgentSheet: View {
                     .padding(.horizontal, 2).padding(.vertical, 6)
                 }
                 ShareLevelLine(level: $level).padding(.top, 14)
-                if let contact = contacts.first(where: { $0.contactId == picked }) { accountsSwitch(contact) }
+                if let contact = contacts.first(where: { $0.contactId == picked }) {
+                    routinesSwitch(contact)
+                    accountsSwitch(contact)
+                }
                 if let failure {
                     Text(failure).kithText(.secondary).foregroundStyle(Palette.danger).padding(.top, 10)
                 }
@@ -199,7 +257,13 @@ struct ShareAgentSheet: View {
         let who = PersonChatNames.display(contact)
         let on = picked == id
         let had = has(contact)
-        return Button { picked = on ? nil : id; accountsOn = false } label: {
+        return Button {
+            picked = on ? nil : id
+            accountsOn = false
+            routinesOn = false
+            routines.clearError()
+            guest.error = nil
+        } label: {
             VStack(spacing: 4) {
                 PersonFace(name: who, id: id, size: 52)
                     .overlay(Circle().strokeBorder(Palette.ink, lineWidth: on ? 2.5 : 0).padding(-3))
@@ -282,7 +346,7 @@ struct ShareAgentSheet: View {
             _ = contact.live ? await chats.share(rows, with: id, host: host) : await chats.addBack(rows, with: id, host: host)
             guard !chats.outbox(id).contains(where: \.removedByYou) else { return }
             if notHolder {
-                let applied = await applyAccounts(contact)
+                let applied = await applySwitches(contact)
                 if !applied { return }
             }
             dismiss()

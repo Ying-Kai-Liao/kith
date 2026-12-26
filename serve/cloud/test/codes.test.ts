@@ -385,9 +385,53 @@ describe("either side removes; only the ender undoes", () => {
     const r = await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId, mode: "remove", epoch: 1 } });
     expect(r.body).toMatchObject({ ok: true, status: "ok", live: false });
     expect((await row(contactId))!.ender_user_id).toBe(jas.userId);
-    // No mode (an old host) is still a pause that can't end a contact: the owner here is the adder, so it is hers to pause.
+    // No mode (an old host) is still a pause that can't end a contact.
     const kaiMacState = await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId } });
     expect(kaiMacState.body).toMatchObject({ ok: false, status: "removed" });
+  });
+
+  it("pause is each owner's own: Kai's cuts only his computers, hers only hers, and each resume restores only its own", async () => {
+    const { kai, jas, contactId, kaiMac, jasMac } = await lent();
+    await giveDevice(kai, jasMac);
+    const pg = async () => (await row(contactId))!.pgen as number;
+    // Jasmine scanned Kai's code; Kai's Mac pauses her: her access to his computers is cut, his to hers is not.
+    expect((await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "pause", pgen: await pg() } })).body).toMatchObject({ ok: true, status: "ok" });
+    expect(await liveMemberships(jas)).toBe(0);
+    expect(await activeGrants(jas)).toBe(0);
+    expect(await liveMemberships(kai)).toBe(1);
+    expect(await activeGrants(kai)).toBe(1);
+    expect((await list(kai))[0].paused).toBe(true);
+    expect((await list(jas))[0].paused).toBe(false);
+    // Both pause: her Mac pauses him too, independently.
+    expect((await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId, mode: "pause", pgen: await pg() } })).body).toMatchObject({ ok: true, status: "ok" });
+    expect(await liveMemberships(kai)).toBe(0);
+    expect(await activeGrants(kai)).toBe(0);
+    expect((await list(jas))[0].paused).toBe(true);
+    expect((await list(kai))[0].paused).toBe(true);
+    // One shared counter: a copy of a pause from before either side's change is refused.
+    expect((await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId, mode: "pause", pgen: 0 } })).body).toMatchObject({ ok: false, status: "stalePause" });
+    // Kai resumes: her access to his computers is back; his on hers stays cut.
+    expect((await call("POST", "/v1/host/people/unrevoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "pause", pgen: await pg() } })).body).toMatchObject({ ok: true, status: "ok" });
+    expect(await liveMemberships(jas)).toBe(1);
+    expect(await activeGrants(jas)).toBe(1);
+    expect(await liveMemberships(kai)).toBe(0);
+    expect(await activeGrants(kai)).toBe(0);
+    expect((await list(kai))[0].paused).toBe(false);
+    expect((await list(jas))[0].paused).toBe(true);
+  });
+
+  it("a Mac naming the other person never cuts the other's computers, and an old row of the non-adder reads as his", async () => {
+    const { kai, jas, jasMac } = await lent();
+    await giveDevice(kai, jasMac);
+    // An old raw-path row (Kai paused her before this rule): already his, keyed by owner.
+    await env.DB.prepare("INSERT INTO revocations(owner_user_id, user_id, revoked_at) VALUES (?, ?, ?)").bind(kai.userId, jas.userId, 1).run();
+    expect((await list(kai))[0].paused).toBe(true);
+    expect((await list(jas))[0].paused).toBe(false);
+    // Jasmine's Mac pauses Kai: Kai's grant on her computer goes; her own access to Kai's is untouched by it.
+    await call("POST", "/v1/host/people/revoke", { key: jasMac.sign, body: { userId: kai.userId } });
+    expect(await activeGrants(kai)).toBe(0);
+    expect(await activeGrants(jas)).toBe(1);
+    expect(await liveMemberships(jas)).toBe(1);
   });
 
   it("undo restores only the rows its own end cut, never an older start's (F1, P8)", async () => {
@@ -411,7 +455,7 @@ describe("either side removes; only the ender undoes", () => {
 
   it("a person paused before the remove stays paused through the undo (a made_rev bit per row)", async () => {
     const { kai, jas, contactId, kaiMac } = await lent();
-    // Kai pauses Jasmine from his Mac: his row exists, her memberships are cut. Kai is not the inviter, so this is the raw path.
+    // Kai pauses Jasmine from his Mac: his row exists, her memberships are cut. He did not add her; a pause is his own whichever side added.
     await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId } });
     expect(await revocations(kai, jas)).toBe(1);
     await end(jas, contactId, 1);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepNameError, parseQuickEngines, QUICK_ENGINES, quickChatBot, quickEngine } from './quick-chat.ts'
+import { canHaveRoutines, keepNameError, parseQuickEngines, QUICK_ENGINES, quickChatBot, quickEngine } from './quick-chat.ts'
 import { normalizeBot } from './models.ts'
 
 const bot = (over: Record<string, unknown>) => normalizeBot({ id: 'b', ...over } as never)
@@ -51,4 +51,11 @@ test('the quick-chat engines are the installed ones with an ACP mode, from kith 
   ])
   assert.throws(() => parseQuickEngines({ engines: [{ id: 'claude', installed: true }] }), /ACP/, 'an older kith has no acp field')
   assert.throws(() => parseQuickEngines({}), /did not list/)
+})
+
+test('a built-in bot has no routines; an ordinary or unknown bot does', () => {
+  assert.equal(canHaveRoutines({ builtin: true }), false)
+  assert.equal(canHaveRoutines({ builtin: false }), true)
+  assert.equal(canHaveRoutines({}), true)
+  assert.equal(canHaveRoutines(undefined), true)
 })

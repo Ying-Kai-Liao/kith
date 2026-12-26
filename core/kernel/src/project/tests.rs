@@ -5,7 +5,7 @@ use std::path::Path;
 
 #[cfg(unix)]
 use super::is_guest;
-use super::{Ctx, Out, normalize, repr, run};
+use super::{Ctx, Out, folder, normalize, repr, run};
 
 fn ctx(root: &Path) -> Ctx {
     let state = root.join("state");
@@ -456,4 +456,70 @@ fn lookup_finds_a_project_by_id_remote_or_path_and_refuses_an_ambiguous_name() {
             .unwrap_err()
             .contains("not a registry")
     );
+}
+
+#[test]
+fn a_launch_s_lookup_tells_a_project_none_and_could_not_check_apart() {
+    let root = scratch("folder");
+    let c = ctx(&root);
+    let dir = root.join("work");
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let file = c.state.join("projects.json");
+    let at = |d: &Path| folder(&c, Some(&d.to_string_lossy()));
+    assert_eq!(at(&dir), Ok(None), "no registry at all");
+    std::fs::write(
+        &file,
+        serde_json::json!({"projects": {"shop": {"paths": [dir.join("in")]}}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(at(&dir), Ok(None));
+    assert_eq!(at(&dir.join("in")), Ok(Some("shop".to_owned())));
+    for bad in ["{\"projects\": []}", "not json"] {
+        std::fs::write(&file, bad).unwrap();
+        assert!(at(&dir).is_err(), "{bad}");
+    }
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(at(&dir).is_err(), "a registry that cannot be read");
+}
+
+#[test]
+fn a_git_that_cannot_answer_is_could_not_check() {
+    let root = scratch("folder-git");
+    let c = ctx(&root);
+    std::fs::write(
+        c.state.join("projects.json"),
+        r#"{"projects": {"shop": {"remotes": ["github.com/a/shop"]}}}"#,
+    )
+    .unwrap();
+    let dir = root.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(
+        folder(&c, Some(&dir.to_string_lossy())),
+        Ok(None),
+        "no repository is an answer"
+    );
+    // git refuses a folder that says it is a repository
+    std::fs::write(dir.join(".git"), "gitdir: /nonexistent/kith-test\n").unwrap();
+    assert!(folder(&c, Some(&dir.to_string_lossy())).is_err());
+    // git cannot start there
+    let gone = root.join("gone");
+    assert!(folder(&c, Some(&gone.to_string_lossy())).is_err());
+}
+
+#[test]
+fn the_folder_verb_fails_on_a_project_named_none() {
+    let root = scratch("folder-none");
+    let c = ctx(&root);
+    let dir = root.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        c.state.join("projects.json"),
+        serde_json::json!({"projects": {"none": {"paths": [dir]}}}).to_string(),
+    )
+    .unwrap();
+    let out = go(&c, &["--folder", &dir.to_string_lossy()]);
+    assert_eq!((out.code, out.stdout.as_str()), (1, ""), "{}", out.stderr);
+    let out = go(&c, &["--folder", &root.to_string_lossy()]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "none\n"));
 }

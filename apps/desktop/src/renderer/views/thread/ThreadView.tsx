@@ -15,12 +15,12 @@ import { Sheet, usePresence } from '../../components/Overlay'
 import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { prefs, usePref } from '../../lib/prefs'
-import { useStore } from '../../store/context'
+import { useApp, useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
-import { OPEN_ROOM } from './room-model'
+import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
 import { RoomView } from './RoomView'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
@@ -28,6 +28,7 @@ import { ChatRow, lateQuoteOf, TimeSeparator, WorkingIndicator } from './ChatRow
 import { AddToRoomSheet } from './AddToRoomSheet'
 import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
+import { CatchUp } from './CatchUp'
 import { WontAnswerLine } from './RoomChatBits'
 import { AskedLine, MemberStartLines, RoomClosed, useMemberRoom } from './MemberRoom'
 import { Composer } from './Composer'
@@ -63,13 +64,35 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   const [focusId, setFocusId] = useState<string | null>(null)
   const [botChat, setBotChat] = useState<string | null>(null)
   // The room of a topic, opened from its divider; Back returns to the chat.
-  const [room, setRoom] = useState<string | null>(null)
+  const [room, setRoomNav] = useState<RoomNav>(null)
+  const nav = (event: RoomNavEvent) => setRoomNav((r) => roomNav(r, event))
+  const setRoom = (r: string | null) => nav(r === null ? { kind: 'back' } : { kind: 'open', topic: r })
   useEffect(() => {
-    const onOpen = (e: Event) => setRoom((e as CustomEvent<string>).detail)
+    const onOpen = (e: Event) => setRoomNav((r) => roomNav(r, { kind: 'open', topic: (e as CustomEvent<string>).detail }))
     window.addEventListener(OPEN_ROOM, onOpen)
     return () => window.removeEventListener(OPEN_ROOM, onOpen)
   }, [])
-  useEffect(() => setRoom(null), [botId])
+  useEffect(() => setRoomNav(null), [botId])
+  // The sidebar's own chat clicked again (or a Feed tap into it) shows the chat, not the room.
+  const reselected = useApp().reselected
+  const seenReselect = useRef(reselected)
+  useEffect(() => {
+    if (seenReselect.current === reselected) return
+    seenReselect.current = reselected
+    setRoomNav((r) => roomNav(r, { kind: 'reselect' }))
+  }, [reselected])
+  // Escape and ⌘[ are the room's Back. Sheets, menus and dropdowns take Escape first (capture, stopPropagation) or mark it
+  // handled; the composer's own Escape (command list) calls preventDefault too, so this bubble listener sees only the rest.
+  useEffect(() => {
+    if (room === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!isBackKey(e)) return
+      const overlayOpen = !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')
+      setRoomNav((r) => roomNav(r, { kind: 'escape', blocked: escapeBlocked(e, overlayOpen) }))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [room !== null])
   const [editingGroup, setEditingGroup] = useState(false)
   const [addingMember, setAddingMember] = useState(false)
   const [addingPerson, setAddingPerson] = useState<{ preset: PersonPreset | null } | null>(null)
@@ -538,6 +561,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
               <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
             </div>
           ))}
+          {group ? <CatchUp botId={botId} entries={entries} following={following} canLoadOlder={store.canLoadOlder(botId)} /> : null}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
           {bot && live && !inTask ? (
             <div className={arrivals.has('working') ? 'chat-working row-in' : 'chat-working'}>

@@ -15,7 +15,11 @@ set -euo pipefail
 # turn's own times: Fire.tla does not describe the listing) and the host's own routine run names its turn `schedule` at enqueue
 # (writer_turn.rs source_of; it is keyed, so hostclaim.queued never lists it, and it has no fire row, so the pause fence does not
 # read it): no step of Fire.tla or HostRuns.tla changed. Models unchanged; run.sh: every row as expected.
-SYNC=b4faf65b467d9adb8a75aa3d22fa15aee37ba4b3
+# Re-checked 2026-12-24 at c9fb6ae5c: a person's job is checked against their share at save and at fire, and taking the right
+# away stops its turns. Fire.tla gained the switch, the share number, the skip in the fire step and the stop in the authority
+# step (variants share, share-no-*). The claim belt and the stop of a run's helpers are not modelled (checks.tsv Known gaps).
+# run.sh: every row as expected.
+SYNC=c9fb6ae5ca3ecfc16edc6298b6cadc0f96daeff4
 
 FILES=(
   core/runtime/src/conversations/warm.rs  # adopt: the host's claims after a host restart (HostAdopt; package C changes it)

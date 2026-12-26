@@ -2,7 +2,7 @@ import KithKit
 import SwiftUI
 
 // The guest's screens for their own accounts (design: guest-accounts/design.md, "Ben (guest), iOS"). Copy lives in
-// `OwnAccountWords`; the state each row shows is `OwnAccountsModel.state`.
+// `OwnAccountWords`; the state each row, and the account page, shows is `OwnAccountsModel.state`.
 
 extension OwnService: Identifiable {
     public var id: String { connector }
@@ -56,6 +56,33 @@ private struct OwnToast: ViewModifier {
 public extension View {
     /// A capsule line over the bottom of the page; set the text, it clears itself.
     func ownToast(_ text: Binding<String?>) -> some View { modifier(OwnToast(text: text)) }
+}
+
+/// Keeps a page's accounts current while it is on screen: polls while a sign-in waits on Google, and reads once when the
+/// app comes back to the front. It goes on the page, not on a section, which draws nothing while hidden.
+private struct OwnAccountsRefresh: ViewModifier {
+    let model: OwnAccountsModel?
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The model to poll, if any: a new model or a return to the front starts the count again.
+    private var polling: ObjectIdentifier? {
+        guard scenePhase == .active, let model, model.waitingOnGoogle else { return nil }
+        return ObjectIdentifier(model)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: polling) {
+                if polling != nil { await model?.watch() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await model?.load() } }
+            }
+    }
+}
+
+public extension View {
+    func ownAccountsRefresh(_ model: OwnAccountsModel?) -> some View { modifier(OwnAccountsRefresh(model: model)) }
 }
 
 // MARK: - Agent page: "Your accounts"
@@ -174,7 +201,6 @@ public struct OwnAccountConnectSheet: View {
     let done: () -> Void
     @Environment(\.openURL) private var openURL
     @Environment(\.dismissModal) private var dismiss
-    @State private var polling: Task<Void, Never>?
 
     public init(model: OwnAccountConnectModel, owner: String, computer: String, name: @escaping (String) -> String, done: @escaping () -> Void) {
         self.model = model
@@ -194,12 +220,12 @@ public struct OwnAccountConnectSheet: View {
             switch model.phase {
             case .intro, .starting: intro
             case .waiting(let url), .tooLong(let url): waiting(url)
-            case .done(let email, let refused): finished(email: email, refused: refused)
+            case .done(let email, let failed): finished(email: email, failures: failed)
             case .failed: failed
             }
         }
         .background(Palette.background)
-        .onDisappear { polling?.cancel(); done() }
+        .onDisappear { model.stop(); done() }
     }
 
     private var starting: Bool { model.phase == .starting }
@@ -262,19 +288,19 @@ public struct OwnAccountConnectSheet: View {
         }
     }
 
-    private func begin() {
-        polling?.cancel()
-        polling = Task { await model.start { openURL($0) } }
-    }
+    private func begin() { model.begin { openURL($0) } }
 
     private func waiting(_ url: URL) -> some View {
         let long: Bool = { if case .tooLong = model.phase { true } else { false } }()
         return CardForm {
             CardSection(footer: long ? nil : "This updates by itself when you're done.") {
-                Text(long ? "Still waiting. Open the sign-in page again, or close this and try later." : "Sign in to \(service.name) in your browser.")
+                Text(long ? OwnAccountWords.stillWaiting : "Sign in to \(service.name) in your browser.")
                     .foregroundStyle(Palette.text)
-                Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
-                if !long {
+                if long {
+                    // A new page: the old address may be spent, and the host makes a fresh one on every start.
+                    Button("Try again", systemImage: "arrow.clockwise") { begin() }.buttonStyle(.secondary)
+                } else {
+                    Button("Open the sign-in page again", systemImage: "safari") { openURL(url) }.buttonStyle(.secondary)
                     HStack(spacing: 8) {
                         Spinner()
                         Text("Waiting for Google…").foregroundStyle(Palette.secondary)
@@ -284,23 +310,49 @@ public struct OwnAccountConnectSheet: View {
         }
     }
 
-    private func finished(email: String?, refused: [String]) -> some View {
-        let used = model.chosen.filter { !refused.contains($0) }
+    private func finished(email: String?, failures: [OwnUseFailure]) -> some View {
+        let used = model.chosen.filter { agent in !failures.contains { $0.agent == agent } }
+        // Never a done mark while nobody can use it.
+        let nobody = used.isEmpty && !failures.isEmpty
+        let canRetry = failures.contains { $0.refusal == nil }
         return VStack(spacing: 0) {
             CardForm {
                 CardSection {
-                    Label {
-                        Text(used.isEmpty ? "Connected." : "Connected. \(OwnAccountWords.list(used.map(name))) can read your Drive now.").foregroundStyle(Palette.text)
-                    } icon: { DoneMark() }
+                    if nobody {
+                        Label {
+                            Text(OwnAccountWords.connectedNoAgent).foregroundStyle(Palette.text)
+                        } icon: { Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.attention) }
+                    } else {
+                        Label {
+                            Text(OwnAccountWords.connected(used.map(name))).foregroundStyle(Palette.text)
+                        } icon: { DoneMark() }
+                    }
                     Text("\(email ?? service.name) · read only").font(.subheadline).foregroundStyle(Palette.secondary)
-                    ForEach(refused, id: \.self) { agent in
-                        Text("\(name(agent)): \(owner) turned this off").font(.subheadline).foregroundStyle(Palette.attention)
+                    ForEach(failures, id: \.agent) { failure in
+                        Text("\(name(failure.agent)): \(failure.refusal ?? OwnAccountWords.notReached(computer: computer))")
+                            .font(.subheadline).foregroundStyle(Palette.attention)
                     }
                 }
             }
-            Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
-                .buttonStyle(.ink)
-                .padding(.horizontal, 20).padding(.bottom, 8)
+            VStack(spacing: 8) {
+                if canRetry {
+                    Button { Task { await model.retryUse() } } label: {
+                        ZStack {
+                            Text("Try again").opacity(model.retrying ? 0 : 1)
+                            if model.retrying { Spinner(size: 18) }
+                        }
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.ink)
+                    .disabled(model.retrying)
+                    Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.secondary)
+                } else {
+                    Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
+                        .buttonStyle(.ink)
+                }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 8)
         }
     }
 
@@ -352,7 +404,7 @@ public struct OwnAccountPage: View {
     }
 
     private var account: HostContract.OwnAccount? { model.account(service.connector) }
-    private var signedOut: Bool { account?.state == .signedOut }
+    private var state: OwnAccountRowState { model.state(connector: service.connector) }
 
     public var body: some View {
         PageScroll {
@@ -362,12 +414,19 @@ public struct OwnAccountPage: View {
                 statusLine
             }
             .frame(maxWidth: .infinity)
-            if signedOut { alert }
+            switch state {
+            case .signedOut: signedOutCard
+            case .failed: failedCard
+            case .notConnected: Button("Connect", action: reconnect).buttonStyle(.secondary).frame(maxWidth: .infinity)
+            case .connected, .connecting, .turnedOff: EmptyView()
+            }
             PageSection("Use with") {
                 PageGrid {
                     ForEach(model.agents, id: \.agent) { entry in
                         if entry.allowed {
-                            let on = account?.usedBy.contains(entry.agent) ?? false
+                            // A sign-in that isn't there yet, or never finished, is used by nobody.
+                            let kept = account?.state == .connected || account?.state == .signedOut
+                            let on = kept && account?.usedBy.contains(entry.agent) == true
                             HStack(spacing: 14) {
                                 Text(name(entry.agent)).font(.body.weight(.medium)).foregroundStyle(Palette.text)
                                 Spacer(minLength: 0)
@@ -399,12 +458,15 @@ public struct OwnAccountPage: View {
                 PageFooter(OwnAccountWords.accountFooter(owner: owner))
             }
             if let error = model.error { PageErrorLine(error) }
-            Button { confirming = true } label: {
-                Text("Disconnect \(service.name)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+            // Whatever the switches say, an account that exists can be disconnected. A failed one holds no sign-in.
+            if let account, account.state != .failed {
+                Button { confirming = true } label: {
+                    Text("Disconnect \(service.name)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
+                        .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(working)
             }
-            .buttonStyle(.plain)
-            .disabled(working)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ScreenHeader { BackButton(label: owner, action: back) } title: { EmptyView() } trailing: { EmptyView() }
@@ -422,29 +484,39 @@ public struct OwnAccountPage: View {
         }
     }
 
-    @ViewBuilder private var statusLine: some View {
-        if signedOut {
-            HStack(spacing: 6) {
-                Circle().fill(Palette.attention).frame(width: 8, height: 8)
-                Text("Signed out at Google").font(.subheadline).foregroundStyle(Palette.secondary)
-            }
-        } else {
-            HStack(spacing: 6) {
-                Circle().fill(Palette.added).frame(width: 8, height: 8)
-                Text(account?.email.map { "Connected · \($0)" } ?? "Connected").font(.subheadline).foregroundStyle(Palette.secondary)
-            }
+    /// Green only when connected.
+    private var statusLine: some View {
+        let (dot, words): (Color, String) = switch state {
+        case .connected(let email, _): (Palette.added, email.map { "Connected · \($0)" } ?? "Connected")
+        case .connecting: (Palette.tertiary, "Waiting for Google…")
+        case .signedOut: (Palette.attention, "Signed out at Google")
+        case .failed: (Palette.attention, "Signing in didn't finish")
+        case .turnedOff: (Palette.tertiary, "\(owner) turned this off")
+        case .notConnected: (Palette.tertiary, "Not connected")
+        }
+        return HStack(spacing: 6) {
+            Circle().fill(dot).frame(width: 8, height: 8)
+            Text(words).font(.subheadline).foregroundStyle(Palette.secondary)
         }
     }
 
-    private var alert: some View {
+    private var signedOutCard: some View {
         // Only the agents with Use on; none on reads as the owner's agents.
         let who = OwnAccountWords.list((account?.usedBy ?? []).map(name))
         let subject = who.isEmpty ? "\(OwnAccountWords.possessive(owner)) agents" : who
-        return CardSection {
+        return card("\(service.name) signed out", "\(subject) can't read your Drive until you sign in again.", button: "Sign in")
+    }
+
+    private var failedCard: some View {
+        card("Signing in to \(service.name) didn't finish.", "Nothing was connected.", button: "Try again")
+    }
+
+    private func card(_ title: String, _ line: String, button: String) -> some View {
+        CardSection {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(service.name) signed out").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                Text("\(subject) can't read your Drive until you sign in again.").font(.subheadline).foregroundStyle(Palette.secondary)
-                Button("Sign in", action: reconnect).buttonStyle(.secondary)
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(line).font(.subheadline).foregroundStyle(Palette.secondary)
+                Button(button, action: reconnect).buttonStyle(.secondary)
             }
             .padding(12)
         }
@@ -459,7 +531,7 @@ public struct YourAccountsSection: View {
     let owner: String
     let name: (String) -> String
     let open: (OwnService) -> Void
-    /// A failed sign-in has no page: its row offers Try again, which opens the connect sheet.
+    /// Opens the connect sheet: a signed-out row's "Sign in", and "Try again" on a failed sign-in, which has no page to open.
     let connect: (OwnService) -> Void
 
     public init(model: OwnAccountsModel, owner: String, name: @escaping (String) -> String, open: @escaping (OwnService) -> Void,
@@ -476,20 +548,65 @@ public struct YourAccountsSection: View {
             PageSection("Your accounts on \(OwnAccountWords.possessive(owner)) Mac") {
                 PageGrid {
                     ForEach(model.accounts, id: \.connector) { account in
-                        let service = OwnService.named(account.connector)
-                        if account.state == .failed {
-                            PageRow(title: service.name, subtitle: "Signing in didn't finish", trailing: .pill("Try again", action: { connect(service) }), warning: true) {
-                                OwnServiceLogo(service: service)
-                            }
-                        } else {
-                            PageRow(title: service.name, subtitle: model.usedLine(account.connector, name: name), trailing: .chevron, open: { open(service) }) {
-                                OwnServiceLogo(service: service)
-                            }
-                        }
+                        row(OwnService.named(account.connector))
                     }
                 }
+                // A choice kept from a closed sheet can be refused: say the host's sentence.
+                if let error = model.error { PageErrorLine(error) }
             }
         }
+    }
+
+    @ViewBuilder private func row(_ service: OwnService) -> some View {
+        switch model.state(connector: service.connector) {
+        case .connected:
+            pageRow(service, model.usedLine(service.connector, name: name))
+        case .connecting:
+            pageRow(service, "Waiting for Google…")
+        case .signedOut:
+            signedOutRow(service)
+        case .turnedOff:
+            pageRow(service, "\(owner) turned this off")
+        case .failed:
+            PageRow(title: service.name, subtitle: "Signing in didn't finish", trailing: .pill("Try again", action: { connect(service) }), warning: true) {
+                OwnServiceLogo(service: service)
+            }
+        // Only listed accounts have a row.
+        case .notConnected:
+            EmptyView()
+        }
+    }
+
+    private func pageRow(_ service: OwnService, _ subtitle: String) -> some View {
+        PageRow(title: service.name, subtitle: subtitle, trailing: .chevron, open: { open(service) }) { OwnServiceLogo(service: service) }
+    }
+
+    /// Two taps: the row opens the page, "Sign in" the connect sheet. A `PageRow` pill is only a look once the row opens something.
+    private func signedOutRow(_ service: OwnService) -> some View {
+        HStack(spacing: 8) {
+            Button { open(service) } label: {
+                HStack(spacing: 14) {
+                    OwnServiceLogo(service: service).frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(service.name).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Text("Signed out at Google").font(.subheadline).foregroundStyle(Palette.warning)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { connect(service) } label: {
+                Text("Sign in")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Palette.bubbleAgent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

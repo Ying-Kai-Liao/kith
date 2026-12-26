@@ -93,7 +93,7 @@ fn word(b: &Value, key: &str) -> Result<Option<String>> {
 }
 
 /// The core's trigger JSON for the one trigger a draft or cron stands for. Webhook and event triggers come later.
-fn core_trigger(t: &Trigger) -> Result<Value> {
+pub(crate) fn core_trigger(t: &Trigger) -> Result<Value> {
     Ok(match t {
         Trigger::Cron { expression, time_zone } => json!({"type": "cron", "expr": expression, "tz": time_zone}),
         Trigger::Interval { seconds } => json!({"type": "interval", "every": seconds}),

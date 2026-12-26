@@ -101,7 +101,7 @@ fn save(store: &Store, c: &Config) -> Result<()> {
 /// to is only logged: the vault is the truth and the next vault open rebuilds the catalog.
 fn publish(store: &Store, connections: &[Connection]) {
     match super::catalog::write_composio(store, super::catalog::composio_entries_in(store, connections)) {
-        Ok(Some(entries)) => super::mirror::refresh(&entries),
+        Ok(Some(entries)) => super::mirror::refresh(store, &entries),
         Ok(None) => {}
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the Composio apps in the catalog"),
     }
@@ -868,6 +868,8 @@ mod tests {
         pub(super) seen: Seen,
         /// The API key each request came with, in order (a fingerprint is enough to tell which key paid a delete).
         pub(super) keys: Arc<Mutex<Vec<(String, String, String)>>>,
+        /// Each request's method, path and query string.
+        pub(super) queries: Arc<Mutex<Vec<(String, String, String)>>>,
         _serial: tokio::sync::MutexGuard<'static, ()>,
     }
 
@@ -878,6 +880,8 @@ mod tests {
             let seen: Seen = Arc::default();
             let keys: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
             let key_log = keys.clone();
+            let queries: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+            let query_log = queries.clone();
             let log = seen.clone();
             let answer = Arc::new(answer);
             let app = axum::Router::new().fallback(
@@ -886,7 +890,13 @@ mod tests {
                       headers: axum::http::HeaderMap,
                       body: axum::body::Bytes| {
                     let (log, answer, key_log) = (log.clone(), answer.clone(), key_log.clone());
+                    let query_log = query_log.clone();
                     async move {
+                        query_log.lock().unwrap().push((
+                            method.to_string(),
+                            uri.path().to_owned(),
+                            uri.query().unwrap_or_default().to_owned(),
+                        ));
                         let key = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
                         key_log.lock().unwrap().push((method.to_string(), uri.path().to_owned(), key));
                         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -900,7 +910,7 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             *TEST_API.lock().unwrap() = Some(format!("http://{}", listener.local_addr().unwrap()));
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            Fake { seen, keys, _serial: serial }
+            Fake { seen, keys, queries, _serial: serial }
         }
 
         /// The keys the requests of `method` `path` came with.
@@ -1264,8 +1274,7 @@ mod tests {
         let store = store_with(vec![], 0);
         let grants = rows(&[("nova", "composio-gmail")]);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.starts_with("Couldn't disconnect Gmail: "), "{error}");
-        assert!(error.contains("upstream down") && error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(error, "Couldn't remove Gmail.", "the vendor's words go to the log");
         assert!(!error.contains("composio-"), "no id on screen: {error}");
         assert_eq!(grants.held.lock().unwrap().len(), 1);
         assert!(removal::owed(&store).unwrap().is_empty(), "the mark ended: nothing changed");
@@ -1320,8 +1329,7 @@ mod tests {
         let grants = rows(&[("nova@sam", "composio-gmail")]);
         grants.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.starts_with("Disconnected Gmail, but "), "{error}");
-        assert!(error.contains("by itself") && !error.contains("composio-"), "{error}");
+        assert_eq!(error, "Couldn't finish removing Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the mark is durable");
         assert!(app_ids(&store).is_empty(), "no row, so no service file: nothing can connect it");
         // The sweep (host start, a status poll) finishes it once kith-auth answers.
@@ -1342,7 +1350,7 @@ mod tests {
         assert!(removal::release_apps(&store, &grants, &["gmail".to_owned(), "slack".to_owned()]).await.is_err());
         assert_eq!(removal::owed(&store).unwrap().len(), 2);
         let refused = removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap_err().to_string();
-        assert!(refused.starts_with("Couldn't finish disconnecting Gmail: "), "{refused}");
+        assert_eq!(refused, "Couldn't finish removing Gmail.");
         grants.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
         removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap();
         assert_eq!(removal::owed(&store).unwrap(), ["composio-slack"], "only that app was finished");
@@ -1366,7 +1374,7 @@ mod tests {
         let store = store_with(vec![], 0);
         let grants = rows(&[("nova", "composio-gmail")]);
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.contains("Some of its accounts were removed") && !error.contains("Nothing changed"), "{error}");
+        assert_eq!(error, "Couldn't finish removing Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"]);
         assert_eq!(fake.count("DELETE", "/connected_accounts/ca1"), 1);
         assert_eq!(grants.held.lock().unwrap().len(), 1, "grants wait for the sweep");
@@ -1430,7 +1438,7 @@ mod tests {
         removal::release_apps(&store, &rows(&[]), &[]).await.unwrap();
         store.kv_set("composio.release_owed", r#"["composio-gmail"]"#).unwrap();
         let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(error, "Couldn't remove Gmail.");
         assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the earlier mark stays");
         assert_eq!(grants.held.lock().unwrap().len(), 1);
     }

@@ -219,6 +219,26 @@
   text-align: center;
   padding: 18px 0 6px;
 }
+.message-unsent {
+  font-style: italic;
+  padding: 4px 0;
+}
+/* "Routine Reading list" under a group routine's answer: muted, the word Routine in ink. A button for the owner. */
+.routine-line {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+}
+button.routine-line {
+  cursor: pointer;
+}
+.routine-line-label {
+  color: var(--text);
+  font-weight: 600;
+}
 .chat-notice {
   text-align: center;
 }
@@ -270,7 +290,7 @@
 }
 .message.agent .message-body {
   align-items: flex-start;
-  max-width: max(80px, min((100cqw + 32px) * 0.8 - 32px, 100cqw - 40px));
+  max-width: max(80px, 100cqw - 40px);
 }
 .bubble {
   padding: 8px 10px;
@@ -287,7 +307,8 @@
   overflow-wrap: anywhere;
 }
 .bubble.agent {
-  background: var(--chat-agent);
+  padding: 4px 0;
+  background: transparent;
 }
 .file-message-cards {
   display: grid;

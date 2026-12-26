@@ -186,3 +186,17 @@ export function roomProjectsOrder(projects: ProjectInfo[], recent: RecentFolder[
     .sort((a, b) => a.key - b.key)
     .map(({ p }) => p)
 }
+
+/** The footer under a group room's project picker. People get a sentence only when someone is seated, since most rooms have none. */
+export function roomProjectNote(hasPeople: boolean): string {
+  return hasPeople
+    ? 'Every agent here works in it. People in the group can use it too, here and in 1:1 chats with your agents, while in the group.'
+    : 'Every agent here works in it, and any you add later.'
+}
+
+/** The People footer in Room info; a project the group works in is named, since people can use it once they join. */
+export function roomJoiningNote(project: string | null): string {
+  return project
+    ? `People see only what's said after joining, and can use ${project} with your agents. Every card comes to you.`
+    : "People see only what's said after joining. Every card comes to you."
+}

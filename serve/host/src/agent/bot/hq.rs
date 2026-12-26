@@ -6,13 +6,15 @@ use super::launch::{launch_commands, start_agent};
 use super::start_marks::StartMarks;
 use super::{Actor, NoticeStyle, Profile};
 use crate::agent::acp::Incoming;
-use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, Pick};
+use crate::agent::background_accounts;
+use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, OutText, Pick};
 use crate::agent::{folder, hq, project};
 use crate::cards::access::Reservation;
 use crate::hub::Hub;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
 use kith_kernel::engines::{self, CodexBox, Reach};
+use kith_kernel::launch::isolated;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -73,6 +75,11 @@ fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<&'static 
     }
 }
 
+/// Whether a session in mode `got` may be prompted: only an invited person's (`confined`) is held to the asked mode.
+fn mode_held(confined: bool, asked: Option<&str>, got: Option<&str>) -> bool {
+    !confined || got.is_none_or(|got| got == "default" || asked == Some(got))
+}
+
 /// Why `launch` must not start a process at all: its engine can't be held to its folders (see
 /// [`engines::refuses_unbypassed`]) and the launch is not bypass. The chat shows this as the reason it didn't start.
 fn start_refusal(launch: &hq::Launch) -> Option<String> {
@@ -97,6 +104,15 @@ fn codex_box_env(
     Ok(env)
 }
 
+/// `env` for a lane of `launch` with Codex's built-in apps off (`features.apps=false` in `CODEX_CONFIG`, merged with the last
+/// one `env` holds, else with `host`'s): a codex lane only, any other is left as it is.
+fn codex_apps_off(launch: &hq::Launch, env: Vec<(String, String)>, host: Option<&str>) -> Vec<(String, String)> {
+    match launch.other_engine() {
+        Some(engine @ "codex") => crate::engine_run::without_apps(engine, env, host),
+        _ => env,
+    }
+}
+
 /// The environment of the agent process. The keys the host holds for Claude are the default login's and win over
 /// `CLAUDE_CONFIG_DIR` and `apiKeyHelper`, so a run on a login of its own gets none of them: a Claude backup, and any
 /// run on a named account or API profile (`KITH_ACCOUNT`), the agent's main account included.
@@ -112,39 +128,64 @@ fn runs_on_own_login(launch: &hq::Launch, backup: bool) -> bool {
     named || (backup && launch.other_engine().is_none())
 }
 
-/// The environment of a background Claude run (tidying, summaries) for `agent`: the account the account set picks for
-/// it, as a turn of the agent would, and nothing else of the agent's launch. The same rule as [`process_env`]: a run on
-/// a login of its own gets `CLAUDE_CONFIG_DIR` (and the account's `KITH_ACCOUNT*` names) and none of the default
-/// login's saved keys; a run on the default login keeps `saved` as it is. The second value is the account's
-/// `apiKeyHelper` (an API profile), which the run's settings need as the account has no folder.
-pub(crate) async fn background_env(
+/// A background run's environment, and the `apiKeyHelper` of its account.
+type BackgroundEnv = (Vec<(String, String)>, Option<String>);
+
+/// The environment of a background Claude run (tidying, summaries, catch-up) for `agent`: a Claude account even when its
+/// turns run on another harness, and nothing else of the agent's launch. Which accounts it may use is
+/// [`background_accounts`]'s rule (the agent's own list or pin when it has one; else its order and the shared set's
+/// Claude accounts, whatever cross-harness says; with no set, the default login), and it takes the first that is ready
+/// and not out. A run on a named account gets `CLAUDE_CONFIG_DIR` (and the account's
+/// `KITH_ACCOUNT*` names) and none of the default login's saved keys; a run on the default login keeps `saved` as it
+/// is, wherever that login stands in the set: the keys are its own. The second value is the account's `apiKeyHelper`
+/// (an API profile), which the run's settings need as the account has no folder. No Claude account to run on is a
+/// [`NoAccount`], never another account's environment.
+pub(crate) async fn background_env(hub: &Arc<Hub>, agent: &str, saved: Vec<(String, String)>) -> Result<BackgroundEnv> {
+    background_env_in(hub, agent, saved, crate::kernel::folders(&crate::service::home())).await
+}
+
+/// [`background_env`] with the kernel folders named.
+pub(super) async fn background_env_in(
     hub: &Arc<Hub>,
     agent: &str,
     saved: Vec<(String, String)>,
-) -> Result<(Vec<(String, String)>, Option<String>)> {
+    folders: kith_kernel::paths::Paths,
+) -> Result<BackgroundEnv> {
     let Some(bin) = tokio::task::spawn_blocking(hq::bin).await.ok().flatten() else { return Ok((saved, None)) };
     let chain = chain_for(hub, agent).await;
-    let backup = match hub.backups.pick(agent, &chain, &HashSet::new()) {
-        Pick::Primary => None,
-        Pick::Backup(entry) => Some(entry.id),
-        Pick::AllOut(outs) => return Err(NoAccount(hub.backups.all_out_text(&outs)).into()),
-    };
+    let backup = background_accounts::pick(hub, &bin, folders, agent, &chain, !saved.is_empty()).await?;
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
-    let launch =
-        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None, None)
-            .await?;
-    Ok(account_env(saved, &launch, backup.is_some()))
+    let launch = hq::launch(
+        &bin,
+        agent,
+        &cwd,
+        None,
+        backup.as_deref(),
+        None,
+        &room,
+        &hq::Members::Unknown,
+        None,
+        &[],
+        None,
+        None,
+    )
+    .await?;
+    account_env(saved, &launch)
 }
 
-/// [`background_env`] once the launch is known.
-fn account_env(
-    saved: Vec<(String, String)>,
-    launch: &hq::Launch,
-    backup: bool,
-) -> (Vec<(String, String)>, Option<String>) {
-    if !runs_on_own_login(launch, backup) {
-        return (saved, None);
+/// [`background_env`] once the launch is known. A launch on another harness is an error: the run is Claude, so it would
+/// otherwise get the default login's environment whatever the set says.
+fn account_env(saved: Vec<(String, String)>, launch: &hq::Launch) -> Result<BackgroundEnv> {
+    if let Some(engine) = launch.other_engine() {
+        let text = format!(
+            "Background work runs only on Claude, and this agent's launch is on {engine}. Add a Claude account to its \
+             accounts."
+        );
+        return Err(NoAccount(OutText::cant_run(text)).into());
+    }
+    if !runs_on_own_login(launch, false) {
+        return Ok((saved, None));
     }
     let var = launch.env.get("KITH_ACCOUNT_VAR").cloned().unwrap_or_default();
     let env = launch
@@ -156,7 +197,7 @@ fn account_env(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let helper = launch.settings.as_ref().and_then(|s| s["apiKeyHelper"].as_str()).map(str::to_owned);
-    (env, helper)
+    Ok((env, helper))
 }
 
 /// The tools of the `kithpermit` entry an owner's Codex lane is given: the Feed, the follow-ups and the routines, as
@@ -173,6 +214,26 @@ const OWNER_PERMIT_TOOLS: &[&str] = &[
     "routine_remove",
     "ask_agent",
 ];
+
+/// Whether `person`'s turn runs off the agent's chain: a guest of an agent whose engine can't serve guests runs on its
+/// guest engine (the kernel switches it, `launch/guest_engine.rs`), so no entry is picked for the turn (each names the
+/// agent's own engine, which the kernel refuses for a guest) and a limit it hits fails over to none.
+fn guest_switched(person: Option<&str>, chain: &[ChainEntry]) -> bool {
+    person.is_some() && Backups::guest_switched(chain)
+}
+
+/// Whether a quick chat's thread engine `e` is asked for on `person`'s turn: never one that can't serve guests for a
+/// person (the kernel would switch it anyway); the owner's turn keeps it.
+fn engine_for(person: Option<&str>, e: &hq::ThreadEngine) -> bool {
+    person.is_none() || engines::find(&e.harness).is_some_and(engines::Engine::serves_guests)
+}
+
+/// Whether a picked folder replaces the working folder the kernel answered with: only on the owner's run outside a box. A
+/// box run's folder is the kernel's (it moves a folder outside the agent's own and its projects, `~` among them, in), and
+/// the host now keeps the folder the launcher chose for a person's run.
+fn picked_folder_wins(explicit: bool, person: Option<&str>, boxed: bool) -> bool {
+    explicit && person.is_none() && !boxed
+}
 
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
 /// ask token. Not while a person has an open stay in the room: no owner-level process is there to hold one (L1086).
@@ -335,7 +396,10 @@ impl Actor {
         }
         // Only projects the asker may know of: an invitee's are those shared with them, a bot guest's none.
         let person = self.cfg.person.clone();
-        let shared = person.as_deref().and_then(|p| self.hub.store.person(p)).map(|p| p.projects).unwrap_or_default();
+        let shared = match person.as_deref() {
+            Some(p) => crate::agent::project_access::allowed(&self.hub.store, p).await,
+            None => Vec::new(),
+        };
         let all = hq::projects_soon().await;
         if person.is_none() {
             project::remember(&all);
@@ -528,6 +592,21 @@ impl Actor {
         }
     }
 
+    /// [`Actor::set_claude_mode`] to the launch's mode. The adapter picks a session's first mode from the settings files
+    /// around its folder, whatever sources the session reads, so an invited person's session that did not take the asked
+    /// mode (or the strictest one) is not prompted: its process ends and the turn fails.
+    async fn set_launch_mode(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<Option<String>> {
+        let asked = launch.permission_mode.map(hq::PermissionMode::as_str);
+        let got = self.set_claude_mode(sid, res, asked).await;
+        if !mode_held(launch.confined, asked, got.as_deref()) {
+            if let Some(conn) = self.conn.take() {
+                conn.acp.kill().await;
+            }
+            bail!("couldn't set the session's permission mode");
+        }
+        Ok(got)
+    }
+
     /// `session/new` and `session/load` for `launch`: Claude's `_meta` for Claude, ACP's own parameters for any other
     /// engine (its servers as a list, the instructions as `systemPrompt` when it takes them).
     fn hq_params(&self, launch: &hq::Launch, session: Option<&str>) -> Value {
@@ -579,6 +658,7 @@ impl Actor {
         let mut skip: HashSet<String> = self.turn_tried.clone();
         let mut prepared = None;
         let person = self.cfg.person.clone();
+        let guest_switched = guest_switched(person.as_deref(), &chain);
         // The conversation this place's process serves: its run token's session, which an escape card is raised under.
         let conversation = format!("acp:{}:{}", self.lane.chat, self.lane.thread.as_deref().unwrap_or_default());
         let lane = self.lane.clone();
@@ -588,7 +668,8 @@ impl Actor {
         let mut room_gen;
         let mut lead_room;
         let (mut launch, backup, mut reservation) = loop {
-            let backup = match self.hub.backups.pick(&agent, &chain, &skip) {
+            let pick = if guest_switched { Pick::Primary } else { self.hub.backups.pick(&agent, &chain, &skip) };
+            let backup = match pick {
                 Pick::Primary => None,
                 Pick::Backup(entry) => Some(entry.id),
                 Pick::AllOut(outs) => return Err(NoAccount(self.hub.backups.all_out_text(&outs)).into()),
@@ -654,6 +735,23 @@ impl Actor {
             }
             let Some((bin, target)) = &prepared else { unreachable!("prepared above") };
             let room = self.run_room();
+            let room_projects = hq::room_projects(&self.hub.store, &members).await;
+            // A person's run in a group room works in its project only when everyone in the room has it (shared with them,
+            // or through a group they are in); in their 1:1 only when they have it. Read at every launch, so a share or a
+            // seat taken away applies to the next turn; the saved pick stays, so it comes back with the access.
+            let room_target;
+            let in_group = person.is_some() && room != hq::room_of(&agent, person.as_deref(), None);
+            let target = match person.as_deref() {
+                Some(_) if in_group => {
+                    room_target = folder::for_person_run(target, true, room_projects.as_deref(), &[], &self.cfg.cwd);
+                    &room_target
+                }
+                Some(p) => {
+                    room_target = folder::for_own_chat(&self.hub.store, target, p, &self.cfg.cwd).await;
+                    &room_target
+                }
+                None => target,
+            };
             // A person's launch carries what their conversation was given beyond the box (a yes on an escape card, an
             // "always"), asked for with a token of its own: one per launch, since a run takes its access once. Its once
             // grants are reserved, and taken when the session started or loaded with them.
@@ -689,7 +787,16 @@ impl Actor {
             // A quick chat's thread keeps the engine and model it was started with, on every launch.
             let engine = slot
                 .filter(|_| self.cfg.builtin && backup.is_none())
-                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root));
+                .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
+                .filter(|e| engine_for(person.as_deref(), e));
+            // The kernel boxes a person's run to its own folders, so the files it is to read are named: in their 1:1 those
+            // attached in that chat, in a group room those its turn's people may see (from the turn's own basis, never the
+            // room as it is by now).
+            let room_files = match person.as_deref() {
+                Some(p) if self.memory_room().is_none() => hq::chat_files(&self.hub.store, &self.cfg.id, p),
+                Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
+                None => Vec::new(),
+            };
             match hq::launch(
                 bin,
                 &agent,
@@ -699,7 +806,8 @@ impl Actor {
                 person.as_deref(),
                 &room,
                 &members,
-                hq::room_projects(&self.hub.store, &members).as_deref(),
+                room_projects.as_deref(),
+                &room_files,
                 access.as_ref(),
                 engine.as_ref(),
             )
@@ -709,8 +817,7 @@ impl Actor {
                     marks.mark(super::start_marks::LAUNCH_READ);
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
-                    // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
-                    if target.explicit && launch.codex_box().is_none() {
+                    if picked_folder_wins(target.explicit, person.as_deref(), launch.codex_box().is_some()) {
                         launch.cwd.clone_from(&target.cwd);
                     }
                     // Not for an invited person: send_file copies any path the Mac user can read, and the kernel
@@ -808,12 +915,26 @@ impl Actor {
                 moved = true;
             }
         }
+        // A session carries what every run of it loaded: an isolated run continues only one whose every run was isolated
+        // (`kith_kernel::launch::isolated`), and else starts a new one, told the conversation. Claude's sessions only.
+        let claude = launch.other_engine().is_none();
+        let mut restarted = false;
+        if claude
+            && launch.isolated()
+            && let Some(sid) = &current
+            && !isolated::marked(&launch.machine(), sid)
+        {
+            tracing::info!(session = %sid, "this run cannot continue the session; starting a new one");
+            current = None;
+            restarted = true;
+        }
         if self.conn.is_none() {
             self.conn_started_as = Some(started_as);
             self.conn_dirs.clone_from(&launch.add_dirs);
             self.conn_serving.clone_from(&self.serving);
             self.conn_account.clone_from(&launch.account_id);
             self.conn_room = self.run_room();
+            self.conn_project = launch.env.get("KITH_PROJECT").cloned();
             self.conn_members.clone_from(&members);
             self.conn_gen = room_gen;
             self.conn_team = lead_room;
@@ -884,6 +1005,12 @@ impl Actor {
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());
             }
+            // A guest's own 1:1 also gets the key to their routine tools: this process's alone, never a launch's.
+            if let (Some(p), Some((run, _))) = (person.as_deref(), &grant) {
+                let engine = launch.other_engine().is_some();
+                let offer = crate::runauth::person_routines::offer_to_chat;
+                env.extend(offer(&self.hub.store, run, p, &agent, &self.run_room(), engine));
+            }
             // A reader's or step agent's codex runs in a profile of its own (the role read-only under the folders it
             // writes, secret files unreadable). The profile is the process's, so a role that
             // changes it gets it when the process starts again.
@@ -899,6 +1026,9 @@ impl Actor {
                     config.as_deref(),
                 )?);
             }
+            // Codex's built-in apps are off on every codex lane, as for a one-shot (`engine_run::without_apps`), merged
+            // with the box's config and any the host's own environment holds.
+            env = codex_apps_off(&launch, env, std::env::var("CODEX_CONFIG").ok().as_deref());
             let candidates = match std::env::var(hq::ACP_COMMAND_ENV) {
                 Ok(command) if !command.is_empty() => vec![command],
                 _ => {
@@ -974,13 +1104,13 @@ impl Actor {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
-                        if launch.codex_box().is_some() {
-                            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-                        } else if launch.other_engine().is_none() {
-                            self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
-                                .await;
-                        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-                            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
+                        if launch.other_engine().is_some() {
+                            self.set_up_session(&sid, &res, &launch).await?;
+                        } else {
+                            if !launch.isolated() {
+                                isolated::unmark(&launch.machine(), &sid);
+                            }
+                            self.set_launch_mode(&sid, &res, &launch).await?;
                         }
                         self.turn_session = Some(sid);
                         // The agent's own account came back to a session that missed what a backup answered.
@@ -1019,20 +1149,23 @@ impl Actor {
             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
         }
-        // The model and effort are hq's (launch-json): the host sets neither again. The permission mode is set once,
-        // below, because the adapter starts every session in "default".
+        // Claude's model and effort are hq's in `_meta`; only its mode is set below, because the adapter starts every
+        // session in "default". Other engines take all three in `session_setup`.
         if backup.is_none() {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        if launch.codex_box().is_some() {
-            self.set_codex_box_mode(&sid, &res, launch.run_network).await?;
-        } else if launch.is_codex() {
-            self.set_codex_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
-        } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
-            self.set_unbypassed_engine_mode(engine, &sid, &res).await;
-        } else if launch.other_engine().is_none() {
-            let mode = self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
+        if claude && launch.isolated() {
+            isolated::mark(&launch.machine(), &sid);
+        }
+        if launch.other_engine().is_some() {
+            if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
+                // Never prompted: the next start makes it again, with the instructions a first message carries.
+                self.forget_new_session(slot);
+                return Err(error);
+            }
+        } else {
+            let mode = self.set_launch_mode(&sid, &res, &launch).await?;
             if let Some(entry) = &backup {
                 // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a
                 // backup that runs in the wrong mode shows in host.log, not only as approval cards.
@@ -1050,6 +1183,8 @@ impl Actor {
             self.preface = self.backup_preface();
         } else if moved {
             self.preface = self.account_preface();
+        } else if restarted {
+            self.preface = self.restart_preface();
         } else {
             self.preface = self.recovery_preface();
         }
@@ -1242,29 +1377,37 @@ mod tests {
 
     #[test]
     fn a_background_run_follows_the_account_the_set_picks() {
-        let (env, helper) = account_env(keys(), &account_launch("main", "/m/accounts/claude/main"), false);
+        let (env, helper) = account_env(keys(), &account_launch("main", "/m/accounts/claude/main")).unwrap();
         assert!(!names(&env).iter().any(|k| ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"].contains(k)));
         assert!(env.contains(&("CLAUDE_CONFIG_DIR".into(), "/m/accounts/claude/main".into())));
         assert!(names(&env).contains(&"KITH_ACCOUNT"));
         // Nothing of the agent's own launch goes into a plain run.
         assert!(!names(&env).contains(&"KITH_ROOM") && !names(&env).contains(&"KITH_PERSON"));
         assert_eq!(helper, None);
-        // A Claude backup of the default login is a login of its own too.
-        assert!(!names(&account_env(keys(), &launch("claude", ""), true).0).contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
     }
 
     #[test]
     fn a_background_run_on_the_default_login_keeps_its_environment() {
-        let (env, helper) = account_env(keys(), &launch("claude", ""), false);
+        // The saved keys are that login's own, wherever it stands in the set.
+        let (env, helper) = account_env(keys(), &launch("claude", "")).unwrap();
         assert_eq!(env, keys());
         assert_eq!(helper, None);
+    }
+
+    #[test]
+    fn a_background_run_gets_nothing_of_a_launch_that_is_not_claude() {
+        let other = hq::printed_launch(json!({"harness": "claude", "engine": "hermes"}));
+        for launch in [launch("codex", ""), launch("codex", "work"), other] {
+            let e = account_env(keys(), &launch).unwrap_err();
+            assert!(e.is::<NoAccount>() && e.to_string().contains("only on Claude"), "{e:#}");
+        }
     }
 
     #[test]
     fn a_background_run_on_an_api_profile_gets_its_key_helper() {
         let mut launch = launch("claude", "api");
         launch.settings = Some(json!({"apiKeyHelper": "/k/helper"}));
-        let (env, helper) = account_env(keys(), &launch, false);
+        let (env, helper) = account_env(keys(), &launch).unwrap();
         assert!(!names(&env).contains(&"ANTHROPIC_API_KEY"));
         assert_eq!(helper.as_deref(), Some("/k/helper"));
     }
@@ -1286,6 +1429,27 @@ mod tests {
         assert_eq!(codex_mode("bypassPermissions", Some(&listed(&["read-only"]))), None);
         assert_eq!(codex_mode("bypassPermissions", None), Some("agent-full-access"));
         assert_eq!(codex_mode("surprise", Some(&v2)), None);
+    }
+
+    #[test]
+    fn a_guest_of_a_codex_agent_picks_no_entry_and_never_asks_for_codex() {
+        let entry = |id: &str, kind: &str| ChainEntry {
+            id: id.into(),
+            harness: Some(id.split(':').next().unwrap().into()),
+            account: None,
+            kind: kind.into(),
+            ready: true,
+            why: None,
+        };
+        let codex = [entry("codex", "primary"), entry("claude:work", "subscription")];
+        let claude = [entry("claude", "primary"), entry("codex", "subscription")];
+        assert!(guest_switched(Some("sam"), &codex), "a guest of a codex agent");
+        assert!(!guest_switched(None, &codex), "the owner keeps the chain");
+        assert!(!guest_switched(Some("sam"), &claude), "a guest of a Claude agent keeps it too");
+        let on = |h: &str| hq::ThreadEngine { harness: h.into(), model: None };
+        assert!(!engine_for(Some("sam"), &on("codex")), "a person is never asked onto codex");
+        assert!(engine_for(None, &on("codex")), "the owner's quick chat keeps its engine");
+        assert!(engine_for(Some("sam"), &on("claude")));
     }
 
     #[test]
@@ -1346,6 +1510,28 @@ mod tests {
 }
 
 #[cfg(test)]
+mod picked_folder_tests {
+    use super::picked_folder_wins;
+
+    #[test]
+    fn the_owners_picked_folder_wins_outside_a_box() {
+        assert!(picked_folder_wins(true, None, false));
+        assert!(!picked_folder_wins(true, None, true));
+        assert!(!picked_folder_wins(false, None, false));
+    }
+
+    /// The launcher's answer stands: the files folder it moved to, or else the project's folder it was started in.
+    #[test]
+    fn a_persons_run_keeps_the_launchers_folder() {
+        for explicit in [true, false] {
+            for boxed in [true, false] {
+                assert!(!picked_folder_wins(explicit, Some("sam"), boxed), "{explicit} {boxed}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod owner_ask_tests {
     use super::owner_may_ask;
 
@@ -1361,7 +1547,9 @@ mod owner_ask_tests {
 
 #[cfg(test)]
 mod permit_entry_tests {
-    use super::{CodexBox, codex_box_env, owner_permit_lane, with_claude_permit, with_permit_entry};
+    use super::{
+        CodexBox, codex_apps_off, codex_box_env, mode_held, owner_permit_lane, with_claude_permit, with_permit_entry,
+    };
     use crate::agent::hq::printed_launch;
     use serde_json::json;
 
@@ -1493,6 +1681,34 @@ mod permit_entry_tests {
         kernel
     }
 
+    /// Every codex lane starts with Codex's built-in apps off, keeping the box's proxy feature and the host's own keys; a
+    /// Claude lane's environment is left as it is.
+    #[test]
+    fn a_codex_lane_starts_with_apps_off_merged_with_its_config() {
+        let get = |env: &[(String, String)]| {
+            let all: Vec<_> = env.iter().filter(|(k, _)| k == "CODEX_CONFIG").map(|(_, v)| v.clone()).collect();
+            assert!(all.len() <= 1, "one CODEX_CONFIG: {all:?}");
+            all.first().map(|c| serde_json::from_str::<serde_json::Value>(c).unwrap())
+        };
+        let codex = printed_launch(json!({"harness": "codex"}));
+        assert_eq!(get(&codex_apps_off(&codex, Vec::new(), None)), Some(json!({"features": {"apps": false}})));
+        let boxed = vec![
+            ("CODEX_CONFIG".to_owned(), r#"{"model":"m"}"#.to_owned()),
+            ("CODEX_CONFIG".to_owned(), r#"{"model":"m","features":{"network_proxy":true}}"#.to_owned()),
+        ];
+        assert_eq!(
+            get(&codex_apps_off(&codex, boxed, Some(r#"{"host":1}"#))),
+            Some(json!({"model": "m", "features": {"network_proxy": true, "apps": false}})),
+            "the box's config, the last one, wins over the host's"
+        );
+        assert_eq!(
+            get(&codex_apps_off(&codex, Vec::new(), Some(r#"{"host":1}"#))),
+            Some(json!({"host": 1, "features": {"apps": false}}))
+        );
+        let claude = printed_launch(json!({"harness": "claude"}));
+        assert_eq!(get(&codex_apps_off(&claude, Vec::new(), None)), None);
+    }
+
     /// A reader's lane gets the network profile and the proxy only when its launch says `run_network` (`network: open`);
     /// the mode asked of each session is the same profile's.
     #[test]
@@ -1517,10 +1733,32 @@ mod permit_entry_tests {
         let _ = std::fs::remove_dir_all(&kernel);
     }
 
+    /// A reader on codex under a Mac-wide bypass is launched in `auto` (the kernel's reader cap): its box stands.
+    /// Bypass has no box.
+    #[test]
+    fn a_boxed_codex_launch_in_auto_keeps_its_box() {
+        let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+        let launch = |mode: &str| {
+            let env = json!({(CodexBox::ENV): boxed.to_env()});
+            printed_launch(json!({"harness": "codex", "permission_mode": mode, "env": env}))
+        };
+        assert!(launch("auto").codex_box().is_some());
+        assert!(launch("bypassPermissions").codex_box().is_none());
+    }
+
     /// A non-reader's launch (no box) and a Claude lane never take the box's env, whatever `run_network` says.
     #[test]
     fn a_launch_without_a_box_has_no_codex_box() {
         assert!(codex(json!(null)).codex_box().is_none());
         assert!(!codex(json!(null)).run_network);
+    }
+
+    #[test]
+    fn an_invited_persons_session_is_held_to_its_mode() {
+        assert!(mode_held(true, Some("auto"), Some("auto")));
+        assert!(mode_held(true, Some("auto"), Some("default")));
+        assert!(mode_held(true, Some("auto"), None));
+        assert!(!mode_held(true, Some("default"), Some("acceptEdits")));
+        assert!(mode_held(false, Some("default"), Some("acceptEdits")));
     }
 }

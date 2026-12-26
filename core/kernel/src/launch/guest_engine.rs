@@ -33,8 +33,23 @@ pub(super) fn switch(owner: bool, harness: &str, setting: &str) -> Result<Option
     Ok(Some(engines::find(to).map_or(to, |e| e.id).to_owned()))
 }
 
+/// [`switch`] with the agent's `guest_harness` setting read from this Mac's settings (`machine`): for a launch that is not
+/// the plan (`kith kernel launch settings`).
+pub fn switch_for(
+    machine: &std::path::Path,
+    agent: &str,
+    owner: bool,
+    harness: &str,
+) -> Result<Option<String>, String> {
+    switch(
+        owner,
+        harness,
+        &super::assemble::guest_setting(machine, agent, "guest_harness"),
+    )
+}
+
 /// The line a switched run says.
-pub(super) fn notice(agent: &str, person: &str, own: &str, to: &str) -> String {
+pub fn notice(agent: &str, person: &str, own: &str, to: &str) -> String {
     let name = engines::find(to).map_or(to, |e| e.name);
     format!("kith: {agent} for {person} runs on {name} (its own engine, {own}, can't serve guests)")
 }

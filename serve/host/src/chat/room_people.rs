@@ -237,6 +237,8 @@ fn commit(
             if !join {
                 super::room_invite::drop_left(hub, room, &held.ids);
                 crate::cards::withdraw_room_cards_on_leave(hub, room, &held.ids);
+                // The room's project goes with the seat: a run of theirs started in it ends (the stay is already closed).
+                hub.recheck_project_access(&held.ids);
             }
             Change { room_gen: e.seq, changed: true }
         }

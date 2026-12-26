@@ -323,7 +323,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
               <div className="agent-grid">
                 {agents.slice(0, agentLimit).map((b) => <AgentCard key={b.id} backend={b} onClick={() => setAgent(b)} />)}
               </div>
-              {agents.length > agentLimit ? centered(<Button kind="secondary" onClick={() => setAgentLimit((n) => n + 10)}>Load more agents</Button>) : null}
+              {agents.length > agentLimit ? centered(<Button kind="secondary" onClick={() => setAgentLimit((n) => n + 10)}>Load more engines</Button>) : null}
             </MarketSection>
           ) : null}
           <MarketSection title="Connectors">
@@ -489,6 +489,8 @@ function InstalledView({ back }: { back: () => void }) {
   const [signingInApp, setSigningInApp] = useState<InstalledConnector | null>(null)
   const [signingIn, setSigningIn] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
+  // What the last remove was for, so the error's "Try again" runs the same (idempotent) remove.
+  const lastRemove = useRef<{ id: string; isSkill: boolean } | null>(null)
   const [viewingSkill, setViewingSkill] = useState<SkillRef | null>(null)
   const empty = plugins.installedConnectors.length === 0 && plugins.installedSkills.length === 0
 
@@ -504,17 +506,17 @@ function InstalledView({ back }: { back: () => void }) {
 
   const remove = async (r: { id: string; isSkill: boolean }) => {
     const slug = composioSlug(r.id)
+    lastRemove.current = r
     setRemoveError(null)
     try {
       if (r.isSkill) await plugins.removeSkill(r.id)
       else if (slug) await market.composioDisconnect(await store.ready(), slug)
       else await plugins.removeConnector(r.id)
     } catch (e) {
-      // A Composio disconnect says in the host's own sentence where it went wrong, so it stays where the action was.
-      if (slug) setRemoveError(errorText(e))
-      else store.setError(errorText(e))
+      // The host's own sentence says where it went wrong, so it stays where the action was, with a retry.
+      setRemoveError(errorText(e))
     }
-    // Also after "Disconnected, but…": the app is gone and only a grant is left.
+    // Also after "Couldn't finish removing…": the app is gone and only a grant is left.
     if (slug) {
       await plugins.refresh()
       await kith.refreshConnectors()
@@ -527,7 +529,12 @@ function InstalledView({ back }: { back: () => void }) {
       <div className="market-installed-body">
         <div className="market-scroll">
           <div className="market-page-content">
-            {removeError ? <Text size="footnote" tone="danger" className="selectable" role="alert">{removeError}</Text> : null}
+            {removeError ? (
+              <div className="web-notice error" role="alert">
+                <Text size="footnote" tone="danger" className="selectable">{removeError}</Text>
+                <Button kind="secondary" onClick={() => lastRemove.current && void remove(lastRemove.current)}>Try again</Button>
+              </div>
+            ) : null}
             {empty ? <EmptyState icon="shippingbox" title="Nothing installed" detail="Connectors and skills you add show up here." /> : null}
             {plugins.installedConnectors.length ? (
               <MarketSection title="Connectors">

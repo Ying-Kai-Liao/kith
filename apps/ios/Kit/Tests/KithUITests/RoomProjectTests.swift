@@ -49,3 +49,15 @@ private func hello(granted: String?) throws -> Hello {
     store.hello = try hello(granted: #"[{"agent":"ada","role":"member"}]"#)
     #expect(store.roomFolder("launch") == nil)
 }
+
+@Test func footerNamesPeopleOnlyWhenSomeoneIsSeated() {
+    #expect(RoomProjectText.footer(hasPeople: false) == "Every agent here works in it, and any you add later.")
+    #expect(RoomProjectText.footer(hasPeople: true).hasPrefix("Every agent here works in it. People in the group can use it too"))
+    #expect(RoomProjectText.footer(hasPeople: true).hasSuffix("while in the group."))
+}
+
+@Test func joiningNoteNamesTheProjectOnlyWhenOneIsSet() {
+    #expect(RoomPeopleStore.joiningNote(project: nil) == "People see only what's said after joining. Every card comes to you.")
+    #expect(RoomPeopleStore.joiningNote(project: "") == RoomPeopleStore.joiningNote(project: nil))
+    #expect(RoomPeopleStore.joiningNote(project: "kith") == "People see only what's said after joining, and can use kith with your agents. Every card comes to you.")
+}

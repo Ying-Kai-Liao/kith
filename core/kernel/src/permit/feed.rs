@@ -159,7 +159,8 @@ pub(super) fn owner_call(
         env,
         kernel,
         "issueAskToken",
-        &json!({"agent": agent, "session": format!("feed-post:{pid}"), "pid": pid}),
+        &json!({"agent": agent, "session": format!("feed-post:{pid}"), "pid": pid,
+                "room": super::issue::group_room(env)}),
         Duration::from_secs(8),
     );
     let pair = issued.as_ref().and_then(|v| {

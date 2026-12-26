@@ -1,20 +1,20 @@
 import KithKit
 import SwiftUI
 
-/// A chat with one person, for the one who invited them and for the invited person (spec §3). The header opens the
+/// A chat with one person, for the side that owns agents and for the side that doesn't (spec §3). The header opens the
 /// person page (or the contact sheet); the footer is the composer while the contact is live and a bar once it is over.
 public struct PersonChatView: View {
     let store: PersonChatStore
     let contactId: String
-    /// Tap on the face or name: Kai's person page, Jasmine's contact sheet.
+    /// Tap on the face or name: the agent owner's person page, the other side's contact sheet.
     let openPage: () -> Void
     let back: () -> Void
     /// The header's second line while the contact is live ("Uses architect, coder"); nil shows none.
     var subline: String?
     var focusComposer = false
-    /// The owner's way to let the person use an agent on her own; nil for the invited person.
+    /// The owner's way to let the person use an agent on her own; nil for the side that owns no agents.
     var agentAccess: PersonChatAgentAccess?
-    /// The invited person's Open on a share card; nil where nothing can be opened (previews).
+    /// The non-owning side's Open on a share card; nil where nothing can be opened (previews).
     var shareOpening: ShareOpening?
     @FocusState private var focused: Bool
     @State private var draft = ""
@@ -33,6 +33,8 @@ public struct PersonChatView: View {
     private struct AgentTarget: Identifiable {
         var agent: String
         var name: String
+        /// One of this account's own agents, not the other person's shared one.
+        var mine: Bool
         var id: String { agent }
     }
 
@@ -52,7 +54,8 @@ public struct PersonChatView: View {
     private var contact: Contact? { store.contact(contactId) }
     private var name: String { contact.map(PersonChatNames.display) ?? "" }
     private var items: [PersonChatItem] { store.items(contactId) }
-    private var iAmInviter: Bool { contact?.role == .inviter }
+    /// This account owns agents to share and @: the gate for every share entry, whoever added whom.
+    private var iOwnAgents: Bool { store.ownsAgents }
     /// The message the box replies to, while it is still in the chat.
     private var replying: PersonChatItem? { store.replyTo[contactId].flatMap { id in items.first { $0.id == id } } }
     private var canReply: Bool { contact.map { PersonChatFooter.of($0) == .composer } == true }
@@ -73,8 +76,8 @@ public struct PersonChatView: View {
             draft = store.draft(contactId)
             store.markRead(contactId)
             if focusComposer { focused = true }
-            if iAmInviter { await store.loadAgents(contactId) }
         }
+        .task(id: store.ownsAgents) { if store.ownsAgents { await store.loadAgents(contactId) } }
         .onChange(of: items.count) { _, _ in store.markRead(contactId) }
         .onChange(of: draft) { _, text in store.setDraft(text, for: contactId) }
         .confirmationDialog("", isPresented: Binding(get: { failed != nil }, set: { if !$0 { failed = nil } }), titleVisibility: .hidden) {
@@ -94,7 +97,7 @@ public struct PersonChatView: View {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
-                    message: "It's removed from this \(Self.deviceWord). \(name)'s copy stays with \(name).") {
+                    message: "It's removed from this \(Self.deviceWord). \(OwnAccountWords.possessive(name)) copy stays with \(name).") {
             [DialogAction("Delete", destructive: true) { store.deleteChat(contactId); back() }]
         }
     }
@@ -131,9 +134,9 @@ public struct PersonChatView: View {
         }
     }
 
-    /// Jasmine's header has no second line; Kai's names what is shared, or says Removed.
+    /// The side that owns no agents has no second line; the owner's names what is shared, or says Removed.
     private var headerLine: String? {
-        guard iAmInviter, let contact else { return nil }
+        guard let contact else { return nil }
         if !contact.live { return "Removed" }
         if contact.paused == true { return "Paused · can still message you" }
         return subline
@@ -260,20 +263,20 @@ public struct PersonChatView: View {
     /// A run is one speaker's bubbles: the sender, or one of the owner's agents.
     private func runKey(_ item: PersonChatItem) -> String { "\(item.kind.rawValue)/\(item.author?.agent ?? "")" }
 
-    private func open(_ agent: String, _ name: String) { agentSheet = AgentTarget(agent: agent, name: name) }
+    private func open(_ agent: String, _ name: String, mine: Bool) { agentSheet = AgentTarget(agent: agent, name: name, mine: mine) }
 
-    /// "You brought in architect" with the level, for the owner; "Kai's architect joined for this question" for the invited person.
+    /// "You brought in architect" with the level, for the owner; "Kai's architect joined for this question" for the side that owns no agents.
     @ViewBuilder private func joinLine(_ item: PersonChatItem) -> some View {
         if let join = item.join {
-            if iAmInviter {
+            if join.byMe ?? iOwnAgents {
                 HStack(spacing: 8) {
                     Text("You brought in \(join.name)").kithText(.secondary).foregroundStyle(Palette.muted)
                     levelButton(join)
                 }
                 .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
             } else {
-                Button { open(join.agent, join.name) } label: {
-                    systemLine("\(name)'s \(join.name) joined for this question · sees this chat only")
+                Button { open(join.agent, join.name, mine: false) } label: {
+                    systemLine("\(OwnAccountWords.possessive(name)) \(join.name) joined for this question · sees this chat only")
                 }
                 .buttonStyle(.plain)
             }
@@ -291,7 +294,7 @@ public struct PersonChatView: View {
         .padding(.horizontal, 8).frame(minHeight: 26)
         .background(Palette.panel, in: Capsule())
         if store.takesAgents(contactId) {
-            Button { open(join.agent, join.name) } label: { label }.buttonStyle(.plain)
+            Button { open(join.agent, join.name, mine: true) } label: { label }.buttonStyle(.plain)
                 .accessibilityLabel(Text("\(join.name), \(level?.title ?? "removed"). Open"))
         } else {
             label
@@ -299,7 +302,7 @@ public struct PersonChatView: View {
     }
 
     @ViewBuilder private func agentSheetView(_ target: AgentTarget) -> some View {
-        if iAmInviter {
+        if target.mine {
             PersonChatAgentSheet(agent: target.agent, agentName: target.name, contactName: name,
                                  level: store.level(of: target.agent, in: contactId), shared: agentAccess?.shared(target.agent),
                                  setLevel: { level in Task { await store.setLevel(level, of: target.agent, in: contactId) } },
@@ -325,10 +328,10 @@ public struct PersonChatView: View {
         let broken = caption == .notSentRetry || caption == .notSentRemoved
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
             if startsRun, !mine, hasAgents {
-                // "architect · Kai's" for the invited person, the agent's name for the owner, "Kai" over the owner's own words.
+                // "architect · Kai's" for the side that owns no agents, the agent's name for the owner, "Kai" over the owner's own words.
                 if let agent {
-                    Button { open(agent.agent, agent.name) } label: {
-                        Text(iAmInviter ? agent.name : "\(agent.name) · \(name)'s").kithText(.secondary).foregroundStyle(Palette.muted)
+                    Button { open(agent.agent, agent.name, mine: item.kind == .mine) } label: {
+                        Text(item.kind == .mine ? agent.name : "\(agent.name) · \(OwnAccountWords.possessive(name))").kithText(.secondary).foregroundStyle(Palette.muted)
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 34)
@@ -344,7 +347,7 @@ public struct PersonChatView: View {
                     // Their face at the bottom of each run of their bubbles; yours never shows.
                     if endsRun {
                         if let agent {
-                            Button { open(agent.agent, agent.name) } label: { PersonChatAgentFace(agent: agent.agent, name: agent.name, size: 28) }
+                            Button { open(agent.agent, agent.name, mine: item.kind == .mine) } label: { PersonChatAgentFace(agent: agent.agent, name: agent.name, size: 28) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(Text(agent.name))
                         } else {
@@ -394,7 +397,7 @@ public struct PersonChatView: View {
         case .sent: Text("Sent").kithText(.secondary).foregroundStyle(Palette.muted)
         case .notSentRetry: Text("Not sent · Retry").kithText(.secondary).foregroundStyle(Palette.danger)
         case .notSentRemoved:
-            Text(iAmInviter ? "Not sent · \(name) was removed" : "Not sent · \(name) removed you")
+            Text(contact?.endedBy == .me ? "Not sent · \(name) was removed" : "Not sent · \(name) removed you")
                 .kithText(.secondary).foregroundStyle(Palette.danger)
         }
     }
@@ -420,12 +423,12 @@ public struct PersonChatView: View {
         if let contact {
             switch PersonChatFooter.of(contact) {
             case .composer:
-                if iAmInviter, !store.hasShared(contactId) {
+                if iOwnAgents, !store.hasShared(contactId) {
                     shareChip
                 }
                 PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
-                                   agents: iAmInviter ? store.mentionable : [],
-                                   shareTitle: iAmInviter ? "Share an agent with \(name)" : nil, onShare: { showShare = true },
+                                   agents: store.mentionable,
+                                   shareTitle: iOwnAgents ? "Share an agent with \(name)" : nil, onShare: { showShare = true },
                                    quote: replying.flatMap { item in
                                        ReplyQuote.line(ofText: item.text).map { line in
                                            PersonChatComposer.Quote(name: quoteName(item), line: line, mine: item.kind == .mine && item.author == nil) {

@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (the commit that adds the host half of Leave).
-SYNC=05e3a24dab4592736d89f6295978665250b17220
+SYNC=eac1e6dfbb347899c3a3e9ec71190b4f339a557e
 
 FILES=(
   serve/host/src/remote/left.rs         # the pull's first step: the left rows, one AUTH_WRITES hold, person found by invite then membership, forget_whole, people_left, the ack
@@ -19,6 +19,9 @@ FILES=(
   serve/host/src/remote/members.rs      # apply_revoked_and_contacts (the un-revoke the forget must precede), end_access (keeps lends: not a leave)
   serve/cloud/src/routes/invites.ts     # leaveComputer (named membership, left marker, open bound invites revoked), the restore guards, acceptInvite single use
   serve/cloud/src/routes/host.ts        # host state: left, the ack
+  serve/cloud/src/routes/contacts.ts    # the undo and resume restore guards (left_at IS NULL): no restore brings a leaver back (L3)
+  serve/host/src/store/share.rs         # memberships on the Mac: the rows the forget and the backstop read
+  serve/host/src/store/suspended.rs     # a pause sets memberships aside here; the backstop counts them (L5)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

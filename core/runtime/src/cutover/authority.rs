@@ -78,6 +78,7 @@ const MEMBER_KEYS: &[&str] = &[
     "access_since",
     "helper_since",
     "own_accounts",
+    "routines",
 ];
 const PRESET_KEYS: &[&str] = &["mode", "trusted", "deny"];
 /// Tables `export_back` writes even when no old copy has them (a file `kith-auth` can load).
@@ -583,6 +584,9 @@ pub(crate) fn merge_back(base: Option<Value>, snap: &Value) -> Value {
 /// no longer has is.
 /// `keep`: which rows may take the old copy's keys that core.db does not hold (`None`: all of them).
 pub(crate) fn merge_back_with(base: Option<Value>, snap: &Value, keep: Option<&Keep>) -> Value {
+    // The share numbers are core.db's own: the file never had them, and an import mints new ones.
+    let mut snap = snap.clone();
+    crate::authority::routines::without_shares(&mut snap);
     let base = base.filter(Value::is_object);
     let old = |t: &str| base.as_ref().and_then(|b| b.get(t));
     let mut out: Map<String, Value> = base

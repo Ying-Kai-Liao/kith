@@ -29,6 +29,7 @@ struct BotDetailsView: View {
     let request: DetailsRequest
     var call: CallAction?
     @Environment(BotStore.self) private var model
+    @Environment(\.dismissModal) private var dismiss
 
     init(botId: String, request: DetailsRequest, call: CallAction? = nil) {
         self.botId = botId
@@ -48,7 +49,10 @@ struct BotDetailsView: View {
     }
 
     var body: some View {
-        if usesSharedPage {
+        // Taken away while the sheet is up: it closes, and the chat under it says why. Never the older sheet.
+        if model.lostAccess(botId) {
+            Color.clear.onAppear { dismiss() }
+        } else if usesSharedPage {
             SharedAgentPage(botId: botId, call: call)
         } else if usesAgentPage {
             AgentPageView(botId: botId, request: request, call: call)
@@ -245,9 +249,12 @@ struct LegacyBotDetailsView: View {
         }
     }
 
-    private func routines(_ schedules: [KithSchedule], _ unreadable: Bool) -> some View {
-        RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules, kith: kith,
-                     schedulesUnreadable: unreadable, botName: bot?.name ?? "the bot")
+    @ViewBuilder private func routines(_ schedules: [KithSchedule], _ unreadable: Bool) -> some View {
+        // A built-in agent (Quick chats) keeps nothing, so it has no routines to list or ask for.
+        if bot?.builtin != true {
+            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules, kith: kith,
+                         schedulesUnreadable: unreadable, botName: bot?.name ?? "the bot")
+        }
     }
 
     /// "Updated 9:41 · pull down to refresh".

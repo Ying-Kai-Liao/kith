@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { ROOM_NO_PROJECT, chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomProjectsOrder, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
+import { ROOM_NO_PROJECT, chipOf, isProjectId, lastComponent, needsConfirm, pickerSections, projectAt, projectIdFromName, roomChipOf, roomConfirm, roomProjectNote, roomProjectsOrder, selectionOfRecent, type PlaceFolder, type PlaceSelection, type ProjectInfo, type RecentFolder, type StartingFolder } from '@shared/place-folders'
 import { CardSection, IconButton, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
 import { HStack, IconSlot } from '../../components/Stack'
 import { Text } from '../../components/Text'
+import { useModel } from '../../lib/observable'
 import { useStore } from '../../store/context'
+import { roomPeopleFor } from '../../store/room-people-store'
 import { errorText } from './drafts'
 import { FolderPicker } from './BotEditorView'
 import './place-folder.css'
@@ -326,6 +328,13 @@ function RoomProjectPicker({ groupId, onClose }: { groupId: string; onClose: () 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<RoomSelection | null>(null)
+  // Someone seated in the room (an open stay) is who can use the project; nobody seated gets the short footer.
+  const people = roomPeopleFor(store, groupId)
+  useModel(people)
+  const hasPeople = people.stays.some((s) => (s.leftGen ?? null) === null)
+  useEffect(() => {
+    if (store.connection.kind === 'online' && store.isOwner) void people.load()
+  }, [people, store])
 
   useEffect(() => {
     let live = true
@@ -382,7 +391,7 @@ function RoomProjectPicker({ groupId, onClose }: { groupId: string; onClose: () 
             {current && picked === null ? <Icon name="checkmark" size={12} color="var(--accent)" /> : null}
           </button>
         </CardSection>
-        <CardSection title="Projects" footer={<Text tone="secondary" size="footnote">{hqError ?? 'Every agent here works in it, and any you add later.'}</Text>}>
+        <CardSection title="Projects" footer={<Text tone="secondary" size="footnote">{hqError ?? roomProjectNote(hasPeople)}</Text>}>
           {projects === null ? (
             <HStack justify="center"><Spinner size={16} /></HStack>
           ) : projects.length ? (

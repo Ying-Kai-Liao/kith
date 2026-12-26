@@ -12,8 +12,8 @@ extension View {
     }
 }
 
-/// A person chat pushed over Crew. The header opens the person page for the one who invited, the contact sheet for the
-/// invited person.
+/// A person chat pushed over Crew. The header opens the person page for the side that owns agents, the contact sheet for
+/// the other side.
 struct PersonChatScreen: View {
     let contactId: String
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
@@ -29,16 +29,16 @@ struct PersonChatScreen: View {
                            shareOpening: shareOpening(chats, contact),
                            openPage: { showPage = true }, back: { accounts.selection = nil })
                 .kithSheet(isPresented: $showPage) { page(contact) }
-                .task(id: contact.role) {
-                    guard contact.role == .inviter else { return }
+                .task(id: ownedStores.count) {
+                    guard !ownedStores.isEmpty else { return }
                     await crewPeople.load(ownedStores)
                     chats.shareable = ShareAgents.choices(ownedStores)
                     await bindComputer(chats)
                     await chats.flushShareOutbox()
                 }
                 // While this chat is open a waiting share keeps being tried; leaving the screen cancels it.
-                .task(id: contact.role) {
-                    guard contact.role == .inviter else { return }
+                .task(id: ownedStores.count) {
+                    guard !ownedStores.isEmpty else { return }
                     await chats.retryShareOutbox()
                 }
         } else {
@@ -102,7 +102,7 @@ struct PersonChatScreen: View {
 
     /// "Let her use it on her own": the agent joins her Crew, as a member for work and a guest for ask.
     private func agentAccess(_ contact: Contact) -> PersonChatAgentAccess? {
-        guard contact.role == .inviter else { return nil }
+        guard !ownedStores.isEmpty else { return nil }
         return PersonChatAgentAccess(
             shared: { agent in listed(contact)?.person.agents[agent].map(ShareLevel.init(role:)) },
             share: { agent, level in
@@ -115,7 +115,7 @@ struct PersonChatScreen: View {
 
     /// "Uses architect, coder": the agents they hold, when the Mac's list is there to say.
     private func subline(_ contact: Contact) -> String? {
-        guard contact.role == .inviter else { return nil }
+        guard !ownedStores.isEmpty else { return nil }
         guard let person = listed(contact)?.person else { return nil }
         let names = person.agents.keys.sorted()
         if names.isEmpty { return "Person" }
@@ -124,9 +124,9 @@ struct PersonChatScreen: View {
     }
 
     @ViewBuilder private func page(_ contact: Contact) -> some View {
-        if contact.role == .inviter, let found = listed(contact) {
+        if let found = listed(contact) {
             PersonPageView(personId: found.person.personId, people: found.service.store, store: found.store, contactId: contact.contactId)
-        } else if contact.role == .inviter, let store = ownedStores.first {
+        } else if let store = ownedStores.first {
             // The Mac's list can't name them: the page draws from the contact.
             PersonPageView(personId: "", people: PeopleStore(store: store), store: store, contactId: contact.contactId)
         } else {
@@ -135,7 +135,7 @@ struct PersonChatScreen: View {
     }
 }
 
-/// The invited person's view of the one who invited them: who, and which devices their messages are sealed to.
+/// The side that owns no agents, looking at the one that does: who, and which devices their messages are sealed to.
 struct ContactSheet: View {
     let contact: Contact
 

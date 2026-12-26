@@ -77,6 +77,8 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
                     sandbox even when it reads other people's text, at the owner's word (a page it reads could make it
                     send what it holds to a URL). Missing, unreadable or any other value: only a reads_others: false
                     agent's owner run has network (kith_settings.py network-open CAPS_FILE prints 1 or 0)
+  inbox             capabilities.yaml `inbox: FILE`: the owner's runs write FILE's folder, so they can clear the inbox they read
+                    (kith_settings.py inbox-dirs CAPS_FILE [ROOT...] prints it; never the home folder or one holding a ROOT)
 
   kith_settings.py accounts [AGENT]  the set that applies (the agent's own, else the global one), one id per line
   kith_settings.py account_policy    fill or spread
@@ -152,6 +154,30 @@ def network_open(caps_file):
     except (OSError, ValueError):
         return False
     return bool(re.search(r'^network: *open\b', text, re.M))
+
+
+def inbox_dirs(caps_file, roots=()):
+    """The folder of the `inbox:` file the agent's capabilities.yaml declares (`~/` is the home folder), as written and
+    resolved, once each: the owner's run writes it to clear the inbox it read. Nothing when there is no such line, the
+    folder does not exist, or it is the home folder, holds it, or holds one of `roots` (kith's own folders).
+    The Rust launch's twin is launch/settings.rs inbox_dirs."""
+    try:
+        text = open(caps_file).read()
+    except (OSError, ValueError):
+        return []
+    m = re.search(r'^inbox:(.*)$', text, re.M)
+    if not m:
+        return []
+    f = m.group(1).split(' #')[0].strip().strip('"\'')
+    f = os.path.join(os.path.expanduser('~'), f[2:]) if f.startswith('~/') else f
+    d = os.path.dirname(f)
+    if not os.path.isabs(d) or not os.path.isdir(d):
+        return []
+    real = os.path.realpath(d)
+    holds = lambda x: x == real or x.startswith(real.rstrip('/') + '/')
+    if any(holds(os.path.realpath(r)) for r in (os.path.expanduser('~'), *roots) if r):
+        return []
+    return list(dict.fromkeys([d, real]))
 
 
 def cap_mode(mode, caps_file):
@@ -646,6 +672,9 @@ if __name__ == '__main__':
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == 'network-open':
         print(1 if network_open(sys.argv[2]) else 0)
+        sys.exit(0)
+    if len(sys.argv) >= 3 and sys.argv[1] == 'inbox-dirs':   # inbox-dirs CAPS_FILE [ROOT...]
+        print('\n'.join(inbox_dirs(sys.argv[2], sys.argv[3:])))
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == 'limit':
         amount, at = limit(sys.argv[2])

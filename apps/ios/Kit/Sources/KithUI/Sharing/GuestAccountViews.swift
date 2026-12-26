@@ -61,15 +61,22 @@ public struct GuestSharePage: View {
     let added: String?
     let computer: String
     let model: GuestAccountsModel
+    let routines: GuestRoutinesModel
     let setLevel: (ShareLevel) -> Void
     let stop: () -> Void
     let back: () -> Void
     /// The page this one came from, for the back button ("Share designer", "People").
     var backLabel: String?
     var confirming = false
+    /// Stop sharing is reading the routine count, or is under way: a second press does nothing.
+    @State private var stopping = false
+    @State private var ask: GuestRoutinesModel.StopQuestion?
+    @State private var asking: Bool
 
+    /// `stopQuestion` starts the ask before Stop sharing open (the screenshots).
     public init(personName: String, personId: String, hostPerson: String, agent: String, agentName: String, level: ShareLevel, added: String?,
-                computer: String, model: GuestAccountsModel, backLabel: String? = nil, confirming: Bool = false,
+                computer: String, model: GuestAccountsModel, routines: GuestRoutinesModel, backLabel: String? = nil, confirming: Bool = false,
+                stopQuestion: GuestRoutinesModel.StopQuestion? = nil,
                 setLevel: @escaping (ShareLevel) -> Void, stop: @escaping () -> Void, back: @escaping () -> Void) {
         self.backLabel = backLabel
         self.confirming = confirming
@@ -82,6 +89,9 @@ public struct GuestSharePage: View {
         self.added = added
         self.computer = computer
         self.model = model
+        self.routines = routines
+        _ask = State(initialValue: stopQuestion)
+        _asking = State(initialValue: stopQuestion != nil)
         self.setLevel = setLevel
         self.stop = stop
         self.back = back
@@ -100,6 +110,13 @@ public struct GuestSharePage: View {
                 PageGrid {
                     levelRow(.chat, "bubble.left", "Chat and ask")
                     levelRow(.work, "bolt", "Also starts tasks")
+                    if let row = routines.row(agent: agent, person: hostPerson) {
+                        GuestRoutinesToggle(personName: personName, isOn: row.on, enabled: !routines.busy,
+                                            stopped: routines.stoppedLine(agent: agent, person: hostPerson, name: personName),
+                                            error: routines.error(agent: agent, person: hostPerson)) { on in
+                            Task { await routines.set(on, agent: agent, person: hostPerson, name: personName, computer: computer) }
+                        }
+                    }
                 }
             }
             if !model.unsupported {
@@ -115,17 +132,36 @@ public struct GuestSharePage: View {
                     if let error = model.error { PageErrorLine(error) }
                 }
             }
-            Button(action: stop) {
+            Button(action: stopSharing) {
                 Text("Stop sharing \(agentName)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
                     .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(stopping)
+            .kithDialog(GuestRoutineWords.stopTitle(person: personName, agent: agentName), isPresented: $asking,
+                        message: ask.map { GuestRoutineWords.stopMessage($0, person: personName, agent: agentName) } ?? "") {
+                [DialogAction("Stop sharing", destructive: true) { stopping = true; stop() }]
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ScreenHeader { BackButton(label: backLabel, action: back) } title: { EmptyView() } trailing: { EmptyView() }
         }
         .background(Palette.background)
-        .task { await model.load() }
+        .task {
+            async let accounts: Void = model.load()
+            await routines.load(agent: agent)
+            await accounts
+        }
+    }
+
+    private func stopSharing() {
+        stopping = true
+        Task {
+            guard let question = await routines.stopQuestion(agent: agent, person: hostPerson) else { return stop() }
+            ask = question
+            asking = true
+            stopping = false
+        }
     }
 
     private func levelRow(_ row: ShareLevel, _ icon: String, _ detail: String) -> some View {

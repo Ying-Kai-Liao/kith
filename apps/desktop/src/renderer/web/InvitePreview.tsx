@@ -1,64 +1,79 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import type { InviteLink } from '@shared/invite'
-import { mockInvitePreviewProvider, type InvitePreview, type InvitePreviewProvider } from '@shared/invite-preview'
+import type { InvitePreviewResult } from '@shared/invite-preview'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
-import { loadPreview } from './invite-preview-logic'
+import { GET_APP_URL, invitePageLink, itemTag, loadPreview, previewView, trustLine } from './invite-preview-logic'
+import { webSession } from './session'
 import './invite-preview.css'
 
-/** Placeholder: the store pages are not decided yet. */
-export const GET_APP_URL = 'https://kith.app'
-
-let defaultProvider: InvitePreviewProvider = mockInvitePreviewProvider
-/** Swaps the page's provider (the real cloud one later, a fake in tests). */
-export const setInvitePreviewProvider = (p: InvitePreviewProvider) => void (defaultProvider = p)
-
-export type PreviewState = { kind: 'loading' } | { kind: 'ready'; preview: InvitePreview } | { kind: 'fallback' }
-
-export function useInvitePreview(link: InviteLink | null | undefined, provider?: InvitePreviewProvider): PreviewState {
-  const [state, setState] = useState<PreviewState>({ kind: 'loading' })
+/** The invite's preview: undefined while it loads, null when there is none to show. */
+export function useInvitePreview(link: InviteLink | null | undefined): InvitePreviewResult | null | undefined {
   const key = link ? `${link.computerId}/${link.inviteId}` : ''
+  // Kept with its ids, so a late answer for one invite is never drawn for the next.
+  const [got, setGot] = useState<{ key: string; result: InvitePreviewResult | null }>()
   useEffect(() => {
-    if (!link) return setState({ kind: 'fallback' })
+    if (!link) return
     let live = true
-    setState({ kind: 'loading' })
-    void loadPreview(provider ?? defaultProvider, link).then((p) => live && setState(p ? { kind: 'ready', preview: p } : { kind: 'fallback' }))
+    void loadPreview(() => webSession.invitePreview(link)).then((result) => live && setGot({ key, result }))
     return () => void (live = false)
-    // The link is identified by its ids; the token never changes what is shown.
+    // The link is identified by its ids; the token never changes under them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, provider])
-  return state
+  }, [key])
+  if (!link) return null
+  return got?.key === key ? got.result : undefined
 }
 
 /** What the invite opens: the outcome first, then the choice between the app (primary) and this browser (the backup). */
-export function InvitePreviewCard({ link, appLink, onContinue, provider }: { link: InviteLink | null | undefined; appLink?: string; onContinue?: () => void; provider?: InvitePreviewProvider }) {
-  const state = useInvitePreview(link, provider)
+export function InvitePreviewCard({ link, appLink, onContinue }: { link: InviteLink | null | undefined; appLink?: string; onContinue?: () => void }) {
+  const result = useInvitePreview(link)
+  const view = result === undefined ? null : previewView(result)
+  // The invite would be lost on the way to the app, so it goes to the clipboard first; a refused clipboard doesn't stop the link.
+  const getApp = (e: MouseEvent) => {
+    if (!link) return
+    e.preventDefault()
+    const go = () => location.assign(GET_APP_URL)
+    try {
+      void navigator.clipboard.writeText(invitePageLink(link)).then(go, go)
+    } catch {
+      go()
+    }
+  }
   return (
-    <div className="web-preview" data-screen="invite-preview" data-state={state.kind}>
-      {state.kind === 'loading' ? (
+    <div className="web-preview" data-screen="invite-preview" data-state={view?.kind ?? 'loading'}>
+      {!view ? (
         <div className="web-skeleton" aria-busy="true" aria-label="Loading your invite">
           <span />
           <span />
           <span />
         </div>
-      ) : state.kind === 'ready' ? (
+      ) : view.kind === 'ready' ? (
         <>
-          <h1 className="web-title">{state.preview.inviterName} invited you to {state.preview.computerName}</h1>
+          <h1 className="web-title">{view.preview.ownerName} invited you</h1>
+          {view.preview.note ? <p className="web-preview-note">{view.preview.note}</p> : null}
           <ul className="web-preview-items">
-            {state.preview.items.map((item) => (
-              <li key={`${item.kind}/${item.id}`} data-kind={item.kind}>
-                <Icon name={item.kind === 'agent' ? 'person.crop.circle' : 'person.2'} size={18} color="var(--secondary)" />
+            {view.preview.items.map((item, n) => (
+              <li key={n} data-kind={item.kind}>
+                <Icon name={item.kind === 'group' ? 'person.2' : 'person.crop.circle'} size={18} color="var(--secondary)" />
                 <span className="web-preview-name">
-                  {item.name} <span className="web-fine">{item.kind === 'agent' ? 'Agent' : 'Room'}</span>
+                  {item.name} <span className="web-fine">{itemTag(item)}</span>
                 </span>
-                <span className="web-fine">{item.suitableFor}</span>
+                <span className="web-fine">{item.line}</span>
               </li>
             ))}
           </ul>
-          {state.preview.note ? <p className="web-text">{state.preview.note}</p> : null}
+          <p className="web-fine">{trustLine(view.preview.ownerName)}</p>
         </>
       ) : (
-        <h1 className="web-title">You&apos;ve been invited to a computer on Kith</h1>
+        <>
+          <h1 className="web-title">You&apos;ve been invited to a computer on Kith</h1>
+          {view.kind === 'gone' ? (
+            <>
+              <p className="web-text">{view.sentence}</p>
+              {view.again ? <p className="web-fine">{view.again}</p> : null}
+            </>
+          ) : null}
+        </>
       )}
       <div className="web-buttons">
         {appLink ? (
@@ -73,7 +88,7 @@ export function InvitePreviewCard({ link, appLink, onContinue, provider }: { lin
         ) : null}
       </div>
       <p className="web-fine">
-        Don&apos;t have it? <a href={GET_APP_URL} data-action="get-app">Get the app</a>
+        Don&apos;t have it? <a href={GET_APP_URL} data-action="get-app" onClick={getApp}>Get the app</a>
       </p>
     </div>
   )

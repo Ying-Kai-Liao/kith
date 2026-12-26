@@ -12,7 +12,7 @@
 #![allow(clippy::many_single_char_names)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -135,6 +135,9 @@ pub struct Input<'a> {
     pub caller_mode: &'a str,
     /// The project the run is in (`""` for none).
     pub project: &'a str,
+    /// The project of the working folder (empty: none; an error: it could not be checked), which only narrows a run for
+    /// anyone but the owner; `project` is what a run is in.
+    pub folder_project: Result<&'a str, &'a str>,
     /// The folders of the project chain that exist on this Mac, `~` already expanded (see `project_dirs`).
     pub project_dirs: &'a [String],
     /// `$PWD`.
@@ -187,6 +190,7 @@ pub struct Input<'a> {
 }
 
 /// What a launch takes from here.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Output {
     /// `settings`: null for an engine that is not Claude Code.
     pub settings: Option<Value>,
@@ -197,6 +201,9 @@ pub struct Output {
     pub allowed_tools: Vec<String>,
     pub add_dirs: Vec<String>,
     pub disable_slash_commands: bool,
+    /// This run starts with only its own context (`launch::isolated`): anyone but the owner's, and the owner's in a room
+    /// with other people.
+    pub isolated: bool,
     /// capabilities.yaml's `reads_others` (true when missing or unreadable): the one reading the bypass cap and the engine's network use.
     pub reads_others: bool,
     /// capabilities.yaml says `network: open` (false when missing or unreadable): the owner's runs get the engine's network
@@ -244,6 +251,112 @@ fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>
     } else {
         String::new()
     }
+}
+
+/// `item` as an upload folder, `<holder>/uploads/<uuid>`: an existing folder that is not itself a link and whose real path has
+/// that shape too. Its real path and the real holder, else None. Who may name which holder is the caller's rule.
+fn upload_folder(item: &str) -> Option<(PathBuf, PathBuf)> {
+    // Without a trailing `/` or `.`, which would follow a link before it is looked at.
+    let given: PathBuf = Path::new(item).components().collect();
+    if !given.is_absolute() || !fs::symlink_metadata(&given).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let real = realpath(&given);
+    let uploads = real.parent()?;
+    if !is_uuid(real.file_name()?.to_str()?) || uploads.file_name()? != "uploads" {
+        return None;
+    }
+    let holder = uploads.parent()?.to_path_buf();
+    Some((real, holder))
+}
+
+/// Whether `name` is a UUID in its hyphenated form, in either case.
+fn is_uuid(name: &str) -> bool {
+    name.len() == 36
+        && name.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// The upload folders of the group room a boxed run is in: each line of `KITH_ROOM_FILES` that is an upload folder at
+/// `bots/<room>/uploads/<uuid>` for the room `KITH_ROOM` names (the host's word about which files the turn's people may see,
+/// held to that shape so it can't name any other folder). A line that isn't opens nothing, so neither does the upload folder
+/// itself. Never another room's folder, nor `bots` itself.
+fn room_files_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let room = env("KITH_ROOM").unwrap_or_default();
+    if room.is_empty() || room.contains(['/', '\\']) || room.starts_with('.') {
+        return vec![];
+    }
+    let named =
+        |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
+    named_uploads(&env("KITH_ROOM_FILES").unwrap_or_default(), |holder| {
+        named(Some(holder), &room)
+    })
+}
+
+/// The upload folders a person's run in their own 1:1 chat with this agent may read: the lines of `KITH_CHAT_FILES` that are
+/// upload folders at `bots/<chat>/uploads/<uuid>` (the host's word about which files were attached in that chat), only while
+/// `KITH_ROOM` is `1:1:<agent>:<person>` for this run's own agent and person.
+fn chat_files_dirs(agent: &str, person: &str, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    if person.is_empty() || env("KITH_ROOM") != Some(format!("1:1:{agent}:{person}")) {
+        return vec![];
+    }
+    named_uploads(&env("KITH_CHAT_FILES").unwrap_or_default(), |_| true)
+}
+
+/// Each line of `listed` that is an upload folder at `bots/<holder>/uploads/<uuid>` with a holder `takes` accepts.
+fn named_uploads(listed: &str, takes: impl Fn(&Path) -> bool) -> Vec<String> {
+    dedup(
+        listed
+            .lines()
+            .filter_map(upload_folder)
+            .filter(|(_, holder)| {
+                holder
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|n| n == "bots")
+                    && takes(holder)
+            })
+            .map(|(dir, _)| s(&dir)),
+    )
+}
+
+/// The folder of the `inbox:` file the role declares in capabilities.yaml (`~/` is the user's home), as written and
+/// resolved, once each: an owner's run writes it so it can clear the inbox once it has read it (personal's iCloud
+/// `hq/inbox.txt`). Nothing when there is no such line, the folder does not exist, or it is the home folder, holds it, or
+/// holds anything a box keeps read-only (`roots`: the kernel, `~/.kith`, the agents, the store).
+fn inbox_dirs(caps: &str, user_home: &Path, roots: &[&str]) -> Vec<String> {
+    let Some(file) = caps.lines().find_map(|l| l.strip_prefix("inbox:")) else {
+        return vec![];
+    };
+    let file = file
+        .split(" #")
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['"', '\'']);
+    let file = match file.strip_prefix("~/") {
+        Some(rest) => user_home.join(rest),
+        None => Path::new(file).to_path_buf(),
+    };
+    let Some(dir) = file.parent().filter(|d| d.is_absolute() && d.is_dir()) else {
+        return vec![];
+    };
+    let real = realpath(dir);
+    let holds = |x: &Path| x.starts_with(&real);
+    if holds(&realpath(user_home))
+        || roots
+            .iter()
+            .any(|r| !r.is_empty() && holds(&realpath(Path::new(r))))
+    {
+        return vec![];
+    }
+    let mut v = vec![s(dir)];
+    if real != dir {
+        v.push(s(&real));
+    }
+    v
 }
 
 // ---- the folders of a run
@@ -464,6 +577,21 @@ fn strings(v: &[String]) -> Value {
     Value::Array(v.iter().map(|x| Value::String(x.clone())).collect())
 }
 
+/// Whether a guest's run may use `project`'s folders: always outside a group room (no room, or the person's own 1:1); in
+/// one, only when every person in it has the project, shared with them or through a group they are in
+/// (`KITH_ROOM_PROJECTS`, the host's word, read as `facets::start_files` reads it for the project's map). The list
+/// unset is none of them.
+fn room_project_shared(project: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let room = env("KITH_ROOM").unwrap_or_default();
+    let person = env("KITH_PERSON").unwrap_or_default();
+    let own_one_to_one =
+        room.starts_with("1:1:") && room.rsplit(':').next() == Some(person.as_str());
+    if project.is_empty() || room.is_empty() || own_one_to_one {
+        return true;
+    }
+    super::facets::env_room_projects(env).is_some_and(|ps| ps.iter().any(|p| p == project))
+}
+
 /// The ids in `claude plugin list --json`; anything unexpected is none.
 fn installed_plugins(text: &str) -> Vec<String> {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
@@ -519,6 +647,17 @@ pub fn project_dirs(reg: &Registry, project: &str, user_home: &Path) -> Vec<Stri
 
 // ---- the run
 
+/// The reader cap: an owner's run of an agent that reads other people's text is held to `auto` where `wanted` is bypass,
+/// unless bypass is the owner's own word (`owners_word`). The Mac-wide mode is never that word, on any engine. Any other
+/// mode, and anyone else's (the membership sets it), comes out as it went in.
+fn capped(wanted: &str, owner: bool, reads_others: bool, owners_word: bool) -> &str {
+    if owner && reads_others && !owners_word && wanted == "bypassPermissions" {
+        "auto"
+    } else {
+        wanted
+    }
+}
+
 /// The settings, permission mode, directories and tool allowlist of a launch.
 pub fn build(i: &Input<'_>) -> R<Output> {
     let p = i.paths;
@@ -537,7 +676,8 @@ pub fn build(i: &Input<'_>) -> R<Output> {
 
     // The agent's defaultMode is its author's suggestion: this Mac's choice wins over it, the caller's over both. An owner's
     // run of an agent that reads other people's text never starts in bypass unless the owner typed it at their terminal,
-    // or, with nothing typed, this Mac chose it for the agent and the owner launched it there; anyone else's mode is the
+    // or, with nothing typed, this Mac chose it for the agent and the owner launched it there; the Mac-wide mode never
+    // lifts that, on any engine (it is applied, and capped, where `perm` stays empty below). Anyone else's mode is the
     // membership's.
     let mut perm = i.caller_mode.to_owned();
     let mut macs = false;
@@ -548,9 +688,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     let reads_others = machine::reads_others(&i.pkg.join("capabilities.yaml"));
     let network_open = machine::network_open(&i.pkg.join("capabilities.yaml"));
     let owners_word = i.typed_bypass || (i.owner_via_terminal && macs);
-    if owner && perm == "bypassPermissions" && reads_others && !owners_word {
-        perm = "auto".to_owned();
-    }
+    perm = capped(&perm, owner, reads_others, owners_word).to_owned();
     if !owner {
         perm.clone_from(&m.mode);
         // Their reads are an allowlist (the sandbox's denyRead, and a read hook that blocks when it fails), which Claude Code
@@ -678,6 +816,39 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
+    // A boxed run reads the files the host named for this turn (a group room's, or those attached in the person's own 1:1
+    // chat) and writes none of them, in any mode: a write could swap a posted file for a link. Claude alone serves such a
+    // run; another engine's `add_dirs` can be a write set, so it gets none.
+    let room_files = if owner || !i.claude {
+        vec![]
+    } else {
+        let mut named = room_files_dirs(&env);
+        named.extend(chat_files_dirs(i.agent, &m.id, &env));
+        named
+    };
+    let caps = fs::read(i.pkg.join("capabilities.yaml"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    // The folder of the role's `inbox:` file: the owner's run clears the inbox it reads (a codex box included, below).
+    // Anyone else's run never gets it.
+    let inbox = if owner {
+        let store = s(&p.store);
+        inbox_dirs(
+            &caps,
+            i.user_home,
+            &[
+                &kernel,
+                &s(&realpath(i.kernel)),
+                &state,
+                &agents,
+                &store,
+                &machine,
+            ],
+        )
+    } else {
+        vec![]
+    };
+    writable.extend(inbox.iter().cloned());
     let writable_all: Vec<String> = writable
         .iter()
         .chain(&learned)
@@ -719,6 +890,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 dirs.push(d);
             }
         }
+        for d in &inbox {
+            if !dirs.contains(d) {
+                dirs.push(d.clone());
+            }
+        }
     } else {
         dirs = vec![
             kernel.clone(),
@@ -734,20 +910,66 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         if kith_real != kernel {
             dirs.push(kith_real.clone());
         }
-        if !i.project.is_empty() && is_dir(&format!("{state}/projects/{}", i.project)) {
+        dirs.extend(room_files.iter().cloned());
+        if !i.project.is_empty()
+            && room_project_shared(i.project, i.env)
+            && is_dir(&format!("{state}/projects/{}", i.project))
+        {
             dirs.push(format!("{state}/projects/{}", i.project));
         }
     }
 
-    // A guest's working directory: never the home folder or one that holds a folder they may read.
+    // A guest's working directory: never the home folder or one that holds a folder they may read, nor a folder of a
+    // project not every person in their group room has (individually or through a group).
     let mut cwd = i.cwd.to_owned();
+    if !owner && i.claude && !room_project_shared(i.project, i.env) {
+        let in_project = i
+            .project_dirs
+            .iter()
+            .any(|d| cwd == *d || cwd.starts_with(&format!("{d}/")));
+        if in_project && cwd != f.files {
+            warnings.push(format!(
+                "kith: project {} isn't shared with everyone in this room; working in {}",
+                i.project, f.files
+            ));
+            cwd.clone_from(&f.files);
+        }
+    }
+    // The working folder is readable whole, so a run for anyone but the owner does not stay in the folder of a project it
+    // was not given, nor in one whose project could not be checked. Their own files may lie inside a project (the Kith
+    // folder in a repo): they stay there.
+    let refused = match i.folder_project {
+        Ok(p) if !p.is_empty() && p != i.project => Some(format!(
+            "working directory {cwd} belongs to a project this run wasn't given"
+        )),
+        Err(why) => Some(format!(
+            "could not check which project working directory {cwd} belongs to ({why})"
+        )),
+        Ok(_) => None,
+    };
+    if let Some(refused) = refused
+        && !owner
+        && i.claude
+        && !realpath(Path::new(&cwd)).starts_with(realpath(Path::new(&f.files)))
+    {
+        warnings.push(format!("kith: {refused}; working in {}", f.files));
+        cwd.clone_from(&f.files);
+    }
     if !owner && i.claude {
         let uh = s(i.user_home);
         let mut wide = cwd == uh || cwd == s(&realpath(i.user_home));
         wide |= dirs
             .iter()
             .any(|d| *d == cwd || d.starts_with(&format!("{cwd}/")));
-        if wide && cwd != f.files {
+        // A link spells one folder two ways, so real paths are compared as well, by whole parts. A folder that isn't there
+        // has no real path: only the text above speaks for it.
+        let real = realpath(Path::new(&cwd));
+        wide |= realpath(i.user_home).starts_with(&real);
+        wide |= dirs
+            .iter()
+            .map(Path::new)
+            .any(|d| d.is_dir() && realpath(d).starts_with(&real));
+        if wide && real != realpath(Path::new(&f.files)) {
             warnings.push(format!(
                 "kith: working directory {cwd} is wider than a guest may read; working in {}",
                 f.files
@@ -788,15 +1010,19 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 "mcp__kithpermit__request_access",
                 "mcp__kithpermit__report_bug",
                 "mcp__kithpermit__ask_helper",
+                // their own routines; only offered, and only answered, in their own chat
+                "mcp__kithpermit__routine_add",
+                "mcp__kithpermit__routines",
+                "mcp__kithpermit__routine_remove",
             ]
             .map(str::to_owned),
         );
     }
 
+    // With other people in the room the owner's run answers them: it starts as theirs do (`launch::isolated`).
+    let isolated = !owner || env("KITH_ROOM_MEMBERS").is_some();
+
     // Skills load lazily for the owner's runs between agents; off for a guest, a shared room, or a role that says so.
-    let caps = fs::read(i.pkg.join("capabilities.yaml"))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
     let global_skills = |v: &str| {
         caps.lines().any(|l| {
             l.strip_prefix("global_skills:")
@@ -828,6 +1054,10 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             if !ob.is_empty() && !dirs.contains(&ob) {
                 dirs.push(ob);
             }
+            // And the folder of its role's `inbox:` file, so it can clear what it read (the box takes real paths).
+            if let Some(d) = inbox.last().filter(|d| !dirs.contains(d)) {
+                dirs.push(d.clone());
+            }
             if let Some(c) = b.cwd {
                 warnings.push(format!(
                     "kith: working directory {cwd} is outside {}'s own folders; working in {c}",
@@ -837,18 +1067,23 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             }
             codex_box = Some(b.codex);
         }
+        // The Mac-wide mode was not there when `perm` was capped above, and no settings carry it for this engine: the
+        // same reader cap, or a host would drop the box on a bypass nobody typed.
         let launch_mode = if perm.is_empty() {
-            Some(machine::global_permission_mode(&p.machine))
+            machine::global_permission_mode(&p.machine)
+                .as_str()
+                .map(|m| capped(m, owner, reads_others, false).to_owned())
         } else {
-            Some(Value::String(perm.clone()))
+            Some(perm.clone())
         };
         return Ok(Output {
             settings: None,
-            permission_mode: launch_mode.and_then(|v| v.as_str().map(str::to_owned)),
+            permission_mode: launch_mode,
             mode_arg: perm.clone(),
             allowed_tools: vec![],
             add_dirs: dirs,
             disable_slash_commands,
+            isolated,
             reads_others,
             network_open,
             codex_box,
@@ -1060,9 +1295,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         if let Some(cur) = dm.as_str().map(|x| machine::current(x).to_owned()) {
             *dm = Value::String(cur);
         }
-        let cap = owner && reads_others;
-        if cap && dm.as_str() == Some("bypassPermissions") {
-            *dm = Value::String("auto".to_owned());
+        if let Some(x) = dm
+            .as_str()
+            .map(|x| capped(x, owner, reads_others, false).to_owned())
+        {
+            *dm = Value::String(x);
         }
     }
     let run_mode = if perm.is_empty() {
@@ -1141,6 +1378,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 cwd: &cwd,
                 dirs: &dirs,
                 run_outbox: &run_outbox,
+                room_files: &room_files,
                 deny_rules: &deny_rules,
                 writable_all: &writable_all,
                 kernel: &kernel,
@@ -1149,6 +1387,15 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             },
             &mut warnings,
         )?;
+    }
+    if isolated {
+        // Over the role's own settings: its `env` can't bring back what the run leaves out, nor its key turn git on.
+        if let Some(Value::Object(env)) = sm.get_mut("env") {
+            for (name, _) in super::isolated::ENV {
+                env.remove(name);
+            }
+        }
+        sm.insert(super::isolated::NO_GIT.to_owned(), Value::Bool(false));
     }
 
     if i.windows {
@@ -1169,6 +1416,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         allowed_tools: allowed,
         add_dirs: dirs,
         disable_slash_commands,
+        isolated,
         reads_others,
         network_open,
         codex_box: None,
@@ -1286,7 +1534,11 @@ fn guest_deny(
     let p = i.paths;
     let state = s(&p.state);
     let state_real = s(&p.state_real);
-    let mut deny: Vec<String> = vec![];
+    // Built-in tools the model is not even offered; the toolfence hook is what refuses them and every other unlisted one.
+    let mut deny: Vec<String> = crate::toolfence::HIDDEN
+        .iter()
+        .map(|t| (*t).to_owned())
+        .collect();
     for d in glob(agents) {
         if !is_dir(&d) || base(&d) == i.agent {
             continue;
@@ -1364,6 +1616,8 @@ struct GuestCtx<'a> {
     cwd: &'a str,
     dirs: &'a [String],
     run_outbox: &'a str,
+    /// The room upload folders among `dirs`: read only, and their upload folder is closed to writes whole.
+    room_files: &'a [String],
     deny_rules: &'a [String],
     writable_all: &'a [String],
     kernel: &'a str,
@@ -1548,10 +1802,17 @@ fn guest_sandbox(
     let allow_read = dedup(allow);
 
     // Writes: rule W and the secrets are denied on top, also below the folders that are allowed (deny beats allow).
+    // The room's upload folders are left out of the per-folder rules: one tree over each's `uploads` (below) covers all
+    // of them, and there may be as many as the host's `ROOM_FILES_MAX`, each rule one more on the engine's command line.
     let folders: Vec<String> = allow_write
         .iter()
         .cloned()
-        .chain(read_dirs.iter().filter(|d| !d.is_empty()).cloned())
+        .chain(
+            read_dirs
+                .iter()
+                .filter(|d| !d.is_empty() && !g.room_files.contains(d))
+                .cloned(),
+        )
         .collect();
     let writable: Vec<String> = allow_write
         .iter()
@@ -1567,6 +1828,11 @@ fn guest_sandbox(
         s(&p.store),
     ]
     .into_iter()
+    .chain(dedup(
+        g.room_files
+            .iter()
+            .filter_map(|d| Path::new(d).parent().map(s)),
+    ))
     .filter(|x| !x.is_empty())
     // A folder that holds something writable (the agent folder holds the person memory) is not denied whole.
     .filter(|x| {
@@ -1646,11 +1912,25 @@ fn guest_sandbox(
         "matcher": "Read|Grep|Glob|LS|NotebookRead",
         "hooks": [{"type": "command", "command": fence, "timeout": 30, "onFailure": "block"}],
     }));
+    // The run uses the owner's Claude login, so a second hook with no matcher keeps it to a fixed list of tools
+    // (`kith kernel toolfence`). A deny from any hook wins over another's allow.
+    let refused = r#"{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "the tool check could not run, so this call is refused"}}"#;
+    let tools = format!(
+        "out=$({} kernel toolfence) || out={}; printf %s \"$out\"",
+        shquote(bin),
+        shquote(refused)
+    );
+    list(obj(sm, "hooks")?, "PreToolUse")?.push(json!({
+        "hooks": [{"type": "command", "command": tools, "timeout": 30, "onFailure": "block"}],
+    }));
     // The hosts every guest of this agent reaches without a card; no answer is none.
     let mut network = json!({"allowUnixSockets": socks});
     match i.guest_domains {
         Ok(hosts) => {
-            let hosts = dedup(hosts.iter().filter(|h| valid_domain(h)).cloned());
+            let hosts = hosts
+                .iter()
+                .filter(|h| valid_domain(h) && !crate::webfence::local_name(h));
+            let hosts = dedup(hosts.cloned());
             if !hosts.is_empty() {
                 network["allowedDomains"] = json!(hosts);
             }

@@ -10,6 +10,7 @@ import { WebCloud } from './cloud.ts'
 import { webConfig } from './config.ts'
 import { detectBrowser, type Unsupported } from './detect.ts'
 import { appInviteLink, takeInviteFromHash } from './hash.ts'
+import { fetchInvitePreview } from './invite-preview-logic.ts'
 import { indexedDbKv, KeyStore, requestPersistence } from './keystore.ts'
 import { WebRelay } from './relay.ts'
 import { PersonChat } from './person-chat.ts'
@@ -120,6 +121,7 @@ provideWebSession({
     const link = await keys.pending(currentUser()).catch(() => null)
     return link ? { computerId: link.computerId, appLink: appInviteLink(webConfig.appScheme, link), link } : null
   },
+  invitePreview: (link) => fetchInvitePreview(webConfig.cloudURL, link),
   discardPending: () => keys.clearPending().catch(() => {}),
   signInAgain: () => account.endSession(),
   personChat: () => (support ? null : personChat),

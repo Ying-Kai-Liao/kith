@@ -97,6 +97,16 @@ pub fn issue(env: &Env, kernel: &Path, agent: &str, session: &str, pid: &str) ->
     issue_with(env, kernel, agent, session, pid, false)
 }
 
+/// The room an owner run started inside one names (`KITH_ROOM`), for the host to put in its token: a group's text is other
+/// people's, so what refuses a room run (a key card, the Feed, a follow-up) refuses this one too. An owner-only room
+/// (`KITH_ROOM_OWNER_ONLY=1`) is the owner's own and names none; the host drops a one-to-one (`1:1:...`).
+pub(super) fn group_room(env: &Env) -> Option<&str> {
+    if env.get("KITH_ROOM_OWNER_ONLY") == Some("1") {
+        return None;
+    }
+    env.get("KITH_ROOM").filter(|r| !r.is_empty())
+}
+
 /// [`issue`], with `interactive` for a tty launch (`issue ... --interactive`: only the owner's own terminal, never a task, a
 /// nested run, a `kith ask` or a schedule). The host takes it as one of the signals that the owner asked (follow-ups).
 pub fn issue_with(
@@ -136,6 +146,9 @@ pub fn issue_with(
     }
     if interactive {
         body.insert("interactive".to_owned(), json!(true));
+    }
+    if let Some(room) = group_room(env) {
+        body.insert("room".to_owned(), json!(room));
     }
     let body = Value::Object(body);
     let ask = || host_call(env, kernel, "issueAskToken", &body, Duration::from_secs(8));
