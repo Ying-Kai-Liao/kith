@@ -33,7 +33,7 @@ private func withStore(member: Bool = false, _ body: @MainActor (BotStore, FakeR
     defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     let fake = FakeRemote(.ready(.direct))
     if member {
-        await fake.setHello(#"{"hostId":"h1","name":"Mac","version":"0.1.0","protocol":1,"minProtocol":1,"os":"macos","backends":[],"rev":0,"grantedAgents":["a"]}"#)
+        await fake.setHello(#"{"hostId":"h1","name":"Mac","version":"0.1.0","protocol":1,"minProtocol":1,"os":"macos","backends":[],"rev":0,"grantedAgents":[{"agent":"a","role":"guest"}]}"#)
     }
     let store = await online(fake, storage: storage, computer: randomComputer("Mac"))
     defer { store.retire() }
