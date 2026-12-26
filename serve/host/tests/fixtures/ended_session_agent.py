@@ -29,10 +29,10 @@ for line in sys.stdin:
         send({"id": message["id"], "result": {"protocolVersion": 1, "agentCapabilities": capabilities}})
     elif method == "session/new":
         open_sessions["s1"] = False
-        send({"id": message["id"], "result": {"sessionId": "s1"}})
+        send({"id": message["id"], "result": {"sessionId": "s1", "modes": {"currentModeId": "default"}}})
     elif method == "session/load":
         open_sessions.setdefault(params["sessionId"], False)
-        send({"id": message["id"], "result": {}})
+        send({"id": message["id"], "result": {"modes": {"currentModeId": "default"}}})
     elif method == "session/close":
         open_sessions.pop(params["sessionId"], None)
         send({"id": message["id"], "result": {}})

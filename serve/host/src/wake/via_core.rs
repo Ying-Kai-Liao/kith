@@ -13,7 +13,14 @@ use std::collections::HashMap;
 
 /// One call, off the async worker's way when the caller is on one (the link blocks on a socket).
 fn ask(f: &Paths, method: &str, params: &Value, repeatable: bool, host: bool) -> anyhow::Result<Value> {
-    let go = || if host { call_host(f, method, params) } else { call_owner(f, method, params, repeatable) };
+    let go = || {
+        // A scripted core of the host's tests, when one is registered for these folders.
+        #[cfg(test)]
+        if let Some(fake) = crate::terminal::core_claims::tests::fake_for(f) {
+            return fake(method, params);
+        }
+        if host { call_host(f, method, params) } else { call_owner(f, method, params, repeatable) }
+    };
     let said = match tokio::runtime::Handle::try_current() {
         Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(go),
         _ => go(),

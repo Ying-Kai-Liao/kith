@@ -189,6 +189,16 @@ impl Cross {
         }
     }
 
+    /// No notice in the chat, nor in the thread `root`: a thread turn says its notices in the thread, which `history` leaves out.
+    fn no_notice(&self, root: &str) {
+        let chat = self.rig.texts("a", "notice");
+        assert!(chat.is_empty(), "no notice in the chat: {chat:?}");
+        let entries = self.rig.hub.store.thread("a", root, 500).unwrap();
+        let thread: Vec<&str> =
+            entries.iter().filter(|e| e.kind == "notice").filter_map(|e| e.data["text"].as_str()).collect();
+        assert!(thread.is_empty(), "no notice in the thread: {thread:?}");
+    }
+
     /// The turn that just ended was claimed once, prompted once, on one new session of the other engine, which the claim names.
     fn on_the_other_engine_once(&self, root: &str, before: (usize, usize, usize)) -> String {
         let now = self.counts();
@@ -197,7 +207,7 @@ impl Cross {
         assert_eq!(now.1 - before.1, 1, "one claim: {:?}", self.rig.claimed());
         assert_eq!(now.2 - before.2, 1, "one prompt");
         assert_eq!(self.cancelled(), 0, "no turn given up");
-        assert!(self.rig.texts("a", "notice").is_empty(), "no notice: {:?}", self.rig.texts("a", "notice"));
+        self.no_notice(root);
         let session = self.rig.claimed().pop().unwrap();
         // The launch was the other engine's: its process answered, not the agent's own under another name.
         let made = self.on("session/new", other).pop().unwrap();
@@ -249,7 +259,7 @@ async fn a_new_thread(own: Own) {
     );
     assert_eq!(x.launches().len(), 2, "the second message reused the process");
     assert_eq!(x.cancelled(), 0);
-    assert!(x.rig.texts("a", "notice").is_empty());
+    x.no_notice(&root);
     assert_eq!(x.rig.thread_session("a", &root), None, "the thread's stored session is not the backup's");
     x.no_cross_loads();
     assert!(x.on("session/load", own.other_engine()).is_empty(), "nothing to load on the other engine");
@@ -330,4 +340,29 @@ async fn the_host_names_the_agents_engine_and_the_answering_account_to_the_core(
         let accounts = x.named("hostclaim.turn", "account");
         assert_eq!(accounts.last().unwrap().as_deref(), Some(own.other_id()), "{own:?}: {accounts:?}");
     }
+}
+
+/// The other side of the "no notice" above: a Codex session that reports a wider mode (`agent`, where codex-acp starts one by
+/// itself) than the one asked, and does not take the asked one, is refused in the thread and never prompted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_codex_session_wider_than_asked_answering_a_claude_agents_thread_is_refused() {
+    let x = Cross::new(Own::Claude);
+    let root = x.first().await;
+    x.own_out();
+    // Only the Codex process makes a session from here on.
+    std::fs::write(x.rig.dir.join("a").join("wider-new"), "agent").unwrap();
+    let prompted = x.counts().2;
+    x.rig.send_thread("a", &root, "one in the thread").await;
+    let said = || {
+        let entries = x.rig.hub.store.thread("a", &root, 500).unwrap();
+        let notices = entries.into_iter().filter(|e| e.kind == "notice");
+        notices.filter_map(|e| e.data["text"].as_str().map(str::to_owned)).collect::<Vec<_>>()
+    };
+    x.rig.until("the refusal", |_| !said().is_empty()).await;
+    x.rig.until("the claim given up", |r| r.live_claims() == 0).await;
+    assert_eq!(x.on("session/new", "codex").len(), 1);
+    assert_eq!(x.counts().2, prompted, "never prompted");
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("permission mode read-only, but the engine would run this chat in agent,"), "{said:?}");
 }

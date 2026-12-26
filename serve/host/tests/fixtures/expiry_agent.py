@@ -70,7 +70,7 @@ for line in sys.stdin:
     elif method == "initialize":
         send({"id": message["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}}})
     elif method == "session/new":
-        send({"id": message["id"], "result": {"sessionId": "session"}})
+        send({"id": message["id"], "result": {"sessionId": "session", "modes": {"currentModeId": "default"}}})
     elif method == "session/prompt":
         threading.Thread(target=turn, args=(message,), daemon=True).start()
     elif "id" in message:

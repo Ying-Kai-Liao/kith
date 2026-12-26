@@ -34,15 +34,32 @@ def launch(agent):
             account = f.read().strip() or "claude"
     except OSError:
         account = "claude"
+    # Likewise the mode (`<agent folder>/permission_mode`).
+    try:
+        with open(os.path.join(home, "permission_mode"), encoding="utf-8") as f:
+            mode = f.read().strip() or "default"
+    except OSError:
+        mode = "default"
+    # And what the agent may do with no card (`<agent folder>/allowed_tools`, one per line): a change of it is a change
+    # of an invited person's profile that leaves the mode as it was.
+    try:
+        with open(os.path.join(home, "allowed_tools"), encoding="utf-8") as f:
+            tools = f.read().split()
+    except OSError:
+        tools = []
     env = {"KITH_AGENT": agent, "HQ_AGENT": agent, "KITH_VIA": via, "HQ_VIA": via, "KITH_MODEL": model,
            "HQ_MODEL": model, "KITH_PROVIDER": "claude", "KITH_ACCOUNT": "", "KITH_ACCOUNT_ID": account,
            "KITH_BACKUP": "", "KITH_OWNER": "0" if os.environ.get("KITH_PERSON") else "1"}
+    # A unit test's marks of isolated sessions stay in its own folder, beside the agent's. With `STUB_AGENTS_HOME` a
+    # folder there would read as one more agent, so those runs use the host's.
+    if not os.environ.get("STUB_AGENTS_HOME"):
+        env["KITH_MACHINE"] = os.path.join(os.path.dirname(home), "machine")
     print(json.dumps({
         "version": 1, "agent": agent, "agent_version": "v1", "harness": "claude", "cwd": home,
         "backup": None, "provider": "claude", "account": None, "account_id": account, "env": env,
         "system_prompt": "You are " + agent + ".", "settings": {"hooks": {"SessionStart": []}},
-        "mcp_servers": {}, "add_dirs": [], "allowed_tools": [], "disable_slash_commands": True,
-        "model": model, "effort": None, "project": project, "call_model": None, "permission_mode": "default",
+        "mcp_servers": {}, "add_dirs": [], "allowed_tools": tools, "disable_slash_commands": True,
+        "model": model, "effort": None, "project": project, "call_model": None, "permission_mode": mode,
         "cost_tag": {"agent": agent, "version": "v1", "model": model, "effort": None, "via": via or "cli",
                      "project": project, "person": os.environ.get("KITH_PERSON") or None},
         "claude_args": [],

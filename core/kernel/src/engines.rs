@@ -19,6 +19,8 @@ pub use caps::{
 pub use effort::effort_for;
 pub use table::ENGINES;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
+// On a line of its own, away from the list above: another change edits that list.
+pub use caps::mode_no_wider;
 
 use serde_json::{Value, json};
 use std::fmt::Write as _;

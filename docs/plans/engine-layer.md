@@ -488,6 +488,9 @@ Guests: the pickers are the owner's. A guest's run of a Codex agent still switch
 
   The engine column is not true yet either: `schedules/fire.rs` (about 405) and `sched_turn.rs` (about 174) label a job
   with no harness `claude`, the same as a job pinned to Claude.
+
+  Still true before `RUNS_WAKE_TURNS` may be turned on: the core records a request refused under a claim (the session
+  would run wider than the agent's mode) as answered though it never ran. The host shows its waiting message as not sent.
 - **5, usage, cost and account fallback.** One usage-limit signal per driver, a cost row for non-Claude chat turns (none
   today), the bg ask's account walk. Needs the architect's design of session recording.
 - **6, the host drops its copies** (`Adapter`, the wire `Harness` enum, the three `set_*_mode`). Not started.

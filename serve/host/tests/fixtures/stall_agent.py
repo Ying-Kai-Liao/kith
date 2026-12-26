@@ -35,7 +35,7 @@ for line in sys.stdin:
             open("stalled", "w").close()
             time.sleep(stall)
         sessions += 1
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": f"s{os.getpid()}-{sessions}"}})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": f"s{os.getpid()}-{sessions}", "modes": {"currentModeId": "default"}}})
     elif method == "session/prompt":
         time.sleep(hold)
         chunk(m["params"]["sessionId"], "Echo: " + "".join(p.get("text", "") for p in m["params"]["prompt"]))

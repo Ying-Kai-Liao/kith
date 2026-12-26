@@ -70,6 +70,48 @@ pub fn session_modes(engine: &str, reach: Reach) -> &'static [&'static str] {
     }
 }
 
+/// Each engine's permission modes, narrow to wide, by its own ids; ids on one step allow the same. Codex has a list per
+/// adapter (2.x, then Zed's). `agent` is wider than `workspace-write`: codex's own reviewer answers its asks. Finer than
+/// [`Reach`], which puts Claude's `acceptEdits` and `auto` together.
+const MODE_LADDERS: &[(&str, &[&[&str]])] = &[
+    (
+        "codex",
+        &[
+            &["read-only"],
+            &["workspace-write"],
+            &["agent"],
+            &["agent-full-access"],
+        ],
+    ),
+    ("codex", &[&["read-only"], &["auto"], &["full-access"]]),
+    (
+        "claude",
+        &[
+            &["plan"],
+            &["default", "dontAsk"],
+            &["acceptEdits"],
+            &["auto"],
+            &["bypassPermissions"],
+        ],
+    ),
+];
+
+/// Whether a session that reports mode `reported` lets the agent do no more than mode `asked` does. No report, or an id
+/// no list has (a `permission-profile:*`, a new one), counts as more, unless `asked` is the widest there is.
+pub fn mode_no_wider(engine: &str, reported: Option<&str>, asked: &str) -> bool {
+    reported == Some(asked)
+        || MODE_LADDERS
+            .iter()
+            .filter(|(id, _)| *id == engine)
+            .any(|(_, ladder)| {
+                let rank = |mode: &str| ladder.iter().position(|step| step.contains(&mode));
+                rank(asked).is_some_and(|asked| {
+                    asked + 1 == ladder.len()
+                        || reported.and_then(rank).is_some_and(|now| now <= asked)
+                })
+            })
+}
+
 /// THE switch for refusing Hermes runs that are not in bypass mode. Kai's decision (2026-11-27: "Refuse"), not a default. Flip it to `false` to get Hermes as it was before
 /// (such runs start in `accept_edits` / `default`); nothing else needs to change but the Hermes tests that pin the refusal
 /// (here and in serve/host/src/runonce.rs).
@@ -159,6 +201,50 @@ mod tests {
                 e.id
             );
         }
+    }
+
+    #[test]
+    fn a_mode_is_no_wider_only_when_it_is_known_to_allow_no_more() {
+        let ladders: [(&str, &[&str]); 3] = [
+            (
+                "codex",
+                &["read-only", "workspace-write", "agent", "agent-full-access"],
+            ),
+            ("codex", &["read-only", "auto", "full-access"]),
+            (
+                "claude",
+                &[
+                    "plan",
+                    "default",
+                    "acceptEdits",
+                    "auto",
+                    "bypassPermissions",
+                ],
+            ),
+        ];
+        for (engine, ladder) in ladders {
+            for (a, asked) in ladder.iter().enumerate() {
+                for (r, reported) in ladder.iter().enumerate() {
+                    let no_wider = r <= a || a + 1 == ladder.len();
+                    assert_eq!(
+                        mode_no_wider(engine, Some(reported), asked),
+                        no_wider,
+                        "{engine}: {reported} for {asked}"
+                    );
+                }
+                let top = a + 1 == ladder.len();
+                for unknown in [None, Some("surprise"), Some("permission-profile:x")] {
+                    assert_eq!(
+                        mode_no_wider(engine, unknown, asked),
+                        top,
+                        "{engine}: {unknown:?} for {asked}"
+                    );
+                }
+            }
+        }
+        assert!(mode_no_wider("claude", Some("dontAsk"), "default"));
+        assert!(mode_no_wider("claude", Some("default"), "dontAsk"));
+        assert!(!mode_no_wider("hermes", None, "dont_ask"));
     }
 
     #[test]
