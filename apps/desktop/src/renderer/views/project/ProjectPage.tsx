@@ -4,7 +4,8 @@ import { BlockMark } from '../../blocks/BlockIcon'
 import type { BlockHost } from '../../blocks/types'
 import { LiveBot, type Face } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
-import { pairOf, pairStyle } from '../../components/kith/pair'
+import { FALLBACK_PAIR } from '../../components/kith/pair'
+import { tintOf } from './agents'
 import { asksOf, asOfWord, failedWord, footerLine, pageSections, pageTopics, sectionBlocks, ASKS_SHOWN, topicCount, type Page, type Section, type Topic } from './model'
 import { TopicRow, type TopicItem } from './TopicList'
 
@@ -35,8 +36,8 @@ function SectionView({ section, page, host }: { section: Section; page: Page; ho
   const filler = page.agent ? host.who(page.agent) : undefined
   return (
     <section className="pj-section" aria-label={section.title}>
-      <div className="pj-title-row">
-        <h2 className="pj-title">{section.title}</h2>
+      <div className="pj-head-plain">
+        <h2 className="wk-title">{section.title}</h2>
         {section.new ? <span className="pj-new">New</span> : null}
         {asOf ? (
           <span className="pj-aside">
@@ -69,19 +70,18 @@ function WaitingOn({ topics, host, more, showAll }: { topics: Topic[]; host: Pag
   const shown = more ? asks : asks.slice(0, ASKS_SHOWN)
   return (
     <section className="pj-section" aria-label="Waiting on you">
-      <div className="pj-title-row"><h2 className="pj-title">Waiting on you</h2></div>
+      <div className="pj-head-plain"><h2 className="wk-title">Waiting on you</h2></div>
       <div className="pj-asks">
         {shown.map(({ topic, ask }) => {
           // The agent that asked (the ask's chat), else the topic's last speaker.
           const who = host.who(ask.chat) ?? host.who([...topic.agents].reverse()[0] ?? '')
+          const pair = who ? tintOf(who) : FALLBACK_PAIR
           return (
-            <section key={topic.id} className="kc-decision asking pj-ask" style={pairStyle(pairOf(who?.color)) as CSSProperties}>
-              <button className="pj-ask-row press" onClick={() => host.openAsk(topic)}>
-                {who ? <LiveBot face={who.face} color={who.color} size={22} id={who.name} animated={false} /> : null}
-                <span>{ask.text}</span>
-                <BlockMark mark="chevron" size={12} />
-              </button>
-            </section>
+            <button key={topic.id} className="pj-ask press" style={{ '--pa': pair.a, '--pb': pair.b } as CSSProperties} onClick={() => host.openAsk(topic)}>
+              {who ? <LiveBot face={who.face} color={who.color} size={24} id={who.name} animated={false} /> : null}
+              <span>{ask.text}</span>
+              <BlockMark mark="chevron" size={12} />
+            </button>
           )
         })}
       </div>
@@ -101,15 +101,17 @@ export function TopicsSection({ topics, host }: { topics: TopicItem[]; host: Pag
   const byTopic = new Map(topics.map((i) => [i.topic, i]))
   return (
     <section className="pj-section" aria-label="Topics">
-      <div className="pj-title-row">
-        <h2 className="pj-title">Topics</h2>
-        <button className="pj-aside pj-count press" onClick={host.allTopics}>
-          {topicCount(all.length)}
-          <Icon name="chevron.right" size={11} weight="semibold" />
+      <h2 className="wk-h">
+        <button className="wk-head" data-nav="header" aria-label={`All topics, ${topicCount(all.length)}`} onClick={host.allTopics}>
+          <span className="wk-title">Topics</span>
+          <span className="wk-count">
+            {topicCount(all.length)}
+            <Icon name="chevron.right" size={10} weight="semibold" />
+          </span>
         </button>
-      </div>
+      </h2>
       {all.length ? (
-        <div className="pj-topics">{pageTopics(all).map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={host.openTopic} />)}</div>
+        <div className="wk-rows">{pageTopics(all).map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={host.openTopic} now={host.now} />)}</div>
       ) : (
         <p className="pj-note">No topics yet.</p>
       )}

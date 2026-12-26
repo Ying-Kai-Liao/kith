@@ -278,6 +278,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("scratch.rs"),
         include_str!("feed.rs"),
         include_str!("work.rs"),
+        include_str!("project_files.rs"),
         include_str!("person_chats.rs"),
         include_str!("my_accounts.rs"),
     ];
