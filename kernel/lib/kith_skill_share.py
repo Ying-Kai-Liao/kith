@@ -24,6 +24,7 @@ import urllib.request
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
+import kith_pkg_github
 import kith_trajectory
 from kith_paths import guest_sandbox
 
@@ -211,11 +212,11 @@ def secrets(text):
     return out
 
 
-def findings(k, pats, text):
+def findings(pats, text):
     """[(line number, kind)] in a text. Only the kind: the value is never printed."""
     out = {(text.count('\n', 0, at) + 1, kind) for at, kind, _ in secrets(text)}
     for n, line in enumerate(text.split('\n'), 1):
-        hit = k.personal(line, pats)
+        hit = kith_pkg_github.personal(line, pats)
         if hit:
             out.add((n, next(kind for _, kind in pats if hit.startswith(kind + ' '))))
     return sorted(out)
@@ -241,14 +242,15 @@ def find_skill(k, home, agent, name):
 
 def read_skill(k, folder, name):
     """([{path, data, exec, size, script}], left out, description), or Fail naming every reason it can't be shared."""
-    pats = k.private_patterns()
+    kith_pkg_github.use(vars(k))   # kith-pkg's check for personal details, which runs on that program's globals
+    pats = kith_pkg_github.private_patterns()
     found, left = walk(folder)
     if len(found) > MAX_FILES:
         raise Fail(f'{name} has {len(found)} files; a shared skill holds at most {MAX_FILES}')
     wrong, files, total, seen, description = [], [], 0, {}, ''
     for path, f in found:
         shown = masked(pats, path)
-        for _, kind in findings(k, pats, path):
+        for _, kind in findings(pats, path):
             wrong.append(f'{shown}: the file path holds a {kind}')
         why = bad_path(path)
         if why:
@@ -271,7 +273,7 @@ def read_skill(k, folder, name):
         if not text.strip():
             wrong.append(f'{shown}: empty, and GitHub keeps no empty gist file')
             continue
-        hits = findings(k, pats, text)
+        hits = findings(pats, text)
         wrong += [f'{shown}:{n}: {kind}' for n, kind in hits]
         if path == 'SKILL.md':
             fm = frontmatter(text.replace('\r\n', '\n'))
@@ -281,7 +283,7 @@ def read_skill(k, folder, name):
             description = fm.get('description', '')
             # a folded description reads as one line, which can join what no line of the file holds
             wrong += [f'SKILL.md: the description holds a {kind}'
-                      for kind in sorted({x for _, x in findings(k, pats, description)} - {x for _, x in hits})]
+                      for kind in sorted({x for _, x in findings(pats, description)} - {x for _, x in hits})]
         is_exec = bool(st.st_mode & 0o100)
         files.append({'path': path, 'data': data, 'exec': is_exec, 'size': len(data),
                       'script': is_script(path, is_exec, data)})
