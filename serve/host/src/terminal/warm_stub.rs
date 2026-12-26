@@ -44,6 +44,10 @@ pub struct Launch {
 /// restart on another account gets that account's `CLAUDE_CONFIG_DIR`, and names the account the default turned out to be.
 pub type Launcher = Box<dyn Fn(Option<&str>) -> Launch + Send + Sync>;
 
+/// Lock folders whose stubs a test lets outlive their kill.
+#[cfg(test)]
+pub(crate) static SPARED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// A warm process with a resident stub.
 pub struct ResidentStub {
     stub: PathBuf,
@@ -103,6 +107,10 @@ impl ResidentStub {
 
     /// Signals the stub's group and has the runtime reap the leader (a zombie still "runs" to `kill(pid, 0)`).
     fn signal_group(&self) {
+        #[cfg(test)]
+        if SPARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&self.lock_dir) {
+            return;
+        }
         let pid = self.stub_pid();
         if let Ok(group) = libc::pid_t::try_from(pid)
             && group > 1

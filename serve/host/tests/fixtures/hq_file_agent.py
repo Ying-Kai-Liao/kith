@@ -46,7 +46,7 @@ for line in sys.stdin:
     elif method in ("session/new", "session/load"):
         sid = message["params"].get("sessionId", "hq-file-" + str(len(sessions)))
         sessions[sid] = message["params"]
-        result = {"sessionId": sid}
+        result = {"sessionId": sid, "modes": {"currentModeId": "default"}}
     elif method == "session/prompt":
         result = prompt(message["params"])
     else:

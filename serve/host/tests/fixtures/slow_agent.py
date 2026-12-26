@@ -38,7 +38,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}}})
     elif meth == "session/new":
         sessions += 1
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": f"s{os.getpid()}-{sessions}"}})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": f"s{os.getpid()}-{sessions}", "modes": {"currentModeId": "default"}}})
     elif meth == "session/prompt":
         said = " ".join(b.get("text", "") for b in p.get("prompt", []) if b.get("type") == "text")
         threading.Thread(target=turn, args=(m["id"], p["sessionId"], said), daemon=True).start()

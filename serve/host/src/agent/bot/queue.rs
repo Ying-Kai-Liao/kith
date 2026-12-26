@@ -190,6 +190,7 @@ impl Actor {
                     }
                     for root in self.own_thread_roots() {
                         self.set_session(Some(&root), None);
+                        self.forget_moved_off(Some(&root));
                     }
                     self.thread_sessions.clear();
                     // Its own chat's or group lane's session; a thread's went with the loop above.
@@ -517,6 +518,13 @@ impl Actor {
         {
             return;
         }
+        let slot = self.slot(&self.lane);
+        let wider = e.is::<super::session_mode::Wider>();
+        // A start refused as wider says the refusal alone; the note that a session was dropped stays owed to the next
+        // turn that prompts a new one.
+        if !wider {
+            self.tell_dropped(slot.as_deref());
+        }
         // A claim this start holds was never prompted on: it is given up (the turn cancelled), not reported done.
         if self.writer.run.is_some() {
             self.writer.end = Some(super::writer::Rel::Abandon);
@@ -565,6 +573,14 @@ impl Actor {
             // `start_turn` already put the notice in the thread. A card's resume that was behind this turn is owed
             // again (the claim was refused, so its marker goes back) and shows who holds the session.
             crate::cards::resume::refused(&self.hub, &self.start_entries, self.turn_session.as_deref());
+        } else if let Some(wider) = e.downcast_ref::<super::session_mode::Wider>() {
+            // Said to anyone: it names only the two modes and the agent. The owner is told what to do about it.
+            let text = if self.cfg.person.is_some() {
+                wider.refusal()
+            } else {
+                wider.owners_refusal(&self.cfg.name, self.carries_message(&self.start_entries))
+            };
+            self.notice(&text, NoticeStyle::Error);
         } else if !self.invite_sign_in(e) {
             if self.cfg.person.is_some() {
                 // An invited person or a room reads none of the error: it can name the owner's paths and accounts.
@@ -578,9 +594,11 @@ impl Actor {
             }
         }
         // Any other start that failed gives its wake back too (M5); one the person stopped isn't offered again now.
-        // A host-native bot's refusal is final, like a Stop: its wake is dropped and its cards withdrawn, not offered
-        // again (the retry would only post the same notice).
-        let final_refusal = self.cfg.is_native();
+        // A host-native bot's refusal and one of a wider session are final, like a Stop: the wake is dropped and its cards
+        // withdrawn, not offered again. A retry would meet the same refusal, post it again and make another session
+        // nothing prompts, and a core-queued turn refused before its claim would be retried without end. Whoever is
+        // chatting: one start, one notice, and a waiting message of the wake reads Not sent.
+        let final_refusal = self.cfg.is_native() || wider;
         crate::cards::resume::not_started(&self.hub, &self.start_entries, !(stopped || final_refusal));
         self.release_turn_claim();
         self.turn = None;

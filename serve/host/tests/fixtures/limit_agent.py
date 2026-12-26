@@ -7,7 +7,9 @@ The account it runs as comes from KITH_BACKUP (the chain entry the stub kith lau
 Claude's `_claude/rateLimit` update with status `rejected` first, and then fails with no category at all; `both` does
 that and fails with the category (a spent plan as Claude's adapter reports it); `error` alone is a throttle. A prompt
 containing FILL95 answers, and reports the 5-hour window 97% used (resetting in 30 minutes). Every request is appended
-to `requests.jsonl` with the account that got it and the process id. Launched for Codex (KITH_PROVIDER), it answers as
+to `requests.jsonl` with the account that got it and the process id. A session is named `<account>-s<n>`, with any `:` as
+`-` (the core's lock key refuses one); with a file `uuid-ids` it is a UUID, logged to `sessions.jsonl` with its account.
+`modes.json` sets the modes sessions report and what `session/set_mode` does (see `control`). Launched for Codex (KITH_PROVIDER), it answers as
 codex-acp does: its sessions list modes, a model option and effort levels. While the file `die` names its account, a Codex
 one exits instead of answering `session/set_config_option`.
 """
@@ -31,8 +33,18 @@ def options():
             {"id": "reasoning_effort", "category": "thought_level", "type": "select", "options": levels}]
 
 
-def session_answer():
-    modes = {"availableModes": [{"id": "read-only"}, {"id": "auto"}, {"id": "full-access"}]}
+def control():
+    """`modes.json`: {"load"|"new": the mode such a session reports, "refuse": set_mode is an error, "exit": the account whose process exits on it, "close": the agent can close sessions}."""
+    try:
+        with open("modes.json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def session_answer(how):
+    ids = ("read-only", "auto", "full-access") if codex else ("plan", "default", "acceptEdits", "auto", "bypassPermissions")
+    modes = {"availableModes": [{"id": i} for i in ids], "currentModeId": control().get(how, "read-only" if codex else "default")}
     return {"modes": modes, "configOptions": options()} if codex else {"modes": modes}
 
 
@@ -61,9 +73,11 @@ for line in sys.stdin:
     if "id" not in message or method is None:
         continue
     with open("requests.jsonl", "a", encoding="utf-8") as log:
-        log.write(json.dumps({"account": account, "method": method, "params": params, "pid": os.getpid()}) + "\n")
+        log.write(json.dumps({"account": account, "method": method, "params": params, "pid": os.getpid(),
+                              "initialMode": os.environ.get("INITIAL_AGENT_MODE")}) + "\n")
     if method == "initialize":
-        capabilities = {"loadSession": True, "sessionCapabilities": {}, "_meta": {"claudeCode": {}}}
+        closes = {"close": {}} if control().get("close") else {}
+        capabilities = {"loadSession": True, "sessionCapabilities": closes, "_meta": {"claudeCode": {}}}
         result = {"protocolVersion": 1, "agentCapabilities": capabilities}
         if codex:
             del capabilities["_meta"]
@@ -71,16 +85,19 @@ for line in sys.stdin:
         send({"id": message["id"], "result": result})
     elif method == "session/new":
         sessions += 1
-        made = f"{account}-s{sessions}"
+        made = f"{account.replace(':', '-')}-s{sessions}"
         if os.path.exists("uuid-ids"):
-            # A real engine's ids (UUIDs), which the core's lock key takes: `claude:work-s1` has a `:` it refuses. Which account made
-            # which is in `sessions.jsonl`.
+            # A real engine's ids (UUIDs). Which account made which is in `sessions.jsonl`.
             made = str(uuid.uuid4())
             with open("sessions.jsonl", "a", encoding="utf-8") as log:
                 log.write(json.dumps({"account": account, "session": made}) + "\n")
-        send({"id": message["id"], "result": {"sessionId": made, **session_answer()}})
-    elif method == "session/load" and codex:
-        send({"id": message["id"], "result": session_answer()})
+        send({"id": message["id"], "result": {"sessionId": made, **session_answer("new")}})
+    elif method == "session/set_mode" and control().get("exit") == account:
+        sys.exit(1)
+    elif method == "session/set_mode" and control().get("refuse"):
+        send({"id": message["id"], "error": {"code": -32602, "message": "Invalid params"}})
+    elif method == "session/load":
+        send({"id": message["id"], "result": session_answer("load")})
     elif method == "session/set_config_option" and codex:
         if os.path.exists("die") and open("die", encoding="utf-8").read() == account:
             sys.exit(1)

@@ -22,7 +22,7 @@ pub(crate) fn register(state: &std::path::Path, fake: Fake) {
     fakes().lock().unwrap().insert(state.to_path_buf(), fake);
 }
 
-pub(super) fn fake_for(f: &Paths) -> Option<Fake> {
+pub(crate) fn fake_for(f: &Paths) -> Option<Fake> {
     fakes().lock().unwrap().get(&f.state).cloned()
 }
 
