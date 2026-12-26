@@ -6,6 +6,8 @@ import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nati
 import type { HostSnapshot, WindowCommand } from '../shared/ipc'
 import { devPort, HostController } from './host-controller'
 import { registerFileSaves } from './file-saves'
+import { projectFiles } from './project-files'
+import type { FetchedFile } from '../shared/ipc'
 import { registerHostProxy } from './host-proxy'
 import { readClipboardFiles, readFiles } from './files'
 import { Tray } from './tray'
@@ -186,6 +188,29 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+/** The project files of Work and the project page; main/project-files.ts decides what opens. */
+function registerProjectFiles() {
+  const files = projectFiles({
+    host: (method, params) => host.call(method, params, 20_000),
+    folder: join(app.getPath('userData'), 'fetched-files'),
+    shell,
+  })
+  void files.clean().catch(console.error)
+  const watched = new Set<number>()
+  ipcMain.handle('projectFiles:open', fromRenderer((_e, project: string, id: string) => files.openLocal(project, id)))
+  ipcMain.handle('projectFiles:begin', fromRenderer((e, file: FetchedFile) => {
+    const owner = e.sender.id
+    if (!watched.has(owner)) {
+      watched.add(owner)
+      e.sender.once('destroyed', () => { watched.delete(owner); void files.forget(owner).catch(console.error) })
+    }
+    return files.begin(owner, file)
+  }))
+  ipcMain.handle('projectFiles:write', fromRenderer((e, handle: string, offset: number, data: Uint8Array) => files.write(e.sender.id, handle, offset, data)))
+  ipcMain.handle('projectFiles:finish', fromRenderer((e, handle: string) => files.finish(e.sender.id, handle)))
+  ipcMain.handle('projectFiles:cancel', fromRenderer((e, handle: string) => files.cancel(e.sender.id, handle)))
+}
+
 function registerIPC(tray: Tray) {
   registerHostProxy()
   ipcMain.on('app:raiseWindow', raiseChat)
@@ -209,6 +234,7 @@ function registerIPC(tray: Tray) {
       void shell.openPath(path)
     }
   })
+  registerProjectFiles()
   ipcMain.handle('app:linkPreview', fromRenderer((_e, url: unknown) => linkPreview(url)))
   ipcMain.handle('app:stopDiagramFrame', fromRenderer((e) => stopDiagramFrame(e.sender.mainFrame)))
   ipcMain.on('app:openSettings', (_e, url: string) => {

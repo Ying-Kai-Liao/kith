@@ -1,4 +1,5 @@
 // Dev only: reached through dev/project.tsx under import.meta.env.DEV. Never imported by the app.
+import { useState } from 'react'
 import { receive } from '../../shared/host-contract.gen.ts'
 import { normalizeBot } from '@shared/models'
 import type { BotStore } from '../store/bot-store'
@@ -7,7 +8,9 @@ import { Hairline } from '../components/Controls'
 import { Bar, Dock } from '../views/project/Frame'
 import { ProjectPageBody, TopicsSection, type PageHost, type Who } from '../views/project/ProjectPage'
 import { TopicList, type TopicItem } from '../views/project/TopicList'
-import { SkeletonRows } from '../views/work/Row'
+import { arrowNav, SkeletonRows } from '../views/work/Row'
+import { AllFiles, FilesSection } from '../views/project/FilesSection'
+import { BOTS, DAY, filesHost, HOUR, KITH_FILES, MIN, PG_FILES } from './files-sample'
 import type { Page, Topic } from '../views/project/model'
 import '../views/chat-window.css'
 import '../views/project/project.css'
@@ -112,10 +115,71 @@ function Framed({ kind, page }: { kind: string; page: Page }) {
   )
 }
 
+const designTopic = (id: string, title: string, agent: string, ago: number, over: Partial<Topic> = {}): TopicItem =>
+  ({ topic: topic(id, title, [agent], ago, over), store: filesStore })
+const filesStore = { bots: BOTS } as unknown as BotStore
+const KITH_TOPICS: TopicItem[] = [
+  designTopic('k1', 'Onboarding welcome', 'designer', 2 * MIN, { ask: { text: 'Short intro or the long one?', entryId: 'e', chat: 'designer' } }),
+  designTopic('k2', 'Draw the empty Feed', 'designer', 14 * MIN, { ask: { text: 'Keep the crew faces, or type only?', entryId: 'e', chat: 'designer' } }),
+  designTopic('k3', 'Room turns', 'coder', 3 * HOUR, { lastLine: '3 PRs merged' }),
+  designTopic('k4', 'Release notes 1.4', 'coder', 4 * HOUR, { lastLine: 'First draft is up.' }),
+  designTopic('k5', 'Memory model', 'architect', 5 * HOUR, { lastLine: 'Notes, links and who can read them.' }),
+  designTopic('k6', 'Group catch-up', 'designer', DAY, { kind: 'pr', stops: [{ n: 2231, state: 'merged' }], lastLine: '#2231 merged' }),
+]
+
+/** `?page=files-…`: the designer's work-files project pages. */
+function FilesPage({ state, page }: { state: string; page: Page }) {
+  const [all, setAll] = useState(state === 'all')
+  const plain = !['bound', 'loading', 'failed', 'stale', 'headfocus', 'all'].includes(state)
+  const name = plain ? 'Peace Guardian' : 'Kith'
+  const files = plain ? PG_FILES : KITH_FILES
+  const fake = filesHost(
+    state === 'fetch' ? { 'Booth loop 60s.mp4': 'getting', 'donation-poster.png': 'failed' } : state === 'refused' ? { 'Booth loop 60s.mp4': 'refused' } : {},
+    state === 'folder' ? ['booth-flow'] : [],
+  )
+  const section = (
+    <FilesSection
+      project="p"
+      state={{
+        files: ['loading', 'failed', 'none'].includes(state) ? [] : files,
+        total: plain ? 6 : 128,
+        loading: state === 'loading',
+        failed: state === 'failed' || state === 'stale',
+        asOf: state === 'stale' ? new Date(now).setHours(9, 40) : null,
+        partial: false,
+      }}
+      host={fake}
+      now={now}
+      onAll={() => setAll(true)}
+      onRetry={() => {}}
+    />
+  )
+  const faces = plain || all ? [] : ['coder', 'designer', 'architect'].map((n) => ({ name: n, ...faceOfBot(BOTS.get(n)!) }))
+  return (
+    <div className="pj-view" style={{ height: '100vh', color: 'var(--kith-ink)' }}>
+      <Bar name={name} line={all ? 'All files' : plain ? '3 topics' : 'Release'} faces={faces} menu={() => []} onBack={() => setAll(false)} />
+      <div className="pj-scroll" onKeyDown={arrowNav}>
+        {all ? (
+          <div className="pj-page"><AllFiles project="p" files={files} host={fake} now={now} /></div>
+        ) : plain ? (
+          <div className="pj-page">
+            <TopicList items={PLAIN_TOPICS} open={() => {}} now={now} />
+            {section}
+          </div>
+        ) : (
+          <ProjectPageBody page={page} topics={KITH_TOPICS} host={host()} asksOpen={false} showAsks={() => {}} files={section} />
+        )}
+      </div>
+      <Dock project="p" to={null} placeholder={`Ask about ${name}…`} onSent={() => {}} />
+    </div>
+  )
+}
+
 export function DevProject({ sample, kind }: { sample: Record<string, unknown[]>; kind: KindFile }) {
   const q = new URLSearchParams(location.search)
   const page = releasePage(sample, kind, q.has('states'))
   const framed = q.get('page')
+  if (framed?.startsWith('files-')) return <FilesPage state={framed.slice(6)} page={page} />
   if (framed) return <Framed kind={framed} page={page} />
   return (
     <div style={{ background: 'var(--background)', color: 'var(--kith-ink)', height: '100vh', overflowY: 'auto' }}>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { asksWaiting } from '@shared/asks'
 import type { Peek } from '@shared/handoff-peek'
 import type { Bot } from '@shared/models'
@@ -14,6 +14,11 @@ import { computerSymbol } from '../ComputerBadge'
 import { faceOfBot, resolver } from '../project/agents'
 import { clockWord, topicCount } from '../project/model'
 import { HandoffSheet } from '../thread/HandoffSheet'
+import { wantFiles } from '../../store/project-files'
+import type { FilesHost } from '../project/FileBits'
+import { LINE_FILES, lineShows, mergeFiles } from '../project/files'
+import { useFilesHost } from '../project/useFilesHost'
+import { FilesLine, type WorkFiles } from './FilesLine'
 import { arrowNav, Row, rowFacts, rowTint, SkeletonRows, threadOf, useLate, type RowFacts } from './Row'
 import {
   addHandoffs, handoffAt, handoffState, handoffTitle, mergeWork, nameList, notShownWords, rowState, workBoard, workPhase,
@@ -23,6 +28,43 @@ import './work.css'
 
 /** How often Work reads again, besides on a window focus. */
 const READ_MS = 30_000
+
+/** The newest files of each project, on the same beat as Work. Only where they can be opened (the Mac app). */
+function useFileReads(owned: BotStore[]) {
+  const key = owned.map((s) => s.computer.id).join()
+  useEffect(() => {
+    if (!window.kith.projectFiles) return
+    const read = () => owned.forEach((s) => void s.projectFiles.loadRecent())
+    read()
+    const timer = setInterval(read, READ_MS)
+    window.addEventListener('focus', read)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', read)
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Each project's line from every computer: the newest three of them, the totals added. */
+function fileLines(owned: BotStore[], projects: string[], topicsAt: number): Map<string, WorkFiles> {
+  const out = new Map<string, WorkFiles>()
+  for (const project of projects) {
+    const sources = owned.flatMap((s) => {
+      const kept = s.projectFiles.recent.get(project)
+      return kept && lineShows(kept, s.projectFiles.reads, topicsAt) ? [{ computerId: s.computer.id, store: s, kept }] : []
+    })
+    if (!sources.length) continue
+    const { files, total } = mergeFiles(sources.map(({ computerId, kept }) => ({ computerId, files: kept.files, total: kept.total })))
+    const stale = sources.filter((s) => s.store.projectFiles.recentFailed).map((s) => s.kept.readAt)
+    out.set(project, {
+      files: files.slice(0, LINE_FILES),
+      total,
+      asOf: stale.length ? Math.min(...stale) : null,
+      late: sources.every((s) => s.kept.firstAt > topicsAt),
+    })
+  }
+  return out
+}
 
 /** The owner's computers' Work, read now, every 30 s and whenever the window gets focus. A host without it keeps what it had. */
 function useWorkReads(owned: BotStore[]) {
@@ -86,6 +128,11 @@ export interface WorkBodyProps {
   handoffBot: (h: HandoffItem) => Bot | undefined
   openHandoff: (h: HandoffItem) => void
   openProject: (project: { id: string; name: string }) => void
+  /** Each project's files line, by project id. */
+  files?: Map<string, WorkFiles>
+  filesHost?: FilesHost
+  /** The project page at Files. */
+  openFiles?: (project: { id: string; name: string }) => void
   onReview: () => void
   /** Reads the computers that didn't answer again. */
   onRetry: () => void
@@ -205,8 +252,9 @@ function Skeleton() {
   )
 }
 
-function Group({ group, now, facts, blockHost, openRow, handoffBot, openHandoff, openProject }: { group: BoardGroup } & WorkBodyProps) {
+function Group({ group, now, facts, blockHost, openRow, handoffBot, openHandoff, openProject, files, filesHost, openFiles }: { group: BoardGroup } & WorkBodyProps) {
   const project = group.project
+  const line = project && files?.get(project.id)
   const count = topicCount(group.count)
   return (
     <section className="wk-group">
@@ -250,6 +298,7 @@ function Group({ group, now, facts, blockHost, openRow, handoffBot, openHandoff,
           )
         })}
       </div>
+      {project && line && filesHost ? <FilesLine project={project} work={line} host={filesHost} now={now} onOpenProject={() => openFiles?.(project)} /> : null}
     </section>
   )
 }
@@ -264,6 +313,10 @@ export function WorkView({ onReview, onAsk }: { onReview: () => void; onAsk: () 
   const owned = app.computers.map((c) => app.store(c.id)).filter((s): s is BotStore => !!s && s.isOwner)
   useModels(owned)
   useWorkReads(owned)
+  useFileReads(owned)
+  const filesHost = useFilesHost(owned)
+  // When the topics showed: files that come much later than that, with none kept, wait for the next read.
+  const topicsAt = useRef<number | null>(null)
 
   const handoffs = useHandoffs(owned)
   const [peeking, setPeeking] = useState<HandoffItem | null>(null)
@@ -291,6 +344,8 @@ export function WorkView({ onReview, onAsk }: { onReview: () => void; onAsk: () 
     readAt: s.workProjects.readAt,
   }))
   const storeOf = (id: string) => owned.find((s) => s.computer.id === id)
+  if (topicsAt.current === null && workPhase(reads, board.length) === 'list') topicsAt.current = now
+  const lines = topicsAt.current === null ? undefined : fileLines(owned, board.flatMap((g) => (g.project ? [g.project.id] : [])), topicsAt.current)
   const waiting = asksOf(owned)
   const askers = new Map<string, Bot>()
   for (const d of waiting.needsYou) {
@@ -328,6 +383,12 @@ export function WorkView({ onReview, onAsk }: { onReview: () => void; onAsk: () 
         handoffBot={receiver}
         openHandoff={setPeeking}
         openProject={(p) => app.openProject(p)}
+        files={lines}
+        filesHost={filesHost}
+        openFiles={(p) => {
+          wantFiles(p.id)
+          app.openProject(p)
+        }}
         onReview={onReview}
         onRetry={() => owned.filter((s) => s.workProjects.failed).forEach((s) => void s.workProjects.load())}
         onAsk={onAsk}
