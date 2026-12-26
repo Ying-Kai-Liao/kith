@@ -616,6 +616,11 @@ fn kernel(root: &Path, granted: &str, ask: &str) -> PathBuf {
         ),
     );
     script(&k.join("bin/kith-ask"), &format!("#!/bin/sh\n{ask}\n"));
+    for agent in ["front", "helper", "third"] {
+        let dir = k.join("agents").join(agent);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent.md"), "x").unwrap();
+    }
     k
 }
 
@@ -674,25 +679,61 @@ fn ask_helper_asks_the_owner_first_for_a_helper_the_membership_does_not_grant() 
     assert_eq!(seen[1]["input"]["task"], "again");
 }
 
+/// One `ask_helper` call for `agent`, with no host: a card could only say it could not reach one.
+fn asked(k: &Path, root: &Path, agent: &str) -> String {
+    let env = guest(root, &root.join("no-host"));
+    let a = json!({"agent": agent, "task": "x"});
+    said(&serve(&env, k, &[call(1, "ask_helper", &a)])[0])
+}
+
+fn refusal(agent: &str) -> String {
+    format!("Could not ask {agent}: guest may not use {agent} here, or Kith could not check it.")
+}
+
 #[test]
-fn a_person_who_may_not_use_the_caller_gets_no_card() {
+fn ask_helper_refuses_without_a_card_a_person_who_may_not_use_the_caller_or_when_it_cannot_check() {
     let root = world("helper-nocard");
-    let k = kernel(&root, "", "echo \"kith: guest may not use $1\" >&2; exit 1");
-    // no host at all: a card would be refused with "Could not reach", which is not what comes back
-    let env = guest(&root, &root.join("no-host"));
-    let r = serve(
-        &env,
-        &k,
-        &[call(
-            1,
-            "ask_helper",
-            &json!({"agent": "third", "task": "x"}),
-        )],
-    );
-    assert_eq!(
-        said(&r[0]),
-        "Could not ask third: kith: guest may not use third"
-    );
+    let names = ["ls", "delegations", "cards", "third", "nothing"];
+    // access removed
+    let k = kernel(&root, "", "echo ran");
+    for name in names {
+        assert_eq!(asked(&k, &root, name), refusal(name));
+    }
+    // kith-auth gives no answer
+    std::fs::remove_file(k.join("bin/kith-auth")).unwrap();
+    for name in names.iter().chain(&["helper"]) {
+        assert_eq!(asked(&k, &root, name), refusal(name));
+    }
+}
+
+#[test]
+fn ask_helper_starts_only_an_installed_agent_whatever_may_says() {
+    let root = world("helper-wide");
+    let k = kernel(&root, "", "echo ran $1");
+    script(&k.join("bin/kith-auth"), "#!/bin/sh\nexit 0\n");
+    assert_eq!(asked(&k, &root, "third"), "ran third");
+    // "Third" opens third's folder on a case-insensitive volume: not the installed name
+    for name in ["ls", "delegations", "cards", "nothing", "Third"] {
+        // the card (no host here), never kith-ask
+        let said = asked(&k, &root, name);
+        assert!(!said.starts_with("ran"), "{said}");
+    }
+    // a yes on the card starts nothing that is not installed either, and says what an unshared one says after it
+    let sock = root.join("s");
+    let h = host(&sock, &[ALLOW], 1);
+    let env = guest(&root, &sock);
+    let a = json!({"agent": "ls", "task": "x"});
+    let r = serve(&env, &k, &[call(1, "ask_helper", &a)]);
+    assert_eq!(said(&r[0]), refusal("ls"));
+    h.join().unwrap();
+}
+
+#[test]
+fn ask_helper_runs_a_just_this_once_helper_without_a_card() {
+    let root = world("helper-once");
+    let k = kernel(&root, "", "echo ran $1");
+    script(&k.join("bin/kith-auth"), "#!/bin/sh\n[ \"$6\" = --once ]\n");
+    assert_eq!(asked(&k, &root, "third"), "ran third");
 }
 
 #[test]

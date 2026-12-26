@@ -18,6 +18,9 @@
 //! its own per group lane, written to the group's transcript; see `group`). The bot's
 //! own-chat actor also runs its routines and the requests other bots send it.
 
+#[cfg(test)]
+#[cfg(unix)]
+mod background_env_tests;
 mod call_model;
 mod compaction;
 #[cfg(test)]
@@ -40,6 +43,8 @@ mod team;
 mod turn;
 mod updates;
 mod writer;
+#[cfg(test)]
+pub(crate) use writer::use_core_for_test;
 pub(crate) use writer::{Pulled, core as writer_core};
 mod writer_turn;
 mod writer_wait;
@@ -47,6 +52,8 @@ mod writer_wait;
 pub(crate) use hq::background_env;
 pub(crate) use launch::{launch_commands, select_model, start_agent, system_prompt};
 pub(crate) use room_turn::session_owner;
+#[cfg(test)]
+pub(crate) use room_turn::{author_may_ask, live_check};
 
 use crate::agent::acp::{self, Acp, Incoming};
 use crate::agent::gate::{Admission, Permit};

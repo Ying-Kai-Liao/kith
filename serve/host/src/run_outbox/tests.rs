@@ -25,6 +25,8 @@ fn rig() -> Rig {
         .unwrap();
         store.save_bot(&cfg).unwrap();
     }
+    // Sam still has the agent: a scheduled run for them asks (`deliver`), and no kith-auth is here to answer.
+    store.kv_set("test_access", "echo sam").unwrap();
     let hub = Hub::new(store, "t".into(), Identity::load_or_create(&dir).unwrap(), "t".into(), 0);
     Rig { hub, root: dir.join("outbox"), dir }
 }
@@ -119,7 +121,7 @@ fn a_schedule_run_reaches_the_jobs_person_and_its_box_goes_when_done() {
     )
     .unwrap();
     item(&r.root.join(run), "5", &json!({"as": "echo", "text": "the news"}));
-    // A person with no app chat with the agent gets nothing, and the item is not kept.
+    // A person who doesn't have the agent gets nothing, and the item is not kept.
     std::fs::create_dir_all(r.root.join("sched-echo-x-2")).unwrap();
     std::fs::write(
         r.root.join("sched-echo-x-2.json"),

@@ -7,7 +7,7 @@
 //! The room basis, the turn budget, the conversation key and the warm processes (migration 82) on a real core.db: the
 //! rules of `conversations::basis` and `conversations::warm`, and what `claims` does with them.
 
-use super::basis::{self, Basis, Chain, Level, OWNER};
+use super::basis::{self, Basis, Chain, Level, NOBODY, OWNER};
 use super::claims::{
     Kind, NewClaim, NewTurn, claim, different_holder, end_gone, enqueue_turn, redeem,
     revoke_person, stop,
@@ -780,4 +780,19 @@ fn a_plain_owner_turn_enqueued_twice_with_one_key_is_one_turn() {
     let second = basis::enqueue(&mut c, &t, &other, 12).expect("second");
     assert_ne!(first, second);
     assert_eq!(count(&c, "SELECT count(*) FROM turns"), 2);
+}
+
+#[test]
+fn a_group_routines_run_opens_a_chain_as_nobody_seated_and_is_never_a_person_of_the_basis() {
+    let (_t, mut c) = open();
+    let b = room_basis(&["ann"], NOBODY, Chain::Root(1));
+    basis::enqueue(&mut c, &new_turn("room-c1", "room-r1"), &b, 10)
+        .expect("a scheduled run's root");
+    let e = refused(basis::enqueue(
+        &mut c,
+        &new_turn("room-c2", "room-r1"),
+        &room_basis(&["ann", NOBODY], "ann", Chain::Root(1)),
+        11,
+    ));
+    assert!(e.contains("not a person"), "`*` is nobody: {e}");
 }

@@ -301,7 +301,7 @@
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
     "Entry": {
-      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.",
+      "doc": "One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar these: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent'); and an agent's answer of a group room that a group routine's run posted has data.routine {id, name, run} (the routine's id and name when it ran, and the run's id: apps draw the routine's name under it).",
       "fields": {
         "id": "string",
         "seq": "int",
@@ -1066,6 +1066,22 @@
         "dropped": "int"
       }
     },
+    "GuestRoutine": {
+      "doc": "One share and the owner's switch \"may have routines\" for it. kept is how many routines that person has under this share, paused and stopped ones included: a number only. kept is absent when it can't be read just now; that is not zero, so an app must not treat it as none.",
+      "fields": {
+        "agent": "string",
+        "person": "string",
+        "on": "bool",
+        "kept": "int?"
+      },
+      "mayOmit": ["kept"]
+    },
+    "GuestRoutines": {
+      "doc": "The owner's view of the routines switch of every share a person holds in their own name.",
+      "fields": {
+        "shares": "[GuestRoutine]"
+      }
+    },
     "RoomRole": {
       "doc": "A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).",
       "fields": { "id": "string", "name": "string", "holder": "string?", "reserved": "bool" }
@@ -1182,7 +1198,7 @@
       "result": "Empty"
     },
     "unsend": {
-      "doc": "Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).",
+      "doc": "Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.",
       "who": ["member"],
       "params": { "botId": "string", "entryId": "string" },
       "result": "MaybeEntry"
@@ -1235,6 +1251,12 @@
       "doc": "A sent file, back in chunks (chat previews on other devices).",
       "who": ["member"],
       "params": { "botId": "string", "uploadId": "string", "offset": "int?" },
+      "result": "UploadChunk"
+    },
+    "readFile": {
+      "doc": "A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
+      "who": ["member"],
+      "params": { "entryId": "string", "fileId": "string", "offset": "int" },
       "result": "UploadChunk"
     },
     "catchUp": {
@@ -1820,6 +1842,29 @@
         "on": "bool"
       },
       "result": "GuestAccountsSet"
+    },
+    "guestRoutines": {
+      "doc": "The owner's read of each share's routines switch and how many routines are kept, for one agent, one person, both or neither. It fails (an older computer says unknown method) when this computer has no such switch: an app then shows none, never an off one.",
+      "who": [
+        "owner"
+      ],
+      "params": {
+        "agent": "string?",
+        "person": "string?"
+      },
+      "result": "GuestRoutines"
+    },
+    "setGuestRoutines": {
+      "doc": "The owner's routines switch for one share. Off keeps the person's routines and stops them; on lets them go on. Sharing again starts off and brings none back. Safe to repeat. Answers the share as it is after the change. Refused for a person who holds no share of the agent.",
+      "who": [
+        "owner"
+      ],
+      "params": {
+        "agent": "string",
+        "person": "string",
+        "on": "bool"
+      },
+      "result": "GuestRoutine"
     },
     "setRoomRole": {
       "doc": "Seats an agent in a role of a group room, or (agent null) leaves the role without a holder. role is a name of 1 to 40 characters, trimmed, unique in the room whatever its case; the agent is one of the room's own Kith agents (its bot id, its agent name or its name). One holder per role; an agent may hold several roles. The role lead is the room's lead and goes through the rules of setRoomLead (refused while the room has a goal in progress). Answers the room's roles. The owner's alone.",

@@ -54,7 +54,7 @@ extension BotStore {
     @discardableResult
     /// `into`: the task the main chat's box points at (its root as the thread); the draft stays the main chat's.
     func sendComposerDraft(to botId: String, thread: String? = nil, into: String? = nil, files: [OutgoingFile] = [],
-                           newTask: Bool = false, start: FolderChoice? = nil, budget: Int? = nil, intent: ChatIntent = .ask, delivery: ChatDelivery? = nil, fresh: Bool = false) -> Bool {
+                           newTask: Bool = false, start: FolderChoice? = nil, budget: Int? = nil, delivery: ChatDelivery? = nil, fresh: Bool = false) -> Bool {
         let draftThread = fresh ? "new-chat" : thread
         let typed = composerDraft(for: botId, thread: draftThread)
         guard !retired, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return false }
@@ -62,7 +62,7 @@ extension BotStore {
         let quote = !fresh && thread == nil ? replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? typed : ReplyQuote.compose(quote: quote, text: typed)
         let pasted = composerPasted[composerKey(botId, draftThread)] ?? []
-        send(intent.compose(text), to: botId, thread: thread ?? into, nonce: UUID().uuidString, files: files, pasted: pasted, newTask: newTask,
+        send(text, to: botId, thread: thread ?? into, nonce: UUID().uuidString, files: files, pasted: pasted, newTask: newTask,
              start: start, budget: budget, delivery: delivery)
         if !fresh && thread == nil { replyQuotes[botId] = nil }
         setComposerDraft("", for: botId, thread: draftThread)

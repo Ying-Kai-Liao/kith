@@ -47,8 +47,8 @@ impl Usage {
 /// prompt, no tools, no settings and no saved session, so nothing remembers the job. It serves an hq agent's
 /// tidying and summaries. The agent itself is not launched (no `--launch-json`, tools, servers or
 /// settings of its own), so the job takes no agent slot: it is plain Claude with model haiku, whatever the agent's
-/// own model. It runs on the account the account set picks for `agent`, as the agent's turns do (`background_env`);
-/// without an agent it runs on the default login. A test host names the ACP command in `KITH_SERVE_HQ_ACP_COMMAND`, as it does for the agents.
+/// own model. It runs on a Claude account of `agent`'s set (`background_env`), which need not be the one its turns
+/// run on, and fails when the set has none to run on; without an agent it runs on the default login. A test host names the ACP command in `KITH_SERVE_HQ_ACP_COMMAND`, as it does for the agents.
 pub async fn one_shot_plain(hub: &Arc<Hub>, agent: Option<&str>, system: &str, user: &str) -> Result<Reply> {
     one_shot_plain_within(hub, agent, system, user, None).await
 }
@@ -83,7 +83,7 @@ async fn run(
     let cwd = cwd.to_string_lossy().into_owned();
     crate::market::vault::unlock_if_sealed(hub, crate::agent::auth::env_slot(&cfg.backend)).await?;
     let mut env = crate::agent::auth::env(&hub.store, &cfg.backend)?;
-    // The account set's pick, not the host's own login. A test host's fake command has no account to follow.
+    // A Claude account of the set, not the host's own login. A test host's fake command has no account to follow.
     let mut api_helper = None;
     if let Some(agent) = agent.filter(|_| std::env::var(crate::agent::hq::ACP_COMMAND_ENV).is_err()) {
         (env, api_helper) = crate::agent::bot::background_env(hub, agent, env).await?;

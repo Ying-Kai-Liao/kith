@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "341e1cdf2b22373a6c740b7d30505f347167a766a37ca16cf45cf30fdcadcc4e";
+pub const CONTRACT_SHA256: &str = "2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1047,7 +1047,7 @@ pub struct BotAnswer {
     pub bot: Bot,
 }
 
-/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+/// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar these: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent'); and an agent's answer of a group room that a group routine's run posted has data.routine {id, name, run} (the routine's id and name when it ran, and the run's id: apps draw the routine's name under it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -2535,6 +2535,24 @@ pub struct GuestAccountsSet {
     pub dropped: i64,
 }
 
+/// One share and the owner's switch "may have routines" for it. kept is how many routines that person has under this share, paused and stopped ones included: a number only. kept is absent when it can't be read just now; that is not zero, so an app must not treat it as none.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestRoutine {
+    pub agent: String,
+    pub person: String,
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<i64>,
+}
+
+/// The owner's view of the routines switch of every share a person holds in their own name.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestRoutines {
+    pub shares: Vec<GuestRoutine>,
+}
+
 /// A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2803,6 +2821,15 @@ pub struct ReadUploadParams {
     pub upload_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<i64>,
+}
+
+/// What `readFile` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFileParams {
+    pub entry_id: String,
+    pub file_id: String,
+    pub offset: i64,
 }
 
 /// What `catchUp` takes.
@@ -3527,6 +3554,25 @@ pub struct SetGuestAccountsParams {
     pub on: bool,
 }
 
+/// What `guestRoutines` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestRoutinesParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// What `setGuestRoutines` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SetGuestRoutinesParams {
+    pub agent: String,
+    pub person: String,
+    pub on: bool,
+}
+
 /// What `setRoomRole` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3600,7 +3646,7 @@ pub mod method {
     pub const HISTORY: &str = "history";
     /// The agent starts a new session. Refused in a group room to anyone but the owner: it resets the room for everyone.
     pub const NEW_SESSION: &str = "newSession";
-    /// Takes back a message that still waits for its turn. In a group room they are in: only a message they wrote themselves, on the owner's terms (a post of a room is sent at once, so it is refused like the owner's).
+    /// Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.
     pub const UNSEND: &str = "unsend";
     /// Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.
     pub const MARK_READ: &str = "markRead";
@@ -3614,6 +3660,8 @@ pub mod method {
     pub const UPLOAD: &str = "upload";
     /// A sent file, back in chunks (chat previews on other devices).
     pub const READ_UPLOAD: &str = "readUpload";
+    /// A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.
+    pub const READ_FILE: &str = "readFile";
     /// What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.
     pub const CATCH_UP: &str = "catchUp";
     /// Toggles one emoji on an entry of their own chat, or on a message they are shown in a group room they are in.
@@ -3790,6 +3838,10 @@ pub mod method {
     pub const GUEST_ACCOUNTS: &str = "guestAccounts";
     /// The owner's switch for one share: may the guest use their own accounts on this agent. Off takes the guest's rows for it away at once; on again does not bring them back.
     pub const SET_GUEST_ACCOUNTS: &str = "setGuestAccounts";
+    /// The owner's read of each share's routines switch and how many routines are kept, for one agent, one person, both or neither. It fails (an older computer says unknown method) when this computer has no such switch: an app then shows none, never an off one.
+    pub const GUEST_ROUTINES: &str = "guestRoutines";
+    /// The owner's routines switch for one share. Off keeps the person's routines and stops them; on lets them go on. Sharing again starts off and brings none back. Safe to repeat. Answers the share as it is after the change. Refused for a person who holds no share of the agent.
+    pub const SET_GUEST_ROUTINES: &str = "setGuestRoutines";
     /// Seats an agent in a role of a group room, or (agent null) leaves the role without a holder. role is a name of 1 to 40 characters, trimmed, unique in the room whatever its case; the agent is one of the room's own Kith agents (its bot id, its agent name or its name). One holder per role; an agent may hold several roles. The role lead is the room's lead and goes through the rules of setRoomLead (refused while the room has a goal in progress). Answers the room's roles. The owner's alone.
     pub const SET_ROOM_ROLE: &str = "setRoomRole";
     /// The roles of a group room and who holds them. The owner's alone.
@@ -3805,10 +3857,10 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::GUEST_ROUTINES, method::SET_GUEST_ROUTINES, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -3999,6 +4051,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "GuestShare", fields: &[("agent", "string"), ("person", "string"), ("ownAccounts", "bool"), ("services", "[string]")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccounts", fields: &[("shares", "[GuestShare]")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccountsSet", fields: &[("person", "string"), ("ownAccounts", "bool"), ("dropped", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestRoutine", fields: &[("agent", "string"), ("person", "string"), ("on", "bool"), ("kept", "int?")], may_omit: &["kept"] },
+        crate::check::TypeSchema { name: "GuestRoutines", fields: &[("shares", "[GuestRoutine]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomRole", fields: &[("id", "string"), ("name", "string"), ("holder", "string?"), ("reserved", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomRoles", fields: &[("room", "string"), ("roles", "[RoomRole]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoutineSchedule", fields: &[("cron", "string?"), ("trigger", "json?"), ("tz", "string?")], may_omit: &[] },
@@ -4023,6 +4077,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "UnregisterDeviceParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "UploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("name", "string"), ("data", "string"), ("offset", "int?"), ("done", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReadUploadParams", fields: &[("botId", "string"), ("uploadId", "string"), ("offset", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ReadFileParams", fields: &[("entryId", "string"), ("fileId", "string"), ("offset", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "CatchUpParams", fields: &[("botId", "string"), ("after", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReactParams", fields: &[("entryId", "string"), ("emoji", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RespondPermissionParams", fields: &[("entryId", "string"), ("optionId", "string?")], may_omit: &[] },
@@ -4111,6 +4166,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyAccountDisconnectParams", fields: &[("connector", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "GuestAccountsParams", fields: &[("agent", "string?"), ("person", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "SetGuestAccountsParams", fields: &[("agent", "string"), ("person", "string"), ("on", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestRoutinesParams", fields: &[("agent", "string?"), ("person", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "SetGuestRoutinesParams", fields: &[("agent", "string"), ("person", "string"), ("on", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "SetRoomRoleParams", fields: &[("room", "string"), ("role", "string"), ("agent", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomRolesParams", fields: &[("room", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomRoutinesParams", fields: &[("room", "string?")], may_omit: &[] },
@@ -4135,6 +4192,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "unregisterDevice", who: &["member"], params: "UnregisterDeviceParams", result: "Empty" },
         crate::check::MethodSchema { name: "upload", who: &["member"], params: "UploadParams", result: "Uploaded" },
         crate::check::MethodSchema { name: "readUpload", who: &["member"], params: "ReadUploadParams", result: "UploadChunk" },
+        crate::check::MethodSchema { name: "readFile", who: &["member"], params: "ReadFileParams", result: "UploadChunk" },
         crate::check::MethodSchema { name: "catchUp", who: &["member"], params: "CatchUpParams", result: "CatchUp" },
         crate::check::MethodSchema { name: "react", who: &["member"], params: "ReactParams", result: "EntryAnswer" },
         crate::check::MethodSchema { name: "respondPermission", who: &["member"], params: "RespondPermissionParams", result: "PermissionAnswered" },
@@ -4223,6 +4281,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "myAccountDisconnect", who: &["member"], params: "MyAccountDisconnectParams", result: "MyAccountDone" },
         crate::check::MethodSchema { name: "guestAccounts", who: &["owner"], params: "GuestAccountsParams", result: "GuestAccounts" },
         crate::check::MethodSchema { name: "setGuestAccounts", who: &["owner"], params: "SetGuestAccountsParams", result: "GuestAccountsSet" },
+        crate::check::MethodSchema { name: "guestRoutines", who: &["owner"], params: "GuestRoutinesParams", result: "GuestRoutines" },
+        crate::check::MethodSchema { name: "setGuestRoutines", who: &["owner"], params: "SetGuestRoutinesParams", result: "GuestRoutine" },
         crate::check::MethodSchema { name: "setRoomRole", who: &["owner"], params: "SetRoomRoleParams", result: "RoomRoles" },
         crate::check::MethodSchema { name: "roomRoles", who: &["owner"], params: "RoomRolesParams", result: "RoomRoles" },
         crate::check::MethodSchema { name: "roomRoutines", who: &["owner"], params: "RoomRoutinesParams", result: "RoomRoutines" },
@@ -4377,6 +4437,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "GuestShare" => serde_json::from_value::<GuestShare>(value).map(drop),
         "GuestAccounts" => serde_json::from_value::<GuestAccounts>(value).map(drop),
         "GuestAccountsSet" => serde_json::from_value::<GuestAccountsSet>(value).map(drop),
+        "GuestRoutine" => serde_json::from_value::<GuestRoutine>(value).map(drop),
+        "GuestRoutines" => serde_json::from_value::<GuestRoutines>(value).map(drop),
         "RoomRole" => serde_json::from_value::<RoomRole>(value).map(drop),
         "RoomRoles" => serde_json::from_value::<RoomRoles>(value).map(drop),
         "RoutineSchedule" => serde_json::from_value::<RoutineSchedule>(value).map(drop),
@@ -4401,6 +4463,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "UnregisterDeviceParams" => serde_json::from_value::<UnregisterDeviceParams>(value).map(drop),
         "UploadParams" => serde_json::from_value::<UploadParams>(value).map(drop),
         "ReadUploadParams" => serde_json::from_value::<ReadUploadParams>(value).map(drop),
+        "ReadFileParams" => serde_json::from_value::<ReadFileParams>(value).map(drop),
         "CatchUpParams" => serde_json::from_value::<CatchUpParams>(value).map(drop),
         "ReactParams" => serde_json::from_value::<ReactParams>(value).map(drop),
         "RespondPermissionParams" => serde_json::from_value::<RespondPermissionParams>(value).map(drop),
@@ -4489,6 +4552,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "MyAccountDisconnectParams" => serde_json::from_value::<MyAccountDisconnectParams>(value).map(drop),
         "GuestAccountsParams" => serde_json::from_value::<GuestAccountsParams>(value).map(drop),
         "SetGuestAccountsParams" => serde_json::from_value::<SetGuestAccountsParams>(value).map(drop),
+        "GuestRoutinesParams" => serde_json::from_value::<GuestRoutinesParams>(value).map(drop),
+        "SetGuestRoutinesParams" => serde_json::from_value::<SetGuestRoutinesParams>(value).map(drop),
         "SetRoomRoleParams" => serde_json::from_value::<SetRoomRoleParams>(value).map(drop),
         "RoomRolesParams" => serde_json::from_value::<RoomRolesParams>(value).map(drop),
         "RoomRoutinesParams" => serde_json::from_value::<RoomRoutinesParams>(value).map(drop),

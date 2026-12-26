@@ -249,7 +249,7 @@
   color: var(--secondary);
 }
 
-.composer-tools, .chat-choice, .intent-preview, .fresh-head, .fresh-starters button {
+.composer-tools, .chat-choice, .fresh-head, .fresh-starters button {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -268,17 +268,6 @@
 .chat-choice span, .fresh-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-choice:hover, .fresh-starters button:hover { background: var(--surface); color: var(--text); }
 .steer, .queued-edit { color: var(--accent); }
-.intent-preview {
-  margin: 10px 10px 0;
-  padding: 8px 12px;
-  justify-content: space-between;
-  font-size: calc(13px * var(--scale));
-  line-height: 1.45;
-  color: var(--secondary);
-  border-radius: var(--radius-m);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.intent-preview button { min-width: 26px; height: 26px; }
 .fresh-chat, .fresh-intro { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .fresh-chat { height: 100%; --conversation: var(--chat); }
 .fresh-head { padding: 0 18px; min-height: 54px; font-size: calc(14px * var(--scale)); }

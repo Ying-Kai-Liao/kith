@@ -112,6 +112,9 @@ fn agent_rows(auth: &Value, c: &Ctx, person: &str) -> Vec<Value> {
         if truthy(row.get("own_accounts")) {
             entry["own_accounts"] = json!(true);
         }
+        if truthy(row.get("routines")) {
+            entry["routines"] = json!(true);
+        }
         out.push(entry);
     }
     out

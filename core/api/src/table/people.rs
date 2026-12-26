@@ -1017,6 +1017,29 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "own-accounts"],
     ),
     people(
+        "people.routines",
+        "The owner's switch \"may have routines\" on one share: sets `members[agent][person].routines` (off by default). When it goes off, the person's scheduled work on that agent is stopped in the same transaction; on again does not bring cancelled turns back. Refused for the owner, a bot, `*` and an agent not shared with the person by their own row. Only through the daemon (`viaSwitch`).",
+        &[
+            pos("agent", "string", true, "The agent shared with the person."),
+            pos("person", "string", true, "The person."),
+            sw(
+                "off",
+                &["--off"],
+                "Turn the switch off (the default is on).",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "routines"],
+    ),
+    people(
         "people.ownProfileCreate",
         "Makes a person's own account of a connector (`profile`, `<connector>/<account>`) with `person` their canonical id and the mark `by_person` (guest own connectors, plan section 4), in the transaction that checks the person: refused when they are unknown, cut off, or, with `start` (their first id), not in that start any more, so a sign-in that finished after a removal lands nowhere. The same call again answers the same. Only through the daemon, for the host (`viaSwitch`).",
         &[

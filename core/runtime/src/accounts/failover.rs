@@ -87,12 +87,12 @@ fn resets_at(body: &serde_json::Value, now: i64) -> Option<i64> {
 
 /// What a usage-limit exit that ended the claim changes in the ack transaction. The caller has just moved the claim to
 /// `ending` or `ended` and requeued (or left alone, if a stop already cancelled it) the turn. Records the reason on the
-/// claim (it overrides a stop's or a holder change's, which already did their work on the turn, but never a revoke's). The
-/// account's own mark is [`mark_out_of_usage`].
+/// claim (it overrides a stop's or a holder change's, which already did their work on the turn, but never a revoke's or an
+/// ended share's, whose reason is the kill to send again). The account's own mark is [`mark_out_of_usage`].
 pub(crate) fn on_exit(tx: &Transaction<'_>, claim_id: i64) -> Result<()> {
     tx.execute(
-        "UPDATE claims SET end_reason = ?2 WHERE claim_id = ?1 AND COALESCE(end_reason, '') <> 'revoked'",
-        params![claim_id, OUT_OF_USAGE],
+        "UPDATE claims SET end_reason = ?2 WHERE claim_id = ?1 AND COALESCE(end_reason, '') NOT IN ('revoked', ?3)",
+        params![claim_id, OUT_OF_USAGE, crate::conversations::share_off::REASON],
     )?;
     Ok(())
 }

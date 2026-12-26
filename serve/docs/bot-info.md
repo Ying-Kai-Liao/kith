@@ -215,8 +215,11 @@ Every lasting grant for anyone but the owner, as kith-auth keeps it (`kith-auth 
 read from `auth.json`; `serve/host/src/api/people.rs`). Kinds `read`, `write` and `domain` are the "always" answers to
 escape cards (`serve/host/src/cards/access.rs`): what that person may reach beyond the box in every run of that agent.
 Kind `service` is a person's own service grant (`<agent>@<person>`, target the service profile); the owner's are not
-listed. `person` `*` is a grant on the everyone row (written by hand). `since` is null for a grant written before
-kith-auth kept times, and for every service grant; `approved_by` is null (not recorded yet). Both filters are optional
+listed. `person` `*` is a grant for everyone: a `domain` row with `*` is a website every guest of the agent may connect
+to, with `approved_by` `package` (the agent's package declares it in `guest_domains`; it can't be removed) or `owner` (the
+owner kept it); other `*` rows are written by hand. `since` is null for a grant written before kith-auth kept times, for a
+package's host and for every service grant. On other rows `approved_by` is `owner`, a person id, or null (not recorded).
+Both filters are optional
 and combine; the per-bot Details page passes `agent` and shows the answer as an Access list, each with Remove. Bot
 auto-allow is not in the ledger: it stays the host's per-person toggle (`setAutoAllowBots`).
 
@@ -233,6 +236,17 @@ An "always" that kith-auth refuses (the person uses the agent through the everyo
 own, or a bot asks for more than its owner holds) stays a once grant. The card says so: its entry gets
 `"outcome": "Allowed once only: it can't be kept for always (<kith-auth's reason>)"` and `selected` the once option, and
 the apps show `outcome` in place of the option's own words.
+
+## `addGuestSite { agent, host }`: a website every guest of an agent may connect to
+
+`host` is a host name (`example.org`) or a pasted http(s) address, of which only the host is kept, lower case. Exact
+names only: a wildcard, an IP address, a port on a bare name and a name only a local network answers (`.local`, `.lan`,
+`.home.arpa`, `.ts.net` and the like) are HTTP 400 with a sentence to show, as is an unknown agent. The answer is
+`{ "added": <the ledger row> }`, the same shape as `accessLedger`'s (`key` `domain:<agent>:*:<host>`). Adding one twice
+succeeds and changes nothing; one the package already declares is answered as it is (`approved_by` `package`) and nothing
+is written. Take one away with `removeGrant`. A change applies from the guests' next message. The list is about commands
+in guests' runs; opening other web pages may still ask. Owner only and, like `removeGrant`, outside the contract: a host
+without it answers as for any unknown method.
 
 ## Memory files and tidy-ups (a kith agent's bot)
 

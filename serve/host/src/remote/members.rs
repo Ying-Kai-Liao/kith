@@ -36,6 +36,10 @@ pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>)
     // Every pass, whatever changed (or whether the cloud lists memberships at all): a request of a person with no
     // membership here is dead.
     super::cloud::deny_without_membership(hub).await;
+    // The host's 5-minute state pull is the sweep of invites that ran out unused; beside the pull, which it never holds up.
+    if let Some(shared) = hub.shared() {
+        tokio::spawn(async move { crate::api::invite_undo::sweep_expired(&shared).await });
+    }
     if listed.is_none() {
         return Ok(());
     }

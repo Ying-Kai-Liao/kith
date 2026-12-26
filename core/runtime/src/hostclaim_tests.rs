@@ -69,6 +69,7 @@ fn the_rows_are_the_hosts_alone() {
         "hostclaim.park",
         "hostclaim.strays",
         "hostclaim.queued",
+        "hostclaim.scheduleEnded",
         "hostclaim.unpark",
         "hostclaim.proc",
         "hostclaim.procGone",

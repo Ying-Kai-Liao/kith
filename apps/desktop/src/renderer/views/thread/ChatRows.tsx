@@ -28,6 +28,7 @@ import { confirmMessage, confirmTitle, heldIcon, heldRowOf, stoppedDivider } fro
 import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
 import { AnsweredBy } from './AnsweredBy'
+import { RoutineLine } from './RoutineLine'
 import { contextLine } from './context-hint'
 import { groupReactions } from './reaction-groups'
 import { FoldedPill } from './FoldedCard'
@@ -38,6 +39,7 @@ import { botGuestSender } from '@shared/bot-guest-chat'
 import { taskOf } from '@shared/tasks'
 import { queuedLine } from '@shared/thread-writer'
 import { quoteOf, quotesOf } from './reply-quote'
+import { canUnsend, isOwnMessage, isUnsent, UNSENT_TEXT } from '@shared/room-unsend'
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
 import { targetsOf } from './task-target'
 import { classifyPrompt, prompterWords } from './others-run'
@@ -88,6 +90,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
   const botPost = entry.kind === 'user' ? botPostOf(chat, entry, guestSender?.name) : null
   switch (entry.kind) {
     case 'user':
+      if (isUnsent(entry)) return <UnsentRow entry={entry} />
       // An outside bot's own message (in its read-only chat, or in a group it was added to): the other party, on the
       // left with its picture, its name in Inter and a Bot capsule.
       if (botPost) {
@@ -137,6 +140,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
           <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
           <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
+            <RoutineLine entry={entry} />
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
             <FollowUpChips entry={entry} />
@@ -341,6 +345,24 @@ function PromptRow({ entry }: { entry: Entry }) {
   )
 }
 
+/** Whether Unsend shows on this message right now (checked when a row renders on hover or a menu opens, so no timer runs). */
+function unsendable(store: BotStore, entry: Entry): boolean {
+  const member = store.myRooms.has(entry.botId)
+  const room = member || store.bots.get(entry.botId)?.kind === 'group'
+  return canUnsend(entry, { room, member, now: Date.now() })
+}
+
+/** A message its author took back: the host keeps the row with no content, and it says so for everyone, with no actions. */
+function UnsentRow({ entry }: { entry: Entry }) {
+  const store = useStore()
+  const own = isOwnMessage(entry, store.myRooms.has(entry.botId))
+  return (
+    <VStack align={own ? 'flex-end' : 'flex-start'} gap={4} className="chat-row">
+      <Text as="div" size="footnote" tone="tertiary" className="message-unsent">{UNSENT_TEXT}</Text>
+    </VStack>
+  )
+}
+
 export function UserBubble({ entry, botWorking, reply, focused = false }: { entry: Entry; botWorking: boolean; reply?: () => void; focused?: boolean }) {
   const store = useStore()
   const [hovering, setHovering] = useState(false)
@@ -364,7 +386,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
             items={() => [
               ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
               { title: 'Copy', icon: 'square.on.square', action: copy },
-              ...(status === 'queued' && !store.myRooms.has(entry.botId) ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
+              ...(unsendable(store, entry) ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
               ...topicMenuItems(store, entry),
               ...keepAgentMenuItems(store, entry),
             ]}
@@ -383,7 +405,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
           </button>
         ) : null}
         {folded && entry.data.prompter?.kind === 'terminal' ? <span className="own-origin">in Claude Code, at your Mac</span> : null}
-        {status && status !== 'sent' ? <UserStatus entry={entry} botWorking={botWorking} hovering={hovering} /> : null}
+        {(status && status !== 'sent') || (hovering && unsendable(store, entry)) ? <UserStatus entry={entry} botWorking={botWorking} hovering={hovering} /> : null}
         {/* Beside the bubble, inside its hover region: showing them never changes the height. */}
         <MessageActions className="leading" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
       </div>
@@ -409,7 +431,7 @@ function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking:
               setEditing(false)
             }}>Edit</button>
           )}
-          {store.myRooms.has(entry.botId) ? null : <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} />}
+          <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} />
         </HStack>
       )
     case 'failed':
@@ -423,7 +445,12 @@ function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking:
     case 'cancelled':
       return <Text size="caption2" tone="tertiary">Not sent</Text>
     default:
-      return <Text size="caption" tone="tertiary" className={hovering ? 'user-status-time shown' : 'user-status-time'}>{relativeTime.time(entry.createdAt)}</Text>
+      return (
+        <HStack as="span" gap={2}>
+          <Text size="caption" tone="tertiary" className={hovering ? 'user-status-time shown' : 'user-status-time'}>{relativeTime.time(entry.createdAt)}</Text>
+          {hovering && unsendable(store, entry) ? <IconButton title="Unsend" icon="arrow.uturn.backward" size={24} onClick={() => store.unsend(entry)} /> : null}
+        </HStack>
+      )
   }
 }
 

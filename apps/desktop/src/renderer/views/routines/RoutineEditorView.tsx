@@ -10,16 +10,21 @@ import { emptyDraft, errorText, sameDraft, type RoutineScheduleDraft, type Routi
 import { canHaveRoutines } from '@shared/quick-chat'
 import { draftTriggers, newRoutineId, routineTitle, runResult, whenWords, type KithRoutine, type KithRoutineRun } from './kith-routines'
 import { Field } from '../bots/parts'
+import { GroupWho, whoReady, type Who } from './GroupWho'
+import type { GroupRoutineTarget } from './group-routine'
+import { runLine } from '../../store/group-routines-store'
 import './routines.css'
 
 const UPDATE_KITH = 'Update Kith on your Mac to edit routines.'
 
-export function RoutineEditorView({ botId, routine, saved }: {
+export function RoutineEditorView({ botId, routine, saved, group }: {
   /** The agent a new routine starts on (it can pick another); an edited routine keeps its own. */
   botId: string
   routine: KithRoutine | null
   /** Called after a save or a remove. */
   saved: () => void
+  /** A group's routine: the same sheet and page with a Who (a role) on top of the agent's. The routine is the group's, read through `routineAsKith`. */
+  group?: GroupRoutineTarget
 }) {
   const store = useStore()
   const [agentBot, setAgentBot] = useState(routine?.botId || botId)
@@ -39,6 +44,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
   const [checkedSchedule, setCheckedSchedule] = useState<RoutineScheduleDraft | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [started, setStarted] = useState(false)
+  const [who, setWho] = useState<Who>(() => ({ kind: 'role', id: group?.routine?.role ?? group?.role ?? group?.model.roles[0]?.id ?? '' }))
   const latest = useRef(schedule)
   latest.current = schedule
 
@@ -50,7 +56,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
   ]
   const limit = timeout.trim() === '' ? null : Number(timeout)
   const limitOk = limit === null || (Number.isInteger(limit) && limit >= 60 && limit <= 86_400)
-  const canSave = !!name.trim() && !!instruction.trim() && !!agentBot && limitOk && !store.isOffline && !busy && loaded && sameDraft(checkedSchedule, schedule) && previewError === null
+  const canSave = !!name.trim() && !!instruction.trim() && (group ? whoReady(who) : !!agentBot) && limitOk && !store.isOffline && !busy && loaded && sameDraft(checkedSchedule, schedule) && previewError === null
 
   const loadSchedule = async () => {
     try {
@@ -105,6 +111,24 @@ export function RoutineEditorView({ botId, routine, saved }: {
     setBusy(true)
     setError(null)
     try {
+      if (group) {
+        // A new role is made first (its holder is the agent chosen), then the routine names it.
+        const role = who.kind === 'new' ? who.name.trim() : who.id
+        if (who.kind === 'new' && !(await group.model.setRole(role, who.agent))) {
+          setError(group.model.error ?? 'The role could not be made.')
+          return
+        }
+        const made = await group.model.save({
+          ...(group.routine ? { id: group.routine.id } : {}),
+          role: role.toLowerCase(),
+          name: name.trim(),
+          task: instruction.trim(),
+          schedule: { draft: schedule },
+        })
+        if (made) saved()
+        else setError(group.model.error ?? 'The routine could not be saved.')
+        return
+      }
       const client = await store.ready()
       const result = await client.kithScheduleSave({
         botId: agentBot,
@@ -128,6 +152,12 @@ export function RoutineEditorView({ botId, routine, saved }: {
   useEffect(() => {
     if (!routine) return
     let live = true
+    if (group) {
+      void group.model.runs(routine.id, 5).then((r) => {
+        if (live) setRuns(r.map((run) => ({ id: run.id, at: run.at, status: run.state, line: runLine(run, group.agentName) })))
+      })
+      return () => { live = false }
+    }
     void store.ready().then((c) => c.kithScheduleRuns(routine.botId, routine.id, 5)).then(
       (r) => { if (live) setRuns(r) },
       () => { if (live) setRuns([]) },
@@ -206,7 +236,9 @@ export function RoutineEditorView({ botId, routine, saved }: {
             <Field label="Name">
               <input className="routine-input" value={name} placeholder="e.g. Morning summary" onChange={(e) => setName(e.target.value)} />
             </Field>
-            {!routine ? (
+            {group ? (
+              <GroupWho model={group.model} agents={group.agents} who={who} onChange={setWho} routine={group.routine} />
+            ) : !routine ? (
               <Field label="Agent">
                 <select className="routine-input" value={agentBot} onChange={(e) => setAgentBot(e.target.value)}>
                   {agents.some((b) => b.id === agentBot) ? null : <option value={agentBot}>{store.bots.get(agentBot)?.name ?? agentBot}</option>}
@@ -215,7 +247,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
               </Field>
             ) : null}
             <Field label="Task">
-              <textarea className="routine-input" value={instruction} placeholder="Describe what this agent should do each time it runs." onChange={(e) => setInstruction(e.target.value)} />
+              <textarea className="routine-input" value={instruction} placeholder={group ? 'Describe what whoever has the role should do each time it runs.' : 'Describe what this agent should do each time it runs.'} onChange={(e) => setInstruction(e.target.value)} />
             </Field>
           </VStack>
           <VStack gap={14}>
@@ -231,7 +263,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
               </HStack>
             )}
           </VStack>
-          <VStack gap={12}>
+          {group ? null : <VStack gap={12}>
             <button className="press routine-advanced" aria-expanded={advanced} onClick={() => setAdvanced((a) => !a)}>
               Run settings
               <span className={`routine-chevron ${advanced ? 'open' : ''}`}>
@@ -248,18 +280,18 @@ export function RoutineEditorView({ botId, routine, saved }: {
                 <Text size="caption" tone={limitOk ? 'secondary' : 'danger'} className="routine-caption">{limitOk ? 'A run is stopped after this long.' : 'Enter a whole number of seconds from 60 to 86400.'}</Text>
               </VStack>
             ) : null}
-          </VStack>
+          </VStack>}
         </VStack>
       </fieldset>
 
       {routine ? (
         <VStack gap={4} className="routine-runs">
-          <Text size="caption" tone="secondary">Recent runs</Text>
+          <Text size="caption" tone="secondary">{group ? 'Last runs' : 'Recent runs'}</Text>
           {runs === null ? <Text size="caption" tone="tertiary">Loading…</Text> : runs.length === 0 ? <Text size="caption" tone="tertiary">No runs yet.</Text> : runs.map((run) => (
             <HStack key={run.id} gap={8}>
               <Text size="caption">{run.at !== null ? whenWords(run.at) : 'Unknown time'}</Text>
               <Spacer />
-              <Text size="caption" tone={run.status === 'failed' ? 'danger' : 'secondary'}>{runResult(run.status)}</Text>
+              <Text size="caption" tone={run.status === 'failed' ? 'danger' : 'secondary'}>{run.line ?? runResult(run.status)}</Text>
             </HStack>
           ))}
         </VStack>
@@ -283,6 +315,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
             {error}
           </HStack>
         ) : null}
+        {group ? <Text size="caption" tone="secondary" className="routine-caption">{group.postsLine}</Text> : null}
         {store.isOffline ? (
           <HStack as="span" gap={6} className="routine-offline">
             <Icon name="wifi.slash" size={10} />
@@ -298,6 +331,11 @@ export function RoutineEditorView({ botId, routine, saved }: {
                 icon={started ? 'checkmark' : 'play.circle'}
                 disabled={started || store.isOffline}
                 onClick={async () => {
+                  if (group) {
+                    if (await group.model.op(routine.id, 'run')) setStarted(true)
+                    else setError(group.model.error)
+                    return
+                  }
                   try {
                     const result = await (await store.ready()).kithRoutine(routine.botId, routine.id, 'run')
                     if (result.error) setError(result.error)
@@ -307,6 +345,12 @@ export function RoutineEditorView({ botId, routine, saved }: {
                   }
                 }}
               />
+              {group ? (
+                <Button disabled={store.isOffline || busy} onClick={async () => {
+                  if (await group.model.op(routine.id, routine.paused ? 'resume' : 'pause')) saved()
+                  else setError(group.model.error)
+                }}>{routine.paused ? 'Resume' : 'Pause'}</Button>
+              ) : null}
             </>
           ) : null}
           <Spacer />
@@ -327,6 +371,11 @@ export function RoutineEditorView({ botId, routine, saved }: {
             destructive: true,
             action: async () => {
               if (!routine) return
+              if (group) {
+                if (await group.model.op(routine.id, 'remove')) saved()
+                else setError(group.model.error)
+                return
+              }
               try {
                 const result = await (await store.ready()).kithRoutine(routine.botId, routine.id, 'remove')
                 if (result.error) setError(result.error)

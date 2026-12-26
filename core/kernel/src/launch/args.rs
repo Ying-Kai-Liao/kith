@@ -2,6 +2,7 @@
 //! for a run in this terminal.
 
 use super::assemble::pj_indent1;
+use super::isolated;
 use super::plan::Plan;
 
 /// The arguments of a Claude run, the settings and the MCP config inline. The owner at their own terminal gets Claude Code
@@ -36,6 +37,7 @@ fn build(plan: &Plan, files: Option<&Files<'_>>) -> Vec<String> {
             |f| f.settings.to_owned(),
         ),
     ]);
+    v.extend(isolated::args(plan.out.isolated));
     v.push("--allowedTools".into());
     v.extend(plan.out.allowed_tools.iter().cloned());
     if !plan.owner_terminal {

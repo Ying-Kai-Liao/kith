@@ -44,6 +44,9 @@ struct ChatRow: View {
         // The replying agent's colour pair (in a group, the one who wrote it).
         let tint = AgentTint.resolve((entry.data.author.flatMap { model.bots[$0] } ?? chat)?.avatarColor)
         switch entry.kind {
+        case "user" where RoomUnsend.isUnsent(entry):
+            // A taken-back message is the same line for everyone, whoever wrote it.
+            UnsentLine().padding(.top, groupStart ? 12 : 4)
         case "user" where BotGuestSender.label(entry, inBotGuestChat: chat?.botGuest != nil) != nil:
             // The outside bot talking: the other party, so leading with its own avatar, not Kai's bubble.
             BotSenderBubble(entry: entry, name: BotGuestSender.label(entry, inBotGuestChat: true) ?? "", provider: chat?.botGuest?.provider ?? "")
@@ -108,6 +111,7 @@ struct ChatRow: View {
                 }
                 Group {
                     if entry.data.isLate { LateReasonLine(reason: entry.data.lateReason) }
+                    RoutineNameLine(entry: entry)
                     AnsweredByLabel(answeredBy: entry.data.answeredBy)
                     if showsContext, entry.data.status != "streaming" {
                         ContextLineView(time: Self.clock(entry.date), percent: entry.data.contextPercent)
@@ -285,6 +289,8 @@ struct UserBubble: View {
     @State private var selecting = false
     @Environment(BotStore.self) private var model
 
+    private var inGroupRoom: Bool { model.myRooms[entry.botId] != nil || model.bots[entry.botId]?.isGroup == true }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if let attachments = entry.data.attachments, !attachments.isEmpty {
@@ -336,8 +342,9 @@ struct UserBubble: View {
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
                     if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
-                    // A post in a person's room is sent at once: the host refuses to unsend it, so it isn't offered.
-                    if entry.data.status == "queued", model.myRooms[entry.botId] == nil {
+                    // A group room has nothing queued: its own sent message is taken back inside the window, read when the
+                    // menu opens. The host judges the window again and its refusal shows like any other.
+                    if inGroupRoom ? RoomUnsend.canUnsend(entry, inGroupRoom: true) : entry.data.status == "queued" {
                         items.append(MenuItem("Unsend", icon: "arrow.uturn.backward", divider: true) { model.unsend(entry) })
                     }
                     return items
@@ -359,7 +366,7 @@ struct UserBubble: View {
                         editingQueued = true
                     }.frame(minHeight: 32)
                 }
-                if model.myRooms[entry.botId] == nil {
+                if !inGroupRoom {
                     Button("Unsend", systemImage: "arrow.uturn.backward") { model.unsend(entry) }
                         .labelStyle(.iconOnly)
                         .help("Unsend")
@@ -737,5 +744,16 @@ extension ChatRow: @MainActor Equatable {
             && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote && a.quoteOrigin == b.quoteOrigin
             && (a.onMakeTopic == nil) == (b.onMakeTopic == nil)
             && a.gistMode == b.gistMode && a.gistOpened == b.gistOpened
+    }
+}
+
+/// What a taken-back message leaves in a room: no words, no actions.
+struct UnsentLine: View {
+    var body: some View {
+        Text(RoomUnsend.unsentLine)
+            .kithText(.secondary)
+            .italic()
+            .foregroundStyle(Palette.muted)
+            .frame(maxWidth: .infinity)
     }
 }

@@ -227,6 +227,27 @@ fn a_second_run_changes_nothing() {
 }
 
 #[test]
+fn an_imported_share_gets_a_number_and_keeps_its_routines_switch() {
+    let f = Fixture::new();
+    let mut auth: Value = serde_json::from_str(&real_shaped()).unwrap();
+    auth["members"]["house"]["mia"]["routines"] = json!(true);
+    auth["members"]["house"]["*"]["routines"] = json!(true);
+    f.auth(&auth.to_string());
+    f.import(&mut MemSink::default()).unwrap();
+    let rows = query(
+        &f,
+        "SELECT person, CAST(routines AS TEXT), CAST(share > 0 AS TEXT) FROM memberships ORDER BY person",
+    );
+    assert_eq!(
+        rows,
+        [vec![s("*"), None, None], vec![s("mia"), s("1"), s("1")]]
+    );
+    // the numbers are not the file's: the same file again is the same rows
+    let rep = f.import(&mut MemSink::default()).unwrap();
+    assert!(!rep.changed, "{:?}", rep.lines);
+}
+
+#[test]
 fn a_dry_run_writes_nothing() {
     let f = Fixture::new();
     f.auth(&real_shaped());

@@ -355,6 +355,11 @@ pub(super) const ROWS: &[Method] = &[
         )],
     ),
     host(
+        "hostclaim.scheduleEnded",
+        "The scheduled turns of persons (never the owner's) that ended at `since` or later without working, for a reason the owner did not cause: `{turns: [{turn, agent, person, job, share, state, interrupted}]}`, `share` being the number of the share the job was asked under, `null` for a job with none, and left out when it can't be told, `state` being `failed`, `expired`, or `cancelled` by the host's own `hostclaim.cancel`. A turn ended by a revoke, a share switched off, or a paused or removed job is never listed. Read only; the host tells each person once.",
+        &[need("since", "int", "Unix time in ms.")],
+    ),
+    host(
         "hostclaim.park",
         "A queued turn waits (`lock_busy` or `terminal_live`). Answers `{parked}`.",
         &[

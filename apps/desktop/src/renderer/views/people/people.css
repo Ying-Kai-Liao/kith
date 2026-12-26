@@ -223,6 +223,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.people-row-sub.wrap {
+  white-space: normal;
+}
+/* The routines row's icon, in the width of a face so the text lines up with the row under it. */
+.people-row-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  color: var(--secondary);
+}
 .people-row-level {
   font-size: 13px;
   color: var(--secondary);

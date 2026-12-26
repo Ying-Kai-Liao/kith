@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 /// The rows only the host may call (M2-10b): the principal check in `every_row_is_well_formed` pins Host to exactly
 /// these, so a new row cannot gain Host unnoticed.
-const HOST_ROWS: [&str; 9] = [
+const HOST_ROWS: [&str; 10] = [
     "syncLease.link",
     "syncLease.unlink",
     "syncLease.changed",
@@ -26,6 +26,7 @@ const HOST_ROWS: [&str; 9] = [
     "syncLease.renew",
     "schedule.fire",
     "schedule.hooks",
+    "schedule.shareCurrent",
     "wake.tick",
 ];
 
@@ -524,6 +525,7 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
             "people.secretRepoint",
         ),
         ("people own-accounts echo ann --off", "people.ownAccounts"),
+        ("people routines echo ann --off", "people.routines"),
         (
             "people own-profile-create ann googledrive/g-1 ann",
             "people.ownProfileCreate",

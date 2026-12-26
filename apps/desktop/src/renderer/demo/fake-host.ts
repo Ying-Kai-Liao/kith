@@ -47,9 +47,11 @@ export class FakeHost {
   /** Stays in group rooms as `roomPeople` has them (the `?people` scene); null while the scene is off. */
   private stays: { room: string; person: string; joinedGen: number; leftGen: number | null }[] | null = null
   /** The grants ledger as `accessLedger` returns it (fake people, folders and sites). */
-  private grants: { key: string; kind: string; agent: string; person: string; name: string; target: string; since: number | null }[] = [
+  private grants: { key: string; kind: string; agent: string; person: string; name: string; target: string; since: number | null; approved_by?: string }[] = [
     { key: 'g1', kind: 'read', agent: 'pacer', person: 'mia', name: 'Mia', target: '~/docs', since: Date.now() - 12 * 86_400_000 },
     { key: 'g2', kind: 'domain', agent: 'pacer', person: 'mia', name: 'Mia', target: 'pypi.org', since: null },
+    { key: 'domain:pacer:*:example.org', kind: 'domain', agent: 'pacer', person: '*', name: '', target: 'example.org', since: null, approved_by: 'owner' },
+    { key: 'domain:pacer:*:registry.example.com', kind: 'domain', agent: 'pacer', person: '*', name: '', target: 'registry.example.com', since: null, approved_by: 'package' },
   ]
   /** Saved keys as `listKeys` returns them: names and who holds them, never a value (fake accounts only). */
   private keys: { profile: string; service: string; account: string; owner: string; vars: string[]; agents: string[]; last_used: string | null }[] = [
@@ -198,6 +200,11 @@ export class FakeHost {
     if (bot) {
       add('room-g1', 'user', min(11), { text: 'Mostly warm. "Crew" reads as people you trust; two replies called it a gaming word. Nobody confused it with a product.', status: 'sent', sender: grok, conversation: 'rc1' })
       add('room-g2', 'user', min(5), { text: 'One more thing: nobody asked, but the domain is free.', status: 'sent', sender: grok, unprompted: true })
+    }
+    // `?unsent` adds a message its author took back and a fresh one of the owner's (Unsend still shows) to the room.
+    if (typeof location !== 'undefined' && /[?&]unsent\b/.test(location.search)) {
+      add('room-unsent', 'user', min(9), { text: '', status: 'unsent' })
+      add('room-fresh', 'user', min(0.3), { text: 'Actually, hold the copy block until the name is settled.', status: 'sent' })
     }
     add('room-a1', 'agent', min(10), { text: bot ? 'Good. Keeping it. @Grok any name clash in the AI space?' : 'The copy block is two lines: what it is, and who it is for.', final: true, author: 'scout', conversation: 'rc1' })
     if (kind === 'late' || kind === 'stopped') {
@@ -461,6 +468,11 @@ export class FakeHost {
       case 'removeGrant':
         this.grants = this.grants.filter((g) => g.key !== str('key'))
         return { ok: true }
+      case 'addGuestSite': {
+        const added = { key: `domain:${str('agent')}:*:${str('host')}`, kind: 'domain', agent: str('agent'), person: '*', name: '', target: str('host'), since: Date.now(), approved_by: 'owner' }
+        this.grants = [...this.grants.filter((g) => g.key !== added.key), added]
+        return { added }
+      }
       case 'agentPeople':
         return { agent: str('agent'), month: new Date().toISOString().slice(0, 7), people: { owner: 4.2, mia: 20.1 }, budgets: { mia: 20 } }
       case 'grantKey': {
@@ -478,6 +490,21 @@ export class FakeHost {
       }
       case 'respondPermission':
         return this.respond(str('entryId'), str('optionId') || null)
+      case 'unsend': {
+        const e = this.entries.find((x) => x.id === str('entryId') && x.botId === str('botId'))
+        if (!e) throw fail('That message is gone.')
+        if (e.data.status === 'sent') {
+          if (Date.now() - e.createdAt > 600_000) throw fail("It's too late to unsend this message.")
+          e.data = { status: 'unsent', text: '' }
+        } else if (e.data.status === 'queued') e.data = { ...e.data, status: 'cancelled' }
+        this.emitEntry(e)
+        const bot = this.bots.get(e.botId)
+        if (bot) {
+          this.refreshPreview(bot)
+          this.emitBot(bot)
+        }
+        return { entry: e }
+      }
       case 'react': {
         const e = this.entries.find((x) => x.id === str('entryId'))
         if (!e) throw fail('That message is gone.')

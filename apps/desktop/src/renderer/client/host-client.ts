@@ -14,7 +14,7 @@ import {
   type HqMemoryDiff, type HqMemoryList, type HqMemoryRead, type HqMemoryVersion, type HqSaveResult, type HqTidyUp, type HqUndoResult,
 } from '@shared/hq-memory'
 import { parseAvailable, parseMarket, parsePreview, parseTools, type AvailableConnector, type InstallPreview, type KithTools, type MarketBot } from '@shared/kith-tools'
-import { isUnsupportedHost, parseAccessLedger, parseKithInfoResult, parseSearchResult, type AccessGrant, type KithInfoResult, type KithSearchResult } from '@shared/kith-info'
+import { isUnsupportedHost, parseAccessLedger, parseAddedSite, parseKithInfoResult, parseSearchResult, type AccessGrant, type KithInfoResult, type KithSearchResult } from '@shared/kith-info'
 import { parseKithRoutineListing, parseKithRoutineResult, parseKithRoutineRuns, type KithRoutineListing, type KithRoutineResult, type KithRoutineRun } from '../views/routines/kith-routines'
 import { isAccessRemoved, parseGranted } from '@shared/mac-role'
 import { parseAudit, parseCreatedInvite, parseInvites, parsePeople, type AuditRow, type CreatedInvite, type PendingInvite, type Person, type Role } from '@shared/people'
@@ -552,6 +552,11 @@ export class HostClient {
     return parseAccessLedger(await this.call('accessLedger', filter, 30_000))
   }
 
+  /** Lets everyone `agent` is shared with connect to `host` from their next run. Owner only; a host before it: 404. */
+  async addGuestSite(agent: string, host: string): Promise<AccessGrant | null> {
+    return parseAddedSite(await this.call('addGuestSite', { agent, host }, 30_000))
+  }
+
   /** Takes one ledger entry away by its key, so that person's next run no longer gets it. */
   async removeGrant(g: Pick<AccessGrant, 'kind' | 'key'>): Promise<void> {
     await this.call('removeGrant', { kind: g.kind, key: g.key }, 30_000)
@@ -682,6 +687,15 @@ export class HostClient {
 
   setGuestAccounts(agent: string, person: string, on: boolean) {
     return this.callHost('setGuestAccounts', { agent, person, on }, 30_000)
+  }
+
+  /** The owner's routines switch per share and how many routines each keeps. A failure means no switch, never an off one. */
+  guestRoutines(agent?: string, person?: string) {
+    return this.callHost('guestRoutines', { agent: agent ?? null, person: person ?? null })
+  }
+
+  setGuestRoutines(agent: string, person: string, on: boolean) {
+    return this.callHost('setGuestRoutines', { agent, person, on }, 30_000)
   }
 
   /** Lifts the removal of a contact who is live again, by the account: the share's way back. `unrevokePerson` by person id is the old call. */

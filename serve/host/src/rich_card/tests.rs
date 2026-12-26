@@ -236,3 +236,15 @@ fn a_very_long_plan_is_cut_but_still_counted() {
     assert_eq!(states(&card).len(), 40);
     assert!(card["text"].as_str().unwrap().ends_with("… and 5 more"));
 }
+
+#[test]
+fn a_persons_card_names_the_job_without_the_number_it_is_filed_under() {
+    let jobs = [json!({"source": "kith", "id": "p12.daily-check", "person": "sam", "cron": "0 7 * * *"})];
+    let op = Op { id: "p12.daily-check".into(), op: "added".into() };
+    let now = Local::now().fixed_offset();
+    let card = schedule("echo", Some("sam"), &op, &jobs, None, now).unwrap();
+    assert_eq!(card["richCard"]["snapshot"]["name"], "Daily check");
+    assert!(card["text"].as_str().unwrap().starts_with("Schedule added · Daily check\n"), "{card}");
+    assert_eq!(card["richCard"]["ref"]["id"], "p12.daily-check");
+    assert_eq!(job_name_for(None, "p12.daily-check"), "P12.daily check");
+}
