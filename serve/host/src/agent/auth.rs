@@ -137,18 +137,38 @@ pub async fn models(store: &Store, backend: &str) -> Result<Value> {
     .await;
     acp.kill().await;
     let (session, options) = result.context("the agent's model list timed out")??;
-    Ok(model_catalog(&session, &options))
+    let catalog = model_catalog(&session, &options);
+    if let Err(error) = remember_effort_levels(store, backend, &catalog) {
+        tracing::warn!(%error, backend, "couldn't keep the engine's effort levels");
+    }
+    Ok(catalog)
+}
+
+/// The kv slot of the effort levels `engine` last reported, under its id in the kernel's table.
+fn effort_slot(engine: &str) -> String {
+    let id = kith_kernel::engines::find(engine).map_or(engine, |e| e.id);
+    format!("engine-effort:{id}")
+}
+
+fn remember_effort_levels(store: &Store, backend: &str, catalog: &Value) -> Result<()> {
+    let levels: Vec<&str> =
+        catalog["effortLevels"].as_array().into_iter().flatten().filter_map(|l| l["id"].as_str()).collect();
+    store.kv_set(&effort_slot(backend), &serde_json::to_string(&levels)?)
+}
+
+/// The effort levels `engine` reported in the last [`models`] answer; empty when it was never asked or reported none.
+pub(crate) fn effort_levels(store: &Store, engine: &str) -> Vec<String> {
+    store.kv_get(&effort_slot(engine)).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
 }
 
 /// IDs are agent-defined: use the category, with legacy conventional IDs as a fallback.
 pub(crate) fn model_config(session: &Value) -> Option<&Value> {
     let options = session["configOptions"].as_array()?;
-    let is_select = |v: &&Value| v["type"] == "select" || v.get("type").is_none();
     options
         .iter()
-        .filter(is_select)
+        .filter(|o| is_select(o))
         .find(|v| v["category"] == "model")
-        .or_else(|| options.iter().filter(is_select).find(|v| v["id"] == "model" || v["id"] == "models"))
+        .or_else(|| options.iter().filter(|o| is_select(o)).find(|v| v["id"] == "model" || v["id"] == "models"))
 }
 
 /// The model ids the agent lists, in its order.
@@ -157,8 +177,13 @@ pub(crate) fn model_ids(session: &Value) -> Vec<String> {
     catalog["models"].as_array().into_iter().flatten().filter_map(|m| text(&m["id"])).collect()
 }
 
-/// `{models: [{id, name, description, options}], currentModelId}`; `options` is
+/// `{models: [{id, name, description, options}], currentModelId, effortLevels: [{id, name}]}`; `options` is
 /// Cursor's `cursor/list_available_models` answer (`Null` for other agents).
+///
+/// Other agents put their effort select (`category: "thought_level"`) in the session's own `configOptions`, which speaks
+/// for the session's current model alone: it is added to that model's `options`, marked `fromSession`, and no other model
+/// gets a guess. `effortLevels` is every level seen (never `default`, which is no pick), whichever model it came from;
+/// empty means the engine has no effort setting and a picker shows none.
 fn model_catalog(session: &Value, options: &Value) -> Value {
     fn collect(options: &Value, out: &mut Vec<Value>) {
         for option in options.as_array().into_iter().flatten() {
@@ -187,14 +212,71 @@ fn model_catalog(session: &Value, options: &Value) -> Value {
         }
         text(&session["models"]["currentModelId"])
     };
+    let session_effort = session["configOptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| is_select(o) && o["category"] == EFFORT_CATEGORY)
+        .find_map(select_option);
     for model in &mut models {
-        model["options"] = json!(model_options(options, model["id"].as_str().unwrap_or_default()));
+        let mut own = model_options(options, model["id"].as_str().unwrap_or_default());
+        if current.as_deref() == model["id"].as_str()
+            && !own.iter().any(|o| o["category"] == EFFORT_CATEGORY)
+            && let Some(mut effort) = session_effort.clone()
+        {
+            effort["fromSession"] = true.into();
+            own.push(effort);
+        }
+        model["options"] = json!(own);
     }
-    json!({"models": models, "currentModelId": current})
+    let mut levels: Vec<Value> = Vec::new();
+    let of_models = models.iter().flat_map(|m| m["options"].as_array().into_iter().flatten());
+    for option in session_effort.iter().chain(of_models).filter(|o| o["category"] == EFFORT_CATEGORY) {
+        for value in option["values"].as_array().into_iter().flatten() {
+            let id = value["id"].as_str().unwrap_or_default();
+            if effort_level(id) && !levels.iter().any(|l| l["id"] == id) {
+                levels.push(value.clone());
+            }
+        }
+    }
+    json!({"models": models, "currentModelId": current, "effortLevels": levels})
 }
 
-/// One model's options as `[{id, name, values: [{id, name}], default}]`, from Cursor's
-/// `{models: [{value, configOptions}]}` (ACP select config options).
+/// ACP's category for the reasoning effort option.
+const EFFORT_CATEGORY: &str = "thought_level";
+
+/// A level that can be picked: `default` is the absence of a pick, and a level is an argument of `kith`, so a plain word.
+fn effort_level(id: &str) -> bool {
+    id != "default"
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+}
+
+fn is_select(option: &Value) -> bool {
+    option["type"] == "select" || option.get("type").is_none()
+}
+
+/// An ACP select config option as `{id, name, values: [{id, name}], default, category?}`; its values may be grouped.
+fn select_option(option: &Value) -> Option<Value> {
+    let id = text(&option["id"])?;
+    let values: Vec<Value> = option["options"]
+        .as_array()?
+        .iter()
+        .flat_map(|item| item["options"].as_array().map_or_else(|| vec![item], |group| group.iter().collect()))
+        .filter_map(|v| {
+            let value = text(&v["value"])?;
+            Some(json!({"id": value, "name": text(&v["name"]).unwrap_or(value)}))
+        })
+        .collect();
+    let mut out = json!({"id": id, "name": text(&option["name"]).unwrap_or(id), "values": values,
+        "default": text(&option["currentValue"])});
+    if let Some(category) = text(&option["category"]) {
+        out["category"] = category.into();
+    }
+    Some(out)
+}
+
+/// One model's options ([`select_option`]), from Cursor's `{models: [{value, configOptions}]}`.
 fn model_options(options: &Value, model: &str) -> Vec<Value> {
     let entry = options["models"].as_array().into_iter().flatten().find(|m| m["value"] == model);
     entry
@@ -202,19 +284,7 @@ fn model_options(options: &Value, model: &str) -> Vec<Value> {
         .into_iter()
         .flatten()
         .filter(|o| o["type"] == "select")
-        .filter_map(|o| {
-            let id = text(&o["id"])?;
-            let values: Vec<Value> = o["options"]
-                .as_array()?
-                .iter()
-                .filter_map(|v| {
-                    let value = text(&v["value"])?;
-                    Some(json!({"id": value, "name": text(&v["name"]).unwrap_or(value)}))
-                })
-                .collect();
-            Some(json!({"id": id, "name": text(&o["name"]).unwrap_or(id), "values": values,
-                "default": text(&o["currentValue"])}))
-        })
+        .filter_map(select_option)
         .collect()
 }
 
@@ -471,7 +541,8 @@ mod tests {
         );
         assert_eq!(result["models"].as_array().unwrap().len(), 1);
         assert_eq!(result["models"][0]["description"], "Available here");
-        assert_eq!(model_catalog(&json!({}), &Value::Null), json!({"models": [], "currentModelId": null}));
+        let none = json!({"models": [], "currentModelId": null, "effortLevels": []});
+        assert_eq!(model_catalog(&json!({}), &Value::Null), none);
     }
 
     #[test]
@@ -488,13 +559,44 @@ mod tests {
         assert_eq!(
             result["models"][0]["options"],
             json!([
-                {"id": "reasoning_effort", "name": "Reasoning", "default": "high",
+                {"id": "reasoning_effort", "name": "Reasoning", "default": "high", "category": "thought_level",
                  "values": [{"id": "medium", "name": "Medium"}, {"id": "high", "name": "High"}]},
                 {"id": "fast", "name": "fast", "default": "true",
                  "values": [{"id": "false", "name": "Off"}, {"id": "true", "name": "true"}]}
             ])
         );
         assert_eq!(result["models"][1]["options"], json!([]));
+        assert_eq!(result["effortLevels"], json!([{"id": "medium", "name": "Medium"}, {"id": "high", "name": "High"}]));
+    }
+
+    #[test]
+    fn model_catalog_gives_the_sessions_effort_to_the_current_model_alone() {
+        let models = json!({"id": "model", "category": "model", "type": "select", "currentValue": "b",
+            "options": [{"value": "a"}, {"value": "b"}]});
+        let flat = json!([{"value": "default", "name": "Default"}, {"value": "low"}, {"value": "ultra"}]);
+        let grouped = json!([{"group": "g", "options": flat}]);
+        for levels in [&flat, &grouped] {
+            let session = json!({"configOptions": [models, {"id": "effort", "name": "Effort",
+                "category": "thought_level", "type": "select", "currentValue": "default", "options": levels}]});
+            let result = model_catalog(&session, &Value::Null);
+            assert_eq!(result["models"][0]["options"], json!([]), "no guess for another model");
+            assert_eq!(
+                result["models"][1]["options"],
+                json!([{"id": "effort", "name": "Effort", "category": "thought_level", "default": "default",
+                    "fromSession": true, "values": [{"id": "default", "name": "Default"},
+                        {"id": "low", "name": "low"}, {"id": "ultra", "name": "ultra"}]}])
+            );
+            assert_eq!(result["effortLevels"], json!([{"id": "low", "name": "low"}, {"id": "ultra", "name": "ultra"}]));
+        }
+        // What was last reported is what a send is checked against, under the engine's own id.
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        assert_eq!(effort_levels(&store, "codex"), Vec::<String>::new());
+        let session = json!({"configOptions": [models, {"id": "reasoning_effort", "category": "thought_level",
+            "options": flat}]});
+        remember_effort_levels(&store, "codex", &model_catalog(&session, &Value::Null)).unwrap();
+        assert_eq!(effort_levels(&store, "codex"), ["low", "ultra"]);
+        remember_effort_levels(&store, "codex", &model_catalog(&json!({}), &Value::Null)).unwrap();
+        assert_eq!(effort_levels(&store, "codex"), Vec::<String>::new());
     }
 
     #[test]

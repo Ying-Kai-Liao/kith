@@ -211,7 +211,7 @@ def problems(home):
         out.append('agent.md: frontmatter has no description')
     if fields.get('effort') and fields['effort'] not in EFFORTS:
         out.append(f'agent.md: effort {fields["effort"]!r} is not one of {", ".join(EFFORTS)}')
-    if fields.get('model') and not re.fullmatch(r'[\w.\[\]-]+', fields['model']):
+    if fields.get('model') and not re.fullmatch(r'[\w.:\[\]/-]+', fields['model']):
         out.append(f'agent.md: model {fields["model"]!r} is not a model name or alias')
     for name in ('settings.json', 'mcp.json'):
         f = home / name
