@@ -30,8 +30,8 @@ set -euo pipefail
 # core_writer.rs are already listed; hostclaim.rs and failover.rs too), reads TurnStart.tla against them, and only then moves SYNC.
 # Read 2026-12-27 against main with #2223: the core half is coded and matches TurnStart's RebindCas (hostclaim.turn `replaces`:
 # bound to the offered session accepted, bound to `replaces` rebound, bound to another refused with `have`, none inserted) and
-# Keep (a wake turn binds nothing and is answered with the session it offered). The host's start loop (accounts, step 5, the send
-# record) is still not coded, so TurnStart still covers no file.
+# Keep (a wake turn binds nothing and is answered with the session it offered). The host's start loop (accounts, step 5) is still
+# not coded, so TurnStart still covers no file. The send record is coded (agent/bot/sendrec.rs, listed below for SendRecord).
 # Moved 2026-12-23 to the commit that adds KITH_ROOM_AUTHOR=* (group routines, R1): launch/room.rs grant_in with Asked::Nobody, every
 # seat another's turn and no cap read. RoomGrants.tla now has the Nobody author, the NobodyNarrows property and the
 # grants-nobodyowner row (a scheduled run launched as Kai: expected fail); the grants-design and grants-code* rows still pass. The
@@ -58,7 +58,27 @@ set -euo pipefail
 # RoomsRename: a post still goes under the open stay it was checked against; no join, leave or removal of a stay changed.
 # RoomJobs: none of its files changed. RoomGrants: nothing changed reads KITH_ROOM_AUTHOR, a grant or a seat's level.
 # The read marker and the unread count are not modelled; both count only lines from the person's own stay.
-SYNC=da04f8520e453a5519e3190809e1cb7181ebb7b8
+# Moved 2026-12-27 to the host send record (#2195) merged with main at 8ff45edaa. run.sh: no model file changed; main's run is
+# batch PR #2319's CI, every row as expected.
+# SendRecord read against sendrec.rs and its calls: a person's message goes starting (with the sent mark), sending (before the
+# write), received (first sign), cleared at the visible end; a restart shows notSent or maybeSent and resumes only from received;
+# a retry is a compare-and-set that waits for the old engine (its `pending` record stands for the model's one-step Retry: a
+# restart there holds the message as not sent); a limit goes back to starting only with no work done. It describes that. Not
+# modelled: the retry button is only on a held message (the model lets any failed line be tapped); a save of `sending` that
+# fails (nothing is written); an engine that ends before the write (a visible end); turns with no message of a person's (a
+# wake's follow-up resumes at every step, a routine never written ends interrupted) and room turns.
+# Read for the other models, all that main and #2195 changed in the covered files since da04f8520:
+# RoomBind: a session wider than the agent's mode is replaced under the claim (the claim is given up, the new session is one the
+# process made, so the rebind is the modelled one); the `share_off` fence cancels a turn like a pause; on_exit keeps that reason;
+# a group routine's basis has author `*`; scheduleEnded and leave_to_core bind nothing. What a conversation is bound to and what
+# a turn prompts follow the same rules.
+# Rooms2: a group routine's run is a room turn over every seated person's basis, started by nobody (`*`); a restart no longer
+# reruns a cut-off speaker whose prompt may have been written (HostRestart already drops the running turn and reruns nothing);
+# unsend leaves a tombstone, which only takes away from what a turn reads.
+# Rooms3: hq.rs changed the upload folders and isolation options of a launch, not the gen a door carries.
+# RoomSeat: unsend of a sent post asks the same live check and checks the stay again under the membership lock.
+# RoomsRename: no join, leave or removal of a stay changed. RoomJobs and RoomGrants: none of their files changed.
+SYNC=1d25d910568d2ea3922223625c820d40920b689e
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps
@@ -86,6 +106,7 @@ FILES=(
   core/runtime/src/conversations/claims.rs # RoomBind: claim_checked_in (the claim the session row is written in)
   core/runtime/src/accounts/failover.rs # RoomBind: claim_next (the claim and transcripts::rows::bind in one transaction)
   core/runtime/src/transcripts/rows.rs  # RoomBind: bind (a conversation's session row: insert, same, refuse with have, rebind to a session no row holds); start (an older host: the row that is there is kept)
+  serve/host/src/agent/bot/sendrec.rs   # SendRecord: the record's steps, what a restart does with each, retry
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
