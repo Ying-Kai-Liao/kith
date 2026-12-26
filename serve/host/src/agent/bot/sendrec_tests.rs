@@ -419,3 +419,6 @@ async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {
     let _ = old.kill();
     let _ = old.wait();
 }
+
+#[path = "unfinished_tests.rs"]
+mod unfinished;
