@@ -29,6 +29,7 @@ use super::{
 };
 use crate::detached::run_door::{self, Launch, Run, Started};
 use crate::hub::Hub;
+use crate::kernel::{harness_of_agent, names_claude};
 use crate::terminal::core_holders::{Reader, Reading};
 use crate::terminal::core_writer::{CoreWriter, Mode};
 use serde_json::Value;
@@ -151,11 +152,10 @@ pub(super) enum Way {
 /// harness (`harness:` of agent.md, unset is claude) is the engine a prefixed session must be of; the conversation's engine column
 /// answers only for an agent whose file cannot be read.
 pub(super) fn way_of(t: &Value, harness: Option<&str>, session: &str) -> Way {
-    let is_claude = |e: &str| e.eq_ignore_ascii_case("claude") || e.eq_ignore_ascii_case("claude-code");
     let engine = harness.or_else(|| t["engine"].as_str());
     match session.split_once(':') {
         None => Way::Claude,
-        Some(_) if engine.is_some_and(is_claude) => Way::Claude,
+        Some(_) if engine.is_some_and(names_claude) => Way::Claude,
         Some((prefix, _)) if engine.is_some_and(|e| e.eq_ignore_ascii_case(prefix)) => Way::Launch,
         Some(_) => Way::Refused,
     }
@@ -206,24 +206,6 @@ pub(super) fn command_with(
         set("KITH_LAUNCH_ASK_ID", id);
     }
     Some(RunCommand { program, args, env })
-}
-
-/// The `harness:` of the agent's pinned snapshot (`kith-pkg resolve`, what the launch reads: `$pkg/agent.md`), `claude` when it
-/// names none; `None` when the snapshot cannot be read. Blocking (a process and the agents folder): call it off the async workers.
-fn harness_of_agent(agent: &str) -> Option<String> {
-    let kernel = crate::kernel::current_kernel()?;
-    let out = Command::new(kernel.join("bin/kith-pkg")).args(["resolve", agent]).stdin(Stdio::null()).output().ok()?;
-    let dir = out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))?;
-    let text = std::fs::read_to_string(dir.join("agent.md")).ok()?;
-    let mut lines = text.lines();
-    if lines.next() == Some("---") {
-        for l in lines.take_while(|l| *l != "---") {
-            if let Some(v) = l.strip_prefix("harness:") {
-                return Some(v.trim().to_owned()).filter(|h| !h.is_empty()).or_else(|| Some("claude".to_owned()));
-            }
-        }
-    }
-    Some("claude".to_owned())
 }
 
 /// Cancels a turn at the core and asks again until it answers (the turn would wait for ever otherwise).

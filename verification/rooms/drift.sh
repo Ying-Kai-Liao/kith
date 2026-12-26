@@ -32,7 +32,26 @@ set -euo pipefail
 # read: room project sharing (room_projects, KITH_ROOM_FILES), a person's files in a room (room_post.rs), the leave's cards and
 # project cut (room_people.rs), a revoke's cut, and the New session rebinds (writer_turn.rs, core_writer.rs): none of them reads
 # an author, a grant or a seat's level, so RoomGrants is unchanged by them; RoomBind's rows are not re-read here (model unchanged: RoomBind).
-SYNC=fe8098b171fe23eb0a50be41070945bc161bc945
+# Moved 2026-12-24 to the second core PR (hostclaim.turn's `replaces`: a rebind is a compare-and-set in the claim's transaction; a wake
+# turn binds nothing; held_elsewhere ignores old `acp:` wake rows), which RoomBind.tla now describes (Replaces, OtherLane, Wake; rows
+# bind-design-cas, bind-broken-overwrite, bind-broken-wake). The covered files that changed: hostclaim.rs, failover.rs, rows.rs.
+# Moved 2026-12-24 to the merge of origin/main into that PR (both notes above). run.sh: every row as expected on the merged tree.
+# Read for every model, all that main changed in the covered files since fe8098b17:
+# RoomBind: claim_next records the host's account, and its account refusal rolls the whole claim back before any bind, so nothing
+# the model holds changes (why an account is refused, or a turn fails with none left, is not modelled); a backup's thread turn
+# that gives its claim up for a terminal is the Fail action.
+# Rooms2: a person's thread reply is Post (the same stay check and gen stamp in one transaction; its root must be shown to them),
+# and its turn reads by the same basis. The preface of a new session is filtered as the turn's prompt is (readable_for), and the
+# upload folders a person's run may open start at the same floor (the newest join among its people) and end at the turn's gen, so
+# neither holds anything from before what StartTurn's input may. A person's stop ends turns early, as the owner's does; Rooms2
+# models no stop. unsend is refused for a room post, which is written `sent`.
+# Rooms3: hq.rs changed only the folders a launch names, not the gen a door carries.
+# RoomSeat: send, stop, unsend and mark read all ask the same live check (live_seat), which keeps the record of allowed agents as
+# it did (CheckRead, CheckWrite); none of them writes it any other way.
+# RoomsRename: a post still goes under the open stay it was checked against; no join, leave or removal of a stay changed.
+# RoomJobs: none of its files changed. RoomGrants: nothing changed reads KITH_ROOM_AUTHOR, a grant or a seat's level.
+# The read marker and the unread count are not modelled; both count only lines from the person's own stay.
+SYNC=da04f8520e453a5519e3190809e1cb7181ebb7b8
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps

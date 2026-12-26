@@ -118,7 +118,7 @@ fn put_writes_the_file_as_kith_sched_does_and_answers_the_row() {
 #[test]
 fn put_with_an_id_that_exists_replaces_it_and_moves_it_last() {
     let mut r = Rig::new();
-    r.put(&json!({"agent": "mel", "id": "a", "cron": "0 8 * * *", "task": "one"}));
+    r.put(&json!({"agent": "mel", "id": "a", "cron": "0 8 * * *", "task": "one", "harness": "claude"}));
     r.put(&json!({"agent": "mel", "id": "b", "cron": "0 9 * * *", "task": "two"}));
     let out = r.put(&json!({"agent": "mel", "id": "a", "cron": "0 10 * * *", "task": "three"}));
     assert_eq!(out["replaced"], true);
@@ -131,6 +131,10 @@ fn put_with_an_id_that_exists_replaces_it_and_moves_it_last() {
         .collect();
     assert_eq!(ids, ["b", "a"]);
     assert_eq!(list[1]["cron"], "0 10 * * *");
+    assert!(
+        list[1].get("harness").is_none(),
+        "replaced whole: nothing of the old job stays"
+    );
 }
 
 #[test]

@@ -221,3 +221,23 @@ async fn a_bot_or_channel_turn_redeemed_before_a_restart_is_cancelled_interrupte
         "the bot's actor was never handed it"
     );
 }
+
+#[test]
+fn way_of_lets_the_session_decide() {
+    use super::{Way, way_of};
+    let rows: [(&str, Option<&str>, &str, Way); 9] = [
+        ("claude", Some("codex"), "8f1c", Way::Claude),
+        ("claude", Some("claude"), "codex:8f1c", Way::Claude),
+        ("codex", Some("Claude-Code"), "codex:8f1c", Way::Claude),
+        ("claude", Some("codex"), "codex:8f1c", Way::Launch),
+        ("claude", Some("Codex"), "codex:8f1c", Way::Launch),
+        ("codex", None, "codex:8f1c", Way::Launch),
+        ("claude", Some("qwen"), "codex:8f1c", Way::Refused),
+        ("", None, "codex:8f1c", Way::Refused),
+        ("claude", None, "codex:8f1c", Way::Claude),
+    ];
+    for (engine, harness, session, way) in rows {
+        let t = serde_json::json!({"engine": engine});
+        assert_eq!(way_of(&t, harness, session), way, "{engine} {harness:?} {session}");
+    }
+}

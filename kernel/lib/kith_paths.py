@@ -199,6 +199,22 @@ def kith_bin(budget=None):
     return ''
 
 
+def engine_rows():
+    """The engine table as this computer sees it, the rows of `kith kernel engines --json` (`id`, `aliases`, `installed`,
+    `acp`, ...). [] when no program answers, or answers something else: the caller then knows nothing about engines."""
+    import json
+    import subprocess
+    binary = kith_bin(budget=20)
+    if not binary:
+        return []
+    try:
+        r = subprocess.run([binary, 'kernel', 'engines', '--json'], capture_output=True, text=True, timeout=20)
+        rows = json.loads(r.stdout)['engines'] if r.returncode == 0 else []
+        return [e for e in rows if isinstance(e.get('id'), str)]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def job_installed(name):
     """Is the background job `name` (sched, backup, live, bridge, ...) installed, under dev.kith.<name> or the old dev.hq.<name>?"""
     return any((HOME / f'Library/LaunchAgents/dev.{p}.{name}.plist').exists() for p in ('kith', 'hq'))
