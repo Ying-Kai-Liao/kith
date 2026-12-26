@@ -198,6 +198,14 @@ public struct EntryHeldSend: Codable, Hashable, Sendable {
     }
 }
 
+extension KeyedDecodingContainer {
+    /// A `data.send` without its text and group is no held message, and must not cost the entry or the page it came in.
+    /// `EntryData`'s synthesized decoding picks this over the generic one.
+    func decodeIfPresent(_: EntryHeldSend.Type, forKey key: Key) throws -> EntryHeldSend? {
+        try? decode(EntryHeldSend.self, forKey: key)
+    }
+}
+
 /// A person on an entry: a plain id on a card, `{id, name}` on a room's join and leave lines.
 public struct EntryPerson: Codable, Hashable, Sendable, ExpressibleByStringLiteral {
     public var id: String?

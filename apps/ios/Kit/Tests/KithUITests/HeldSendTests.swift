@@ -63,6 +63,14 @@ private func neverSent(_ fake: FakeRemote) async {
     #expect(try JSONDecoder().decode(Entry.self, from: Data(row("failed", rev: 1).utf8)).data.send == nil)
 }
 
+@Test(arguments: [#"{"group":"g1"}"#, #"{"text":"t"}"#, #"{"text":1,"group":"g1"}"#, #"{"text":"t","group":null}"#, #""held""#, "null"])
+func anOddHeldSendLeavesTheEntryWhole(send: String) throws {
+    let json = #"{"id":"e1","seq":1,"botId":"b1","rev":1,"kind":"user","turn":1,"createdAt":1,"updatedAt":1,"data":{"text":"once more","status":"failed","send":"# + send + "}}"
+    let entry = try JSONDecoder().decode(Entry.self, from: Data(json.utf8))
+    #expect(entry.data.send == nil)
+    #expect(entry.data.text == "once more" && entry.data.status == "failed")
+}
+
 @MainActor @Test func twoTapsOnOneGroupMakeOneCall() async throws {
     try await withStore { store, fake in
         let first = try await put(held(), in: store, fake)
