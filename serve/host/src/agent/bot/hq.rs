@@ -6,7 +6,8 @@ use super::launch::{launch_commands, start_agent};
 use super::start_marks::StartMarks;
 use super::{Actor, NoticeStyle, Profile};
 use crate::agent::acp::Incoming;
-use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, Pick};
+use crate::agent::background_accounts;
+use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, OutText, Pick};
 use crate::agent::{folder, hq, project};
 use crate::cards::access::Reservation;
 use crate::hub::Hub;
@@ -127,23 +128,32 @@ fn runs_on_own_login(launch: &hq::Launch, backup: bool) -> bool {
     named || (backup && launch.other_engine().is_none())
 }
 
-/// The environment of a background Claude run (tidying, summaries) for `agent`: the account the account set picks for
-/// it, as a turn of the agent would, and nothing else of the agent's launch. The same rule as [`process_env`]: a run on
-/// a login of its own gets `CLAUDE_CONFIG_DIR` (and the account's `KITH_ACCOUNT*` names) and none of the default
-/// login's saved keys; a run on the default login keeps `saved` as it is. The second value is the account's
-/// `apiKeyHelper` (an API profile), which the run's settings need as the account has no folder.
-pub(crate) async fn background_env(
+/// A background run's environment, and the `apiKeyHelper` of its account.
+type BackgroundEnv = (Vec<(String, String)>, Option<String>);
+
+/// The environment of a background Claude run (tidying, summaries, catch-up) for `agent`: a Claude account even when its
+/// turns run on another harness, and nothing else of the agent's launch. Which accounts it may use is
+/// [`background_accounts`]'s rule (the agent's own list or pin when it has one; else its order and the shared set's
+/// Claude accounts, whatever cross-harness says; with no set, the default login), and it takes the first that is ready
+/// and not out. A run on a named account gets `CLAUDE_CONFIG_DIR` (and the account's
+/// `KITH_ACCOUNT*` names) and none of the default login's saved keys; a run on the default login keeps `saved` as it
+/// is, wherever that login stands in the set: the keys are its own. The second value is the account's `apiKeyHelper`
+/// (an API profile), which the run's settings need as the account has no folder. No Claude account to run on is a
+/// [`NoAccount`], never another account's environment.
+pub(crate) async fn background_env(hub: &Arc<Hub>, agent: &str, saved: Vec<(String, String)>) -> Result<BackgroundEnv> {
+    background_env_in(hub, agent, saved, crate::kernel::folders(&crate::service::home())).await
+}
+
+/// [`background_env`] with the kernel folders named.
+pub(super) async fn background_env_in(
     hub: &Arc<Hub>,
     agent: &str,
     saved: Vec<(String, String)>,
-) -> Result<(Vec<(String, String)>, Option<String>)> {
+    folders: kith_kernel::paths::Paths,
+) -> Result<BackgroundEnv> {
     let Some(bin) = tokio::task::spawn_blocking(hq::bin).await.ok().flatten() else { return Ok((saved, None)) };
     let chain = chain_for(hub, agent).await;
-    let backup = match hub.backups.pick(agent, &chain, &HashSet::new()) {
-        Pick::Primary => None,
-        Pick::Backup(entry) => Some(entry.id),
-        Pick::AllOut(outs) => return Err(NoAccount(hub.backups.all_out_text(&outs)).into()),
-    };
+    let backup = background_accounts::pick(hub, &bin, folders, agent, &chain, !saved.is_empty()).await?;
     let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
     let room = hq::room_of(agent, None, None);
     let launch = hq::launch(
@@ -161,17 +171,21 @@ pub(crate) async fn background_env(
         None,
     )
     .await?;
-    Ok(account_env(saved, &launch, backup.is_some()))
+    account_env(saved, &launch)
 }
 
-/// [`background_env`] once the launch is known.
-fn account_env(
-    saved: Vec<(String, String)>,
-    launch: &hq::Launch,
-    backup: bool,
-) -> (Vec<(String, String)>, Option<String>) {
-    if !runs_on_own_login(launch, backup) {
-        return (saved, None);
+/// [`background_env`] once the launch is known. A launch on another harness is an error: the run is Claude, so it would
+/// otherwise get the default login's environment whatever the set says.
+fn account_env(saved: Vec<(String, String)>, launch: &hq::Launch) -> Result<BackgroundEnv> {
+    if let Some(engine) = launch.other_engine() {
+        let text = format!(
+            "Background work runs only on Claude, and this agent's launch is on {engine}. Add a Claude account to its \
+             accounts."
+        );
+        return Err(NoAccount(OutText::cant_run(text)).into());
+    }
+    if !runs_on_own_login(launch, false) {
+        return Ok((saved, None));
     }
     let var = launch.env.get("KITH_ACCOUNT_VAR").cloned().unwrap_or_default();
     let env = launch
@@ -183,7 +197,7 @@ fn account_env(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let helper = launch.settings.as_ref().and_then(|s| s["apiKeyHelper"].as_str()).map(str::to_owned);
-    (env, helper)
+    Ok((env, helper))
 }
 
 /// The tools of the `kithpermit` entry an owner's Codex lane is given: the Feed, the follow-ups and the routines, as
@@ -1363,29 +1377,37 @@ mod tests {
 
     #[test]
     fn a_background_run_follows_the_account_the_set_picks() {
-        let (env, helper) = account_env(keys(), &account_launch("main", "/m/accounts/claude/main"), false);
+        let (env, helper) = account_env(keys(), &account_launch("main", "/m/accounts/claude/main")).unwrap();
         assert!(!names(&env).iter().any(|k| ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"].contains(k)));
         assert!(env.contains(&("CLAUDE_CONFIG_DIR".into(), "/m/accounts/claude/main".into())));
         assert!(names(&env).contains(&"KITH_ACCOUNT"));
         // Nothing of the agent's own launch goes into a plain run.
         assert!(!names(&env).contains(&"KITH_ROOM") && !names(&env).contains(&"KITH_PERSON"));
         assert_eq!(helper, None);
-        // A Claude backup of the default login is a login of its own too.
-        assert!(!names(&account_env(keys(), &launch("claude", ""), true).0).contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
     }
 
     #[test]
     fn a_background_run_on_the_default_login_keeps_its_environment() {
-        let (env, helper) = account_env(keys(), &launch("claude", ""), false);
+        // The saved keys are that login's own, wherever it stands in the set.
+        let (env, helper) = account_env(keys(), &launch("claude", "")).unwrap();
         assert_eq!(env, keys());
         assert_eq!(helper, None);
+    }
+
+    #[test]
+    fn a_background_run_gets_nothing_of_a_launch_that_is_not_claude() {
+        let other = hq::printed_launch(json!({"harness": "claude", "engine": "hermes"}));
+        for launch in [launch("codex", ""), launch("codex", "work"), other] {
+            let e = account_env(keys(), &launch).unwrap_err();
+            assert!(e.is::<NoAccount>() && e.to_string().contains("only on Claude"), "{e:#}");
+        }
     }
 
     #[test]
     fn a_background_run_on_an_api_profile_gets_its_key_helper() {
         let mut launch = launch("claude", "api");
         launch.settings = Some(json!({"apiKeyHelper": "/k/helper"}));
-        let (env, helper) = account_env(keys(), &launch, false);
+        let (env, helper) = account_env(keys(), &launch).unwrap();
         assert!(!names(&env).contains(&"ANTHROPIC_API_KEY"));
         assert_eq!(helper.as_deref(), Some("/k/helper"));
     }
