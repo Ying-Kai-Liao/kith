@@ -62,7 +62,7 @@ export class BotStore extends BotSync {
   readonly feedPosts = new FeedPosts(() => this.changed(), (op) => this.withLink(op))
 
   /** Retry on the messages the host held after a restart. */
-  readonly heldRetries = new HeldRetries(() => this.changed(), (op) => this.withLink(op), (e) => this.upsert(e), (message) => this.setError(message))
+  readonly heldRetries = new HeldRetries(() => this.changed(), (op) => this.withLink(op), (e) => this.upsert(e), (e) => this.allEntries(e.botId).find((x) => x.id === e.id), (message) => this.setError(message))
 
   override retire() { this.fileDownloads.retire(); super.retire() }
 

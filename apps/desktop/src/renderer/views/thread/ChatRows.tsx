@@ -405,7 +405,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
     <div className="message user" title={fullDate.format(entry.createdAt)} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
       <div className="message-body">
         {entry.data.attachments?.length ? <AttachmentList attachments={entry.data.attachments} botId={entry.botId} /> : null}
-        {held && bubble ? <div className="held-bubble"><HeldMark />{bubble}</div> : bubble}
+        {held && bubble ? <div className="held-bubble"><HeldMark entry={entry} />{bubble}</div> : bubble}
         {folded ? (
           <button className="own-more press" aria-expanded={more} onClick={() => setMore((m) => !m)}>
             {more ? 'less' : <>more · <b>{folded.lines} lines</b></>}

@@ -9,24 +9,24 @@ export function HeldSendLine({ entry, mark = false }: { entry: Entry; mark?: boo
   const store = useStore()
   const held = heldSend(entry)
   if (!held) return null
+  if (store.heldRetries.running(entry)) return <Text as="div" size="caption2" tone="tertiary" role="status">Sending…</Text>
   return (
     <Text as="div" size="caption2" weight="semibold" tone="danger" className="held-send-line">
-      {mark ? <HeldMark /> : null}
+      {mark ? <HeldMark entry={entry} /> : null}
       <span>{held.text}</span>
       {canRetryHeld(entry, store.isOwner) ? (
         <>
           <span aria-hidden="true">·</span>
-          {store.heldRetries.running(entry) ? (
-            <span role="status">Sending…</span>
-          ) : (
-            <button className="held-send-retry" onClick={() => void store.heldRetries.retry(entry)}>Retry</button>
-          )}
+          <button className="held-send-retry" onClick={() => void store.heldRetries.retry(entry)}>Retry</button>
         </>
       ) : null}
     </Text>
   )
 }
 
-export function HeldMark() {
+/** Gone while a retry runs: the message is on its way again. */
+export function HeldMark({ entry }: { entry: Entry }) {
+  const store = useStore()
+  if (store.heldRetries.running(entry)) return null
   return <Icon name="exclamationmark.circle.fill" size={16} color="var(--danger)" />
 }

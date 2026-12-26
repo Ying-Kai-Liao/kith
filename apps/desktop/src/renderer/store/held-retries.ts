@@ -15,6 +15,7 @@ export class HeldRetries {
     private changed: () => void,
     private withLink: <T>(op: (c: HostClient) => Promise<T>) => Promise<T>,
     private apply: (e: Entry) => void,
+    private current: (e: Entry) => Entry | undefined,
     private failed: (message: string) => void,
   ) {}
 
@@ -24,7 +25,8 @@ export class HeldRetries {
   }
 
   async retry(entry: Entry) {
-    const held = heldSend(entry)
+    // A row drawn before the answer still carries `send`; the store's row is the one that counts.
+    const held = heldSend(this.current(entry) ?? entry)
     if (!held) return
     const key = `${entry.botId}:${held.group}`
     if (this.going.has(key)) return

@@ -36,7 +36,8 @@ async function rig(entries: Entry[], reply: (e: Entry) => Promise<{ entry: Entry
     calls.push([method, params])
     return reply(store.allEntries('b').find((e: Entry) => e.id === params.entryId)!)
   } }
-  const retries = new HeldRetries(() => {}, (op) => op(client as never), (e) => (store as any).upsert(e), (m) => errors.push(m))
+  const retries = new HeldRetries(() => {}, (op) => op(client as never), (e) => (store as any).upsert(e),
+    (e) => store.allEntries(e.botId).find((x: Entry) => x.id === e.id), (m) => errors.push(m))
   return { store, retries, calls, sends, errors, rows: () => store.allEntries('b') }
 }
 
@@ -60,8 +61,8 @@ for (const status of ['queued', 'sent']) {
     const { retries, calls, errors, rows } = await rig([held('a')], async (e) => ({ entry: answer(e, status, 6) }))
     const before = rows()[0]!
     await retries.retry(before)
-    // A tap still holding the old row, then the row as it is now.
-    await retries.retry(rows()[0]!)
+    // A tap from a row drawn before the answer: it still holds the old entry.
+    await retries.retry(before)
     assert.equal(calls.length, 1)
     assert.deepEqual(errors, [])
     assert.equal(rows().length, 1)
