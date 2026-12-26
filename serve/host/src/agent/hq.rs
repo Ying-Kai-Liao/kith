@@ -106,14 +106,29 @@ impl AgentExt for HqAgent {
     }
 }
 
-/// The engine and model one quick chat (a thread of the built-in scratch agent) was started with. The host keeps it
-/// beside the thread and gives it to `kith scratch --launch-json` as `-H` / `-m` on every launch for that thread, so a
-/// later turn, a restart or a reload never falls back to scratch's own.
+/// The engine, model and effort one quick chat (a thread of the built-in scratch agent) was started with. The host keeps
+/// it beside the thread and gives it to `kith scratch --launch-json` as `-H` / `-m` / `-e` on every launch for that
+/// thread, so a later turn, a restart or a reload never falls back to scratch's own.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct ThreadEngine {
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// The longest model id a quick chat takes. Provider ids (`openrouter/vendor/model:free`) are well under it.
+const MODEL_MAX: usize = 200;
+
+/// Whether `model` can only be a model name. It becomes one argument of `kith` (and from there an env or JSON value,
+/// never a path or a shell string), so nothing that could read as a flag or a path: it starts with a letter or digit, has
+/// no space and no `..`. The other characters are the kernel's own for a model (`kith-pkg set-field`).
+fn model_name(model: &str) -> bool {
+    model.len() <= MODEL_MAX
+        && model.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !model.contains("..")
+        && model.chars().all(|c| c.is_ascii_alphanumeric() || "_.:[]/-".contains(c))
 }
 
 /// Whether a quick chat can run on `harness`: any engine of the core's table with an ACP mode.
@@ -122,14 +137,26 @@ fn thread_engine(harness: &str) -> bool {
 }
 
 impl ThreadEngine {
-    /// What a client asked for, checked: a known engine and a model that can only be a model name (it becomes an
-    /// argument of `kith`, so nothing that could read as a flag). None when nothing was asked: scratch's own.
-    pub fn ask(harness: Option<&str>, model: Option<&str>) -> Result<Option<Self>> {
+    /// What a client asked for, checked: a known engine, a model that can only be a model name ([`model_name`]) and an
+    /// effort level that engine has. None when nothing was asked: scratch's own. A model or an effort with no engine
+    /// runs on Claude.
+    ///
+    /// The effort is checked against the levels the engine reported in the last `agentModels` answer of this computer
+    /// (no engine is started to ask); against the kernel's own list when there was none or it reported none. Those levels
+    /// are of one model, so another may still lack it: the chat then says so and goes on (`session_setup`). `default`,
+    /// which Claude lists, is no pick.
+    pub fn ask(
+        store: &crate::store::Store,
+        harness: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<Option<Self>> {
         fn clean(v: Option<&str>) -> Option<&str> {
             v.map(str::trim).filter(|v| !v.is_empty())
         }
         let (harness, model) = (clean(harness), clean(model));
-        if harness.is_none() && model.is_none() {
+        let effort = clean(effort).filter(|e| *e != "default");
+        if harness.is_none() && model.is_none() && effort.is_none() {
             return Ok(None);
         }
         let harness = harness.unwrap_or("claude");
@@ -137,13 +164,24 @@ impl ThreadEngine {
             bail!("a quick chat can't run on {harness} (`kith engines` lists the ones it can)");
         }
         if let Some(model) = model
-            && (model.len() > 64
-                || !model.starts_with(|c: char| c.is_ascii_alphanumeric())
-                || !model.chars().all(|c| c.is_ascii_alphanumeric() || "._:[]-".contains(c)))
+            && !model_name(model)
         {
             bail!("'{model}' isn't a model name");
         }
-        Ok(Some(Self { harness: harness.to_owned(), model: model.map(str::to_owned) }))
+        if let Some(effort) = effort {
+            let mut levels = crate::agent::auth::effort_levels(store, harness);
+            if levels.is_empty() {
+                levels = kith_kernel::engines::EFFORT_LEVELS.map(str::to_owned).to_vec();
+            }
+            if !levels.iter().any(|l| l == effort) {
+                bail!("{harness} has no effort '{effort}' (it has {})", levels.join(", "));
+            }
+        }
+        Ok(Some(Self {
+            harness: harness.to_owned(),
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        }))
     }
 
     fn key(bot: &str, root: &str) -> String {
@@ -928,7 +966,8 @@ async fn launch_text(
 
 /// Asks hq how to start `agent` for a run in `cwd`; `project` goes as `-p <id>`, so hq loads that project's context.
 /// Model, effort and permission mode are hq's (the agent's `agent.md`, this Mac's kith settings): the bot's own copy of
-/// them is never passed (`-m`, `-e` or `--permission-mode` would win over hq), so what runs is what the apps show.
+/// them is never passed (`-m`, `-e` or `--permission-mode` would win over hq), so what runs is what the apps show. The
+/// one exception is a quick chat's own pick (`engine`).
 /// `backup`: a chain entry (`claude:work`, `codex`…) to launch instead of the agent's own login; hq refuses an entry it
 /// can't run (not signed in, not allowed for this person) with exit 4, which is an error here.
 ///
@@ -936,7 +975,7 @@ async fn launch_text(
 /// deny rules, model, budget, memory folder) and fails closed: a refusal comes back as [`Refused`], never as a run of
 /// the owner's. `None` is the owner's run.
 ///
-/// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
+/// `engine`: the engine, model and effort a quick chat's thread was started with; None for every other launch.
 ///
 /// `room_files`: the upload folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
 /// chat ([`chat_files`]); empty for every other run.
@@ -965,10 +1004,11 @@ pub async fn launch(
     engine: Option<&ThreadEngine>,
 ) -> Result<Launch> {
     let mut args = command::launch(agent, backup, project);
-    // A quick chat's own engine and model (`kith scratch -H codex -m ...`): for that thread's launches only.
+    // A quick chat's own engine, model and effort (`kith scratch -H codex -m ... -e ...`): for that thread's launches only.
     if let Some(engine) = engine {
         args.extend(["-H", engine.harness.as_str()]);
         args.extend(engine.model.iter().flat_map(|m| ["-m", m.as_str()]));
+        args.extend(engine.effort.iter().flat_map(|e| ["-e", e.as_str()]));
     }
     // The room the run is for: the kernel loads memory for it and `kith recall` from the run applies its rules.
     let mut env = room_env(room, members);

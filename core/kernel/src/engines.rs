@@ -16,7 +16,7 @@ pub use caps::{
     DEFAULT, HERMES_REFUSES_WITHOUT_BYPASS, RunKind, allows_granted_mcp_asks, canonical, refusal,
     refuses_unbypassed, session_modes, takes_feed_entry,
 };
-pub use effort::effort_for;
+pub use effort::{EFFORT_LEVELS, effort_for};
 pub use table::ENGINES;
 pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
 // On a line of its own, away from the list above: another change edits that list.

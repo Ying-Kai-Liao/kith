@@ -611,13 +611,21 @@ fn a_quick_chats_follow_up_stays_on_its_threads_engine() {
     let engine = |harness: &str, model: Option<&str>| crate::agent::hq::ThreadEngine {
         harness: harness.into(),
         model: model.map(str::to_owned),
+        effort: None,
     };
-    engine("codex", Some("gpt-5")).save(&s, "quick", "t1").unwrap();
+    let high = crate::agent::hq::ThreadEngine { effort: Some("high".into()), ..engine("codex", Some("gpt-5")) };
+    high.save(&s, "quick", "t1").unwrap();
+    // A level of the engine's own stays with the chat: a job takes the kernel's alone.
+    let ultra = crate::agent::hq::ThreadEngine { effort: Some("ultra".into()), ..engine("codex", None) };
+    ultra.save(&s, "quick", "t4").unwrap();
     engine("gemini", None).save(&s, "quick", "t2").unwrap();
     engine("agy", None).save(&s, "quick", "t3").unwrap();
     let set = |session: &str, key: &str| create(&s, &c, &who(session), &req(NOW + HOUR, key), NOW);
     let a = set("run:o:acp:quick:t1", "a").unwrap();
     assert_eq!(pin(&job_of(&c, &a.job_id)), (Some("codex"), Some("gpt-5")));
+    assert_eq!(job_of(&c, &a.job_id)["effort"], "high");
+    let own_level = set("run:o:acp:quick:t4", "u").unwrap();
+    assert_eq!(job_of(&c, &own_level.job_id)["effort"], Value::Null);
     let b = set("run:o:acp:quick:t2", "b").unwrap();
     assert_eq!(pin(&job_of(&c, &b.job_id)), (Some("gemini"), None));
     // A thread with no engine of its own, and the room itself: scratch's own.
@@ -627,18 +635,20 @@ fn a_quick_chats_follow_up_stays_on_its_threads_engine() {
     }
     let refused = set("run:o:acp:quick:t3", "e").unwrap_err();
     assert_eq!(refused.detail, "Google Antigravity can't run a follow-up: it only chats");
-    assert_eq!(c.ids("personal").len(), 4);
-    assert_eq!(s.fu_pending("personal").unwrap().len(), 4);
+    assert_eq!(c.ids("personal").len(), 5);
+    assert_eq!(s.fu_pending("personal").unwrap().len(), 5);
 }
 
 #[test]
 fn a_job_run_passes_on_every_pin_but_an_old_follow_ups_claude() {
     let (s, c) = (store(), Fake { harness: Some("codex"), ..Fake::new() });
     let passed = |c: &Fake, job: &str, harness: &str| {
-        c.put("personal", &json!({"id": job, "task": "t", "harness": harness, "model": "m"})).unwrap();
+        let old = json!({"id": job, "task": "t", "harness": harness, "model": "m", "effort": "high"});
+        c.put("personal", &old).unwrap();
         let session = format!("run:o:schedule:personal:{job}:{harness}");
         let made = create(&s, c, &who(&session), &req(NOW + HOUR, &format!("next-{job}-{harness}")), NOW).unwrap();
         let next = job_of(c, &made.job_id);
+        assert_eq!(next["effort"].as_str(), next["harness"].as_str().map(|_| "high"), "effort goes with the pin");
         (next["harness"].as_str().map(str::to_owned), next["model"].as_str().map(str::to_owned))
     };
     let pinned = |h: &str| (Some(h.to_owned()), Some("m".to_owned()));

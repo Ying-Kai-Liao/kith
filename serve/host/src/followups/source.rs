@@ -25,9 +25,9 @@ pub struct Origin {
     pub thread: Option<String>,
     pub entry: Option<String>,
     pub excerpt: Option<String>,
-    /// The harness and model the job is pinned to, when the run that sets it is on another engine than the agent's own
+    /// The harness, model and effort the job is pinned to, when the run that sets it is on another engine than the agent's own
     /// (a quick chat's thread, an owner's routine that names one). None: the job runs as the agent does.
-    pub engine: Option<(String, Option<String>)>,
+    pub engine: Option<(String, Option<String>, Option<String>)>,
     /// The engine of the run's quick chat, by name, when it only chats: no job can run on it, so none is made.
     pub chat_only: Option<&'static str>,
 }
@@ -89,7 +89,11 @@ fn app_chat(store: &Store, chat: &str, thread: Option<&str>) -> Result<Origin, R
     if let Some(e) = quick.and_then(|root| ThreadEngine::of_thread(store, chat, root)) {
         match engines::find(&e.harness) {
             Some(engine) if !engine.can(RunKind::OneShot) => o.chat_only = Some(engine.name),
-            _ => o.engine = Some((e.harness, e.model)),
+            _ => {
+                // A job takes only the kernel's own levels (`schedules/edit.rs`): another one stays with the chat.
+                let effort = e.effort.filter(|x| engines::EFFORT_LEVELS.contains(&x.as_str()));
+                o.engine = Some((e.harness, e.model, effort));
+            }
         }
     }
     Ok(o)
@@ -132,7 +136,8 @@ fn scheduled(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, rest: &str) -> Origi
     let harness = def["harness"].as_str().filter(|h| !h.is_empty()).filter(|h| {
         !(job.starts_with("fu-") && names_claude(h) && jobs.harness(agent).is_some_and(|own| !names_claude(&own)))
     });
-    o.engine = harness.map(|h| (h.to_owned(), def["model"].as_str().filter(|m| !m.is_empty()).map(str::to_owned)));
+    let pinned = |key: &str| def[key].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+    o.engine = harness.map(|h| (h.to_owned(), pinned("model"), pinned("effort")));
     let marked = store.routine_mark_get(agent, job);
     let now = def["task"].as_str().map(super::task_hash);
     if def["person"].is_null() && marked.is_some() && marked == now {

@@ -18,7 +18,7 @@ use crate::launch::guard::Places;
 #[cfg(unix)]
 use crate::launch::judge::{must_ask_rule, sentence_class};
 
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const EFFORTS: [&str; 5] = crate::engines::EFFORT_LEVELS;
 const PLACEHOLDERS: [&str; 11] = [
     "KITH",
     "HQ",
@@ -194,7 +194,7 @@ pub fn problems(ctx: &Ctx, home: &Path) -> R<Vec<String>> {
         ));
     }
     if let Some(m) = front.get("model").filter(|m| !m.is_empty())
-        && !m.chars().all(|c| is_word(c) || ".[]-".contains(c))
+        && !m.chars().all(|c| is_word(c) || ".:[]/-".contains(c))
     {
         out.push(format!(
             "agent.md: model {} is not a model name or alias",
