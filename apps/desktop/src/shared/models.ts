@@ -306,6 +306,8 @@ export interface EntryData {
   memoryFile?: unknown
   routineId?: string
   runId?: string
+  /** agent, in a group room: the group routine whose run posted it, {id, name, run} (`routineOf` reads it); absent otherwise and from an older host. */
+  routine?: unknown
   text?: string
   final?: boolean
   /** agent: the backup chain entry that answered (`codex`, `claude:work`); null or absent when the agent's own account did. */

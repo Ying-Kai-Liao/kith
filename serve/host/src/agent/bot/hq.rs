@@ -228,6 +228,13 @@ fn engine_for(person: Option<&str>, e: &hq::ThreadEngine) -> bool {
     person.is_none() || engines::find(&e.harness).is_some_and(engines::Engine::serves_guests)
 }
 
+/// Whether a picked folder replaces the working folder the kernel answered with: only on the owner's run outside a box. A
+/// box run's folder is the kernel's (it moves a folder outside the agent's own and its projects, `~` among them, in), and
+/// the host now keeps the folder the launcher chose for a person's run.
+fn picked_folder_wins(explicit: bool, person: Option<&str>, boxed: bool) -> bool {
+    explicit && person.is_none() && !boxed
+}
+
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
 /// ask token. Not while a person has an open stay in the room: no owner-level process is there to hold one (L1086).
 fn owner_may_ask(person: Option<&str>, agent: &str, room: &str, people_in_room: bool) -> bool {
@@ -810,8 +817,7 @@ impl Actor {
                     marks.mark(super::start_marks::LAUNCH_READ);
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
-                    // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
-                    if target.explicit && launch.codex_box().is_none() {
+                    if picked_folder_wins(target.explicit, person.as_deref(), launch.codex_box().is_some()) {
                         launch.cwd.clone_from(&target.cwd);
                     }
                     // Not for an invited person: send_file copies any path the Mac user can read, and the kernel
@@ -1500,6 +1506,28 @@ mod tests {
         assert_eq!(room_members(&store, "nope", None, &[]), Unknown, "group not found is a failed read");
         assert_eq!(room_members(&store, "dead-group", None, &[]), Unknown, "a group deleted mid-run");
         assert_eq!(room_members(&store, "solo", Some("sam"), &[]), Unknown, "a person's own run is never owner only");
+    }
+}
+
+#[cfg(test)]
+mod picked_folder_tests {
+    use super::picked_folder_wins;
+
+    #[test]
+    fn the_owners_picked_folder_wins_outside_a_box() {
+        assert!(picked_folder_wins(true, None, false));
+        assert!(!picked_folder_wins(true, None, true));
+        assert!(!picked_folder_wins(false, None, false));
+    }
+
+    /// The launcher's answer stands: the files folder it moved to, or else the project's folder it was started in.
+    #[test]
+    fn a_persons_run_keeps_the_launchers_folder() {
+        for explicit in [true, false] {
+            for boxed in [true, false] {
+                assert!(!picked_folder_wins(explicit, Some("sam"), boxed), "{explicit} {boxed}");
+            }
+        }
     }
 }
 

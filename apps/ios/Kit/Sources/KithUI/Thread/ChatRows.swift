@@ -111,6 +111,7 @@ struct ChatRow: View {
                 }
                 Group {
                     if entry.data.isLate { LateReasonLine(reason: entry.data.lateReason) }
+                    RoutineNameLine(entry: entry)
                     AnsweredByLabel(answeredBy: entry.data.answeredBy)
                     if showsContext, entry.data.status != "streaming" {
                         ContextLineView(time: Self.clock(entry.date), percent: entry.data.contextPercent)

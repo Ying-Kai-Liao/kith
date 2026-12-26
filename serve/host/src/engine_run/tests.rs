@@ -267,6 +267,27 @@ fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_m
         )
     );
     assert_eq!(get(&env, "CODEX_CONFIG"), None, "no proxy without network");
+    // uv folders under the agent's own `files/.uv`, a flag a line, for the wrapper; no UV_ variable of the adapter's own.
+    assert_eq!(
+        get(&env, "KITH_CODEX_SHELL_ENV").as_deref(),
+        Some(
+            "shell_environment_policy.set.UV_CACHE_DIR=\"/a/files/.uv/cache\"\n\
+             shell_environment_policy.set.UV_TOOL_DIR=\"/a/files/.uv/tools\"\n\
+             shell_environment_policy.set.UV_TOOL_BIN_DIR=\"/a/files/.uv/bin\"\n\
+             shell_environment_policy.set.UV_PYTHON_INSTALL_DIR=\"/a/files/.uv/python\"\n\
+             shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"/a/files/.uv/bin\""
+        )
+    );
+    assert!(!env.iter().any(|(k, _)| k.starts_with("UV_")));
+    // A path with a space, a quote and a newline is still one TOML string on one line.
+    let odd = CodexBox { read: vec!["/a b/\"c\nd/role".into()], deny: vec![] };
+    let (_, odd) = with_codex_box(&odd, &writes, false, Some(kernel.as_path()), None).unwrap();
+    let flags = get(&odd, "KITH_CODEX_SHELL_ENV").unwrap();
+    assert_eq!(flags.lines().count(), 5);
+    assert_eq!(
+        flags.lines().next(),
+        Some(r#"shell_environment_policy.set.UV_CACHE_DIR="/a b/\"c\nd/files/.uv/cache""#)
+    );
     // With network: the proxy feature in CODEX_CONFIG and the network profile's mode, still the box's folders.
     let (modes, env) = with_codex_box(&boxed, &writes, true, Some(kernel.as_path()), Some(r#"{"model":"m"}"#)).unwrap();
     assert_eq!(modes, ["permission-profile:kith-network"]);

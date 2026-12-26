@@ -1420,11 +1420,16 @@ if [[ $p_owner == 0 && $harness == claude ]]; then
   if [[ -n $refused && "$(pwd -P)/" != "$(cd "$files" && pwd -P)"/* ]]; then
     echo "kith: $refused; working in $files" >&2; cd "$files"
   fi
-  # A working directory that is the home folder, or holds one of the folders above, would be readable whole (the bridge
-  # runs people's turns from the home folder): they work in their own files folder instead.
-  wide=0; [[ $PWD == "$HOME" || $PWD == "$(cd "$HOME" && pwd -P)" ]] && wide=1
-  for ((i = 1; i < ${#dirs[@]}; i += 2)); do [[ ${dirs[i]} == "$PWD" || ${dirs[i]} == "$PWD"/* ]] && wide=1; done
-  [[ $wide == 1 && $PWD != "$files" ]] && { echo "kith: working directory $PWD is wider than a guest may read; working in $files" >&2; cd "$files"; }
+  # A working directory that is or holds the home folder, or one of the folders above, would be readable whole (the bridge
+  # runs people's turns from the home folder): they work in their own files folder instead. A link spells one folder two
+  # ways, so real paths are compared as well as the text, by whole parts; ${real_pwd%/} lets / hold everything.
+  real_pwd=$(pwd -P)
+  wide=0; [[ $PWD == "$HOME" || "$(cd "$HOME" && pwd -P)/" == "${real_pwd%/}"/* ]] && wide=1
+  for ((i = 1; i < ${#dirs[@]}; i += 2)); do
+    [[ ${dirs[i]} == "$PWD" || ${dirs[i]} == "$PWD"/* ]] && wide=1
+    [[ -d ${dirs[i]} && "$(cd "${dirs[i]}" && pwd -P)/" == "${real_pwd%/}"/* ]] && wide=1
+  done
+  [[ $wide == 1 && $real_pwd != "$(cd "$files" && pwd -P)" ]] && { echo "kith: working directory $PWD is wider than a guest may read; working in $files" >&2; cd "$files"; }
   read_dirs=$PWD
   for ((i = 1; i < ${#dirs[@]}; i += 2)); do read_dirs+=$'\n'"${dirs[i]}"; done
   GUEST_KBIN=$guest_kbin READ_DIRS=$read_dirs RUN_OUTBOX=$run_outbox WORK=$work CTMP=$ctmp GUARD_TREES=$(printf '%s\n' "$KITH" "$src_pkg/role" "$src_pkg/skills" "$pkg" "$src_pkg" "$KITH_STATE/people" "$KITH_STORE") python3 -I -c '

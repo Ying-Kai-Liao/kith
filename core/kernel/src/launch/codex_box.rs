@@ -5,7 +5,8 @@
 //! hold a secret it could read out. So these runs write only the agent's own folder except `role/` (whose
 //! `skills/learned` stays free, Kai's rule), the registered project folders, and tmp; they never write `role/` (the
 //! `.git` in it too), `~/.kith`, the installed kernel, the package store or another agent, and cannot read the files
-//! that hold secrets. Claude's runs keep their `add_dirs` and are not here.
+//! that hold secrets. Claude's runs keep their `add_dirs` and are not here. uv in the box uses folders under the agent's
+//! own `files/.uv` (`CodexBox::uv_env`), never the owner's.
 
 use std::path::Path;
 
@@ -89,6 +90,7 @@ pub fn build(r: &Roots<'_>) -> Built {
         push(&mut dirs, d);
     }
 
+    // The role stays first: `CodexBox::uv_env` finds the agent's folder from it.
     let mut read: Vec<String> = vec![];
     push(&mut read, role);
     for k in r.kernels {
@@ -124,30 +126,28 @@ pub fn build(r: &Roots<'_>) -> Built {
     }
 }
 
-/// The owner's uv and `HuggingFace` caches, which a tool the agent runs (`uvx yt-dlp`, `uvx mlx_whisper`) fills: without
-/// them the box refuses the write and, since the host refuses every escalation from a box connection (`pre_card`), the
-/// tool simply fails. Only these two, not `~/.cache`. The default places, not `UV_CACHE_DIR`/`HF_HOME`: the launch
-/// does not hold the owner's environment. Guests never get here (the box is an owner's), and their own cache stays in
-/// their workspace (`kernel/lib/guest-env.sh`). Created when missing, since the box can't create `~/.cache`; real
-/// paths, and none that is or sits under a denied path. The box carries no field for them: the renderer
-/// (`CodexBox::profile`) derives them from its own home, and only for the home this box was built for (its deny list
-/// holds that home's `.hermes`), so a box built for another home never makes the renderer touch this one.
+/// The owner's `HuggingFace` cache, which a tool the agent runs (`uvx mlx_whisper`) fills: without it the box refuses the
+/// write and, since the host refuses every escalation from a box connection (`pre_card`), the tool simply fails. Only this
+/// one, not `~/.cache`. uv's folders are not here: uv runs code from them, so a boxed run that wrote the owner's could
+/// change what later runs outside the box; it has folders of its own (`CodexBox::uv_env`). The default place, not
+/// `HF_HOME`: the launch does not hold the owner's environment. Guests never get here (the box is an owner's). Created
+/// when missing, since the box can't create `~/.cache`; the real path, and none that is or sits under a denied path. The
+/// box carries no field for it: the renderer (`CodexBox::profile`) derives it from its own home, and only for the home
+/// this box was built for (its deny list holds that home's `.hermes`), so a box built for another home never makes the
+/// renderer touch this one.
 pub fn cache_dirs(user_home: &Path, deny: &[String]) -> Vec<String> {
-    let mut v = vec![];
     if !deny.contains(&s(&realpath(&user_home.join(".hermes")))) {
-        return v;
+        return vec![];
     }
-    for rel in [".cache/uv", ".cache/huggingface"] {
-        let d = user_home.join(rel);
-        if std::fs::create_dir_all(&d).is_err() {
-            continue;
-        }
-        let real = s(&realpath(&d));
-        if !deny.iter().any(|x| under(&real, x)) {
-            push(&mut v, real);
-        }
+    let d = user_home.join(".cache/huggingface");
+    if std::fs::create_dir_all(&d).is_err() {
+        return vec![];
     }
-    v
+    let real = s(&realpath(&d));
+    if deny.iter().any(|x| under(&real, x)) {
+        return vec![];
+    }
+    vec![real]
 }
 
 #[cfg(test)]
@@ -166,14 +166,21 @@ mod tests {
     }
 
     #[test]
-    fn the_owners_uv_and_huggingface_caches_are_writable_and_made_when_missing() {
+    fn the_owners_huggingface_cache_is_writable_and_made_and_its_uv_folders_are_not() {
         let h = home("make");
         let w = cache_dirs(&h, &[s(&h.join(".hermes"))]);
-        assert_eq!(
-            w,
-            [s(&h.join(".cache/uv")), s(&h.join(".cache/huggingface"))]
-        );
-        assert!(h.join(".cache/uv").is_dir());
+        assert_eq!(w, [s(&h.join(".cache/huggingface"))]);
+        assert!(h.join(".cache/huggingface").is_dir());
+        assert!(!h.join(".cache/uv").exists());
+        // No uv folder of the owner's is in a box profile at all.
+        let b = CodexBox {
+            read: vec![s(&h.join("agents/echo/role"))],
+            deny: vec![s(&h.join(".hermes"))],
+        };
+        let p = b.profile_in(&[s(&h.join("agents/echo"))], false, Some(&h));
+        for rel in [".cache/uv", "Library/Caches/uv", ".local/share/uv"] {
+            assert!(p["filesystem"].get(s(&h.join(rel))).is_none(), "{rel}");
+        }
         // Not the whole `~/.cache`, and nothing else in it.
         assert!(!w.contains(&s(&h.join(".cache"))));
         let _ = fs::remove_dir_all(&h);
@@ -182,23 +189,22 @@ mod tests {
     #[test]
     fn a_cache_that_is_a_link_is_the_real_path_and_a_denied_one_is_left_out() {
         let h = home("link");
-        let ext = h.join("elsewhere/uv");
+        let ext = h.join("elsewhere/hf");
         fs::create_dir_all(&ext).unwrap();
         fs::create_dir_all(h.join(".cache")).unwrap();
-        std::os::unix::fs::symlink(&ext, h.join(".cache/uv")).unwrap();
+        std::os::unix::fs::symlink(&ext, h.join(".cache/huggingface")).unwrap();
         let hermes = s(&h.join(".hermes"));
-        assert!(cache_dirs(&h, std::slice::from_ref(&hermes)).contains(&s(&ext)));
+        assert_eq!(cache_dirs(&h, std::slice::from_ref(&hermes)), [s(&ext)]);
         // The secret deny list wins over the cache.
         let deny = [hermes, s(&h.join("elsewhere"))];
-        let w = cache_dirs(&h, &deny);
-        assert_eq!(w, [s(&h.join(".cache/huggingface"))]);
+        assert_eq!(cache_dirs(&h, &deny).len(), 0);
         let _ = fs::remove_dir_all(&h);
     }
 
     #[test]
     fn the_profile_writes_the_caches_apart_from_the_run_folders_and_denies_still_win() {
         let h = home("profile");
-        let cache = s(&h.join(".cache/uv"));
+        let cache = s(&h.join(".cache/huggingface"));
         let hermes = s(&h.join(".hermes"));
         let b = CodexBox {
             read: vec!["/r".into()],
@@ -226,5 +232,69 @@ mod tests {
         assert_eq!(CodexBox::from_env(&b.to_env()).unwrap(), b);
         let _ = fs::remove_dir_all(&h);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn each_agents_box_has_uv_folders_in_its_own_files_which_no_other_box_writes() {
+        let h = home("uv");
+        let env = |k: &str| (k == "KITH_HOME").then(|| s(&h.join("kith")));
+        let paths = crate::paths::paths(&h, &h.join("kernel"), &env);
+        let of = |name: &str| {
+            let agent = s(&h.join("kith/agents").join(name));
+            fs::create_dir_all(format!("{agent}/role")).unwrap();
+            let built = build(&Roots {
+                paths: &paths,
+                home_real: &agent,
+                kernels: ["", ""],
+                project_dirs: &[],
+                user_home: &h,
+                cwd: &agent,
+            });
+            (agent, built)
+        };
+        let (echo, a) = of("echo");
+        let (other, b) = of("other");
+        assert_eq!(
+            a.codex.uv_env(),
+            [
+                ("UV_CACHE_DIR", format!("{echo}/files/.uv/cache")),
+                ("UV_TOOL_DIR", format!("{echo}/files/.uv/tools")),
+                ("UV_TOOL_BIN_DIR", format!("{echo}/files/.uv/bin")),
+                ("UV_PYTHON_INSTALL_DIR", format!("{echo}/files/.uv/python")),
+                ("UV_PYTHON_BIN_DIR", format!("{echo}/files/.uv/bin")),
+            ]
+        );
+        assert_eq!(b.codex.uv_env()[0].1, format!("{other}/files/.uv/cache"));
+        // Neither writes the other's: the agents folder is read-only and neither run lists the other agent's folder.
+        let agents = s(&realpath(&paths.agents_real));
+        for (built, theirs) in [(&a, &other), (&b, &echo)] {
+            assert!(built.codex.read.contains(&agents));
+            assert!(
+                !built.dirs.iter().any(|d| under(theirs, d)),
+                "{:?}",
+                built.dirs
+            );
+        }
+        // The launcher makes no uv folder, in the agent or the owner's home.
+        assert!(!Path::new(&format!("{echo}/files/.uv")).exists());
+        assert!(!h.join(".cache/uv").exists());
+        // A newline or a quote in the agent's path stays inside its flag: the wrapper reads one flag a line.
+        let odd = CodexBox {
+            read: vec!["/a \"b\nc/role".into()],
+            deny: vec![],
+        };
+        let flags = odd.shell_env_flags();
+        assert_eq!(flags.len(), 5);
+        assert_eq!(flags.join("\n").lines().count(), 5, "{flags:?}");
+        // A box whose first read is no role, or none at all, sets nothing.
+        for read in [
+            vec![],
+            vec!["/k".to_owned(), "/a/role".to_owned()],
+            vec!["/role".to_owned()],
+        ] {
+            let b = CodexBox { read, deny: vec![] };
+            assert!(b.uv_env().is_empty() && b.shell_env_flags().is_empty());
+        }
+        let _ = fs::remove_dir_all(&h);
     }
 }
