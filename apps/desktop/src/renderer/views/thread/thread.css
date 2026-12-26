@@ -314,6 +314,23 @@ button.routine-line {
   display: grid;
   gap: 6px;
 }
+.held-bubble {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.held-send-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.held-send-retry {
+  padding: 2px 4px;
+  text-decoration: underline;
+}
 .user-status-error {
   margin-right: 4px;
 }

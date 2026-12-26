@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Target } from '../../../shared/blocks-contract.gen.ts'
-import { LiveBot } from '../../components/Avatar'
-import { Icon } from '../../components/Icon'
-import { AnchoredMenu, type MenuItem } from '../../components/Overlay'
+import type { MenuItem } from '../../components/Overlay'
 import { useModels } from '../../lib/observable'
 import type { ProjectRef } from '../../store/app-model'
 import { StoreContext, useApp } from '../../store/context'
 import type { BotStore } from '../../store/bot-store'
 import { RoomView } from '../thread/RoomView'
+import { arrowNav, SkeletonRows, useLate } from '../work/Row'
 import { faceOfBot, findBot, resolver } from './agents'
+import { Bar, Dock } from './Frame'
 import { barAgents, choosePage, topicCount, type Page } from './model'
 import { ProjectPageBody, TopicsSection, type PageHost, type Who } from './ProjectPage'
 import { TopicList, type TopicItem } from './TopicList'
@@ -43,65 +43,16 @@ function useProjectAnswers(project: string, stores: BotStore[]) {
   return { answers: got?.project === project ? got.answers : null, reload: () => setTick((n) => n + 1) }
 }
 
+/** While the page is read: shapes over the Topics section, which is already known. They hold their place from the start, so nothing jumps when they show. */
 function Skeleton({ children }: { children?: ReactNode }) {
+  const late = useLate(true)
   return (
-    <div className="pj-page pj-skeleton" aria-busy aria-label="Loading">
-      <div className="pj-section"><i style={{ width: 96, height: 14 }} /><i style={{ width: 120, height: 12 }} /><i style={{ width: '100%', height: 4 }} /></div>
-      <div className="pj-section">
-        <i style={{ width: 130, height: 14 }} />
-        {[0, 1].map((n) => <div key={n} className="pj-skel-row"><i className="tile" /><span><i style={{ width: 140, height: 12 }} /><i style={{ width: 200, height: 10 }} /></span></div>)}
+    <div className="pj-page">
+      <div className={late ? 'pj-skeleton' : 'pj-skeleton waiting'} aria-busy aria-label="Loading">
+        <i className="wk-skel wk-skel-title" style={{ width: 96 }} />
+        <SkeletonRows n={2} />
       </div>
       {children}
-    </div>
-  )
-}
-
-export function Bar({ name, line, faces, menu }: { name: string; line: ReactNode; faces: Who[]; menu: () => MenuItem[] }) {
-  const [open, setOpen] = useState(false)
-  const anchor = useRef<HTMLButtonElement>(null)
-  return (
-    <header className="pj-bar">
-      <div className="pj-bar-text">
-        <b>{name}</b>
-        <small>
-          {faces.length ? <span className="pj-faces">{faces.map((f, i) => <span key={f.name + i}><LiveBot face={f.face} color={f.color} size={16} id={f.name} animated={false} /></span>)}</span> : null}
-          {line}
-        </small>
-      </div>
-      <button ref={anchor} className="pj-menu press" aria-label="More" aria-haspopup="menu" onClick={() => setOpen(true)}>
-        <Icon name="ellipsis" size={15} />
-      </button>
-      <AnchoredMenu open={open} onClose={() => setOpen(false)} anchor={anchor} items={menu} />
-    </header>
-  )
-}
-
-/** "Ask about <project>…": a message to the agent the page names, filed in this project. */
-function Dock({ project, to, placeholder }: { project: string; to: { store: BotStore; botId: string } | null; placeholder: string }) {
-  const app = useApp()
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const send = async () => {
-    const body = text.trim()
-    if (!to || !body || busy) return
-    setBusy(true)
-    try {
-      await to.store.workProjects.send(to.botId, body, project)
-      setText('')
-      app.select({ computerId: to.store.computer.id, botId: to.botId })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="pj-dock">
-      <div className="pj-dock-fade" />
-      <div className="pj-dock-box kith-glass">
-        <input value={text} disabled={!to} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void send()} />
-        <button className="pj-dock-send press" aria-label="Send" disabled={!to || !text.trim() || busy} onClick={() => void send()}>
-          <Icon name="arrow.up" size={13} weight="semibold" />
-        </button>
-      </div>
     </div>
   )
 }
@@ -188,9 +139,9 @@ export function ProjectView({ project }: { project: ProjectRef }) {
 
   return (
     <div className="pj-view">
-      <Bar name={page?.project.name ?? project.name} line={line} faces={faces} menu={menu} />
-      <div className="pj-scroll">{body}</div>
-      <Dock project={project.id} to={to} placeholder={`Ask about ${project.name}…`} />
+      <Bar name={page?.project.name ?? project.name} line={line} faces={faces} menu={menu} onBack={all && page ? () => setAll(false) : () => app.openHome('work')} />
+      <div className="pj-scroll" onKeyDown={arrowNav}>{body}</div>
+      <Dock project={project.id} to={to} placeholder={`Ask about ${project.name}…`} onSent={(store, botId) => app.select({ computerId: store.computer.id, botId })} />
       {room ? (
         <StoreContext.Provider value={room.item.store}>
           <RoomView botId={room.botId} topicId={room.item.topic.id} back={() => setRoom(null)} />

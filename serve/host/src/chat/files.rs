@@ -59,7 +59,8 @@ pub fn name(value: &str) -> Result<String> {
     Ok(value.to_owned())
 }
 
-fn open_regular(path: &Path) -> Result<File> {
+/// Also how the owner's project files are read (`api::project_files`).
+pub(crate) fn open_regular(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -216,8 +217,14 @@ pub fn read(root: &Path, meta: &SharedFile, offset: u64) -> Result<Vec<u8>> {
     ensure!(meta.size <= MAX_FILE && offset <= meta.size, "invalid file offset or size");
     let mut file = open_regular(&path(root, &meta.id)?)?;
     ensure!(file.metadata()?.len() == meta.size, "shared file is missing or damaged");
+    chunk(&mut file, meta.size, offset)
+}
+
+/// The chunk of an open file of `size` bytes that starts at `offset`, which must not be past its end.
+pub(crate) fn chunk(file: &mut File, size: u64, offset: u64) -> Result<Vec<u8>> {
+    ensure!(offset <= size, "invalid file offset or size");
     file.seek(SeekFrom::Start(offset))?;
-    let length = usize::try_from((meta.size - offset).min(CHUNK_SIZE as u64))?;
+    let length = usize::try_from((size - offset).min(CHUNK_SIZE as u64))?;
     let mut data = vec![0; length];
     file.read_exact(&mut data)?;
     Ok(data)

@@ -1,0 +1,58 @@
+/* The rows and headers Work and the project page share (the designer's work-polish). One edge: text and faces sit on
+   the column edge; every fill (hover, focus) reaches 12 px past it. */
+:root {
+  --wk-hover: color-mix(in srgb, var(--kith-ink) 5%, transparent);
+  --wk-press: color-mix(in srgb, var(--kith-ink) 8%, transparent);
+  --wk-skel: color-mix(in srgb, var(--kith-ink) 7%, transparent);
+}
+
+.wk-h { margin: 0; min-width: 0; }
+.wk-head { display: flex; align-items: center; gap: 8px; width: calc(100% + 24px); margin: 0 -12px; padding: 6px 12px; border-radius: 10px; text-align: left; transition: background-color 120ms; }
+button.wk-head:hover { background: var(--wk-hover); }
+.wk-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(17px * var(--scale)) / calc(22px * var(--scale)) var(--font-ui); letter-spacing: -0.01em; color: var(--kith-ink); }
+.wk-head.plain .wk-title { color: var(--kith-ink2); }
+.wk-count { flex: none; display: inline-flex; align-items: center; gap: 5px; font: 400 calc(13px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); font-variant-numeric: tabular-nums; }
+button.wk-head:hover .wk-count { color: var(--kith-ink); }
+
+.wk-rows { display: flex; flex-direction: column; }
+.wk-row { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); min-height: 58px; margin: 0 -12px; padding: 8px 12px; border-radius: 12px; text-align: left; transition: background-color 120ms, transform var(--press); }
+.wk-row:hover { background: var(--wk-hover); }
+.wk-row:active { background: var(--wk-press); transform: scale(0.995); }
+.wk-row:focus-visible, button.wk-head:focus-visible { outline: 2px solid var(--kith-ink); outline-offset: -2px; background: var(--wk-hover); }
+.wk-face { flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
+.wk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wk-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(15px * var(--scale)) / calc(20px * var(--scale)) var(--font-ui); color: var(--kith-ink); }
+.wk-text small { display: flex; align-items: center; gap: 6px; min-width: 0; font: 400 calc(13px * var(--scale)) / calc(18px * var(--scale)) var(--font-ui); color: var(--kith-muted); }
+.wk-text small em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.wk-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+/* Your turn: a red dot and the ask in ink, the one state that is the person's to act on. */
+.wk-row.turn small { color: var(--kith-ink); }
+.wk-row.turn .wk-dot { background: var(--kith-negative); }
+/* Working: the agent's own colour, breathing. */
+.wk-row.working .wk-dot { background: var(--tint, var(--kith-ink)); animation: wk-breathe 1.4s ease-in-out infinite alternate; }
+.wk-who { color: var(--kith-ink2); }
+/* Done recedes. */
+.wk-row.done .wk-text b { color: var(--kith-ink2); }
+.wk-check { flex: none; }
+.wk-side { flex: none; align-self: flex-start; width: 44px; padding-top: 3px; text-align: right; font: 400 calc(12px * var(--scale)) / calc(16px * var(--scale)) var(--font-ui); color: var(--kith-muted); font-variant-numeric: tabular-nums; }
+
+/* Loading: the shapes of rows. */
+.wk-skel { display: block; border-radius: 6px; background: var(--wk-skel); animation: wk-pulse 1.2s ease-in-out infinite alternate; }
+.wk-skel-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; }
+.wk-skel-row > span { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.wk-skel-title { height: 13px; margin: 9px 0 8px; }
+.wk-skel.face { width: 40px; height: 40px; border-radius: 50%; }
+.wk-skel.time { align-self: flex-start; width: 22px; height: 9px; margin-top: 6px; }
+
+@keyframes wk-breathe { from { opacity: 1; } to { opacity: 0.35; } }
+@keyframes wk-pulse { from { opacity: 1; } to { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .wk-row.working .wk-dot, .wk-skel { animation: none; }
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wk-hover: color-mix(in srgb, var(--kith-ink) 6%, transparent);
+    --wk-press: color-mix(in srgb, var(--kith-ink) 9%, transparent);
+    --wk-skel: color-mix(in srgb, var(--kith-ink) 8%, transparent);
+  }
+}
