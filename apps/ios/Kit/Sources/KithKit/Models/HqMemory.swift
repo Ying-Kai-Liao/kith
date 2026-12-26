@@ -147,7 +147,7 @@ public struct HqMemoryDiff: Decodable, Hashable, Sendable {
 /// One background tidy of the agent's files.
 public struct HqTidyUp: Decodable, Identifiable, Hashable, Sendable {
     public struct Change: Decodable, Hashable, Sendable {
-        /// added · archived · reviewed · noted · indexed
+        /// added · archived · reviewed · noted · moved · indexed · retagged
         public var kind: String
         public var file: String
         public var shared: Bool
@@ -277,7 +277,7 @@ public func isUnknownMethod(_ error: Error) -> Bool {
     error.localizedDescription.lowercased().contains("unknown method")
 }
 
-/// `kithMemoryUndoTidy`: files put back, and files left alone because they changed after the run.
+/// `kithMemoryUndoTidy`: files put back. The new host answers a blocked undo as an error; a filled `refused` comes only from older hosts, which could undo part of a run.
 public struct HqTidyUndo: Decodable, Hashable, Sendable {
     public struct Refusal: Decodable, Hashable, Sendable {
         public var file: String
