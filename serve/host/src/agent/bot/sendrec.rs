@@ -11,8 +11,15 @@
 //! 4. Cleared when the turn ends visibly (`finish_turn`, `start_failed`).
 //!
 //! At host start (`recover`): `starting` shows "This wasn't sent" and `sending` "This may not have been sent", each on the
-//! message with a retry (`retry`); `received` resumes as it always did (`RESUME_PROMPT`). Nothing is resent by itself and
-//! nothing is dropped by age. A held message is told by its own mark alone: no resume runs, so no "Kith restarted" notice.
+//! message with a retry (`retry`). Nothing is resent by itself and nothing is dropped by age. A held message is told by its
+//! own mark alone, so no "Kith restarted" notice says it again.
+//!
+//! `received` resumes the turn (`RESUME_PROMPT`), and the record stays as the hidden turn's own (`rec_resume`), noting that
+//! turn's number. A resume that answers clears it. One that cannot run or ends with no answer holds the message as "started
+//! on this but didn't finish": no running mark to resume from (too old, or dropped with its folder), no saved session,
+//! another session than the one that has the message (a backup account's), a new session, a failure, or nothing said. An
+//! answer already final, of the turn or of its resume, is never marked. The person's Stop ends it with no mark.
+//!
 //! A turn with no message of the person's (a wake's follow-up) has nothing to mark, so it resumes as before at every step
 //! and the resume says what became of it. A routine is the exception: cut off before its prompt was written, its record
 //! turns into a `lost` mark the actor reads on start (`take_lost`) and the run ends interrupted. A room turn's record is read
@@ -42,6 +49,9 @@ pub const NOT_SENT: &str = "notSent";
 pub const MAYBE_SENT: &str = "maybeSent";
 const NOT_SENT_TEXT: &str = "This wasn't sent";
 const MAYBE_SENT_TEXT: &str = "This may not have been sent";
+/// `data.send.state` of a message the engine had started on and never finished answering.
+pub const UNFINISHED: &str = "unfinished";
+const UNFINISHED_TEXT: &str = "The agent may have started on this but didn't finish";
 /// How long a retry waits for the engine process of the lost turn to be gone.
 const OLD_ENGINE_WAIT: Duration = Duration::from_secs(30);
 
@@ -71,6 +81,9 @@ pub struct SendRec {
     /// A routine run's turn: cut off unwritten it is never run again, where any other resumes.
     #[serde(default)]
     pub routine: bool,
+    /// The turn of the latest resume of a `received` turn: its answer counts as the message's.
+    #[serde(default)]
+    pub resume_turn: Option<i64>,
     pub at: i64,
 }
 
@@ -78,6 +91,17 @@ pub struct SendRec {
 pub(super) struct Live {
     key: String,
     rec: SendRec,
+    /// A `received` record a restart left, now the hidden resume's.
+    resumed: bool,
+}
+
+/// What a held message says: its `data.send.state` and text, by how far its turn got.
+fn mark(step: Step) -> (&'static str, &'static str) {
+    match step {
+        Step::Starting => (NOT_SENT, NOT_SENT_TEXT),
+        Step::Sending => (MAYBE_SENT, MAYBE_SENT_TEXT),
+        Step::Received => (UNFINISHED, UNFINISHED_TEXT),
+    }
 }
 
 fn turn_key(actor: &str) -> String {
@@ -117,7 +141,8 @@ fn carried(store: &Store, ids: &[String]) -> Vec<String> {
 
 impl Actor {
     /// Marks the person's messages sent and saves the record `starting`, in one write. `updates` are the entries' new data.
-    /// A hidden turn (a resume) has no record: its prompt is the host's own and may be said twice.
+    /// A hidden turn (a resume) has no record of its own: its prompt is the host's and may be said twice. It goes on with
+    /// the one it took up (`rec_resume`).
     pub(super) fn rec_start(
         &mut self,
         updates: &[(String, Value)],
@@ -125,7 +150,7 @@ impl Actor {
         hidden: bool,
         turn: i64,
     ) -> Result<()> {
-        self.send_rec = None;
+        let resumed = self.send_rec.take().filter(|l| l.resumed);
         let room = self.active_group.as_ref().and_then(|g| g.conversation.clone());
         let key = match (&room, hidden) {
             (_, true) => None,
@@ -136,8 +161,22 @@ impl Actor {
             for (id, data) in updates {
                 self.hub.set_entry(id, data);
             }
+            self.send_rec = resumed;
+            if let Some(live) = self.send_rec.as_mut() {
+                live.rec.resume_turn = Some(turn);
+                let saved = serde_json::to_string(&live.rec)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|v| self.hub.store.kv_set(&live.key, &v));
+                if let Err(error) = saved {
+                    tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't note the resume's turn");
+                }
+            }
             return Ok(());
         };
+        // Another turn never writes over a message still waiting for its resume.
+        if let Some(live) = resumed {
+            hold(&self.hub, &live.key, &live.rec, Step::Received);
+        }
         let rec = SendRec {
             step: Step::Starting,
             chat: self.lane.chat.clone(),
@@ -148,6 +187,7 @@ impl Actor {
             pid_start: None,
             entries: carried(&self.hub.store, entry_ids),
             routine: self.active_routine.is_some(),
+            resume_turn: None,
             at: now_ms(),
         };
         let value = serde_json::to_string(&rec)?;
@@ -155,7 +195,7 @@ impl Actor {
         let mut kv = vec![(key.clone(), Some(value))];
         kv.extend(rec.entries.iter().map(|id| (pending_key(id), None)));
         self.hub.set_entries_kv(updates, &kv).context("couldn't save the message as sent")?;
-        self.send_rec = Some(Live { key, rec });
+        self.send_rec = Some(Live { key, rec, resumed: false });
         Ok(())
     }
 
@@ -163,7 +203,8 @@ impl Actor {
     pub(super) fn rec_sending(&mut self) -> Result<()> {
         let session = self.turn_session.clone();
         let pid = self.conn.as_ref().and_then(|c| c.acp.pid());
-        let Some(live) = self.send_rec.as_mut() else { return Ok(()) };
+        // A resume's record stays `received`: the engine had the message whatever becomes of this prompt.
+        let Some(live) = self.send_rec.as_mut().filter(|l| !l.resumed) else { return Ok(()) };
         live.rec.step = Step::Sending;
         live.rec.session = session;
         live.rec.pid = pid;
@@ -204,12 +245,73 @@ impl Actor {
         }
     }
 
-    /// The turn ended visibly: its record goes.
+    /// Takes up the record a restart left for the cut-off turn in `lane`, as its resume's.
+    pub(super) fn rec_resume(&mut self, lane: &Lane) {
+        if self.active_routine.is_some() {
+            return;
+        }
+        let key = turn_key(&self.rt);
+        let rec = read(&self.hub.store, &key).filter(|r| {
+            r.step == Step::Received && r.lane() == *lane && !carried(&self.hub.store, &r.entries).is_empty()
+        });
+        self.send_rec = rec.map(|rec| Live { key, rec, resumed: true });
+    }
+
+    /// Whether the running turn resumes a message of the person's.
+    pub(super) fn rec_resumed(&self) -> bool {
+        self.send_rec.as_ref().is_some_and(|l| l.resumed)
+    }
+
+    /// Whether a resume would prompt another session than the one that has its message.
+    pub(super) fn rec_elsewhere(&self, sid: Option<&str>) -> bool {
+        self.send_rec.as_ref().is_some_and(|l| l.resumed && l.rec.session.as_deref() != sid)
+    }
+
+    /// A record still `received` that no resume took up (a routine's recovery ran in its place): held.
+    pub(super) fn rec_orphan(&mut self) {
+        if self.send_rec.is_some() || self.turn.is_some() {
+            return;
+        }
+        let key = turn_key(&self.rt);
+        if let Some(rec) = read(&self.hub.store, &key).filter(|r| r.step == Step::Received) {
+            settle_unanswered(&self.hub, &key, &rec);
+        }
+    }
+
+    /// The turn ended visibly: its record goes. A resume that left its message unanswered holds it.
     pub(super) fn rec_end(&mut self) {
-        if let Some(live) = self.send_rec.take()
+        self.rec_over(false);
+    }
+
+    /// [`Self::rec_end`]; `failed`: the turn ended in an error, so a resumed message is held whatever was said before it.
+    pub(super) fn rec_over(&mut self, failed: bool) {
+        let Some(live) = self.send_rec.take() else { return };
+        if live.resumed && (failed || !answered(&self.hub.store, &live.rec)) {
+            hold(&self.hub, &live.key, &live.rec, Step::Received);
+        } else if let Err(error) = self.hub.store.kv_delete(&live.key) {
+            tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't clear the send record");
+        }
+    }
+
+    /// The person ended the resumed work (Stop, New session): that is its ending, so no mark.
+    pub(super) fn rec_forget_resume(&mut self) {
+        if self.rec_resumed()
+            && let Some(live) = self.send_rec.take()
             && let Err(error) = self.hub.store.kv_delete(&live.key)
         {
             tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't clear the send record");
+        }
+    }
+
+    /// A Stop or a shutdown ended a turn while it was starting.
+    pub(super) fn rec_start_cancelled(&mut self) {
+        if !self.rec_resumed() {
+            self.rec_end();
+        } else if self.deferred.iter().any(|c| matches!(c, Cmd::Stop)) {
+            self.rec_forget_resume();
+        } else {
+            // A shutdown is not an ending: the record stays, and the next host start holds the message.
+            self.send_rec = None;
         }
     }
 
@@ -238,6 +340,46 @@ impl Actor {
     }
 }
 
+fn read(store: &Store, key: &str) -> Option<SendRec> {
+    store.kv_get(key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok())
+}
+
+impl SendRec {
+    fn lane(&self) -> Lane {
+        Lane { chat: self.chat.clone(), thread: self.thread.clone() }
+    }
+}
+
+/// Whether an answer to the record's messages is in the chat: a final reply in the message's turn or in its resume's, or one
+/// the terminal import read after its own copy of the message (the engine of a dead host finished by itself).
+fn answered(store: &Store, rec: &SendRec) -> bool {
+    let theirs: Vec<_> = rec.entries.iter().filter_map(|id| store.entry(id)).collect();
+    let Some(after) = theirs.iter().map(|e| e.seq).min() else { return false };
+    let asked: Vec<&str> =
+        theirs.iter().filter_map(|e| e.data["text"].as_str().map(str::trim)).filter(|t| !t.is_empty()).collect();
+    let mut imported = false;
+    store.messages_after(&rec.lane(), after, i64::MAX).unwrap_or_default().iter().any(|e| {
+        if e.kind == EntryKind::User.as_str() {
+            // Only the import writes `prompter`.
+            imported = e.data.get("prompter").is_some()
+                && e.data["text"].as_str().is_some_and(|said| asked.iter().any(|t| said.contains(t)));
+            return false;
+        }
+        e.turn == rec.turn || Some(e.turn) == rec.resume_turn || (imported && e.data["author"].is_null())
+    })
+}
+
+/// A `received` record nothing will resume: held, unless the answer is there.
+fn settle_unanswered(hub: &Hub, key: &str, rec: &SendRec) {
+    if answered(&hub.store, rec) {
+        if let Err(error) = hub.store.kv_delete(key) {
+            tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
+        }
+    } else {
+        hold(hub, key, rec, Step::Received);
+    }
+}
+
 /// At host start, before any actor: every record of a turn the last host process left.
 pub fn recover(hub: &Hub) {
     let store = &hub.store;
@@ -249,8 +391,22 @@ pub fn recover(hub: &Hub) {
         // With none of a person's messages there is nothing to mark, so the turn resumes as it always did and the resume says
         // what became of it: held, it would be lost with nothing said. A routine never written is held, to end interrupted.
         let nothing_of_theirs = carried(store, &rec.entries).is_empty();
+        if rec.step == Step::Received && !nothing_of_theirs {
+            // What the engine of the dead host wrote after it, before it is judged.
+            let lane = rec.lane();
+            if lane.thread.is_some() {
+                crate::terminal::sync_for_turn_blocking(hub, &lane, "");
+            }
+            let actor = key.strip_prefix(TURN).unwrap_or_default();
+            let resumes = super::place::interrupted(store, actor, &super::place_of(actor)) == Some(lane);
+            // Kept for the resume to take up; with none to come, or the answer there, settled now.
+            if !resumes || answered(store, &rec) {
+                settle_unanswered(hub, &key, &rec);
+            }
+            continue;
+        }
         let held = match rec.step {
-            // The engine had it: the turn resumes as it always did.
+            // Nothing to mark: the turn resumes as it always did.
             Step::Received => false,
             Step::Starting => rec.routine || !nothing_of_theirs,
             Step::Sending => !nothing_of_theirs,
@@ -288,7 +444,7 @@ pub fn recover_pending(hub: &Hub) {
 /// one write.
 fn hold(hub: &Hub, key: &str, rec: &SendRec, step: Step) {
     let store = &hub.store;
-    let state = if step == Step::Starting { NOT_SENT } else { MAYBE_SENT };
+    let (state, text) = mark(step);
     let actor = key.strip_prefix(TURN).unwrap_or_default();
     let mut kv: Vec<(String, Option<String>)> = vec![(key.to_owned(), None)];
     if !actor.is_empty() {
@@ -296,9 +452,12 @@ fn hold(hub: &Hub, key: &str, rec: &SendRec, step: Step) {
         kv.push((super::inflight_key(actor), Some(String::new())));
     }
     let mut updates = Vec::new();
-    let entries: Vec<String> = carried(store, &rec.entries);
+    let mut entries: Vec<String> = carried(store, &rec.entries);
+    if step == Step::Received {
+        // One cancelled or unsent meanwhile keeps its ending.
+        entries.retain(|id| store.entry(id).is_some_and(|e| e.data["status"] == "sent"));
+    }
     if let Some(group) = entries.first() {
-        let text = if state == NOT_SENT { NOT_SENT_TEXT } else { MAYBE_SENT_TEXT };
         for id in &entries {
             let Some(mut e) = store.entry(id) else { continue };
             e.data["status"] = "failed".into();
@@ -313,6 +472,9 @@ fn hold(hub: &Hub, key: &str, rec: &SendRec, step: Step) {
             Ok(v) => kv.push((held_key(group), Some(v))),
             Err(error) => tracing::warn!(error = %error, "couldn't write a held send record"),
         }
+    } else if step == Step::Received {
+        // Nothing left to mark, and no routine: only the record goes.
+        kv.truncate(1);
     } else if !actor.is_empty() {
         kv.push((format!("{LOST}{actor}"), serde_json::to_string(&SendRec { step, ..rec.clone() }).ok()));
     }
@@ -323,7 +485,7 @@ fn hold(hub: &Hub, key: &str, rec: &SendRec, step: Step) {
             key,
             state,
             messages = entries.len(),
-            "a restart cut a send off before the engine surely had it"
+            "a restart cut a turn off before its message was answered"
         );
     }
 }
@@ -405,7 +567,8 @@ pub async fn retry(hub: &Hub, person: Option<&str>, bot: &str, entry_id: &str) -
     // One write: the compare-and-set on the held record (one of two devices retrying at once wins), the messages queued, and
     // a `pending` record. A host that stops before the actor takes them expires queued messages at start; `recover` turns the
     // pending record back into a held one, so the message returns as not sent with a working retry.
-    let pending = SendRec { step: Step::Starting, entries: ids, pid: None, pid_start: None, ..rec.clone() };
+    let pending =
+        SendRec { step: Step::Starting, entries: ids, pid: None, pid_start: None, resume_turn: None, ..rec.clone() };
     let pending_kv = (pending_key(&group), Some(serde_json::to_string(&pending)?));
     if !hub.set_entries_kv_if(Some((&key, &held)), &updates, &[pending_kv])? {
         return Ok(false);
@@ -413,11 +576,11 @@ pub async fn retry(hub: &Hub, person: Option<&str>, bot: &str, entry_id: &str) -
     if let Err(error) = hub.send_cmd(bot, Cmd::WakeBatch { lane, items, by_id: None }) {
         // The actor is gone: the message goes back to held, as it was, so the person can try again.
         let mut back = Vec::new();
+        let (state, text) = mark(rec.step);
         for id in &rec.entries {
             if let Some(mut e) = hub.store.entry(id) {
                 e.data["status"] = "failed".into();
-                e.data["send"] = json!({"state": if rec.step == Step::Starting { NOT_SENT } else { MAYBE_SENT },
-                    "text": if rec.step == Step::Starting { NOT_SENT_TEXT } else { MAYBE_SENT_TEXT }, "group": group});
+                e.data["send"] = json!({"state": state, "text": text, "group": group});
                 back.push((id.clone(), e.data));
             }
         }
