@@ -168,7 +168,7 @@ export function diffLines(diff: string): { kind: DiffKind; text: string }[] {
 }
 
 const CHANGE_KIND: Record<string, string> = {
-  added: 'Added', archived: 'Archived', reviewed: 'Reviewed', noted: 'Noted', indexed: 'Indexed',
+  added: 'Added', archived: 'Archived', reviewed: 'Reviewed', noted: 'Noted', moved: 'Moved', indexed: 'Indexed',
 }
 
 /** One change of a tidy-up as a line. A reviewed line shows what it was. */
