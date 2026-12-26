@@ -29,6 +29,8 @@ import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
 import { AnsweredBy } from './AnsweredBy'
 import { RoutineLine } from './RoutineLine'
+import { HeldMark, HeldSendLine } from './HeldSendLine'
+import { heldSend } from '@shared/held-send'
 import { contextLine } from './context-hint'
 import { groupReactions } from './reaction-groups'
 import { FoldedPill } from './FoldedCard'
@@ -105,18 +107,21 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
             </HStack>
             <VStack gap={4} className="chat-row-indent">
               {late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <GuestBotBubble entry={entry} reply={reply} />}
+              <HeldSendLine entry={entry} mark />
               <ReactionsRow entry={entry} />
             </VStack>
           </VStack>
         )
       }
-      if (prompt) return <PromptRow entry={entry} />
+      // A held message keeps its own row: one line has no room for why it wasn't sent or for Retry.
+      if (prompt && !heldSend(entry)) return <PromptRow entry={entry} />
       // Started by a schedule, manager, agent or person (a task's first message, a topic, a group): theirs, on the left, named.
       if (classifyPrompt(entry).by === 'other') {
         return (
           <VStack align="flex-start" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
             <span className="bot-name">{prompterName(store, entry)}</span>
             <GuestBotBubble entry={entry} reply={reply} />
+            <HeldSendLine entry={entry} mark />
             <ReactionsRow entry={entry} />
           </VStack>
         )
@@ -374,31 +379,33 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
   }, [focused])
   const full = usePresence(more, 200)
   const status = entry.data.status
+  const held = heldSend(entry)
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
+  const bubble = entry.data.text ? (
+    <Bubble
+      className="bubble user selectable"
+      reactions={reactionPick(store, entry)}
+      items={() => [
+        ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
+        { title: 'Copy', icon: 'square.on.square', action: copy },
+        ...(unsendable(store, entry) ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
+        ...topicMenuItems(store, entry),
+        ...keepAgentMenuItems(store, entry),
+      ]}
+    >
+      {folded ? (
+        <>
+          {more ? null : <span className="own-gist">{folded.gist}</span>}
+          {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
+        </>
+      ) : entry.data.text}
+    </Bubble>
+  ) : null
   return (
     <div className="message user" title={fullDate.format(entry.createdAt)} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
       <div className="message-body">
         {entry.data.attachments?.length ? <AttachmentList attachments={entry.data.attachments} botId={entry.botId} /> : null}
-        {entry.data.text ? (
-          <Bubble
-            className="bubble user selectable"
-            reactions={reactionPick(store, entry)}
-            items={() => [
-              ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
-              { title: 'Copy', icon: 'square.on.square', action: copy },
-              ...(unsendable(store, entry) ? [{ title: 'Unsend', icon: 'arrow.uturn.backward', action: () => store.unsend(entry) }] : []),
-              ...topicMenuItems(store, entry),
-              ...keepAgentMenuItems(store, entry),
-            ]}
-          >
-            {folded ? (
-              <>
-                {more ? null : <span className="own-gist">{folded.gist}</span>}
-                {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
-              </>
-            ) : entry.data.text}
-          </Bubble>
-        ) : null}
+        {held && bubble ? <div className="held-bubble"><HeldMark entry={entry} />{bubble}</div> : bubble}
         {folded ? (
           <button className="own-more press" aria-expanded={more} onClick={() => setMore((m) => !m)}>
             {more ? 'less' : <>more · <b>{folded.lines} lines</b></>}
@@ -435,6 +442,7 @@ function UserStatus({ entry, botWorking, hovering }: { entry: Entry; botWorking:
         </HStack>
       )
     case 'failed':
+      if (heldSend(entry)) return <HeldSendLine entry={entry} />
       return (
         <HStack as="span" gap={2}>
           <Text size="caption2" weight="semibold" tone="danger" className="user-status-error">Failed to send</Text>
