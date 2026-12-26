@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Entry } from '../../../shared/models.ts'
+import type { Entry } from '../../shared/models.ts'
 import { liveVersion, mergeRoom } from './topic-rooms.ts'
 
 const entry = (id: string, rev: number, final: boolean): Entry =>
