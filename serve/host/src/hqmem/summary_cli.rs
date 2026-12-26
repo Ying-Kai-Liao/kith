@@ -63,12 +63,12 @@ pub(super) fn owner_only(env: impl Fn(&str) -> Option<String>) -> bool {
 /// Inside the OS sandbox put around a guest's run (the home folder can't be listed), whatever its shell left in the
 /// environment. Windows has no such sandbox: the environment check above is all there is.
 #[cfg(unix)]
-fn guest_sandbox() -> bool {
+pub(super) fn guest_sandbox() -> bool {
     kith_kernel::secrets::guest_sandbox()
 }
 
 #[cfg(not(unix))]
-fn guest_sandbox() -> bool {
+pub(super) fn guest_sandbox() -> bool {
     false
 }
 
