@@ -230,7 +230,11 @@ impl Hub {
 
     pub fn start(self: &Arc<Self>) -> Result<()> {
         // Approval cards and queued sends from a previous run can't be honored anymore.
+        // Retries queued but not taken, read before `expire_pending` fails every queued message.
+        bot::recover_pending_sends(self);
         self.store.expire_pending()?;
+        // Turns the last process left before the engine surely had their prompt: shown with a retry, before any actor resumes.
+        bot::recover_sends(self);
         crate::chat::room_pointer::sweep(self);
         self.routines.restore(&self.store)?;
         crate::market::turn_on_installed_once(&self.store)?;
@@ -955,6 +959,35 @@ impl Hub {
             crate::chat::room_pointer::after_set(self, e);
         }
         updated
+    }
+
+    /// [`Self::set_entry`] for several entries at once, with key-value writes in the same transaction (`Store::commit_entries_kv_if`).
+    /// Nothing is written on an error, and nothing is announced.
+    pub fn set_entries_kv(&self, entries: &[(String, Value)], kv: &[(String, Option<String>)]) -> Result<()> {
+        self.set_entries_kv_if(None, entries, kv).map(|_| ())
+    }
+
+    /// [`Self::set_entries_kv`] only while `expect` (key, exact value) still stands, deleting it in the same write. Whether it did.
+    pub fn set_entries_kv_if(
+        &self,
+        expect: Option<(&str, &str)>,
+        entries: &[(String, Value)],
+        kv: &[(String, Option<String>)],
+    ) -> Result<bool> {
+        let updated = {
+            let _g = self.emit_lock.locked();
+            let updated = self.store.commit_entries_kv_if(expect, entries, kv)?;
+            for e in updated.iter().flatten() {
+                let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
+            }
+            updated
+        };
+        let Some(updated) = updated else { return Ok(false) };
+        for e in &updated {
+            self.update_thread_summary(e);
+            crate::chat::room_pointer::after_set(self, e);
+        }
+        Ok(true)
     }
 
     /// Toggles the user's `emoji` reaction on a chat message (`data.reactions`, oldest first).

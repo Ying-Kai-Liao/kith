@@ -358,12 +358,29 @@ async fn a_turn_that_already_acted_is_not_run_again_on_the_next_entry() {
     let s = start(&["claude:work"]).await;
     s.limit("primary", Some(limited("rate_limit", 3600)));
 
-    s.ask_for_notice("TOOL edit the file", "The agent failed").await;
+    let said = s.ask_for_notice("TOOL edit the file", "ran out of usage part-way").await;
+    assert!(said.contains("half done") && said.contains("continues on another account"), "{said}");
+    assert!(!said.contains("claude:work") && !said.contains("primary"), "no account names: {said}");
 
     assert_eq!(s.prompts("claude:work"), Vec::<String>::new(), "its edit would have been done twice");
     assert_eq!(s.backups_file()["claude"]["reason"], "rate_limit", "but the entry is out for the next turn");
     s.ask("next").await;
     assert_eq!(s.answers().await[0].1, json!("claude:work"));
+}
+
+#[tokio::test]
+async fn a_turn_whose_tool_call_only_started_or_failed_is_not_run_again_either() {
+    // A call that began may have written half a file; one that failed may have failed late. Only a completed one used to count.
+    for (word, status) in [("TOOLSTART", "in_progress"), ("TOOLFAIL", "failed")] {
+        let s = start(&["claude:work"]).await;
+        s.limit("primary", Some(limited("rate_limit", 3600)));
+        let said = s.ask_for_notice(&format!("{word} edit the file"), "ran out of usage part-way").await;
+        assert!(said.contains("half done"), "{status}: {said}");
+        assert_eq!(s.prompts("claude:work"), Vec::<String>::new(), "{status}: the next account must not run it again");
+        // The entry is out for the next message, which another account answers.
+        s.ask("next").await;
+        assert_eq!(s.answers().await[0].1, json!("claude:work"), "{status}");
+    }
 }
 
 impl Setup {

@@ -20,7 +20,8 @@ the variable whenever it has a mode for Codex. The next paragraph is about a Cla
 `five-modes` makes it report modes as the Claude adapter does and accept `session/set_mode` (noted in set-modes.jsonl);
 `hold-new` holds `session/new` until the file goes; with `linger` the process outlives its input.
 
-A folder with a file `hang-once` holds the next prompt as HANG does.
+A folder with a file `hang-once` holds the next prompt as HANG does, after one thought chunk (the host then knows the
+prompt arrived). With `hang-silent-once` it holds it without a sign.
 
 A folder with a file `limit-once` answers its next prompt as an account out of usage would (and removes the file).
 
@@ -121,9 +122,13 @@ def prompt(m):
         # Ignores session/cancel: only the host's kill ends it.
         while True:
             time.sleep(1)
-    if "HANG" in text or os.path.exists("hang-once"):
-        if os.path.exists("hang-once"):
+    if "HANG" in text or os.path.exists("hang-once") or os.path.exists("hang-silent-once"):
+        if os.path.exists("hang-silent-once"):
+            os.remove("hang-silent-once")
+        elif os.path.exists("hang-once"):
             os.remove("hang-once")
+            send({"method": "session/update", "params": {"sessionId": session, "update": {
+                "sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}}}})
         cancel.clear()
         cancel.wait()
         send({"id": m["id"], "result": {"stopReason": "cancelled"}})

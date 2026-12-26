@@ -118,6 +118,7 @@ impl Actor {
                 self.set_user_status(id, crate::chat::status::RequestStatus::Cancelled);
             }
         }
+        self.rec_end();
         Err(StartCancelled.into())
     }
 
@@ -169,6 +170,7 @@ impl Actor {
         let from_person =
             !hidden && self.active_group.is_none() && self.active_routine.is_none() && !entry_ids.is_empty();
         self.project_turn = if from_person { self.infer_project(&lane, entry_ids, text).await } else { None };
+        let mut sent = Vec::new();
         for id in entry_ids {
             if let Some(mut e) = self.hub.store.entry(id).filter(|e| e.kind == EntryKind::User.as_str()) {
                 // A wake's message is sent once its prompt is (`turn_started`): until then a failed start gives it
@@ -179,10 +181,12 @@ impl Actor {
                 if let Some(turn) = &self.project_turn {
                     e.data["projects"] = json!(turn.projects);
                 }
-                self.hub.set_entry(id, &e.data);
+                sent.push((id.clone(), e.data));
             }
         }
         self.lane = lane.clone();
+        // The messages are marked sent and the send record saved `starting` in one write (see `sendrec`).
+        self.rec_start(&sent, entry_ids, hidden, turn)?;
         self.hub.set_task_status(&lane, TaskState::Working);
         if !hidden {
             crate::hqmem::summary::resume(&self.hub, &lane);
@@ -379,6 +383,11 @@ impl Actor {
             self.set_inflight(true);
         }
         self.note_turn_sending(slot.as_deref())?;
+        // Saved before the prompt is written: a host that stops from here on shows the message "may not have been sent".
+        if let Err(error) = self.rec_sending() {
+            self.rec_failed_before_send();
+            return Err(error);
+        }
         // Written before this returns, so a Stop right after is sent after the prompt.
         let answer = acp.send("session/prompt", params).await?;
         self.moved_off_told(slot.as_deref(), &sid);
@@ -711,6 +720,7 @@ impl Actor {
         }
         self.release_turn_claim();
         self.turn = None;
+        self.rec_end();
         // Read before the stamp is cleared: an aside lane (an ask, a brief, a routine run) has no "done" for Kai.
         let aside = self.hub.turn_stamp(&self.lane).aside;
         self.end_turn_topic();

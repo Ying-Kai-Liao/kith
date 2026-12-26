@@ -36,6 +36,7 @@ mod room_roles;
 mod room_routines;
 mod room_secrets;
 mod schema;
+mod send_rec;
 mod session_grants;
 mod share;
 mod suspended;
