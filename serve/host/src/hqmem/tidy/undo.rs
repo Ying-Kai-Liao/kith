@@ -3,7 +3,7 @@
 
 use super::{bullets, norm, target_of};
 use crate::hqmem::{Layout, Target, Who, put, read, record_undo, sync};
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, bail};
 use kith_mem::files;
 use kith_mem::rusqlite::{Connection, params};
 use kith_mem::store;
@@ -14,8 +14,6 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Debug, Default)]
 pub struct Report {
     pub restored: Vec<String>,
-    /// The files that stop the undo, with why. When there is one, nothing was changed.
-    pub refused: Vec<(String, String)>,
     /// Every file is back (the run is marked undone).
     pub undone: bool,
 }
@@ -32,7 +30,8 @@ struct Restore {
 }
 
 /// Puts back the files a run wrote. Every file is checked first: one that changed after the run (the agent's turn, the
-/// user, a later run) or whose history is gone stops the whole undo, and each such file is named with the reason.
+/// user, a later run) or whose history is gone stops the whole undo: an error that names each such file with the reason.
+/// An error, because app builds take a success for an undone run.
 pub fn undo(conn: &Connection, layout: &Layout, agent: &str, id: i64) -> Result<Report> {
     // One undo at a time: a second one must not write over what was changed since the first finished.
     let lock = std::fs::File::create(layout.state.join("tidy-undo.lock")).context("open the undo lock")?;
@@ -43,9 +42,11 @@ pub fn undo(conn: &Connection, layout: &Layout, agent: &str, id: i64) -> Result<
     if run.undone {
         return Ok(out);
     }
-    let mut restores = check(conn, layout, agent, &run, &mut out.refused)?;
-    if !out.refused.is_empty() {
-        return Ok(out);
+    let mut blocked = Vec::new();
+    let mut restores = check(conn, layout, agent, &run, &mut blocked)?;
+    if !blocked.is_empty() {
+        let named: Vec<String> = blocked.iter().map(|(file, why)| format!("{file}: {why}")).collect();
+        bail!("nothing was undone. {}", named.join(". "));
     }
     // A write can still fail partway. Files that get lines back go first, so a line is never removed from the file
     // holding its copy before it is back where it was. A second undo finishes the rest.
@@ -64,13 +65,13 @@ pub fn undo(conn: &Connection, layout: &Layout, agent: &str, id: i64) -> Result<
     Ok(out)
 }
 
-/// What each file of the run goes back to; the files that can't are pushed to `refused`.
+/// What each file of the run goes back to; the files that can't are pushed to `blocked`.
 fn check(
     conn: &Connection,
     layout: &Layout,
     agent: &str,
     run: &TidyUp,
-    refused: &mut Vec<(String, String)>,
+    blocked: &mut Vec<(String, String)>,
 ) -> Result<Vec<Restore>> {
     let label = |name: &str, shared: bool| if shared { name.to_owned() } else { format!("{agent}/{name}") };
     let gone = "its history no longer holds this version";
@@ -84,7 +85,7 @@ fn check(
     for row in stmt.query_map([run.id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))? {
         let (name, shared) = row?;
         if !wrote.contains_key(&(shared, name.as_str())) {
-            refused.push((label(&name, shared), gone.into()));
+            blocked.push((label(&name, shared), gone.into()));
         }
     }
 
@@ -92,7 +93,7 @@ fn check(
     for ((shared, name), ids) in wrote {
         let label = label(name, shared);
         let Some(target) = target_of(layout, agent, shared, name) else {
-            refused.push((label, "the file is no longer here".into()));
+            blocked.push((label, "the file is no longer here".into()));
             continue;
         };
         // An edit made since the run, outside the hook, becomes a version before we compare.
@@ -101,7 +102,7 @@ fn check(
         // Positions in the history, newest first.
         let at: Vec<usize> = ids.iter().filter_map(|id| versions.iter().position(|v| v.id == *id)).collect();
         let (Some(&newest), Some(&oldest), true) = (at.iter().min(), at.iter().max(), at.len() == ids.len()) else {
-            refused.push((label, gone.into()));
+            blocked.push((label, gone.into()));
             continue;
         };
         let before = versions.get(oldest + 1).and_then(|v| v.content.clone());
@@ -116,7 +117,7 @@ fn check(
                 files::Author::Tidy => "a later tidy".into(),
                 files::Author::Computer => "something outside kith".into(),
             };
-            refused.push((label, format!("changed after the tidy (by {who}); restore a version by hand")));
+            blocked.push((label, format!("changed after the tidy (by {who}); restore a version by hand")));
             continue;
         }
         let lines = |text: &Option<String>| -> HashSet<String> {

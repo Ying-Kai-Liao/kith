@@ -119,7 +119,7 @@ function TidyUps({ store }: { store: HqMemoryStore }) {
       </div>
     })}
     <Dialog open={confirm !== null} title="Undo this tidy?"
-      message="Files it changed go back to what they were. If one has changed since, nothing is undone."
+      message="Files it changed go back to what they were. A file changed since is left alone."
       actions={[{ title: 'Undo this tidy', destructive: true, action: () => { if (confirm) void store.undo(confirm.id) } }]}
       onClose={() => setConfirm(null)} />
   </>

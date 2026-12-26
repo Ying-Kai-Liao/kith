@@ -50,7 +50,7 @@ struct HqMemoryPage: View {
             if let store { HqMemoryFileView(store: store, target: target) }
         }
         .kithDialog("Undo this tidy?", isPresented: Binding(get: { undoing != nil }, set: { if !$0 { undoing = nil } }),
-                      message: "Puts back every file it changed. If one has changed since, nothing is undone.") {
+                      message: "Puts back every file it changed. A file that changed since is left alone.") {
             [DialogAction("Undo this tidy", destructive: true) {
                 if let run = undoing { Task { await store?.undoTidy(run) } }
             }]
@@ -218,7 +218,6 @@ struct HqMemoryPage: View {
         case "archived": "Archived"
         case "reviewed": "Reworded"
         case "noted": "Noted"
-        case "moved": "Moved"
         case "indexed": "Indexed"
         default: "Changed"
         }

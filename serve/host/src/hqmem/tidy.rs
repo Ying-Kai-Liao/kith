@@ -17,7 +17,7 @@ use anyhow::{Result, anyhow, bail};
 use hmac::{KeyInit as _, Mac as _};
 use kith_mem::files::{self, File, Version};
 use kith_mem::rusqlite::{Connection, params};
-use kith_mem::store::{self, Author, Entry, State};
+use kith_mem::store::{Author, Entry, State};
 use kith_mem::tidy::{
     self, Audience, Judgement, NoteFacets, Plan, Promote, Retag, Roster, Snapshot, judge, set_frontmatter,
 };
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 pub mod bot;
 mod undo;
-pub use undo::{Report, undo};
+pub use undo::undo;
 
 /// The heading a tidy-up's own lines live under, in `MEMORY.md` (read every session) and in `user.md`.
 pub const SECTION: &str = "From conversations";
@@ -670,7 +670,7 @@ pub fn apply(conn: &Connection, m: &Material, plan: &Plan) -> Result<Applied> {
             doc.lines = vec!["---".into(), format!("description: {}", one_line(description)), "---".into()];
         }
         let mut added = Vec::new();
-        for note in group {
+        for note in &group {
             if !doc.has(&note.text) {
                 doc.push(&note.text);
                 added.push(note.text.trim().to_owned());

@@ -208,7 +208,6 @@ fn undo_puts_every_file_back_and_the_new_note_goes() {
 
     let undone = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
     assert!(undone.undone, "{undone:?}");
-    assert_eq!(undone.refused, vec![]);
     assert_eq!(Home::text(&home.memory("MEMORY.md")), memory);
     assert_eq!(Home::text(&home.user()), user);
     assert!(!home.memory("family.md").exists(), "the note the run made goes with it");
@@ -246,22 +245,25 @@ fn a_file_changed_after_the_run_stops_the_whole_undo() {
     let edited = format!("{}- Works on the kith host\n", Home::text(&home.memory("MEMORY.md")));
     write(&conn, &t, Who::Agent("builder"), &edited).unwrap().unwrap();
 
-    let report = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
-    assert!(!report.undone);
-    assert_eq!(report.restored, Vec::<String>::new());
-    assert_eq!(report.refused.len(), 1);
-    assert_eq!(report.refused[0].0, "builder/MEMORY.md");
-    assert!(report.refused[0].1.contains("changed after the tidy (by builder)"), "{:?}", report.refused);
+    let why = blocked(&home, &conn, run);
+    assert!(why.contains("builder/MEMORY.md: changed after the tidy (by builder)"), "{why}");
+    assert!(!why.contains("user.md"), "{why}");
     assert_eq!(Home::text(&home.memory("MEMORY.md")), edited, "the agent's edit stays");
     assert_eq!(Home::text(&home.user()), user, "and so does the file that could have gone back");
     assert_eq!(tidy::runs(&conn, "builder", 1).unwrap()[0]["undone"], false);
 
     // Both changed: both are named.
     Home::set(&home.user(), "# User\n");
-    let report = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
-    let named: Vec<_> = report.refused.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(named, ["builder/MEMORY.md", "user.md"]);
-    assert!(report.refused[1].1.contains("by something outside kith"), "{:?}", report.refused);
+    let why = blocked(&home, &conn, run);
+    assert!(why.contains("builder/MEMORY.md: changed"), "{why}");
+    assert!(why.contains("user.md: changed after the tidy (by something outside kith)"), "{why}");
+}
+
+/// The error of an undo that something blocks; the run stays not undone.
+fn blocked(home: &Home, conn: &Connection, run: i64) -> String {
+    let why = tidy::undo(conn, &home.layout, "builder", run).unwrap_err().to_string();
+    assert_eq!(tidy::runs(conn, "builder", 1).unwrap()[0]["undone"], false);
+    why
 }
 
 /// A nearly full memory with one line of the tidy-up's own moved to a new note. Returns MEMORY.md as it was.
@@ -299,9 +301,8 @@ fn a_moved_line_is_not_lost_when_memory_was_edited_since() {
     let edited = format!("{}- Works on the kith host\n", Home::text(&home.memory("MEMORY.md")));
     Home::set(&home.memory("MEMORY.md"), &edited);
     let conn = home.conn();
-    let report = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
-    assert!(!report.undone);
-    assert_eq!(report.refused[0].0, "builder/MEMORY.md");
+    let why = blocked(&home, &conn, run);
+    assert!(why.contains("builder/MEMORY.md"), "{why}");
     assert_eq!(Home::text(&home.memory("MEMORY.md")), edited);
     assert!(Home::text(&home.memory("habits.md")).contains("- Reads on the train"), "the note keeps the line");
     assert!(writable(&home, &conn, "Reads on the train"));
@@ -354,16 +355,14 @@ fn a_file_gone_or_without_its_history_stops_the_undo() {
     let note = Home::text(&home.memory("habits.md"));
     std::fs::remove_file(home.memory("MEMORY.md")).unwrap();
     let conn = home.conn();
-    let report = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
-    assert_eq!(report.refused[0].0, "builder/MEMORY.md", "{report:?}");
+    let why = blocked(&home, &conn, run);
+    assert!(why.contains("builder/MEMORY.md"), "{why}");
     assert_eq!(Home::text(&home.memory("habits.md")), note);
 
     Home::set(&home.memory("MEMORY.md"), &after);
     conn.execute("DELETE FROM memory_file_versions WHERE name = 'MEMORY.md'", []).unwrap();
-    let report = tidy::undo(&conn, &home.layout, "builder", run).unwrap();
-    assert!(!report.undone);
-    assert_eq!(report.refused[0].0, "builder/MEMORY.md");
-    assert!(report.refused[0].1.contains("history no longer holds"), "{:?}", report.refused);
+    let why = blocked(&home, &conn, run);
+    assert!(why.contains("builder/MEMORY.md: its history no longer holds"), "{why}");
     assert_eq!(Home::text(&home.memory("habits.md")), note);
 }
 

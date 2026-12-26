@@ -71,7 +71,7 @@ export class HqMemoryStore extends Observable {
     this.changed()
   }
 
-  /** Puts a tidy-up back; `refused` lists the files that changed since, and then nothing was put back. */
+  /** Puts a tidy-up back; `refused` lists the files that changed since and were left alone. */
   async undo(id: number) {
     if (this.busy) return
     this.busy = true
