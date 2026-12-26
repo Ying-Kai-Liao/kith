@@ -4,12 +4,22 @@ use crate::agent::acp::{self, AUTH_REQUIRED, Acp, Incoming, RpcError};
 use crate::agent::bot::{Adapter, Instructions};
 use crate::hub::Hub;
 use crate::store::BotConfig;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::json;
+use std::io::{Read, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(180);
+/// The model of the host's background jobs.
+const JOB_MODEL: &str = "haiku";
+/// A test names the command that stands in for [`terminal`]'s Claude, as `KITH_SERVE_HQ_ACP_COMMAND` does for the
+/// host's jobs.
+pub const COMMAND_ENV: &str = "KITH_SERVE_HQ_ONESHOT_COMMAND";
+/// Longer than the host's: a person waits at the terminal, and the job reads whole memory files.
+const TERMINAL_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// What a background job answered, and what it used when the agent says.
 pub struct Reply {
@@ -65,16 +75,16 @@ pub async fn one_shot_plain_within(
 ) -> Result<Reply> {
     let cfg: BotConfig =
         serde_json::from_value(json!({"id": "background", "name": "background", "backend": "claude", "cwd": "/"}))?;
-    run(hub, &cfg, agent, system, user, true, limit).await
+    run(hub, &cfg, agent, JOB_MODEL, system, user, limit).await
 }
 
 async fn run(
     hub: &Arc<Hub>,
     cfg: &BotConfig,
     agent: Option<&str>,
+    model: &str,
     system: &str,
     user: &str,
-    plain: bool,
     limit: Option<Duration>,
 ) -> Result<Reply> {
     let overall = limit.map(|l| tokio::time::Instant::now() + l);
@@ -89,7 +99,7 @@ async fn run(
         (env, api_helper) = crate::agent::bot::background_env(hub, agent, env).await?;
     }
     let mut commands = match std::env::var(crate::agent::hq::ACP_COMMAND_ENV) {
-        Ok(command) if plain && !command.is_empty() => vec![command],
+        Ok(command) if !command.is_empty() => vec![command],
         _ => crate::agent::bot::launch_commands(cfg, |_| {}).await?,
     };
     // Named before the env is handed on, for the message of a refusal to sign in.
@@ -125,7 +135,7 @@ async fn run(
             Instructions::ClaudeMeta => {
                 params["_meta"] = json!({
                     "systemPrompt": system,
-                    "claudeCode": {"options": {"tools": [], "persistSession": false, "settingSources": [], "model": "haiku"}},
+                    "claudeCode": {"options": {"tools": [], "persistSession": false, "settingSources": [], "model": model}},
                 });
                 if let Some(helper) = &api_helper {
                     params["_meta"]["claudeCode"]["options"]["settings"] = json!({"apiKeyHelper": helper});
@@ -177,6 +187,95 @@ async fn run(
     };
     acp.kill().await;
     result.map_err(|e| explain_refusal(&account, e))
+}
+
+/// The login a [`terminal`] job runs on; the default is the terminal's own.
+#[derive(Debug, Default)]
+pub struct Login {
+    /// A named Claude account's `CLAUDE_CONFIG_DIR`.
+    pub config_dir: Option<PathBuf>,
+    /// An API profile's `apiKeyHelper`.
+    pub api_key_helper: Option<String>,
+}
+
+/// One plain Claude call for a command in a terminal, which has no host to ask: `claude -p` with no tools, settings,
+/// MCP servers or saved session, in an empty folder of its own. `command` (a test's) replaces it, run by `sh` with
+/// the prompt on stdin.
+pub fn terminal(model: &str, system: &str, user: &str, login: &Login, command: Option<&str>) -> Result<String> {
+    let cwd = std::env::temp_dir().join(format!("kith-oneshot-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&cwd).context("make the job's folder")?;
+    let result = terminal_in(&cwd, model, system, user, login, command);
+    let _ = std::fs::remove_dir_all(&cwd);
+    result
+}
+
+fn terminal_in(
+    cwd: &Path,
+    model: &str,
+    system: &str,
+    user: &str,
+    login: &Login,
+    command: Option<&str>,
+) -> Result<String> {
+    let (mut cmd, input) = if let Some(command) = command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", command]);
+        (cmd, format!("{system}\n\n---\n\n{user}"))
+    } else {
+        let claude = crate::agent::backends::which("claude").ok_or_else(|| anyhow!("claude is not installed"))?;
+        let mut cmd = Command::new(claude);
+        cmd.args(["-p", "--model", model, "--system-prompt", system, "--output-format", "text"]);
+        cmd.args(["--tools", "", "--setting-sources", "", "--strict-mcp-config"]);
+        cmd.args(["--disable-slash-commands", "--no-session-persistence"]);
+        if let Some(helper) = &login.api_key_helper {
+            cmd.args(["--settings", &json!({"apiKeyHelper": helper}).to_string()]);
+        }
+        (cmd, user.to_owned())
+    };
+    cmd.current_dir(cwd).envs(crate::agent::own_memory::ENV.iter().copied()).env_remove("CLAUDECODE");
+    // The default login's keys would win over the account's own.
+    if login.config_dir.is_some() || login.api_key_helper.is_some() {
+        for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+            cmd.env_remove(key);
+        }
+    }
+    if let Some(dir) = &login.config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut stdin = child.stdin.take().context("no stdin")?;
+    let mut stdout = child.stdout.take().context("no stdout")?;
+    let mut stderr = child.stderr.take().context("no stderr")?;
+    let feed = std::thread::spawn(move || {
+        // A command that exits without reading it all says why on its own.
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let drain = |pipe: &mut dyn Read| {
+        let mut text = String::new();
+        let _ = pipe.read_to_string(&mut text);
+        text
+    };
+    let out = std::thread::spawn(move || drain(&mut stdout));
+    let err = std::thread::spawn(move || drain(&mut stderr));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > TERMINAL_TIMEOUT {
+            child.kill()?;
+            child.wait()?;
+            bail!("the model did not answer in time");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = feed.join();
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if !status.success() {
+        let said = if err.trim().is_empty() { &out } else { &err };
+        bail!("the model call failed ({status}): {}", said.trim().chars().take(600).collect::<String>());
+    }
+    Ok(out)
 }
 
 /// An agent that answers "Authentication required" says nothing of which login it was run on: the error gets the

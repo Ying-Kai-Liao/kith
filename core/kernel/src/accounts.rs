@@ -748,7 +748,7 @@ pub fn main_json(ctx: &Ctx<'_>, agent: &str) -> J {
 // --- launch -------------------------------------------------------------------------------------------------------------
 
 /// The apiKeyHelper command: prints the key on demand, run by Claude Code, so the key never passes through us.
-fn api_helper(ctx: &Ctx<'_>, agent: &str, name: &str) -> String {
+pub fn api_helper(ctx: &Ctx<'_>, agent: &str, name: &str) -> String {
     let auth = ctx.kernel.join("bin").join("kith-auth");
     let profile = format!("anthropic/{name}");
     [
