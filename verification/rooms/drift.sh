@@ -58,8 +58,8 @@ set -euo pipefail
 # RoomsRename: a post still goes under the open stay it was checked against; no join, leave or removal of a stay changed.
 # RoomJobs: none of its files changed. RoomGrants: nothing changed reads KITH_ROOM_AUTHOR, a grant or a seat's level.
 # The read marker and the unread count are not modelled; both count only lines from the person's own stay.
-# Moved 2026-12-27 to the host send record (#2195) merged with main at 8ff45edaa. run.sh: no model file changed; main's run is
-# batch PR #2319's CI, every row as expected.
+# Moved 2026-12-27 to the host send record (#2195) merged with main at 8ff45edaa. run.sh: no model file changed but for a
+# header comment in SendRecord.tla; main's run is batch PR #2319's CI, every row as expected.
 # SendRecord read against sendrec.rs and its calls: a person's message goes starting (with the sent mark), sending (before the
 # write), received (first sign), cleared at the visible end; a restart shows notSent or maybeSent and resumes only from received;
 # a retry is a compare-and-set that waits for the old engine (its `pending` record stands for the model's one-step Retry: a
