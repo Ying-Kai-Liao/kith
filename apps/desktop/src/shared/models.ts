@@ -317,6 +317,8 @@ export interface EntryData {
   /** user: queued | sent | cancelled | failed · tool: pending | in_progress | completed | failed · permission: pending | answered | cancelled | expired */
   status?: string
   clientNonce?: string
+  /** user, failed: the host holds this message for `retrySend` (shared/held-send.ts). `state` is open; `text` is what to show. */
+  send?: { state: string; text: string; group: string }
   /** user: who prompted it, as the host stamps it for the owner's views (absent on older data and for invitees): app | terminal (the owner) | manager | schedule | agent | person. `name` is an id. */
   prompter?: { kind: string; name?: string }
   /** user, queued: what the message waits for. `terminal`: a terminal holds the thread and it goes out when it lets go. */
