@@ -10,8 +10,9 @@
                                                   model the thread did (-H / -m override). Refuses a name that is taken.
                                                   -e writes the agent's effort: (never taken from the ledger: without -e the agent
                                                   stays on the default). Carried: low to max, and a level its engine (not Claude)
-                                                  reported to the app. A level only some other engine reported is left out, and the
-                                                  output says so. Refused: anything else.
+                                                  reported to the app. Any other plain word is left out, and the output says so (the
+                                                  engine may have stopped reporting it since the chat started). Refused: a value
+                                                  that is not a plain word.
 
 `kith scratch` itself (a new thread each time, -H / -m per chat, --resume keeps a thread's engine and model unless they
 are given again) is bin/kith. Called as `kith-scratch AGENT keep|thread ...` by bin/kith, only for the built-in.
@@ -61,7 +62,7 @@ def engine_levels():
             return {}
         rows = host.execute("SELECT k, v FROM kv WHERE k LIKE 'engine-effort:%'").fetchall()
         return {k.split(':', 1)[1]: json.loads(v) for k, v in rows}
-    except Exception:  # noqa: BLE001 — only EFFORTS is known then
+    except Exception:  # noqa: BLE001 — only EFFORTS is carried then
         return {}
 
 
@@ -143,9 +144,6 @@ def keep(argv):
     # Before kith-new: a value refused later would leave a half-made agent behind.
     if effort is not None and not LEVEL.fullmatch(effort):
         fail(f'effort {effort!r} is not a level', 2)
-    reported = engine_levels() if effort else {}
-    if effort and effort not in EFFORTS and not any(effort in levels for levels in reported.values()):
-        fail(f'effort {effort!r} is not one of {", ".join(EFFORTS)}, and no engine reported it', 2)
     # Refuse a taken name first and plainly (scratch included: the built-in is an agent too).
     listed = json.loads(run(['kith-pkg', 'list', '--json']).stdout or '{}')
     if name in listed or (paths()['KITH_AGENTS'] / name).exists():
@@ -156,10 +154,11 @@ def keep(argv):
     model = flags['-m'] or flags['--model'] or info['model']
     if model and harness != 'claude' and CLAUDE_MODEL.match(model):
         model = None   # a Claude model means nothing to another harness: its default answers
-    # A level of another engine must not fail the keep: the agent is made on the default, and the output says why.
+    # A level the engine is not known to have must not fail the keep: the agent is made on the default, and the output
+    # says why.
     not_carried = None
-    if effort and effort not in EFFORTS and (harness == 'claude' or effort not in reported.get(harness, ())):
-        not_carried = f'effort {effort} was not carried: {harness} has no such level, so {name} uses the default'
+    if effort and effort not in EFFORTS and (harness == 'claude' or effort not in engine_levels().get(harness, ())):
+        not_carried = f'effort {effort} was not carried: {harness} is not known to have it, so {name} uses the default'
         effort = None
     desc, text = describe(info['summary']), draft(info['summary'])
     with tempfile.NamedTemporaryFile('w', suffix='.md') as f:

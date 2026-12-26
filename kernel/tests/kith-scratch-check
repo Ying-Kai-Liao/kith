@@ -151,8 +151,9 @@ tag t-effort haiku claude high
 OUT=$("$KITH" scratch keep t-effort plain-pal --json 2>/dev/null); rc=$?
 check "keep without -e: the ledger's effort is not carried" "[ $rc = 0 ] && ! grep -q '^effort:' '$KITH_HOME/agents/plain-pal/role/agent.md'"
 fi
-"$KITH" scratch keep t-claude bad-pal -e extreme >/dev/null 2>"$T/err"; rc=$?
-check "keep -e extreme (no list, no engine has it) is refused and makes nothing" "[ $rc = 2 ] && grep -q 'effort .* is not one of' '$T/err' && [ ! -e '$KITH_HOME/agents/bad-pal' ]"
+# No engine-effort record yet (the host has reported nothing): an engine's own level cannot be vouched for.
+OUT=$("$KITH" scratch keep t-codex unrecorded-pal -e ultra --json 2>/dev/null); rc=$?
+check "keep -e ultra with no host record: kept on the default, and says why" "[ $rc = 0 ] && is '\"effort\" in d' False && is '\"ultra was not carried\" in d[\"effort_not_carried\"]' True && ! grep -q '^effort:' '$KITH_HOME/agents/unrecorded-pal/role/agent.md'"
 n=0
 for bad in 'high;rm' 'two words' 'a/b' '-x' ''; do
   n=$((n + 1))
@@ -180,6 +181,8 @@ check "a codex-only level is left out of a run on Claude" "is 'd.get(\"effort\")
 check "kith set effort still writes only Kith's own levels" "[ $rc = 2 ]"
 "$KITH" ultra-pal set harness claude >/dev/null 2>"$T/err"; rc=$?
 check "set harness claude drops an effort Claude lacks" "[ $rc = 0 ] && ! grep -q '^effort:' '$U'"
+OUT=$("$KITH" scratch keep t-codex gone-pal -e extreme 2>/dev/null); rc=$?
+check "keep -e of a level the engine no longer reports: kept on the default, and the text output says why" "[ $rc = 0 ] && echo \"\$OUT\" | grep -q 'Note: effort extreme was not carried' && ! grep -q '^effort:' '$KITH_HOME/agents/gone-pal/role/agent.md'"
 OUT=$("$KITH" scratch keep t-claude claude-ultra-pal -e ultra --json 2>/dev/null); rc=$?
 check "keep -e ultra of a Claude chat: kept on the default, and says why" "[ $rc = 0 ] && is '\"effort\" in d' False && is '\"ultra was not carried\" in d[\"effort_not_carried\"]' True && ! grep -q '^effort:' '$KITH_HOME/agents/claude-ultra-pal/role/agent.md'"
 
