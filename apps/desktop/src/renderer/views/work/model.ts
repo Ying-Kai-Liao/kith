@@ -91,7 +91,7 @@ export function addHandoffs(groups: WorkGroup[], handoffs: HandoffInProject[]): 
 export type WorkEntry = { kind: 'topic'; item: WorkRowItem } | { kind: 'handoff'; item: HandoffItem }
 
 const turnOf = (e: WorkEntry) => (e.kind === 'topic' ? yourTurn(e.item.topic) : e.item.peek.state === 'needsYou')
-const atOf = (e: WorkEntry) => (e.kind === 'topic' ? e.item.topic.updatedAt : (e.item.peek.answeredMs ?? e.item.peek.startedMs))
+const atOf = (e: WorkEntry) => (e.kind === 'topic' ? e.item.topic.updatedAt : handoffAt(e.item.peek))
 
 /** A group's topics and handoffs together: your turn first, then the newest; a tie keeps topics before handoffs. */
 export function groupEntries(g: WorkGroup): WorkEntry[] {
@@ -114,19 +114,130 @@ export type RowState =
   | { kind: 'working'; live: string; line: string }
   | { kind: 'turn'; line: string }
   | { kind: 'done'; line: string }
+  | { kind: 'stale'; line: string }
   | { kind: 'idle'; line: string }
+
+const DAY = 86_400_000
 
 /** A PR topic whose stops have all landed. */
 const landed = (t: Topic) => t.stops.length > 0 && t.stops.every((s) => s.state === 'merged')
 
 /**
- * The state a row shows: your turn when the topic has an ask (the ask is its line), working when an agent of it is at
- * work now (`workingNames`, from the stores), done when every PR of it merged, else just the last line.
+ * The day an old ask was asked, as its row says it. The host gives no time for the ask, only the topic's: one that
+ * moved in the last three days can't date the ask (a stale ask is older than that), so it says "earlier".
  */
-export function rowState(t: Topic, workingNames: string[]): RowState {
+function askedWord(at: number, now: number): string {
+  if (now - at < 3 * DAY) return 'earlier'
+  const start = new Date(now).setHours(0, 0, 0, 0)
+  // The sentence is English, so the day is too.
+  return new Date(at).toLocaleDateString('en-US', at >= start - 6 * DAY ? { weekday: 'long' } : { day: 'numeric', month: 'short' })
+}
+
+/**
+ * The state a row shows: your turn when the topic has an ask (the ask is its line), working when an agent of it is at
+ * work now (`workingNames`, from the stores), done when every PR of it merged, an ask over three days old as
+ * "Asked Monday: …" (not your turn, not counted), else just the last line.
+ */
+export function rowState(t: Topic, workingNames: string[], now = Date.now()): RowState {
   const last = t.lastLine ?? ''
   if (t.ask) return { kind: 'turn', line: t.ask.text }
   if (workingNames.length) return { kind: 'working', live: liveWord(workingNames), line: last }
   if (landed(t)) return { kind: 'done', line: last }
+  if (t.staleAsk) return { kind: 'stale', line: `Asked ${askedWord(t.updatedAt, now)}: ${t.staleAsk}` }
   return { kind: 'idle', line: last }
+}
+
+/** A handoff is on Work only while it needs the owner or is being worked on; sent, done and stopped stay in the asking chat. */
+export const handoffShows = (p: Peek) => p.state === 'needsYou' || p.state === 'working'
+
+/** A handoff's row state; `name` is the receiving agent. A tool row the worker is on is never shown, only its words. */
+export function handoffState(p: Peek, name: string): RowState {
+  const said = p.live?.kind === 'text' ? p.live.text : ''
+  return p.state === 'needsYou' ? { kind: 'turn', line: said || `${name} needs you` } : { kind: 'working', live: liveWord([name]), line: said }
+}
+
+export const handoffTitle = (p: Peek, name: string) => p.brief?.split('\n').find((l) => l.trim()) ?? `Handoff to ${name}`
+export const handoffAt = (p: Peek) => p.answeredMs ?? p.startedMs
+
+/** A done topic leaves Work a day after it finished. The host gives no finish time, so the topic's last change stands for it. */
+export const expired = (t: Topic, now: number) => !t.ask && landed(t) && now - t.updatedAt > DAY
+
+/** Rows a project shows on Work: fewer under a glance, which stands in for the rest (iPhone's `homeLimit`, `boundLimit`). */
+export const HOME_LIMIT = 6
+export const BOUND_LIMIT = 3
+
+/** A group as Work draws it: the rows it shows and the "N topics" of its header. */
+export interface BoardGroup {
+  project: { id: string; name: string } | null
+  glance: WorkGroup['glance']
+  entries: WorkEntry[]
+  count: number
+}
+
+/**
+ * What Work draws from the merged groups (iPhone's `WorkBoard.home`): projects with an ask first, then the newest,
+ * "Not in a project" last; rows your turn first, then newest, six (three under a glance). A group with nothing left
+ * to show is left out. A project's count is all its topics, the ones its page lists; "Not in a project" has no page,
+ * so it counts the ones still on Work.
+ */
+export function workBoard(groups: WorkGroup[], now = Date.now()): BoardGroup[] {
+  const out: (BoardGroup & { asked: boolean; newest: number })[] = []
+  for (const g of groups) {
+    const handoffs = g.handoffs.filter((h) => handoffShows(h.peek))
+    const all = groupEntries({ ...g, rows: g.rows.filter((r) => !expired(r.topic, now)), handoffs })
+    if (!all.length) continue
+    out.push({
+      project: g.project,
+      glance: g.glance,
+      entries: all.slice(0, g.glance.length ? BOUND_LIMIT : HOME_LIMIT),
+      count: g.project ? g.rows.length + handoffs.length : all.length,
+      asked: turnOf(all[0]),
+      newest: Math.max(...all.map(atOf)),
+    })
+  }
+  return out
+    .sort((a, b) => Number(!a.project) - Number(!b.project) || Number(b.asked) - Number(a.asked) || b.newest - a.newest)
+    .map(({ asked: _asked, newest: _newest, ...g }) => g)
+}
+
+/** One owned computer's last read of Work, as the page speaks of it. */
+export interface ComputerRead {
+  id: string
+  name: string
+  device?: string | null
+  /** It has answered at least once (a host without Work counts, with nothing to show). */
+  answered: boolean
+  /** Its latest read didn't come back. */
+  failed: boolean
+  /** The last good read, in the app's clock. */
+  readAt: number | null
+}
+
+export type WorkPhase = 'loading' | 'down' | 'empty' | 'list'
+
+/**
+ * What the page is: rows when there are any; the centred "didn't answer" when nothing was ever read and every computer
+ * is silent; loading while none has answered; else empty.
+ */
+export function workPhase(reads: ComputerRead[], groups: number): WorkPhase {
+  if (groups) return 'list'
+  if (!reads.length || reads.some((r) => r.answered)) return 'empty'
+  return reads.every((r) => r.failed) ? 'down' : 'loading'
+}
+
+/** "designer, coder and Jasmine", four at most. */
+export function nameList(names: string[]): string {
+  if (names.length > 4) return `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '')
+}
+
+/** The footer's words for what the computers left out; null when they left out nothing. */
+export function notShownWords(counts: { agentRunsWithoutYou: number; smallChats: number }[]): string | null {
+  const runs = counts.reduce((n, c) => n + c.agentRunsWithoutYou, 0)
+  const small = counts.reduce((n, c) => n + c.smallChats, 0)
+  const parts = [
+    runs ? `${runs} agent ${runs === 1 ? 'run' : 'runs'} without you` : '',
+    small ? `${small} small ${small === 1 ? 'chat' : 'chats'}` : '',
+  ].filter(Boolean)
+  return parts.length ? `Not shown: ${parts.join(' · ')}` : null
 }

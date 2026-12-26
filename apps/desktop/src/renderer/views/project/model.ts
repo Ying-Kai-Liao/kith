@@ -33,6 +33,17 @@ export function agoWord(at: number, now = Date.now()): string {
   return `${Math.floor(d / DAY)} d ago`
 }
 
+/** How long ago a topic moved, at a glance, on Work and the project page, in iPhone's words (`WorkTime.ago`): "now", "40m", "3h", "2d", "4 wk". */
+export function ago(at: number, now = Date.now()): string {
+  if (!at) return ''
+  const d = Math.max(0, now - toMs(at))
+  if (d < 60_000) return 'now'
+  if (d < HOUR) return `${Math.floor(d / 60_000)}m`
+  if (d < DAY) return `${Math.floor(d / HOUR)}h`
+  if (d < 14 * DAY) return `${Math.floor(d / DAY)}d`
+  return `${Math.floor(d / (7 * DAY))} wk`
+}
+
 /** Older than the section's `freshFor`. A section without both numbers is never stale. */
 export const isStale = (s: Pick<Section, 'at' | 'freshFor'>, now = Date.now()) =>
   s.at != null && s.freshFor != null && now - toMs(s.at) > toMs(s.freshFor)

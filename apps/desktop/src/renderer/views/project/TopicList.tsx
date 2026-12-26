@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { LiveBot } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import type { BotStore } from '../../store/bot-store'
-import { rowTime } from '../crew/row-time'
-import { faceOfBot } from './agents'
+import { rowState } from '../work/model'
+import { Row, rowFacts } from '../work/Row'
 import { groupTopics, limitGroups, PAGE_SIZE, type Topic } from './model'
 
 /** A topic and the computer that holds it. */
@@ -12,27 +11,11 @@ export interface TopicItem {
   store: BotStore
 }
 
-/** One topic: the face of the agent that spoke last, its title, the open question or the last line, the time. Desktop list scale: face 40, 15, 13, 12. */
-export function TopicRow({ item, open }: { item: TopicItem; open: (item: TopicItem) => void }) {
+/** One topic of a project, drawn as Work draws it. */
+export function TopicRow({ item, open, now }: { item: TopicItem; open: (item: TopicItem) => void; now?: number }) {
   const { topic, store } = item
-  const bot = [...topic.agents].reverse().map((id) => store.bots.get(id)).find((b) => !!b)
-  const face = bot ? faceOfBot(bot) : undefined
-  const line = topic.ask?.text ?? topic.lastLine ?? ''
-  return (
-    <button className="pj-topic press" onClick={() => open(item)}>
-      <span className="pj-topic-face">{face ? <LiveBot face={face.face} color={face.color} size={40} id={bot!.id} animated={false} /> : <i className="pj-topic-blank" />}</span>
-      <span className="pj-topic-text">
-        <b>{topic.title}</b>
-        {line ? (
-          <small>
-            {topic.ask ? <i className="pj-dot" aria-label="Your turn" /> : null}
-            {line}
-          </small>
-        ) : null}
-      </span>
-      <time>{rowTime(topic.updatedAt)}</time>
-    </button>
-  )
+  const f = rowFacts(store, topic)
+  return <Row title={topic.title} bot={f.bot} tint={f.tint} state={rowState(topic, f.working, now)} at={topic.updatedAt} now={now} onOpen={() => open(item)} />
 }
 
 /**
@@ -55,7 +38,7 @@ export function TopicList({ items, open, now = Date.now() }: { items: TopicItem[
       {cut.map((g) => (
         <section key={g.title} className="pj-group">
           <h3 className="pj-group-title">{g.title}</h3>
-          {g.topics.map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={open} />)}
+          <div className="wk-rows">{g.topics.map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={open} now={now} />)}</div>
         </section>
       ))}
       {total > shown ? <button className="pj-more press" onClick={() => setShown(shown + PAGE_SIZE)}>Load more topics</button> : null}
