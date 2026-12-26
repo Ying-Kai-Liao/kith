@@ -71,6 +71,7 @@ if [ -n "$WINDOWS" ]; then
   #   kith_paths.py                         `kith kernel paths` (P1-7, done); deleted P5-3
   #   kith_settings.py                      `kith kernel settings` for the set verbs; reads P1-13; deleted P5-3
   #   kith_accounts.py                      `kith account`; chain verbs nothing on Windows yet (P1-14); deleted P5-3
+  #   kith_pkg_github.py                    kith-pkg's share/publish/market/search; nothing on Windows yet (P4-2)
   #   kith_guard.py                         Rust launch/judge.rs (P1-8, done); deleted P5-3
   #   kith_readfence.py                     `kith kernel readfence`; deleted P1-18
   #   kith_toolfence.py, kith_webfence.py   `kith kernel toolfence`

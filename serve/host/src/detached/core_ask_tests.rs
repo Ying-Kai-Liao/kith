@@ -374,3 +374,19 @@ fn nothing_from_a_computer_starts_while_the_pairings_are_unsettled() {
     assert_eq!(names, ["local", "older-core-without-the-field"]);
     assert_eq!(super::unsettled_held_back(turns, true).len(), 3);
 }
+
+#[test]
+fn engine_of_reads_the_turn_first_only_when_it_is_not_claude() {
+    let rows: [(&str, Option<&str>, &str); 7] = [
+        ("codex", Some("qwen"), "codex"),
+        ("claude", Some("qwen"), "qwen"),
+        ("Claude-Code", Some("codex"), "codex"),
+        ("", Some("codex"), "codex"),
+        ("claude", Some("claude"), "claude"),
+        ("claude", None, "claude"),
+        ("qwen", None, "qwen"),
+    ];
+    for (turn, harness, runs) in rows {
+        assert_eq!(engine_of(&serde_json::json!({"engine": turn}), harness), runs, "{turn} {harness:?}");
+    }
+}

@@ -738,7 +738,7 @@ pub const FEED_MCP: &str = ".permit.mcp.json";
 /// Only an owner's own codex task: not a terminal, not a run another run started (its `KITH_ASK_*` are dropped, plan.rs), and
 /// not a guest (codex refuses those).
 fn feed_wanted(harness: &str, owner: bool, nested: bool, task: bool) -> bool {
-    task && harness == "codex" && owner && !nested
+    task && crate::engines::takes_feed_entry(harness) && owner && !nested
 }
 
 /// What `codex_feed` did: whether the entry file is written, and the token this launch issued (not one the host gave).
