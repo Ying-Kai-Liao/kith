@@ -28,6 +28,7 @@ import { confirmMessage, confirmTitle, heldIcon, heldRowOf, stoppedDivider } fro
 import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
 import { AnsweredBy } from './AnsweredBy'
+import { RoutineLine } from './RoutineLine'
 import { contextLine } from './context-hint'
 import { groupReactions } from './reaction-groups'
 import { FoldedPill } from './FoldedCard'
@@ -139,6 +140,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
           <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
           <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
+            <RoutineLine entry={entry} />
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
             <FollowUpChips entry={entry} />

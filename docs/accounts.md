@@ -140,6 +140,13 @@ marks replace the host's own (a limit met after the read began is kept until the
 the host does not run an account that is out: it tells the user which are out and when the first is back (the kernel's own
 runs start the first one anyway). A pin with `only` that is out is a chain of one, so it runs, as in the kernel.
 
+**Background runs.** Tidying, thread summaries and catch-up run only on Claude, whatever harness the agent's turns are
+on: the first Claude account that is ready and not out, under the same limit rules. Which accounts they may use:
+a pin with `only` is that account alone; an agent with its own `accounts` list uses the Claude accounts in it; else the
+Claude accounts in the agent's order, then the shared set's others, whatever cross-harness says (that switch only says
+whether the agent's own turns may change engine); with no shared set, the default `claude` login. A `settings.json`
+that can't be used adds none beyond the chain's. With no account to run on, the run fails and says why.
+
 With a kith that has no `--accounts-json` the host reads `--backups-json` and keeps its own `backups.json` (the kernel reads
 it live) as before. With one that has it, the host writes no `backups.json`; an old file is still honoured by the kernel until
 its marks expire or are cleared. The host does not push usage readings (`kith account usage`).

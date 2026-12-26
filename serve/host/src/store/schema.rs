@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 39;
+pub(super) const SCHEMA: i64 = 40;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -53,6 +53,8 @@ pub(super) const SCHEMA: i64 = 39;
 /// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1). Retired by people share: the table stays, nothing writes or reads it.
 /// 39: what each invite made (`invite_made`): the grants the person did not have, and whether it made the person, so that
 /// cancelling it, or its expiring, unused takes exactly that back. An invite from before has no row and takes nothing back.
+/// 40: group routines (`room_routines`, `room_routine_runs`, designs/2026-12-23-group-routines): a room's scheduled task for one
+/// of its roles, and each slot it fired. Here, never in an agent's jobs.json, so no older reader can run one as the owner.
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -115,12 +117,33 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_36(c)?;
     migrate_37(c)?;
     migrate_38(c)?;
-    migrate_39(c)
+    migrate_39(c)?;
+    migrate_40(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 40: group routines (see [`migrate`]). One routine belongs to one room; a run is one slot of it (`UNIQUE(routine, slot)`, so a
+/// slot is never fired twice), in one of the states queued, running, done, failed, skipped, stopped, interrupted.
+fn migrate_40(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS room_routines(
+            id TEXT PRIMARY KEY, room TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, task TEXT NOT NULL,
+            trigger TEXT NOT NULL, timeout_s INTEGER NOT NULL DEFAULT 600, paused INTEGER NOT NULL DEFAULT 0,
+            next_at INTEGER, told_empty INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS room_routines_room ON room_routines(room);
+         CREATE TABLE IF NOT EXISTS room_routine_runs(
+            id TEXT PRIMARY KEY, routine TEXT NOT NULL, slot INTEGER NOT NULL, state TEXT NOT NULL, agent TEXT, entry TEXT,
+            detail TEXT, owed_tell INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, UNIQUE(routine, slot));
+         CREATE INDEX IF NOT EXISTS room_routine_runs_state ON room_routine_runs(state);
+         INSERT INTO kv(k, v) VALUES('schema', '40') ON CONFLICT(k) DO UPDATE SET v = '40';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 39: `invite_made` (see [`migrate`]).
 fn migrate_39(c: &Connection) -> Result<()> {

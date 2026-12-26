@@ -71,7 +71,7 @@ mod invite_rooms_tests;
 pub(crate) mod invite_undo;
 mod kith_info;
 mod kith_new;
-mod kith_schedules;
+pub(crate) mod kith_schedules;
 pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;

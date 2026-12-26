@@ -511,6 +511,110 @@ export KITH_BIN=$T/bin/kith-fake-host
 rm -rf "$KITH_STATE/projects.json" "$KITH_STATE/projects/shop" "$KITH_HOME/notes" "$T/side" "$KITH_HOME/$VF/sub"
 "$AUTH" person visitor --rm >/dev/null 2>&1
 
+# --- A link must not hide that the working folder is too wide: the rule compares real paths too, by whole parts -------------
+ln -s "$T" "$T/above"                # a folder that holds the Kith folder, through a link
+ln -s "$HOME" "$T/homelink"
+mkdir -p "$KITH_HOME-old" "$T/plain" "$T/people/me"
+# wide KITH_FOLDER WORK_DIR: where a guest's run from WORK_DIR works (from the real Kith folder) and whether it was told why.
+wide() { (cd "$2" && KITH_HOME=$1 KITH_PERSON=guest "$KITH" echo --launch-json 2>"$T/wide.err") | python3 -c '
+import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(sys.stdin)["cwd"]), os.path.realpath(sys.argv[1])))' "$KITH_HOME"
+  grep -c 'wider than a guest may read' "$T/wide.err"; }
+own=agents/echo/files/people/guest
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+expect "$lname: Kith folder through a link, the work dir by its real path: moved" "$(echo $(wide "$T/linkhome" "$KITH_HOME"))" "$own 1"
+expect "$lname: a link to the work dir: moved" "$(echo $(wide "$KITH_HOME" "$T/linkhome"))" "$own 1"
+expect "$lname: a link to a folder that holds the Kith folder: moved" "$(echo $(wide "$KITH_HOME" "$T/above"))" "$own 1"
+expect "$lname: the home folder through a link: moved" "$(echo $(wide "$KITH_HOME" "$T/homelink"))" "$own 1"
+expect "$lname: the folder the home folder lies in: moved" "$(echo $(export HOME=$T/people/me; wide "$KITH_HOME" "$T/people"))" "$own 1"
+expect "$lname: a folder with a similar name: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME-old"))" "../$(basename "$KITH_HOME")-old 0"
+expect "$lname: a folder that holds none of the run's: stays" "$(echo $(wide "$T/linkhome" "$T/plain"))" "../plain 0"
+expect "$lname: their own files under another spelling: stays" "$(echo $(wide "$T/linkhome" "$KITH_HOME/$own"))" "$own 0"
+expect "$lname: owner, a link to the Kith folder: works where it was started" "$(cd "$T/linkhome" && "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,os,sys; print(os.path.realpath(json.load(sys.stdin)["cwd"]))' 2>/dev/null)" "$KITH_HOME"
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$KITH_HOME-old" "$T/plain" "$T/people" "$T/above" "$T/homelink"
+
+# --- A guest in a granted project that holds the agent folders, launched as the app's host launches it --------------------
+# `-p <project>`, the guest's 1:1 room, the Kith home through a link, the working folder by its real path. The run works in
+# their own files folder, and the other folders stay closed. Each path is tried on the profile the run gets: on macOS with
+# real reads and writes under sandbox-exec (planted dummy files), elsewhere from the lists alone, as the row's name says.
+# The profile is our reading of those lists (the narrower path wins; also tried with every allowRead over every deny);
+# Claude Code builds its own, and may make its start folder writable, so writes are tried with that added too.
+G=$T/granted
+mkdir -p "$G/agents/echo/role" "$G/agents/echo/files/people/guest" "$G/agents/echo/files/people/other" "$G/agents/other/role" \
+  "$G/agents/other/memory" "$G/agents/other/files" "$G/state/projects/dev" "$G/state/secrets" "$G/state/logs"
+cp "$KITH_HOME/agents/echo/role/agent.md" "$G/agents/echo/role/"; cp "$KITH_HOME/agents/other/role/agent.md" "$G/agents/other/role/"
+printf '{"projects":{"dev":{"remotes":[],"paths":["%s"]}}}\n' "$G" > "$G/state/projects.json"
+ln -s "$G" "$T/grantedlink"
+cat > "$T/box.py" <<'PY'
+import json, os, re, subprocess, sys
+launch, how, *paths = sys.argv[1:]
+j = json.load(open(launch))
+s = j["settings"]; s = json.load(open(s)) if isinstance(s, str) else s
+fs, perms = s["sandbox"]["filesystem"], s["permissions"]
+def rules(kind, tool):   # "Read(//a/**)" -> /a
+    return [r[len(tool) + 2:-1].removesuffix("/**") for r in perms.get(kind, []) if r.startswith(tool + "(//")]
+def regex(p):
+    out = re.sub(r"\*\*/|\*\*|\*|[^*]+", lambda m: {"**/": "(.*/)?", "**": ".*", "*": "[^/]*"}.get(m[0]) or re.escape(m[0]), p)
+    return "^" + out + "(/.*)?$"
+def match(p):
+    return '(regex #"%s")' % regex(p) if "*" in p else '(subpath "%s")' % p
+def under(path, p):
+    return bool(re.match(regex(p), path)) if "*" in p else path == p or path.startswith(p.rstrip("/") + "/")
+reads = [(p, "deny") for p in fs["denyRead"] + rules("deny", "Read")] + [(p, "allow") for p in fs["allowRead"]]
+# the narrower path wins, and at one path the allow; "allow-wins": any allow over any deny
+narrower = sorted(reads, key=lambda r: (r[0].rstrip("/").count("/"), r[1] == "allow"))
+allow_wins = sorted(reads, key=lambda r: r[1] == "allow")
+writes = fs["allowWrite"] + rules("allow", "Edit")
+if "start-folder" in how:
+    writes += [j["cwd"], os.path.realpath(j["cwd"])]
+no_writes = fs["denyWrite"] + rules("deny", "Edit")
+ordered = allow_wins if "allow-wins" in how else narrower
+def listed(path, op):
+    if op == "read":
+        hits = [kind for p, kind in ordered if under(path, p)]
+        return bool(hits) and hits[-1] == "allow"
+    return any(under(path, p) for p in writes) and not any(under(path, p) for p in no_writes)
+profile = ["(version 1)", "(allow default)", '(deny file-read-data (subpath "/"))', '(allow file-read-data (literal "/"))']
+profile += ["(%s file-read-data %s)" % (kind, match(p)) for p, kind in ordered if not (p == "/" and kind == "deny")]
+profile += ['(deny file-write* (subpath "/"))'] + ["(allow file-write* %s)" % match(p) for p in writes]
+profile += ["(deny file-write* %s)" % match(p) for p in no_writes] + ['(allow file-write* (literal "/dev/null"))']
+def real(path, op):
+    cmd = ["/bin/cat", path] if op == "read" else ["/bin/sh", "-c", 'echo tried >> "$1"', "sh", path]
+    r = subprocess.run(["/usr/bin/sandbox-exec", "-p", "\n".join(profile)] + cmd, capture_output=True, text=True)
+    if r.returncode and "Operation not permitted" not in r.stderr:
+        sys.exit("the probe itself failed: " + r.stderr)
+    return not r.returncode
+for path in paths:
+    path = os.path.realpath(path)
+    print(*["open" if (real if "real" in how else listed)(path, op) else "closed" for op in ("read", "write")])
+PY
+how=lists seen="from the lists (no sandbox-exec)"
+[ "$(uname)" != Darwin ] || { how=real; seen="sandbox-exec, a real attempt"; }
+for launcher in "$T/bin/kith-fake-host" ${PROGRAM:+"$PROGRAM"}; do
+lname=script; [ "$launcher" = "$T/bin/kith-fake-host" ] || lname=program
+export KITH_BIN=$launcher
+(cd "$G" && env -u KITH_STATE KITH_HOME="$T/grantedlink" KITH_PERSON=guest KITH_ROOM=1:1:echo:guest KITH_VIA=serve \
+  "$KITH" echo -p dev --launch-json 2>"$T/granted.err") > "$T/granted.json"
+expect "$lname: guest in a granted project that holds the agent folders: works in their own files folder" "$(python3 -c 'import json,os,sys; print(os.path.relpath(os.path.realpath(json.load(open(sys.argv[1]))["cwd"]), sys.argv[2]))' "$T/granted.json" "$G")" "agents/echo/files/people/guest"
+mkdir -p "$HOME/.config/kith"
+for target in "another agent's memory:$G/agents/other/memory/MEMORY.md:closed" "another agent's files:$G/agents/other/files/report.md:closed" \
+  "another person's files:$G/agents/echo/files/people/other/private.txt:closed" "the state folder:$G/state/user.md:closed" \
+  "a secrets folder under the state folder:$G/state/secrets/key:closed" "the secrets folder:$HOME/.config/kith/dummy:closed" \
+  "their own files:$G/agents/echo/files/people/guest/own.txt:open"; do
+  IFS=: read -r what file want <<< "$target"
+  for mode in "$how" "$how start-folder" "$how allow-wins"; do
+    note=""; case $mode in *start-folder) note=", start folder writable too" ;; *allow-wins) note=", every allow over every deny" ;; esac
+    echo dummy > "$file"
+    expect "$lname: granted project, $what: read and write $want ($seen$note)" "$(python3 -I "$T/box.py" "$T/granted.json" "$mode" "$file" 2>&1)" "$want $want"
+  done
+done
+done
+export KITH_BIN=$T/bin/kith-fake-host
+rm -rf "$G" "$T/grantedlink" "$T/box.py" "$T/granted.json" "$T/granted.err" "$HOME/.config/kith/dummy"
+
 # --- The real thing (KITH_REAL_SANDBOX=1, macOS, a logged-in claude): a guest run under Claude Code's own sandbox ------------
 # Everything above reads the generated JSON; this runs a real `claude -p` as the guest (the model is told to run one probe
 # script) and checks what the OS let the shell do. Throwaway KITH_HOME / KITH_STATE; the real home folder is only the
