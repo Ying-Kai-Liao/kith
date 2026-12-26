@@ -1,21 +1,19 @@
 import type { Bot } from './models.ts'
 
 /**
- * Quick chat: a new thread with Kith's built-in `scratch` agent. The engine and model are picked per chat and kept
- * by the host for that thread alone.
+ * Quick chat: a new thread with Kith's built-in `scratch` agent. The engine, model and effort are picked per chat and
+ * kept by the host for that thread alone.
  */
 
 export interface QuickEngineOption {
   id: string
   label: string
+  /** The ACP registry id, which names the engine's logo; absent for one outside the registry. */
+  registry?: string
 }
 
-/** What the picker shows when `kith engines --json` can't be read: scratch's own, Claude and Codex. */
-export const QUICK_ENGINES: QuickEngineOption[] = [
-  { id: '', label: 'Default' },
-  { id: 'claude', label: 'Claude' },
-  { id: 'codex', label: 'Codex' },
-]
+/** Scratch's own engine, first in the list. */
+const OWN: QuickEngineOption = { id: '', label: 'Default' }
 
 /**
  * The picker's engines from `kith engines --json`: the ones installed on the computer that have an ACP mode, in the
@@ -28,21 +26,23 @@ export function parseQuickEngines(raw: unknown): QuickEngineOption[] {
   if (!known.some((r) => Array.isArray(r.acp))) throw new Error('this kith does not say which engines have an ACP mode; update kith')
   const out = known
     .filter((r) => typeof r.id === 'string' && r.id !== '' && r.installed === true && Array.isArray(r.acp) && r.acp.length > 0)
-    .map((r) => ({ id: r.id as string, label: typeof r.name === 'string' && r.name ? r.name : (r.id as string) }))
-  return [QUICK_ENGINES[0]!, ...out]
+    .map((r) => ({ id: r.id as string, label: typeof r.name === 'string' && r.name ? r.name : (r.id as string), ...(typeof r.registry === 'string' && r.registry ? { registry: r.registry } : {}) }))
+  return [OWN, ...out]
 }
 
 export interface QuickEngine {
   engine?: string
   engineModel?: string
+  engineEffort?: string
 }
 
-/** What a chat's engine picks send: nothing when both are left at scratch's own. */
-export function quickEngine(engine: string, model: string): QuickEngine | null {
+/** What a chat's engine picks send: nothing when all are left at scratch's own. `default` as an effort is no pick. */
+export function quickEngine(engine: string, model: string, effort = ''): QuickEngine | null {
   const e = engine.trim()
   const m = model.trim()
-  if (!e && !m) return null
-  return { engine: e || 'claude', ...(m ? { engineModel: m } : {}) }
+  const level = effort.trim() === 'default' ? '' : effort.trim()
+  if (!e && !m && !level) return null
+  return { engine: e || 'claude', ...(m ? { engineModel: m } : {}), ...(level ? { engineEffort: level } : {}) }
 }
 
 /** The bot Quick chat talks to: the built-in scratch agent's. A user's own agent called scratch is an ordinary bot. */

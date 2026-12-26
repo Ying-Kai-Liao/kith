@@ -1,15 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
 import { Button, Hairline, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SheetPage } from '../../components/Overlay'
 import { parseLabels } from '@shared/room-labels'
-import { parseQuickEngines, QUICK_ENGINES, quickEngine, type QuickEngineOption } from '@shared/quick-chat'
+import type { ModelPick } from '@shared/model-pick'
+import { quickEngine } from '@shared/quick-chat'
 import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { errorText } from './drafts'
+import { hostModelSource } from './model-picker/host-source'
+import { ModelControl } from './model-picker/ModelControl'
+import { useRememberedPick } from './model-picker/use-model-lists'
 import { NewAgentSheet } from './NewAgentSheet'
 import { AutoTextArea, BotChip } from './parts'
 import { StartingFolderChip, type StartingPick } from './PlaceFolderPicker'
@@ -21,19 +25,19 @@ import './bots.css'
  * Picked bots become chips in the To: field; one opens its chat, several start a
  * group chat with them (or open the one they already share). Whatever you typed is sent.
  * `group` is "New group chat": the same page, but it only gathers bots and needs two.
- * `quick` is "Quick chat": Kith's built-in scratch bot is already picked, and the engine and model can be chosen for this chat.
+ * `quick` is "Quick chat": Kith's built-in scratch bot is already picked, and the engine, model and effort can be chosen for this chat.
  */
 export function NewChatView({ group, quick = false, onClose }: { group: boolean; quick?: boolean; onClose: () => void }) {
   const store = useStore()
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState('')
   const [recipients, setRecipients] = useState<string[]>(() => (quick && store.quickChatBot ? [store.quickChatBot.id] : []))
-  // A quick chat's own engine and model; both empty is scratch's own.
-  const [engine, setEngine] = useState('')
-  const [model, setModel] = useState('')
-  // The picker's engines come from `kith engines --json`; if that fails the two known ones stay, with the reason shown.
-  const [engines, setEngines] = useState<QuickEngineOption[]>(QUICK_ENGINES)
-  const [enginesError, setEnginesError] = useState<string | null>(null)
+  // A quick chat's own engine, model and effort: what was picked last on this computer pre-fills it. `usable` is what
+  // is sent, Default when the remembered engine is gone.
+  const [remembered, setRemembered] = useRememberedPick(store.computer.id)
+  const [usable, setUsable] = useState<ModelPick | null>(remembered)
+  const [picking, setPicking] = useState(false)
+  const source = useMemo(() => hostModelSource(store), [store])
   // A new group chat's purpose labels, typed as "launch, q4 plan".
   const [labels, setLabels] = useState('')
   // The folder for the first message; the bot's own default shows until one is picked.
@@ -63,34 +67,22 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
     toField.current?.focus()
   }, [])
 
-  useEffect(() => {
-    let live = true
-    store
-      .ready()
-      .then((client) => client.kithEngines())
-      .then((raw) => {
-        if (live) setEngines(parseQuickEngines(raw))
-      })
-      .catch((e: unknown) => {
-        if (live) setEnginesError(`Couldn't list engines: ${errorText(e)}`)
-      })
-    return () => {
-      live = false
-    }
-  }, [store])
-
   // The field stays in view as chips are added.
   useLayoutEffect(() => {
     const el = chips.current
     if (el) el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' })
   }, [recipients])
 
+  // One owner's quick chat and nobody else: the only place the engine can be picked.
+  const picksModel = !group && picked.length === 1 && !!picked[0]!.builtin && store.isOwner
+
   // `folder`: only for one bot's own chat; a group has none.
   const open = (id: string, folder: StartingPick | null = null) => {
     const text = draft.trim()
     store.setSelection(id)
-    // A quick chat is a new thread each time, with the engine and model picked here.
-    if (text && store.bots.get(id)?.builtin) store.send(text, id, null, [], undefined, [], true, folder?.start ?? null, null, null, quickEngine(engine, model))
+    // A quick chat is a new thread each time, with the engine, model and effort picked here.
+    const engine = picksModel ? quickEngine(usable?.engine ?? '', usable?.model ?? '', usable?.effort ?? '') : null
+    if (text && store.bots.get(id)?.builtin) store.send(text, id, null, [], undefined, [], true, folder?.start ?? null, null, null, engine)
     else if (text) store.send(text, id, null, [], undefined, [], false, folder?.start ?? null)
     // With nothing to send, the pick goes straight to the chat's place.
     else if (folder) store.setPlaceFolder(id, folder.start).catch((e: unknown) => store.setError(errorText(e)))
@@ -151,12 +143,12 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   }
 
   // ⌘1 creates, ⌘2…⌘9 pick the matches; Escape closes.
-  const keys = useRef({ create, choose, matches, onClose, making, starting, groupPicked })
-  keys.current = { create, choose, matches, onClose, making, starting, groupPicked }
+  const keys = useRef({ create, choose, matches, onClose, making, starting, groupPicked, picking })
+  keys.current = { create, choose, matches, onClose, making, starting, groupPicked, picking }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // The new-agent sheet has the keys while it is open.
-      if (keys.current.making || keys.current.starting) return
+      // The new-agent sheet, or the model popover, has the keys while it is open.
+      if (keys.current.making || keys.current.starting || keys.current.picking) return
       if (e.key === 'Escape') {
         e.preventDefault()
         keys.current.onClose()
@@ -226,20 +218,23 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
 
         <Spacer />
 
-        {/* One bot, not a group: the folder its first message starts in. */}
+        {/* One bot, not a group: the folder its first message starts in, after the model chip for a quick chat. */}
         {!group && picked.length === 1 && !isGroup(picked[0]!) ? (
-          <div className="place-chip-row compose-folder">
+          <div className={picksModel ? 'model-row-chips' : 'place-chip-row compose-folder'}>
+            {picksModel ? (
+              <ModelControl
+                key={store.computer.id}
+                computer={store.computer.id}
+                source={source}
+                fallbackEngine={picked[0]!.backend}
+                value={remembered}
+                onChange={setRemembered}
+                onUsable={setUsable}
+                onOpenChange={setPicking}
+              />
+            ) : null}
             <StartingFolderChip key={picked[0]!.id} inherited={picked[0]!.folder} value={startFolder} onChange={setStartFolder} />
           </div>
-        ) : null}
-        {!group && picked.length === 1 && picked[0]!.builtin ? (
-          <HStack gap={8} className="compose-engine">
-            <select className="field-box" value={engine} aria-label="Engine" onChange={(e) => setEngine(e.target.value)}>
-              {engines.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
-            {enginesError ? <Text size="footnote" tone="secondary">{enginesError}</Text> : null}
-            <input className="field-box" value={model} placeholder="Model (optional)" aria-label="Model" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
-          </HStack>
         ) : null}
         {group ? (
           <input className="field-box compose-labels" value={labels} placeholder="Labels (optional): launch, q4 plan" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />

@@ -452,13 +452,6 @@ button.member-row:hover {
 .colour-reset:disabled { opacity: 0.4; }
 .colour-note { margin: -6px 0 0; font-size: 12px; color: var(--kith-muted); text-align: center; }
 .look-row { display: inline-flex; align-items: center; gap: 8px; }
-.compose-engine {
-  margin: 0 12px 8px;
-}
-.compose-engine input {
-  flex: 1;
-  min-width: 0;
-}
 
 /* A flagged native row: one line and two actions where its composer or settings would be. */
 .native-notice { padding: 10px 16px 14px; align-items: flex-start; }
