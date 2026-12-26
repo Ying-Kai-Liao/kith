@@ -1,6 +1,6 @@
 ---- MODULE SendRecord ----
 \* From the architect's review of #2190 (account-switch-stable, 2026-12-23), imported unchanged except this note; rows sr-* in checks.tsv.
-\* NOT SHIPPED: no drift.sh file covers it yet; the host's send record (account-switch-stable-sendrec) moves SYNC.
+\* The host's send record is coded (serve/host/src/agent/bot/sendrec.rs, listed in drift.sh, which says what is not modelled).
 \* The host's write-ahead send record: one message, attempts chosen by the person, host crashes, an engine that
 \* outlives the host, limit refusals with and without work done, two devices that tap Retry.
 EXTENDS Naturals, FiniteSets

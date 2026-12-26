@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "5863deb177626f554998e7f5c1a7568617671c93eb9b5d8330604ef857042d64";
+pub const CONTRACT_SHA256: &str = "11dc0fd4b0621cf6e78815b02ab3af8c2700c4db0f6c065b79a1d096890013f3";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2758,6 +2758,14 @@ pub struct UnsendParams {
     pub entry_id: String,
 }
 
+/// What `retrySend` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RetrySendParams {
+    pub bot_id: String,
+    pub entry_id: String,
+}
+
 /// What `markRead` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3650,6 +3658,8 @@ pub mod method {
     pub const NEW_SESSION: &str = "newSession";
     /// Takes back a message. One that still waits for its turn is taken back at any age (not in a group room: there nothing waits). In a group room the author of a sent message (the owner, or a person for a message they wrote themselves in their current stay) unsends it for 600 seconds after it was written (createdAt + 600 s; later it is refused with 'It's too late to unsend this message.'): the row stays with data.status 'unsent', its text, attachments, pasted and reactions removed, for everyone, and an entry event goes out. Agents keep what they already read; a turn not yet started is told only that a message was unsent. Replies in its thread stay, and unsending twice returns the same row. Another's message and an agent's are refused. Older apps that read an unknown data.status must show it as an empty message.
     pub const UNSEND: &str = "unsend";
+    /// Sends again a message the host lost before the agent surely had it (its data.send says so: state notSent or maybeSent, with the text to show). One new turn with the same text and attachments, however many devices ask; the answer is the message, queued again, or unchanged when another device got there first. A person retries their own message only.
+    pub const RETRY_SEND: &str = "retrySend";
     /// Marks the chat read, or the thread threadId; all marks every place. In a group room they are in: only their own marker moves (to the newest line they are shown; whatever scope they name), never the owner's read state; myRooms says what is still unread.
     pub const MARK_READ: &str = "markRead";
     /// Stops the turn where the user pressed it: the chat, or the thread threadId; all stops the bot everywhere. In a group room they are in: only the turns their own messages started (or asked of an agent for them); the owner's and other people's go on.
@@ -3862,7 +3872,7 @@ pub mod method {
 pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::GUEST_ROUTINES, method::SET_GUEST_ROUTINES, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::RETRY_SEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -4073,6 +4083,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "HistoryParams", fields: &[("botId", "string"), ("beforeSeq", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "NewSessionParams", fields: &[("botId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "UnsendParams", fields: &[("botId", "string"), ("entryId", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RetrySendParams", fields: &[("botId", "string"), ("entryId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MarkReadParams", fields: &[("botId", "string"), ("threadId", "string?"), ("all", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StopParams", fields: &[("botId", "string"), ("threadId", "string?"), ("all", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "RegisterDeviceParams", fields: &[("ticket", "string"), ("voipTicket", "string?"), ("relay", "string?"), ("name", "string?"), ("pushKey", "string?"), ("ctx", "string?")], may_omit: &[] },
@@ -4188,6 +4199,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "history", who: &["member"], params: "HistoryParams", result: "Entries" },
         crate::check::MethodSchema { name: "newSession", who: &["member"], params: "NewSessionParams", result: "Empty" },
         crate::check::MethodSchema { name: "unsend", who: &["member"], params: "UnsendParams", result: "MaybeEntry" },
+        crate::check::MethodSchema { name: "retrySend", who: &["member"], params: "RetrySendParams", result: "MaybeEntry" },
         crate::check::MethodSchema { name: "markRead", who: &["member"], params: "MarkReadParams", result: "Empty" },
         crate::check::MethodSchema { name: "stop", who: &["member"], params: "StopParams", result: "Empty" },
         crate::check::MethodSchema { name: "registerDevice", who: &["member"], params: "RegisterDeviceParams", result: "Empty" },
@@ -4459,6 +4471,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "HistoryParams" => serde_json::from_value::<HistoryParams>(value).map(drop),
         "NewSessionParams" => serde_json::from_value::<NewSessionParams>(value).map(drop),
         "UnsendParams" => serde_json::from_value::<UnsendParams>(value).map(drop),
+        "RetrySendParams" => serde_json::from_value::<RetrySendParams>(value).map(drop),
         "MarkReadParams" => serde_json::from_value::<MarkReadParams>(value).map(drop),
         "StopParams" => serde_json::from_value::<StopParams>(value).map(drop),
         "RegisterDeviceParams" => serde_json::from_value::<RegisterDeviceParams>(value).map(drop),

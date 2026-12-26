@@ -147,8 +147,13 @@ impl Actor {
 
     pub(super) fn on_update(&mut self, u: &Value) {
         let turn = self.turn.unwrap_or(0);
-        if matches!(u["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) && u["status"] == "completed" {
+        // A tool call that started or failed may have changed something, as one that completed did: the attempt is not
+        // repeated on another account (a call's status says how far it got, and a refusal leaves no call at all).
+        if matches!(u["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
             self.attempt_effects = true;
+        }
+        if super::sendrec::is_sign(u) {
+            self.rec_sign();
         }
         // Reply cards watch for secrets only when the owner turned them on; the lookup costs a kernel call otherwise.
         if !self.secrets_turn
@@ -344,6 +349,8 @@ impl Actor {
     }
 
     pub(super) async fn on_permission(&mut self, rpc_id: Value, params: Value) {
+        // The engine asking is a sign it has the prompt.
+        self.rec_sign();
         match self.pre_card(&params) {
             Gate::Card => {}
             Gate::Allow => return self.answer_by_kind(rpc_id, &params, "allow_once").await,

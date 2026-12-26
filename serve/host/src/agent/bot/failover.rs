@@ -4,13 +4,19 @@
 
 use super::{Actor, Done, Seg};
 use crate::agent::acp::{self, Depleted};
-use crate::agent::backups::{Backups, MAX_MOVES, Pick, RATE_LIMIT};
+use crate::agent::backups::{Backups, MAX_MOVES, OutText, Pick, RATE_LIMIT};
 use crate::store::{Entry, EntryKind};
 use tokio::sync::mpsc;
 
 /// How many of the latest messages a backup's new session is told.
 const PREFACE_MESSAGES: usize = 6;
 const PREFACE_QUOTE: usize = 800;
+/// Said when the account ran out of usage after the turn had started acting.
+pub(super) const PART_WAY: &str = "This account ran out of usage part-way through, so the work may be half done. Your next message continues on another account.";
+/// What a guest, a room or a group chat reads for [`PART_WAY`]: no account wording, and not "out of usage, try later", which
+/// would be false (the next message runs now).
+pub(super) const PART_WAY_PERSON: &str =
+    "The agent ran out of usage part-way through, so the work may be half done. Send a message to have it carry on.";
 
 impl Actor {
     /// Whether `done` is the end of a turn that ran out of usage, and when the limit lifts if the agent said. From the
@@ -62,6 +68,12 @@ impl Actor {
         // What the attempt already did can't be done twice: the entry is out for the next turn, this one ends here.
         if self.attempt_effects {
             tracing::info!(bot = %self.cfg.id, entry = %failed, "turn ran out of usage after acting; not repeating it");
+            // Said plainly, with no account names: the work may be half done, and the next message goes on elsewhere (only
+            // when another account can really start; otherwise the out-of-usage text says who is back when).
+            self.exhausted = Some(match self.hub.backups.pick(&agent, &chain, &self.turn_tried) {
+                Pick::AllOut(outs) => self.hub.backups.all_out_text(&outs),
+                Pick::Primary | Pick::Backup(_) => OutText::with_person(PART_WAY, PART_WAY_PERSON),
+            });
             return false;
         }
         let Some((text, hidden)) = self.turn_prompt.clone() else { return false };
@@ -87,6 +99,8 @@ impl Actor {
             self.writer_settle_end().await;
         }
         self.drop_attempt();
+        // The refusal was no sign and nothing was done: the next account's prompt is a first write again.
+        self.rec_back();
         self.reuse_prompt = true;
         self.limit_seen = None;
         self.attempt_effects = false;
@@ -239,4 +253,19 @@ impl Actor {
 fn plain_line(e: &Entry) -> String {
     let who = if e.kind == EntryKind::User.as_str() { "the user" } else { "you" };
     format!("{who}: \"{}\"", acp::truncate(e.data["text"].as_str().unwrap_or_default(), PREFACE_QUOTE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the guest, the room or the group chat reads when the turn stopped part-way: true for them, no account named.
+    #[test]
+    fn the_part_way_text_for_a_person_names_no_account_and_does_not_claim_none_is_left() {
+        let text = OutText::with_person(PART_WAY, PART_WAY_PERSON);
+        assert_eq!(text.for_person(), PART_WAY_PERSON);
+        assert_eq!(text.to_string(), PART_WAY, "the owner reads the account sentence");
+        assert!(!PART_WAY_PERSON.contains("account") && !PART_WAY_PERSON.contains("Try again later"));
+        assert!(PART_WAY_PERSON.contains("half done") && PART_WAY_PERSON.contains("Send a message"));
+    }
 }
