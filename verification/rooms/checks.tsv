@@ -14,6 +14,9 @@
 #   behind an in-flight launch (sketch: .claude/group-project-access/gpa/GroupProject.tla).
 #   (An allow answered after a take-back no longer re-seats the agent: PR #1938 writes it only if
 #   the room epoch read before the core call is unchanged; RoomSeat's AllowCall/AllowWrite and row seat-allownoepoch.)
+#   SendRecord: one message's one turn; no person's Stop (it ends the record with no line); no parked resume (the record
+#   just stays); an engine that outlived the host answering through a terminal transcript after the message was judged
+#   'unfinished'; which of the reasons a resume ends with no answer.
 # variant	module	expected	what it is (the states TLC found when the model was checked, 2026-11-12/13)
 # --- the design as built (PR C): every one of its invariants holds ---------------------------------------
 fixed-A	Rooms2	pass	reads, replies, owner level, no widening, removal (1,783,558 states)
@@ -118,7 +121,7 @@ ts-design-claims	TurnStart	pass	the core ends the claim, a stop, a terminal clai
 ts-design-crash	TurnStart	pass	the host crashes (twice), before and after the write, an engine that outlives it, a process dies, a lost reply, a stop: one prompt at most, every end visible (EndsRight, NotSentTrue, ResumeKnown) (9,745 states)
 ts-design-plain	TurnStart	pass	a plain turn: a give-up cancels it and the message makes a new turn (14,584 states)
 ts-design-replace-checked	TurnStart	pass	a host that replaces P under the claim is still held by the step-5 check (377 states)
-sr-design	SendRecord	pass	the send record: one prompt per attempt, no false 'wasn't sent', 'resumed' only for a message taken, one retry per shown line, one engine, every history settles visibly (31,182 states)
+sr-design	SendRecord	pass	the send record: one prompt per attempt, no false 'wasn't sent', a resume only for a message taken, 'unfinished' only for one taken and never beside a final answer, one retry per shown line, one engine, every history settles visibly (46,730 states)
 ts-broken-shipped	TurnStart	fail	the shipped bug: the core picks its own account, the host restarts the same launch, no bounds: the host sends account 2 (it knows 1 is out), the core names 1, for ever (Progress)
 ts-broken-core-picks-bounded	TurnStart	fail	the core picks the account and the bounds park the turn: it parks, starts over and never prompts (Progress)
 ts-broken-reload-new	TurnStart	fail	the shipped reload: a session refusal always makes a new session: a second in the process (OneNewSession) and the prompted one dropped (HistoryKept)
@@ -135,12 +138,14 @@ ts-broken-replace-held	TurnStart	fail	the process replaced while the claim is st
 ts-broken-hist-early	TurnStart	fail	the history check only before the first claim: a session replaced under the claim is prompted with no history (HistoryNeeded)
 ts-broken-pulled-loses-id	TurnStart	fail	a Left that drops the id of a core-queued turn: the run fails because its id was lost (NoLostId)
 ts-broken-softmark-skip	TurnStart	fail	a host-only mark treated as a skip: both accounts marked, the chain is empty, a notice with usable accounts (EndsRight)
-sr-limit-is-sign	SendRecord	fail	a limit refusal counted as a sign from the engine: 'resumed' for work the agent never took (ResumeKnown)
+sr-limit-is-sign	SendRecord	fail	a limit refusal counted as a sign from the engine: a resume for work the agent never took (ResumeKnown)
 sr-move-with-work	SendRecord	fail	a limit after work still moves to the next account: the 'wasn't sent' line is a lie (NotSentTrue)
 sr-no-cas	SendRecord	fail	a retry that is not a compare-and-set on the shown line: two devices make two attempts (OneRetry)
-sr-no-record	SendRecord	fail	no record (today: 'sent' from the start, always resumed): 'resumed' for a message the agent never took (ResumeKnown)
+sr-no-record	SendRecord	fail	no record (before #2195: 'sent' from the start, always resumed): 'resumed' for a message the agent never took (ResumeKnown)
 sr-no-wait	SendRecord	fail	a retry that does not wait for the old engine: two engines live (OneWriter)
 sr-save-late	SendRecord	fail	'sending' saved after the write: a crash between shows 'wasn't sent' for a message that was sent (NotSentTrue)
+sr-resume-silent	SendRecord	fail	a resume that ends with no answer says nothing on the message (the host before the 'unfinished' line): never settles (Settles)
+sr-boot-unchecked	SendRecord	fail	a restart that does not look for an answer already final: 'unfinished' beside it (NoMarkBesideAnswer)
 # the TurnStart and SendRecord rows are not vacuous: every path they depend on happens
 ts-reach-acctmove	TurnStart	fail	an account move under the claim (the host learnt the account is out): the claim is given up
 ts-reach-corelearn1	TurnStart	fail	the core learns account 1 is out
@@ -186,3 +191,5 @@ ts-reach-wakebegin	TurnStart	fail	a wake begins between two turns
 sr-reach-maybe	SendRecord	fail	an interrupted start shows 'may not have been sent'
 sr-reach-moved	SendRecord	fail	a limit refusal moves to the next account and the message is answered
 sr-reach-retried	SendRecord	fail	a retry makes a second attempt that is answered
+sr-reach-unfinished	SendRecord	fail	a message the engine had is shown as 'started but didn't finish'
+sr-reach-resumed	SendRecord	fail	a resume after a restart answers

@@ -204,6 +204,11 @@ async fn cannot_answer(why: Why) {
         let mut cut = Cut::why(at, why);
         cut.restart().await;
         cut.marked(&case).await;
+        if why == Why::Fails {
+            // The owner reads the error, a guest that the agent couldn't finish.
+            let said = if at.guest { "couldn't finish" } else { "fixture failure" };
+            cut.rig.until(&case, || cut.notices().iter().any(|t| t.contains(said))).await;
+        }
         let prompted = cut.rig.prompts().len();
         assert_eq!(prompted, usize::from(matches!(why, Why::Silent | Why::Fails)), "{case}: {:?}", cut.rig.prompts());
         for _ in 0..2 {
