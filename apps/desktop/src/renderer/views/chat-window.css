@@ -194,6 +194,14 @@
   position: relative;
   overflow: hidden;
 }
+/* The main-pane pages (Feed, Work, a project) scroll inside their own .xx-scroll, which needs a bounded page. .detail is
+   not a flex box, so their flex: 1 does nothing here: without this height they grow to their content and .detail's
+   overflow: hidden clips them, with nothing to scroll (chat-window-layout.test.ts). */
+.detail > .fd-view,
+.detail > .wk-view,
+.detail > .pj-view {
+  height: 100%;
+}
 .detail-column {
   display: flex;
   flex-direction: column;
