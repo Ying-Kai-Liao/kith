@@ -220,6 +220,13 @@ impl Store {
         logged("bot guest", row.optional()).flatten()
     }
 
+    /// [`Self::bot_guest`] for a rule that must not read a failed look as "no such guest".
+    pub fn may_be_bot_guest(&self, id: &str) -> bool {
+        let c = self.db.locked();
+        let row = c.query_row(&format!("SELECT {GUEST_COLS} FROM bot_guests WHERE bot_id = ?1"), [id], row_guest);
+        !matches!(logged("bot guest", row.optional()), Some(None))
+    }
+
     pub fn bot_guest_of_person(&self, person: &str) -> Option<BotGuest> {
         let c = self.db.locked();
         let row =
@@ -507,6 +514,14 @@ mod tests {
             revoked_at: None,
             revoked_why: None,
         }
+    }
+
+    #[test]
+    fn a_guest_that_cannot_be_read_may_be_one() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        assert!(!store.may_be_bot_guest("a"));
+        store.db.locked().execute("DROP TABLE bot_guests", []).unwrap();
+        assert!(store.bot_guest("a").is_none() && store.may_be_bot_guest("a"));
     }
 
     #[test]

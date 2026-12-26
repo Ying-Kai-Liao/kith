@@ -52,7 +52,7 @@ for line in sys.stdin:
         session_id = message['params'].get('sessionId', 'file-test-' + str(len(sessions)))
         sessions[session_id] = message['params']
         if method == 'session/load': Path(message['params']['cwd'], 'resumed').touch()
-        result = {'sessionId':session_id}
+        result = {'sessionId':session_id, 'modes':{'currentModeId':'default'}}
     elif method == 'session/prompt':
         result = prompt(message)
     else:

@@ -194,6 +194,15 @@ impl Actor {
         )
     }
 
+    /// A session dropped for being wider than the agent's mode (`session_mode`): its successor is told the latest
+    /// messages.
+    pub(super) fn narrowed_preface(&self) -> Option<String> {
+        self.latest_preface(
+            "You are picking this conversation up in a new session: the earlier one had more access than the agent has \
+             now.",
+        )
+    }
+
     /// The chat's earlier session is not one this run continues (`kith_kernel::launch::isolated`): the new one is told the
     /// latest messages.
     pub(super) fn restart_preface(&self) -> Option<String> {

@@ -15,7 +15,7 @@ for line in sys.stdin:
     if method == "initialize":
         send({"id": message["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}}})
     elif method == "session/new":
-        send({"id": message["id"], "result": {"sessionId": "stuck"}})
+        send({"id": message["id"], "result": {"sessionId": "stuck", "modes": {"currentModeId": "default"}}})
     elif method == "session/prompt":
         text = {"type": "text", "text": "Working on it"}
         update = {"sessionUpdate": "agent_message_chunk", "content": text}

@@ -147,13 +147,14 @@ impl Actor {
     /// would otherwise hold the bot, and its Stop, forever.
     pub(super) async fn session_request(&mut self, method: &str, params: Value) -> Result<Value> {
         let acp = self.conn.as_ref().ok_or_else(|| anyhow!("agent not running"))?.acp.clone();
-        if let Ok(result) = tokio::time::timeout(SESSION_TIMEOUT, acp.request(method, params)).await {
+        let limit = session_timeout(method);
+        if let Ok(result) = tokio::time::timeout(limit, acp.request(method, params)).await {
             return result;
         }
         if let Some(c) = self.conn.take() {
             c.acp.kill().await;
         }
-        let message = format!("the agent didn't answer {method} within {}s", SESSION_TIMEOUT.as_secs());
+        let message = format!("the agent didn't answer {method} within {}s", limit.as_secs());
         Err(acp::Failure::error(acp::FailureKind::Timeout, message))
     }
 
@@ -192,6 +193,7 @@ impl Actor {
             c.acp.kill().await;
         }
         self.set_session(slot.as_deref(), None);
+        self.forget_moved_off(slot.as_deref());
         // As New session does: the core's conversation (a room's epoch) is bound to the dropped session and moves onto the next one.
         self.writer.renewed |= had_session;
         self.thread_intro = None;
@@ -218,6 +220,7 @@ impl Actor {
             for root in self.own_thread_roots() {
                 if inherits(self, &Lane::in_thread(&self.cfg.id, &root)) {
                     self.set_session(Some(&root), None);
+                    self.forget_moved_off(Some(&root));
                 }
             }
         }
@@ -249,7 +252,8 @@ impl Actor {
 
     /// Drops the session held for `slot` (a thread of the bot's own chat, by root; `None`: the actor's own place), so its next
     /// turn starts a fresh one. The session it held.
-    fn forget_session_in(&mut self, slot: Option<&str>) -> Option<String> {
+    pub(super) fn forget_session_in(&mut self, slot: Option<&str>) -> Option<String> {
+        self.forget_moved_off(slot);
         let old = self.session_for(slot);
         self.set_session(slot, None);
         // Writer mode: what the core binds to the dropped session moves onto the next one (see `State::renewed`).
@@ -285,3 +289,18 @@ impl Actor {
 
 /// How long `session/new`, `session/load` and `session/fork` may take.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// How long a test waits for `session/set_mode` instead, so an agent that never answers it does not take three minutes.
+#[cfg(test)]
+pub(super) static TEST_SET_MODE_TIMEOUT: std::sync::Mutex<Option<Duration>> = std::sync::Mutex::new(None);
+
+fn session_timeout(method: &str) -> Duration {
+    #[cfg(test)]
+    if method == "session/set_mode"
+        && let Some(limit) = *TEST_SET_MODE_TIMEOUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return limit;
+    }
+    let _ = method;
+    SESSION_TIMEOUT
+}

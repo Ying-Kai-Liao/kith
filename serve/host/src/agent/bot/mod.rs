@@ -37,6 +37,7 @@ mod room;
 mod room_turn;
 mod run_events;
 mod session;
+mod session_mode;
 mod session_setup;
 mod start_marks;
 mod team;
@@ -220,6 +221,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         routine_timed_out: false,
         routine_completion: None,
         session_fresh: false,
+        replaced: None,
         tidier,
         turn_text: None,
         turn_entries: Vec::new(),
@@ -416,6 +418,8 @@ struct Actor {
     rt: String,
     /// The session the current turn prompts.
     turn_session: Option<String>,
+    /// Set when this turn dropped a session for another, cleared with the turn (`session_mode`).
+    replaced: Option<session_mode::Replacement>,
     /// The writer claim this turn holds on its session (session id, the agent process' pid); see `claim_for_turn`.
     turn_claim: Option<(String, u32)>,
     /// Writer mode: the claim the turn holds through the core, what it waits for, what it carries from its accept (see `writer`).

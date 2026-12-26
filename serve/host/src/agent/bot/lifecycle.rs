@@ -194,7 +194,7 @@ impl Actor {
         }
     }
 
-    async fn close_session(&mut self, sid: &str) {
+    pub(super) async fn close_session(&mut self, sid: &str) {
         let closed = self.session_request("session/close", json!({ "sessionId": sid })).await;
         let Some(conn) = self.conn.as_mut() else { return };
         match closed {

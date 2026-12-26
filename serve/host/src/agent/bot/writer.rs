@@ -96,6 +96,10 @@ pub(super) enum Rel {
     /// The turn goes on another session (the thread was forked): the claim ends `exit` with the process alive, and the turn is
     /// cancelled; the next begin is a new turn.
     Left,
+    /// The session is dropped for being wider than the agent's mode (`session_mode`). Ends as [`Rel::Left`], except that a turn
+    /// the core queued keeps its id and begins again. `stop`: the engine can't close the session, so its process is killed, and
+    /// only then is the end reported: the lock goes with the process.
+    Replaced { stop: bool },
     /// The prompt failed. If the process is gone (the core killed it: a revoke that reached a sibling session, an idle-kill; or it
     /// crashed) the turn did not finish: `exit` reports that, and the turn is cancelled after (nothing runs a requeued core turn; the
     /// item has failed already). A process that is still there ended an ordinary failed turn, which the host does not retry: `done`.

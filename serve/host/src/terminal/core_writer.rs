@@ -1066,6 +1066,17 @@ impl CoreWriter {
         }
     }
 
+    /// A process that outlived the kill its session was replaced with (`Rel::Replaced { stop: true }`): the claim is stopped,
+    /// which cancels the turn, and the kill is left to the core. No release, and no report naming the process: the lock stays
+    /// with it until it is gone.
+    pub fn leave_to_core(&self, run: &Running) -> Finished {
+        strays::forget_turn(run.turn);
+        match self.stop_abandoned(run.claim) {
+            Ok(()) => Finished::Reported,
+            Err(why) => Finished::ReportLost(why),
+        }
+    }
+
     /// The stop that ends a room turn at the core (its turn recorded `done`, not cancelled and not requeued: the turn finished; the
     /// process killed by the caller).
     fn stop_room_turn(&self, run: &Running) -> Result<(), String> {

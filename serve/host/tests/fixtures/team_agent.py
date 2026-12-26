@@ -80,7 +80,7 @@ for line in sys.stdin:
         with open("sessions.jsonl", "a") as log:
             log.write(json.dumps(request) + "\n")
         pathlib.Path("servers.json").write_text(json.dumps(request["params"]["mcpServers"]))
-        send({"id": request["id"], "result": {"sessionId": "session"}})
+        send({"id": request["id"], "result": {"sessionId": "session", "modes": {"currentModeId": "default"}}})
     elif method == "session/prompt":
         cancel = threading.Event()
         permission = threading.Event()
