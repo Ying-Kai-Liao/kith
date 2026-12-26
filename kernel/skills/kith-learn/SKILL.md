@@ -6,8 +6,8 @@ description: Use when the person asks you to learn something (a link, a folder, 
 
 `<kernel>` below is the kernel folder this skill sits in (two levels up): the same path your protocol writes before `bin/`.
 
-A thing with steps ("to do X, run these") is a skill; a fact stays in memory. One-off work, or something you already do
-well, needs neither: say so in a line.
+A thing with steps ("to do X, run these") is a skill; a fact stays in memory. When nobody asked you to learn it, skip
+one-off work and what you already do well. When the person asked, make the skill.
 
 1. **Read the source yourself**: the page, folder or doc, or what you did in this session. Then look for a skill that
    covers it (your learned list, `<kernel>/bin/kith-memory search <words>`). One exists: update it, never add a second.
@@ -17,7 +17,7 @@ well, needs neither: say so in a line.
    words, short:
    - frontmatter `name`, and `description`: when to use it, in the words someone would ask with;
    - the steps, the exact commands that worked, traps, how to tell it worked;
-   - `Source: <URL, path or "this session"> · YYYY-MM-DD`.
+   - `Source: <URL, a name for what it was, or "this session"> · YYYY-MM-DD`.
    Add a script beside it only when it saves real work.
 4. **Index it**: one line under the learned skills heading of your MEMORY.md (add or fix that line, keep the rest):
    `- skills/learned/<name>/SKILL.md: <when to use it>`
