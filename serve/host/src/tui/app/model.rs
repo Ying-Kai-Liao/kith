@@ -151,7 +151,10 @@ impl AgentModel {
             Some((v["name"].as_str().unwrap_or(&id).to_owned(), id))
         };
         let (name, id) = pair(v)?;
-        let options = v["options"].as_array().into_iter().flatten().filter_map(|o| {
+        // The bot form saves what is picked here as the bot's own `modelOptions`. A session's effort select
+        // (`fromSession`) is for the quick chat picker: a kith agent's effort is its own setting, so it is left out.
+        let listed = v["options"].as_array().into_iter().flatten().filter(|o| o["fromSession"] != true);
+        let options = listed.filter_map(|o| {
             let (name, id) = pair(o)?;
             let values = o["values"].as_array()?.iter().filter_map(|v| pair(v).map(|(n, i)| (i, n))).collect();
             Some(ModelOption { id, name, values })

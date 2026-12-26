@@ -52,7 +52,8 @@ async fn keep(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let root = hub.store.entry(thread).filter(|e| e.bot_id == bot && e.thread_id.is_none());
     let root = root.ok_or_else(|| anyhow!("unknown thread"))?;
 
-    // The engine and model this chat started with are the host's record; the kernel's ledger only has the session.
+    // The engine and model this chat started with are the host's record; the kernel's ledger only has the session. Its
+    // effort stays behind: `kith scratch keep` takes none, so the new agent runs at the default.
     let engine = ThreadEngine::of_thread(&hub.store, bot, &root.id);
     let session = hub
         .store
@@ -223,7 +224,8 @@ exit 1
     async fn keeping_a_chat_runs_the_kernel_with_its_engine_and_session_then_the_roster_has_the_agent() {
         let rig = Rig::new().await;
         let (bot, root) = (rig.scratch().id, rig.chat());
-        ThreadEngine::ask(Some("codex"), Some("gpt-5")).unwrap().unwrap().save(&rig.hub.store, &bot, &root).unwrap();
+        let asked = ThreadEngine::ask(&rig.hub.store, Some("codex"), Some("gpt-5"), Some("high")).unwrap().unwrap();
+        asked.save(&rig.hub.store, &bot, &root).unwrap();
         rig.hub.store.kv_set(&lane_key("session", &bot, &Lane::in_thread(&bot, &root)), "sess-9").unwrap();
         rig.hub.store.with_db(|c| {
             kith_mem::summary::put(
@@ -305,17 +307,22 @@ exit 1
         };
         let plain = go(None).await.unwrap();
         assert_eq!((plain.harness, plain.model.as_deref()), (Some(hq::Harness::Claude), None));
-        let model = go(ThreadEngine::ask(None, Some("opus")).unwrap()).await.unwrap();
+        let ask = |h, m, e| ThreadEngine::ask(&rig.hub.store, h, m, e).unwrap();
+        let model = go(ask(None, Some("opus"), None)).await.unwrap();
         assert_eq!(model.model.as_deref(), Some("opus"));
-        let codex = go(ThreadEngine::ask(Some("codex"), Some("gpt-5")).unwrap()).await.unwrap();
+        let codex = go(ask(Some("codex"), Some("gpt-5"), None)).await.unwrap();
         assert_eq!((codex.harness, codex.model.as_deref()), (Some(hq::Harness::Codex), Some("gpt-5")));
+        go(ask(None, None, Some("max"))).await.unwrap();
+        go(ask(Some("codex"), Some("openrouter/x/y:free"), Some("low"))).await.unwrap();
         let calls: Vec<String> = rig.calls().into_iter().filter(|c| c.contains("--launch-json")).collect();
         assert_eq!(
             calls,
             [
                 "scratch --launch-json",
                 "scratch --launch-json -H claude -m opus",
-                "scratch --launch-json -H codex -m gpt-5"
+                "scratch --launch-json -H codex -m gpt-5",
+                "scratch --launch-json -H claude -e max",
+                "scratch --launch-json -H codex -m openrouter/x/y:free -e low"
             ]
         );
         // Every engine of the kernel's table starts, whoever asked (A2: all through `--launch-json`).
@@ -355,12 +362,24 @@ printf '{"version":1,"agent":"scratch","agent_version":"1","harness":"HARNESS","
         assert!(err.to_string().contains("no-such-engine"), "{err}");
         assert!(rig.hub.store.history(&bot, i64::MAX, 10).unwrap().is_empty(), "nothing saved");
 
-        let ControlFlow::Break(first) = send(json!({"engine": "codex", "engineModel": "gpt-5"})).await.unwrap() else {
-            panic!("answered")
-        };
+        let err = send(json!({"engine": "codex", "engineEffort": "ultra"})).await.unwrap_err();
+        assert!(err.to_string().contains("codex has no effort 'ultra'"), "{err}");
+        assert!(rig.hub.store.history(&bot, i64::MAX, 10).unwrap().is_empty(), "nothing saved");
+
+        // A guest's pick has no effect, not even a refusal; a bot guest can't call `send` at all.
+        let guest = json!({"asMember": "sam", "engine": "codex", "engineEffort": "high"});
+        let ControlFlow::Break(theirs) = send(guest).await.unwrap() else { panic!("answered") };
+        let theirs = theirs["entry"]["id"].as_str().unwrap();
+        assert!(ThreadEngine::of_thread(&rig.hub.store, &bot, theirs).is_none());
+        assert!(!super::super::roles::bot_may("send"));
+
+        // The guest's message started a task: without `newTask` the pick would only continue it.
+        let pick = json!({"engine": "codex", "engineModel": "gpt-5", "engineEffort": "high", "newTask": true});
+        let ControlFlow::Break(first) = send(pick).await.unwrap() else { panic!("answered") };
         let root = first["entry"]["id"].as_str().unwrap();
         let kept = ThreadEngine::of_thread(&rig.hub.store, &bot, root).unwrap();
         assert_eq!((kept.harness.as_str(), kept.model.as_deref()), ("codex", Some("gpt-5")));
+        assert_eq!(kept.effort.as_deref(), Some("high"));
         // Two quick chats are two threads, each with its own.
         let ControlFlow::Break(other) = send(json!({"newTask": true})).await.unwrap() else { panic!("answered") };
         let other = other["entry"]["id"].as_str().unwrap();
@@ -369,20 +388,44 @@ printf '{"version":1,"agent":"scratch","agent_version":"1","harness":"HARNESS","
     }
 
     #[test]
-    fn a_thread_engine_is_a_known_engine_and_a_plain_model_name() {
-        assert_eq!(ThreadEngine::ask(None, None).unwrap(), None);
-        assert_eq!(ThreadEngine::ask(Some(" "), Some("")).unwrap(), None);
-        let e = ThreadEngine::ask(None, Some("opus")).unwrap().unwrap();
+    fn a_thread_engine_is_a_known_engine_a_plain_model_name_and_a_level_it_has() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let ask = |h, m, e| ThreadEngine::ask(&store, h, m, e);
+        assert_eq!(ask(None, None, None).unwrap(), None);
+        assert_eq!(ask(Some(" "), Some(""), Some("default")).unwrap(), None);
+        let e = ask(None, Some("opus"), None).unwrap().unwrap();
         assert_eq!((e.harness.as_str(), e.model.as_deref()), ("claude", Some("opus")));
         // Any engine of the kernel's table that speaks ACP, not only Claude and Codex.
         for h in crate::agent::backends::harnesses() {
-            assert_eq!(ThreadEngine::ask(Some(h.id), None).unwrap().unwrap().harness, h.id);
+            assert_eq!(ask(Some(h.id), None, None).unwrap().unwrap().harness, h.id);
         }
-        assert!(ThreadEngine::ask(Some("gemini"), None).is_ok());
-        assert!(ThreadEngine::ask(Some("no-such-engine"), None).is_err());
-        for bad in ["--model", "-x", "a b", "a;b", &"m".repeat(65)] {
-            assert!(ThreadEngine::ask(Some("claude"), Some(bad)).is_err(), "{bad}");
+        assert!(ask(Some("gemini"), None, None).is_ok());
+        assert!(ask(Some("no-such-engine"), None, None).is_err());
+        let long = "m".repeat(201);
+        for bad in ["--model", "-x", "a b", "a;b", "a\nb", "/etc/passwd", "a/../b", "a..b", "$(x)", &long] {
+            assert!(ask(Some("claude"), Some(bad), None).is_err(), "{bad}");
         }
-        assert!(ThreadEngine::ask(Some("claude"), Some("claude-opus-4-1[1m]")).is_ok());
+        let longest = "m".repeat(200);
+        for good in ["claude-opus-4-1[1m]", "anthropic/claude-sonnet-4-5", "openrouter/x/y:free", &longest] {
+            assert!(ask(Some("claude"), Some(good), None).is_ok(), "{good}");
+        }
+        // Nothing reported yet: the kernel's levels.
+        for level in kith_kernel::engines::EFFORT_LEVELS {
+            let e = ask(None, None, Some(level)).unwrap().unwrap();
+            assert_eq!((e.harness.as_str(), e.model, e.effort.as_deref()), ("claude", None, Some(level)));
+        }
+        for bad in ["ultra", "-e", "very high"] {
+            assert!(ask(Some("codex"), None, Some(bad)).is_err(), "{bad}");
+        }
+        // What the engine reported is what it takes, for that engine alone.
+        store.kv_set("engine-effort:codex", r#"["minimal","ultra"]"#).unwrap();
+        assert!(ask(Some("codex"), None, Some("ultra")).is_ok());
+        assert!(ask(Some("codex"), None, Some("low")).is_err());
+        assert!(ask(Some("claude"), None, Some("ultra")).is_err());
+        store.kv_set("engine-effort:codex", "[]").unwrap();
+        assert!(ask(Some("codex"), None, Some("low")).is_ok());
+        // A record written before effort still loads.
+        store.kv_set("thread-engine:b:r", r#"{"harness":"codex","model":"gpt-5"}"#).unwrap();
+        assert_eq!(ThreadEngine::of_thread(&store, "b", "r").unwrap().effort, None);
     }
 }

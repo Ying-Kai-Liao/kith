@@ -49,7 +49,10 @@ struct ChatRow: View {
             UnsentLine().padding(.top, groupStart ? 12 : 4)
         case "user" where BotGuestSender.label(entry, inBotGuestChat: chat?.botGuest != nil) != nil:
             // The outside bot talking: the other party, so leading with its own avatar, not Kai's bubble.
-            BotSenderBubble(entry: entry, name: BotGuestSender.label(entry, inBotGuestChat: true) ?? "", provider: chat?.botGuest?.provider ?? "")
+            VStack(alignment: .leading, spacing: 4) {
+                BotSenderBubble(entry: entry, name: BotGuestSender.label(entry, inBotGuestChat: true) ?? "", provider: chat?.botGuest?.provider ?? "")
+                HeldSendLine(entry: entry, marked: true, alignment: .leading)
+            }
                 .padding(.top, groupStart ? 12 : 4)
         case "user" where chat?.isGroup == true && entry.isRoomBotPost:
             // An outside bot someone brought into the room: its own face, name in Inter and the Bot tag.
@@ -60,7 +63,10 @@ struct ChatRow: View {
             MemberOtherLine(entry: entry).padding(.top, groupStart ? 12 : 4)
         case "user" where entry.promptSource(thread: promptThread) == .others:
             // Someone or something else asked: not the owner's bubble. Who started it leads the line.
-            PromptLine(who: model.promptNames.label(entry.resolvedPrompter(thread: promptThread)), text: entry.data.text ?? "", lines: nil)
+            VStack(alignment: .leading, spacing: 4) {
+                PromptLine(who: model.promptNames.label(entry.resolvedPrompter(thread: promptThread)), text: entry.data.text ?? "", lines: nil)
+                HeldSendLine(entry: entry, marked: true, alignment: .leading).padding(.horizontal, 12)
+            }
                 .padding(.top, groupStart ? 12 : 4)
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
@@ -293,11 +299,16 @@ struct UserBubble: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            if let attachments = entry.data.attachments, !attachments.isEmpty {
-                AttachmentList(attachments: attachments, botId: entry.botId)
+            HStack(alignment: .bottom, spacing: 6) {
+                if entry.data.send != nil { HeldSendMark() }
+                VStack(alignment: .trailing, spacing: 4) {
+                    if let attachments = entry.data.attachments, !attachments.isEmpty {
+                        AttachmentList(attachments: attachments, botId: entry.botId)
+                    }
+                    if !(entry.data.text ?? "").isEmpty { text }
+                }
             }
-            if !(entry.data.text ?? "").isEmpty { text }
-                status
+            status
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
@@ -374,6 +385,8 @@ struct UserBubble: View {
             }
             .buttonStyle(.plain)
             .font(.caption2)
+        case "failed" where entry.data.send != nil:
+            HeldSendLine(entry: entry)
         case "failed":
             HStack(spacing: 10) {
                 Text("Failed to send").foregroundStyle(Palette.danger)
