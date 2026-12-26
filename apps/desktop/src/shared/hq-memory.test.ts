@@ -52,8 +52,8 @@ test('tidy-ups parse from the new name and the pre-rename one', () => {
 })
 
 test('a moved line is named Moved, and an unknown kind falls back to Changed', () => {
-  assert.equal(changeText({ kind: 'moved', file: 'repos.md', shared: false, text: 'kith uses a merge flow' }), 'Moved in repos.md: kith uses a merge flow')
-  assert.equal(changeText({ kind: 'new-kind', file: 'MEMORY.md', shared: false, text: 'x' }), 'Changed in MEMORY.md: x')
+  assert.equal(changeText({ kind: 'moved', file: 'repos.md', shared: false, text: 'kith uses a merge flow', was: null }), 'Moved in repos.md: kith uses a merge flow')
+  assert.equal(changeText({ kind: 'new-kind', file: 'MEMORY.md', shared: false, text: 'x', was: null }), 'Changed in MEMORY.md: x')
 })
 
 test('undo keeps the refused reasons', () => {
