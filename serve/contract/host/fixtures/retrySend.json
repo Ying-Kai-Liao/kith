@@ -1,0 +1,22 @@
+{
+  "method": "retrySend",
+  "type": "MaybeEntry",
+  "body": {
+    "entry": {
+      "id": "3c8e861a-81c5-4d97-9450-6a564de2d0aa",
+      "seq": 5,
+      "botId": "49cb2948-7442-40a4-8f99-e1a16afda01d",
+      "threadId": null,
+      "rev": 10,
+      "kind": "user",
+      "turn": 3,
+      "data": {
+        "text": "once more",
+        "status": "queued",
+        "author": "sam"
+      },
+      "createdAt": 1798015648466,
+      "updatedAt": 1798015648466
+    }
+  }
+}
