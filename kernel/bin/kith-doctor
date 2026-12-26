@@ -15,7 +15,7 @@ from pathlib import Path
 KITH = Path(os.environ.get('KITH_ROOT') or os.path.dirname(os.path.dirname(
     os.path.normpath(os.path.join(os.environ.get('PWD') or os.getcwd(), sys.argv[0])))))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'lib'))
-from kith_paths import kith_bin, paths  # noqa: E402  the one place that knows where kith's folders are
+from kith_paths import engine_rows, kith_bin, paths  # noqa: E402  the one place that knows where kith's folders are
 import kith_settings  # noqa: E402
 import kith_migrate  # noqa: E402
 import kith_tombstone  # noqa: E402
@@ -181,6 +181,7 @@ def repos_and_agents():
     listed = json.loads(run(str(KITH / 'bin' / 'kith-pkg'), 'list', '--json').stdout or '{}')
     if not listed:
         warn('no agents: kith install <owner>/<repo>, or kith new <name> "<what it does>"')
+    engines = None   # asked once, and only when an agent needs it
     for name, o in sorted(listed.items()):
         problems = run(str(KITH / 'bin' / 'kith-pkg'), 'check', name)
         notes = []
@@ -209,9 +210,13 @@ def repos_and_agents():
                          f'it reads as {kith_settings.current(suggested)}')
         m = re.search(r'^harness:\s*(\S+)', (Path(o['dir']) / 'agent.md').read_text(), re.M)
         harness = {'claude-code': 'claude'}.get(m.group(1), m.group(1)) if m else 'claude'
-        if harness != 'claude' and not shutil.which(harness) \
-                and harness != 'opencode':   # it runs through npx when not installed
-            notes.append(f'runs on {harness}, which is not installed')
+        if harness not in ('claude', 'opencode'):   # opencode runs through npx when not installed
+            engines = engine_rows() if engines is None else engines
+            engine = next((e for e in engines if harness == e['id'] or harness in e.get('aliases', ())), None)
+            if engine and not engine.get('installed'):
+                notes.append(f'runs on {harness}, which is not installed')
+            elif engines and not engine:
+                notes.append(f'runs on {harness}, which is not an engine kith knows (kith engines lists them)')
         deps = run(str(KITH / 'bin' / 'kith-pkg'), 'deps', name)
         if deps.returncode:
             notes.append('missing ' + ', '.join(l.split()[0] for l in deps.stdout.splitlines()[2:] if l.strip())

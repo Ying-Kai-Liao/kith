@@ -16,6 +16,7 @@ kernel/lib/guest-env.sh
 # what may be remembered or declared (lib/kith_guard.py must_ask is listed above)
 kernel/bin/kith-allow
 kernel/bin/kith-pkg
+kernel/lib/kith_pkg_github.py
 kernel/lib/kith_allowed.py
 kernel/lib/kith_settings.py
 
