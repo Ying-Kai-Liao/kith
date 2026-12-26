@@ -3,6 +3,8 @@
 //! no memory snapshot, no tidying. The agent's reply is its turn's text.
 
 use super::launch::{launch_commands, start_agent};
+use super::session_mode::{initial_mode_env, wider};
+use super::session_setup::gone;
 use super::start_marks::StartMarks;
 use super::{Actor, NoticeStyle, Profile};
 use crate::agent::acp::Incoming;
@@ -56,7 +58,7 @@ fn refresh_chain_later(hub: &Arc<Hub>, agent: &str) {
 }
 
 /// What a Codex backup's `permission_mode` (the agent's, in Claude's words) lets it reach.
-fn codex_reach(permission: &str) -> Option<Reach> {
+pub(super) fn codex_reach(permission: &str) -> Option<Reach> {
     match permission {
         "plan" | "default" => Some(Reach::ReadOnly),
         "acceptEdits" | "auto" => Some(Reach::Workspace),
@@ -66,17 +68,22 @@ fn codex_reach(permission: &str) -> Option<Reach> {
 }
 
 /// The codex-acp session mode for `permission`: the first of [`engines::session_modes`] the adapter lists, or the
-/// first of them when it lists none.
-fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<&'static str> {
+/// first of them when it lists none. `Err`: it lists none of them (the one that was wanted). `None`: a permission word
+/// this host doesn't know.
+fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<Result<&'static str, &'static str>> {
     let modes = engines::session_modes("codex", codex_reach(permission)?);
-    match listed {
-        Some(listed) => modes.iter().copied().find(|m| listed.iter().any(|l| l["id"] == *m)),
-        None => modes.first().copied(),
-    }
+    let first = modes.first().copied()?;
+    Some(match listed {
+        Some(listed) => modes.iter().copied().find(|m| listed.iter().any(|l| l["id"] == *m)).ok_or(first),
+        None => Ok(first),
+    })
 }
 
 /// Whether a session in mode `got` may be prompted: only an invited person's (`confined`) is held to the asked mode.
-fn mode_held(confined: bool, asked: Option<&str>, got: Option<&str>) -> bool {
+/// The adapter picks a session's first mode from the settings files around its folder, whatever sources the session
+/// reads. A wider mode than asked is `session_mode`'s to judge, for everyone; this also stops an invited person's
+/// session that stayed in another one (`Actor::hold_mode`).
+pub(super) fn mode_held(confined: bool, asked: Option<&str>, got: Option<&str>) -> bool {
     !confined || got.is_none_or(|got| got == "default" || asked == Some(got))
 }
 
@@ -475,6 +482,9 @@ impl Actor {
             self.attempt_prompt = Some(prompt.clone());
             prompt
         };
+        if let Some(latest) = self.moved_off_preface() {
+            prompt = format!("{latest}\n\n{prompt}");
+        }
         if let Some(preface) = self.preface.take() {
             prompt = format!("{preface}\n\n{prompt}");
         }
@@ -482,10 +492,10 @@ impl Actor {
     }
 
     /// The session `slot` has on the account that answers now: the agent's stored one, or the one a backup entry
-    /// opened in this process.
+    /// opened in this process. The one this turn dropped for being too wide is still the stored one and is not it.
     fn hq_session(&mut self, slot: Option<&str>) -> Option<String> {
         match self.serving.clone() {
-            None => self.session_for(slot),
+            None => self.session_for(slot).filter(|sid| self.dropped_wider(slot) != Some(sid.as_str())),
             Some(entry) => self.backup_sessions.get(&(entry, slot.unwrap_or_default().to_owned())).cloned(),
         }
     }
@@ -520,14 +530,31 @@ impl Actor {
         chain_for(&self.hub, agent).await
     }
 
-    /// A Codex backup's new session starts in the mode that matches the agent's permission mode, when the adapter lists
-    /// it. Left as it is when it doesn't, or when the call fails.
-    pub(super) async fn set_codex_mode(&mut self, sid: &str, res: &Value, permission: Option<&str>) {
-        let Some(mode) = permission.and_then(|p| codex_mode(p, res["modes"]["availableModes"].as_array())) else {
-            return;
+    /// A Codex session is asked into the mode that matches the agent's permission mode. Returns the mode it is in as far
+    /// as the host can tell: the asked one when `session/set_mode` accepted it, else the adapter's current one (not
+    /// offered, or refused). An agent that stopped answering or exited is an error.
+    pub(super) async fn set_codex_mode(
+        &mut self,
+        sid: &str,
+        res: &Value,
+        permission: Option<&str>,
+    ) -> Result<Option<String>> {
+        let current = res["modes"]["currentModeId"].as_str().map(str::to_owned);
+        let mode = match permission.and_then(|p| codex_mode(p, res["modes"]["availableModes"].as_array())) {
+            Some(Ok(mode)) => mode,
+            Some(Err(mode)) => {
+                tracing::warn!(mode, "the agent doesn't offer the permission mode kith launched it with");
+                return Ok(current);
+            }
+            None => return Ok(current),
         };
-        if let Err(error) = self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await {
-            tracing::warn!(mode, error = format!("{error:#}"), "couldn't set the backup's permission mode");
+        match self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await {
+            Ok(_) => Ok(Some(mode.to_owned())),
+            Err(e) if gone(&e) => Err(e),
+            Err(error) => {
+                tracing::warn!(mode, error = format!("{error:#}"), "couldn't set the session's permission mode");
+                Ok(current)
+            }
         }
     }
 
@@ -550,61 +577,58 @@ impl Actor {
     }
 
     /// A bypass session on an engine that refuses runs without bypass (Hermes) asks for the mode that asks for nothing,
-    /// as the one-shots do. Left as it is when the adapter doesn't offer it.
-    pub(super) async fn set_unbypassed_engine_mode(&mut self, engine: &str, sid: &str, res: &Value) {
+    /// as the one-shots do. Left as it is when the adapter doesn't offer it or refuses; an agent that stopped answering
+    /// or exited is an error.
+    pub(super) async fn set_unbypassed_engine_mode(&mut self, engine: &str, sid: &str, res: &Value) -> Result<()> {
         let listed = res["modes"]["availableModes"].as_array();
         let Some(mode) = engines::session_modes(engine, Reach::Full)
             .iter()
             .copied()
             .find(|m| listed.is_some_and(|l| l.iter().any(|x| x["id"] == *m)))
         else {
-            return;
+            return Ok(());
         };
-        if let Err(error) = self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await {
-            tracing::warn!(mode, error = format!("{error:#}"), "couldn't set the session's mode");
+        match self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await {
+            Ok(_) => {}
+            Err(e) if gone(&e) => return Err(e),
+            Err(error) => tracing::warn!(mode, error = format!("{error:#}"), "couldn't set the session's mode"),
         }
+        Ok(())
     }
 
-    /// A Claude session starts in the mode kith launched the agent with. The adapter starts in "default" (or in the
-    /// mode its transcript ended in) and ignores the `defaultMode` the launch carries as a setting, so the host asks
-    /// for the mode once the session exists. An invited person's launch has already been confined, so this is never
-    /// bypass for them. Left as it is when the adapter doesn't offer the mode, or when the call fails.
+    /// A Claude session is asked into the mode kith launched the agent with: the adapter ignores the `defaultMode` the
+    /// launch carries as a setting. Without the ask a new session starts in the settings files' `defaultMode`, or `auto`
+    /// when they name none and it is available, and a loaded one in the mode its transcript ended in: either can be
+    /// wider than the asked one (see `session_mode`). An invited person's launch has already been confined, so this is
+    /// never bypass for them.
     ///
     /// Returns the mode the session is in as far as the host can tell: the adapter's current mode when it already was the
-    /// asked one, or when the mode was not offered or not set; the asked mode when `session/set_mode` accepted it.
-    pub(super) async fn set_claude_mode(&mut self, sid: &str, res: &Value, permission: Option<&str>) -> Option<String> {
+    /// asked one, or when the mode was not offered or refused; the asked mode when `session/set_mode` accepted it. An
+    /// agent that stopped answering or exited is an error.
+    pub(super) async fn set_claude_mode(
+        &mut self,
+        sid: &str,
+        res: &Value,
+        permission: Option<&str>,
+    ) -> Result<Option<String>> {
         let current = res["modes"]["currentModeId"].as_str().map(str::to_owned);
-        let mode = permission.filter(|m| !m.is_empty())?;
+        let Some(mode) = permission.filter(|m| !m.is_empty()) else { return Ok(current) };
         if current.as_deref() == Some(mode) {
-            return current;
+            return Ok(current);
         }
         let offered = res["modes"]["availableModes"].as_array().is_some_and(|ms| ms.iter().any(|m| m["id"] == mode));
         if !offered {
             tracing::warn!(mode, "the agent doesn't offer the permission mode kith launched it with");
-            return current;
+            return Ok(current);
         }
         match self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await {
-            Ok(_) => Some(mode.to_owned()),
+            Ok(_) => Ok(Some(mode.to_owned())),
+            Err(e) if gone(&e) => Err(e),
             Err(error) => {
                 tracing::warn!(mode, error = format!("{error:#}"), "couldn't set the session's permission mode");
-                current
+                Ok(current)
             }
         }
-    }
-
-    /// [`Actor::set_claude_mode`] to the launch's mode. The adapter picks a session's first mode from the settings files
-    /// around its folder, whatever sources the session reads, so an invited person's session that did not take the asked
-    /// mode (or the strictest one) is not prompted: its process ends and the turn fails.
-    async fn set_launch_mode(&mut self, sid: &str, res: &Value, launch: &hq::Launch) -> Result<Option<String>> {
-        let asked = launch.permission_mode.map(hq::PermissionMode::as_str);
-        let got = self.set_claude_mode(sid, res, asked).await;
-        if !mode_held(launch.confined, asked, got.as_deref()) {
-            if let Some(conn) = self.conn.take() {
-                conn.acp.kill().await;
-            }
-            bail!("couldn't set the session's permission mode");
-        }
-        Ok(got)
     }
 
     /// `session/new` and `session/load` for `launch`: Claude's `_meta` for Claude, ACP's own parameters for any other
@@ -642,12 +666,23 @@ impl Actor {
     pub(super) async fn ensure_hq_session(&mut self, slot: Option<&str>) -> Result<()> {
         // One INFO line per start (total, slowest stage); the stages are DEBUG lines (see `StartMarks`).
         let mut marks = StartMarks::new(&self.cfg.id, self.run_mark.as_ref().map(|r| r.id.as_str()));
-        let started = self.ensure_hq_session_marked(slot, &mut marks).await;
+        let mut again = false;
+        self.writer.judge = None;
+        let mut started = self.ensure_hq_session_marked(slot, &mut marks, &mut again).await;
+        // A loaded session was wider than the agent's mode and the place no longer names it: once more (`on_wider_load`).
+        if again && started.is_ok() && self.writer.judge.is_none() {
+            started = self.ensure_hq_session_marked(slot, &mut marks, &mut false).await;
+        }
         marks.finish(started.as_ref().err().map(|e| format!("{e:#}")).as_deref());
         started
     }
 
-    async fn ensure_hq_session_marked(&mut self, slot: Option<&str>, marks: &mut StartMarks) -> Result<()> {
+    async fn ensure_hq_session_marked(
+        &mut self,
+        slot: Option<&str>,
+        marks: &mut StartMarks,
+        again: &mut bool,
+    ) -> Result<()> {
         let agent = self.cfg.hq_agent.clone().ok_or_else(|| anyhow!("not an hq agent"))?;
         // Writer mode: the process runs under a resident stub; one that was started without is stopped first. `Held` parks the turn.
         marks.mark("begin");
@@ -858,6 +893,8 @@ impl Actor {
         // The process carries kith's env (KITH_PROJECT, the cost tag) and its folder: a place that needs others gets a
         // process of its own, started again here (the sessions it held load again on their next turn).
         let mut started_as = (launch.env(), launch.cwd(&self.cfg).to_owned());
+        // Codex takes the mode at its start too. A warm process is reused as it is: the next one started gets the new mode.
+        started_as.0.extend(initial_mode_env(&launch));
         if person.is_some() {
             // The membership's mode is set when a session starts: a changed one starts the process again.
             started_as.0.push(("permission_mode".into(), launch.permission_mode.map_or("", |m| m.as_str()).to_owned()));
@@ -905,18 +942,27 @@ impl Actor {
         // A session is loaded only under the account that made it: after a change of the main account the agent starts
         // a new one, told the conversation, rather than fail to load (or load) another login's.
         let mut moved = false;
+        // The place's id this start set aside to make a new session: it goes back if the new one is not kept
+        // (`forget_new_session`), so the next start meets the same condition and tells its new session the messages.
+        let mut aside = None;
         if reload.is_none()
             && let Some(sid) = &current
         {
             let made = hq::session_account(&self.hub.store, sid);
             if !made.as_ref().is_ok_and(|made| launch.may_load(made.as_deref())) {
                 tracing::info!(session = %sid, made = ?made.ok().flatten(), now = ?launch.account_id, "session made under another account; starting a new one");
-                current = None;
+                aside = current.take();
                 moved = true;
             }
         }
+        // A session this turn dropped as wider is not `current` (`hq_session`), so the rule below never looks at it.
+        // Its claim is never held while another process starts (`let_go`), so it goes first.
+        if self.conn.is_none() && self.dropped_wider(slot).is_some() {
+            self.writer_give_up(super::writer::Rel::Replaced { stop: false }).await;
+        }
         // A session carries what every run of it loaded: an isolated run continues only one whose every run was isolated
         // (`kith_kernel::launch::isolated`), and else starts a new one, told the conversation. Claude's sessions only.
+        // Decided before any load, so a session that is both this and too wide is never loaded: the new one is judged.
         let claude = launch.other_engine().is_none();
         let mut restarted = false;
         if claude
@@ -925,7 +971,7 @@ impl Actor {
             && !isolated::marked(&launch.machine(), sid)
         {
             tracing::info!(session = %sid, "this run cannot continue the session; starting a new one");
-            current = None;
+            aside = current.take();
             restarted = true;
         }
         if self.conn.is_none() {
@@ -1029,6 +1075,7 @@ impl Actor {
             // Codex's built-in apps are off on every codex lane, as for a one-shot (`engine_run::without_apps`), merged
             // with the box's config and any the host's own environment holds.
             env = codex_apps_off(&launch, env, std::env::var("CODEX_CONFIG").ok().as_deref());
+            env.extend(initial_mode_env(&launch));
             let candidates = match std::env::var(hq::ACP_COMMAND_ENV) {
                 Ok(command) if !command.is_empty() => vec![command],
                 _ => {
@@ -1086,6 +1133,12 @@ impl Actor {
                 self.hub.set_runtime(&self.rt, |r| r.activity = "Resuming session…".into());
                 // The writer claim comes before the load (access-arch rule 4); in Writer mode it is the process's row.
                 self.claim_before_load(&sid, &lane).await?;
+                // A run that is not isolated takes the session's mark away before the load, so that nothing after it
+                // (dropped as wider, closed to be judged under its claim, a failure, a host that stops) leaves a
+                // session this run has loaded marked as isolated.
+                if claude && !launch.isolated() {
+                    isolated::unmark(&launch.machine(), &sid);
+                }
                 let params = self.hq_params(&launch, Some(&sid));
                 let res = self.session_request("session/load", params).await;
                 let Some(conn) = self.conn.as_mut() else { return res.map(drop) };
@@ -1099,18 +1152,25 @@ impl Actor {
                     Ok(res) => {
                         conn.loaded.insert(sid.clone(), Instant::now());
                         conn.session_started(&sid, &res);
+                        // Decided before the once grants are taken: none is recorded on a session that is dropped. A
+                        // backup's session too: today one is loaded only by a warm process's reload (a backup otherwise
+                        // starts a new one), and once backup sessions are saved and loaded after a restart, that is this
+                        // same load.
+                        let mode = self.hold_mode(&sid, &res, &launch).await?;
+                        if let Some(wider) = wider(&launch, mode.as_deref()) {
+                            self.on_wider_load(slot, &sid, &wider).await?;
+                            drop(reservation);
+                            *again = true;
+                            return Ok(());
+                        }
+                        self.stayed(slot);
                         // Loaded with them: the once grants are taken, before the first turn (M4).
-                        if let Some(digest) = &digest {
+                        if let (Some(digest), Some(conn)) = (&digest, self.conn.as_mut()) {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
                         if launch.other_engine().is_some() {
                             self.set_up_session(&sid, &res, &launch).await?;
-                        } else {
-                            if !launch.isolated() {
-                                isolated::unmark(&launch.machine(), &sid);
-                            }
-                            self.set_launch_mode(&sid, &res, &launch).await?;
                         }
                         self.turn_session = Some(sid);
                         // The agent's own account came back to a session that missed what a backup answered.
@@ -1119,10 +1179,12 @@ impl Actor {
                     }
                     Err(e) => {
                         tracing::warn!(error = format!("{e:#}"), "session/load failed; starting fresh");
-                        self.notice(
-                            "Couldn't resume the previous session — starting a fresh one.",
-                            NoticeStyle::Divider,
-                        );
+                        if !self.never_had(slot, &sid) {
+                            self.notice(
+                                "Couldn't resume the previous session — starting a fresh one.",
+                                NoticeStyle::Divider,
+                            );
+                        }
                     }
                 }
             } else {
@@ -1133,9 +1195,6 @@ impl Actor {
                 self.set_session(slot, None);
             }
         }
-        if moved {
-            self.notice("The agent's main account changed — starting a fresh session.", NoticeStyle::Divider);
-        }
         let params = self.hq_params(&launch, None);
         let res = self.session_request("session/new", params).await?;
         let Some(conn) = self.conn.as_mut() else { bail!("agent not running") };
@@ -1145,49 +1204,69 @@ impl Actor {
         if let Some(proc) = conn.writer.as_mut() {
             proc.made.insert(sid.clone());
         }
-        if let Some(digest) = &digest {
-            let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
-            conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
-        }
-        // Claude's model and effort are hq's in `_meta`; only its mode is set below, because the adapter starts every
-        // session in "default". Other engines take all three in `session_setup`.
+        // Claude's model and effort are hq's in `_meta`; other engines take theirs in `session_setup`.
         if backup.is_none() {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
+        // Marked as soon as it exists: its options were an isolated run's. A guest's session made in a dropped one's
+        // place too, or their next turn would start over again.
         if claude && launch.isolated() {
             isolated::mark(&launch.machine(), &sid);
         }
-        if launch.other_engine().is_some() {
-            if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
+        let mode = match self.hold_new_mode(&sid, &res, &launch).await {
+            Ok(mode) => mode,
+            Err(error) => {
                 // Never prompted: the next start makes it again, with the instructions a first message carries.
-                self.forget_new_session(slot);
+                self.forget_new_session(slot, &sid, aside.as_deref());
                 return Err(error);
             }
-        } else {
-            let mode = self.set_launch_mode(&sid, &res, &launch).await?;
-            if let Some(entry) = &backup {
-                // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a
-                // backup that runs in the wrong mode shows in host.log, not only as approval cards.
-                tracing::info!(
-                    "failover {}: now {entry}, permission mode {} (session {sid}, requested {})",
-                    self.cfg.hq_agent.as_deref().unwrap_or_default(),
-                    mode.as_deref().unwrap_or("unknown"),
-                    launch.permission_mode.map_or("none", hq::PermissionMode::as_str),
-                );
+        };
+        if let (Some(digest), Some(conn)) = (&digest, self.conn.as_mut()) {
+            let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
+            conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
+        }
+        if launch.other_engine().is_some() {
+            if let Err(error) = self.set_up_session(&sid, &res, &launch).await {
+                self.forget_new_session(slot, &sid, aside.as_deref());
+                return Err(error);
             }
+        } else if let Some(entry) = &backup {
+            // What the session reports back (the adapter's current mode, or the one its set_mode accepted), so a
+            // backup that runs in the wrong mode shows in host.log, not only as approval cards.
+            tracing::info!(
+                "failover {}: now {entry}, permission mode {} (session {sid}, requested {})",
+                self.cfg.hq_agent.as_deref().unwrap_or_default(),
+                mode.as_deref().unwrap_or("unknown"),
+                launch.permission_mode.map_or("none", hq::PermissionMode::as_str),
+            );
+        }
+        // Said once the new session is kept. One that was refused leaves the old id stored, so the next start finds
+        // the account changed again, and says it then.
+        if moved {
+            self.forget_moved_off(slot);
+            self.notice("The agent's main account changed — starting a fresh session.", NoticeStyle::Divider);
         }
         self.session_fresh = true;
         self.turn_session = Some(sid);
-        if backup.is_some() {
-            self.preface = self.backup_preface();
+        // Why the new session knows nothing of the chat, apart from one dropped as wider.
+        let other = if backup.is_some() {
+            self.backup_preface()
         } else if moved {
-            self.preface = self.account_preface();
+            self.account_preface()
         } else if restarted {
-            self.preface = self.restart_preface();
+            self.restart_preface()
         } else {
-            self.preface = self.recovery_preface();
-        }
+            None
+        };
+        // One account of the earlier chat, never two. In a dropped session's place it is made with the first prompt
+        // (`moved_off_preface`), which may be a later start's; that one says nothing in a room, so there the other
+        // reason's stays.
+        self.preface = if self.succeeds_wider(slot, self.turn_session.clone().as_deref()) {
+            if self.preface_in_room() { other } else { None }
+        } else {
+            other.or_else(|| self.recovery_preface())
+        };
         // Another engine takes the agent's instructions as ACP's `systemPrompt`; one that can't, or whose table row
         // says they go in front of the first message, gets them first.
         if launch.other_engine().is_some() && !launch.system_prompt.is_empty() {
@@ -1417,17 +1496,18 @@ mod tests {
         let listed = |ids: &[&str]| ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>();
         // codex-acp 2.x: its default "agent" (codex's own reviewer answers) is never picked.
         let v2 = listed(&["read-only", "workspace-write", "agent", "agent-full-access"]);
-        assert_eq!(codex_mode("default", Some(&v2)), Some("read-only"));
-        assert_eq!(codex_mode("plan", Some(&v2)), Some("read-only"));
-        assert_eq!(codex_mode("acceptEdits", Some(&v2)), Some("workspace-write"));
-        assert_eq!(codex_mode("auto", Some(&v2)), Some("workspace-write"));
-        assert_eq!(codex_mode("bypassPermissions", Some(&v2)), Some("agent-full-access"));
+        assert_eq!(codex_mode("default", Some(&v2)), Some(Ok("read-only")));
+        assert_eq!(codex_mode("plan", Some(&v2)), Some(Ok("read-only")));
+        assert_eq!(codex_mode("acceptEdits", Some(&v2)), Some(Ok("workspace-write")));
+        assert_eq!(codex_mode("auto", Some(&v2)), Some(Ok("workspace-write")));
+        assert_eq!(codex_mode("bypassPermissions", Some(&v2)), Some(Ok("agent-full-access")));
         // The Zed adapter's ids.
         let zed = listed(&["read-only", "auto", "full-access"]);
-        assert_eq!(codex_mode("acceptEdits", Some(&zed)), Some("auto"));
-        assert_eq!(codex_mode("bypassPermissions", Some(&zed)), Some("full-access"));
-        assert_eq!(codex_mode("bypassPermissions", Some(&listed(&["read-only"]))), None);
-        assert_eq!(codex_mode("bypassPermissions", None), Some("agent-full-access"));
+        assert_eq!(codex_mode("acceptEdits", Some(&zed)), Some(Ok("auto")));
+        assert_eq!(codex_mode("bypassPermissions", Some(&zed)), Some(Ok("full-access")));
+        // Not offered is not the same as a word nobody knows.
+        assert_eq!(codex_mode("bypassPermissions", Some(&listed(&["read-only"]))), Some(Err("agent-full-access")));
+        assert_eq!(codex_mode("bypassPermissions", None), Some(Ok("agent-full-access")));
         assert_eq!(codex_mode("surprise", Some(&v2)), None);
     }
 

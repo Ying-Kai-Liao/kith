@@ -61,6 +61,10 @@ pub(super) struct State {
     pub parked: Option<super::writer_wait::Parked>,
     /// The wait a resumed start came from (why, tries, since), while that start runs: a park that follows continues it.
     pub waited: Option<(Why, u32, std::time::Instant)>,
+    /// A session found wider than the agent's mode before its claim (`Actor::wait_for_claim`): load it again under it.
+    pub judge: Option<String>,
+    /// The session a parked start had already replaced, from its resume to the turn's start (`writer_park`).
+    pub carried: Option<super::session_mode::Replacement>,
     /// The arguments of the start in progress, kept so a park can start it again.
     pub start: Option<super::writer_wait::StartArgs>,
     /// `loaded` moved (a session forgotten): the next tick brings `warm_procs` in step.
@@ -83,7 +87,7 @@ pub(super) fn end_for(how: Option<Rel>, gone: bool, room: bool) -> End {
         Some(Rel::Killed) => End::Killed,
         Some(Rel::Died) if gone => End::Died,
         Some(Rel::OutOfUsage) => End::OutOfUsage,
-        Some(Rel::Left) => End::Left,
+        Some(Rel::Left | Rel::Replaced { .. }) => End::Left,
         Some(Rel::Abandon) => End::Abandoned,
         _ if room => End::Room,
         _ => End::Done,
@@ -96,12 +100,16 @@ const DIED_WITHIN: Duration = Duration::from_secs(2);
 /// Whether the claim's process is gone, for [`end_for`]. A prompt that failed (`Died`) fails at the process's end-of-file, which a
 /// killed process reaches while it is still exiting, or a zombie its parent has not reaped yet (both still run to `kill(pid, 0)`):
 /// it is waited for, briefly, and a zombie counts as gone. A process still there after that ended an ordinary failed turn. The
-/// other ends are decided as before.
-pub(super) fn gone_for(how: Option<Rel>, pid: u32) -> bool {
-    if how != Some(Rel::Died) {
+/// other ends are decided as before. A process killed to replace its session ([`Rel::Replaced`]) is waited for the same way, and
+/// is gone only when nothing of its group is left either.
+pub(super) fn gone_for(how: Option<Rel>, pid: u32, started: &str) -> bool {
+    if !matches!(how, Some(Rel::Died | Rel::Replaced { stop: true })) {
         return !pid_runs(pid);
     }
-    let gone = || matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone);
+    let gone = || {
+        matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone)
+            && (how == Some(Rel::Died) || kith_kernel::procstart::orphan_group(pid, started).is_none())
+    };
     let until = std::time::Instant::now() + DIED_WITHIN;
     while !gone() && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(25));
@@ -466,7 +474,7 @@ impl Actor {
     }
 
     /// Whether the process made `sid` itself (`session/new`): no conversation can hold it yet, and the core grants a rebind to it.
-    fn made_here(&self, sid: &str) -> bool {
+    pub(super) fn made_here(&self, sid: &str) -> bool {
         self.conn.as_ref().and_then(|c| c.writer.as_ref()).is_some_and(|p| p.made.contains(sid))
     }
 
@@ -488,7 +496,8 @@ impl Actor {
         stored: Option<&str>,
     ) -> Result<Option<String>> {
         let claim = self.writer.run.as_ref().map(|r| r.run.claim);
-        if restarted {
+        let judge = !off && self.writer.judge.take_if(|s| s == sid).is_some();
+        if restarted || judge {
             // A new process has loaded nothing: its session loads under the lock, as a reload does.
             if let Some(next) = self.reload_under_claim(lane, sid, claim).await? {
                 return Ok(Some(next));
@@ -589,14 +598,30 @@ impl Actor {
         sid: &str,
         claim: Option<i64>,
     ) -> Result<Option<String>> {
-        self.writer_reload(lane).await?;
+        if let Err(error) = self.writer_reload(lane).await {
+            // Given up for a replacement that then failed: a turn the core queued was put back, and nothing runs it.
+            let queued = self.writer.acc.as_ref().filter(|a| a.pulled.is_some()).and_then(|a| a.turn);
+            if let (None, Some(turn), Some(core)) = (&self.writer.run, queued, core(&self.hub)) {
+                self.writer_cancel_turn_now(&core, turn).await;
+            }
+            return Err(error);
+        }
         let next = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         if next == sid {
             self.note_ran(sid, claim);
             return Ok(None);
         }
-        self.writer_give_up(Rel::Left).await;
-        self.begin_again();
+        // Not given up already (a replaced session whose process was stopped is). A replaced one's claim was kept until
+        // here, when its place is taken; a turn the core queued keeps its id.
+        if self.writer.run.is_some() {
+            let slot = self.slot(lane);
+            if self.dropped_wider(slot.as_deref()) == Some(sid) {
+                self.writer_give_up(Rel::Replaced { stop: false }).await;
+            } else {
+                self.writer_give_up(Rel::Left).await;
+                self.begin_again();
+            }
+        }
         Ok(Some(next))
     }
 
@@ -628,12 +653,12 @@ impl Actor {
 
     /// Gives up the claim the turn holds without having prompted: the lock back, the claim ended, the turn cancelled (`how`: [`Rel::Abandon`]
     /// stops the claim, which has the core kill its process; [`Rel::Left`] reports `exit` and leaves the process alone).
-    async fn writer_give_up(&mut self, how: Rel) {
+    pub(super) async fn writer_give_up(&mut self, how: Rel) -> Option<End> {
         if self.writer.run.is_some() {
             self.writer.end = Some(how);
             self.release_turn_claim();
         }
-        self.writer_settle_end().await;
+        self.writer_settle_end().await
     }
 
     /// Loads the lane's session again in the process (it moved, or the process is a new one). Boxed: `ensure_session` reaches
@@ -747,9 +772,10 @@ impl Actor {
         // requeued it), and nothing cancels it. A fork (`Left`) of a pulled run still drops the id: its next begin fails, and the
         // turn is cancelled as any forked turn is; the run reports it could not finish.
         let pulled = self.writer.acc.as_ref().is_some_and(|a| a.pulled.is_some());
-        if how == Some(Rel::OutOfUsage) && pulled {
+        let replaced = matches!(how, Some(Rel::Replaced { .. }));
+        if (how == Some(Rel::OutOfUsage) || replaced) && pulled {
             run.run.keep = true;
-        } else if matches!(how, Some(Rel::OutOfUsage | Rel::Left)) {
+        } else if replaced || matches!(how, Some(Rel::OutOfUsage | Rel::Left)) {
             if let Some(acc) = self.writer.acc.as_mut() {
                 acc.turn = None;
                 acc.key = new_turn_key();
@@ -757,7 +783,8 @@ impl Actor {
         } else {
             self.writer.acc = None;
         }
-        let Some(proc) = self.conn.as_mut().and_then(|c| c.writer.as_mut()) else {
+        // Another process than the claim's has no lock of it to give back.
+        let Some(proc) = self.conn.as_mut().and_then(|c| c.writer.as_mut()).filter(|p| p.pid == run.run.pid) else {
             // The process is gone: nothing to release (the lock went with it); the end is reported.
             self.writer_report_only(run, how, room);
             return;
@@ -767,7 +794,18 @@ impl Actor {
         let (tx, rx) = oneshot::channel();
         let (r, conv, abandon) = (run.run.clone(), run.conversation.clone(), how == Some(Rel::Abandon));
         tokio::task::spawn_blocking(move || {
-            let gone = gone_for(how, r.pid);
+            if how == Some(Rel::Replaced { stop: true })
+                && let Some(stub) = stub.as_ref()
+            {
+                stub.kill_group();
+            }
+            let gone = gone_for(how, r.pid, &r.started);
+            // Still there after the one wait ([`DIED_WITHIN`], 2 s in all): the lock is not asked back from a process that may
+            // yet write the session. `End::Abandoned` tells the caller, whose start then fails.
+            if how == Some(Rel::Replaced { stop: true }) && !gone {
+                let _ = tx.send((core.leave_to_core(&r), stub, End::Abandoned));
+                return;
+            }
             let end = end_for(how, gone, room);
             let Some(mut stub) = stub else {
                 let _ = tx.send((end_report(&core, &r, end), None, end));
@@ -795,17 +833,18 @@ impl Actor {
         let (tx, rx) = oneshot::channel();
         let r = run.run.clone();
         tokio::task::spawn_blocking(move || {
-            let end = end_for(how, gone_for(how, r.pid), room);
+            let end = end_for(how, gone_for(how, r.pid, &r.started), room);
             let _ = tx.send((end_report(&core, &r, end), None, end));
         });
         self.writer.ending = Some(InFlight { rx, run: run.run });
     }
 
     /// Waits for an end in flight and takes what it came to. A report the core did not take is kept for the slow tick.
-    pub(super) async fn writer_settle_end(&mut self) {
-        let Some(flight) = self.writer.ending.take() else { return };
-        let Ok((finished, stub, end)) = flight.rx.await else { return };
+    pub(super) async fn writer_settle_end(&mut self) -> Option<End> {
+        let flight = self.writer.ending.take()?;
+        let (finished, stub, end) = flight.rx.await.ok()?;
         self.writer_ended(flight.run, end, finished, stub);
+        Some(end)
     }
 
     /// The end in flight, if it is done: for the tick, which never waits.

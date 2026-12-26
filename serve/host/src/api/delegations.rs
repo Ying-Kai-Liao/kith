@@ -302,6 +302,40 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_worker_in_a_main_chat_shows_its_live_line_and_a_persons_chat_stays_unknown() {
+            let hub = hub();
+            let cfg = |person: Option<&str>| -> crate::store::BotConfig {
+                serde_json::from_value(json!({
+                    "id": "", "name": "w", "backend": "claude", "cwd": std::env::temp_dir().to_string_lossy(),
+                    "hqAgent": "builder", "permission": "default", "tasks": true, "connectors": [], "skills": [],
+                    "person": person,
+                }))
+                .unwrap()
+            };
+            let mine = hub.create_bot(cfg(None)).unwrap()["id"].as_str().unwrap().to_owned();
+            let theirs = hub.create_bot(cfg(Some("person-1"))).unwrap()["id"].as_str().unwrap().to_owned();
+            hub.store.set_session(&mine, Some("sess-main")).unwrap();
+            hub.store.set_session(&theirs, Some("sess-person")).unwrap();
+            hub.add_entry(&Lane::main(&mine), EntryKind::Tool, 1, &json!({"title": "Edit plan.md"})).unwrap();
+            let mut d = rec("a", DelegationState::Open);
+            d.session = Some("sess-main".into());
+            let live = live_of(&hub, &d).await.expect("the owner's own main chat is found now");
+            assert_eq!(live["thread"]["botId"], mine.as_str());
+            assert!(live["thread"]["threadId"].is_null());
+            assert_eq!(live["line"], json!({"kind": "tool", "text": "Edit plan.md"}));
+            d.session = Some("sess-person".into());
+            assert!(live_of(&hub, &d).await.is_none(), "an invited person's chat is never shown");
+        }
+
+        #[test]
+        fn a_member_and_a_bot_guest_are_refused_the_peeks() {
+            for method in ["delegationPeek", "delegationsPeek"] {
+                assert!(!crate::api::roles::member_may(method), "{method} is the owner's");
+                assert!(!crate::api::roles::bot_may(method), "{method} is the owner's");
+            }
+        }
+
+        #[tokio::test]
         async fn a_session_this_host_does_not_know_has_no_live_line() {
             let hub = hub();
             let mut d = rec("a", DelegationState::Open);

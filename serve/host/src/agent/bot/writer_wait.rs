@@ -3,6 +3,7 @@
 //! it, and the start runs again with the same turn id. A routine with a deadline expires instead. A lost end report is sent again on
 //! the same tick.
 
+use super::session_mode::Replacement;
 use super::writer::{Why, WriterWait, core};
 use super::{Actor, Done, NoticeStyle};
 use crate::chat::status::RequestStatus;
@@ -48,6 +49,8 @@ pub(super) struct Parked {
     /// How many times in a row it parked for the same reason.
     tries: u32,
     due: bool,
+    /// The session the start had already replaced: a turn replaces one once, parked or not.
+    replaced: Option<Replacement>,
 }
 
 impl Actor {
@@ -78,6 +81,7 @@ impl Actor {
             }
         }
         self.turn = None;
+        let replaced = self.replaced.take().or_else(|| self.writer.carried.take());
         self.end_turn_topic();
         self.set_inflight(false);
         let text = wait.to_string();
@@ -118,6 +122,7 @@ impl Actor {
             not_before,
             tries,
             due: false,
+            replaced,
         });
         true
     }
@@ -239,10 +244,13 @@ impl Actor {
         tracing::info!(bot = %self.cfg.id, waited_ms = u64::try_from(parked.since.elapsed().as_millis()).unwrap_or(0), "a parked start runs again");
         // Kept for a park that follows at once: the count of tries and the first wait's time carry on instead of starting over.
         self.writer.waited = Some((parked.why, parked.tries, parked.since));
+        // Taken back once the turn starts again (`start_turn_inner`), and by no other turn.
+        self.writer.carried = parked.replaced;
         if let Err(error) = self.start_turn(a.lane, &a.entry_ids, &a.text, a.hidden, done_tx).await {
             self.start_failed(&error);
         }
         self.writer.waited = None;
+        self.writer.carried = None;
     }
 
     /// The error a parked turn's session shows while it waits, for the apps: the same words as the notice.

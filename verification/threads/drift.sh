@@ -35,7 +35,35 @@ set -euo pipefail
 # ends on a session the claim does not name (writer_turn.rs reload_under_claim, read at 6e3829a24): the claim is given up and the turn begins
 # again on it; rows core-reload-fresh and broken-prompt-new-session. The binding of a room's conversation to that session is
 # verification/rooms/RoomBind.tla.
-SYNC=f8b7427af8c0f0cee33e432e4f0981931321a53a
+# Model change 2026-12-24 at ddeeaa631 (a session wider than the agent's mode, session_mode.rs). Re-read: this change's own edits to
+# queue.rs, session.rs, turn.rs, writer.rs, writer_turn.rs, core_writer.rs and warm_stub.rs; other changes to the covered files since
+# f8b7427af were judged by their own pull requests. New in the model: HostReplaceStore / HostReplaceGiveUp (a load under the claim that
+# is wider: the new session takes the old one's place with the claim held, then the turn begins on it; only for an engine that closes a
+# session), HostReplaceEarly (broken: replaced before the claim), StartsLeft (a start that does not ask the host and names the session a
+# chat left); rows core-replace-wider, core-replace-wider-no-warm, broken-replace-before-claim, core-stale-start. writer_turn.rs: a
+# backup's session is loaded only when a warm process loads it again for a changed guest profile. run.sh: 145 rows, every row as expected.
+# Re-read 2026-12-24 at 1adcbd056: turn.rs only moved a comment back above its line; agent/bot/session_mode.rs joins FILES (the model
+# describes it). Model unchanged.
+# Re-read 2026-12-24 at a031c2f43: a start refused as wider is final (queue.rs start_failed: not begun again, the drop note stays
+# owed), and begin_prompt refuses a session closed to be judged again that no claim judged (the core stopped being the writer
+# mid-start, a change of mode the model does not have). resume.rs: a comment. Whether a failed start runs again is already a
+# free choice in the model, and notices are not modelled. Model unchanged.
+# Re-read 2026-12-24 at 7c2091453, origin/main e06fcdc7d merged in: main changed launch/plan.rs (whose cost a room run nobody
+# asked for is), bin/kith (what an unknown agent name says), bots.rs (unsend of a sent room message), core_front.rs (two core-call
+# methods) and actors.rs / queue.rs (CancelGroup may end one person's room turns): none touches a claim, a take or a release, or
+# adds a step. This change: a new session still wider than the agent's mode is refused for the owner too (session_mode.rs; the
+# record of a session let go on wider is gone, so a wider load is always replaced), queue.rs words the notice, resume.rs ends the
+# waiting message of a dropped turn. Model unchanged: HostReplaceStore / HostReplaceGiveUp do not tell the owner from a guest, and
+# neither the refusal of the new session after it was stored (it is forgotten again) nor a message's status is modelled.
+# run.sh: 145 rows, every row as expected.
+# Re-read 2026-12-25 at c55ff9da8, origin/main 8f3faab75 merged in. Main: an isolated run continues only a session marked isolated
+# (hq.rs; launch/plan.rs, exec.rs, session.rs, bin/kith), so a claimed turn there is refused or its start ends on a new session,
+# which under a claim is HostReloadFresh; a person's stopped routine cancels its queued turn at claim (claims.rs, sched_run.rs),
+# as a paused job's does; a restarted stub's guest grant is rebound (writer_turn.rs). None takes or releases a claim a new way.
+# This change: the two merged into one start (an invited person's mode check is on the path that judges the mode), and a new
+# session that is not kept puts the place's old id back (session_setup.rs). Model unchanged: it has no account or isolation,
+# and a refusal after the new session was stored is still not modelled. run.sh: 145 rows, every row as expected.
+SYNC=c55ff9da8c50ff969d2a68570745be33342be4bf
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -54,6 +82,7 @@ FILES=(
   serve/host/src/agent/bot/turn.rs    # start_turn_inner: start_gate, claim_for_turn (the CAS), release_turn_claim
   serve/host/src/agent/bot/offturn.rs # adopt_off_turn: an agent that woke itself gets a turn behind start_gate + claim_for_turn
   serve/host/src/agent/bot/session.rs # forget_loaded
+  serve/host/src/agent/bot/session_mode.rs # on_wider_load, wait_for_claim, leave_wider_session, let_go: a session wider than the agent's mode, judged before and under the claim, and the order its replacement takes the claim (HostReplaceStore, HostReplaceGiveUp)
   serve/host/src/api/botguests.rs     # ask: terminal::bot_gate (the bot's writer gate)
   serve/host/src/cards/resume.rs      # handle: a waiting message's wake re-runs the send gate (terminal_holds); bot_door: Cmd::WakeBatch; run_door: kith --resume
   serve/host/src/terminal/claim.rs    # the writer claim: take_as, holder, is_live, Kind::Bot, Kind::Other (unknown kinds are live)

@@ -24,7 +24,11 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}}})
     elif method == "session/new":
         sessions += 1
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": f"s{sessions}"}})
+        result = {"sessionId": f"s{sessions}"}
+        # The mode the stand-in kernel asks for: a session that reports none reads as wider than asked. (A test that
+        # lists its own modes in the answer above keeps them.)
+        result.setdefault("modes", {"currentModeId": "default"})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": result})
     elif method == "session/prompt":
         session = m["params"]["sessionId"]
         text = "".join(p.get("text", "") for p in m["params"]["prompt"])

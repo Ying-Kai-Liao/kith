@@ -70,12 +70,12 @@ for line in sys.stdin:
         capabilities = {"loadSession": not pathlib.Path("no-load").exists(), "sessionCapabilities": {"close": {}}}
         send({"id": request["id"], "result": {"agentCapabilities": capabilities}})
     elif method == "session/new":
-        send({"id": request["id"], "result": {"sessionId": str(uuid.uuid4())}})
+        send({"id": request["id"], "result": {"sessionId": str(uuid.uuid4()), "modes": {"currentModeId": "default"}}})
     elif method == "session/load":
         sid = request["params"]["sessionId"]
         if sid in sessions:
             log("loaded", sid, "")
-            send({"id": request["id"], "result": {"sessionId": sid}})
+            send({"id": request["id"], "result": {"sessionId": sid, "modes": {"currentModeId": "default"}}})
         else:
             send({"id": request["id"], "error": {"code": -32000, "message": "unknown session"}})
     elif method == "session/prompt":

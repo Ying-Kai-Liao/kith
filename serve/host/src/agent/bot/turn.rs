@@ -1,5 +1,6 @@
 //! Starting a turn and wrapping it up: final reply, notices, replies to waiters, alerts and memory.
 
+use super::writer::Rel;
 use super::{Actor, Cmd, Done, NoticeStyle, Queued, Seg};
 use crate::agent::acp::{self, Incoming};
 use crate::analytics::{self, TurnOutcome, TurnSource};
@@ -208,6 +209,8 @@ impl Actor {
         let aside = self.active_routine.is_some()
             || entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
         self.start_turn_topic(&lane, topic, aside);
+        // A parked start's replacement, which the line above cleared with the last turn's.
+        self.replaced = self.writer.carried.take();
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
         // The opening turn of a call the agent placed (`calls::greet`) is the host's, not the person's words.
@@ -231,6 +234,11 @@ impl Actor {
         self.last_agent = None;
         self.files.summary = None;
         self.files.cancel();
+        // A cut-off turn going on, or a parked start run again, keeps what was noted of it.
+        if !hidden && self.writer.waited.is_none() {
+            let slot = self.slot(&lane);
+            self.note_turn_unsent(slot.as_deref(), entry_ids);
+        }
         // A group turn has no live waiter after a host restart. Its persisted
         // notices are marked interrupted instead of silently repeating work.
         self.set_inflight(self.active_group.is_none() && self.active_routine.is_none());
@@ -253,6 +261,42 @@ impl Actor {
         self.begin_prompt(&lane, text, hidden, done_tx).await
     }
 
+    /// The end of a turn that goes on with work a restart cut off, when the session it was in can't be used.
+    ///
+    /// `ours`: a wider session was dropped for it, and the person is told what became of the work.
+    fn end_session_lost(&mut self, slot: Option<&str>, ours: bool) {
+        if ours {
+            // Not running any more before it is said, so a second restart says nothing again.
+            if self.active_routine.is_none() {
+                self.set_inflight(false);
+            }
+            self.tell_cut_off(slot);
+        } else {
+            self.tell_dropped(slot);
+        }
+        // A new session must never silently repeat an interrupted routine.
+        self.finish_routine(
+            crate::routines::Status::Interrupted,
+            Some("The agent could not reload this run's saved session; inspect before retrying".into()),
+            None,
+        );
+        self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
+        self.release_turn_claim();
+        self.turn = None;
+        self.end_turn_topic();
+        if self.routine_completion.is_none() {
+            self.set_inflight(false);
+        }
+        self.hub.set_runtime(&self.rt, |r| {
+            r.status = BotStatus::Idle;
+            r.activity = String::new();
+            r.started_at = None;
+            r.lane = None;
+            r.message = None;
+            r.session = None;
+        });
+    }
+
     /// Everything of a turn from getting its session on: a failed-over turn comes back here on the next entry (see
     /// `failover`).
     pub(super) async fn begin_prompt(
@@ -265,6 +309,8 @@ impl Actor {
         let slot = self.slot(lane);
         // The last turn's end first: a room turn's end stops its process, and the session set up below must be the new process's.
         self.writer_settle_end().await;
+        // Read before the session is set up, which records its own replacement.
+        let moved_before = hidden && self.awaits_first_prompt(slot.as_deref());
         if let Some(deadline) = self.routine_deadline {
             tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), self.ensure_session(slot.as_deref()))
                 .await
@@ -277,31 +323,16 @@ impl Actor {
         // a room's, an ask's or a routine's.
         self.off_lane = (self.active_group.is_none() && self.active_routine.is_none()).then(|| lane.clone());
         self.hub.set_runtime(&self.rt, |r| r.session.clone_from(&session));
-        if let Some(sid) = session {
+        if let Some(sid) = session.clone() {
             self.sync_call_model(&sid).await;
         }
-        if hidden && self.session_fresh {
-            // A new session must never silently repeat an interrupted routine.
-            self.finish_routine(
-                crate::routines::Status::Interrupted,
-                Some("The agent could not reload this run's saved session; inspect before retrying".into()),
-                None,
-            );
-            self.run_end("failed", "session_lost", Some("the agent could not reload this run's saved session"));
-            self.release_turn_claim();
-            self.turn = None;
-            self.end_turn_topic();
-            if self.routine_completion.is_none() {
-                self.set_inflight(false);
-            }
-            self.hub.set_runtime(&self.rt, |r| {
-                r.status = BotStatus::Idle;
-                r.activity = String::new();
-                r.started_at = None;
-                r.lane = None;
-                r.message = None;
-                r.session = None;
-            });
+        // One made in a dropped session's place and never prompted has not seen the cut-off work either.
+        if hidden && (self.session_fresh || session.as_deref().is_some_and(|sid| self.never_had(slot.as_deref(), sid)))
+        {
+            // An account change since clears the key: then it is that change's case.
+            let ours =
+                (moved_before && self.moved_off(slot.as_deref()).is_some()) || self.replaced_this_turn().is_some();
+            self.end_session_lost(slot.as_deref(), ours);
             return Ok(());
         }
         // Session-start chatter (banners, command lists) isn't part of the reply.
@@ -318,8 +349,23 @@ impl Actor {
         }
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         self.claim_for_turn(&sid, lane).await?;
+        // A session replaced under the claim is new as well: the cut-off work is not sent to it either.
+        if hidden && self.replaced_this_turn().is_some() {
+            self.writer_give_up(Rel::Abandon).await;
+            self.end_session_lost(slot.as_deref(), true);
+            return Ok(());
+        }
         // Writer mode: a thread a terminal forked moves the turn to the session the lane follows now (step 7).
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
+        // Closed to be judged again under its claim (`wait_for_claim`), and no claim did: the core stopped being the writer
+        // mid-start, and the files path judges nothing. The process goes too, or its stub has the next start wait again.
+        if self.writer.judge.as_deref() == Some(sid.as_str()) {
+            self.release_turn_claim();
+            if let Some(c) = self.conn.take() {
+                c.acp.kill().await;
+            }
+            bail!("this chat's session was not judged again, so the request was not run");
+        }
         // Never a session the claim does not name: a claim and a prompt that part ways are what left a room's conversation wedged.
         if let Some(run) = self.writer.run.as_ref().filter(|r| r.conversation != sid) {
             bail!("the turn's claim names session {} but {sid} would be prompted", run.conversation);
@@ -336,6 +382,7 @@ impl Actor {
             self.hub.routines.mark_started(&self.hub.store, id)?;
             self.set_inflight(true);
         }
+        self.note_turn_sending(slot.as_deref())?;
         // Saved before the prompt is written: a host that stops from here on shows the message "may not have been sent".
         if let Err(error) = self.rec_sending() {
             self.rec_failed_before_send();
@@ -343,6 +390,8 @@ impl Actor {
         }
         // Written before this returns, so a Stop right after is sent after the prompt.
         let answer = acp.send("session/prompt", params).await?;
+        self.moved_off_told(slot.as_deref(), &sid);
+        self.tell_dropped(slot.as_deref());
         crate::cards::resume::turn_started(&self.hub, &self.start_entries);
         let done_tx = done_tx.clone();
         tokio::spawn(async move {
@@ -447,6 +496,7 @@ impl Actor {
     pub(super) fn end_turn_topic(&mut self) {
         self.end_team_turn();
         self.next_topic = None;
+        self.replaced = None;
         if let Some(lane) = self.topic_lane.take() {
             self.hub.set_turn_topic(&lane, None, false);
         }

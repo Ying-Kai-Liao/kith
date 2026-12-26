@@ -425,7 +425,7 @@ async fn on_a_main_account_of_its_own_a_turn_that_ran_out_still_moves_to_the_nex
     assert_eq!(s.answers().await[2], ("answered by claude:work".to_owned(), Value::Null));
     let loads = s.requests("claude:work", "session/load");
     assert_eq!(loads.len(), 1, "its stored session is resumed");
-    assert_eq!(loads[0]["params"]["sessionId"], "claude:work-s1");
+    assert_eq!(loads[0]["params"]["sessionId"], "claude-work-s1");
 }
 
 #[tokio::test]

@@ -45,9 +45,9 @@ for line in sys.stdin:
         system[sid] = prompt if isinstance(prompt, str) else ""
         with open("sessions.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps({"sessionId": sid, "params": params}) + "\n")
-        result = {"sessionId": sid}
+        result = {"sessionId": sid, "modes": {"currentModeId": "default"}}
     elif method == "session/load":
-        result = {}
+        result = {"modes": {"currentModeId": "default"}}
     elif method == "session/prompt":
         sid = params["sessionId"]
         if system.get(sid, "").startswith("You keep the memory"):
