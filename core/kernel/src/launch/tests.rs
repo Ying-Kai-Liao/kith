@@ -512,14 +512,18 @@ fn cutting_the_shared_index_never_adds_notes_to_another_persons_run() {
     );
     // the owner's cap counts what loads, so the note now fits
     assert!(t.prompt(None, "alpha", &[]).contains("ALPHA-NOTE"));
-    // a shared note in a person's run is counted as before: the whole index leaves no room for it
-    t.mem(
-        "rooms/grp1/a.md",
-        "---\naudience: shared\n---\nSHARED-NOTE\n",
+    // a person's run counts the whole index as before: a room note they may see still finds no room
+    t.put(
+        "kith/state/room-ledger/echo/grp1.json",
+        r#"{"rooms/grp1/a.md": ["sam"]}"#,
     );
-    let p = t.prompt(Some("sam"), "", &[("KITH_ROOM", "grp1")]);
+    let p = t.prompt(
+        Some("sam"),
+        "",
+        &[("KITH_ROOM", "grp1"), ("KITH_ROOM_MEMBERS", "sam")],
+    );
     assert!(
-        p.contains("[cut:") && !p.contains("SHARED-NOTE") && p.contains("more=\"1\""),
+        p.contains("[cut:") && !p.contains("ROOM-NOTE") && p.contains("more=\"1\""),
         "{p}"
     );
 }
