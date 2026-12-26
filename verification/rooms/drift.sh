@@ -25,6 +25,13 @@ set -euo pipefail
 # rebinds a session the process made, a pulled schedule's fire rebinds), which RoomBind.tla already described (BeginDesign, Ensure,
 # Reload, the have and mixed branches; its host may rebind on any turn, the code's only for a session it made or a fire). The
 # covered files that changed since the last SYNC: writer_turn.rs and core_writer.rs (this step); no other covered file.
+# TurnStart.tla (2026-12-23, account-switch-stable) is a design check of a protocol that is NOT coded yet: no file below
+# covers it and SYNC does not claim it. The host package that codes it adds the files it changes (writer_turn.rs and
+# core_writer.rs are already listed; hostclaim.rs and failover.rs too), reads TurnStart.tla against them, and only then moves SYNC.
+# Read 2026-12-27 against main with #2223: the core half is coded and matches TurnStart's RebindCas (hostclaim.turn `replaces`:
+# bound to the offered session accepted, bound to `replaces` rebound, bound to another refused with `have`, none inserted) and
+# Keep (a wake turn binds nothing and is answered with the session it offered). The host's start loop (accounts, step 5, the send
+# record) is still not coded, so TurnStart still covers no file.
 # Moved 2026-12-23 to the commit that adds KITH_ROOM_AUTHOR=* (group routines, R1): launch/room.rs grant_in with Asked::Nobody, every
 # seat another's turn and no cap read. RoomGrants.tla now has the Nobody author, the NobodyNarrows property and the
 # grants-nobodyowner row (a scheduled run launched as Kai: expected fail); the grants-design and grants-code* rows still pass. The

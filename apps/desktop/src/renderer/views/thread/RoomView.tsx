@@ -3,7 +3,7 @@ import { isGroup, type Entry } from '@shared/models'
 import { BotAvatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { useStore } from '../../store/context'
-import { mergeRoom } from '../../store/topic-rooms'
+import { liveVersion, mergeRoom } from '../../store/topic-rooms'
 import type { BotStore } from '../../store/bot-store'
 import { relativeTime } from './chat-items'
 import { MarkdownText } from './Markdown'
@@ -154,8 +154,9 @@ function RoomBox({ store, topicId, entries, inRoom }: { store: BotStore; topicId
 }
 
 /**
- * A topic's room, opened from its divider: every message of it, agent-to-agent talk included, none folded. The manager's
- * brief and any other prompt read as one line; an agent's replies sit under one face and name. Opens at the newest.
+ * A topic's room, opened from its divider: its messages, agent-to-agent talk included, none folded. No working steps: an
+ * agent's reply shows once it is final. The manager's brief and any other prompt read as one line; an agent's replies sit
+ * under one face and name. Opens at the newest.
  */
 export function RoomView({ botId, topicId, back }: { botId: string; topicId: string; back: () => void }) {
   const store = useStore()
@@ -172,7 +173,7 @@ export function RoomView({ botId, topicId, back }: { botId: string; topicId: str
   // The agents that spoke here have their lines live in the store too: those of this topic join what was fetched.
   const chats = new Set([botId, ...fetched.map((e) => e.botId)])
   const live = [...chats].flatMap((id) => store.allEntries(id).filter((e) => e.topicId === topicId))
-  const entries = useMemo(() => mergeRoom(fetched, live), [fetched, live.length, rooms.version]) // eslint-disable-line react-hooks/exhaustive-deps
+  const entries = useMemo(() => mergeRoom(fetched, live), [fetched, liveVersion(live), rooms.version]) // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => buildRoom(entries, limit), [entries, limit])
   const inRoom = useMemo(() => roomAgents(entries), [entries])
   const topic = rooms.topic(topicId)

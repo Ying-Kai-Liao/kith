@@ -1,8 +1,8 @@
-import type { Entry } from '../../../shared/models.ts'
+import { isChat, type Entry } from '../../../shared/models.ts'
 import type { SendFrom } from '../../../shared/host-contract.gen.ts'
 import { plainFirstLine } from '../../../shared/topics.ts'
 import { botExchange } from './bot-exchange.ts'
-import { classifyPrompt, type Prompter } from './others-run.ts'
+import { classifyPrompt, isWake, type Prompter } from './others-run.ts'
 
 /** The event a topic divider raises to open that topic's room. */
 export const OPEN_ROOM = 'kith:open-room'
@@ -58,7 +58,10 @@ export type RoomRow =
   /** Consecutive replies of one agent to one party: one face and name, the time once. */
   | { kind: 'group'; id: string; author: string; to: string | null; at: number; messages: RoomMessage[] }
 
-/** What the room shows of an entry: a said line or an agent's text. Tool calls, notices and the like stay out. */
+/**
+ * What the room shows of an entry: a said line, an agent's final reply, or an agent-to-agent message. Working steps (an
+ * agent's text that isn't final), unanswered runs, wake-ups, tool calls, other notices and the like stay out, as on iPhone.
+ */
 interface Said {
   id: string
   at: number
@@ -87,6 +90,7 @@ function said(entries: Entry[]): Said[] {
   // Whoever prompted a thread last: the agent that answers it is answering them.
   const askedBy = new Map<string, string | null>()
   for (const e of entries) {
+    if (isWake(e) || (e.kind === 'agent' && (!isChat(e) || e.data.unanswered))) continue
     const thread = e.threadId ?? e.id
     const x = botExchange(e)
     if (x) {
