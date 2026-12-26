@@ -68,6 +68,13 @@ impl Cut {
         let mark = root.as_ref().map_or_else(|| started.to_string(), |r| format!("{started}\t{r}"));
         store.kv_set("turn.inflight.a", &mark).unwrap();
         if let Some(sid) = stored {
+            // A guest's run continues only a session every run of which was isolated (`kith_kernel::launch::isolated`); the
+            // stand-in kernel's machine folder is beside the agent's.
+            if at.guest {
+                let marks = rig.dir.join("machine/isolated-sessions");
+                std::fs::create_dir_all(&marks).unwrap();
+                std::fs::write(marks.join(sid), "").unwrap();
+            }
             match &root {
                 Some(r) => {
                     store.kv_set(&crate::store::lane_key("session", "a", &Lane::in_thread("a", r)), sid).unwrap();
