@@ -146,6 +146,11 @@
       "values": ["filled", "empty"],
       "unknown": "empty"
     },
+    "ProjectFileKind": {
+      "doc": "What a listed project file is (owner-only): `file` can be opened with projectFileRead, `folder` can't. One this version doesn't know is drawn without opening.",
+      "values": ["file", "folder"],
+      "unknown": "unknown"
+    },
     "OwnAccountState": {
       "doc": "Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again.",
       "values": [
@@ -367,7 +372,7 @@
     },
     "Attachment": { "doc": "A sent file.", "fields": { "id": "string", "name": "string?", "size": "int" } },
     "Uploaded": { "doc": "The file, once its last chunk is in; null before.", "fields": { "attachment": "Attachment?" } },
-    "UploadChunk": { "doc": "A chunk of a sent file: base64 data, and the file's whole size.", "fields": { "data": "string", "size": "int" } },
+    "UploadChunk": { "doc": "A chunk of a file (sent in a message, or one of a project's): base64 data, and the file's whole size.", "fields": { "data": "string", "size": "int" } },
     "CatchUp": {
       "doc": "A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted.",
       "fields": { "text": "string", "used": "int", "total": "int" }
@@ -840,6 +845,22 @@
     "WorkProject": {
       "doc": "A project a topic belongs to: hq's id and the name shown (the id until hq names it).",
       "fields": { "id": "string", "name": "string" }
+    },
+    "ProjectFile": {
+      "doc": "One item at the top of a project's folders, as the owner's `projectFiles` lists it (owner-only). id is opaque and is what `projectFileRead` takes. size is a file's bytes; count the files inside a folder and countMore that the walk stopped at its bound. changedAt is a file's time, or the newest file's inside a folder. agent is the bot id of the agent whose folder it is in, absent in the project's home folder. path is where it is on the host computer, for an app on that Mac to open it or show it in Finder.",
+      "fields": {
+        "id": "string", "name": "string", "kind": "ProjectFileKind", "size": "int?", "count": "int?", "countMore": "bool?",
+        "changedAt": "int", "agent": "string?", "path": "string?"
+      },
+      "mayOmit": ["size", "count", "countMore", "agent", "path"]
+    },
+    "ProjectFileList": {
+      "doc": "One project's files, newest first then by name (owner-only). total counts them before the limit cut; more says some are left out.",
+      "fields": { "project": "WorkProject", "files": "[ProjectFile]", "total": "int", "more": "bool" }
+    },
+    "ProjectFiles": {
+      "doc": "The answer of the owner's `projectFiles` (owner-only): the projects by their newest file first.",
+      "fields": { "projects": "[ProjectFileList]" }
     },
     "WorkAsk": {
       "doc": "Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread.",
@@ -1702,6 +1723,18 @@
       "who": ["owner"],
       "params": { "project": "string" },
       "result": "ProjectPage"
+    },
+    "projectFiles": {
+      "doc": "The files of the owner's projects, owner-only: one entry per item at the top of each live agent's files folder for the project and of the project's home folder (not its code repos, nor the agents' notes; no dot names, links, secrets, checkouts or build folders). Without project: every project that has a file. With it: that project, with empty files when it has none; an unknown id is an error. limit cuts each project's files, 500 at most and when left out.",
+      "who": ["owner"],
+      "params": { "project": "string?", "limit": "int?" },
+      "result": "ProjectFiles"
+    },
+    "projectFileRead": {
+      "doc": "A file that projectFiles lists for the project, one chunk at a time from offset as readFile gives it, up to 100 MB; owner-only. id is the entry's id; only a file, not a folder.",
+      "who": ["owner"],
+      "params": { "project": "string", "id": "string", "offset": "int" },
+      "result": "UploadChunk"
     },
     "topicEntries": {
       "doc": "A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.",

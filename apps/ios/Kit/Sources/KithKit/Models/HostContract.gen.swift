@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f"
+    public static let sha256 = "3a87adaa57079f12ef929b4e03a6c0142a4ab6f32f0f55c55788de06cae34eae"
 }
 
 extension HostContract {
@@ -386,6 +386,19 @@ extension HostContract {
         /// A value this version doesn't know is `.empty`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .empty
+        }
+    }
+
+    /// What a listed project file is (owner-only): `file` can be opened with projectFileRead, `folder` can't. One this version doesn't know is drawn without opening.
+    public enum ProjectFileKind: String, Codable, Hashable, Sendable {
+        case file
+        case folder
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
         }
     }
 
@@ -911,7 +924,7 @@ extension HostContract {
         }
     }
 
-    /// A chunk of a sent file: base64 data, and the file's whole size.
+    /// A chunk of a file (sent in a message, or one of a project's): base64 data, and the file's whole size.
     public struct UploadChunk: Codable, Hashable, Sendable {
         public var data: String
         public var size: Int64
@@ -2129,6 +2142,55 @@ extension HostContract {
         public init(id: String, name: String) {
             self.id = id
             self.name = name
+        }
+    }
+
+    /// One item at the top of a project's folders, as the owner's `projectFiles` lists it (owner-only). id is opaque and is what `projectFileRead` takes. size is a file's bytes; count the files inside a folder and countMore that the walk stopped at its bound. changedAt is a file's time, or the newest file's inside a folder. agent is the bot id of the agent whose folder it is in, absent in the project's home folder. path is where it is on the host computer, for an app on that Mac to open it or show it in Finder.
+    public struct ProjectFile: Codable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+        public var kind: ProjectFileKind
+        public var size: Int64?
+        public var count: Int64?
+        public var countMore: Bool?
+        public var changedAt: Int64
+        public var agent: String?
+        public var path: String?
+
+        public init(id: String, name: String, kind: ProjectFileKind, size: Int64? = nil, count: Int64? = nil, countMore: Bool? = nil, changedAt: Int64, agent: String? = nil, path: String? = nil) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+            self.size = size
+            self.count = count
+            self.countMore = countMore
+            self.changedAt = changedAt
+            self.agent = agent
+            self.path = path
+        }
+    }
+
+    /// One project's files, newest first then by name (owner-only). total counts them before the limit cut; more says some are left out.
+    public struct ProjectFileList: Codable, Hashable, Sendable {
+        public var project: WorkProject
+        public var files: [ProjectFile]
+        public var total: Int64
+        public var more: Bool
+
+        public init(project: WorkProject, files: [ProjectFile], total: Int64, more: Bool) {
+            self.project = project
+            self.files = files
+            self.total = total
+            self.more = more
+        }
+    }
+
+    /// The answer of the owner's `projectFiles` (owner-only): the projects by their newest file first.
+    public struct ProjectFiles: Codable, Hashable, Sendable {
+        public var projects: [ProjectFileList]
+
+        public init(projects: [ProjectFileList]) {
+            self.projects = projects
         }
     }
 
@@ -3866,6 +3928,30 @@ extension HostContract {
         }
     }
 
+    /// What `projectFiles` takes.
+    public struct ProjectFilesParams: Codable, Hashable, Sendable {
+        public var project: String?
+        public var limit: Int64?
+
+        public init(project: String? = nil, limit: Int64? = nil) {
+            self.project = project
+            self.limit = limit
+        }
+    }
+
+    /// What `projectFileRead` takes.
+    public struct ProjectFileReadParams: Codable, Hashable, Sendable {
+        public var project: String
+        public var id: String
+        public var offset: Int64
+
+        public init(project: String, id: String, offset: Int64) {
+            self.project = project
+            self.id = id
+            self.offset = offset
+        }
+    }
+
     /// What `topicEntries` takes.
     public struct TopicEntriesParams: Codable, Hashable, Sendable {
         public var topicId: String
@@ -4242,6 +4328,8 @@ extension HostContract {
         case connectFields
         case connectCheck
         case projectPage
+        case projectFiles
+        case projectFileRead
         case topicEntries
         case personChats
         case personChatHistory
@@ -4271,7 +4359,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .projectFiles, .projectFileRead, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
@@ -4394,6 +4482,9 @@ extension HostContract {
         case "Stories": _ = try d.decode(Stories.self, from: data)
         case "FeedAsks": _ = try d.decode(FeedAsks.self, from: data)
         case "WorkProject": _ = try d.decode(WorkProject.self, from: data)
+        case "ProjectFile": _ = try d.decode(ProjectFile.self, from: data)
+        case "ProjectFileList": _ = try d.decode(ProjectFileList.self, from: data)
+        case "ProjectFiles": _ = try d.decode(ProjectFiles.self, from: data)
         case "WorkAsk": _ = try d.decode(WorkAsk.self, from: data)
         case "WorkStop": _ = try d.decode(WorkStop.self, from: data)
         case "WorkTopic": _ = try d.decode(WorkTopic.self, from: data)
@@ -4530,6 +4621,8 @@ extension HostContract {
         case "ConnectFieldsParams": _ = try d.decode(ConnectFieldsParams.self, from: data)
         case "ConnectCheckParams": _ = try d.decode(ConnectCheckParams.self, from: data)
         case "ProjectPageParams": _ = try d.decode(ProjectPageParams.self, from: data)
+        case "ProjectFilesParams": _ = try d.decode(ProjectFilesParams.self, from: data)
+        case "ProjectFileReadParams": _ = try d.decode(ProjectFileReadParams.self, from: data)
         case "TopicEntriesParams": _ = try d.decode(TopicEntriesParams.self, from: data)
         case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)
         case "PersonChatHistoryParams": _ = try d.decode(PersonChatHistoryParams.self, from: data)
