@@ -819,7 +819,7 @@ impl Actor {
             };
             marks.mark("grant minted");
             let reservation = access.as_ref().map(|(grant, _)| Reservation::open(grant.run_id(), carried));
-            // A quick chat's thread keeps the engine and model it was started with, on every launch.
+            // A quick chat's thread keeps the engine, model and effort it was started with, on every launch.
             let engine = slot
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
@@ -1526,7 +1526,7 @@ mod tests {
         assert!(guest_switched(Some("sam"), &codex), "a guest of a codex agent");
         assert!(!guest_switched(None, &codex), "the owner keeps the chain");
         assert!(!guest_switched(Some("sam"), &claude), "a guest of a Claude agent keeps it too");
-        let on = |h: &str| hq::ThreadEngine { harness: h.into(), model: None };
+        let on = |h: &str| hq::ThreadEngine { harness: h.into(), model: None, effort: None };
         assert!(!engine_for(Some("sam"), &on("codex")), "a person is never asked onto codex");
         assert!(engine_for(None, &on("codex")), "the owner's quick chat keeps its engine");
         assert!(engine_for(Some("sam"), &on("claude")));

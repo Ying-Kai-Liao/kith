@@ -162,10 +162,13 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
     store.fu_insert(&row).map_err(|e| db(&e))?;
     let mut put = json!({"id": job, "trigger": trigger, "task": task,
                          "name": reason.chars().take(caps::NAME_MAX).collect::<String>()});
-    if let Some((harness, model)) = &origin.engine {
+    if let Some((harness, model, effort)) = &origin.engine {
         put["harness"] = json!(harness);
         if let Some(m) = model {
             put["model"] = json!(m);
+        }
+        if let Some(e) = effort {
+            put["effort"] = json!(e);
         }
     }
     if let Err(why) = jobs.put(who.agent, &put) {
