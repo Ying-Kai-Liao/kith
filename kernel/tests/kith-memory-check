@@ -102,5 +102,55 @@ OUT=$("$KITH" memory forget "Likes zebras" --json)
 check "forget twice is the same" "is \"d['forgotten']\" True"
 check "forget: text output unchanged" "[ \"\$(\"$KITH\" memory forget 'Likes zebras')\" = 'Forgotten: no agent or tidy will write that to memory again.' ]"
 
+# search: a passage is one list item or dated line, the whole paragraph when the words are spread over several.
+# Its own KITH_HOME, people first (a new person is refused an id that has memory already).
+(
+export KITH_HOME=$T/find KITH_AUTH=$T/find/auth.json
+unset KITH_RUN_TOKEN KITH_CORE_RUN_SOCKET KITH_ROOM
+fails=0
+S=$KITH_HOME/state M=$KITH_HOME/agents/echo/memory
+mkdir -p "$KITH_HOME/agents/echo/role" "$S"
+cp "$A/role/agent.md" "$KITH_HOME/agents/echo/role/agent.md"
+python3 "$KERNEL/bin/kith-auth" person kai owner >/dev/null && python3 "$KERNEL/bin/kith-auth" person sam >/dev/null
+python3 "$KERNEL/bin/kith-auth" member echo sam >/dev/null
+mkdir -p "$M/shared" "$M/people/sam" "$S/people" "$S/projects/alpha" "$S/projects/beta"
+for i in $(seq 1 300); do
+  w=plain; case $i in 7|150|299) w=marmot ;; esac
+  echo "2026-10-01 · echo · decision $i · $w reason"
+done > "$S/projects/alpha/decisions.md"
+{ echo '# Lessons'; for i in $(seq 1 40); do echo "- lesson $i about nothing much"; done
+  printf -- '- ferret lesson starts here\n  and wraps onto a pangolin line\n  - nested ocelot\n- walrus lesson\n'; } > "$M/shared/MEMORY.md"
+FIND() { python3 "$KERNEL/bin/kith-memory" search "$@"; }
+OUT=$(FIND marmot --agent echo --json)
+check "search: three dated lines of one file are three hits with their own line numbers" \
+  "is \"sorted(h['line'] for h in d['hits'])\" '[7, 150, 299]'"
+OUT=$(FIND marmot --agent echo)
+check "search: the same in plain output" \
+  "[ \"\$(grep -o 'decisions.md:[0-9]*' <<<\"\$OUT\" | cut -d: -f2 | sort -n | paste -sd, -)\" = '7,150,299' ]"
+OUT=$(FIND pangolin --agent echo --json)
+check "search: a wrapped bullet is one hit at its first line, nested items with it" \
+  "is \"[(h['line'], 'ferret' in h['snippet'], 'ocelot' in h['snippet'], 'walrus' in h['snippet']) for h in d['hits']]\" '[(42, True, True, False)]'"
+OUT=$(FIND 'ferret walrus' --agent echo --json)
+check "search: words in two bullets of one list still find the list" "is \"len(d['hits'])\" 1"
+
+# another person's run searches the files it searched before, and no other
+echo '- quokka shared' >> "$M/shared/MEMORY.md"
+printf -- '- quokka of sam\n- numbat of sam\n' > "$M/people/sam/MEMORY.md"
+echo '- quokka about sam' > "$S/people/sam.md"
+echo '2026-10-02 · quokka in alpha · why' >> "$S/projects/alpha/decisions.md"
+printf -- '- quokka of the owner\n- numbat of the owner\n' > "$M/MEMORY.md"
+echo '- quokka about the owner' > "$S/user.md"
+echo '2026-10-02 · quokka in beta · why' > "$S/projects/beta/decisions.md"
+G() { KITH_PERSON=sam KITH_AGENT=echo KITH_PROJECT=alpha FIND "$@" --json -n 50; }
+PATHS="sorted(h['path'].replace('$KITH_HOME/', '') for h in d['hits'])"
+OUT=$(G quokka)
+check "search, another person: their files and the shared ones only" \
+  "is \"$PATHS\" \"['people/sam/MEMORY.md', 'shared/MEMORY.md', 'state/people/sam.md', 'state/projects/alpha/decisions.md']\""
+OUT=$(G 'quokka numbat')
+check "search, another person: the whole-paragraph search reads no other file" "is \"$PATHS\" \"['people/sam/MEMORY.md']\""
+exit $fails
+)
+fails=$((fails + $?))
+
 echo
 if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi
