@@ -27,6 +27,10 @@ echo 'alpha zebra detail' > "$M/projects/alpha/notes.md"
 printf -- '---\naudience: owner\nprojects: [beta]\n---\nnarrowed zebra note\n' > "$M/people/sam/narrow.md"
 printf -- '---\naudience: shared\n---\nwiden attempt zebra\n' > "$M/MEMORY2.md"
 mkdir -p "$M/rooms/grp1"; echo 'grp1 room zebra' > "$M/rooms/grp1/MEMORY.md"
+mkdir -p "$M/thoughts"
+printf '## Saved thought alpha · 2026-01-02 · poster idea\nSaid: a zebra kumquat for the poster\nSource: chat\n' > "$M/thoughts/alpha.md"
+mkdir -p "$M/people/sam/thoughts"
+printf '## Saved thought alpha · 2026-01-03 · sam poster\nSaid: a zebra poster of my own\nSource: chat\n' > "$M/people/sam/thoughts/alpha.md"
 echo 'session zebra log' > "$M/sessions/s1.md"
 echo 'other agent zebra' > "$KITH_HOME/agents/other/memory/MEMORY.md"
 echo 'about owner zebra' > "$KITH_STATE/user.md"
@@ -298,6 +302,18 @@ OUT=$(nodisk env KITH_CORE_RUN_SOCKET="$T/gone.sock" "$MS" search zebra 2>"$T/e"
 check "guest kith-memory: no host is a clear error, not a traceback" "[ $RC = 1 ] && grep -q 'could not be reached' $T/e && ! grep -q Traceback $T/e"
 check "owner: no token, kith-memory reads the folders as before" "env KITH_AGENT=echo \"$MS\" search 'shared craft' | grep -q 'zebra tip'"
 
+# a thought saved the kith-thoughts skill's way, found with the skill's query form: the owner's by any agent of theirs and
+# never by a guest; a guest's (without --all) by their own run and not by another guest's
+TQ='"saved thought alpha" AND (poster OR kumquat)'
+found() { env "$@" "$MS" search --all "$TQ" -n 5 2>&1 | grep -q 'thoughts/alpha.md'; }
+check "saved thought: the owner's run of another agent finds it with --all" "found KITH_AGENT=other"
+check "saved thought: a shell with no KITH_AGENT or KITH_PERSON finds it" "found"
+check "saved thought: a guest's --all search is refused and shows none of it" "! found KITH_AGENT=echo KITH_PERSON=sam"
+check "saved thought: a guest's search of the agent holding it finds none of it" "! env KITH_AGENT=echo KITH_PERSON=sam \"$MS\" search \"$TQ\" -n 5 | grep -qE 'memory/thoughts/|kumquat'"
+mine() { env KITH_AGENT=echo KITH_PERSON=$1 "$MS" search "$TQ" -n 5 2>&1 | grep -q 'people/sam/thoughts/alpha.md'; }
+check "saved thought: a guest's own run finds theirs" "mine sam"
+check "saved thought: another guest's run does not" "! mine eve"
+
 # a sandboxed guest without a token cannot read the index (simulated by an unreadable copy): nothing, whoever it claims to be
 "$R" index rebuild >/dev/null
 mv "$KITH_STATE/index" "$T/index.keep"; cp -R "$T/index.keep" "$KITH_STATE/index"; chmod 000 "$KITH_STATE/index"/* "$KITH_STATE/index"
@@ -322,9 +338,9 @@ if command -v sandbox-exec >/dev/null && [ "$(uname)" = Darwin ]; then
   check "sandboxed, KITH_PERSON names the owner: recall is nobody's" "[ \"\$(SB env KITH_AGENT=echo KITH_PERSON=kai \"$KR/bin/kith-recall\" zebra --json)\" = '[]' ]"
   check "sandboxed invitee: their own audience, as before" "[ \"\$(saud KITH_AGENT=echo KITH_PERSON=sam)\" = 'person:sam shared' ]"
   check "sandboxed, KITH_PERSON dropped: summarise is the owner's only" "! SB env KITH_AGENT=echo \"$KR/bin/kith-recall\" summarise --thread x 2>$T/e && grep -q 'only the owner' $T/e"
-  check "outside: the owner's kith-memory search finds the owner text" "env KITH_AGENT=echo \"$KR/bin/kith-memory\" search zebra -n 50 | grep -qE 'alpha|eve private'"
-  check "sandboxed, KITH_PERSON dropped: kith-memory search finds no owner text" "SB env KITH_AGENT=echo \"$KR/bin/kith-memory\" search zebra -n 50 >$T/o 2>&1; ! grep -qE 'alpha|eve private' $T/o"
-  check "sandboxed, KITH_PERSON names the owner: kith-memory search finds no owner text" "SB env KITH_AGENT=echo KITH_PERSON=kai \"$KR/bin/kith-memory\" search zebra -n 50 >$T/o 2>&1; ! grep -qE 'alpha|eve private' $T/o"
+  check "outside: the owner's kith-memory search finds the owner text" "env KITH_AGENT=echo \"$KR/bin/kith-memory\" search zebra -n 50 | grep -qE 'alpha|eve private|kumquat'"
+  check "sandboxed, KITH_PERSON dropped: kith-memory search finds no owner text" "SB env KITH_AGENT=echo \"$KR/bin/kith-memory\" search zebra -n 50 >$T/o 2>&1; ! grep -qE 'alpha|eve private|kumquat' $T/o"
+  check "sandboxed, KITH_PERSON names the owner: kith-memory search finds no owner text" "SB env KITH_AGENT=echo KITH_PERSON=kai \"$KR/bin/kith-memory\" search zebra -n 50 >$T/o 2>&1; ! grep -qE 'alpha|eve private|kumquat' $T/o"
   check "sandboxed: kith-auth acts for no one, not the owner" "SB env KITH_AGENT=echo \"$KR/bin/kith-auth\" resolve echo | grep -q '\"owner\": false' && SB env KITH_PERSON=kai \"$KR/bin/kith-auth\" resolve echo | grep -q '\"owner\": false'"
   check "outside: kith-auth still acts for the owner" "\"$KR/bin/kith-auth\" resolve echo | grep -q '\"owner\": true'"
   check "sandboxed, KITH_PERSON dropped: no owner run starts" "! SB \"$KR/bin/kith\" echo --launch-json >/dev/null 2>$T/e && grep -q \"inside a guest's run\" $T/e"
