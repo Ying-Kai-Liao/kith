@@ -89,3 +89,21 @@ test('Escape and Cmd+[ are Back; a bare [ is not', () => {
   assert.equal(isBackKey({ key: '[', metaKey: true }), true)
   assert.equal(isBackKey({ key: '[', metaKey: false }), false)
 })
+
+test('working steps stay out: two agents replying at once give only the finals, in time order, one agent\'s in one group', () => {
+  const step = (id: string, at: number, author: string, final?: boolean) => entry(id, 'agent', at, { text: 'working', author, final }, author)
+  const rows = buildRoom([
+    step('s1', 1, 'egan', false), said('a1', 2, 'egan'), step('s2', 3, 'owen', false),
+    // Old data has no `final` on an interim line.
+    step('s3', 4, 'owen'), said('a2', 5, 'egan'), step('s4', 6, 'egan', false), said('o1', 7, 'owen'), step('s5', 8, 'egan', false),
+  ], 3)
+  assert.deepEqual(rows.map((r) => r.kind), ['day', 'group', 'group'], 'no "Earlier": the page counts only what shows')
+  assert.deepEqual(rows.flatMap((r) => r.kind === 'group' ? [[r.author, r.messages.map((m) => m.id)]] : []), [['egan', ['a1', 'a2']], ['owen', ['o1']]])
+  assert.deepEqual(buildRoom([step('s', 1, 'egan', false)]), [], 'a topic of steps only has nothing to show')
+})
+
+test('unanswered runs and wake-ups stay out', () => {
+  const unanswered = entry('n', 'agent', 1, { text: 'x', final: true, unanswered: true, author: 'egan' })
+  const wake = entry('w', 'notice', 2, { text: '2 things happened while this session was idle: go on.', style: 'info' })
+  assert.deepEqual(buildRoom([unanswered, wake]), [])
+})
