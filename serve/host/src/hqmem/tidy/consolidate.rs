@@ -183,11 +183,83 @@ pub struct FileChange {
     pub after: String,
 }
 
+/// Units and their bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub units: usize,
+    pub bytes: usize,
+}
+
+impl Tally {
+    fn add(&mut self, bytes: usize) {
+        self.units += 1;
+        self.bytes += bytes;
+    }
+}
+
+/// How much of an input file the rules hold in place, so a small result can be told from a model that found nothing.
+#[derive(Clone, Debug)]
+pub struct InputCount {
+    pub source: Source,
+    pub bytes: usize,
+    pub all: Tally,
+    /// By the reason that holds them. Those from conversations may still be dropped for one another.
+    pub held: BTreeMap<&'static str, Tally>,
+    /// Open to a drop or a move.
+    pub open: Tally,
+    /// The open ones a move can't take: too short to be worth it.
+    pub short: Tally,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
+    pub inputs: Vec<InputCount>,
     pub changes: Vec<Change>,
     pub rejected: Vec<Rejected>,
     pub files: Vec<FileChange>,
+}
+
+fn too_short(text: &str) -> bool {
+    text.trim_end().chars().count() < LONG_CHARS
+}
+
+fn count(material: &Material) -> Vec<InputCount> {
+    let units = material.units();
+    [Source::Index, Source::Shared]
+        .into_iter()
+        .filter(|s| !material.content(*s).is_empty())
+        .map(|source| {
+            let bytes = material.content(source).len();
+            let (all, open, short) = (Tally::default(), Tally::default(), Tally::default());
+            let mut c = InputCount { source, bytes, all, held: BTreeMap::new(), open, short };
+            for n in units.iter().filter(|n| n.source == source) {
+                let text = material.text(n);
+                c.all.add(text.len());
+                let held = n.unit.unclear.or(if n.unit.conversation {
+                    Some("it is from conversations")
+                } else {
+                    n.unit.protected
+                });
+                if let Some(why) = held {
+                    c.held.entry(why).or_default().add(text.len());
+                } else {
+                    c.open.add(text.len());
+                    if too_short(text) {
+                        c.short.add(text.len());
+                    }
+                }
+            }
+            c
+        })
+        .collect()
+}
+
+/// Words that turn a statement into a rule or bound it: a summary may keep them, not bring its own.
+const STRONG: &[&str] = &["never", "always", "must", "only"];
+
+fn added_strong(summary: &str, line: &str) -> Option<&'static str> {
+    let has = |text: &str, word: &str| text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case(word));
+    STRONG.iter().copied().find(|word| has(summary, word) && !has(line, word))
 }
 
 /// Numbers, dates and paths as words: what a line must not lose, and a summary must not make up.
@@ -372,15 +444,20 @@ impl Audit<'_> {
         }
         let text = self.material.text(a);
         let length = text.trim_end().chars().count();
-        if length < LONG_CHARS {
+        if too_short(text) {
             return Err("the line is short enough to stay".into());
         }
+        // The marker is the unit's own; a model often writes one too.
         let summary = step.summary.trim();
+        let summary = ["- ", "* ", "+ "].iter().find_map(|m| summary.strip_prefix(m)).unwrap_or(summary).trim_start();
         if summary.is_empty() || summary.chars().any(char::is_control) || summary.contains("audience:") {
             return Err("the summary isn't one plain line".into());
         }
         if let Some(token) = missing(summary, text) {
             return Err(format!("the summary holds `{token}`, which the line doesn't"));
+        }
+        if let Some(word) = added_strong(summary, text) {
+            return Err(format!("the summary says `{word}`, which the line doesn't"));
         }
         let topic = step.topic.trim();
         if !flat_name(topic) {
@@ -415,7 +492,7 @@ impl Audit<'_> {
 pub fn consolidate(material: &Material, plan: &Plan, forgotten: &dyn Fn(&str) -> bool) -> Outcome {
     let targeted = plan.drop.iter().map(|d| d.unit).chain(plan.moves.iter().map(|m| m.unit)).collect();
     let audit = Audit { material, units: material.units(), targeted, forgotten };
-    let mut out = Outcome::default();
+    let mut out = Outcome { inputs: count(material), ..Outcome::default() };
     // Which units go, and the line (if any) that takes each one's place.
     let mut edits: BTreeMap<usize, Option<String>> = BTreeMap::new();
     let steps = plan

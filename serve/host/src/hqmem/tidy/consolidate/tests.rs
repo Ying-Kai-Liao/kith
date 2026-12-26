@@ -8,7 +8,7 @@ use crate::hqmem::{Layout, forget, oneshot, open};
 use std::path::{Path, PathBuf};
 
 const LONG: &str = "- The export job needs `PAPER=a4` because the print driver falls back to letter size on its own,\n  which cut the footer off every page on 2026-11-02 until the setting was added, and the same is true of\n  any new printer: set it in docs/print.md before the first export of an invoice or a delivery note.\n";
-const SHORTER: &str = "Exports must set `PAPER=a4`; the print driver falls back to letter size.";
+const SHORTER: &str = "Exports need `PAPER=a4`; the print driver falls back to letter size.";
 
 fn names() -> Vec<String> {
     vec!["robin".into()]
@@ -200,6 +200,8 @@ fn a_move_takes_the_unit_to_its_topic_and_leaves_a_linked_line() {
     assert_eq!(out.rejected.len(), 0, "{out:?}");
     assert_eq!(file(&out, "memory/MEMORY.md"), format!("# T\n\n- {SHORTER} ([build.md](build.md))\n- tail\n"));
     assert_eq!(file(&out, "memory/build.md"), format!("# build\n\n{LONG}"));
+    let marked = run(&material(&index, ""), &moved(1, &format!("- {SHORTER}"), "build.md"));
+    assert_eq!(file(&marked, "memory/MEMORY.md"), file(&out, "memory/MEMORY.md"));
     let mut m = material(&index, "");
     m.notes.insert("build.md".into(), Note { content: Some("# Build\nkept\n".into()) });
     let out = run(&m, &moved(1, SHORTER, "build.md"));
@@ -221,6 +223,25 @@ fn a_move_is_refused_when_it_could_lose_or_leak() {
     for topic in ["../a.md", "a/b.md", ".a.md", "A.md", "a.txt", "memory.md", "a b.md"] {
         assert!(refused(&m, &moved(1, SHORTER, topic)).contains("plain topic file name"), "{topic}");
     }
+}
+
+#[test]
+fn a_summary_brings_no_rule_word_of_its_own() {
+    let m = material(LONG, "");
+    assert!(refused(&m, &moved(1, "Never export without `PAPER=a4`.", "a.md")).contains("never"));
+    let ruled = material(&LONG.replace("set it in", "always set it in"), "");
+    assert_eq!(run(&ruled, &moved(1, "Always export with `PAPER=a4`.", "a.md")).changes.len(), 1);
+}
+
+#[test]
+fn the_counts_say_what_holds_each_unit() {
+    let m = material(&format!("{LONG}- short\n## Rules\n- Ship small\n## From conversations\n- tea\n"), "- craft\n");
+    let inputs = run(&m, &Plan::default()).inputs;
+    let index = &inputs[0];
+    assert_eq!((index.all.units, index.open.units, index.short.units), (4, 2, 1));
+    let held: Vec<&str> = index.held.keys().copied().collect();
+    assert_eq!(held, ["it is from conversations", "its heading is about the person, rules or preferences"]);
+    assert_eq!((inputs[1].all.units, inputs[1].open.units), (1, 1));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! anything, the account's state included (so it runs on the account the settings put first).
 
 use super::super::agent_dir;
-use super::{Change, Material, Note, Outcome, Place, Source, consolidate, parse_plan, units};
+use super::{Change, LONG_CHARS, Material, Note, Outcome, Place, Plan, Source, Tally, consolidate, parse_plan, units};
 use crate::hqmem::{Layout, Target, oneshot, open_regular, pieces_forgotten};
 use anyhow::{Context, Result, anyhow, bail};
 use kith_mem::files::{self, Author, Cause};
@@ -76,8 +76,11 @@ something finished is never a reason. A file or folder not existing is never a r
 \"move\": a long line of memory/MEMORY.md whose detail is only needed when its topic comes up goes, unchanged, into a \
 topic file, and your summary takes its place. The summary must itself state the fact or the rule, so that an agent \
 that never opens the topic file still does the right thing: never \"details about X\" or \"notes on X\". Keep the \
-warning words (never, always, must, only) that the line has. Keep it under half the length of the line, in the \
-line's language. Use only names, numbers, paths and `backticked` text that appear in the line, and no links (one to \
+warning words (never, always, must, only) that the line has, and add none it doesn't have: \"do X, not just Y\" \
+does not become \"never Y\". Keep the condition that says when it applies (which runs, mode, tool or situation) and \
+every instruction the line gives: a summary that is true only in one case but reads as general, or that keeps one \
+instruction of two, is wrong. If all that can't fit in half the length of the line, leave the line alone. Write in \
+the line's language. Use only names, numbers, paths and `backticked` text that appear in the line, and no links (one to \
 the topic file is added for you). Do not move a line whose whole content is needed in every session. Name topic \
 files lowercase-with-dashes.md, group related lines in one file, and use an existing file when it fits.
 
@@ -190,7 +193,7 @@ pub fn preview(
         material.shared_person = person_lines(conn, agent, "shared/MEMORY.md")?;
     }
     if !material.open_to_change() {
-        return Ok(Outcome::default());
+        return Ok(consolidate(&material, &Plan::default(), &|_| false));
     }
     let (system, user) = prompt(&material, today);
     let reply = ask(&system, &user)?;
@@ -270,7 +273,20 @@ pub fn to_json(agent: &str, outcome: &Outcome) -> Value {
             json!({"file": f.file, "before": of(f.before.as_deref().map_or((0, 0), size)), "after": of(size(&f.after))})
         })
         .collect();
-    json!({"agent": agent, "changes": changes, "rejected": rejected, "files": files})
+    let tally = |t: &Tally| json!({"units": t.units, "bytes": t.bytes});
+    let inputs: Vec<Value> = outcome
+        .inputs
+        .iter()
+        .map(|c| {
+            let held: serde_json::Map<String, Value> =
+                c.held.iter().map(|(why, t)| ((*why).to_owned(), tally(t))).collect();
+            json!({
+                "file": c.source.file(), "bytes": c.bytes, "units": tally(&c.all), "held": held,
+                "open": tally(&c.open), "openButShort": tally(&c.short),
+            })
+        })
+        .collect();
+    json!({"agent": agent, "inputs": inputs, "changes": changes, "rejected": rejected, "files": files})
 }
 
 fn quote(out: &mut String, text: &str) {
@@ -313,6 +329,15 @@ pub fn to_text(agent: &str, outcome: &Outcome) -> String {
                 quote(&mut out, &unit.text);
             }
         }
+    }
+    for c in &outcome.inputs {
+        let of = |t: &Tally| format!("{} units, {} bytes", t.units, t.bytes);
+        let _ = writeln!(out, "\n{}: {} of {} bytes in bullets", c.source.file(), of(&c.all), c.bytes);
+        for (why, t) in &c.held {
+            let _ = writeln!(out, "  held, {why}: {}", of(t));
+        }
+        let _ = writeln!(out, "  open to change: {}", of(&c.open));
+        let _ = writeln!(out, "    of those, shorter than {LONG_CHARS} characters (no move): {}", of(&c.short));
     }
     if !outcome.files.is_empty() {
         out.push_str("\nsizes\n");
