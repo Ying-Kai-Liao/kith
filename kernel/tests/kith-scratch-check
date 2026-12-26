@@ -143,6 +143,20 @@ OUT=$("$KITH" scratch keep t-codex code-pal --json 2>/dev/null)
 check "keep of a codex thread: codex and its model, no summary needed" "is 'd[\"harness\"], d[\"model\"], d[\"from_summary\"]' 'codex gpt-5 False' && grep -q '^harness: codex' '$KITH_HOME/agents/code-pal/role/agent.md' && grep -q '^model: gpt-5' '$KITH_HOME/agents/code-pal/role/agent.md'"
 OUT=$("$KITH" scratch keep t-claude opus-pal -H codex -m opus --json 2>/dev/null)
 check "keep -H codex -m opus: the Claude model is dropped (B0)" "is 'd[\"harness\"], d[\"model\"]' 'codex None'"
+check "keep of a chat with no effort: no effort line" "! grep -q '^effort:' '$KITH_HOME/agents/code-pal/role/agent.md' && ! grep -q '^effort:' '$D/agent.md'"
+OUT=$("$KITH" scratch keep t-claude deep-pal -e high --json 2>/dev/null); rc=$?
+check "keep -e high: the agent's effort is high" "[ $rc = 0 ] && is 'd[\"effort\"]' high && grep -q '^effort: high' '$KITH_HOME/agents/deep-pal/role/agent.md'"
+if [ -n "${KITH_DIFFTEST_BIN:-}" ]; then
+tag t-effort haiku claude high
+OUT=$("$KITH" scratch keep t-effort plain-pal --json 2>/dev/null); rc=$?
+check "keep without -e: the ledger's effort is not carried" "[ $rc = 0 ] && ! grep -q '^effort:' '$KITH_HOME/agents/plain-pal/role/agent.md'"
+fi
+for bad in extreme 'high;rm' ''; do
+  "$KITH" scratch keep t-claude bad-pal -e "$bad" >/dev/null 2>"$T/err"; rc=$?
+  check "keep -e '$(printf %s "$bad" | tr ';' ' ')' is refused and makes nothing" "[ $rc = 2 ] && grep -q 'effort .* is not one of' '$T/err' && [ ! -e '$KITH_HOME/agents/bad-pal' ]"
+done
+"$KITH" scratch keep t-claude bad-pal -e >/dev/null 2>"$T/err"; rc=$?
+check "keep -e needs a value" "[ $rc = 2 ] && grep -q 'needs a value' '$T/err' && [ ! -e '$KITH_HOME/agents/bad-pal' ]"
 
 # --- an app thread: its id is the host's root entry id, the ledger knows only the harness session -----------------------
 # The summary is keyed by the app's thread id, the cost ledger by the session; --session names the second.

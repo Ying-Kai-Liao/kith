@@ -52,8 +52,8 @@ async fn keep(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let root = hub.store.entry(thread).filter(|e| e.bot_id == bot && e.thread_id.is_none());
     let root = root.ok_or_else(|| anyhow!("unknown thread"))?;
 
-    // The engine and model this chat started with are the host's record; the kernel's ledger only has the session. Its
-    // effort stays behind: `kith scratch keep` takes none, so the new agent runs at the default.
+    // The engine, model and effort this chat started with are the host's record; the kernel's ledger only has the
+    // session. An effort goes as `-e`; without one the new agent runs at the default.
     let engine = ThreadEngine::of_thread(&hub.store, bot, &root.id);
     let session = hub
         .store
@@ -76,6 +76,7 @@ async fn keep(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if let Some(engine) = &engine {
         args.extend(["-H", engine.harness.as_str()]);
         args.extend(engine.model.iter().flat_map(|m| ["-m", m.as_str()]));
+        args.extend(engine.effort.iter().flat_map(|e| ["-e", e.as_str()]));
     }
     if let Some(session) = &session {
         args.extend(["--session", session.as_str()]);
@@ -250,10 +251,25 @@ exit 1
         let got = rig.keep(&root, "trip-pal").await.unwrap();
         assert_eq!(got["agent"], "trip-pal");
         let keep_call = rig.calls().into_iter().find(|c| c.contains("keep")).unwrap();
-        assert_eq!(keep_call, format!("scratch keep {root} trip-pal --json -H codex -m gpt-5 --session sess-9"));
+        assert_eq!(
+            keep_call,
+            format!("scratch keep {root} trip-pal --json -H codex -m gpt-5 -e high --session sess-9")
+        );
         let kept_bot = rig.hub.store.bots().unwrap().into_iter().find(|r| r.config.name == "trip-pal").unwrap();
         assert_eq!(got["botId"], kept_bot.config.id.as_str(), "the agent's bot is there when the answer is");
         assert!(!kept_bot.config.builtin, "a kept chat is an ordinary bot");
+    }
+
+    #[tokio::test]
+    async fn keeping_a_chat_without_an_effort_sends_none() {
+        let rig = Rig::new().await;
+        let (bot, root) = (rig.scratch().id, rig.chat());
+        let asked = ThreadEngine::ask(&rig.hub.store, Some("codex"), Some("gpt-5"), None).unwrap().unwrap();
+        asked.save(&rig.hub.store, &bot, &root).unwrap();
+
+        rig.keep(&root, "trip-pal").await.unwrap();
+        let keep_call = rig.calls().into_iter().find(|c| c.contains("keep")).unwrap();
+        assert_eq!(keep_call, format!("scratch keep {root} trip-pal --json -H codex -m gpt-5"));
     }
 
     #[tokio::test]

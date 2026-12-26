@@ -4,10 +4,11 @@
   kith scratch thread <id> [--json] [--session SID]
                                                   the harness, model and effort the thread started with (from the cost ledger,
                                                   which every run is tagged in), and whether it has a summary
-  kith scratch keep <id> <name> [--json] [-H HARNESS] [-m MODEL] [--session SID]
+  kith scratch keep <id> <name> [--json] [-H HARNESS] [-m MODEL] [-e EFFORT] [--session SID]
                                                   make a real agent <name> (kith new) of the thread: the thread's summary becomes
                                                   its description and a first draft of agent.md, and it runs on the harness and
-                                                  model the thread did (-H / -m override). Refuses a name that is taken.
+                                                  model the thread did (-H / -m override). -e writes the agent's effort: (never taken from the
+                                                  ledger: without -e the agent stays on the default). Refuses a name that is taken.
 
 `kith scratch` itself (a new thread each time, -H / -m per chat, --resume keeps a thread's engine and model unless they
 are given again) is bin/kith. Called as `kith-scratch AGENT keep|thread ...` by bin/kith, only for the built-in.
@@ -27,6 +28,7 @@ from kith_paths import paths  # noqa: E402
 
 CLAUDE_MODEL = re.compile(r'^(opus|sonnet|haiku|claude-|best$|opusplan)')   # bin/kith's rule: no other harness knows these
 THREAD = kith_trajectory.THREAD_ID
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')   # kith-pkg's EFFORTS: what set-field accepts
 
 
 def fail(msg, code=1):
@@ -102,7 +104,8 @@ def run(cmd, **kw):
 
 
 def keep(argv):
-    flags = {'-H': None, '--harness': None, '-m': None, '--model': None, '--session': None}
+    flags = {'-H': None, '--harness': None, '-m': None, '--model': None, '-e': None, '--effort': None,
+             '--session': None}
     pos, as_json, i = [], False, 0
     while i < len(argv):
         a = argv[i]
@@ -117,8 +120,12 @@ def keep(argv):
             pos.append(a)
         i += 1
     if len(pos) != 2:
-        fail('usage: kith scratch keep <thread-id> <new-name> [--json] [-H HARNESS] [-m MODEL]', 2)
+        fail('usage: kith scratch keep <thread-id> <new-name> [--json] [-H HARNESS] [-m MODEL] [-e EFFORT]', 2)
     thread, name = pos
+    effort = flags['-e'] if flags['-e'] is not None else flags['--effort']
+    # Before kith-new: a level set-field would refuse must not leave a half-made agent behind.
+    if effort is not None and effort not in EFFORTS:
+        fail(f'effort {effort!r} is not one of {", ".join(EFFORTS)}', 2)
     # Refuse a taken name first and plainly (scratch included: the built-in is an agent too).
     listed = json.loads(run(['kith-pkg', 'list', '--json']).stdout or '{}')
     if name in listed or (paths()['KITH_AGENTS'] / name).exists():
@@ -142,13 +149,21 @@ def keep(argv):
         if r.returncode:
             sys.stderr.write(r.stderr or r.stdout)
             sys.exit(r.returncode)
+    if effort:
+        r = run(['kith-pkg', 'set-field', name, 'effort', effort])
+        if r.returncode:
+            sys.stderr.write(r.stderr or r.stdout)
+            sys.exit(r.returncode)
     agents = paths()['KITH_AGENTS']
     out = {'agent': name, 'dir': str(agents / name / 'role'), 'home': str(agents / name), 'thread': thread,
            'description': desc, 'harness': harness, 'model': model, 'from_summary': bool(info['summary'])}
+    if effort:
+        out['effort'] = effort
     if as_json:
         print(json.dumps(out))
     else:
         print(f'{name} is a real agent now (from thread {thread}), on {harness}' + (f' ({model})' if model else '') +
+              (f', effort {effort}' if effort else '') +
               f'. Talk to it: kith {name}; fill in {out["dir"]}/agent.md.')
 
 
