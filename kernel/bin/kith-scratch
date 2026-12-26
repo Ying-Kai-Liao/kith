@@ -7,8 +7,11 @@
   kith scratch keep <id> <name> [--json] [-H HARNESS] [-m MODEL] [-e EFFORT] [--session SID]
                                                   make a real agent <name> (kith new) of the thread: the thread's summary becomes
                                                   its description and a first draft of agent.md, and it runs on the harness and
-                                                  model the thread did (-H / -m override). -e writes the agent's effort: (never taken from the
-                                                  ledger: without -e the agent stays on the default). Refuses a name that is taken.
+                                                  model the thread did (-H / -m override). Refuses a name that is taken.
+                                                  -e writes the agent's effort: (never taken from the ledger: without -e the agent
+                                                  stays on the default). Carried: low to max, and a level its engine (not Claude)
+                                                  reported to the app. A level only some other engine reported is left out, and the
+                                                  output says so. Refused: anything else.
 
 `kith scratch` itself (a new thread each time, -H / -m per chat, --resume keeps a thread's engine and model unless they
 are given again) is bin/kith. Called as `kith-scratch AGENT keep|thread ...` by bin/kith, only for the built-in.
@@ -28,7 +31,8 @@ from kith_paths import paths  # noqa: E402
 
 CLAUDE_MODEL = re.compile(r'^(opus|sonnet|haiku|claude-|best$|opusplan)')   # bin/kith's rule: no other harness knows these
 THREAD = kith_trajectory.THREAD_ID
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')   # kith-pkg's EFFORTS: what set-field accepts
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')   # kith-pkg's EFFORTS
+LEVEL = re.compile(r'[a-z][a-z0-9_-]*')
 
 
 def fail(msg, code=1):
@@ -46,6 +50,19 @@ def summary_of(thread):
         return kith_trajectory.redact(row[0]).strip() if row and row[0] else ''
     except Exception:  # noqa: BLE001 — a summary is a bonus, never a reason to fail
         return ''
+
+
+def engine_levels():
+    """{engine: the effort levels it last reported to the app}, from the host's kv (serve/host agent/auth.rs); {} when there
+    is no host store."""
+    try:
+        host = kith_trajectory.host_open()
+        if host is None:
+            return {}
+        rows = host.execute("SELECT k, v FROM kv WHERE k LIKE 'engine-effort:%'").fetchall()
+        return {k.split(':', 1)[1]: json.loads(v) for k, v in rows}
+    except Exception:  # noqa: BLE001 — only EFFORTS is known then
+        return {}
 
 
 def host_agent_of(thread):
@@ -123,9 +140,12 @@ def keep(argv):
         fail('usage: kith scratch keep <thread-id> <new-name> [--json] [-H HARNESS] [-m MODEL] [-e EFFORT]', 2)
     thread, name = pos
     effort = flags['-e'] if flags['-e'] is not None else flags['--effort']
-    # Before kith-new: a level set-field would refuse must not leave a half-made agent behind.
-    if effort is not None and effort not in EFFORTS:
-        fail(f'effort {effort!r} is not one of {", ".join(EFFORTS)}', 2)
+    # Before kith-new: a value refused later would leave a half-made agent behind.
+    if effort is not None and not LEVEL.fullmatch(effort):
+        fail(f'effort {effort!r} is not a level', 2)
+    reported = engine_levels() if effort else {}
+    if effort and effort not in EFFORTS and not any(effort in levels for levels in reported.values()):
+        fail(f'effort {effort!r} is not one of {", ".join(EFFORTS)}, and no engine reported it', 2)
     # Refuse a taken name first and plainly (scratch included: the built-in is an agent too).
     listed = json.loads(run(['kith-pkg', 'list', '--json']).stdout or '{}')
     if name in listed or (paths()['KITH_AGENTS'] / name).exists():
@@ -136,6 +156,11 @@ def keep(argv):
     model = flags['-m'] or flags['--model'] or info['model']
     if model and harness != 'claude' and CLAUDE_MODEL.match(model):
         model = None   # a Claude model means nothing to another harness: its default answers
+    # A level of another engine must not fail the keep: the agent is made on the default, and the output says why.
+    not_carried = None
+    if effort and effort not in EFFORTS and (harness == 'claude' or effort not in reported.get(harness, ())):
+        not_carried = f'effort {effort} was not carried: {harness} has no such level, so {name} uses the default'
+        effort = None
     desc, text = describe(info['summary']), draft(info['summary'])
     with tempfile.NamedTemporaryFile('w', suffix='.md') as f:
         f.write(text)
@@ -150,7 +175,7 @@ def keep(argv):
             sys.stderr.write(r.stderr or r.stdout)
             sys.exit(r.returncode)
     if effort:
-        r = run(['kith-pkg', 'set-field', name, 'effort', effort])
+        r = run(['kith-pkg', 'set-field', name, 'effort', effort, *([] if effort in EFFORTS else ['--engine-level'])])
         if r.returncode:
             sys.stderr.write(r.stderr or r.stdout)
             sys.exit(r.returncode)
@@ -159,12 +184,15 @@ def keep(argv):
            'description': desc, 'harness': harness, 'model': model, 'from_summary': bool(info['summary'])}
     if effort:
         out['effort'] = effort
+    if not_carried:
+        out['effort_not_carried'] = not_carried
     if as_json:
         print(json.dumps(out))
     else:
         print(f'{name} is a real agent now (from thread {thread}), on {harness}' + (f' ({model})' if model else '') +
               (f', effort {effort}' if effort else '') +
-              f'. Talk to it: kith {name}; fill in {out["dir"]}/agent.md.')
+              f'. Talk to it: kith {name}; fill in {out["dir"]}/agent.md.' +
+              (f' Note: {not_carried}.' if not_carried else ''))
 
 
 def thread(argv):

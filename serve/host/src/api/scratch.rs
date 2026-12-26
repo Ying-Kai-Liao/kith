@@ -53,7 +53,8 @@ async fn keep(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let root = root.ok_or_else(|| anyhow!("unknown thread"))?;
 
     // The engine, model and effort this chat started with are the host's record; the kernel's ledger only has the
-    // session. An effort goes as `-e`; without one the new agent runs at the default.
+    // session. An effort goes as `-e` (the kernel leaves out, and says so, one the agent's engine lacks); without one
+    // the new agent runs at the default.
     let engine = ThreadEngine::of_thread(&hub.store, bot, &root.id);
     let session = hub
         .store
@@ -258,6 +259,19 @@ exit 1
         let kept_bot = rig.hub.store.bots().unwrap().into_iter().find(|r| r.config.name == "trip-pal").unwrap();
         assert_eq!(got["botId"], kept_bot.config.id.as_str(), "the agent's bot is there when the answer is");
         assert!(!kept_bot.config.builtin, "a kept chat is an ordinary bot");
+    }
+
+    #[tokio::test]
+    async fn keeping_a_chat_at_a_level_only_its_engine_has_sends_it() {
+        let rig = Rig::new().await;
+        let (bot, root) = (rig.scratch().id, rig.chat());
+        rig.hub.store.kv_set("engine-effort:codex", r#"["low","ultra"]"#).unwrap();
+        let asked = ThreadEngine::ask(&rig.hub.store, Some("codex"), None, Some("ultra")).unwrap().unwrap();
+        asked.save(&rig.hub.store, &bot, &root).unwrap();
+
+        rig.keep(&root, "trip-pal").await.unwrap();
+        let keep_call = rig.calls().into_iter().find(|c| c.contains("keep")).unwrap();
+        assert_eq!(keep_call, format!("scratch keep {root} trip-pal --json -H codex -e ultra"));
     }
 
     #[tokio::test]

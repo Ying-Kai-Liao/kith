@@ -176,6 +176,17 @@ pub fn external_skills(home: &Path) -> R<Vec<(String, Value)>> {
     Ok(skills.into_iter().collect())
 }
 
+/// Whether agent.md may say this effort. Another engine than Claude has levels of its own (Codex: ultra), so there any
+/// plain word goes; `kith <agent> set effort` still writes only [`EFFORTS`].
+fn effort_fits(effort: &str, harness: Option<&str>) -> bool {
+    let claude = matches!(harness.unwrap_or_default(), "" | "claude" | "claude-code");
+    let plain = effort.starts_with(|c: char| c.is_ascii_lowercase())
+        && effort
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    EFFORTS.contains(&effort) || (!claude && plain)
+}
+
 /// `problems(home)`: reasons a working copy must not become the running version. Empty list = good.
 pub fn problems(ctx: &Ctx, home: &Path) -> R<Vec<String>> {
     let mut out: Vec<String> = vec![];
@@ -185,7 +196,7 @@ pub fn problems(ctx: &Ctx, home: &Path) -> R<Vec<String>> {
         out.push("agent.md: frontmatter has no description".to_owned());
     }
     if let Some(e) = front.get("effort").filter(|e| !e.is_empty())
-        && !EFFORTS.contains(&e)
+        && !effort_fits(e, front.get("harness"))
     {
         out.push(format!(
             "agent.md: effort {} is not one of {}",
@@ -443,5 +454,19 @@ fn iter_values(v: Option<&Value>) -> R<Vec<Value>> {
             Kind::Other,
             format!("TypeError: '{}' object is not iterable", type_name(x)),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effort_fits;
+
+    #[test]
+    fn an_engines_own_level_fits_only_an_agent_on_another_engine_than_claude() {
+        assert!(effort_fits("ultra", Some("codex")) && effort_fits("high", None));
+        for claude in [None, Some(""), Some("claude"), Some("claude-code")] {
+            assert!(!effort_fits("ultra", claude), "{claude:?}");
+        }
+        assert!(!effort_fits("two words", Some("codex")) && !effort_fits("-x", Some("codex")));
     }
 }

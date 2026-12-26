@@ -10,6 +10,7 @@
   kith-pkg check <agent>                    validate the working copy without snapshotting it
   kith-pkg set-harness <agent> <harness> [--model M] [--json]
   kith-pkg set-field <agent> model|effort <value|default> [--json]
+                                            --engine-level (kith scratch keep): an effort only the agent's engine has
                                           run the agent on another harness (claude, codex, ...): writes harness: in
                                           agent.md and drops its model (a model of the old harness) unless --model
                                           gives one; committed like any edit (what kith <agent> set harness runs)
@@ -113,6 +114,13 @@ KEEP = 2                                                     # newest versions k
 EINTR_TRIES, EINTR_SLEEP = 4, 0.25
 GITHUB = os.environ.get('KITH_GITHUB_GIT', 'https://github.com').rstrip('/')   # tests point it at a local folder
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+LEVEL = re.compile(r'[a-z][a-z0-9_-]*')
+
+
+def effort_fits(effort, harness):
+    """Whether agent.md may say this effort. Another engine than Claude has levels of its own (Codex: ultra), so there any
+    plain word goes; `kith <agent> set effort` still writes only EFFORTS."""
+    return effort in EFFORTS or ((harness or 'claude') not in ('claude', 'claude-code') and bool(LEVEL.fullmatch(effort)))
 
 
 QUIET = False   # versions/history/pin/.../update --json: stdout is silenced, the one answer goes through emit()
@@ -209,7 +217,7 @@ def problems(home):
     fields, body = frontmatter((home / 'agent.md').read_text())
     if not fields.get('description'):
         out.append('agent.md: frontmatter has no description')
-    if fields.get('effort') and fields['effort'] not in EFFORTS:
+    if fields.get('effort') and not effort_fits(fields['effort'], fields.get('harness')):
         out.append(f'agent.md: effort {fields["effort"]!r} is not one of {", ".join(EFFORTS)}')
     if fields.get('model') and not re.fullmatch(r'[\w.:\[\]/-]+', fields['model']):
         out.append(f'agent.md: model {fields["model"]!r} is not a model name or alias')
@@ -657,11 +665,12 @@ def set_result(agent, setting, value, previous, changed, as_json, text, **extra)
         print(text)
 
 
-def cmd_set_field(agent, field, value, as_json=False):
+def cmd_set_field(agent, field, value, as_json=False, engine_level=False):
     """Write model: or effort: in agent.md's frontmatter ('default' or '' removes the line). No empty commit when it
-    already says that."""
+    already says that.
+    engine_level: the caller knows the agent's engine offers this effort (not Claude, checked below)."""
     value = '' if value == 'default' else value
-    if field == 'effort' and value and value not in EFFORTS:
+    if field == 'effort' and value and value not in EFFORTS and not (engine_level and LEVEL.fullmatch(value)):
         die(f"effort {value!r} is not one of {', '.join(EFFORTS)} (default removes the line)", 2)
     if field == 'model' and value and not re.fullmatch(r'[\w.:\[\]/-]+', value):
         die(f'not a model name: {value!r}', 2)
@@ -677,6 +686,8 @@ def cmd_set_field(agent, field, value, as_json=False):
     if field == 'model' and value and harness != 'claude' and kith_accounts.is_claude_model(value):
         die(f"{value} is a Claude model and {agent} runs on {harness}; pick one of {harness}'s, or change the harness "
             f'first: kith {agent} set harness claude --model {value}', 2)
+    if field == 'effort' and value and not effort_fits(value, harness):
+        die(f"effort {value!r} is not one of {', '.join(EFFORTS)} ({agent} runs on Claude)", 2)
     old = fields.get(field, '')
     keep = [x for x in m.group(1).split('\n') if not re.match(rf'^{field}:', x)]
     if value:
@@ -720,6 +731,11 @@ def cmd_set_harness(agent, harness, model=None, as_json=False):
     old_model = fields.get('model', '')
     new_model = model if model is not None else (old_model if harness == old else '')
     keep = [x for x in lines if not re.match(r'^(harness|model):', x)]
+    # An effort only the old engine has would make the new version invalid: it goes, like that engine's model.
+    old_effort = fields.get('effort', '')
+    lost_effort = old_effort if old_effort and not effort_fits(old_effort, harness) else ''
+    if lost_effort:
+        keep = [x for x in keep if not re.match(r'^effort:', x)]
     at = len(keep)   # after the last of name/display_name/description, where agents keep it
     for i, x in enumerate(keep):
         if re.match(r'^(description|display_name|name):', x):
@@ -735,6 +751,7 @@ def cmd_set_harness(agent, harness, model=None, as_json=False):
     f.write_text(new)
     commit(home, f'{agent}: run on {harness}' + (f' ({new_model})' if new_model else ''))
     dropped = f'; dropped model {old_model} (a {old} model)' if old_model and not new_model else ''
+    dropped += f'; dropped effort {lost_effort} (not a {harness} level)' if lost_effort else ''
     set_result(agent, 'harness', harness, old, True, as_json,
                f'{agent}: runs on {harness}' + (f', model {new_model}' if new_model else f", that harness's default model")
                + dropped + '. The next run uses it.', **extra)
@@ -1333,9 +1350,9 @@ def run(cmd, rest, as_json, argv):
     elif cmd == 'set-harness' and len(rest) in (2, 4) and (len(rest) == 2 or rest[2] == '--model'):
         JSON_ERRORS = as_json
         cmd_set_harness(rest[0], rest[1], rest[3] if len(rest) == 4 else None, as_json)
-    elif cmd == 'set-field' and len(rest) == 3 and rest[1] in ('model', 'effort'):
+    elif cmd == 'set-field' and len(rest) in (3, 4) and rest[1] in ('model', 'effort') and rest[3:] in ([], ['--engine-level']):
         JSON_ERRORS = as_json
-        cmd_set_field(rest[0], rest[1], rest[2], as_json)
+        cmd_set_field(rest[0], rest[1], rest[2], as_json, engine_level=len(rest) == 4)
     elif cmd == 'promote' and len(rest) == 2:
         cmd_promote(*rest)
     elif cmd == 'check' and rest[:1] == ['--share']:
