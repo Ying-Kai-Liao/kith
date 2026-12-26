@@ -78,7 +78,14 @@ set -euo pipefail
 # Rooms3: hq.rs changed the upload folders and isolation options of a launch, not the gen a door carries.
 # RoomSeat: unsend of a sent post asks the same live check and checks the stay again under the membership lock.
 # RoomsRename: no join, leave or removal of a stay changed. RoomJobs and RoomGrants: none of their files changed.
-SYNC=1d25d910568d2ea3922223625c820d40920b689e
+# Moved 2026-12-27 to the 'unfinished' line (a `received` record that carries a person's messages stays for its resume).
+# Read for SendRecord: sendrec.rs and its calls in queue.rs (resume_interrupted, stop, start_failed), turn.rs (start cancel,
+# end_session_lost, begin_prompt, finish_turn), session.rs (new_session_in) and mod.rs (rec_orphan): at host start a
+# `received` record is settled (answer already final: cleared; no resume to come: held) or kept; the resume clears it when
+# answered and holds it when it cannot run or ends with no answer, on a session other than the record's too. The person's
+# Stop clears it (not modelled). SendRecord.tla and rows sr-* changed with it; run.sh's sr rows run here, all as expected.
+# For the other rooms models no covered file differs.
+SYNC=73bfb7ae35f07d7026b505bb840b9126c5e38a83
 
 FILES=(
   serve/host/src/chat/room_turn.rs      # Rooms2: what a room turn reads and stamps

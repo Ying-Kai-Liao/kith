@@ -3249,9 +3249,9 @@ fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
         (rig, chat, root, before)
     });
     host_dies(host, &rig);
-    // A person's message left unstarted by a host that kept no send record, as at the first start after an update. With the
-    // record it is held with a retry instead (`send_record_tests`).
-    if cut == Cut::BeforeClaim && matches!(place, CutIn::Main | CutIn::Thread) {
+    // A person's message cut off under a host that kept no send record, as at the first start after an update. With the record
+    // the message says it on itself (`send_record_tests`).
+    if matches!(place, CutIn::Main | CutIn::Thread) {
         for key in rig.hub.store.kv_prefix("sendrec.") {
             rig.hub.store.kv_delete(&key).unwrap();
         }

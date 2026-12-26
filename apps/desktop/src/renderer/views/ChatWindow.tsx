@@ -257,15 +257,17 @@ function ChatSplitView() {
     if (app.selection || app.home) setComposing(false)
   }, [app.selection, app.home])
 
+  // ⌘F, and Work's "Ask an agent": the sidebar's box, or the palette while only the rail shows.
+  const find = () => {
+    if (prefs.sidebarCompact.get()) setSearching(true)
+    else searchRef.current?.select()
+  }
+
   useEffect(
     () =>
       window.kith.app.onCommand((c) => {
         if (c.kind === 'newChat' && onlineStores.length) compose(false, false, true)
-        // ⌘F: the sidebar's box, or the palette while only the rail shows.
-        if (c.kind === 'search') {
-          if (prefs.sidebarCompact.get()) setSearching(true)
-          else searchRef.current?.select()
-        }
+        if (c.kind === 'search') find()
         if (c.kind === 'toggleSidebar') setCompact(!prefs.sidebarCompact.get())
         // The View menu's Feed / Work. Set, not toggle: a press that reaches both this and the key handler below still opens once.
         if (c.kind === 'openHome') app.openHome(c.view)
@@ -415,7 +417,7 @@ function ChatSplitView() {
       </div>
     )
   } else if (app.home && !selected) {
-    detail = app.home === 'feed' ? <FeedPane /> : <WorkView onReview={() => app.openHome('feed')} />
+    detail = app.home === 'feed' ? <FeedPane /> : <WorkView onReview={() => app.openHome('feed')} onAsk={find} />
   } else if (app.project && !selected) {
     detail = <ProjectView key={app.project.id} project={app.project} />
   } else if (selected && selectedStore && selectedBot) {

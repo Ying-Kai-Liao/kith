@@ -34,6 +34,22 @@ actor FakeRemote: RemoteTransport {
 
     init(_ state: LinkState) { self.state = state }
 
+    /// What a method with no case of its own answers from now on.
+    private var answers: [String: String] = [:]
+    func answer(_ method: String, _ json: String) { answers[method] = json }
+    private(set) var timeouts: [String: TimeInterval] = [:]
+    private func note(_ method: String, _ timeout: TimeInterval) { timeouts[method] = timeout }
+    private var heldMethods: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// While held, calls of `method` wait before the host answers them.
+    func hold(_ method: String) { heldMethods[method] = [] }
+    func release(_ method: String) { for w in heldMethods.removeValue(forKey: method) ?? [] { w.resume() } }
+    private(set) var waiting: [String: Int] = [:]
+    private func waitIfHeld(_ method: String) async {
+        guard heldMethods[method] != nil else { return }
+        waiting[method, default: 0] += 1
+        await withCheckedContinuation { heldMethods[method]?.append($0) }
+    }
+
     var subscribed: Bool { !eventSinks.isEmpty }
     var eventSubscriptionCount: Int { eventSinks.count }
     /// The `since` of each events subscription, in the order they were opened.
@@ -83,7 +99,7 @@ actor FakeRemote: RemoteTransport {
             ]
             return try JSONSerialization.data(withJSONObject: ["entry": entry])
         default:
-            return Data("{}".utf8)
+            return Data((answers[method] ?? "{}").utf8)
         }
     }
 
@@ -104,6 +120,8 @@ actor FakeRemote: RemoteTransport {
 
     nonisolated func call(_ method: String, body: Data, timeout: TimeInterval) async throws -> Data {
         if method == "send" { await waitIfSendsHeld() }
+        await note(method, timeout)
+        await waitIfHeld(method)
         return try await respond(method, body)
     }
 

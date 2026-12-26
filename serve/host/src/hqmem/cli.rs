@@ -107,6 +107,15 @@ pub enum Cmd {
 /// Where the memory is; the kernel's commands pass what `lib/kith_paths.py` says, a terminal falls back to the env.
 #[derive(Subcommand, Debug)]
 pub enum TidySub {
+    /// What consolidating the agent's memory would change: lines dropped as duplicates, long ones moved to topic
+    /// files. It writes nothing (owner only).
+    Preview {
+        agent: String,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        env: Env,
+    },
     /// Put every file a tidy-up wrote back to what it was. A file changed since is left alone and named.
     Undo {
         agent: String,
@@ -255,6 +264,7 @@ pub fn run(cmd: Cmd) -> Result<i32> {
         Cmd::Tidy { agent, json, limit, env, undo } => {
             let layout = env.layout();
             match (undo, agent) {
+                (Some(TidySub::Preview { agent, json, env }), _) => preview(&agent, json, &env),
                 (Some(TidySub::Undo { agent, id, json, env }), _) => {
                     let layout = env.layout();
                     let report = tidy::undo(&open(&layout)?, &layout, &agent, id)?;
@@ -330,6 +340,30 @@ pub fn run(cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// The preview prints the owner's memory: never for a guest's or a person's run.
+fn preview(agent: &str, json: bool, env: &Env) -> Result<i32> {
+    use tidy::consolidate::preview as dream;
+    if !super::summary_cli::owner_only(|k| std::env::var(k).ok()) || super::summary_cli::guest_sandbox() {
+        eprintln!("Refused: only the owner's runs preview a tidy-up of memory");
+        return Ok(1);
+    }
+    let layout = env.layout();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let command = std::env::var(super::oneshot::COMMAND_ENV).ok().filter(|c| !c.is_empty());
+    let outcome = dream::preview(&layout, agent, &today, |system, user| {
+        // A test names the model's stand-in, which needs no account.
+        let login = if command.is_some() { super::oneshot::Login::default() } else { dream::login(agent)? };
+        super::oneshot::terminal(dream::MODEL, system, user, &login, command.as_deref())
+    })?;
+    let mut out = std::io::stdout().lock();
+    if json {
+        writeln!(out, "{}", dream::to_json(agent, &outcome))?;
+    } else {
+        write!(out, "{}", dream::to_text(agent, &outcome))?;
+    }
+    Ok(0)
 }
 
 /// An agent running this command (`KITH_AGENT`) is checked as itself; the user's terminal is not.

@@ -235,6 +235,7 @@ impl Actor {
                 self.hub.routines.release(&self.cfg.id);
             }
         }
+        self.rec_forget_resume();
         // Queued messages are dropped too: Stop means "stop everything here".
         let mut dropped = Vec::new();
         for queued in std::mem::take(&mut self.queue) {
@@ -723,15 +724,32 @@ impl Actor {
     }
 
     /// Grok Bot's upgrade resume: the previous host process stopped mid-turn, so
-    /// the agent is told, in the same session, to finish without redoing steps.
+    /// the agent is told, in the same session, to finish without redoing steps. A person's message it was answering goes
+    /// along as the resume's record (`sendrec`): with no session that has it, it is held rather than prompted elsewhere.
     pub(super) async fn resume_interrupted(&mut self, lane: Lane, done_tx: &mpsc::UnboundedSender<Done>) {
         self.set_inflight(false);
-        if self.session_for(lane.thread.as_deref()).is_none() {
-            self.finish_routine(
-                crate::routines::Status::Interrupted,
-                Some("No saved agent session is available; inspect this run before retrying".into()),
-                None,
-            );
+        self.rec_resume(&lane);
+        let saved = self.session_for(lane.thread.as_deref());
+        // The session that has the message, or none: another one is not prompted to "carry on" with it.
+        let elsewhere = self.rec_resumed() && {
+            let now = self.session_for(self.slot(&lane).as_deref());
+            self.rec_elsewhere(now.as_deref())
+        };
+        if saved.is_none() || elsewhere {
+            if self.rec_resumed() {
+                // A terminal's lines first: the answer may be among them.
+                if let Err(error) = crate::terminal::sync_for_turn(&self.hub, &lane, "").await {
+                    tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't catch up a thread");
+                }
+                self.rec_end();
+            }
+            if saved.is_none() {
+                self.finish_routine(
+                    crate::routines::Status::Interrupted,
+                    Some("No saved agent session is available; inspect this run before retrying".into()),
+                    None,
+                );
+            }
             return;
         }
         self.await_room().await;

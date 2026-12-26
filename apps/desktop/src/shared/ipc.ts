@@ -64,6 +64,20 @@ export interface TraySummary {
 }
 
 /** Things the tray menu (or the app menu) asks the window to do. */
+/** Which file of which computer is being fetched. */
+export interface FetchedFile {
+  computerId: string
+  project: string
+  id: string
+  name: string
+  size: number
+}
+
+/** `error` is the words to show when it couldn't be opened, else null. */
+export interface OpenedFile {
+  error: string | null
+}
+
 /** What the native Profile menu shows: the renderer knows the account, the Macs and the pending requests. */
 export interface ProfileMenuSpec {
   name: string
@@ -307,6 +321,19 @@ export interface KithBridge {
     write(id: string, offset: number, data: Uint8Array): Promise<void>
     finish(id: string): Promise<void>
     cancel(id: string): Promise<void>
+  }
+  /**
+   * A project's files opened from Work and the project page (main/project-files.ts). Only the Mac app has it: without
+   * it those pages show no files.
+   */
+  projectFiles?: {
+    /** A file or folder of this Mac, by its id in this Mac's `projectFiles`; never by a path. */
+    open(project: string, id: string): Promise<OpenedFile>
+    /** Another computer's file, fetched into the app's own folder in chunks, then opened by the same rule. */
+    begin(file: FetchedFile): Promise<string>
+    write(handle: string, offset: number, data: Uint8Array): Promise<void>
+    finish(handle: string): Promise<OpenedFile>
+    cancel(handle: string): Promise<void>
   }
   pages: {
     /** An agent's shared .html or .md file in its own page window (main/page-host.ts); the same key focuses the open window. */

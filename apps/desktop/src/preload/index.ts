@@ -161,6 +161,13 @@ const bridge: KithBridge = {
     finish: (id) => ipcRenderer.invoke('files:finish', id),
     cancel: (id) => ipcRenderer.invoke('files:cancel', id),
   },
+  projectFiles: {
+    open: (project, id) => ipcRenderer.invoke('projectFiles:open', project, id),
+    begin: (file) => ipcRenderer.invoke('projectFiles:begin', file),
+    write: (handle, offset, data) => ipcRenderer.invoke('projectFiles:write', handle, offset, data),
+    finish: (handle) => ipcRenderer.invoke('projectFiles:finish', handle),
+    cancel: (handle) => ipcRenderer.invoke('projectFiles:cancel', handle),
+  },
   pages: {
     open: (key, name, data, source) => ipcRenderer.invoke('pages:open', key, name, data, source),
   },

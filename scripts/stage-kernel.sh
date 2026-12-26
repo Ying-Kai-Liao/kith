@@ -83,6 +83,7 @@ if [ -n "$WINDOWS" ]; then
   #   kith_people_access.py, kith_host.py   nothing on Windows yet (P3-11)
   #   kith_door.py, kith_door_core.py, door-chrome, door-preload.mjs   guest-only, refused on Windows (P3-12)
   #   kith_trajectory.py                    nothing on Windows yet (P4-4)
+  #   kith_skill_share.py                   nothing on Windows yet (with kith-skills, P4-3)
   #   kith_launchd.py                       Mac only; goes with P4-14
   #   kith_bug.py, kith_redact.py           nothing on Windows yet (P4-17)
   #   kith_chain.py                         nothing on Windows yet (P4-18)

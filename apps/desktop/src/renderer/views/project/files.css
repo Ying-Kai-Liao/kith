@@ -1,0 +1,75 @@
+/* Project files (the designer's work-files board): the line under a project's topics on Work, and the Files rows of a
+   project page. Rows are rows.css's, one step quieter. */
+
+/* A name: the stem is shortened in the middle by useFitNames, never with a CSS ellipsis. */
+.fl-stem { min-width: 0; overflow: hidden; white-space: nowrap; }
+.fl-ext { flex: none; white-space: nowrap; }
+.fl-ring { flex: none; display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid color-mix(in srgb, var(--kith-ink) 18%, transparent); border-top-color: var(--kith-ink); animation: fl-spin 0.8s linear infinite; }
+@keyframes fl-spin { to { transform: rotate(360deg); } }
+.fl-alert { flex: none; color: var(--kith-negative); }
+.fl-note { position: absolute; z-index: 6; left: 52px; top: calc(100% - 2px); width: 320px; max-width: calc(100% - 64px); padding: 10px 12px; border-radius: 10px; background: var(--kith-ground); box-shadow: 0 0 0 1px var(--kith-line), 0 10px 28px rgba(0, 0, 0, 0.14); text-align: left; white-space: normal; }
+.fl-note b { display: block; overflow-wrap: anywhere; font: 600 calc(13px * var(--scale)) / calc(18px * var(--scale)) var(--font-ui); color: var(--kith-ink); }
+.fl-note small { display: block; margin-top: 2px; font: 400 calc(12.5px * var(--scale)) / calc(17px * var(--scale)) var(--font-ui); color: var(--kith-muted); }
+
+/* Work's line: the line is one button behind, each name its own button above it. */
+.wk-files { position: relative; display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); min-height: 36px; margin: 2px -12px 0; padding: 6px 12px; border-radius: 10px; font: 400 calc(13px * var(--scale)) / calc(18px * var(--scale)) var(--font-ui); color: var(--kith-muted); transition: background-color 120ms; }
+.wk-files.late { animation: fl-in 120ms ease-out; }
+@keyframes fl-in { from { opacity: 0; } }
+.wk-files:hover { background: var(--wk-hover); }
+.wk-files:has(> .wk-files-hit:active) { background: var(--wk-press); }
+.wk-files:has(> .wk-files-hit:focus-visible) { outline: 2px solid var(--kith-ink); outline-offset: -2px; background: var(--wk-hover); }
+.wk-files-hit { position: absolute; inset: 0; border-radius: inherit; outline: 0; }
+.wk-files-icon { position: relative; flex: none; display: grid; place-items: center; width: 40px; pointer-events: none; }
+.wk-files-names { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: -4px; padding: 4px; overflow: hidden; pointer-events: none; }
+.wk-files-names > i { flex: none; font-style: normal; color: var(--kith-faint); }
+.wk-fname { flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 56px; max-width: 220px; border-radius: 5px; color: var(--kith-ink2); pointer-events: auto; }
+.wk-fname > svg, .wk-fname > .fl-ring { flex: none; margin-right: 5px; }
+.wk-fname:hover { color: var(--kith-ink); }
+.wk-fname:hover > .fl-stem, .wk-fname:hover > .fl-ext { text-decoration: underline; text-underline-offset: 2px; }
+.wk-fname:focus-visible { outline: 2px solid var(--kith-ink); outline-offset: 2px; color: var(--kith-ink); }
+.wk-fname.getting { color: var(--kith-muted); }
+.wk-files-count { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.wk-files:hover .wk-files-count { color: var(--kith-ink); }
+.wk-files-failed { position: relative; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--kith-ink2); }
+.wk-files-failed > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-files-failed > button { flex: none; font: inherit; font-weight: 600; color: var(--kith-ink); }
+.wk-files-failed > button:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* The project page's rows: 52 tall, a kind tile instead of a face. */
+.pj-file { position: relative; }
+.wk-row.file { min-height: 52px; padding: 6px 12px; }
+.pj-tile { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--kith-panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kith-ink) 4%, transparent); color: var(--kith-muted); }
+.wk-row.file .wk-text b { display: flex; min-width: 0; font: 500 calc(14px * var(--scale)) / calc(19px * var(--scale)) var(--font-ui); }
+.wk-row.file .wk-text small { white-space: nowrap; }
+.wk-row.file .wk-text small em { flex: none; }
+.pj-by { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.pj-by > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.pj-by-face { display: inline-flex; width: 15px; height: 15px; }
+.wk-row.file .wk-side { display: flex; justify-content: flex-end; padding-top: 2px; }
+.wk-row.file.getting .wk-text small { color: var(--kith-ink2); }
+.wk-row.file.failed { padding-right: 120px; }
+.wk-row.file.failed .wk-text small, .wk-row.file.refused .wk-text small { color: var(--kith-ink); }
+.wk-row.file.failed .wk-text small em, .wk-row.file.refused .wk-text small em { flex: 0 1 auto; }
+.pj-try { position: absolute; top: 50%; right: 0; height: 28px; margin-top: -14px; padding: 0 12px; border-radius: 999px; background: var(--kith-panel); font: 600 calc(12.5px * var(--scale)) / 28px var(--font-ui); color: var(--kith-ink); }
+.pj-try:hover { background: var(--wk-press); }
+.pj-files-fail > .pj-try { position: static; flex: none; margin: 0; }
+.pj-files-fail { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; }
+.pj-files-fail > div { flex: 1; min-width: 0; font: 400 calc(13px * var(--scale)) / calc(18px * var(--scale)) var(--font-ui); color: var(--kith-muted); }
+.pj-files-fail b { display: block; font: 500 calc(14px * var(--scale)) / calc(19px * var(--scale)) var(--font-ui); color: var(--kith-ink); }
+.wk-skel-row.pj-file-skel { min-height: 52px; padding: 6px 0; }
+.wk-skel.tile { flex: none; width: 34px; height: 34px; margin: 0 3px; border-radius: 9px; }
+.pj-file-skel > .wk-skel.time { width: 20px; height: 8px; margin-top: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-ring, .wk-files.late { animation: none; }
+}
+@media (prefers-color-scheme: dark) {
+  .fl-note { box-shadow: 0 0 0 1px var(--kith-line), 0 10px 28px rgba(0, 0, 0, 0.5); }
+}
+@container (max-width: 559px) {
+  .wk-fname { max-width: 160px; }
+  .wk-files-names .third { display: none; }
+  /* A refusal is a whole sentence: only the clicked name stays beside it. */
+  .wk-files.refused .wk-files-names i, .wk-files.refused .wk-fname:not(.said) { display: none; }
+  .wk-files.refused .wk-fname.said { display: inline-flex; }
+}

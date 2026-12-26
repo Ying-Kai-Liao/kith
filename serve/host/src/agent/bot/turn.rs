@@ -118,7 +118,7 @@ impl Actor {
                 self.set_user_status(id, crate::chat::status::RequestStatus::Cancelled);
             }
         }
-        self.rec_end();
+        self.rec_start_cancelled();
         Err(StartCancelled.into())
     }
 
@@ -265,12 +265,19 @@ impl Actor {
     ///
     /// `ours`: a wider session was dropped for it, and the person is told what became of the work.
     fn end_session_lost(&mut self, slot: Option<&str>, ours: bool) {
+        // A message of the person's says it on itself (`sendrec`), so the line about "your last message" is not said too.
+        let marked = self.rec_resumed();
+        self.rec_end();
         if ours {
             // Not running any more before it is said, so a second restart says nothing again.
             if self.active_routine.is_none() {
                 self.set_inflight(false);
             }
-            self.tell_cut_off(slot);
+            if marked {
+                self.tell_dropped(slot);
+            } else {
+                self.tell_cut_off(slot);
+            }
         } else {
             self.tell_dropped(slot);
         }
@@ -349,10 +356,12 @@ impl Actor {
         }
         let sid = self.turn_session.clone().ok_or_else(|| anyhow!("no session"))?;
         self.claim_for_turn(&sid, lane).await?;
-        // A session replaced under the claim is new as well: the cut-off work is not sent to it either.
-        if hidden && self.replaced_this_turn().is_some() {
+        // A session replaced under the claim is new as well: the cut-off work is not sent to it either. Nor is a message's
+        // to any session but the one that has it.
+        let replaced = self.replaced_this_turn().is_some();
+        if hidden && (replaced || self.rec_elsewhere(self.turn_session.as_deref())) {
             self.writer_give_up(Rel::Abandon).await;
-            self.end_session_lost(slot.as_deref(), true);
+            self.end_session_lost(slot.as_deref(), replaced);
             return Ok(());
         }
         // Writer mode: a thread a terminal forked moves the turn to the session the lane follows now (step 7).
@@ -720,7 +729,7 @@ impl Actor {
         }
         self.release_turn_claim();
         self.turn = None;
-        self.rec_end();
+        self.rec_over(failed);
         // Read before the stamp is cleared: an aside lane (an ask, a brief, a routine run) has no "done" for Kai.
         let aside = self.hub.turn_stamp(&self.lane).aside;
         self.end_turn_topic();

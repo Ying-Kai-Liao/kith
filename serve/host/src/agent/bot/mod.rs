@@ -611,6 +611,7 @@ impl Actor {
         } else if let Some(lane) = interrupted {
             self.resume_interrupted(lane, &done_tx).await;
         }
+        self.rec_orphan();
         loop {
             tokio::select! {
                 cmd = next_cmd(&mut self.deferred, &mut self.cmd_rx) => {

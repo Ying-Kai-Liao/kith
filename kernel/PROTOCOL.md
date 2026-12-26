@@ -79,3 +79,4 @@ Read `{{KITH}}/skills/<name>/SKILL.md` when its case comes up.
 | An .html or .md page (design, report, diagram) read in the app | `kith-pages` |
 | Asked to plan first, or to propose a team | `kith-plan` |
 | A loose thought, link or post to keep or talk over | `kith-thoughts` |
+| The person says to learn something (link, folder, doc, fix), or you solved something you will need again | `kith-learn` |

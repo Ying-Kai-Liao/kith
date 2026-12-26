@@ -9,7 +9,7 @@ const COMPUTER_COLORS: Record<string, string> = {
   cyan: '#00BCA6', blue: '#1084FE', violet: '#9159FE', magenta: '#FF309B', gray: '#777777',
 }
 
-const symbol = (device?: string | null) =>
+export const computerSymbol = (device?: string | null) =>
   ({ laptop: 'laptopcomputer', macmini: 'macmini', macstudio: 'macstudio', imac: 'desktopcomputer', macpro: 'macpro.gen3' })[device ?? ''] ?? 'desktopcomputer'
 
 /** A computer's icon showing what it is (laptop, Mac mini, Linux…), in the color picked for it. */
@@ -21,7 +21,7 @@ export function ComputerBadge({ computer, size = 36 }: { computer: Computer | nu
         // SF Symbols has no penguin.
         <span className="computer-badge-linux" style={{ width: size * 0.55, height: size * 0.55, backgroundColor: color, WebkitMaskImage: `url("${linux}")` }} />
       ) : (
-        <Icon name={symbol(computer?.device)} size={size * 0.5} weight="medium" />
+        <Icon name={computerSymbol(computer?.device)} size={size * 0.5} weight="medium" />
       )}
     </span>
   )
