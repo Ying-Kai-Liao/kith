@@ -419,6 +419,8 @@ jobs:
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/accounts/failover.rs'
               - 'core/runtime/src/transcripts/rows.rs'
+              # SendRecord.tla: the host's send record and what a restart does with it
+              - 'serve/host/src/agent/bot/sendrec.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:

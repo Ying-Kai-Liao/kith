@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f"
+    public static let sha256 = "e5d4e782dd16f2af2c3211d4dc853dc7a1fc80bf7eb5fe449c92daa07ff505b5"
 }
 
 extension HostContract {
@@ -3023,6 +3023,17 @@ extension HostContract {
         }
     }
 
+    /// What `retrySend` takes.
+    public struct RetrySendParams: Codable, Hashable, Sendable {
+        public var botId: String
+        public var entryId: String
+
+        public init(botId: String, entryId: String) {
+            self.botId = botId
+            self.entryId = entryId
+        }
+    }
+
     /// What `markRead` takes.
     public struct MarkReadParams: Codable, Hashable, Sendable {
         public var botId: String
@@ -4165,6 +4176,7 @@ extension HostContract {
         case history
         case newSession
         case unsend
+        case retrySend
         case markRead
         case stop
         case registerDevice
@@ -4274,7 +4286,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .retrySend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4453,6 +4465,7 @@ extension HostContract {
         case "HistoryParams": _ = try d.decode(HistoryParams.self, from: data)
         case "NewSessionParams": _ = try d.decode(NewSessionParams.self, from: data)
         case "UnsendParams": _ = try d.decode(UnsendParams.self, from: data)
+        case "RetrySendParams": _ = try d.decode(RetrySendParams.self, from: data)
         case "MarkReadParams": _ = try d.decode(MarkReadParams.self, from: data)
         case "StopParams": _ = try d.decode(StopParams.self, from: data)
         case "RegisterDeviceParams": _ = try d.decode(RegisterDeviceParams.self, from: data)
