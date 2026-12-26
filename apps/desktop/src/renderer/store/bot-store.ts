@@ -29,6 +29,8 @@ import { BotSync, sleep } from './bot-sync'
 import { FeedPosts } from './feed-posts'
 import { WorkProjects } from './work-projects'
 import { TopicRooms } from './topic-rooms'
+import { HeldRetries } from './held-retries'
+import { heldSend } from '@shared/held-send'
 
 export { builtInBackendName, type Connection } from './bot-mirror'
 
@@ -58,6 +60,9 @@ export class BotStore extends BotSync {
 
   /** The owner's Feed posts (the Feed view). */
   readonly feedPosts = new FeedPosts(() => this.changed(), (op) => this.withLink(op))
+
+  /** Retry on the messages the host held after a restart. */
+  readonly heldRetries = new HeldRetries(() => this.changed(), (op) => this.withLink(op), (e) => this.upsert(e), (e) => this.allEntries(e.botId).find((x) => x.id === e.id), (message) => this.setError(message))
 
   override retire() { this.fileDownloads.retire(); super.retire() }
 
@@ -129,6 +134,8 @@ export class BotStore extends BotSync {
   }
 
   retry(entry: Entry) {
+    // A held message is the host's: `send` with its old nonce is skipped as a repeat, without one it is a second message.
+    if (heldSend(entry)) return
     const files = (entry.data.clientNonce && this.outgoingFiles.get(entry.data.clientNonce)) || []
     const text = entry.data.text ?? ''
     if (!text && !files.length) return
@@ -140,6 +147,7 @@ export class BotStore extends BotSync {
   }
 
   discard(entry: Entry) {
+    if (heldSend(entry)) return
     if (entry.data.clientNonce) {
       this.outgoingFiles.delete(entry.data.clientNonce)
       this.outgoingPlaces.delete(entry.data.clientNonce)
