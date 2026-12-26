@@ -12,7 +12,10 @@
 use super::caps::EXCERPT_MAX;
 use super::create::{Refused, Who};
 use super::jobs::Jobs;
+use crate::agent::hq::ThreadEngine;
+use crate::kernel::names_claude;
 use crate::store::{EntryKind, Store, is_person_message};
+use kith_kernel::engines::{self, RunKind};
 
 pub struct Origin {
     /// `owner_app`, `owner_channel`, `terminal`, `routine` or `agent`.
@@ -22,8 +25,11 @@ pub struct Origin {
     pub thread: Option<String>,
     pub entry: Option<String>,
     pub excerpt: Option<String>,
-    /// The harness and model of the run that sets it, copied onto the job so it fires on the same engine.
+    /// The harness and model the job is pinned to, when the run that sets it is on another engine than the agent's own
+    /// (a quick chat's thread, an owner's routine that names one). None: the job runs as the agent does.
     pub engine: Option<(String, Option<String>)>,
+    /// The engine of the run's quick chat, by name, when it only chats: no job can run on it, so none is made.
+    pub chat_only: Option<&'static str>,
 }
 
 impl Origin {
@@ -36,6 +42,7 @@ impl Origin {
             entry: None,
             excerpt: None,
             engine: None,
+            chat_only: None,
         }
     }
 }
@@ -76,10 +83,14 @@ fn app_chat(store: &Store, chat: &str, thread: Option<&str>) -> Result<Origin, R
         o.excerpt = e.data["text"].as_str().map(|t| t.chars().take(EXCERPT_MAX).collect());
         o.entry = Some(e.id);
     }
-    // The lane's engine, when the chat names one the core knows how to start.
-    let backend = row.config.backend.as_str();
-    if matches!(backend, "claude" | "codex") {
-        o.engine = Some((backend.to_owned(), row.config.model.clone().filter(|m| !m.is_empty())));
+    // A Kith agent's chat runs as the agent does, so nothing is pinned (its row's `backend` is a placeholder). A quick
+    // chat's thread has an engine of its own, which the built-in agent's file does not name.
+    let quick = row.config.builtin.then_some(thread).flatten();
+    if let Some(e) = quick.and_then(|root| ThreadEngine::of_thread(store, chat, root)) {
+        match engines::find(&e.harness) {
+            Some(engine) if !engine.can(RunKind::OneShot) => o.chat_only = Some(engine.name),
+            _ => o.engine = Some((e.harness, e.model)),
+        }
     }
     Ok(o)
 }
@@ -116,7 +127,11 @@ fn scheduled(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, rest: &str) -> Origi
     let def = jobs.list(agent).ok().flatten().and_then(|js| js.into_iter().find(|j| j["id"] == job));
     let Some(def) = def else { return Origin::agent() };
     let mut o = Origin::agent();
-    let harness = def["harness"].as_str().filter(|h| !h.is_empty());
+    // A follow-up was once pinned to its chat row's placeholder `claude` whatever the agent ran on. That is no one's
+    // choice, so it is not passed on. A routine's pin is the owner's and always is.
+    let harness = def["harness"].as_str().filter(|h| !h.is_empty()).filter(|h| {
+        !(job.starts_with("fu-") && names_claude(h) && jobs.harness(agent).is_some_and(|own| !names_claude(&own)))
+    });
     o.engine = harness.map(|h| (h.to_owned(), def["model"].as_str().filter(|m| !m.is_empty()).map(str::to_owned)));
     let marked = store.routine_mark_get(agent, job);
     let now = def["task"].as_str().map(super::task_hash);

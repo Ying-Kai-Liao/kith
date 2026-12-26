@@ -21,6 +21,8 @@ struct Fake {
     on: bool,
     jobs: Mutex<HashMap<String, Vec<Value>>>,
     refuse_put: bool,
+    /// What the agent's own file names; none: unreadable.
+    harness: Option<&'static str>,
 }
 
 impl Fake {
@@ -48,6 +50,9 @@ impl Fake {
 impl Jobs for Fake {
     fn on(&self) -> bool {
         self.on
+    }
+    fn harness(&self, _agent: &str) -> Option<String> {
+        self.harness.map(str::to_owned)
     }
     fn list(&self, agent: &str) -> Result<Option<Vec<Value>>, String> {
         Ok(Some(self.jobs.lock().unwrap().get(agent).cloned().unwrap_or_default()))
@@ -574,4 +579,84 @@ fn the_two_classes_have_pending_caps_of_their_own() {
     let mut term = who(AGENT_RUN);
     term.interactive = true;
     assert!(create(&s, &c, &term, &req(NOW + HOUR, "asked"), NOW).unwrap().owner_requested);
+}
+
+/// A chat row as the host writes one: `backend` is always `claude` for a Kith agent's (`hub/hq.rs` `new_bot`).
+fn hq_bot(s: &Store, id: &str, builtin: bool) {
+    s.exec_for_test(&format!(
+        r#"INSERT INTO bots(id, rev, config) VALUES('{id}', 1, '{{"id":"{id}","name":"{id}","backend":"claude","model":"opus","cwd":"/","hqAgent":"personal","builtin":{builtin}}}');"#
+    ));
+}
+
+fn job_of(c: &Fake, id: &str) -> Value {
+    c.jobs.lock().unwrap()["personal"].iter().find(|j| j["id"] == id).unwrap().clone()
+}
+
+fn pin(job: &Value) -> (Option<&str>, Option<&str>) {
+    (job["harness"].as_str(), job["model"].as_str())
+}
+
+#[test]
+fn a_codex_agents_follow_up_carries_no_claude_pin() {
+    let (s, c) = (store(), Fake { harness: Some("codex"), ..Fake::new() });
+    hq_bot(&s, "house", false);
+    let made = create(&s, &c, &who("run:o:acp:house:"), &req(NOW + HOUR, "k"), NOW).unwrap();
+    assert_eq!(pin(&job_of(&c, &made.job_id)), (None, None));
+}
+
+#[test]
+fn a_quick_chats_follow_up_stays_on_its_threads_engine() {
+    let (s, c) = (store(), Fake::new());
+    hq_bot(&s, "quick", true);
+    let engine = |harness: &str, model: Option<&str>| crate::agent::hq::ThreadEngine {
+        harness: harness.into(),
+        model: model.map(str::to_owned),
+    };
+    engine("codex", Some("gpt-5")).save(&s, "quick", "t1").unwrap();
+    engine("gemini", None).save(&s, "quick", "t2").unwrap();
+    engine("agy", None).save(&s, "quick", "t3").unwrap();
+    let set = |session: &str, key: &str| create(&s, &c, &who(session), &req(NOW + HOUR, key), NOW);
+    let a = set("run:o:acp:quick:t1", "a").unwrap();
+    assert_eq!(pin(&job_of(&c, &a.job_id)), (Some("codex"), Some("gpt-5")));
+    let b = set("run:o:acp:quick:t2", "b").unwrap();
+    assert_eq!(pin(&job_of(&c, &b.job_id)), (Some("gemini"), None));
+    // A thread with no engine of its own, and the room itself: scratch's own.
+    for (session, key) in [("run:o:acp:quick:t9", "c"), ("run:o:acp:quick:", "d")] {
+        let made = set(session, key).unwrap();
+        assert_eq!(pin(&job_of(&c, &made.job_id)), (None, None));
+    }
+    let refused = set("run:o:acp:quick:t3", "e").unwrap_err();
+    assert_eq!(refused.detail, "Google Antigravity can't run a follow-up: it only chats");
+    assert_eq!(c.ids("personal").len(), 4);
+    assert_eq!(s.fu_pending("personal").unwrap().len(), 4);
+}
+
+#[test]
+fn a_job_run_passes_on_every_pin_but_an_old_follow_ups_claude() {
+    let (s, c) = (store(), Fake { harness: Some("codex"), ..Fake::new() });
+    let passed = |c: &Fake, job: &str, harness: &str| {
+        c.put("personal", &json!({"id": job, "task": "t", "harness": harness, "model": "m"})).unwrap();
+        let session = format!("run:o:schedule:personal:{job}:{harness}");
+        let made = create(&s, c, &who(&session), &req(NOW + HOUR, &format!("next-{job}-{harness}")), NOW).unwrap();
+        let next = job_of(c, &made.job_id);
+        (next["harness"].as_str().map(str::to_owned), next["model"].as_str().map(str::to_owned))
+    };
+    let pinned = |h: &str| (Some(h.to_owned()), Some("m".to_owned()));
+    assert_eq!(passed(&c, "fu-old", "claude"), (None, None));
+    assert_eq!(passed(&c, "morning", "claude"), pinned("claude"), "the owner's routine");
+    assert_eq!(passed(&c, "fu-quick", "gemini"), pinned("gemini"));
+    let claude = Fake { harness: Some("claude"), ..Fake::new() };
+    assert_eq!(passed(&claude, "fu-c", "claude"), pinned("claude"));
+    assert_eq!(passed(&Fake::new(), "fu-u", "claude"), pinned("claude"), "an unreadable agent says nothing");
+}
+
+#[test]
+fn replacing_a_follow_up_drops_the_pin_the_old_job_had() {
+    let (s, c) = (store(), Fake::new());
+    hq_bot(&s, "house", false);
+    let first = create(&s, &c, &who("run:o:acp:house:"), &req(NOW + HOUR, "k"), NOW).unwrap();
+    c.edit("personal", &first.job_id, "harness", &json!("claude"));
+    let second = create(&s, &c, &who("run:o:acp:house:"), &req(NOW + 2 * HOUR, "k"), NOW).unwrap();
+    assert!(second.replaced);
+    assert_eq!(pin(&job_of(&c, &second.job_id)), (None, None));
 }

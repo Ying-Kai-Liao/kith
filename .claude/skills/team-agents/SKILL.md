@@ -1,6 +1,6 @@
 ---
 name: team-agents
-description: Model-checks (TLA+/TLC) team agents, a lead working a goal in a room. Use when a change touches serve/host/src/team/, the join hook in chat/room_people.rs, the team token mint in agent/bot/hq.rs, or the goal responders in chat/group.rs. Also for "can a team result be lost or delivered twice?" and "can a goal stall silently?".
+description: Model-checks (TLA+/TLC) team agents, a lead working a goal in a room. Use when a change touches a file in the FILES list of verification/team/drift.sh: serve/host/src/team/, any team.rs, chat/room_people.rs, agent/bot/hq.rs, or the goal responders in chat/group.rs and chat/group/. Also for "can a team result be lost or delivered twice?" and "can a goal stall silently?".
 ---
 
 # Team agents: no lost result, no silent stall
@@ -30,7 +30,7 @@ variant is shown to fail the property it is there for.
 
 ## Sync commit
 
-The sync commit lives only in `SYNC=` in `verification/team/drift.sh`, which lists the covered files that differ from it (the team module, `store/team.rs`, `agent/bot/team.rs` and the join, token and responder files). Move it on only after you read the changes, updated `Team.tla` or a cfg if the code differs from the model, and `run.sh` is as expected.
+The sync commit lives only in `SYNC=` in `verification/team/drift.sh`, whose `FILES` lists the covered files. Move it on only after you read the changes, updated `Team.tla` or a cfg if the code differs from the model, and `run.sh` is as expected.
 
 ## What it checks
 
@@ -94,4 +94,4 @@ keep "no unseen team notice" in the quiet test.
 2. If a step's order or atomicity changed (delivery, the sweep's read and commit, Stop, the join hook, the kick), change the
    matching switch or action in `Team.tla`, add a broken variant that fails the property it protects, and a row in `checks.tsv`.
 3. Run `run.sh`; read a changed row with `--show` before touching the table.
-4. Move `SYNC` in `drift.sh` and in this skill to the commit you checked.
+4. Move `SYNC` in `drift.sh` to the commit you checked.

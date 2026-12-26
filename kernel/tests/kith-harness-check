@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # kith-harness-check — `kith <agent> set harness H [--model M]` (kith-pkg set-harness) and the launch's model guard:
 # changing the harness drops agent.md's model (it names a model of the old harness) unless --model gives one, and a Claude
-# model never reaches another harness at launch (codex -m sonnet fails). Throwaway HOME and KITH_HOME, fake claude/codex.
+# model never reaches another harness at launch (codex -m sonnet fails). Which names
+# `set harness` takes, and what `kith doctor` calls missing, come from the engine table of a fake kith program. Throwaway
+# HOME and KITH_HOME, fake claude/codex.
 #
 #   kernel/tests/kith-harness-check     a few seconds; prints each check, exits 1 when one fails
 set -uo pipefail
@@ -22,6 +24,26 @@ git -C "$A" init -q && git -C "$A" commit -qm init --allow-empty
 for h in claude codex; do printf '#!/bin/sh\necho "%s $*"\n' "$h" > "$T/bin/$h"; chmod +x "$T/bin/$h"; done
 touch "$HOME/.claude/.fake-login" "$HOME/.codex/.fake-login"
 export PATH=$T/bin:$PATH
+
+# A fake program as the engine table: it passes kith_paths.kith_bin's probe and answers with what $T/engines holds.
+printf '#!/bin/sh\ncase "$1 $2" in "memory hook") echo phase ;; "kernel engines") cat "%s" ;; *) exit 2 ;; esac\n' \
+  "$T/engines" > "$T/engine-table"
+chmod +x "$T/engine-table"
+cat > "$T/engines" <<'JSON'
+{"engines":[{"id":"claude","aliases":[],"installed":true,"acp":["registry"]},
+ {"id":"gemini","aliases":[],"installed":false,"acp":["local"]},
+ {"id":"antigravity","aliases":["agy"],"installed":true,"acp":["registry"]},
+ {"id":"noacp","aliases":[],"installed":true,"acp":[]}]}
+JSON
+pkg() { KITH_BIN=$T/engine-table python3 "$KERNEL/bin/kith-pkg" set-harness echo "$@"; }
+# The doctor's line for echo (it exits 1 in this bare home, which pipefail would pass on).
+doctor() { KITH_BIN=$T/engine-table python3 "$KERNEL/bin/kith-doctor" 2>/dev/null | grep -E ' echo( |:|$)' || true; }
+# No program at all: no KITH_BIN, no kith on PATH, no built one.
+alone() {
+  local path="" d IFS=:
+  for d in $PATH; do [ -x "$d/kith" ] || path=$path${path:+:}$d; done
+  env -u KITH_BIN -u KITH_DEV_BIN PATH="$path" CARGO_TARGET_DIR="$T/no-build" python3 "$KERNEL/bin/kith-pkg" set-harness echo "$@"
+}
 
 KITH=$KERNEL/bin/kith
 fails=0
@@ -57,5 +79,25 @@ OUT=$(KITH_MODEL=opus "$KITH" echo --launch-json 2>/dev/null | python3 -c 'impor
 check "guard: -m/KITH_MODEL with a Claude model on codex is dropped too" "[ '$OUT' = None ]"
 OUT=$(KITH_MODEL=gpt-5 "$KITH" echo --launch-json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"])')
 check "guard: a codex model passes" "[ '$OUT' = gpt-5 ]"
+
+# The names come from the engine table.
+pkg gemini >/dev/null 2>&1
+check "set harness gemini: accepted, from the engine table" "[ \"\$(fm)\" = 'harness: gemini ' ]"
+check "doctor: the table says gemini is not installed" "doctor | grep -q 'runs on gemini, which is not installed'"
+pkg agy >/dev/null 2>&1
+check "set harness agy: accepted and stored as agy" "[ \"\$(fm)\" = 'harness: agy ' ]"
+check "doctor: agy is antigravity, which is installed" "doctor | grep -q . && ! doctor | grep -q 'runs on agy'"
+pkg nope >/dev/null 2>&1; rc=$?
+check "a name the table lacks is refused" "[ $rc = 2 ] && [ \"\$(fm)\" = 'harness: agy ' ]"
+pkg noacp >/dev/null 2>&1; rc=$?
+check "an engine that can't chat over ACP is refused" "[ $rc = 2 ]"
+alone qwen >/dev/null 2>&1
+check "no program: the fallback list takes qwen" "[ \"\$(fm)\" = 'harness: qwen ' ]"
+alone gemini >/dev/null 2>&1; rc=$?
+check "no program: the fallback list does not have gemini" "[ $rc = 2 ] && [ \"\$(fm)\" = 'harness: qwen ' ]"
+echo 'not json' > "$T/engines"
+pkg gemini >/dev/null 2>&1; rc=$?
+check "rubbish from the program: the fallback list" "[ $rc = 2 ] && pkg codex >/dev/null 2>&1"
+check "doctor: no answer, so no engine is called missing" "doctor | grep -q . && ! doctor | grep -q 'not installed\\|not an engine'"
 
 [ $fails = 0 ] && echo "all harness checks passed" || { echo "$fails check(s) failed"; exit 1; }
