@@ -25,6 +25,17 @@ def prompt(request):
     text = request["params"]["prompt"][0]["text"]
     with open("prompts.jsonl", "a") as log:
         log.write(json.dumps(text) + "\n")
+    # What a resume after a host restart does, set by a marker file in the agent's folder.
+    resumed = "Kith restarted on this computer" in text
+    if resumed:
+        while pathlib.Path("resume-block").exists() and not cancel.wait(0.01):
+            pass
+        if pathlib.Path("resume-silent").exists():
+            send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+            return
+        if pathlib.Path("resume-fail").exists():
+            send({"id": request["id"], "error": {"code": -32000, "message": "fixture failure"}})
+            return
     if "PERMISSION" in text:
         send({"id": "permission", "method": "session/request_permission", "params": {
             "sessionId": "session", "toolCall": {"toolCallId": "edit", "title": "Edit a file"},
@@ -76,6 +87,8 @@ for line in sys.stdin:
         send({"id": request["id"], "result": {"agentCapabilities": {
             "loadSession": True, "_meta": {"claudeCode": {}},
         }}})
+    elif method == "session/load" and pathlib.Path("no-load").exists():
+        send({"id": request["id"], "error": {"code": -32000, "message": "no such session"}})
     elif method in ("session/new", "session/load"):
         with open("sessions.jsonl", "a") as log:
             log.write(json.dumps(request) + "\n")

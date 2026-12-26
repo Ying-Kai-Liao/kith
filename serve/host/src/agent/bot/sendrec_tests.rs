@@ -152,10 +152,16 @@ async fn a_host_stopped_between_the_sending_save_and_the_first_sign_says_it_may_
 async fn a_host_stopped_after_the_first_sign_resumes_as_it_always_did() {
     let mut rig = Rig::new();
     let id = rig.cut_off("received", None);
+    let mut record: Value = serde_json::from_str(&rig.store().kv_get("sendrec.turn.a").unwrap()).unwrap();
+    record["session"] = "session".into();
+    rig.store().kv_set("sendrec.turn.a", &record.to_string()).unwrap();
+    rig.store().set_session("a", Some("session")).unwrap();
     let hub = rig.start();
     let e = entry_of(&hub, &id);
     assert_eq!((e["status"].as_str(), e["send"].is_null()), (Some("sent"), true), "the message is left alone");
-    assert_eq!(hub.store.kv_get("sendrec.turn.a"), None);
+    rig.until("the resume ends", || hub.store.kv_get("sendrec.turn.a").is_none()).await;
+    let e = entry_of(&hub, &id);
+    assert_eq!((e["status"].as_str(), e["send"].is_null()), (Some("sent"), true), "answered: no mark");
     assert!(hub.store.kv_get(&format!("sendrec.held.{id}")).is_none());
     rig.shutdown().await;
 }
@@ -409,6 +415,7 @@ async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {
         pid_start: real.clone(),
         entries: vec![],
         routine: false,
+        resume_turn: None,
         at: 0,
     };
     assert!(super::sendrec::old_engine_runs(&rec), "the same process");
@@ -419,3 +426,6 @@ async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {
     let _ = old.kill();
     let _ = old.wait();
 }
+
+#[path = "unfinished_tests.rs"]
+mod unfinished;

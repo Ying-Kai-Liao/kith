@@ -1,11 +1,12 @@
 //! A person's message with a send record (`sendrec`) when the host dies under it and the session then loads wider: it is told
-//! by its own mark, never by a "Kith restarted" notice, then or later, and only a retry sends it again.
+//! by its own mark, never by a "Kith restarted" notice, then or later, and only a retry sends it again. That holds before the
+//! prompt, with no sign, and once the engine had started on it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::{
     Caller, Duration, Instant, PLAIN_DROP, Rig, a_hosts_runtime, a_thread_to_reload, drop_process, events, flag,
-    host_dies, prompts, said, start_a_new_host, test_rig,
+    host_dies, prompts, received, said, start_a_new_host, test_rig,
 };
 use serde_json::{Value, json};
 
@@ -17,6 +18,8 @@ enum At {
     Starting,
     /// The prompt was written and the agent gave no sign.
     Sending,
+    /// The agent had started on it: the resume finds the session wider.
+    Received,
 }
 
 /// The message's entry, as the chat (or its thread) holds it.
@@ -36,7 +39,11 @@ fn prompted(rig: &Rig) -> Vec<String> {
 
 fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
     let case = format!("thread: {thread}, {at:?}");
-    let state = if at == At::Starting { "notSent" } else { "maybeSent" };
+    let state = match at {
+        At::Starting => "notSent",
+        At::Sending => "maybeSent",
+        At::Received => "unfinished",
+    };
     let mut host = a_hosts_runtime();
     let (died_tx, died_rx) = std::sync::mpsc::channel::<()>();
     let (mut rig, root, before) = host.block_on(async {
@@ -64,6 +71,7 @@ fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
                 });
             }
             At::Sending => flag(&rig, "hang-silent-once"),
+            At::Received => flag(&rig, "hang-once"),
         }
         let asked = prompts(&rig).len();
         let mut send = json!({"botId": "a", "text": TEXT});
@@ -76,6 +84,7 @@ fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
             let there = match at {
                 At::Starting => died_rx.try_recv().is_ok(),
                 At::Sending => prompts(&rig).len() > asked,
+                At::Received => prompts(&rig).len() > asked && received(&rig),
             };
             if there {
                 break;
@@ -89,10 +98,13 @@ fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
     flag(&rig, "wider-load");
     let new = |rig: &Rig| said(rig, "a", root.as_deref())[before.len()..].to_vec();
     let count = prompts(&rig).len();
+    let dropped = format!("{PLAIN_DROP} The interrupted work was not resumed.");
+    let at_restart: &[&str] = if at == At::Received { &[dropped.as_str()] } else { &[] };
+    let next: &[&str] = if at == At::Received { at_restart } else { &[PLAIN_DROP] };
     let held = |rig: &Rig| {
         let (_, data) = message(rig, root.as_deref());
         assert_eq!((data["status"].as_str(), data["send"]["state"].as_str()), (Some("failed"), Some(state)), "{case}");
-        assert_eq!(new(rig), [""; 0], "{case}: the mark alone tells it");
+        assert_eq!(new(rig), at_restart, "{case}: the mark alone tells it");
         assert_eq!(prompts(rig).len(), count, "{case}: nothing resent");
     };
     for _restart in 0..2 {
@@ -116,7 +128,7 @@ fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
         crate::api::dispatch(&rig.hub, &Caller::Local, "send", send).await.unwrap();
         rig.until("the answer", |r| prompts(r).len() == count + 1).await;
         rig.until("its end", |r| r.live_claims() == 0).await;
-        assert_eq!(new(&rig), [PLAIN_DROP], "{case}: the next message");
+        assert_eq!(new(&rig), next, "{case}: the next message");
         let (id, data) = message(&rig, root.as_deref());
         assert_eq!(data["send"]["state"], state, "{case}: still held");
         let retry = json!({"botId": "a", "entryId": id});
@@ -128,7 +140,7 @@ fn a_held_message_is_told_by_its_mark(thread: bool, at: At) {
         assert!(prompts(&rig).pop().unwrap().contains(TEXT), "{case}");
         assert_ne!(prompted(&rig).pop().unwrap(), old, "{case}: on the new session");
         assert_eq!(message(&rig, root.as_deref()).1["status"], "sent", "{case}");
-        assert_eq!(new(&rig), [PLAIN_DROP], "{case}: after the retry");
+        assert_eq!(new(&rig), next, "{case}: after the retry");
     });
 }
 
@@ -150,4 +162,14 @@ fn a_main_chat_message_with_no_sign_is_told_by_its_mark_and_sent_once_by_a_retry
 #[test]
 fn a_thread_message_with_no_sign_is_told_by_its_mark_and_sent_once_by_a_retry() {
     a_held_message_is_told_by_its_mark(true, At::Sending);
+}
+
+#[test]
+fn a_main_chat_message_the_engine_had_is_told_by_its_mark_and_sent_once_by_a_retry() {
+    a_held_message_is_told_by_its_mark(false, At::Received);
+}
+
+#[test]
+fn a_thread_message_the_engine_had_is_told_by_its_mark_and_sent_once_by_a_retry() {
+    a_held_message_is_told_by_its_mark(true, At::Received);
 }

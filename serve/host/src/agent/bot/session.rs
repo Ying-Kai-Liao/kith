@@ -278,6 +278,7 @@ impl Actor {
     pub(super) async fn new_session_in(&mut self, lane: &Lane) {
         let Some(root) = lane.thread.as_deref().filter(|_| lane.chat == self.cfg.id) else { return };
         if self.turn.is_some() && self.lane == *lane {
+            self.rec_forget_resume();
             self.cancel_turn().await;
         }
         let old = self.forget_session_in(Some(root));
