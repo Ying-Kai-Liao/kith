@@ -961,7 +961,15 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         wide |= dirs
             .iter()
             .any(|d| *d == cwd || d.starts_with(&format!("{cwd}/")));
-        if wide && cwd != f.files {
+        // A link spells one folder two ways, so real paths are compared as well, by whole parts. A folder that isn't there
+        // has no real path: only the text above speaks for it.
+        let real = realpath(Path::new(&cwd));
+        wide |= realpath(i.user_home).starts_with(&real);
+        wide |= dirs
+            .iter()
+            .map(Path::new)
+            .any(|d| d.is_dir() && realpath(d).starts_with(&real));
+        if wide && real != realpath(Path::new(&f.files)) {
             warnings.push(format!(
                 "kith: working directory {cwd} is wider than a guest may read; working in {}",
                 f.files

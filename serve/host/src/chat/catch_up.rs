@@ -13,6 +13,7 @@
 
 use super::room_access;
 use super::room_people::{self, Seat};
+use crate::agent::backups::NoAccount;
 use crate::api::UserError;
 use crate::api::devices::NotAllowed;
 use crate::hqmem::cost::{Tag, record_cost};
@@ -213,7 +214,11 @@ async fn write(
     agent: &str,
     user: &str,
 ) -> Result<String> {
-    let reply = ask(hub, agent, user).await?;
+    // Why there was no account to run on names the owner's accounts: a person is told the short form.
+    let reply = ask(hub, agent, user).await.map_err(|e| match e.downcast_ref::<NoAccount>() {
+        Some(none) if person.is_some() => UserError(none.0.for_person()).into(),
+        _ => e,
+    })?;
     // Paid for whatever comes next: the tokens are used.
     record_cost(agent, &Tag { via: "catchup", turn: "catchup", person, project: None }, &reply);
     if let Some(person) = person {

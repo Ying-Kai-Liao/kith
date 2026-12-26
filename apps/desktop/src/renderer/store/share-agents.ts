@@ -1,7 +1,8 @@
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
-import type { ShareAgentParams, ShareAgentResult, ShareLevel } from '../../shared/host-contract.gen.ts'
+import type { GuestRoutines, ShareAgentParams, ShareAgentResult, ShareLevel } from '../../shared/host-contract.gen.ts'
 import { randomRequestId, removedRefusal } from '../../shared/people-share.ts'
 import { Observable } from '../lib/observable.ts'
+import { noReply } from './guest-routines.ts'
 
 /** What a share asks of the owner's host and of the cloud; the real ones are in share-deps.ts, fakes in tests and the demo. */
 export interface ShareDeps {
@@ -13,6 +14,9 @@ export interface ShareDeps {
   undoEnd(contactId: string, epoch: number): Promise<unknown>
   /** The owner's switch for the guest's own accounts; absent on a host or screen that has no such switch. */
   setGuestAccounts?(agent: string, person: string, on: boolean): Promise<unknown>
+  /** The owner's switch for the guest's routines, and its read for a set that got no reply; absent like the one above. */
+  setGuestRoutines?(agent: string, person: string, on: boolean): Promise<unknown>
+  guestRoutines?(agent?: string, person?: string): Promise<GuestRoutines>
   newRequestId?: () => string
 }
 
@@ -20,7 +24,7 @@ export type SharePhase =
   | { kind: 'idle' }
   | { kind: 'sending' }
   /** Done. `sent` is false while the card waits for the cloud; a retry with the same request sends it once. */
-  | { kind: 'shared'; result: ShareAgentResult; /** The share went through but the accounts switch didn't; it can be set again from the person's page. */ accountsFailed?: boolean }
+  | { kind: 'shared'; result: ShareAgentResult; /** The share went through but a switch didn't; it can be set again without sharing again. */ accountsFailed?: boolean; routinesFailed?: boolean }
   /** The owner removed this person. Not an error: the way back is "Add <name> back", then the same share goes again. */
   | { kind: 'removed'; canAddBack: boolean; working: boolean }
   /** A plain line for anything else (the host's own words when it has them). */
@@ -38,6 +42,10 @@ export class ShareModel extends Observable {
   level: ShareLevel = 'ask'
   /** "Can use <name>'s accounts": off by default, applied to each shared agent once the share has gone through. */
   ownAccounts = false
+  /** "Routines for <name>": off by default, applied after the share like the accounts switch. */
+  routines = false
+  /** The accounts switch is being tried again on a share that already went through. */
+  switching = false
   /** One id per share, kept for a retry (a double press, a failure, an add back) and renewed when what is shared changes. */
   private requestId: string
   private attempted = false
@@ -84,8 +92,36 @@ export class ShareModel extends Observable {
 
   setOwnAccounts(on: boolean) {
     if (on === this.ownAccounts) return
+    // After a switch that didn't take, trying again is only the switch: an edit here would share a second time.
+    if (this.phase.kind === 'shared' && this.phase.accountsFailed) return void this.retryAccounts(on)
     this.ownAccounts = on
     this.edited()
+  }
+
+  private async retryAccounts(on: boolean) {
+    if (this.phase.kind !== 'shared' || this.switching) return
+    this.switching = true
+    this.ownAccounts = on
+    this.changed()
+    const failed = await this.applyAccounts(this.phase.result.personId)
+    if (failed) this.ownAccounts = false
+    this.switching = false
+    // The level may have been changed while this ran, which already left the shared phase.
+    if ((this.phase as SharePhase).kind === 'shared') this.phase = { ...(this.phase as Extract<SharePhase, { kind: 'shared' }>), accountsFailed: failed }
+    this.changed()
+  }
+
+  setRoutines(on: boolean) {
+    if (on === this.routines) return
+    this.routines = on
+    this.edited()
+  }
+
+  /** The routines switch was turned on from its row after it didn't take with the share. */
+  routinesTook() {
+    if (this.phase.kind !== 'shared' || !this.phase.routinesFailed) return
+    this.phase = { ...this.phase, routinesFailed: false }
+    this.changed()
   }
 
   setLevel(level: ShareLevel) {
@@ -102,7 +138,12 @@ export class ShareModel extends Observable {
     this.changed()
     try {
       const result = await this.d.shareAgent({ userId: this.userId, agents: this.agents.map((agent) => ({ agent, level: this.level })), requestId: this.requestId })
-      this.phase = (await this.applyAccounts(result.personId)) ? { kind: 'shared', result, accountsFailed: true } : { kind: 'shared', result }
+      // Each switch is tried whatever the other did; one that didn't take goes back to off.
+      const routinesFailed = await this.applyRoutines(result.personId)
+      const accountsFailed = await this.applyAccounts(result.personId)
+      if (routinesFailed) this.routines = false
+      if (accountsFailed) this.ownAccounts = false
+      this.phase = { kind: 'shared', result, ...(routinesFailed ? { routinesFailed } : {}), ...(accountsFailed ? { accountsFailed } : {}) }
     } catch (e) {
       this.phase = removedRefusal(e) ? { kind: 'removed', canAddBack: true, working: false } : { kind: 'failed', text: messageOf(e) }
     }
@@ -119,6 +160,22 @@ export class ShareModel extends Observable {
     } catch {
       return true
     }
+  }
+
+  private async applyRoutines(person: string): Promise<boolean> {
+    const set = this.d.setGuestRoutines
+    if (!this.routines || !set) return false
+    let failed = false
+    for (const agent of this.agents) {
+      try {
+        await set.call(this.d, agent, person, true)
+      } catch (e) {
+        // With no reply the change may have been made: only a read that shows it on counts.
+        const got = noReply(e) ? await this.d.guestRoutines?.(agent, person).catch(() => null) : null
+        if (!got?.shares.some((s) => s.agent === agent && s.person === person && s.on)) failed = true
+      }
+    }
+    return failed
   }
 
   /**

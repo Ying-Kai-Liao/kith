@@ -103,6 +103,10 @@ fn codex(run: &RunInputs) -> Tui {
             .profile(&run.dirs, run.network);
         cfg.push(format!("permissions.{name}={}", toml(&profile)));
         cfg.push(format!("default_permissions=\"{name}\""));
+        // A box's commands use the agent's own uv folders.
+        if let Some(boxed) = &run.codex_box {
+            cfg.extend(boxed.shell_env_flags());
+        }
         if run.network {
             cfg.push("features.network_proxy=true".to_owned());
         }

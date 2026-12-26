@@ -137,6 +137,7 @@ const pages = [
   { name: 'group-routines-sheet', path: '/group-routines.html?scene=sheet', widths: { wide: 700 }, height: 900 },
   { name: 'group-routines-page', path: '/group-routines.html?scene=page', widths: { wide: 700 }, height: 900 },
   { name: 'group-routines-role', path: '/group-routines.html?scene=role', widths: { wide: 700 }, height: 900 },
+  { name: 'group-routines-chat', path: '/group-routines.html?scene=chat', widths: { wide: 560 }, height: 400 },
   { name: 'details-down', path: '/details.html?scene=down', widths: { wide: 340 } },
   // The room project: with a pick, without one, the sheet, the confirm and the Details row.
   { name: 'room-project', path: '/chat.html?system&roomproject=pick', widths: { wide: 1280 }, height: 900, prepare: roomChip },

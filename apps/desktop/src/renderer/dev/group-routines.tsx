@@ -5,10 +5,11 @@
 //   sheet    the new routine sheet, Who on top
 //   page     a routine's page: Last runs name the agent of each run
 //   role     the role sheet opened from the Who row
+//   chat     the group chat: the routine's answer with its name under it, then an ordinary reply
 // The model is filled in by hand: no host, no cloud. Not part of the app build.
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
-import { normalizeBot } from '@shared/models'
+import { normalizeBot, type Entry } from '@shared/models'
 import { StoreContext } from '../store/context'
 import { BotStore } from '../store/bot-store'
 import { groupRoutinesFor, type RoomRoutine } from '../store/group-routines-store'
@@ -18,6 +19,8 @@ import { routineAsKith } from '../views/routines/group-routine'
 import { RoleSheet } from '../views/routines/GroupWho'
 import { RoutineEditorView } from '../views/routines/RoutineEditorView'
 import '../views/thread/chat-controls.css'
+import { ChatRow } from '../views/thread/ChatRows'
+import '../views/thread/thread.css'
 
 const scene = new URLSearchParams(location.search).get('scene') ?? 'info'
 
@@ -67,7 +70,20 @@ const target = (routine: RoomRoutine | null) => ({
   postsLine: 'Posts in ProjSoc, where the people in it see the result.',
 })
 
-const body = scene === 'sheet' || scene === 'page' ? (
+const said = (id: string, text: string, data: Record<string, unknown> = {}): Entry => ({
+  id, seq: 0, botId: group.id, threadId: null, rev: 1, kind: 'agent', turn: 1, createdAt: Date.now() - day, updatedAt: Date.now() - day,
+  data: { text, final: true, author: 'lab', ...data },
+})
+const chat = [
+  said('e1', 'Three readings for Monday, 50 minutes in all. Start with the short one on interviews; the other two build on it.', { routine: { id: 'reading-list', name: 'Reading list', run: 'r1' } }),
+  said('e2', 'The second. It covers how to word the questions.'),
+]
+
+const body = scene === 'chat' ? (
+  <div style={{ width: 520, padding: 20 }}>
+    {chat.map((e, i) => <ChatRow key={e.id} entry={e} groupStart={i === 0} chat={group} />)}
+  </div>
+) : scene === 'sheet' || scene === 'page' ? (
   <div style={{ width: 540 }}>
     <RoutineEditorView botId="" routine={scene === 'page' ? routineAsKith(reading, 'lab') : null} saved={() => {}} group={target(scene === 'page' ? reading : null)} />
   </div>
