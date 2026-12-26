@@ -7,7 +7,7 @@ use super::*;
 use crate::hqmem::{Layout, forget, oneshot, open};
 use std::path::{Path, PathBuf};
 
-const LONG: &str = "- The export job needs `PAPER=a4` because the print driver falls back to letter size on its own,\n  which cut the footer off every page on 2026-11-02 until the setting was added, and the same is true of\n  any new printer: set it in docs/print.md before the first export of an invoice or a delivery note.\n";
+const LONG: &str = "- The export job needs `PAPER=a4` because the print driver falls back to letter size on its own,\n  which cut the footer off every page on 2026-11-02 until the setting was added, and the same is true of\n  any new printer: set it in forms/print.md before the first export of an invoice or a delivery note.\n";
 const SHORTER: &str = "Exports need `PAPER=a4`; the print driver falls back to letter size.";
 
 fn names() -> Vec<String> {
@@ -152,7 +152,7 @@ fn a_duplicate_may_not_lose_a_number_date_path_or_code() {
     for (old, lacking) in [
         ("Build takes 40 minutes", "40"),
         ("Broke on 2026-11-02", "2026-11-02"),
-        ("See docs/build.md", "docs/build.md"),
+        ("See notes/build.md", "notes/build.md"),
         ("Run `cargo fmt` first", "cargo fmt"),
     ] {
         let m = material(&format!("- {old}\n- Build notes, 400 of them\n"), "");
@@ -216,7 +216,7 @@ fn a_move_is_refused_when_it_could_lose_or_leak() {
     assert!(refused(&m, &moved(1, "", "a.md")).contains("plain line"));
     assert!(refused(&m, &moved(1, "two\nlines", "a.md")).contains("plain line"));
     assert!(refused(&m, &moved(1, "audience: shared", "a.md")).contains("plain line"));
-    for (summary, lacking) in [("Takes 9 builds", "9"), ("See docs/x.md", "docs/x.md"), ("Run `make`", "make")] {
+    for (summary, lacking) in [("Takes 9 builds", "9"), ("See notes/x.md", "notes/x.md"), ("Run `make`", "make")] {
         assert!(refused(&m, &moved(1, summary, "a.md")).contains(lacking), "{summary}");
     }
     assert!(refused(&m, &moved(1, &"build ".repeat(40), "a.md")).contains("clearly shorter"));
