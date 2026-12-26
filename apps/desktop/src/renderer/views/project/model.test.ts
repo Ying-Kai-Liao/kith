@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { receive } from '../../../shared/host-contract.gen.ts'
-import { asksOf, asOfWord, barAgents, choosePage, failedWord, footerLine, groupTopics, isStale, limitGroups, pageSections, pageTopics, projectsOf, type Page, type Topic, type WorkPart } from './model.ts'
+import { ago, asksOf, asOfWord, barAgents, choosePage, failedWord, footerLine, groupTopics, isStale, limitGroups, pageSections, pageTopics, projectsOf, type Page, type Topic, type WorkPart } from './model.ts'
 
 const fixture = JSON.parse(readFileSync(new URL('../../../../../../serve/contract/host/fixtures/unknown/project-page-new-words.json', import.meta.url), 'utf8')) as { body: unknown }
 const page = receive('ProjectPage', fixture.body) as Page
@@ -82,4 +82,13 @@ test('the unbound list groups as iOS does, searches, and cuts at the page size',
   assert.deepEqual(limitGroups(groups, 2).map((g) => g.topics.length), [1, 1])
   assert.deepEqual(asksOf(topics).map((a) => a.ask.text), ['Ship it?'])
   assert.deepEqual(pageTopics(topics).map((t) => t.id), ['ask', 'recent', 'stale', 'older'])
+})
+
+test('the time on a row, in iPhone words', () => {
+  const now = 1000 * 86_400_000
+  const at = (ms: number) => ago(now - ms, now)
+  assert.deepEqual([at(0), at(59_999), at(60_000), at(3_599_999), at(3_600_000), at(86_399_999), at(86_400_000), at(14 * 86_400_000 - 1), at(14 * 86_400_000), at(30 * 86_400_000)],
+    ['now', 'now', '1m', '59m', '1h', '23h', '1d', '13d', '2 wk', '4 wk'])
+  assert.equal(ago(now + 5000, now), 'now', 'a clock that runs ahead')
+  assert.equal(ago(0, now), '')
 })
