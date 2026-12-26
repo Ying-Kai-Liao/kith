@@ -22,7 +22,7 @@ import { threadWriterCode, threadWriterMessage, type TakeOverResult, type Thread
 import type { QuickEngine } from '@shared/quick-chat'
 import { parseKernelStatus, parseNewAgentResult, type KernelStatus, type NewAgentResult } from '@shared/new-agent'
 import type { PlaceFolder, PlaceSelection, ProjectInfo, RecentFolder, StartingFolder } from '@shared/place-folders'
-import { METHODS, receive, type FeedParams, type HidePostParams, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
+import { METHODS, receive, type FeedParams, type HidePostParams, type ProjectFilesParams, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
 import {
   asEntry,
   normalizeBot,
@@ -342,6 +342,16 @@ export class HostClient {
   /** Hides a post from the Feed (or brings it back with `hidden: false`). Owner only. */
   hidePost(params: HidePostParams) {
     return this.callHost('hidePost', params)
+  }
+
+  /** The files of the owner's projects, or of one. Owner only; a host from before it answers "unknown method". */
+  projectFiles(params: ProjectFilesParams) {
+    return this.callHost('projectFiles', params)
+  }
+
+  /** A chunk of a file `projectFiles` lists. Owner only. */
+  projectFileRead(project: string, id: string, offset: number) {
+    return this.callHost('projectFileRead', { project, id, offset })
   }
 
   /** A project's page, drawn from sections of blocks (owner only; a host from before it answers "unknown method"). */

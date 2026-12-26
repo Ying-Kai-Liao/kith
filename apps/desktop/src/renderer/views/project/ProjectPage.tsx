@@ -119,13 +119,15 @@ export function TopicsSection({ topics, host }: { topics: TopicItem[]; host: Pag
   )
 }
 
-/** The bound page: Waiting on you, the kind's sections in order, Topics, the footer. The compact bar and the dock are the view's. */
-export function ProjectPageBody({ page, topics, host, asksOpen, showAsks, footer }: {
+/** The bound page: Waiting on you, the kind's sections in order, Topics, Files, the footer. The compact bar and the dock are the view's. */
+export function ProjectPageBody({ page, topics, host, asksOpen, showAsks, files, footer }: {
   page: Page
   topics: TopicItem[]
   host: PageHost
   asksOpen: boolean
   showAsks: () => void
+  /** The Files section, the host's like Topics. */
+  files?: ReactNode
   footer?: ReactNode
 }) {
   const all = topics.map((i) => i.topic)
@@ -136,6 +138,7 @@ export function ProjectPageBody({ page, topics, host, asksOpen, showAsks, footer
       {pageSections(page).map((s) => <SectionView key={s.id} section={s} page={page} host={host} />)}
       {page.note ? <p className="pj-note">{page.note}</p> : null}
       <TopicsSection topics={topics} host={host} />
+      {files}
       <p className="pj-footer">{footer ?? footerLine(page, owner?.name ?? null)}</p>
     </div>
   )

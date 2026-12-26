@@ -1,18 +1,18 @@
 // Dev-only gallery of the Work view (`/work.html`): fake sections from two computers merged by project, and the empty
 // state, with no host. Taken by tools/screens.mjs for the Screens run, light and dark. `?state=full|long|focus|empty|
-// loading|error|down` draws one state filling the window, to compare with the design. Not part of the app build.
+// loading|error|down|files-full|files-none|files-many|files-failed|files-fetch|files-refused|files-folder` draws one state filling the
+// window, to compare with the design. Not part of the app build.
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
-import { normalizeBot, type Bot } from '@shared/models'
 import type { Peek } from '@shared/handoff-peek'
 import type { Topic, WorkPart } from '../views/project/model'
 import { addHandoffs, mergeWork, workBoard, type ComputerRead, type HandoffInProject, type WorkRowItem } from '../views/work/model'
 import { rowTint } from '../views/work/Row'
 import { WorkBody, type WorkBodyProps } from '../views/work/WorkView'
+import type { WorkFiles } from '../views/work/FilesLine'
+import { BOTS as bots, filesHost, KITH_FILES, KITH_LONG, PG_FILES } from './files-sample'
 import '../views/chat-window.css'
 
-const CREW: Record<string, string> = { coder: 'coder', designer: 'designer', architect: 'builder', devops: 'devops', personal: 'personal', image: 'image' }
-const bots = new Map<string, Bot>(Object.entries(CREW).map(([name, crew]) => [name, normalizeBot({ id: name, name, avatarSource: `crew:${crew}` })]))
 
 const now = Date.now()
 const MIN = 60_000
@@ -102,6 +102,35 @@ const STATES: Record<string, Pick<WorkBodyProps, 'board' | 'reads' | 'notShown' 
   error: { board: full, reads: [read(), read({ id: 'pro', name: 'MacBook Pro', device: 'laptop', failed: true, readAt: at940 })], notShown: shown, asks: strip },
   down: { board: [], reads: [read({ answered: false, failed: true, readAt: null })], notShown: null, asks: none },
 }
+
+// The designer's work-files page (`?state=files-…`): its topics, with its files under them.
+const designed: WorkPart[] = [
+  {
+    ...mac[0],
+    topics: [
+      topic('t1', 'Onboarding welcome', 'designer', 2 * MIN, asks('Short intro or the long one?')),
+      topic('f2', 'Draw the empty Feed', 'designer', 14 * MIN, asks('Keep the crew faces, or type only?')),
+      topic('t2', 'Room turns', 'coder', 10_000, { lastLine: '3 PRs merged' }),
+    ],
+  },
+  { ...mini[0] },
+  mac[1],
+]
+const designBoard = boardOf([{ computerId: 'mac', sections: designed }], []).map((g) => (g.project?.id === 'kith' ? { ...g, count: 6 } : g))
+const line = (files: WorkFiles['files'], total: number, over: Partial<WorkFiles> = {}): WorkFiles => ({ files: files.slice(0, 3), total, asOf: null, ...over })
+const lines = (kith: WorkFiles['files'] = KITH_FILES, over: Partial<WorkFiles> = {}) =>
+  new Map([['kith', line(kith, 128, over)], ['pg', line(PG_FILES, 6, over)]])
+const withFiles = (over: Partial<WorkBodyProps> = {}): Pick<WorkBodyProps, 'board' | 'reads' | 'notShown' | 'asks' | 'files' | 'filesHost'> =>
+  ({ board: designBoard, reads: [read()], notShown: shown, asks: strip, files: lines(), filesHost: filesHost(), ...over })
+Object.assign(STATES, {
+  'files-full': withFiles(),
+  'files-none': withFiles({ files: new Map() }),
+  'files-many': withFiles({ files: lines(KITH_LONG) }),
+  'files-failed': withFiles({ files: lines(KITH_FILES, { asOf: at940 }) }),
+  'files-fetch': withFiles({ filesHost: filesHost({ 'kith-party-v2.mp4': 'getting', 'Booth loop 60s.mp4': 'failed' }) }),
+  'files-refused': withFiles({ filesHost: filesHost({ 'kith-party-v2.mp4': 'refused' }) }),
+  'files-folder': withFiles({ filesHost: filesHost({}, ['work-files']) }),
+})
 
 const Frame = ({ children, height }: { children: React.ReactNode; height: number | string }) => (
   <div style={{ display: 'flex', flexDirection: 'column', height, background: 'var(--background)', color: 'var(--kith-ink)', borderBottom: '1px solid var(--kith-line)' }}>{children}</div>
