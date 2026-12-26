@@ -373,7 +373,8 @@ printf '{"version":1,"agent":"scratch","agent_version":"1","harness":"HARNESS","
         assert!(ThreadEngine::of_thread(&rig.hub.store, &bot, theirs).is_none());
         assert!(!super::super::roles::bot_may("send"));
 
-        let pick = json!({"engine": "codex", "engineModel": "gpt-5", "engineEffort": "high"});
+        // The guest's message started a task: without `newTask` the pick would only continue it.
+        let pick = json!({"engine": "codex", "engineModel": "gpt-5", "engineEffort": "high", "newTask": true});
         let ControlFlow::Break(first) = send(pick).await.unwrap() else { panic!("answered") };
         let root = first["entry"]["id"].as_str().unwrap();
         let kept = ThreadEngine::of_thread(&rig.hub.store, &bot, root).unwrap();
