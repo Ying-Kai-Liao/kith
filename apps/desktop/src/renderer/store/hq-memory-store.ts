@@ -71,7 +71,7 @@ export class HqMemoryStore extends Observable {
     this.changed()
   }
 
-  /** Puts a tidy-up back; `refused` lists the files that changed since and were left alone. */
+  /** Puts a tidy-up back. A blocked undo is an error (`undoError`); a filled `refused` comes only from older hosts. */
   async undo(id: number) {
     if (this.busy) return
     this.busy = true
