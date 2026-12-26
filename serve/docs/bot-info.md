@@ -280,10 +280,12 @@ a row the kernel checks (`kith_facets.py`); `run` is the tidy-up that wrote it.
 
 `version` = `{ id, at, author: "kai"|"agent"|"tidy"|"unknown", authorBot, cause: "edit"|"delete"|"restore"|"undo"|"tidy"|"baseline", deleted, bytes, lines }`;
 `unknown` is a change made outside the hook (an editor, a shell). `tidyUp` = `{ id, at, undone, files: [{ name, shared, version }], changes: [{ kind, file, shared, text, was }] }`;
-`kind` is `added`, `archived`, `reviewed` (`text` the new line, `was` the old), `noted` (a line appended to a note) or `indexed` (the MEMORY.md line naming a note).
-`kithMemoryUndoTidy` puts every file the run wrote back to what it was before; a file that changed after the run (the
-agent, Kai or a later tidy-up) is left alone and named in `refused` with the reason, and the run stays not undone until its
-files are all back. HTTP 400 when it can restore nothing. Calls that change a file also emit the bot, so a page refetches.
+`kind` is `added`, `archived`, `reviewed` (`text` the new line, `was` the old), `noted` (a new line appended to a note), `moved` (a line of `MEMORY.md` now in a note), `indexed` (the MEMORY.md line naming a note) or `retagged`.
+`kithMemoryUndoTidy` puts every file the run wrote back to what it was before, or none of them: when a file changed after
+the run (the agent, Kai or a later tidy-up) or its history is gone, nothing is changed and the call answers HTTP 400 with
+an error naming each such file and the reason. A file already back does not block. Lines the run added are not learned
+again; lines it only moved stay writable. `refused` in the answer is always empty. Calls that change a file also emit the
+bot, so a page refetches.
 
 Deprecated names, kept for app builds that predate the "Tidy" rename: `kithMemoryDreams` (same as `kithMemoryTidyUps`, and its
 response also carries the list as `dreams`), `kithMemoryUndoDream` (= `kithMemoryUndoTidy`), `undoDream` (= `undoTidy`) and
