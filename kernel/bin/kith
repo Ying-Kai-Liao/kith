@@ -50,7 +50,7 @@
 #                                 Each Mac needs its own run: the folder is per Mac and the record is per core.
 #   kith scratch [-H harness] [-m model] [task...]       the built-in agent for quick chats: a new thread each time, engine and model per chat, nothing kept long-term
 #   kith scratch thread <id> [--json]                    which engine and model a scratch thread runs on (--resume keeps them unless -H/-m say otherwise)
-#   kith scratch keep <thread-id> <name> [--json]        make a real agent of a scratch thread: its summary becomes the description and a first draft of agent.md (kith-scratch)
+#   kith scratch keep <thread-id> <name> [--json] [-e EFFORT]  make a real agent of a scratch thread: its summary becomes the description and a first draft of agent.md (kith-scratch)
 #   kith install <github-link> [--as NAME]               add an agent; each agent is its own git repo
 #   kith install <github-link> [--as NAME] --preview [--json]   what it would do here, keeping nothing; --yes --json installs
 #   kith update self                                     update kith itself: git pull, brew upgrade or install.sh again, by how it was installed; desktop app: the download link (kith-self-update)
@@ -946,7 +946,10 @@ if [[ $harness != claude ]]; then
     opus*|sonnet*|haiku*|fable*|claude-*|best|opusplan) echo "kith: $KITH_MODEL is a Claude model; $agent runs on $harness's default model (kith $agent set harness $harness --model M picks one)" >&2; KITH_MODEL=""; unset HQ_MODEL ;;
   esac
 fi
-export KITH_MODEL=${KITH_MODEL:-} KITH_EFFORT=${KITH_EFFORT:-$(field effort)} KITH_PROJECT=$project
+# A level only another engine has (`kith scratch keep`) means nothing to Claude: its default answers.
+own_effort=$(field effort)
+[[ $harness != claude || $own_effort =~ ^(low|medium|high|xhigh|max)$ ]] || own_effort=""
+export KITH_MODEL=${KITH_MODEL:-} KITH_EFFORT=${KITH_EFFORT:-$own_effort} KITH_PROJECT=$project
 # For this run only, like KITH_CLAUDE_ARGS below: a helper this agent starts runs on its own harness, in its own session.
 out_format=${KITH_OUTPUT:-} resume=${KITH_RESUME:-} perm_mode=${KITH_PERMISSION_MODE:-}
 unset KITH_HARNESS KITH_OUTPUT KITH_RESUME KITH_PERMISSION_MODE HQ_HARNESS HQ_OUTPUT HQ_RESUME HQ_PERMISSION_MODE

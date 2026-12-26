@@ -143,6 +143,48 @@ OUT=$("$KITH" scratch keep t-codex code-pal --json 2>/dev/null)
 check "keep of a codex thread: codex and its model, no summary needed" "is 'd[\"harness\"], d[\"model\"], d[\"from_summary\"]' 'codex gpt-5 False' && grep -q '^harness: codex' '$KITH_HOME/agents/code-pal/role/agent.md' && grep -q '^model: gpt-5' '$KITH_HOME/agents/code-pal/role/agent.md'"
 OUT=$("$KITH" scratch keep t-claude opus-pal -H codex -m opus --json 2>/dev/null)
 check "keep -H codex -m opus: the Claude model is dropped (B0)" "is 'd[\"harness\"], d[\"model\"]' 'codex None'"
+check "keep of a chat with no effort: no effort line" "! grep -q '^effort:' '$KITH_HOME/agents/code-pal/role/agent.md' && ! grep -q '^effort:' '$D/agent.md'"
+OUT=$("$KITH" scratch keep t-claude deep-pal -e high --json 2>/dev/null); rc=$?
+check "keep -e high: the agent's effort is high" "[ $rc = 0 ] && is 'd[\"effort\"]' high && grep -q '^effort: high' '$KITH_HOME/agents/deep-pal/role/agent.md'"
+if [ -n "${KITH_DIFFTEST_BIN:-}" ]; then
+tag t-effort haiku claude high
+OUT=$("$KITH" scratch keep t-effort plain-pal --json 2>/dev/null); rc=$?
+check "keep without -e: the ledger's effort is not carried" "[ $rc = 0 ] && ! grep -q '^effort:' '$KITH_HOME/agents/plain-pal/role/agent.md'"
+fi
+# No engine-effort record yet (the host has reported nothing): an engine's own level cannot be vouched for.
+OUT=$("$KITH" scratch keep t-codex unrecorded-pal -e ultra --json 2>/dev/null); rc=$?
+check "keep -e ultra with no host record: kept on the default, and says why" "[ $rc = 0 ] && is '\"effort\" in d' False && is '\"ultra was not carried\" in d[\"effort_not_carried\"]' True && ! grep -q '^effort:' '$KITH_HOME/agents/unrecorded-pal/role/agent.md'"
+n=0
+for bad in 'high;rm' 'two words' 'a/b' '-x' ''; do
+  n=$((n + 1))
+  "$KITH" scratch keep t-claude bad-pal -e "$bad" >/dev/null 2>"$T/err"; rc=$?
+  check "keep -e, malformed value $n, is refused and makes nothing" "[ $rc = 2 ] && grep -q 'is not a level' '$T/err' && [ ! -e '$KITH_HOME/agents/bad-pal' ]"
+done
+"$KITH" scratch keep t-claude bad-pal -e >/dev/null 2>"$T/err"; rc=$?
+check "keep -e needs a value" "[ $rc = 2 ] && grep -q 'needs a value' '$T/err' && [ ! -e '$KITH_HOME/agents/bad-pal' ]"
+
+# A level only one engine has: the host keeps what each engine reported in its kv.
+python3 - "$KITH_SERVE_DB" <<'EOF'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute('create table kv (k text primary key, v text not null)')
+c.execute("insert into kv values ('engine-effort:codex', '[\"low\", \"ultra\"]'), ('engine-effort:claude', '[\"low\", \"high\"]')")
+c.commit()
+EOF
+OUT=$("$KITH" scratch keep t-codex ultra-pal -e ultra --json 2>"$T/err"); rc=$?
+U=$KITH_HOME/agents/ultra-pal/role/agent.md
+check "keep -e ultra of a codex chat: the agent's effort is ultra" "[ $rc = 0 ] && is 'd[\"effort\"]' ultra && grep -q '^effort: ultra' '$U'"
+check "keep -e ultra: the agent passes its check" "'$KERNEL/bin/kith-pkg' check ultra-pal >/dev/null 2>&1"
+OUT=$("$KITH" ultra-pal -H claude --launch-json 2>/dev/null)
+check "a codex-only level is left out of a run on Claude" "is 'd.get(\"effort\")' None"
+"$KITH" ultra-pal set effort ultra >/dev/null 2>&1; rc=$?
+check "kith set effort still writes only Kith's own levels" "[ $rc = 2 ]"
+"$KITH" ultra-pal set harness claude >/dev/null 2>"$T/err"; rc=$?
+check "set harness claude drops an effort Claude lacks" "[ $rc = 0 ] && ! grep -q '^effort:' '$U'"
+OUT=$("$KITH" scratch keep t-codex gone-pal -e extreme 2>/dev/null); rc=$?
+check "keep -e of a level the engine no longer reports: kept on the default, and the text output says why" "[ $rc = 0 ] && echo \"\$OUT\" | grep -q 'Note: effort extreme was not carried' && ! grep -q '^effort:' '$KITH_HOME/agents/gone-pal/role/agent.md'"
+OUT=$("$KITH" scratch keep t-claude claude-ultra-pal -e ultra --json 2>/dev/null); rc=$?
+check "keep -e ultra of a Claude chat: kept on the default, and says why" "[ $rc = 0 ] && is '\"effort\" in d' False && is '\"ultra was not carried\" in d[\"effort_not_carried\"]' True && ! grep -q '^effort:' '$KITH_HOME/agents/claude-ultra-pal/role/agent.md'"
 
 # --- an app thread: its id is the host's root entry id, the ledger knows only the harness session -----------------------
 # The summary is keyed by the app's thread id, the cost ledger by the session; --session names the second.

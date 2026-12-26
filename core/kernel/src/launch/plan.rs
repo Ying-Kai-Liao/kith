@@ -1051,6 +1051,10 @@ pub fn plan_in(
     }
     if kith_effort.is_empty() {
         kith_effort = field(&agent_md, "effort");
+        // A level only another engine has (`kith scratch keep`) means nothing to Claude: its default answers.
+        if harness == "claude" && !engines::EFFORT_LEVELS.contains(&kith_effort.as_str()) {
+            kith_effort.clear();
+        }
     }
     env.insert("KITH_MODEL".to_owned(), kith_model.clone());
     env.insert("KITH_EFFORT".to_owned(), kith_effort.clone());
