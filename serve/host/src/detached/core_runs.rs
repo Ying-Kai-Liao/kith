@@ -5,6 +5,8 @@
 //!
 //! - **A turn whose earlier claim was redeemed** (`redeemedBefore`: a restart cut it off, its prompt may have gone) is
 //!   cancelled "interrupted" with a notice where the run shows, and never begun again (`SkipRedeemed`, `PromptOnce`).
+//! - **A person's turn** never gets a notice here: these chats are the owner's. What became of it is told to them, in
+//!   their own chat, from the core's final state of the turn (`person_failures.rs`).
 //! - **Otherwise** it is an item here, held in memory (a host restart forgets it, as the model's `HostDown` does; the
 //!   next host start's adopt puts a redeemed claim's turn back, and the rule above cancels it). The item goes to the bot's
 //!   actor as a routine run (`Cmd::Routine` with the item's id): a thread of its own on a fresh session, the routine's
@@ -100,6 +102,11 @@ fn names_job(r: &crate::routines::Routine, job: &str) -> bool {
         })
 }
 
+/// Whether a listed turn is the owner's. When the core cannot read who the owner is, a job that names no person still is.
+fn owners(t: &Value) -> bool {
+    t["owner"] == true || (t["owner"].is_null() && t["settings"]["person"].is_null())
+}
+
 /// The id of the routine a core job id names, the same key the host's own runner gives its topic (a routine of several
 /// triggers is one topic, not one per `<id>-<n>`); the job id itself for a job that is no routine here.
 fn routine_id_of(routines: &Routines, job: &str) -> String {
@@ -156,6 +163,7 @@ impl Routines {
         };
         self.take(hub, &turns, &super::core_cron::Live(core.clone()));
         self.dispatch_pulled(hub);
+        super::person_failures::pull(hub, &core, &self.detached.last_ended);
         Self::pull_asks(&core, crate::remote::peer_asks::fence::is_settled());
     }
 
@@ -214,15 +222,17 @@ impl Routines {
             let agent = t["agent"].as_str().unwrap_or_default();
             let job = t["job"].as_str();
             let where_ = place(hub, self, agent, job);
+            // Where a notice of this turn may go: the owner's chat only for the owner's own.
+            let shown = where_.as_ref().filter(|_| owners(t));
             if t["redeemedBefore"] == true {
                 if ops.cancel(turn, INTERRUPTED)
-                    && let Some((bot, name, _)) = where_
+                    && let Some((bot, name, _)) = shown
                 {
                     let text =
                         format!("{name} was interrupted: a restart cut this run off. It runs again at its next time.");
                     let data = json!({"text": text, "style": "error", "coreTurn": turn});
                     if let Err(error) =
-                        hub.add_entry_once(&format!("schedule-cut-{turn}"), &Lane::main(&bot), EntryKind::Notice, &data)
+                        hub.add_entry_once(&format!("schedule-cut-{turn}"), &Lane::main(bot), EntryKind::Notice, &data)
                     {
                         tracing::warn!(%error, "routines: couldn't post an interrupted run's notice");
                     }
@@ -230,7 +240,7 @@ impl Routines {
                 continue;
             }
             let Some(job) = job else {
-                Self::give_up(hub, ops, turn, where_.as_ref(), "the fire names no job");
+                Self::give_up(hub, ops, turn, shown, "the fire names no job");
                 continue;
             };
             if routine_of(self, job).is_none() {
@@ -239,7 +249,7 @@ impl Routines {
                     Started::Ran | Started::Later | Started::Gone => {}
                     // The module cancelled a launch error's turn already; the notice and a second (idempotent) cancel stay.
                     Started::Failed(why) | Started::Cancelled(why) => {
-                        Self::give_up(hub, ops, turn, where_.as_ref(), &why);
+                        Self::give_up(hub, ops, turn, shown, &why);
                     }
                 }
                 continue;
@@ -253,7 +263,7 @@ impl Routines {
                 continue;
             }
             if t["owner"] != true {
-                Self::give_up(hub, ops, turn, where_.as_ref(), "a routine runs for the owner only");
+                Self::give_up(hub, ops, turn, shown, "a routine runs for the owner only");
                 continue;
             }
             // The routine's own bot; one that is gone or not the owner's falls back to the agent's chat (`place`), and with no

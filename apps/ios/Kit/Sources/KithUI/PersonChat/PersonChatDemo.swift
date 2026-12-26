@@ -12,7 +12,7 @@ extension DemoScreens {
 extension DemoScreens {
     /// The `people-share-*` shots, and the agent page's `share-sheet` and `share-link`, which list the people added.
     public static var isPeopleShare: Bool {
-        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name == "person-accounts" || name == "person-mute" || name == "person-muted" || name == "share-sheet" || name == "share-link"
+        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name?.hasPrefix("share-routines-") == true || name == "person-accounts" || name == "person-mute" || name == "person-muted" || name == "share-sheet" || name == "share-link"
     }
     public static let peopleShareContactId = "ben"
     /// The two shots seen from the other account: Kai's chat with the share card to open, and the stopped one.

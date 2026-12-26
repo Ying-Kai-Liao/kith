@@ -7,6 +7,7 @@ use super::dispatch;
 use super::rig::Rig;
 use crate::remote::members::{self, Listed};
 use crate::store::now_ms;
+use futures::StreamExt;
 use serde_json::{Value, json};
 
 async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
@@ -269,16 +270,26 @@ async fn a_failed_invites_undo_does_not_keep_a_grant_only_a_used_invite_once_off
 #[tokio::test]
 async fn a_failed_invites_undo_removes_its_grant_a_mid_post_mirror_refresh_copied() {
     let r = Rig::new().await;
+    r.auth(&["person", "sam"]);
+    r.auth(&["member", "house", "sam"]);
+    r.hub.store.put_person("sam", "Sam").unwrap();
+    let sam = r.device("sam-phone", Some("sam"));
     let (a, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
     members::refresh_mirror(&r.hub).await;
     assert!(
         r.hub.store.person("ben").is_some_and(|p| p.agents.contains_key("house")),
         "the refresh mirrored the pending grant"
     );
+    // A change of somebody else that only the undo's mirror gets to see.
+    r.auth(&["member", "house", "sam", "--rm"]);
+    let heard = super::events_stream(&r.hub, 0, None, &sam).unwrap();
     r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
     release.notify_one();
     let e = a.await.unwrap().unwrap_err();
     assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
     assert!(!r.allowed("ben", "house"), "the failed invite's grant was removed");
     assert!(r.hub.store.person("ben").is_none_or(|p| !p.agents.contains_key("house")), "the mirror no longer lists it");
+    let quiet = tokio::time::sleep(std::time::Duration::from_millis(300));
+    let heard: Vec<Value> = Box::pin(heard).take_until(quiet).collect().await;
+    assert_eq!(heard.iter().filter(|v| v["type"] == "resync").count(), 1, "the undo told sam");
 }

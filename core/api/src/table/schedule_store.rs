@@ -18,7 +18,10 @@ pub(super) const ROWS: &[Method] = &[
     read(
         "schedule.jobs",
         "Every job of every agent with its next run and its last run, from jobs.json and the core's run state. Also says which agents' files could not be read, the runs of jobs since removed, and the last tick.",
-        &[pos("agent", "string", false, "Only this agent's.")],
+        &[
+            pos("agent", "string", false, "Only this agent's."),
+            pos("caller", "json", false, "`{person: <id>}`: answers only `{jobs}`, that person's own jobs of their current share on the agent (`agent` required), each with `stopped`, `next` and `last` (`{at, state}`, or null)."),
+        ],
         &["schedule", "jobs"],
     ),
     read(
@@ -83,7 +86,7 @@ pub(super) const ROWS: &[Method] = &[
     .no_cli(),
     act(
         "schedule.put",
-        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once|webhook|event, ...}` as `schedule.preview` takes it). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. A webhook or event job also gets a `hook` (`h` and 26 lowercase base32 characters, kept when the job is replaced, so its URL survives edits) and a key, minted here (see `schedule.key`); such a job can't be made for a `person`. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
+        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once|webhook|event, ...}` as `schedule.preview` takes it). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. A webhook or event job also gets a `hook` (`h` and 26 lowercase base32 characters, kept when the job is replaced, so its URL survives edits) and a key, minted here (see `schedule.key`); such a job can't be made for a `person`. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.\n\nWith `caller: {person}` the call is for a person, not the owner: it is refused unless the owner has turned routines on for their share of the agent. The core reads the share and stores `person` (their first id) and `share` in the job; `person`, `model`, `effort` and `harness` are refused, as are webhook and event triggers. The job is always a `trigger` object. `id` (1 to 40 letters, digits, - or _) is the person's own name for the job; the file's id is `p<share>.<id>`. `schedule.drop` and `schedule.setPaused` with `caller` reach only that person's own jobs of their current share: every other id answers as one that does not exist.",
         &[
             pos("agent", "string", true, "The agent."),
             pos("cron", "string", false, "Five cron fields, or @hourly, @daily, @weekly, @monthly. Give this or `trigger`."),
@@ -97,6 +100,7 @@ pub(super) const ROWS: &[Method] = &[
             pos("effort", "string", false, "The effort."),
             pos("harness", "string", false, "The engine."),
             pos("person", "string", false, "Who the job runs as."),
+            pos("caller", "json", false, "`{person: <id>}`: the call is for that person, not the owner. See `schedule.put`."),
         ],
         &[],
     )
@@ -107,6 +111,7 @@ pub(super) const ROWS: &[Method] = &[
         &[
             pos("agent", "string", true, "The agent."),
             pos("id", "string", true, "The job."),
+            pos("caller", "json", false, "`{person: <id>}`: the call is for that person, not the owner. See `schedule.put`."),
         ],
         &[],
     )
@@ -118,6 +123,7 @@ pub(super) const ROWS: &[Method] = &[
             pos("agent", "string", true, "The agent."),
             pos("id", "string", true, "The job."),
             pos("paused", "bool", true, "True to pause, false to resume."),
+            pos("caller", "json", false, "`{person: <id>}`: the call is for that person, not the owner. See `schedule.put`."),
         ],
         &[],
     )
@@ -135,6 +141,19 @@ pub(super) const ROWS: &[Method] = &[
         ],
         &[],
     )
+    .no_cli(),
+    // The host asks before it delivers what a person's run made.
+    read(
+        "schedule.shareCurrent",
+        "Whether `share` is still `person`'s share of `agent`: `{current}`. True also while their routines are switched off; false after the agent is unshared or shared again, and while they are suspended.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("person", "string", true, "The person."),
+            pos("share", "int", true, "The number a job or a run carries."),
+        ],
+        &[],
+    )
+    .principals(HOST)
     .no_cli(),
     // The relay publishes these to the cloud (P2); nothing else reads them.
     act(

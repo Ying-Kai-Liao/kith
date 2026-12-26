@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use super::args::{Files, run_args};
 use super::assemble::{Env, get, pj_indent1, sync_env};
 use super::held;
+use super::isolated;
 use super::plan::{self, ExecHooks, ExecOpts, Hooks, Mode, Resumed};
 use super::sched_turn::{self, Sched};
 use super::session;
@@ -529,7 +530,17 @@ fn run_one(
     };
     let mut engine_args = run_args(&plan, &files);
     // Extra claude flags from a caller such as kith serve (e.g. --output-format json --resume <session>); for them only.
-    engine_args.extend(session::extra_args(&claude_args, owner));
+    engine_args.extend(session::extra_args(&claude_args, owner, plan.out.isolated));
+    // Which sessions an isolated run may resume (`launch::isolated`). A new one is named here, so it can be marked.
+    if let Ok((sid, made)) = session::session_of(&engine_args) {
+        let machine = Path::new(get(&env, "KITH_MACHINE"));
+        if plan.out.isolated && made {
+            engine_args.extend(["--session-id".to_owned(), sid.clone()]);
+            isolated::mark(machine, &sid);
+        } else if !plan.out.isolated && !made {
+            isolated::unmark(machine, &sid);
+        }
+    }
     // Claude's claim step attaches by the session's id: a run that continues the folder's latest session (`-c`) names none, so
     // the claim is attached here, for this process, as another engine's is.
     if matches!(session::session_of(&engine_args), Ok((csid, _)) if csid.is_empty())

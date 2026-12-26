@@ -42,7 +42,7 @@ private func bot(_ id: String, kind: String = "agent", hqAgent: String? = nil) t
             #expect(store.lostAccess("coder"))
             #expect(store.closedLine("coder") == "Coder is no longer shared with you.")
         }
-        // Nothing cached is dropped: the host may not send the bot again.
+        // The bot stays: it names the cover, and the host may not send it again.
         #expect(store.bots["coder"] != nil)
 
         store.hello = try hello(granted: ["coder"])

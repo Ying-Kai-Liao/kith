@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  accessGrantHolder, accessGrantText, cronWords, formatUsd, isUnsupportedHost, lastRunText, packageNotes, parseAccessLedger, parseKithInfo, parseKithInfoResult,
+  accessGrantHolder, accessGrantText, cronWords, formatUsd, isUnsupportedHost, lastRunText, packageNotes, parseAccessLedger, parseAddedSite, parseKithInfo, parseKithInfoResult,
   parseSearchResult, rolePrompt, shortVersion, splitRoleSections, topModels,
 } from './kith-info.ts'
 
@@ -126,6 +126,11 @@ test('access ledger: the host list parsed, and what each lets them do in words',
     ['service:house:sam:notion/sam', 'sam', 'service', 'notion/sam'],
   ])
   assert.equal(grants[0].agent, 'house')
+  assert.equal(grants[0].approvedBy, null)
+  const row = { key: 'domain:house:*:example.org', kind: 'domain', agent: 'house', person: '*', target: 'example.org', approved_by: 'package' }
+  assert.equal(parseAddedSite({ added: row })?.approvedBy, 'package')
+  assert.equal(parseAddedSite({ ok: true }), null)
+  assert.equal(parseAddedSite(null), null)
   assert.equal(accessGrantText(grants[0]), 'Read /Users/kai/docs')
   assert.equal(accessGrantText({ kind: 'write', target: '/x' }), 'Read and write /x')
   assert.equal(accessGrantText(grants[1]), 'Connect to pypi.org')

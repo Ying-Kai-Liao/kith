@@ -1,4 +1,5 @@
-//! The owner's methods for team agents: `setRoomLead` (T1) and `teamStopGoal` (Kai's Stop, T2). Owner-only by being on no
+//! The owner's methods for team agents: `setRoomLead` (T1) and `teamStopGoal` (Kai's Stop, T2), a room's roles
+//! (`roles.rs`), and passed on to `room_routines::api`, the room's group routines. Owner-only by being on no
 //! member or bot list: only the owner's principal reaches `route`.
 
 use super::asks::KernelAsks;
@@ -15,6 +16,19 @@ pub async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<
             let agent = b["agent"].as_str().filter(|a| !a.is_empty());
             let lead = set_lead(hub, room, agent)?;
             json!({"room": room, "lead": lead})
+        }
+        "setRoomRole" => {
+            let room = b["room"].as_str().context("room is required")?;
+            let role = b["role"].as_str().context("role is required")?;
+            super::roles::set(hub, room, role, b["agent"].as_str().filter(|a| !a.is_empty()))?
+        }
+        "roomRoles" => super::roles::read(&hub.store, b["room"].as_str().context("room is required")?)?,
+        // Group routines (`room_routines`): stored in serve.db beside the room, owner-only like the rest of this list. A host
+        // from before answers 'Group routines are not available yet', and the apps hide the section on that.
+        "roomRoutines" | "roomRoutineSave" | "roomRoutine" | "roomRoutineRuns" => {
+            let hub = hub.clone();
+            let method = method.to_owned();
+            tokio::task::spawn_blocking(move || crate::room_routines::api::call(&hub, &method, &b)).await??
         }
         "teamStopGoal" => {
             let goal = b["goal"].as_str().context("goal is required")?.to_owned();

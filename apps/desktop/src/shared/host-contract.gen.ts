@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'c32943c2a1fe5b2cf9dc280eac5a841ba8cbfa9d44bbe9fd8a3777bc6f108c52'
+export const CONTRACT_SHA256 = '2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -182,6 +182,18 @@ export type OwnAccountState = (typeof OwnAccountStateValues)[number]
 /** How a consumer reads a OwnAccountState word: one this version doesn't know is 'failed'. */
 export const decodeOwnAccountState = (raw: unknown): OwnAccountState => known(OwnAccountStateValues, raw, 'failed')
 
+/** Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over. */
+export const RoutineRunStateValues = ['queued', 'running', 'done', 'failed', 'skipped', 'stopped', 'interrupted'] as const
+export type RoutineRunState = (typeof RoutineRunStateValues)[number]
+/** How a consumer reads a RoutineRunState word: one this version doesn't know is 'unknown'. */
+export const decodeRoutineRunState = (raw: unknown): RoutineRunState | 'unknown' => known(RoutineRunStateValues, raw, 'unknown')
+
+/** What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it. */
+export const RoomRoutineOpValues = ['pause', 'resume', 'run', 'remove'] as const
+export type RoomRoutineOp = (typeof RoomRoutineOpValues)[number]
+/** How a consumer reads a RoomRoutineOp word: one this version doesn't know is 'pause'. */
+export const decodeRoomRoutineOp = (raw: unknown): RoomRoutineOp => known(RoomRoutineOpValues, raw, 'pause')
+
 function known<T extends string, U extends string>(values: readonly T[], raw: unknown, otherwise: U): T | U {
   return (values as readonly unknown[]).includes(raw) ? (raw as T) : otherwise
 }
@@ -329,7 +341,7 @@ export interface BotAnswer {
   bot: Bot
 }
 
-/** One line of a chat's transcript. Its data is the kind's own and is not in this contract yet. */
+/** One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar these: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent'); and an agent's answer of a group room that a group routine's run posted has data.routine {id, name, run} (the routine's id and name when it ran, and the run's id: apps draw the routine's name under it). */
 export interface Entry {
   id: string
   seq: number
@@ -419,6 +431,13 @@ export interface Uploaded {
 export interface UploadChunk {
   data: string
   size: number
+}
+
+/** A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted. */
+export interface CatchUp {
+  text: string
+  used: number
+  total: number
 }
 
 /** A connect card's sign-in begun (connectStart). redirect: url is the page to open. needsFields: mode and fields are the form a key app takes (connectFields sends it back). done: the app was ready and the card is settled; entry is the card as it is now. */
@@ -745,7 +764,7 @@ export interface MyRoomMember {
   you: boolean
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). */
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). */
 export interface MyRoom {
   id: string
   name: string
@@ -755,6 +774,7 @@ export interface MyRoom {
   stay: number
   members?: MyRoomMember[] | null
   welcome?: Welcome | null
+  unread?: number | null
 }
 
 /** The group rooms a person is in right now. */
@@ -1382,6 +1402,93 @@ export interface GuestAccountsSet {
   dropped: number
 }
 
+/** One share and the owner's switch "may have routines" for it. kept is how many routines that person has under this share, paused and stopped ones included: a number only. kept is absent when it can't be read just now; that is not zero, so an app must not treat it as none. */
+export interface GuestRoutine {
+  agent: string
+  person: string
+  on: boolean
+  kept?: number | null
+}
+
+/** The owner's view of the routines switch of every share a person holds in their own name. */
+export interface GuestRoutines {
+  shares: GuestRoutine[]
+}
+
+/** A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets). */
+export interface RoomRole {
+  id: string
+  name: string
+  holder?: string | null
+  reserved: boolean
+}
+
+/** The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list. */
+export interface RoomRoles {
+  room: string
+  roles: RoomRole[]
+}
+
+/** When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone. */
+export interface RoutineSchedule {
+  cron?: string | null
+  trigger?: unknown | null
+  tz?: string | null
+}
+
+/** What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both. */
+export interface RoutineScheduleDraft {
+  cron?: string | null
+  tz?: string | null
+  draft?: unknown | null
+}
+
+/** The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted). */
+export interface RoutineLastRun {
+  state: RoutineRunState
+  at: number
+  detail?: string | null
+}
+
+/** A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run. */
+export interface RoomRoutine {
+  id: string
+  room: string
+  role: string
+  holder?: string | null
+  name: string
+  task: string
+  schedule: RoutineSchedule
+  paused: boolean
+  nextAt?: number | null
+  lastRun?: RoutineLastRun | null
+}
+
+/** The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made. */
+export interface RoomRoutines {
+  routines: RoomRoutine[]
+}
+
+/** A routine after roomRoutineSave or roomRoutine; null after a remove. */
+export interface RoomRoutineAnswer {
+  routine?: RoomRoutine | null
+}
+
+/** One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms). */
+export interface RoomRoutineRun {
+  id: string
+  state: RoutineRunState
+  at: number
+  agent?: string | null
+  entry?: string | null
+  detail?: string | null
+}
+
+/** The runs of one group routine, newest first. */
+export interface RoomRoutineRuns {
+  runs: RoomRoutineRun[]
+}
+
 /** What `hello` takes. */
 export type HelloParams = Record<string, never>
 
@@ -1484,6 +1591,19 @@ export interface ReadUploadParams {
   botId: string
   uploadId: string
   offset?: number | null
+}
+
+/** What `readFile` takes. */
+export interface ReadFileParams {
+  entryId: string
+  fileId: string
+  offset: number
+}
+
+/** What `catchUp` takes. */
+export interface CatchUpParams {
+  botId: string
+  after: number
 }
 
 /** What `react` takes. */
@@ -1985,6 +2105,60 @@ export interface SetGuestAccountsParams {
   on: boolean
 }
 
+/** What `guestRoutines` takes. */
+export interface GuestRoutinesParams {
+  agent?: string | null
+  person?: string | null
+}
+
+/** What `setGuestRoutines` takes. */
+export interface SetGuestRoutinesParams {
+  agent: string
+  person: string
+  on: boolean
+}
+
+/** What `setRoomRole` takes. */
+export interface SetRoomRoleParams {
+  room: string
+  role: string
+  agent?: string | null
+}
+
+/** What `roomRoles` takes. */
+export interface RoomRolesParams {
+  room: string
+}
+
+/** What `roomRoutines` takes. */
+export interface RoomRoutinesParams {
+  room?: string | null
+}
+
+/** What `roomRoutineSave` takes. */
+export interface RoomRoutineSaveParams {
+  room: string
+  id?: string | null
+  role: string
+  name: string
+  task: string
+  schedule: RoutineScheduleDraft
+}
+
+/** What `roomRoutine` takes. */
+export interface RoomRoutineParams {
+  room: string
+  id: string
+  op: RoomRoutineOp
+}
+
+/** What `roomRoutineRuns` takes. */
+export interface RoomRoutineRunsParams {
+  room: string
+  id: string
+  limit?: number | null
+}
+
 export interface Types {
   Empty: Empty
   SendFrom: SendFrom
@@ -2008,6 +2182,7 @@ export interface Types {
   Attachment: Attachment
   Uploaded: Uploaded
   UploadChunk: UploadChunk
+  CatchUp: CatchUp
   ConnectStarted: ConnectStarted
   PermissionAnswered: PermissionAnswered
   Project: Project
@@ -2126,6 +2301,18 @@ export interface Types {
   GuestShare: GuestShare
   GuestAccounts: GuestAccounts
   GuestAccountsSet: GuestAccountsSet
+  GuestRoutine: GuestRoutine
+  GuestRoutines: GuestRoutines
+  RoomRole: RoomRole
+  RoomRoles: RoomRoles
+  RoutineSchedule: RoutineSchedule
+  RoutineScheduleDraft: RoutineScheduleDraft
+  RoutineLastRun: RoutineLastRun
+  RoomRoutine: RoomRoutine
+  RoomRoutines: RoomRoutines
+  RoomRoutineAnswer: RoomRoutineAnswer
+  RoomRoutineRun: RoomRoutineRun
+  RoomRoutineRuns: RoomRoutineRuns
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
   StartChatParams: StartChatParams
@@ -2140,6 +2327,8 @@ export interface Types {
   UnregisterDeviceParams: UnregisterDeviceParams
   UploadParams: UploadParams
   ReadUploadParams: ReadUploadParams
+  ReadFileParams: ReadFileParams
+  CatchUpParams: CatchUpParams
   ReactParams: ReactParams
   RespondPermissionParams: RespondPermissionParams
   EditHandoffParams: EditHandoffParams
@@ -2227,12 +2416,20 @@ export interface Types {
   MyAccountDisconnectParams: MyAccountDisconnectParams
   GuestAccountsParams: GuestAccountsParams
   SetGuestAccountsParams: SetGuestAccountsParams
+  GuestRoutinesParams: GuestRoutinesParams
+  SetGuestRoutinesParams: SetGuestRoutinesParams
+  SetRoomRoleParams: SetRoomRoleParams
+  RoomRolesParams: RoomRolesParams
+  RoomRoutinesParams: RoomRoutinesParams
+  RoomRoutineSaveParams: RoomRoutineSaveParams
+  RoomRoutineParams: RoomRoutineParams
+  RoomRoutineRunsParams: RoomRoutineRunsParams
 }
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource, RoutineRunState. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, RoutineRunState> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2265,6 +2462,8 @@ export const METHODS = {
   unregisterDevice: { who: ['member'], params: 'UnregisterDeviceParams', result: 'Empty' },
   upload: { who: ['member'], params: 'UploadParams', result: 'Uploaded' },
   readUpload: { who: ['member'], params: 'ReadUploadParams', result: 'UploadChunk' },
+  readFile: { who: ['member'], params: 'ReadFileParams', result: 'UploadChunk' },
+  catchUp: { who: ['member'], params: 'CatchUpParams', result: 'CatchUp' },
   react: { who: ['member'], params: 'ReactParams', result: 'EntryAnswer' },
   respondPermission: { who: ['member'], params: 'RespondPermissionParams', result: 'PermissionAnswered' },
   editHandoff: { who: ['member'], params: 'EditHandoffParams', result: 'MaybeEntry' },
@@ -2352,6 +2551,14 @@ export const METHODS = {
   myAccountDisconnect: { who: ['member'], params: 'MyAccountDisconnectParams', result: 'MyAccountDone' },
   guestAccounts: { who: ['owner'], params: 'GuestAccountsParams', result: 'GuestAccounts' },
   setGuestAccounts: { who: ['owner'], params: 'SetGuestAccountsParams', result: 'GuestAccountsSet' },
+  guestRoutines: { who: ['owner'], params: 'GuestRoutinesParams', result: 'GuestRoutines' },
+  setGuestRoutines: { who: ['owner'], params: 'SetGuestRoutinesParams', result: 'GuestRoutine' },
+  setRoomRole: { who: ['owner'], params: 'SetRoomRoleParams', result: 'RoomRoles' },
+  roomRoles: { who: ['owner'], params: 'RoomRolesParams', result: 'RoomRoles' },
+  roomRoutines: { who: ['owner'], params: 'RoomRoutinesParams', result: 'RoomRoutines' },
+  roomRoutineSave: { who: ['owner'], params: 'RoomRoutineSaveParams', result: 'RoomRoutineAnswer' },
+  roomRoutine: { who: ['owner'], params: 'RoomRoutineParams', result: 'RoomRoutineAnswer' },
+  roomRoutineRuns: { who: ['owner'], params: 'RoomRoutineRunsParams', result: 'RoomRoutineRuns' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -2371,6 +2578,8 @@ export interface Params {
   unregisterDevice: UnregisterDeviceParams
   upload: UploadParams
   readUpload: ReadUploadParams
+  readFile: ReadFileParams
+  catchUp: CatchUpParams
   react: ReactParams
   respondPermission: RespondPermissionParams
   editHandoff: EditHandoffParams
@@ -2458,6 +2667,14 @@ export interface Params {
   myAccountDisconnect: MyAccountDisconnectParams
   guestAccounts: GuestAccountsParams
   setGuestAccounts: SetGuestAccountsParams
+  guestRoutines: GuestRoutinesParams
+  setGuestRoutines: SetGuestRoutinesParams
+  setRoomRole: SetRoomRoleParams
+  roomRoles: RoomRolesParams
+  roomRoutines: RoomRoutinesParams
+  roomRoutineSave: RoomRoutineSaveParams
+  roomRoutine: RoomRoutineParams
+  roomRoutineRuns: RoomRoutineRunsParams
 }
 
 /** What each method answers with. */
@@ -2476,6 +2693,8 @@ export interface Results {
   unregisterDevice: Empty
   upload: Uploaded
   readUpload: UploadChunk
+  readFile: UploadChunk
+  catchUp: CatchUp
   react: EntryAnswer
   respondPermission: PermissionAnswered
   editHandoff: MaybeEntry
@@ -2563,13 +2782,21 @@ export interface Results {
   myAccountDisconnect: MyAccountDone
   guestAccounts: GuestAccounts
   setGuestAccounts: GuestAccountsSet
+  guestRoutines: GuestRoutines
+  setGuestRoutines: GuestRoutine
+  setRoomRole: RoomRoles
+  roomRoles: RoomRoles
+  roomRoutines: RoomRoutines
+  roomRoutineSave: RoomRoutineAnswer
+  roomRoutine: RoomRoutineAnswer
+  roomRoutineRuns: RoomRoutineRuns
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'guestRoutines', 'setGuestRoutines', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2627,6 +2854,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     SectionSource: { values: SectionSourceValues, unknown: 'unknown' },
     SectionState: { values: SectionStateValues, unknown: 'empty' },
     OwnAccountState: { values: OwnAccountStateValues, unknown: 'failed' },
+    RoutineRunState: { values: RoutineRunStateValues, unknown: 'unknown' },
+    RoomRoutineOp: { values: RoomRoutineOpValues, unknown: 'pause' },
   },
   types: {
     Empty: { fields: {} },
@@ -2651,6 +2880,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Attachment: { fields: { id: 'string', name: 'string?', size: 'int' } },
     Uploaded: { fields: { attachment: 'Attachment?' } },
     UploadChunk: { fields: { data: 'string', size: 'int' } },
+    CatchUp: { fields: { text: 'string', used: 'int', total: 'int' } },
     ConnectStarted: { fields: { status: 'ConnectStartStatus', url: 'string?', mode: 'string?', fields: 'json?', entry: 'Entry?' }, mayOmit: ['url', 'mode', 'fields', 'entry'] },
     PermissionAnswered: { fields: { closed: 'bool?' }, mayOmit: ['closed'] },
     Project: { fields: { id: 'string', name: 'string?', path: 'string?', paths: '[string]?', parent: 'string?', exists: 'bool?' }, mayOmit: ['name', 'path', 'paths', 'parent', 'exists'] },
@@ -2693,7 +2923,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Welcome: { fields: { ownerName: 'string?', items: '[WelcomeItem]', starters: '[string]' }, mayOmit: ['ownerName'] },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
     MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool' } },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome'] },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
     RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },
@@ -2769,6 +2999,18 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     GuestShare: { fields: { agent: 'string', person: 'string', ownAccounts: 'bool', services: '[string]' } },
     GuestAccounts: { fields: { shares: '[GuestShare]' } },
     GuestAccountsSet: { fields: { person: 'string', ownAccounts: 'bool', dropped: 'int' } },
+    GuestRoutine: { fields: { agent: 'string', person: 'string', on: 'bool', kept: 'int?' }, mayOmit: ['kept'] },
+    GuestRoutines: { fields: { shares: '[GuestRoutine]' } },
+    RoomRole: { fields: { id: 'string', name: 'string', holder: 'string?', reserved: 'bool' } },
+    RoomRoles: { fields: { room: 'string', roles: '[RoomRole]' } },
+    RoutineSchedule: { fields: { cron: 'string?', trigger: 'json?', tz: 'string?' } },
+    RoutineScheduleDraft: { fields: { cron: 'string?', tz: 'string?', draft: 'json?' } },
+    RoutineLastRun: { fields: { state: 'RoutineRunState', at: 'int', detail: 'string?' }, mayOmit: ['detail'] },
+    RoomRoutine: { fields: { id: 'string', room: 'string', role: 'string', holder: 'string?', name: 'string', task: 'string', schedule: 'RoutineSchedule', paused: 'bool', nextAt: 'int?', lastRun: 'RoutineLastRun?' } },
+    RoomRoutines: { fields: { routines: '[RoomRoutine]' } },
+    RoomRoutineAnswer: { fields: { routine: 'RoomRoutine?' } },
+    RoomRoutineRun: { fields: { id: 'string', state: 'RoutineRunState', at: 'int', agent: 'string?', entry: 'string?', detail: 'string?' }, mayOmit: ['detail'] },
+    RoomRoutineRuns: { fields: { runs: '[RoomRoutineRun]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
@@ -2783,6 +3025,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     UnregisterDeviceParams: { fields: {} },
     UploadParams: { fields: { botId: 'string', uploadId: 'string', name: 'string', data: 'string', offset: 'int?', done: 'bool?' } },
     ReadUploadParams: { fields: { botId: 'string', uploadId: 'string', offset: 'int?' } },
+    ReadFileParams: { fields: { entryId: 'string', fileId: 'string', offset: 'int' } },
+    CatchUpParams: { fields: { botId: 'string', after: 'int' } },
     ReactParams: { fields: { entryId: 'string', emoji: 'string' } },
     RespondPermissionParams: { fields: { entryId: 'string', optionId: 'string?' } },
     EditHandoffParams: { fields: { entryId: 'string', text: 'string' } },
@@ -2870,6 +3114,14 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyAccountDisconnectParams: { fields: { connector: 'string' } },
     GuestAccountsParams: { fields: { agent: 'string?', person: 'string?' } },
     SetGuestAccountsParams: { fields: { agent: 'string', person: 'string', on: 'bool' } },
+    GuestRoutinesParams: { fields: { agent: 'string?', person: 'string?' } },
+    SetGuestRoutinesParams: { fields: { agent: 'string', person: 'string', on: 'bool' } },
+    SetRoomRoleParams: { fields: { room: 'string', role: 'string', agent: 'string?' } },
+    RoomRolesParams: { fields: { room: 'string' } },
+    RoomRoutinesParams: { fields: { room: 'string?' } },
+    RoomRoutineSaveParams: { fields: { room: 'string', id: 'string?', role: 'string', name: 'string', task: 'string', schedule: 'RoutineScheduleDraft' } },
+    RoomRoutineParams: { fields: { room: 'string', id: 'string', op: 'RoomRoutineOp' } },
+    RoomRoutineRunsParams: { fields: { room: 'string', id: 'string', limit: 'int?' } },
   },
 }
 

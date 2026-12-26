@@ -490,6 +490,8 @@ fn real(
         rep.lines
             .push("authority: already imported; unchanged".into());
     } else {
+        // Every row is made again, under a new share number: whose routines end with that is worked out below.
+        let before = crate::authority::tables_within(&tx)?;
         if state == Rows::Differs {
             // Before clear(): it drops every people row, so a person gone from the file would leave no record.
             #[allow(clippy::cast_precision_loss)]
@@ -499,6 +501,12 @@ fn real(
             authority::clear(&tx)?;
         }
         authority::insert_all(&tx, auth, &services_of(ctx, layout))?;
+        crate::authority::routines::stop_lost(
+            &tx,
+            &before,
+            &crate::authority::tables_within(&tx)?,
+            now_secs().saturating_mul(1000),
+        )?;
         // The authority reader opens its own read transaction, which cannot nest in this write one, so the rows just
         // written are read back raw into a scratch database and asked from there: same bytes, same answers.
         let back = copy_out(&tx)?;

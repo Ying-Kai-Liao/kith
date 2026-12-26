@@ -208,6 +208,10 @@ pub struct Slot {
     pub account_id: String,
     #[serde(default)]
     pub key_fp: String,
+    /// When its sign-in began: the newer of a person's two accounts is told by this, never by its random name. 0 for one
+    /// made before it was kept.
+    #[serde(default)]
+    pub at: i64,
 }
 
 fn slot_name(profile: &str, inc: &str) -> String {
@@ -230,6 +234,39 @@ pub fn remove_slot(store: &Store, profile: &str, inc: &str) -> Result<()> {
 
 pub fn mint_hex(n: usize) -> String {
     uuid::Uuid::new_v4().simple().to_string().chars().take(n).collect()
+}
+
+/// A sign-in that ended without an account, per person and app: `guest.failed.<first id>@<connector>`. It holds no account
+/// id and no email, only that the last one failed, so `myAccounts` can say so to every device. A new start, a disconnect,
+/// a sign-in that worked and the person's end clear it.
+pub const FAILED: &str = "guest.failed.";
+
+fn failed_key(first: &str, connector: &str) -> String {
+    format!("{FAILED}{first}@{connector}")
+}
+
+pub fn mark_failed(store: &Store, first: &str, connector: &str) -> Result<()> {
+    store.kv_set(&failed_key(first, connector), "1")
+}
+
+pub fn clear_failed(store: &Store, first: &str, connector: &str) -> Result<()> {
+    store.kv_delete(&failed_key(first, connector))
+}
+
+/// The apps whose last sign-in by this person failed.
+pub fn failed_of(store: &Store, first: &str) -> Vec<String> {
+    let prefix = format!("{FAILED}{first}@");
+    store.kv_prefix(&prefix).iter().filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned)).collect()
+}
+
+/// Ends `p` as failed, if the row is still this one (a newer sign-in may hold it now). The caller holds `AUTH_WRITES`, so
+/// no start sits between the look and the writes. The mark goes first: a crash between leaves the row to be ended again.
+pub fn end_failed(store: &Store, p: &Pending) -> Result<()> {
+    if read_pending(store, &p.first, &p.connector)?.as_ref() == Some(p) {
+        mark_failed(store, &p.first, &p.connector)?;
+        drop_pending(store, p)?;
+    }
+    Ok(())
 }
 
 /// Accounts at Composio that must be deleted: `guest.owed.<account id>`. An account is never forgotten before it is
@@ -354,7 +391,7 @@ fn key_for(store: &Store, fp: &str) -> Result<String> {
 
 /// Deletes an owed account with the key it was made under; the debt ends only when Composio has it gone.
 pub async fn pay_owed(store: &Store, account_id: &str) -> Result<()> {
-    delete_account_fp(store, account_id, &owed_fp(store, account_id)).await?;
+    delete_account_fp(store, account_id, &owed_fp(store, account_id), true).await?;
     store.kv_delete(&format!("{OWED}{account_id}"))
 }
 
@@ -372,6 +409,8 @@ pub async fn settle_owed(store: &Store) -> Result<()> {
 /// How many sign-ins one person may start in an hour: each makes a Composio user and a link on the owner's account.
 const STARTS_PER_HOUR: usize = 5;
 const HOUR_MS: i64 = 60 * 60 * 1000;
+/// What a person who has used their hour's starts reads.
+pub const TOO_MANY: &str = "Too many sign-ins started in the last hour; try again later.";
 /// Each person's recent starts: `guest.rate.<first id>@`.
 pub const RATE: &str = "guest.rate.";
 
@@ -382,7 +421,7 @@ fn take_start(store: &Store, first: &str) -> Result<()> {
     let mut starts: Vec<i64> = store.kv_read(&key)?.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
     starts.retain(|t| now - t < HOUR_MS);
     if starts.len() >= STARTS_PER_HOUR {
-        bail!("Too many sign-ins started in the last hour; try again later.");
+        bail!(TOO_MANY);
     }
     starts.push(now);
     store.kv_set(&key, &serde_json::to_string(&starts)?)
@@ -421,7 +460,9 @@ pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pendi
         if current_fp(store).as_deref() != Some(pending.key_fp.as_str()) {
             stash_key(store, &c.key)?;
         }
-        swap_pending(store, &pending)?
+        let old = swap_pending(store, &pending)?;
+        clear_failed(store, first, connector)?;
+        old
     };
     if let Some(old) = old
         && let Err(error) = pay_owed(store, &old.account_id).await
@@ -475,12 +516,20 @@ fn gone(e: &anyhow::Error) -> bool {
     format!("{e:#}").contains("(404")
 }
 
-/// Deletes a guest's account at Composio with `key` and revokes its token at the provider. A 404 is "gone" only because the
-/// caller names the key the account was made under.
-async fn delete_account(key: &str, account_id: &str) -> Result<()> {
+/// Deletes a guest's account at Composio with `key`, and with `revoke` its token at the provider. A 404 is "gone" only
+/// because the caller names the key the account was made under.
+async fn delete_account(key: &str, account_id: &str, revoke: bool) -> Result<()> {
     let id = super::checked_slug(account_id)?;
     let path = format!("/connected_accounts/{id}");
-    match request(key, reqwest::Method::DELETE, &path, &[("revoke_on_delete", "true")], None).await {
+    match request(
+        key,
+        reqwest::Method::DELETE,
+        &path,
+        &[("revoke_on_delete", if revoke { "true" } else { "false" })],
+        None,
+    )
+    .await
+    {
         Ok(_) => Ok(()),
         Err(e) if gone(&e) => Ok(()),
         Err(e) => Err(e),
@@ -488,8 +537,8 @@ async fn delete_account(key: &str, account_id: &str) -> Result<()> {
 }
 
 /// [`delete_account`] with the key `key_fp` names.
-pub async fn delete_account_fp(store: &Store, account_id: &str, key_fp: &str) -> Result<()> {
-    delete_account(&key_for(store, key_fp)?, account_id).await
+pub async fn delete_account_fp(store: &Store, account_id: &str, key_fp: &str, revoke: bool) -> Result<()> {
+    delete_account(&key_for(store, key_fp)?, account_id, revoke).await
 }
 
 /// A tool call for a guest: their own Composio user and connected account, from the slot beside the profile `held` names.

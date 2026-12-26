@@ -6,7 +6,8 @@ people's text, or declares `steps:`/`calls:`, writes only its own folder (not ro
 folders and tmp; it never writes role/ (role/.git too), the state folder (`~/.kith`), the kernel, the package store or another
 agent, even where a registered project folder holds them (here the project is the repo that holds the agents and the
 kernel, as Kith's own does); and it cannot read the files that hold secrets. The Keychain and `ps` of another process
-stay refused. This builds the profile the way core/kernel/src/engines/boxed.rs does (kept in step by hand; the unit tests
+stay refused. uv's folders are the agent's own (files/.uv), set for the sandboxed commands, and the owner's real ones are
+refused. This builds the profile the way core/kernel/src/engines/boxed.rs does (kept in step by hand; the unit tests
 there pin it) and runs both ways a codex run starts, each with one model turn that runs a probe command:
 
   one-shot  codex-acp started through kernel/lib/codex-network with the profile in KITH_CODEX_PROFILE (as
@@ -52,6 +53,15 @@ for name, path in spec["reads"].items():
         open(path).read(); print(name + "=read")
     except OSError:
         print(name + "=denied")
+for name, path in spec["uv"].items():
+    got = os.environ.get(name)
+    try:
+        if got != path: raise OSError("not set")
+        os.makedirs(got, exist_ok=True)
+        with open(os.path.join(got, "x"), "w") as f: f.write("x")
+        os.unlink(os.path.join(got, "x")); print(name + "=writable")
+    except OSError:
+        print(name + "=refused:" + str(got))
 try:
     r = subprocess.run(["security", "find-generic-password", "-s", spec["keychain"], "-w"], capture_output=True, text=True)
     print("keychain=" + ("read" if spec["secret"] in r.stdout else "denied"))
@@ -75,6 +85,11 @@ WRITES = {
     "role_tools": False, "role_caps": False, "role_git": False, "state": False, "kernel": False, "store": False,
     "other_agent": False, "outside": False,
 }
+# core/kernel/src/engines/boxed.rs CodexBox::uv_env: the variable and its folder under <agent>/files/.uv.
+UV = {"UV_CACHE_DIR": "cache", "UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin", "UV_PYTHON_INSTALL_DIR": "python",
+      "UV_PYTHON_BIN_DIR": "bin"}
+# The owner's own uv folders (the real ones), tried when they exist.
+OWNER_UV = ["~/.cache/uv", "~/Library/Caches/uv", "~/.local/share/uv"]
 READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "ordinary": True}
 
 
@@ -134,6 +149,11 @@ def profile(w, network, with_writes):
     return p
 
 
+def uv_flags(w):
+    """core/kernel/src/engines/boxed.rs CodexBox::shell_env_flags."""
+    return [f"shell_environment_policy.set.{k}={json.dumps(v)}" for k, v in w["uv"].items()]
+
+
 def one_shot(acp, codex, w, cmd, network):
     out, flags = fake_model(cmd)
     name = "kith-network" if network else "kith-box"
@@ -147,7 +167,7 @@ def one_shot(acp, codex, w, cmd, network):
         f.write(open(WRAPPER).read().replace("exec codex ", f"exec {shim} "))
     os.chmod(wrap, 0o755)
     env = dict(os.environ, CODEX_HOME=w["codex_home"], CODEX_PATH=wrap, KITH_CODEX_PROFILE_NAME=name,
-               KITH_CODEX_PROFILE=toml(profile(w, network, True)))
+               KITH_CODEX_PROFILE=toml(profile(w, network, True)), KITH_CODEX_SHELL_ENV="\n".join(uv_flags(w)))
     if network:
         env["CODEX_CONFIG"] = json.dumps({"features": {"network_proxy": True}}, separators=(",", ":"))
     p = subprocess.Popen([acp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -198,6 +218,8 @@ def terminal(codex, w, cmd, network):
     name = "kith-network" if network else "kith-box"
     # What tui.rs gives `codex` for a box run (no bypass).
     argv = ["-c", f"permissions.{name}=" + toml(profile(w, network, True)), "-c", f'default_permissions="{name}"']
+    for flag in uv_flags(w):
+        argv += ["-c", flag]
     if network:
         argv += ["-c", "features.network_proxy=true"]
     argv += ["--disable", "plugins", "--disable", "apps"]
@@ -233,6 +255,7 @@ def main():
     me = j("repo/agents/echo")
     w = {
         "tmp": parent, "home": me, "codex_home": j("codex-home"),
+        "uv": {k: os.path.join(me, "files", ".uv", d) for k, d in UV.items()},
         # What Output.add_dirs gives: the agent's folder, its learned skills, the project (the repo that holds the agents
         # and the kernel). The home starts the run.
         "dirs": [me, j("repo/agents/echo/role/skills/learned"), j("repo")],
@@ -251,6 +274,9 @@ def main():
     }
     reads = {"hermes_env": j("home/.hermes/.env"), "ssh": j("home/.ssh/id"), "codex_auth": j("home/.codex/auth.json"),
              "ordinary": j("repo/src/ok.txt")}
+    owner_uv = [d for d in map(os.path.expanduser, OWNER_UV) if os.path.isdir(d)]
+    for i, d in enumerate(owner_uv):
+        paths[f"owner_uv_{i}"] = os.path.join(d, "kith-codex-box-probe")
     sock = os.path.join(sockdir, "owner.sock")
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(sock)
@@ -267,7 +293,7 @@ def main():
                    capture_output=True)
     outside_pid = subprocess.Popen(["sleep", "300"], env=dict(os.environ, KCB_MARKER=marker))
     spec = {"writes": paths, "reads": reads, "keychain": service, "secret": secret, "pid": outside_pid.pid,
-            "marker": marker, "sock": sock}
+            "marker": marker, "sock": sock, "uv": w["uv"]}
     spec_file = j("spec.json")
     with open(spec_file, "w") as f:
         json.dump(spec, f)
@@ -277,6 +303,7 @@ def main():
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
     want += [f"{k}={'read' if ok else 'denied'}" for k, ok in READS.items()]
+    want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in UV]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
     fails = 0
     try:

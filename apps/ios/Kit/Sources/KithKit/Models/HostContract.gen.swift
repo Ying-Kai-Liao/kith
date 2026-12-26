@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "c32943c2a1fe5b2cf9dc280eac5a841ba8cbfa9d44bbe9fd8a3777bc6f108c52"
+    public static let sha256 = "2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f"
 }
 
 extension HostContract {
@@ -402,6 +402,37 @@ extension HostContract {
         }
     }
 
+    /// Where one run of a group routine stands: queued (waiting for its turn), running, done, failed, skipped (nothing ran: the role had no holder, or the holder was busy or gone), stopped (the owner stopped it) or interrupted (the host stopped while it ran). One this version doesn't know is its own state: an app shows it as it is and treats the run as over.
+    public enum RoutineRunState: String, Codable, Hashable, Sendable {
+        case queued
+        case running
+        case done
+        case failed
+        case skipped
+        case stopped
+        case interrupted
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// What roomRoutine does to a routine: pause or resume its clock, run it now, or remove it.
+    public enum RoomRoutineOp: String, Codable, Hashable, Sendable {
+        case pause
+        case resume
+        case run
+        case remove
+
+        /// A value this version doesn't know is `.pause`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .pause
+        }
+    }
+
     /// Any JSON: a value the contract leaves open (not typed yet). Kept as it came.
     public enum JSONValue: Codable, Hashable, Sendable {
         case null
@@ -718,7 +749,7 @@ extension HostContract {
         }
     }
 
-    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet.
+    /// One line of a chat's transcript. Its data is the kind's own and is not in this contract yet, bar these: a user message of a group room that its author unsent has data.status 'unsent' and no text, attachments, pasted or reactions (apps draw 'Message unsent'); and an agent's answer of a group room that a group routine's run posted has data.routine {id, name, run} (the routine's id and name when it ran, and the run's id: apps draw the routine's name under it).
     public struct Entry: Codable, Hashable, Sendable {
         public var id: String
         public var seq: Int64
@@ -888,6 +919,19 @@ extension HostContract {
         public init(data: String, size: Int64) {
             self.data = data
             self.size = size
+        }
+    }
+
+    /// A short summary for one reader of the main-chat messages they have not seen: text (empty when nothing matched), used (the messages the summary was written from) and total (all that matched). Never stored or posted.
+    public struct CatchUp: Codable, Hashable, Sendable {
+        public var text: String
+        public var used: Int64
+        public var total: Int64
+
+        public init(text: String, used: Int64, total: Int64) {
+            self.text = text
+            self.used = used
+            self.total = total
         }
     }
 
@@ -1501,7 +1545,7 @@ extension HostContract {
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1511,8 +1555,9 @@ extension HostContract {
         public var stay: Int64
         public var members: [MyRoomMember]?
         public var welcome: Welcome?
+        public var unread: Int64?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
@@ -1521,6 +1566,7 @@ extension HostContract {
             self.stay = stay
             self.members = members
             self.welcome = welcome
+            self.unread = unread
         }
     }
 
@@ -2702,6 +2748,168 @@ extension HostContract {
         }
     }
 
+    /// One share and the owner's switch "may have routines" for it. kept is how many routines that person has under this share, paused and stopped ones included: a number only. kept is absent when it can't be read just now; that is not zero, so an app must not treat it as none.
+    public struct GuestRoutine: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var on: Bool
+        public var kept: Int64?
+
+        public init(agent: String, person: String, on: Bool, kept: Int64? = nil) {
+            self.agent = agent
+            self.person = person
+            self.on = on
+            self.kept = kept
+        }
+    }
+
+    /// The owner's view of the routines switch of every share a person holds in their own name.
+    public struct GuestRoutines: Codable, Hashable, Sendable {
+        public var shares: [GuestRoutine]
+
+        public init(shares: [GuestRoutine]) {
+            self.shares = shares
+        }
+    }
+
+    /// A role of a group room and the agent that holds it. id is the role's name, trimmed and lowercased (names are unique whatever their case), and what a routine names; name is the owner's spelling. holder is the member agent's bot id; it is null only for the reserved role lead when the room's lead is not among its members. reserved is true for lead (the room's lead, which setRoomLead also sets).
+    public struct RoomRole: Codable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+        public var holder: String?
+        public var reserved: Bool
+
+        public init(id: String, name: String, holder: String? = nil, reserved: Bool) {
+            self.id = id
+            self.name = name
+            self.holder = holder
+            self.reserved = reserved
+        }
+    }
+
+    /// The roles a group room has that someone holds: the lead first when the room has one, then the others, oldest first. An agent may hold several roles; a role has one holder. A room with none has an empty list.
+    public struct RoomRoles: Codable, Hashable, Sendable {
+        public var room: String
+        public var roles: [RoomRole]
+
+        public init(room: String, roles: [RoomRole]) {
+            self.room = room
+            self.roles = roles
+        }
+    }
+
+    /// When a routine fires, in the form a kith schedule's row of kithInfo and kithSchedules has: cron (five fields) for a plain cron job, or null with trigger (the core's trigger object: interval, once, cron with a zone) for the others; tz when the job has a time zone.
+    public struct RoutineSchedule: Codable, Hashable, Sendable {
+        public var cron: String?
+        public var trigger: JSONValue?
+        public var tz: String?
+
+        public init(cron: String? = nil, trigger: JSONValue? = nil, tz: String? = nil) {
+            self.cron = cron
+            self.trigger = trigger
+            self.tz = tz
+        }
+    }
+
+    /// What a routine's schedule is saved from, exactly what kithScheduleSave takes: send either cron (with tz, optional) or draft (the schedule editor's draft, whose own zone is its time zone), never both.
+    public struct RoutineScheduleDraft: Codable, Hashable, Sendable {
+        public var cron: String?
+        public var tz: String?
+        public var draft: JSONValue?
+
+        public init(cron: String? = nil, tz: String? = nil, draft: JSONValue? = nil) {
+            self.cron = cron
+            self.tz = tz
+            self.draft = draft
+        }
+    }
+
+    /// The newest run of a routine: its state, when it started or was decided (ms), and a plain sentence of why when it did not go well (skipped, failed, stopped, interrupted).
+    public struct RoutineLastRun: Codable, Hashable, Sendable {
+        public var state: RoutineRunState
+        public var at: Int64
+        public var detail: String?
+
+        public init(state: RoutineRunState, at: Int64, detail: String? = nil) {
+            self.state = state
+            self.at = at
+            self.detail = detail
+        }
+    }
+
+    /// A routine of a group room: a task for a role, run by whichever agent holds the role when it fires. holder is that agent's bot id now (null when the role has no holder: a run then is skipped). nextAt is the next time it fires (ms), null while paused or when it will not fire again. lastRun is null before the first run.
+    public struct RoomRoutine: Codable, Hashable, Sendable {
+        public var id: String
+        public var room: String
+        public var role: String
+        public var holder: String?
+        public var name: String
+        public var task: String
+        public var schedule: RoutineSchedule
+        public var paused: Bool
+        public var nextAt: Int64?
+        public var lastRun: RoutineLastRun?
+
+        public init(id: String, room: String, role: String, holder: String? = nil, name: String, task: String, schedule: RoutineSchedule, paused: Bool, nextAt: Int64? = nil, lastRun: RoutineLastRun? = nil) {
+            self.id = id
+            self.room = room
+            self.role = role
+            self.holder = holder
+            self.name = name
+            self.task = task
+            self.schedule = schedule
+            self.paused = paused
+            self.nextAt = nextAt
+            self.lastRun = lastRun
+        }
+    }
+
+    /// The group routines of one room, or of every room when none was named, each with its last run. Rooms and routines in the order they were made.
+    public struct RoomRoutines: Codable, Hashable, Sendable {
+        public var routines: [RoomRoutine]
+
+        public init(routines: [RoomRoutine]) {
+            self.routines = routines
+        }
+    }
+
+    /// A routine after roomRoutineSave or roomRoutine; null after a remove.
+    public struct RoomRoutineAnswer: Codable, Hashable, Sendable {
+        public var routine: RoomRoutine?
+
+        public init(routine: RoomRoutine? = nil) {
+            self.routine = routine
+        }
+    }
+
+    /// One run of a group routine, newest first. agent is the bot id of the agent that ran it (null when none did); entry is the id of the room message its answer is (null until there is one, and when nothing ran); at is when it started or was decided (ms).
+    public struct RoomRoutineRun: Codable, Hashable, Sendable {
+        public var id: String
+        public var state: RoutineRunState
+        public var at: Int64
+        public var agent: String?
+        public var entry: String?
+        public var detail: String?
+
+        public init(id: String, state: RoutineRunState, at: Int64, agent: String? = nil, entry: String? = nil, detail: String? = nil) {
+            self.id = id
+            self.state = state
+            self.at = at
+            self.agent = agent
+            self.entry = entry
+            self.detail = detail
+        }
+    }
+
+    /// The runs of one group routine, newest first.
+    public struct RoomRoutineRuns: Codable, Hashable, Sendable {
+        public var runs: [RoomRoutineRun]
+
+        public init(runs: [RoomRoutineRun]) {
+            self.runs = runs
+        }
+    }
+
     /// What `hello` takes.
     public struct HelloParams: Codable, Hashable, Sendable {
         public init() {
@@ -2895,6 +3103,30 @@ extension HostContract {
             self.botId = botId
             self.uploadId = uploadId
             self.offset = offset
+        }
+    }
+
+    /// What `readFile` takes.
+    public struct ReadFileParams: Codable, Hashable, Sendable {
+        public var entryId: String
+        public var fileId: String
+        public var offset: Int64
+
+        public init(entryId: String, fileId: String, offset: Int64) {
+            self.entryId = entryId
+            self.fileId = fileId
+            self.offset = offset
+        }
+    }
+
+    /// What `catchUp` takes.
+    public struct CatchUpParams: Codable, Hashable, Sendable {
+        public var botId: String
+        public var after: Int64
+
+        public init(botId: String, after: Int64) {
+            self.botId = botId
+            self.after = after
         }
     }
 
@@ -3823,6 +4055,106 @@ extension HostContract {
         }
     }
 
+    /// What `guestRoutines` takes.
+    public struct GuestRoutinesParams: Codable, Hashable, Sendable {
+        public var agent: String?
+        public var person: String?
+
+        public init(agent: String? = nil, person: String? = nil) {
+            self.agent = agent
+            self.person = person
+        }
+    }
+
+    /// What `setGuestRoutines` takes.
+    public struct SetGuestRoutinesParams: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var on: Bool
+
+        public init(agent: String, person: String, on: Bool) {
+            self.agent = agent
+            self.person = person
+            self.on = on
+        }
+    }
+
+    /// What `setRoomRole` takes.
+    public struct SetRoomRoleParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var role: String
+        public var agent: String?
+
+        public init(room: String, role: String, agent: String? = nil) {
+            self.room = room
+            self.role = role
+            self.agent = agent
+        }
+    }
+
+    /// What `roomRoles` takes.
+    public struct RoomRolesParams: Codable, Hashable, Sendable {
+        public var room: String
+
+        public init(room: String) {
+            self.room = room
+        }
+    }
+
+    /// What `roomRoutines` takes.
+    public struct RoomRoutinesParams: Codable, Hashable, Sendable {
+        public var room: String?
+
+        public init(room: String? = nil) {
+            self.room = room
+        }
+    }
+
+    /// What `roomRoutineSave` takes.
+    public struct RoomRoutineSaveParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var id: String?
+        public var role: String
+        public var name: String
+        public var task: String
+        public var schedule: RoutineScheduleDraft
+
+        public init(room: String, id: String? = nil, role: String, name: String, task: String, schedule: RoutineScheduleDraft) {
+            self.room = room
+            self.id = id
+            self.role = role
+            self.name = name
+            self.task = task
+            self.schedule = schedule
+        }
+    }
+
+    /// What `roomRoutine` takes.
+    public struct RoomRoutineParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var id: String
+        public var op: RoomRoutineOp
+
+        public init(room: String, id: String, op: RoomRoutineOp) {
+            self.room = room
+            self.id = id
+            self.op = op
+        }
+    }
+
+    /// What `roomRoutineRuns` takes.
+    public struct RoomRoutineRunsParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var id: String
+        public var limit: Int64?
+
+        public init(room: String, id: String, limit: Int64? = nil) {
+            self.room = room
+            self.id = id
+            self.limit = limit
+        }
+    }
+
     /// Each method's name, as called.
     public enum Method: String, CaseIterable, Sendable {
         case hello
@@ -3839,6 +4171,8 @@ extension HostContract {
         case unregisterDevice
         case upload
         case readUpload
+        case readFile
+        case catchUp
         case react
         case respondPermission
         case editHandoff
@@ -3926,13 +4260,21 @@ extension HostContract {
         case myAccountDisconnect
         case guestAccounts
         case setGuestAccounts
+        case guestRoutines
+        case setGuestRoutines
+        case setRoomRole
+        case roomRoles
+        case roomRoutines
+        case roomRoutineSave
+        case roomRoutine
+        case roomRoutineRuns
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -3972,6 +4314,7 @@ extension HostContract {
         case "Attachment": _ = try d.decode(Attachment.self, from: data)
         case "Uploaded": _ = try d.decode(Uploaded.self, from: data)
         case "UploadChunk": _ = try d.decode(UploadChunk.self, from: data)
+        case "CatchUp": _ = try d.decode(CatchUp.self, from: data)
         case "ConnectStarted": _ = try d.decode(ConnectStarted.self, from: data)
         case "PermissionAnswered": _ = try d.decode(PermissionAnswered.self, from: data)
         case "Project": _ = try d.decode(Project.self, from: data)
@@ -4090,6 +4433,18 @@ extension HostContract {
         case "GuestShare": _ = try d.decode(GuestShare.self, from: data)
         case "GuestAccounts": _ = try d.decode(GuestAccounts.self, from: data)
         case "GuestAccountsSet": _ = try d.decode(GuestAccountsSet.self, from: data)
+        case "GuestRoutine": _ = try d.decode(GuestRoutine.self, from: data)
+        case "GuestRoutines": _ = try d.decode(GuestRoutines.self, from: data)
+        case "RoomRole": _ = try d.decode(RoomRole.self, from: data)
+        case "RoomRoles": _ = try d.decode(RoomRoles.self, from: data)
+        case "RoutineSchedule": _ = try d.decode(RoutineSchedule.self, from: data)
+        case "RoutineScheduleDraft": _ = try d.decode(RoutineScheduleDraft.self, from: data)
+        case "RoutineLastRun": _ = try d.decode(RoutineLastRun.self, from: data)
+        case "RoomRoutine": _ = try d.decode(RoomRoutine.self, from: data)
+        case "RoomRoutines": _ = try d.decode(RoomRoutines.self, from: data)
+        case "RoomRoutineAnswer": _ = try d.decode(RoomRoutineAnswer.self, from: data)
+        case "RoomRoutineRun": _ = try d.decode(RoomRoutineRun.self, from: data)
+        case "RoomRoutineRuns": _ = try d.decode(RoomRoutineRuns.self, from: data)
         case "HelloParams": _ = try d.decode(HelloParams.self, from: data)
         case "KithInfoParams": _ = try d.decode(KithInfoParams.self, from: data)
         case "StartChatParams": _ = try d.decode(StartChatParams.self, from: data)
@@ -4104,6 +4459,8 @@ extension HostContract {
         case "UnregisterDeviceParams": _ = try d.decode(UnregisterDeviceParams.self, from: data)
         case "UploadParams": _ = try d.decode(UploadParams.self, from: data)
         case "ReadUploadParams": _ = try d.decode(ReadUploadParams.self, from: data)
+        case "ReadFileParams": _ = try d.decode(ReadFileParams.self, from: data)
+        case "CatchUpParams": _ = try d.decode(CatchUpParams.self, from: data)
         case "ReactParams": _ = try d.decode(ReactParams.self, from: data)
         case "RespondPermissionParams": _ = try d.decode(RespondPermissionParams.self, from: data)
         case "EditHandoffParams": _ = try d.decode(EditHandoffParams.self, from: data)
@@ -4191,6 +4548,14 @@ extension HostContract {
         case "MyAccountDisconnectParams": _ = try d.decode(MyAccountDisconnectParams.self, from: data)
         case "GuestAccountsParams": _ = try d.decode(GuestAccountsParams.self, from: data)
         case "SetGuestAccountsParams": _ = try d.decode(SetGuestAccountsParams.self, from: data)
+        case "GuestRoutinesParams": _ = try d.decode(GuestRoutinesParams.self, from: data)
+        case "SetGuestRoutinesParams": _ = try d.decode(SetGuestRoutinesParams.self, from: data)
+        case "SetRoomRoleParams": _ = try d.decode(SetRoomRoleParams.self, from: data)
+        case "RoomRolesParams": _ = try d.decode(RoomRolesParams.self, from: data)
+        case "RoomRoutinesParams": _ = try d.decode(RoomRoutinesParams.self, from: data)
+        case "RoomRoutineSaveParams": _ = try d.decode(RoomRoutineSaveParams.self, from: data)
+        case "RoomRoutineParams": _ = try d.decode(RoomRoutineParams.self, from: data)
+        case "RoomRoutineRunsParams": _ = try d.decode(RoomRoutineRunsParams.self, from: data)
         default: return false
         }
         return true

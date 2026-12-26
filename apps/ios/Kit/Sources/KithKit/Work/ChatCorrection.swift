@@ -1,22 +1,7 @@
 import Foundation
 
-/// Visible instructions only. Access and approval rules still belong to the host.
-public enum ChatIntent: String, CaseIterable, Sendable {
-    case ask = "Ask", plan = "Plan", team = "Team"
-
-    public var instruction: String {
-        switch self {
-        case .ask: ""
-        case .plan: "Propose a plan first. Do not execute it or change files. Wait for my approval."
-        case .team: "Propose a team for this goal. Include a lead, roles, dependencies and how to verify the result. Wait for my approval before delegating or making changes."
-        }
-    }
-
-    public func compose(_ text: String) -> String {
-        guard self != .ask, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
-        return instruction + "\n\n" + text
-    }
-
+/// The message a correction (steer) lands on: the latest sent user message in the thread.
+public enum ChatCorrection {
     public static func target(_ entries: [Entry], thread: String?) -> String? {
         entries.last { $0.kind == "user" && $0.data.status == "sent" && ($0.isTask ? $0.id : $0.threadId) == thread }?.id
     }

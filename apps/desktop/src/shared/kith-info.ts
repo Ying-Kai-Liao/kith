@@ -223,9 +223,11 @@ export function parseKithInfoResult(raw: unknown): KithInfoResult {
 /** One entry of the grants ledger (`accessLedger`, serve/docs/bot-info.md): `person` may `kind` `target` on `agent` in
  *  every run, until it is removed. read/write/domain are an escape card's "always" (a folder, a website); service is a
  *  person's own account for a service (`target` is its profile). `key` is kith-auth's for this entry, what `removeGrant`
- *  takes. `since` is null for one kith-auth kept no time for. */
+ *  takes. `since` is null for one kith-auth kept no time for. `approvedBy` is `package` for a website the agent's own
+ *  package declares; anything else (the owner, a person, null for an old entry) is a yes someone gave. */
 export interface AccessGrant {
   key: string; kind: 'read' | 'write' | 'domain' | 'service'; agent: string; person: string; name: string; target: string; since: number | null
+  approvedBy: string | null
 }
 
 const GRANT_KINDS = ['read', 'write', 'domain', 'service'] as const
@@ -238,9 +240,12 @@ export function parseAccessLedger(raw: unknown): AccessGrant[] {
     const person = str(g.person)
     const target = str(g.target)
     if (!kind || !key || !person || !target) return []
-    return [{ key, kind, agent: str(g.agent) ?? '', person, name: str(g.name) ?? '', target, since: num(g.since) }]
+    return [{ key, kind, agent: str(g.agent) ?? '', person, name: str(g.name) ?? '', target, since: num(g.since), approvedBy: str(g.approved_by) }]
   })
 }
+
+/** `addGuestSite`'s answer: the ledger row it made, or null when it is not one. */
+export const parseAddedSite = (raw: unknown): AccessGrant | null => parseAccessLedger({ grants: [isObject(raw) ? raw.added : null] })[0] ?? null
 
 /** What a grant lets them do, in words: "Read ~/docs", "Read and write ~/notes", "Connect to pypi.org", "Use notion/sam". */
 export function accessGrantText(g: Pick<AccessGrant, 'kind' | 'target'>): string {

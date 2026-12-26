@@ -12,7 +12,10 @@
 \*   Seat     launch/room.rs seat: a row answer is read as is; a refused answer with a room block is: her own turn ->
 \*            refused; the owner's turn under keep -> left out of the meet (Skip); else (drop, or another person's turn)
 \*            the reader's row.
-\*   Launch   launch/room.rs launch_answer + room_grant_in: the author must be in the basis; any refusal refuses the
+\*   Nobody   launch/room.rs Asked::Nobody (KITH_ROOM_AUTHOR=*, 2026-12-23, group routines): the author need not be in the
+\*            basis, every seat is judged as another person's turn (never her own, never the owner's Skip), and no
+\*            person's cap is read (the owner pays; caps are not modelled here).
+\*   Launch   launch/room.rs launch_answer + room_grant_in: the author must be in the basis (Nobody excepted); any refusal refuses the
 \*            launch; no row left -> owner_basis (acceptEdits, trusted, nothing read beyond the box, no env/jobs/doors);
 \*            the meet (rank min, trusted/jobs/doors/beyond AND, env always empty); a Skip clears jobs and doors.
 \*   Rooms    authority/rooms.rs: room_grant/--rm, agent_groups; a grant is kept under the first id (first_id), so a
@@ -34,9 +37,13 @@ CONSTANTS People,
           Renames,   \* whether a rename may happen (FALSE: the ids never differ)
           Mode       \* "design" | "code" | "answerid" | "grantfirst" | "revokedeletes" | "nograntcheck"
                      \* | "keepowner" | "dropignored" | "keepdoors"
+                     \* | "nobodyowner" (a scheduled run launched with the owner as its author)
 
 Owner == "owner"
-Authors == {Owner} \cup People
+\* KITH_ROOM_AUTHOR=* (launch/room.rs NOBODY): a scheduled run nobody seated asked for. Never a person's id (launch_answer
+\* refuses it among the people), so it is its own author, not in `People`.
+Nobody == "*"
+Authors == {Owner, Nobody} \cup People
 
 VARIABLES row, inroom, granted, drop, revoked, renamed, snap, dirty
 vars == <<row, inroom, granted, drop, revoked, renamed, snap, dirty>>
@@ -78,7 +85,7 @@ Seat(p, a, Gr) ==
   LET ans == Answer(p, Gr) IN
   CASE ans.kind = "refused" -> [k |-> "refuse", g |-> Reader]
     [] ans.kind = "row"     -> [k |-> "row",    g |-> ans.g]
-    [] a # Owner /\ Match(p, a) -> [k |-> "refuse", g |-> Reader]   \* her own turn needs the grant
+    [] a \notin {Owner, Nobody} /\ Match(p, a) -> [k |-> "refuse", g |-> Reader]   \* her own turn needs the grant
     [] a = Owner /\ ~DropOn     -> [k |-> "skip",   g |-> Reader]   \* keep: out of the meet, still in the members
     [] OTHER                    -> [k |-> "row",    g |-> Reader]   \* drop, or another person's turn: the reader
 
@@ -91,8 +98,9 @@ Meet(S) == G("room", Min({r.rank : r \in S}),
 Refused == [ok |-> FALSE, g |-> Reader]
 
 \* The launch of a turn of the room started by a (Owner, or a person by their stay id), with grants Gr.
-LaunchG(a, Gr) ==
-  IF Seated = {} \/ (a # Owner /\ a \notin Seated) THEN Refused   \* no basis / the author is not in the room
+LaunchG(a0, Gr) ==
+  LET a == IF Mode = "nobodyowner" /\ a0 = Nobody THEN Owner ELSE a0 IN   \* nobodyowner: the author left unset, so Kai
+  IF Seated = {} \/ (a \notin {Owner, Nobody} /\ a \notin Seated) THEN Refused   \* no basis / the author is not in the room
   ELSE LET seats == {Seat(p, a, Gr) : p \in Seated}
            rows  == {s.g : s \in {x \in seats : x.k = "row"}}
            skip  == \E s \in seats : s.k = "skip"
@@ -169,6 +177,11 @@ KeepRoomShaped == \A a \in Authors : Launch(a).ok =>
 DropNarrows == (drop /\ \E p \in People : NonHolder(p)) => (Launch(Owner).ok => Le(Launch(Owner).g, Reader))
 \* A turn another person started narrows by the non-holder's reader row, keep or drop.
 PersonTurnNarrows == \A a \in People : ((\E p \in People \ {a} : NonHolder(p)) /\ Launch(a).ok) => Le(Launch(a).g, Reader)
+\* A run nobody seated asked for is never wider than a seated person's own turn, and with someone seated who lacks the agent
+\* it is the reader's at most (never skipped the way the owner's turn under keep skips them).
+NobodyNarrows == (Launch(Nobody).ok /\ Seated # {}) =>
+  /\ \A p \in Seated : Launch(p).ok => Le(Launch(Nobody).g, Launch(p).g)
+  /\ ((\E q \in People : NonHolder(q)) => Le(Launch(Nobody).g, Reader))
 \* Positive control: keep with only ungranted non-holders seated runs the owner's turn at the owner's room level.
 KeepRuns == (~drop /\ Seated # {} /\ \A p \in Seated : NonHolder(p) /\ p \notin granted)
               => Launch(Owner).ok /\ Launch(Owner).g = OwnerBasis

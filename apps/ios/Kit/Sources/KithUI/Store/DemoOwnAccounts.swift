@@ -42,6 +42,7 @@ extension DemoScreens {
         guard let name, name.hasPrefix("invitee-accounts-") else { return nil }
         let kind = String(name.dropFirst("invitee-accounts-".count))
         let allowed = [HostContract.OwnAccountAgent(agent: "designer", allowed: true), .init(agent: "product-lead", allowed: true)]
+        let off = [HostContract.OwnAccountAgent(agent: "designer", allowed: false), .init(agent: "product-lead", allowed: false)]
         var accounts: [HostContract.OwnAccount] = []
         var agents = allowed
         var page: OwnService?
@@ -64,6 +65,13 @@ extension DemoScreens {
         case "off": accounts = [account(.connected)]; agents = [.init(agent: "designer", allowed: false), .init(agent: "product-lead", allowed: true)]
         case "page": accounts = [account(.connected, using: ["designer"])]; agents = [allowed[0], .init(agent: "product-lead", allowed: false)]; page = .googleDrive
         case "page-signedout": accounts = [account(.signedOut, using: ["designer"])]; agents = [allowed[0], .init(agent: "product-lead", allowed: false)]; page = .googleDrive
+        case "page-connecting": accounts = [account(.connecting)]; page = .googleDrive
+        case "page-failed": accounts = [account(.failed)]; page = .googleDrive
+        case "page-missing": page = .googleDrive
+        case "page-off": accounts = [account(.connected, using: ["designer"])]; agents = off; page = .googleDrive
+        case "you-connecting": accounts = [account(.connecting)]
+        case "you-signedout": accounts = [account(.signedOut, using: ["designer"])]
+        case "you-off": accounts = [account(.connected, using: ["designer"])]; agents = off
         default: accounts = [account(.connected, using: ["designer"])]
         }
         let host = DemoOwnAccountsHost(accounts: accounts, agents: agents)
@@ -78,7 +86,7 @@ extension DemoScreens {
 
     @MainActor
     public static var guestAccounts: GuestAccountsModel? {
-        guard let name, name.hasPrefix("share-accounts-") || name == "person-accounts" else { return nil }
+        guard let name, name.hasPrefix("share-accounts-") || name.hasPrefix("share-routines-") || name == "person-accounts" else { return nil }
         return GuestAccountsModel(host: DemoOwnAccountsHost(), shares: demoGuestShares.shares)
     }
 }

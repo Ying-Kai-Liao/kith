@@ -27,7 +27,8 @@ import Testing
         AccessGrant(key: "2", kind: "domain", person: "jo", target: "pypi.org"),
         AccessGrant(key: "3", kind: "service", person: "sam", name: "Sam", target: "notion/sam"),
         AccessGrant(key: "4", kind: "read", person: "jo", name: "Jo", target: "~/x"),
-        AccessGrant(key: "5", kind: "domain", person: "*", target: "example.com"),
+        AccessGrant(key: "5", kind: "read", person: "*", target: "~/shared"),
+        AccessGrant(key: "6", kind: "domain", person: "*", target: "example.com"),
     ]
     let people = AccessTab.people(grants)
     #expect(people.map(\.id) == ["sam", "jo", "*"])
@@ -75,4 +76,73 @@ import Testing
     #expect(AccessTab.isUnavailable(HostError.http(400, "Unknown method")))
     #expect(!AccessTab.isUnavailable(HostError.http(500, "boom")))
     #expect(!AccessTab.isUnavailable(HostError.unreachable))
+}
+
+@Test func websitesForEveryoneLeavePeopleAndASitesOfOnePersonStays() {
+    let grants = [
+        AccessGrant(key: "1", kind: "domain", person: "*", target: "example.org"),
+        AccessGrant(key: "2", kind: "domain", person: "sam", name: "Sam", target: "example.com"),
+    ]
+    #expect(AccessTab.websites(grants).map(\.key) == ["1"])
+    #expect(AccessTab.people(grants).map(\.name) == ["Sam"])
+    #expect(AccessTab.people([grants[0]]).isEmpty)
+}
+
+@Test func someoneTheAgentIsSharedWithIsListedEvenWithNoGrant() throws {
+    let answer = try JSONDecoder().decode(AgentPeople.self, from: Data(
+        #"{"agent":"coder","month":"2026-12","people":{},"budgets":{"sam":null,"jo":20}}"#.utf8))
+    #expect(AccessTab.shared(answer) == ["jo", "sam"])
+    #expect(AccessTab.shared(nil).isEmpty)
+    let grants = [AccessGrant(key: "1", kind: "read", person: "sam", name: "Sam", target: "~/docs")]
+    let people = AccessTab.people(grants, shared: AccessTab.shared(answer)) { $0 == "jo" ? "Jo" : nil }
+    #expect(people.map(\.name) == ["Sam", "Jo"])
+    #expect(people[1].grants.isEmpty)
+    #expect(AccessTab.people([], shared: ["kim"]).map(\.name) == ["kim"])
+}
+
+@Test func websitesShowOnceSharedOrTheOwnerAddedOne() throws {
+    let own = AccessGrant(key: "1", kind: "domain", person: "*", target: "example.org", approvedBy: "owner")
+    let unmarked = AccessGrant(key: "2", kind: "domain", person: "*", target: "example.net")
+    let packaged = AccessGrant(key: "3", kind: "domain", person: "*", target: "example.com", approvedBy: "package")
+    let shared = try JSONDecoder().decode(AgentPeople.self, from: Data(
+        #"{"agent":"coder","month":"2026-12","people":{},"budgets":{"sam":null}}"#.utf8))
+    #expect(AccessTab.showsWebsites([own], people: nil))
+    #expect(AccessTab.showsWebsites([unmarked], people: nil))
+    #expect(!AccessTab.showsWebsites([packaged], people: nil))
+    #expect(!AccessTab.showsWebsites([], people: nil))
+    #expect(AccessTab.showsWebsites([packaged], people: shared))
+    #expect(AccessTab.showsWebsites([], people: shared))
+}
+
+@Test func theLedgerKeepsWhoApprovedARow() throws {
+    let json = Data(#"""
+    {"grants":[{"key":"a","kind":"domain","person":"*","target":"example.org","approved_by":"package"},
+               {"key":"b","kind":"domain","person":"*","target":"example.net","approved_by":null},
+               {"key":"c","kind":"domain","person":"*","target":"example.com"}]}
+    """#.utf8)
+    let rows = try JSONDecoder().decode(AccessLedger.self, from: json).grants
+    #expect(rows.map(\.isFromPackage) == [true, false, false])
+    let added = try JSONDecoder().decode(AccessLedger.Added.self, from: Data(
+        #"{"added":{"key":"d","kind":"domain","person":"*","target":"example.org","approved_by":"owner"}}"#.utf8))
+    #expect(added.added?.approvedBy == "owner")
+}
+
+@Test func aTypedAddressOrALinkGivesItsHost() {
+    #expect(Websites.host(in: "example.org") == "example.org")
+    #expect(Websites.host(in: "  Docs.Example.org. ") == "docs.example.org")
+    #expect(Websites.host(in: "https://docs.example.org/a/b?c=1") == "docs.example.org")
+    #expect(Websites.host(in: "docs.example.org/page") == "docs.example.org")
+    for bad in ["", "example", "two words.org", "*.example.org", "example..org", "ftp://example.org", "me@example.org", "example.org:80"] {
+        #expect(Websites.host(in: bad) == nil, "\(bad)")
+    }
+}
+
+@Test func theAddButtonNamesTheHostReadFromALink() {
+    #expect(Websites.addButton("") == "Add")
+    #expect(Websites.addButton("Example.org") == "Add")
+    #expect(Websites.addButton("https://docs.example.org/x") == "Add docs.example.org")
+    let grants = [AccessGrant(key: "1", kind: "domain", person: "*", target: "example.org"),
+                  AccessGrant(key: "2", kind: "domain", person: "sam", target: "example.com")]
+    #expect(Websites.isListed("Example.org", in: grants))
+    #expect(!Websites.isListed("example.com", in: grants))
 }

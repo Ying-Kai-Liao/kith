@@ -61,12 +61,20 @@ impl Store {
         st.query_map([bot_id], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
-    /// The room is gone: its points go with it, and its people's stays, so a room made again under the same id starts
-    /// with nobody in it.
+    /// The room is gone: its points go with it, and its people's stays, its roles and its group routines with their runs (queued
+    /// ones included, so none starts after), in one transaction, so a room made again under the same id starts with nobody in it.
     pub fn drop_room(&self, room: &str) -> Result<()> {
         let c = self.db.locked();
-        c.execute("DELETE FROM room_bots WHERE room = ?1", [room])?;
-        c.execute("DELETE FROM room_people WHERE room = ?1", [room])?;
+        let tx = c.unchecked_transaction()?;
+        tx.execute("DELETE FROM room_bots WHERE room = ?1", [room])?;
+        tx.execute("DELETE FROM room_people WHERE room = ?1", [room])?;
+        tx.execute("DELETE FROM room_roles WHERE room = ?1", [room])?;
+        tx.execute(
+            "DELETE FROM room_routine_runs WHERE routine IN (SELECT id FROM room_routines WHERE room = ?1)",
+            [room],
+        )?;
+        tx.execute("DELETE FROM room_routines WHERE room = ?1", [room])?;
+        tx.commit()?;
         Ok(())
     }
 

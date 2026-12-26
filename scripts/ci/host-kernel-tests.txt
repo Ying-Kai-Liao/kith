@@ -26,14 +26,20 @@ src/api/access_core_tests.rs	api::access_core_tests::
 src/api/core_revokes_tests.rs	api::core_revokes_tests::
 src/api/bot_guests_tests.rs	api::bot_guests_tests::
 src/api/room_people_tests.rs	api::room_people_tests::
+src/api/room_roles_tests.rs	api::room_roles_tests::
+src/room_routines/tests.rs	room_routines::tests::
+src/api/guest_routines_tests.rs	api::guest_routines_tests::
 src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/member_work_tests.rs	api::member_work_tests::
 src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
 src/api/room_facts_tests.rs	api::room_facts_tests::
 src/api/group_project_tests.rs	api::group_project_tests::
 src/api/welcome_tests.rs	api::welcome_tests::
+src/api/guest_files_tests.rs	api::guest_files_tests::
 src/api/room_files_tests.rs	api::room_files_tests::
+src/api/upload_errors_tests.rs	api::upload_errors_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
+src/api/catch_up_tests.rs	api::catch_up_tests::
 src/api/room_hold_tests.rs	api::room_hold_tests::
 src/api/room_invite_tests.rs	api::room_invite_tests::
 src/api/room_turn_tests.rs	api::room_turn_tests::
@@ -55,12 +61,14 @@ src/api/people_tests.rs	api::people_tests::
 src/api/proof_tests.rs	api::proof_tests::
 src/api/push_tests.rs	api::push_tests::
 src/api/invite_proof_tests.rs	api::invite_proof_tests::
+src/api/invite_undo_tests.rs	api::invite_undo_tests::
 src/api/share_tests.rs	api::share_tests::
 src/api/leave_tests.rs	api::leave_tests::
 src/api/contract_tests.rs	api::contract_tests::
 src/remote/peers.rs	remote::peers::tests::
 src/api/room_secrets_props.rs	api::room_secrets_props::
 src/api/connector_access_tests.rs	api::connector_access_tests::
+src/run_outbox/person_rig_tests.rs	run_outbox::person_rig_tests::
 # Reach kith-wake through production code (cards::resume), found by tracing kernel/bin during the full host-test run
 # (344 tests across 25 modules; these two were the ones the static check missed). Re-trace when wake gains a caller.
 src/cards/session_tests.rs	cards::session_tests::
@@ -69,6 +77,7 @@ src/detached/sched_turn_e2e_tests.rs	detached::sched_turn_e2e_tests::
 # Drive the writer lock the kernel's `kith --direct` shares (a real kith-stub on <machine>/core/locks): a kernel change to the lock or its
 # claim protocol must still pass the host's Writer-mode turns (P7b).
 src/agent/bot/writer_tests.rs	agent::bot::writer::tests::
+src/agent/bot/writer_cross_engine_tests.rs	agent::bot::writer::tests::cross_engine_tests::
 src/terminal/core_writer_tests.rs	terminal::core_writer::tests::
 src/api/native_guard_tests.rs	api::native_guard_tests::
 src/chat/group.rs	chat::group::tests::
@@ -84,5 +93,7 @@ src/api/migrate_core_tests.rs	api::migrate_core_tests::
 src/api/my_accounts_tests.rs	api::my_accounts_tests::
 src/agent/bot/writer_source_tests.rs	agent::bot::writer_turn::source_tests::
 src/runauth/ask_agent.rs	runauth::ask_agent::tests::
+src/runauth/person_routines_tests.rs	runauth::person_routines::tests::
+src/api/room_member_controls_tests.rs	api::room_member_controls_tests::
 # Runs kith agents on the stand-in kernel (tests/fixtures/kernel_agents.py).
 src/agent/bot/expiry_tests.rs	agent::bot::expiry_tests::

@@ -207,6 +207,7 @@ impl Store {
              (SELECT invite_id FROM invites WHERE person_id = ?1 UNION SELECT invite_id FROM suspended_invites WHERE person_id = ?1)",
             [person],
         )?;
+        tx.execute("DELETE FROM invite_made WHERE person_id = ?1", [person])?;
         for table in ["suspended_devices", "suspended_memberships", "suspended_invites", "memberships", "invites"] {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }
@@ -228,8 +229,9 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;
-        let rate = format!("{}{person}@", crate::market::composio::guest::RATE);
-        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [rate])?;
+        for prefix in [crate::market::composio::guest::RATE, crate::market::composio::guest::FAILED] {
+            tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [format!("{prefix}{person}@")])?;
+        }
         tx.commit()?;
         Ok(open)
     }

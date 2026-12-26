@@ -181,9 +181,11 @@ impl Hub {
             Cmd::CardExpired { ref entry_id } => {
                 self.each_actor(bot_id, |_| true, || Cmd::CardExpired { entry_id: entry_id.clone() })
             }
-            Cmd::CancelGroup { chat } => {
-                self.each_actor(bot_id, |home| home.chat == chat, || Cmd::CancelGroup { chat: chat.clone() })
-            }
+            Cmd::CancelGroup { chat, only } => self.each_actor(
+                bot_id,
+                |home| home.chat == chat,
+                || Cmd::CancelGroup { chat: chat.clone(), only: only.clone() },
+            ),
             Cmd::Stop => {
                 crate::cards::resume::stopped_bot(self, bot_id);
                 self.each_actor(bot_id, |_| true, || Cmd::Stop)

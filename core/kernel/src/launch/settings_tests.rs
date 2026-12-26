@@ -550,6 +550,189 @@ fn guest_work_dir_is_never_the_home_folder() {
     );
 }
 
+/// A run started in `cwd` (from the tree's root) with the Kith folder spelled `kith` and the home folder `home`:
+/// (where it works, whether it was told that was too wide, the person's files folder).
+#[cfg(unix)]
+fn started_in(t: &Tree, owner: bool, kith: &str, cwd: &str, home: &str) -> (String, bool, String) {
+    let (out, files) = launched_in(t, owner, kith, cwd, home, "", &[]);
+    let wide = out
+        .warnings
+        .iter()
+        .any(|w| w.contains("wider than a guest may read"));
+    (out.cwd, wide, files)
+}
+
+/// [`started_in`] for a run given `project` (its folders: `project_dirs`), as the host names it with `-p`; `cwd` is that
+/// project's. A person's run is in their own 1:1. Returns what was built and the person's files folder.
+#[cfg(unix)]
+fn launched_in(
+    t: &Tree,
+    owner: bool,
+    kith: &str,
+    cwd: &str,
+    home: &str,
+    project: &str,
+    project_dirs: &[String],
+) -> (settings::Output, String) {
+    let root = t.root.clone();
+    let spelled = root.join(kith);
+    let env = |k: &str| match k {
+        "KITH_HOME" => Some(spelled.to_string_lossy().into_owned()),
+        "KITH_STATE" => Some(spelled.join("state").to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let home = root.join(home);
+    let kernel = root.join("kernel");
+    let p = paths::paths(&home, &kernel, &env);
+    let src_pkg = spelled.join("agents/echo/role");
+    let member = if owner {
+        Member::owner()
+    } else {
+        t.guest("sam", "default")
+    };
+    let files = settings::Folders::new(&p, &src_pkg, "echo", &member);
+    settings::prepare_folders(&p, &files, &member).unwrap();
+    let cwd = root.join(cwd).to_string_lossy().into_owned();
+    let run_env = |k: &str| match k {
+        "KITH_ROOM" if !project.is_empty() => Some("1:1:echo:sam".to_owned()),
+        "KITH_PERSON" if !project.is_empty() => Some("sam".to_owned()),
+        _ => None,
+    };
+    let out = settings::build(&Input {
+        agent: "echo",
+        paths: &p,
+        kernel: &kernel,
+        src_pkg: &src_pkg,
+        pkg: &src_pkg,
+        member: &member,
+        claude: true,
+        caller_mode: "",
+        project,
+        folder_project: Ok(project),
+        project_dirs,
+        cwd: &cwd,
+        user_home: &home,
+        kith_bin: Some("/usr/local/bin/kith"),
+        fence_bin: Some("/usr/local/bin/kith"),
+        ledger_bin: None,
+        cost_bin: None,
+        permit_bin: None,
+        threads_bin: None,
+        plugins_json: "[]",
+        owner_terminal: false,
+        owner_via_terminal: false,
+        typed_bypass: false,
+        api_helper: "",
+        once_id: "x",
+        developer_dir: "",
+        ctmp: "",
+        claude_version: Some("2.1.309"),
+        guest_domains: Ok(&[]),
+        windows: false,
+        env: &run_env,
+    })
+    .unwrap();
+    (out, files.files)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_hide_that_a_guests_work_dir_is_too_wide() {
+    let t = Tree::new();
+    t.put("kith-old/README.md", "old\n");
+    t.put("work/site/README.md", "site\n");
+    let link = |to: &str, name: &str| {
+        std::os::unix::fs::symlink(t.root.join(to), t.root.join(name)).unwrap();
+    };
+    link("kith", "linked");
+    link(".", "above");
+    link("home", "homelink");
+    link("kith-old", "linked-old");
+    let at = |p: &str| t.root.join(p).to_string_lossy().into_owned();
+
+    for (kith, cwd) in [
+        ("linked", "kith"), // the Kith folder through a link, the work dir by its real path
+        ("kith", "linked"), // the reverse: a link to the work dir itself
+        ("kith", "above"),  // a link to a folder that holds it
+        ("kith", "homelink"), // the home folder through a link
+    ] {
+        let (got, wide, files) = started_in(&t, false, kith, cwd, "home");
+        assert_eq!((got, wide), (files, true), "{kith} {cwd}");
+    }
+
+    // a similar name, and an ordinary project leave the run where it was
+    for (kith, cwd) in [
+        ("kith", "kith-old"),
+        ("linked", "kith-old"),
+        ("linked", "work/site"),
+        ("kith", "linked-old"),
+    ] {
+        let (got, wide, _) = started_in(&t, false, kith, cwd, "home");
+        assert_eq!((got, wide), (at(cwd), false), "{kith} {cwd}");
+    }
+
+    // their own files folder under another spelling stays as spelled, without a warning
+    let own = "kith/agents/echo/files/people/sam";
+    let (got, wide, _) = started_in(&t, false, "linked", own, "home");
+    assert_eq!((got, wide), (at(own), false));
+
+    for (kith, cwd) in [("linked", "kith"), ("kith", "linked")] {
+        let (got, wide, _) = started_in(&t, true, kith, cwd, "home");
+        assert_eq!((got, wide), (at(cwd), false), "owner {kith} {cwd}");
+    }
+
+    // the folder the home folder lies in: neither the Kith folder nor anything the run is given is under it
+    t.put("people/me/README.md", "me\n");
+    link("people", "linked-people");
+    for cwd in ["people", "linked-people"] {
+        let (got, wide, files) = started_in(&t, false, "kith", cwd, "people/me");
+        assert_eq!((got, wide), (files, true), "{cwd}");
+    }
+}
+
+/// A project the guest was given may be the repo that holds the agent folders: their run still does not work there.
+/// This reads the lists the sandbox is given; `kith-guest-sandbox-check` tries the same paths for real.
+#[cfg(unix)]
+#[test]
+fn a_granted_project_that_holds_the_agent_folders_is_closed_by_the_lists() {
+    let t = Tree::new();
+    t.put("kith/agents/other/files/report.md", "other\n");
+    t.put("kith/state/secrets/key", "dummy\n");
+    std::os::unix::fs::symlink(t.root.join("kith"), t.root.join("linked")).unwrap();
+    let repo = t.root.join("kith").to_string_lossy().into_owned();
+    let dirs = [repo.clone()];
+    let (out, files) = launched_in(&t, false, "linked", "kith", "home", "dev", &dirs);
+    assert_eq!(out.cwd, files);
+
+    let s = out.settings.expect("claude settings");
+    let listed = |name: &str| -> Vec<String> {
+        s["sandbox"]["filesystem"][name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The entries as written: both spellings of a folder are listed, and following `/var` would open the whole tree.
+    let under = |list: &[String], rel: &str| {
+        let path = t.root.join("kith").join(rel);
+        list.iter().any(|x| x != "/" && path.starts_with(x))
+    };
+    let (read, write) = (listed("allowRead"), listed("allowWrite"));
+    for rel in [
+        "agents/other/memory/MEMORY.md",
+        "agents/other/files/report.md",
+        "agents/echo/files/people/ann/note.md",
+        "state/user.md",
+        "state/secrets/key",
+    ] {
+        assert!(!under(&read, rel), "read {rel}: {read:?}");
+        assert!(!under(&write, rel), "write {rel}: {write:?}");
+    }
+    let own = "agents/echo/files/people/sam/own.txt";
+    assert!(under(&read, own) && under(&write, own));
+}
+
 /// A guest's run in a group room, its cwd the project's folder: (cwd, warnings, `add_dirs`, their files folder).
 fn guest_in_project(
     t: &Tree,
@@ -1436,6 +1619,8 @@ fn the_owner_writes_the_folder_of_its_inbox_and_a_guest_never_does() {
     assert!(open.add_dirs.contains(&inbox), "{:?}", open.add_dirs);
     // A guest: not in its folders, rules or sandbox.
     let g = t.settings(&t.guest("sam", "default"), "").unwrap();
+    // No box, so none of the box's settings either (its uv folders): a guest keeps `kernel/lib/guest-env.sh`.
+    assert!(g.codex_box.is_none());
     assert!(!g.add_dirs.contains(&inbox), "{:?}", g.add_dirs);
     assert!(!g.settings.unwrap().to_string().contains("icloud"));
     // The home folder itself, a folder that holds it, a folder of kith's, and one that does not exist add nothing.
@@ -1501,6 +1686,96 @@ fn read_write(s: &Value, dir: &str) -> (bool, bool) {
         strs(&f["allowRead"]).iter().any(|p| p == dir),
         strs(&f["allowWrite"]).iter().any(within) || allowed_edit,
     )
+}
+
+/// The launch is in the 1:1 chat `room` and the host names `folders` as that chat's attached files.
+fn name_chat_files(t: &mut Tree, room: &str, folders: &[String]) {
+    t.env = vec![
+        ("KITH_ROOM", room.to_owned()),
+        ("KITH_CHAT_FILES", folders.join("\n")),
+    ];
+}
+
+#[test]
+fn a_boxed_run_in_its_own_chat_reads_the_named_files_and_no_mode_writes_them() {
+    let mut t = Tree::new();
+    let dirs = [upload(&t, "c1", UPLOAD), upload(&t, "c1", UPLOAD_2)];
+    let other = upload(&t, "c1", "2a2b3c4d-0000-4000-8000-000000000003");
+    name_chat_files(&mut t, "1:1:echo:sam", &dirs);
+    let uploads = real(&t, "data/bots/c1/uploads");
+    for mode in ["default", "acceptEdits"] {
+        let s = sandbox(&t, mode);
+        let deny = strs(&s["permissions"]["deny"]);
+        for dir in &dirs {
+            assert_eq!(read_write(&s, dir), (true, false), "{mode} {dir}");
+            assert!(deny.contains(&format!("Edit(/{dir}/**)")), "{mode} {dir}");
+        }
+        assert_eq!(read_write(&s, &uploads), (false, false), "{mode}");
+        assert_eq!(read_write(&s, &other), (false, false), "{mode}");
+        let deny_write = strs(&s["sandbox"]["filesystem"]["denyWrite"]);
+        assert!(deny_write.contains(&uploads), "{mode} {deny_write:?}");
+        assert!(deny.contains(&format!("Edit(/{uploads}/**)")), "{mode}");
+    }
+}
+
+#[test]
+fn a_boxed_run_opens_no_chat_file_outside_its_own_chat() {
+    let mut t = Tree::new();
+    let good = upload(&t, "c1", UPLOAD);
+    let uploads = real(&t, "data/bots/c1/uploads");
+    for room in [
+        "1:1:echo:ann",
+        "1:1:echo:owner",
+        "1:1:other:sam",
+        "1:1:echo:sam:x",
+        "g1",
+        "c1",
+        "",
+    ] {
+        name_chat_files(&mut t, room, std::slice::from_ref(&good));
+        assert_eq!(
+            read_write(&sandbox(&t, "acceptEdits"), &good),
+            (false, false),
+            "{room}"
+        );
+    }
+    t.env = vec![("KITH_CHAT_FILES", good.clone())];
+    assert_eq!(
+        read_write(&sandbox(&t, "acceptEdits"), &good),
+        (false, false),
+        "no room"
+    );
+    // Not an upload folder of a chat: the upload folder itself, a link, a wrong shape.
+    let linked = format!("{uploads}/3a2b3c4d-0000-4000-8000-000000000004");
+    std::os::unix::fs::symlink(&good, &linked).unwrap();
+    t.put("data/bots/c1/uploads/not-an-id/a.txt", "a");
+    t.put(&format!("data/rooms/c1/uploads/{UPLOAD}/a.txt"), "a");
+    t.put(&format!("data/bots/c1/files/{UPLOAD}/a.txt"), "a");
+    for item in [
+        uploads.clone(),
+        linked.clone(),
+        format!("{linked}/"),
+        real(&t, "data/bots/c1/uploads/not-an-id"),
+        real(&t, &format!("data/rooms/c1/uploads/{UPLOAD}")),
+        real(&t, &format!("data/bots/c1/files/{UPLOAD}")),
+    ] {
+        name_chat_files(&mut t, "1:1:echo:sam", std::slice::from_ref(&item));
+        let s = sandbox(&t, "acceptEdits");
+        for dir in [&item, &uploads, &good] {
+            assert_eq!(read_write(&s, dir), (false, false), "{item}: {dir}");
+        }
+    }
+}
+
+#[test]
+fn the_owners_run_takes_no_chat_folder_from_the_environment() {
+    let mut t = Tree::new();
+    let dir = upload(&t, "c1", UPLOAD);
+    for room in ["1:1:echo:owner", "1:1:echo:"] {
+        name_chat_files(&mut t, room, std::slice::from_ref(&dir));
+        let out = t.settings(&Member::owner(), "").unwrap();
+        assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
+    }
 }
 
 #[test]
@@ -1601,4 +1876,38 @@ fn the_owners_run_takes_no_room_folder_from_the_environment() {
     name_files(&mut t, "r1", std::slice::from_ref(&dir));
     let out = t.settings(&Member::owner(), "").unwrap();
     assert!(!out.add_dirs.contains(&dir), "{:?}", out.add_dirs);
+}
+
+#[test]
+fn only_the_owners_own_run_keeps_claude_codes_git_block() {
+    let mut t = Tree::new();
+    t.put(
+        "kith/agents/echo/role/settings.json",
+        r#"{"includeGitInstructions": true, "env": {"A": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "0"}}"#,
+    );
+    let owner = t.settings(&Member::owner(), "").unwrap();
+    let s = owner.settings.unwrap();
+    assert!(!owner.isolated);
+    assert_eq!(s["includeGitInstructions"], json!(true));
+    assert_eq!(s["env"]["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], json!("0"));
+
+    let guest = t.settings(&t.guest("sam", "default"), "").unwrap();
+    let s = guest.settings.unwrap();
+    assert!(guest.isolated);
+    assert_eq!(s["includeGitInstructions"], json!(false));
+    assert_eq!(s["env"]["A"], json!("1"));
+    assert!(
+        s["env"]
+            .get("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS")
+            .is_none()
+    );
+
+    // With other people in the room the owner's run answers them.
+    t.env.push(("KITH_ROOM_MEMBERS", "sam".to_owned()));
+    let room = t.settings(&Member::owner(), "").unwrap();
+    assert!(room.isolated);
+    assert_eq!(
+        room.settings.unwrap()["includeGitInstructions"],
+        json!(false)
+    );
 }
