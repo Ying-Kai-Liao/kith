@@ -123,8 +123,8 @@ pub fn call(hub: &Hub, method: &str, b: &Value) -> Result<Value> {
             let undone = tidy::undo(&hqmem::open(&layout)?, &layout, &agent, run)?;
             tidy::reindex();
             hub.emit_bot(str_arg(b, "botId")?);
-            let refused: Vec<Value> = undone.refused.iter().map(|(f, why)| json!({"file": f, "reason": why})).collect();
-            json!({"restored": undone.restored, "refused": refused, "undone": undone.undone})
+            // `refused` is always empty (a blocked undo is an error), but installed apps decode it.
+            json!({"restored": undone.restored, "refused": [], "undone": undone.undone})
         }
         // Retags that tidying wants to make but that would add readers wait here for the person to answer (`asks`:
         // empty is the owner). "keep" leaves the note private; "approve" writes the wider tags as a tidy-up that
