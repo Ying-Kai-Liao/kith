@@ -268,6 +268,8 @@ extension BotStore {
     }
 
     public func retry(_ entry: Entry) {
+        // A held message is the host's row: removing it and sending again would send nothing, or a second copy.
+        guard entry.data.send == nil else { return }
         let files = unsentFiles(of: entry)
         guard stillHasFiles(files, of: entry) else { return }
         guard let text = entry.data.text, !text.isEmpty || !files.isEmpty else { return }
@@ -304,6 +306,7 @@ extension BotStore {
     }
 
     public func discard(_ entry: Entry) {
+        guard entry.data.send == nil else { return }
         if let nonce = entry.data.clientNonce { removeUnsentFiles(nonces: [nonce]) }
         entries[entry.botId]?.removeAll { $0.id == entry.id }
         scheduleSave()

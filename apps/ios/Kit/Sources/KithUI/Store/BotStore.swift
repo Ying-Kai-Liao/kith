@@ -191,6 +191,8 @@ public final class BotStore {
     var taskChoices: [String: Bool] = [:]
     /// Stop calls on their way, so a second tap sends nothing.
     var stopping = InFlight()
+    /// Held messages being sent again, by group: one call however many of its rows are tapped (`BotStore+HeldSend`).
+    var retryingSends = InFlight()
     /// Where each chat's one box sends: the task a card's (or a message's) Reply picked, or a new task. Unset, it goes
     /// on with the task the host would (`Tasks.continuing`).
     var taskTargets: [String: TaskTarget] = [:]

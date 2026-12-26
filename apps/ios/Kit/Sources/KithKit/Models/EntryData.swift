@@ -25,6 +25,9 @@ public struct EntryData: Codable, Hashable, Sendable {
     /// user: queued | sent | cancelled | failed · tool: pending | in_progress | completed | failed · permission: pending | answered | cancelled | expired
     public var status: String?
     public var clientNonce: String?
+    /// user, failed: the host lost this message before the agent surely had it, and takes `retrySend` for it. Nil on a
+    /// failed message of this phone's own, and from an older host.
+    public var send: EntryHeldSend?
     public var pasted: [String]?
     public var localDelivery: ChatDelivery?
     /// A local, unsent message only: it starts a new session, and the turns it gives a group. A resend needs both.
@@ -178,6 +181,20 @@ public struct EntryPrompter: Codable, Hashable, Sendable {
     public init(kind: String, name: String? = nil) {
         self.kind = kind
         self.name = name
+    }
+}
+
+/// Why the host holds a message (host `sendrec.rs`). `text` is the host's words, shown as they come; `state` is open and
+/// never switched on; the messages of one `group` go out again together.
+public struct EntryHeldSend: Codable, Hashable, Sendable {
+    public var state: String?
+    public var text: String
+    public var group: String
+
+    public init(state: String? = nil, text: String, group: String) {
+        self.state = state
+        self.text = text
+        self.group = group
     }
 }
 
