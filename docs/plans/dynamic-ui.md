@@ -116,7 +116,9 @@ section shows "Couldn't refresh · <time>".
 2. Waiting on you: the template's asks, tinted in the asking agent's colours (Kith adds the tint).
 3. The template's sections.
 4. Topics: the host's topic rows. Every project keeps these.
-5. A footer line: "<kind> template · <owner> fills it <when>".
+5. Files (`host:files`), when the project has any: the newest six, with all of them behind the header. Part of the
+   frame like Topics, not a template section; a plain page shows it under its topic list.
+6. A footer line: "<kind> template · <owner> fills it <when>".
 
 The project dock reads "Ask about <project>…". A project with no template keeps the plain topic list (v52 `p:`).
 

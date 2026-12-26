@@ -27,6 +27,7 @@ import type { KernelStatus } from '@shared/new-agent'
 import { FileDownloads } from './file-downloads'
 import { BotSync, sleep } from './bot-sync'
 import { FeedPosts } from './feed-posts'
+import { ProjectFiles } from './project-files'
 import { WorkProjects } from './work-projects'
 import { TopicRooms } from './topic-rooms'
 import { HeldRetries } from './held-retries'
@@ -57,6 +58,7 @@ export class BotStore extends BotSync {
 
   /** The owner's projects (Work, a project's page and its topics). */
   readonly workProjects = new WorkProjects(() => this.changed(), (op) => this.withLink(op))
+  readonly projectFiles: ProjectFiles = new ProjectFiles(this.computer.id, () => this.changed(), (op) => this.withLink(op))
 
   /** The owner's Feed posts (the Feed view). */
   readonly feedPosts = new FeedPosts(() => this.changed(), (op) => this.withLink(op))
@@ -64,7 +66,7 @@ export class BotStore extends BotSync {
   /** Retry on the messages the host held after a restart. */
   readonly heldRetries = new HeldRetries(() => this.changed(), (op) => this.withLink(op), (e) => this.upsert(e), (e) => this.allEntries(e.botId).find((x) => x.id === e.id), (message) => this.setError(message))
 
-  override retire() { this.fileDownloads.retire(); super.retire() }
+  override retire() { this.fileDownloads.retire(); this.projectFiles.retire(); super.retire() }
 
   private outgoingFiles = new Map<string, OutgoingFile[]>()
   /** The folder picked for a message that has not reached the host yet, so Resend keeps it. */
