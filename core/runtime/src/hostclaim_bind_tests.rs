@@ -427,3 +427,206 @@ fn the_revoke_the_basis_and_the_room_key_are_checked_before_anything_is_bound() 
     assert_eq!(r.bound("e1"), None);
     assert_eq!(r.count("SELECT count(*) FROM claims"), 0);
 }
+
+impl Rig {
+    /// `hostclaim.turn` with `rebind` and `replaces` as given (any JSON), the call's own error kept.
+    fn turn_replacing(
+        &mut self,
+        conversation: &str,
+        turn: i64,
+        session: &str,
+        rebind: Option<Value>,
+        replaces: Option<Value>,
+    ) -> crate::error::Result<Value> {
+        let mut ask = json!({"conversation": conversation, "turn": turn, "person": "", "revokeSeen": 0,
+            "cwd": "/work", "account": "claude", "sessionId": session, "home": self.m.join("home"),
+            "kernel": self.m.join("kernel"),
+            "env": {"KITH_MACHINE": self.m, "KITH_AGENTS": self.m.join("agents")}});
+        if let Some(v) = rebind {
+            ask["rebind"] = v;
+        }
+        if let Some(v) = replaces {
+            ask["replaces"] = v;
+        }
+        call_at(&mut self.core, "hostclaim.turn", &ask, MS)
+    }
+
+    /// A wake's turn on `conversation`, as the wake queue makes one (`source` is the core's own record of it).
+    fn wake(&mut self, conversation: &str) -> i64 {
+        let q = self.row(
+            "hostclaim.enqueue",
+            &json!({"conversation": conversation, "agent": "echo", "engine": "claude", "source": "wake",
+                    "person": "", "prompt": "[kith wake RUN]", "revokeSeen": 0}),
+        );
+        q["turn"].as_i64().unwrap_or_else(|| panic!("{q}"))
+    }
+}
+
+/// Each case of `rebind: true` with `replaces`: the session offered is accepted with nothing written, the one named is
+/// replaced, another one is refused with the current one, and no row inserts. A session another conversation holds is refused
+/// in every case.
+#[test]
+fn a_rebind_that_names_the_session_it_replaces_is_a_compare_and_set() {
+    let mut r = rig();
+    let (t, f) = (Some(json!(true)), |s: &str| Some(json!(s)));
+    bound_to(&mut r, "c1", "sa");
+    bound_to(&mut r, "c2", "sx");
+
+    // Bound to the offered session: accepted, nothing written, whatever it says it replaces.
+    let n = r.plain("c1");
+    let same = r.turn_replacing("c1", n, "sa", t.clone(), f("sz")).unwrap();
+    assert_eq!(same["session"], "sa", "{same}");
+    assert_eq!(same["fresh"], false, "{same}");
+    r.end(&same);
+
+    // Bound to another session than the one it replaces: refused with the current one, nothing written, no claim.
+    let n = r.plain("c1");
+    let lost = r.turn_replacing("c1", n, "sb", t.clone(), f("sz")).unwrap();
+    assert_eq!(lost["refused"], "session", "{lost}");
+    assert_eq!(lost["have"], "sa", "{lost}");
+    assert_eq!(r.bound("c1").as_deref(), Some("sa"));
+    assert_eq!(r.turn_state(n), "queued");
+
+    // The held-elsewhere check stays: c2 holds sx, so the rebind to it is refused even though c1 holds what it replaces.
+    let held = r.turn_replacing("c1", n, "sx", t.clone(), f("sa")).unwrap();
+    assert_eq!(held["refused"], "session", "{held}");
+    assert_eq!(held["have"], "sa", "{held}");
+    assert_eq!(r.bound("c1").as_deref(), Some("sa"));
+
+    // Bound to the session it replaces: rebound.
+    let moved = r.turn_replacing("c1", n, "sb", t.clone(), f("sa")).unwrap();
+    assert_eq!(moved["status"], "claimed", "{moved}");
+    assert_eq!(moved["session"], "sb", "{moved}");
+    assert_eq!(moved["fresh"], true, "{moved}");
+    assert_eq!(r.bound("c1").as_deref(), Some("sb"));
+    r.end(&moved);
+
+    // Nothing bound: inserted, and a session another conversation holds is refused with no `have`.
+    let n3 = r.plain("c3");
+    let none = r
+        .turn_replacing("c3", n3, "sx", t.clone(), f("sa"))
+        .unwrap();
+    assert_eq!(none["refused"], "session", "{none}");
+    assert!(none["have"].is_null(), "{none}");
+    let ins = r.turn_replacing("c3", n3, "sc", t, f("sa")).unwrap();
+    assert_eq!(ins["status"], "claimed", "{ins}");
+    assert_eq!(r.bound("c3").as_deref(), Some("sc"));
+}
+
+/// Two lanes of one room share one conversation. Both read the row (sa) and rebind to a session of their own: the first
+/// binding stands and the second is told what the conversation holds now, so it loads that session instead.
+#[test]
+fn two_lanes_rebinding_at_once_cannot_both_win() {
+    let mut r = rig();
+    bound_to(&mut r, "c1", "sa");
+    let (t1, t2) = (r.plain("c1"), r.plain("c1"));
+    let t = Some(json!(true));
+    let first = r
+        .turn_replacing("c1", t1, "s1", t.clone(), Some(json!("sa")))
+        .unwrap();
+    assert_eq!(first["session"], "s1", "{first}");
+    r.end(&first);
+    let second = r
+        .turn_replacing("c1", t2, "s2", t, Some(json!("sa")))
+        .unwrap();
+    assert_eq!(second["refused"], "session", "{second}");
+    assert_eq!(second["have"], "s1", "{second}");
+    assert_eq!(r.bound("c1").as_deref(), Some("s1"), "the first stands");
+    assert_eq!(r.turn_state(t2), "queued");
+}
+
+/// `replaces` is a string and goes only with `rebind: true`.
+#[test]
+fn replaces_that_is_not_a_string_or_has_no_rebind_true_is_a_bad_request() {
+    let mut r = rig();
+    let n = r.plain("c1");
+    for (rebind, replaces) in [
+        (Some(json!(true)), json!(7)),
+        (Some(json!(true)), json!(["sa"])),
+        (Some(json!(false)), json!("sa")),
+        (None, json!("sa")),
+    ] {
+        let err = r
+            .turn_replacing("c1", n, "sb", rebind.clone(), Some(replaces.clone()))
+            .expect_err(&format!("{rebind:?} {replaces}"));
+        assert!(matches!(err, crate::error::Error::BadParams(_)), "{err}");
+    }
+    assert_eq!(r.bound("c1"), None);
+    assert_eq!(r.count("SELECT count(*) FROM claims"), 0);
+}
+
+/// Without `replaces` an older host's calls answer as they did: `rebind: true` overwrites, `false` refuses, none keeps.
+#[test]
+fn older_host_calls_without_replaces_are_unchanged() {
+    let mut r = rig();
+    bound_to(&mut r, "c1", "sa");
+    let n = r.plain("c1");
+    let no = r
+        .turn_replacing("c1", n, "sb", Some(json!(false)), None)
+        .unwrap();
+    assert_eq!(no["have"], "sa", "{no}");
+    let keep = r.turn_replacing("c1", n, "sb", None, None).unwrap();
+    assert_eq!(keep["session"], "sa", "{keep}");
+    r.end(&keep);
+    let n = r.plain("c1");
+    let over = r
+        .turn_replacing("c1", n, "sb", Some(json!(true)), None)
+        .unwrap();
+    assert_eq!(over["session"], "sb", "{over}");
+    assert_eq!(r.bound("c1").as_deref(), Some("sb"));
+}
+
+/// A wake binds nothing and is answered with the session it offered, so it never takes the row the next ordinary message
+/// needs (before, the wake's insert took it and that message was refused).
+#[test]
+fn a_wake_writes_no_row_and_the_next_message_binds_its_own_session() {
+    let mut r = rig();
+    for rebind in [None, Some(false), Some(true)] {
+        let w = r.wake("c1");
+        let got = r.turn("c1", w, "", "wake-s", rebind);
+        assert_eq!(got["status"], "claimed", "{rebind:?}: {got}");
+        assert_eq!(got["session"], "wake-s", "{got}");
+        assert_eq!(r.count("SELECT count(*) FROM engine_sessions"), 0);
+        r.end(&got);
+    }
+    let n = r.plain("c1");
+    let msg = r.turn("c1", n, "", "own-s", Some(false));
+    assert_eq!(msg["status"], "claimed", "{msg}");
+    assert_eq!(msg["session"], "own-s", "{msg}");
+    assert_eq!(r.bound("c1").as_deref(), Some("own-s"));
+    r.end(&msg);
+
+    // A bound conversation keeps its row, and a wake is not refused for it.
+    let w = r.wake("c1");
+    let got = r.turn("c1", w, "", "wake-s", Some(false));
+    assert_eq!(got["session"], "wake-s", "{got}");
+    assert_eq!(r.bound("c1").as_deref(), Some("own-s"));
+}
+
+/// The rows old wakes wrote were `acp:` conversations holding the wake's session. They stay, hold nothing against another
+/// conversation, and do not name a conversation's session.
+#[test]
+fn an_old_acp_wake_row_blocks_nothing() {
+    let mut r = rig();
+    r.core
+        .conn()
+        .execute(
+            "INSERT INTO engine_sessions (conversation, account, engine, session_id, pointer, cwd, created_at)
+             VALUES ('acp:chat:thread', 'claude', 'claude', 'sold', '', '/work', 0)",
+            [],
+        )
+        .unwrap();
+    let n = r.plain("c1");
+    let got = r.turn("c1", n, "", "sold", Some(false));
+    assert_eq!(got["status"], "claimed", "{got}");
+    assert_eq!(r.bound("c1").as_deref(), Some("sold"));
+    assert_eq!(
+        r.bound("acp:chat:thread").as_deref(),
+        Some("sold"),
+        "no row was deleted"
+    );
+    // An ordinary conversation's row still holds its session against another.
+    let n2 = r.plain("c2");
+    let held = r.turn("c2", n2, "", "sold", Some(false));
+    assert_eq!(held["refused"], "session", "{held}");
+}

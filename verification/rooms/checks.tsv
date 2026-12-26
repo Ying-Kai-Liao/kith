@@ -76,8 +76,11 @@ bind-code-wedge	RoomBind	fail	the same code with no lost lane: a session that ca
 bind-prompt-new-session	RoomBind	fail	before PR 2001: a load that ends on a fresh session is prompted under the claim of the old one (RG3)
 bind-code-second-conversation	RoomBind	fail	the fix that unwedges today's code without the binding, dropping the refusal of a second conversation for an epoch: two conversations in one epoch (RG1)
 bind-design	RoomBind	pass	the design: ensure returns the epoch's conversation, hostclaim.turn binds a session no conversation holds, answers `have` for a conversation bound to another session, and rebinds (the host may always ask) only to a session no conversation holds; RG1, RG2, RG3 and RG4, with a stale lane at a join (FreshAtJoin = FALSE, unlike the code: the core must hold without the host's fresh session) and a lane that comes back holding an old session
+bind-design-cas	RoomBind	pass	the design with the second core PR's rules, one epoch: a rebind names the session it replaces and the core compares it with the row in the claim's transaction, so another lane's binding made between the host's read and its claim stands (RG5); a wake turn binds nothing (RG6); RG1-RG3 still hold
 bind-broken-bind	RoomBind	fail	an unbound conversation binds a session another conversation holds: a stale lane takes the last epoch's session into the new epoch's conversation (RG2)
 bind-broken-rebind	RoomBind	fail	a rebind (which the host may always ask for) takes a session another conversation holds: a lane that comes back holding the last epoch's session moves this epoch's conversation onto it (RG2)
+bind-broken-overwrite	RoomBind	fail	a rebind with no `replaces` overwrites the binding the other lane of the room made between the host's read and its claim: that lane's history is lost (RG5)
+bind-broken-wake	RoomBind	fail	a wake turn's claim inserts the conversation's row with the wake's own session: the conversation is bound to a session no ordinary message made (RG6)
 bind-design-no-rebind	RoomBind	fail	the design with no rebind: `have` sends the host back to the session it cannot load, and it never gets a turn (RG4)
 bind-design-ensure-refuses	RoomBind	fail	ensure refuses a second id for the epoch (as today) instead of returning the first: after a host restart the actor cannot learn its conversation (RG4)
 bind-design-prompt-new-session	RoomBind	fail	the design with a host that prompts what it loaded rather than what the claim names (RG3)
@@ -89,3 +92,6 @@ bind-design-reach-have	RoomBind	fail	the core answers a turn with the session th
 bind-design-reach-mixed	RoomBind	fail	the core refuses a session another conversation holds and the host makes its own
 bind-code-reach-refused	RoomBind	fail	the core refuses a turn as a second conversation of the epoch
 bind-code-reach-gaveup	RoomBind	fail	a turn whose load ended on another session gives its claim up
+bind-design-reach-other	RoomBind	fail	another lane binds a session of its own to the conversation
+bind-design-reach-wake	RoomBind	fail	a wake turn prompts a session of its own
+bind-design-reach-stale	RoomBind	fail	the core refuses a rebind whose `replaces` is not what the row holds

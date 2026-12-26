@@ -120,11 +120,16 @@ pub(crate) fn start(
 
 /// What [`bind`] does when the row for (conversation, account) is not the session offered. `Keep` is the older host's: the row
 /// that is there stays, the session offered is ignored ([`start`]). `Strict` is the bind protocol (`hostclaim.turn` with
-/// `rebind`): the session offered is the one to prompt, and the row follows it only as [`bind`] says.
+/// `rebind`): the session offered is the one to prompt, and the row follows it only as [`bind`] says. `replaces` is the
+/// session the caller believes the row holds: with it a rebind is a compare-and-set, so two callers that read the same row
+/// cannot both overwrite it (the second finds the first's session there and is refused with it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Bind {
+pub(crate) enum Bind<'a> {
     Keep,
-    Strict { rebind: bool },
+    Strict {
+        rebind: bool,
+        replaces: Option<&'a str>,
+    },
 }
 
 /// What [`bind`] came to.
@@ -141,7 +146,14 @@ pub(crate) enum Bound {
     Refused { have: Option<String>, why: String },
 }
 
+/// The conversation ids of the wakes that ran before a wake wrote no session row: the host named a bot lane's conversation
+/// `acp:<chat>:<thread>` and its wake turn inserted a row under that id with the wake's own session. Those rows stay (nothing
+/// deletes them) but name no conversation's session, so they hold nothing against another conversation. No ordinary
+/// conversation is named so: the core's own ids are 32 hex digits, a Claude session is a uuid, a schedule's is its job's.
+const OLD_WAKE_ROWS: &str = "substr(conversation, 1, 4) <> 'acp:'";
+
 /// Whether a row other than (`conversation`, `account`) holds `session` (an engine's session is one conversation's, ever).
+/// The rows an old wake wrote ([`OLD_WAKE_ROWS`]) hold nothing.
 pub(crate) fn held_elsewhere(
     conn: &Connection,
     conversation: &str,
@@ -149,8 +161,10 @@ pub(crate) fn held_elsewhere(
     session: &str,
 ) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM engine_sessions WHERE engine = ?1 AND session_id = ?2
-                        AND NOT (conversation = ?3 AND account = ?4))",
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM engine_sessions WHERE engine = ?1 AND session_id = ?2
+                            AND NOT (conversation = ?3 AND account = ?4) AND {OLD_WAKE_ROWS})"
+        ),
         params![super::engine_of(account), session, conversation, account],
         |r| r.get(0),
     )?)
@@ -161,7 +175,9 @@ pub(crate) fn held_elsewhere(
 pub(crate) fn session_of_another(conn: &Connection, id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
-            "SELECT conversation FROM engine_sessions WHERE session_id = ?1 AND conversation <> ?1 LIMIT 1",
+            &format!(
+                "SELECT conversation FROM engine_sessions WHERE session_id = ?1 AND conversation <> ?1 AND {OLD_WAKE_ROWS} LIMIT 1"
+            ),
             [id],
             |r| r.get(0),
         )
@@ -192,14 +208,15 @@ pub(crate) fn refuse_session_name(conn: &Connection, id: &str) -> Result<()> {
 /// - no row: inserts it, unless another row holds the session;
 /// - the row holds `session`: accepts it, writes nothing;
 /// - the row holds another session: refused with that session (`have`), unless the turn rebinds, and then only to a session
-///   no other row holds.
+///   no other row holds, and, when the turn names the session it `replaces`, only while the row still holds that one (the
+///   compare and the write are the caller's one transaction).
 ///
 /// The caller has already passed the claim's checks (revoke, R-a, R-g), so a refusal here rolls the claim back with
 /// everything else.
 #[allow(clippy::too_many_arguments, reason = "the row's own columns")]
 pub(crate) fn bind(
     conn: &Connection,
-    how: Bind,
+    how: Bind<'_>,
     conversation: &str,
     account: &str,
     cwd: &str,
@@ -207,7 +224,7 @@ pub(crate) fn bind(
     pointer: &str,
     now: i64,
 ) -> Result<Bound> {
-    let Bind::Strict { rebind } = how else {
+    let Bind::Strict { rebind, replaces } = how else {
         let had = get(conn, conversation, account)?.is_some();
         let row = start(conn, conversation, account, cwd, session, pointer, now)?;
         return Ok(if had {
@@ -245,6 +262,16 @@ pub(crate) fn bind(
             };
             put(conn, &row, now)?;
             Ok(Bound::Inserted(row))
+        }
+        Some(row) if rebind && replaces.is_some_and(|s| s != row.session_id) => {
+            Ok(Bound::Refused {
+                why: format!(
+                    "kith-core: conversation {conversation} is bound to session {} on {account}, not {}: another turn rebound it first",
+                    row.session_id,
+                    replaces.unwrap_or_default()
+                ),
+                have: Some(row.session_id),
+            })
         }
         Some(row) if rebind => {
             // The engine's files are another session's: nothing read of the old one describes this one.
