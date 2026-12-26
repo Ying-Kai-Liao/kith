@@ -9,6 +9,7 @@
 use super::devices::{Caller, NotAllowed};
 use super::dispatch;
 use super::rig::Rig;
+use crate::agent::backups::{NoAccount, OutText};
 use crate::chat::catch_up::{OVER_LIMIT, test_model};
 use crate::chat::room_people::FLAG;
 use crate::remote::members::{self, Listed};
@@ -307,6 +308,24 @@ async fn a_limit_that_cannot_be_read_refuses_the_run() {
         assert!(said(&e).contains("check your usage limit"), "{bad}: {e:#}");
     }
     assert!(seen.lock().unwrap().is_empty(), "no model ran");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn why_there_is_no_account_to_run_on_is_told_to_the_owner_only() {
+    let (r, room, phone, ledger) = rig().await;
+    add(&r, &room).await;
+    let joined = r.hub.store.room_open_stay(&room, &["sam".to_owned()]).unwrap().1;
+    stamped(&r, &room, EntryKind::User, &user_line(None, "hello"), joined);
+    test_model::set(Some(Arc::new(|_, _| {
+        let none = NoAccount(OutText::cant_run("claude:work is not signed in".to_owned()));
+        Box::pin(async move { Err(none.into()) })
+    })));
+    let e = catch_up(&r, &phone, &room, 0).await.unwrap_err();
+    assert!(!said(&e).contains("claude:work") && said(&e).contains("can't do this"), "{e:#}");
+    let e = catch_up(&r, &Caller::Local, &room, 0).await.unwrap_err();
+    assert!(said(&e).contains("claude:work"), "{e:#}");
+    drop(ledger);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

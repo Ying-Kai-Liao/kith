@@ -86,7 +86,7 @@ extension DemoScreens {
 
     @MainActor
     public static var guestAccounts: GuestAccountsModel? {
-        guard let name, name.hasPrefix("share-accounts-") || name == "person-accounts" else { return nil }
+        guard let name, name.hasPrefix("share-accounts-") || name.hasPrefix("share-routines-") || name == "person-accounts" else { return nil }
         return GuestAccountsModel(host: DemoOwnAccountsHost(), shares: demoGuestShares.shares)
     }
 }

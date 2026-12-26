@@ -74,8 +74,8 @@ function whenBadge(r: RoomRoutine): string {
   return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
-/** What the editor needs for this group (a plain function: the Sheet builds it when open). */
-function routineTarget(group: Bot, model: GroupRoutinesModel, routine: RoomRoutine | null, store: BotStore): GroupRoutineTarget {
+/** What the editor needs for this group (a plain function: the Sheet builds it when open). The chat's routine line opens it too. */
+export function routineTarget(group: Bot, model: GroupRoutinesModel, routine: RoomRoutine | null, store: BotStore): GroupRoutineTarget {
   return {
     model,
     room: group.id,

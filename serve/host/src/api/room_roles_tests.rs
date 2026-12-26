@@ -58,15 +58,23 @@ async fn a_member_is_refused_every_one_and_the_owner_reaches_them() {
     }
     assert!(r.hub.store.room_roles(&room).is_empty(), "the refused call changed nothing");
 
-    // The owner sets and reads a role, and the routine methods answer plainly until the host runs them.
+    // The owner sets and reads a role, and makes, reads and removes a routine for it.
     let set = call(&r, &Caller::Local, "setRoomRole", json!({"room": room, "role": "Writer", "agent": "house"}))
         .await
         .unwrap();
     let read = call(&r, &Caller::Local, "roomRoles", json!({"room": room})).await.unwrap();
     assert_eq!(set, read);
     assert_eq!(read["roles"][0]["id"], "writer");
-    for m in &METHODS[2..] {
-        let e = call(&r, &Caller::Local, m, body.clone()).await.unwrap_err();
-        assert_eq!(format!("{e:#}"), "Group routines are not available yet", "{m}");
-    }
+    let mut save = body.clone();
+    save["id"] = Value::Null;
+    let saved = call(&r, &Caller::Local, "roomRoutineSave", save).await.unwrap()["routine"].clone();
+    let house = r.hub.store.bot(&room).unwrap().unwrap().config.members[0].clone();
+    assert_eq!((saved["role"].as_str(), saved["holder"].as_str()), (Some("writer"), Some(house.as_str())));
+    let listed = call(&r, &Caller::Local, "roomRoutines", json!({"room": room})).await.unwrap();
+    assert_eq!(listed["routines"][0], saved);
+    let id = saved["id"].clone();
+    let runs = call(&r, &Caller::Local, "roomRoutineRuns", json!({"room": room, "id": id})).await.unwrap();
+    assert_eq!(runs["runs"], json!([]));
+    let gone = call(&r, &Caller::Local, "roomRoutine", json!({"room": room, "id": id, "op": "remove"})).await.unwrap();
+    assert_eq!(gone["routine"], Value::Null);
 }

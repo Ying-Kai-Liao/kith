@@ -604,6 +604,7 @@ extension ThreadView {
     public var body: some View {
         conversation
             .askChatHost(chat: botId)
+            .groupRoutineHost()
             #if DEBUG
             // Simulator checks cannot pinch: `-kithDemoPinch` spreads, pinches and spreads again, then pinches past the limit.
             .task {

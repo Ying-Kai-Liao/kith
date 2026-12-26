@@ -419,7 +419,7 @@ impl Actor {
                     continue;
                 }
                 Some(Queued::Group(..)) => {
-                    let Some(Queued::Group(turn, acc)) = self.queue.pop_front() else {
+                    let Some(Queued::Group(mut turn, acc)) = self.queue.pop_front() else {
                         unreachable!("front is a group turn")
                     };
                     self.writer.acc = Some(acc);
@@ -427,10 +427,21 @@ impl Actor {
                     if turn.reply.is_closed() || !crate::chat::group::current(&self.hub.store, &turn.lane, turn.epoch) {
                         continue;
                     }
+                    // A group routine's run starts only through its compare-and-set (`room_routines::Start::begin`); refused,
+                    // its row stays queued and the clock composes it again.
+                    if let Some(start) = turn.routine.as_mut()
+                        && let Err(why) = start.begin(&self.hub, &self.cfg.id)
+                    {
+                        tracing::info!(bot = %self.cfg.id, why, "a group routine's run did not start");
+                        continue;
+                    }
                     // The room as it is now, fixed for the turn; one that is not the room the turn was written for is dropped (the
                     // room then counts it as a pass, and what its author asked is answered or told in its next step).
                     if let Err(why) = self.begin_room_turn(&turn).await {
                         tracing::info!(bot = %self.cfg.id, why, "a room turn did not start");
+                        if let Some(start) = turn.routine.as_mut() {
+                            start.refused(&self.hub);
+                        }
                         continue;
                     }
                     let (lane, prompt) = (turn.lane.clone(), turn.prompt.clone());
@@ -532,6 +543,9 @@ impl Actor {
         if self.active_routine.is_some() {
             let detail = self.routine_start_failure(e);
             self.finish_routine(status, Some(detail), None);
+        }
+        if let Some(start) = self.active_group.as_ref().and_then(|g| g.routine.as_ref()) {
+            start.finished(&self.hub, stopped, Some("The agent couldn't start."), None);
         }
         self.complete_group(Err(anyhow!("couldn't start: {e:#}")));
         if stopped {

@@ -25,6 +25,8 @@ use crate::error::{Error, Result};
 
 /// The principal of the owner's own turns (`hostclaim` names an empty person this).
 pub(crate) const OWNER: &str = "owner";
+/// The author of a room turn nobody seated asked for: a group routine's run (the kernel's `launch::room::NOBODY`).
+pub(crate) const NOBODY: &str = "*";
 
 /// Who a turn speaks for: its own person (`owner`), or the people of a room (`room`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +146,12 @@ pub(crate) fn enqueue_in(
     }
     for (p, _) in &b.people {
         // The owner is never in a basis: they are not a room person (their own turns are owner level).
-        if p.is_empty() || p == OWNER || p.starts_with("bot:") || p.starts_with("room-") {
+        if p.is_empty()
+            || p == OWNER
+            || p == NOBODY
+            || p.starts_with("bot:")
+            || p.starts_with("room-")
+        {
             return Err(refused(&format!(
                 "{p:?} is not a person: a basis holds people, not bots or rooms"
             )));
@@ -209,8 +216,9 @@ fn chain_of(tx: &Transaction<'_>, b: &Basis) -> Result<(Option<i64>, Option<i64>
         }
         Chain::Root(budget) => {
             let author = b.author.as_deref().unwrap_or_default();
-            // The owner's post opens a chain without being listed: they are never in the basis.
-            if author != OWNER && !b.people.iter().any(|(p, _)| p == author) {
+            // The owner's post opens a chain without being listed: they are never in the basis. So does a group routine's
+            // run, which nobody seated asked for (`*`, the launch's `KITH_ROOM_AUTHOR`): the owner scheduled it.
+            if author != OWNER && author != NOBODY && !b.people.iter().any(|(p, _)| p == author) {
                 return Err(refused(&format!(
                     "{author:?} is not a person of the basis: only a person's post opens a turn budget"
                 )));

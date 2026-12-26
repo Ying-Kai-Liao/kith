@@ -11,8 +11,54 @@ use super::Actor;
 use crate::chat::group::GroupTurn;
 use crate::chat::room_pointer;
 use crate::chat::room_turn::{Level, RoomBasis, is_room_person};
+use crate::room_routines::NOBODY;
 use crate::store::{BotConfig, Entry, EntryKind, Lane};
 use serde_json::Value;
+
+/// Rule 3 of [`Actor::begin_room_turn`] at room level: the author is the owner, a seated person, or nobody seated (`*`)
+/// only when the turn is a group routine's run.
+pub(crate) fn author_may_ask(turn: &GroupTurn, people: &[String]) -> Result<(), &'static str> {
+    if turn.author == NOBODY {
+        return if turn.routine.is_some() {
+            Ok(())
+        } else {
+            Err("only a group routine's run is asked by nobody seated")
+        };
+    }
+    if turn.author != "owner" && !people.contains(&turn.author) {
+        return Err("the person who asked is not in the room any more");
+    }
+    Ok(())
+}
+
+/// Step 2 of [`Actor::begin_room_turn`]: the turn of the actor `key` is registered for `people`, and only then is each of them
+/// asked live whether they may still use `agent` in `room`; a refusal takes it out again. The author holds the agent (given,
+/// or allowed in this room); everyone else only has to be seated: an agent somebody was not given is met as its reader, and
+/// the launch narrows by them as the agent's setting says. With the author `*` (a group routine's run) nobody is the author,
+/// so every seated person is one of the rest.
+pub(crate) async fn live_check(
+    hub: &crate::hub::Hub,
+    key: &str,
+    people: &[String],
+    author: &str,
+    agent: &str,
+    room: &str,
+) -> Result<(), &'static str> {
+    hub.room_turn_begins(key, people);
+    for person in people {
+        let standing = crate::chat::room_access::standing(person, agent, room).await;
+        let ok = if person == author {
+            standing.is_some_and(crate::chat::room_access::Standing::may_run)
+        } else {
+            standing.is_some()
+        };
+        if !ok {
+            hub.room_turn_ends(key);
+            return Err("somebody in the room may not use this agent any more");
+        }
+    }
+    Ok(())
+}
 
 /// The owner of a place's session in the store: the bot, or, for a room person's actor, the bot and that person (so the
 /// room's owner-level session and each join epoch's own are three different keys).
@@ -67,7 +113,8 @@ impl Actor {
     /// 2. a turn at room level is registered (`Hub::room_turn_begins`), and only then is every basis person asked live
     ///    whether they may still use this agent: a revoke writes no room row, so one that lands after the registration
     ///    finds the turn and stops it, and one before it is seen by the check;
-    /// 3. the author is the owner or in the basis (a person who left asked nothing more).
+    /// 3. the author is the owner, nobody seated (`*`, only a group routine's run: `room_routines`), or in the basis (a person
+    ///    who left asked nothing more).
     ///
     /// On `Ok` the basis is the turn's until [`Self::end_room_turn`].
     pub(super) async fn begin_room_turn(&mut self, turn: &GroupTurn) -> Result<(), &'static str> {
@@ -77,28 +124,12 @@ impl Actor {
             return Err("the room's people changed before the turn started");
         }
         if now.level() == Level::Room {
-            if turn.author != "owner" && !now.people.contains(&turn.author) {
-                return Err("the person who asked is not in the room any more");
-            }
+            author_may_ask(turn, &now.people)?;
             // No agent behind the row (a native row never gets here): nobody could be checked, so no turn.
             let Some(agent) = self.cfg.hq_agent.as_deref().map(str::to_owned) else {
                 return Err("this row has no kith agent behind it");
             };
-            self.hub.room_turn_begins(&self.rt, &now.people);
-            // The author holds the agent (given, or allowed in this room); everyone else only has to be seated: an agent
-            // somebody was not given is met as its reader, and the launch narrows by them as the agent's setting says.
-            for person in &now.people {
-                let standing = crate::chat::room_access::standing(person, &agent, room).await;
-                let ok = if *person == turn.author {
-                    standing.is_some_and(crate::chat::room_access::Standing::may_run)
-                } else {
-                    standing.is_some()
-                };
-                if !ok {
-                    self.hub.room_turn_ends(&self.rt);
-                    return Err("somebody in the room may not use this agent any more");
-                }
-            }
+            live_check(&self.hub, &self.rt, &now.people, &turn.author, &agent, room).await?;
         }
         self.turn_basis = Some(now);
         Ok(())
