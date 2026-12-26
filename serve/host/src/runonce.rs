@@ -4,7 +4,7 @@
 
 use anyhow::{Result, anyhow, bail};
 use kith_acp::{Failure, FailureKind, RunSpec, depleted, needs_sign_in};
-use kith_kernel::engines::{self, Oneshot, Reach};
+use kith_kernel::engines::{self, Reach, RunKind};
 use serde_json::{Value, json};
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -38,16 +38,17 @@ pub(crate) fn command_overridden(given: Option<&str>) -> bool {
     given.is_some_and(|c| !c.is_empty()) || std::env::var("KITH_RUN_ONCE_ACP_COMMAND").is_ok_and(|c| !c.is_empty())
 }
 
+/// Whether this path runs `engine`: the table's one-shots, less Claude, whose one-shot is its own command.
+fn runs_over_acp(engine: &engines::Engine) -> bool {
+    engine.id != engines::DEFAULT && engine.can(RunKind::OneShot)
+}
+
 /// The ACP command line to run `engine` with, or `None` when it has no ACP one-shot here (said on stderr; the caller
 /// exits [`NOT_AVAILABLE`]). `given` overrides it (tests, `KITH_RUN_ONCE_ACP_COMMAND`); empty counts as not given.
 pub(crate) async fn acp_command(engine: &engines::Engine, given: Option<String>) -> Result<Option<String>> {
     Ok(Some(match given.or_else(|| std::env::var("KITH_RUN_ONCE_ACP_COMMAND").ok()) {
         Some(c) if !c.is_empty() => c,
-        // A registry adapter only for an engine whose session modes Kith sets (codex): any other would run in the
-        // adapter's own default mode.
-        _ if !matches!(engine.oneshot, Oneshot::Acp)
-            || (engine.local.is_none() && engines::session_modes(engine.id, Reach::Workspace).is_empty()) =>
-        {
+        _ if !runs_over_acp(engine) => {
             eprintln!(
                 "kith: {} has no ACP one-shot on this computer; Kith runs non-Claude engines over ACP",
                 engine.name
@@ -189,6 +190,13 @@ pub(crate) fn classify(e: &anyhow::Error) -> (&'static str, Option<i64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kith_kernel::engines::Oneshot;
+
+    #[test]
+    fn the_engines_refused_a_one_shot_over_acp() {
+        let refused: Vec<&str> = engines::ENGINES.iter().filter(|e| !runs_over_acp(e)).map(|e| e.id).collect();
+        assert_eq!(refused, ["claude", "pi", "amp", "vibe", "antigravity"]);
+    }
 
     fn args(engine: &str) -> Args {
         Args {

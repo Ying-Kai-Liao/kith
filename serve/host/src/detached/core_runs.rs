@@ -188,7 +188,7 @@ impl Routines {
             bin: crate::agent::hq::bin(),
             launch: crate::kernel::launch_program(),
             kernel: crate::kernel::current_kernel(),
-            harness: &super::core_ask::harness_of_agent,
+            harness: &crate::kernel::harness_of_agent,
             runtime: tokio::runtime::Handle::try_current().ok(),
             env: Vec::new(),
         };
@@ -225,6 +225,11 @@ impl Routines {
             // Where a notice of this turn may go: the owner's chat only for the owner's own.
             let shown = where_.as_ref().filter(|_| owners(t));
             if t["redeemedBefore"] == true {
+                tracing::warn!(
+                    turn,
+                    agent,
+                    "routines: a restart cut a scheduled run off after its claim ran; it is cancelled"
+                );
                 if ops.cancel(turn, INTERRUPTED)
                     && let Some((bot, name, _)) = shown
                 {

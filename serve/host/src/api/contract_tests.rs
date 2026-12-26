@@ -132,6 +132,11 @@ async fn member_answers(r: &Rig, sam: &Caller) -> BTreeMap<&'static str, Value> 
         r.hub.add_entry(&lane, EntryKind::User, 2, &json!({"text": "later", "status": "cancelled", "author": "sam"}));
     let unsend = json!({"botId": chat, "entryId": held.unwrap().id});
     got.insert("unsend", call(r, sam, "unsend", unsend).await);
+    // A message already sent again (queued): nothing to retry, so the answer is the message as it is.
+    let again =
+        r.hub.add_entry(&lane, EntryKind::User, 3, &json!({"text": "once more", "status": "queued", "author": "sam"}));
+    let retry = json!({"botId": chat, "entryId": again.unwrap().id});
+    got.insert("retrySend", call(r, sam, "retrySend", retry).await);
     got.insert("newSession", call(r, sam, "newSession", json!({"botId": chat})).await);
     got
 }
@@ -233,6 +238,46 @@ async fn the_member_methods_answer_as_the_contract_and_its_fixtures_say() {
     let sam = sam(&r).await;
     let answers = member_answers(&r, &sam).await.into_iter().map(|(m, v)| (m, (m, v))).collect();
     answers_are_their_fixtures("member", &answers);
+}
+
+/// A message the host lost before the agent surely had it (`agent::bot::sendrec`), in `chat`, held for a retry.
+fn lost_message(r: &Rig, chat: &str, author: &str) -> String {
+    let lane = Lane::main(chat);
+    let id = r
+        .hub
+        .add_entry(&lane, EntryKind::User, 1, &json!({"text": "lost", "status": "failed", "author": author}))
+        .unwrap()
+        .id;
+    let mut data = r.hub.store.entry(&id).unwrap().data;
+    data["send"] = json!({"state": "notSent", "text": "This wasn't sent", "group": id});
+    r.hub.set_entry(&id, &data);
+    let held = json!({"step": "starting", "chat": chat, "thread": null, "turn": 1, "session": null, "pid": null,
+        "entries": [id], "at": 1});
+    r.hub.store.kv_set(&format!("sendrec.held.{id}"), &held.to_string()).unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_person_retries_their_own_lost_message_and_nobody_elses() {
+    let r = Rig::new().await;
+    let other = r.owner_bot("house");
+    let sam = sam(&r).await;
+    let started = call(&r, &sam, "startChat", json!({"agent": "house"})).await;
+    let chat = started["bot"]["id"].as_str().unwrap().to_owned();
+    let mine = lost_message(&r, &chat, "sam");
+    // Someone else's chat: the guard refuses, and the message stays held.
+    let theirs = lost_message(&r, &other, "owner");
+    for (bot, entry) in [(&other, &theirs), (&chat, &theirs)] {
+        let refused = dispatch(&r.hub, &sam, "retrySend", json!({"botId": bot, "entryId": entry})).await;
+        assert!(refused.is_err(), "sam may not retry a message of the owner's chat");
+        assert!(r.hub.store.kv_get(&format!("sendrec.held.{entry}")).is_some(), "still held for its owner");
+    }
+    // Their own: it goes (the actor may not run here; the held record is taken either way).
+    let _ = dispatch(&r.hub, &sam, "retrySend", json!({"botId": chat, "entryId": mine})).await;
+    assert!(r.hub.store.kv_get(&format!("sendrec.held.{mine}")).is_none(), "sam's own retry took the held record");
+    // The owner may retry any.
+    let _ = dispatch(&r.hub, &Caller::Local, "retrySend", json!({"botId": other, "entryId": theirs})).await;
+    assert!(r.hub.store.kv_get(&format!("sendrec.held.{theirs}")).is_none());
 }
 
 #[cfg(unix)] // needs bot_answers, which is Unix-only

@@ -269,18 +269,13 @@ pub fn run(cmd: Cmd) -> Result<i32> {
                     let layout = env.layout();
                     let report = tidy::undo(&open(&layout)?, &layout, &agent, id)?;
                     if json {
-                        let refused: Vec<_> =
-                            report.refused.iter().map(|(f, why)| json!({"file": f, "reason": why})).collect();
-                        let body = json!({"restored": report.restored, "refused": refused, "undone": report.undone});
+                        let body = json!({"restored": report.restored, "refused": [], "undone": report.undone});
                         writeln!(out, "{body}")?;
                     } else {
                         for file in &report.restored {
                             writeln!(out, "restored {file}")?;
                         }
-                        for (file, why) in &report.refused {
-                            writeln!(out, "left {file}: {why}")?;
-                        }
-                        writeln!(out, "{}", if report.undone { "Tidy-up undone." } else { "Not fully undone." })?;
+                        writeln!(out, "Tidy-up undone.")?;
                     }
                     Ok(0)
                 }

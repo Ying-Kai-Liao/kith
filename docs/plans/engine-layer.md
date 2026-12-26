@@ -105,7 +105,7 @@ When a move takes model-covered code to a new file, that PR adds the file to the
 |---|---|---|---|
 | E5a | chats send mode, model, effort (section 3); **built** (#2188) | this doc only | team |
 | E1 | the table: split, kinds, truthful `interactive` | nothing | none |
-| E2 | callers outside contested files; follow-ups; `set harness` from the table | E1 | revoke, threads, follow-ups |
+| E2 (built) | callers outside contested files; follow-ups; `set harness` from the table | E1 | revoke, threads, follow-ups |
 | E3 | split `plan.rs`, its callers, the guard test | E1; #2151, #2161, #2169, #2172 | revoke, threads, guest-accounts |
 | E4 | one check and one refusal; lowered bypass | E3; the cap PR; #2150, #2161, #2169, #2172 | revoke, threads, guest-accounts, rooms, team |
 | E5b | model tiers | E3, E5a; E4 (same files) | revoke, threads, guest-accounts |
@@ -173,7 +173,7 @@ pub fn takes_feed_entry(id: &str) -> bool;  // codex (not per_run_mcp: that woul
 doors lower-case first, so neither changes. The agent's own harness is read by the existing
 `accounts::agent_harness(agent_md)`.
 
-E2:
+E2 (built; `is_wire_named` waits for its first caller in E3):
 
 - `core_ask.rs`, `wake_clock.rs`: delete both `harness_of_agent` bodies for one function over `accounts::agent_harness`
   (it keeps returning `None` when the snapshot cannot be read); `is_claude` becomes `canonical(e) == DEFAULT`. The two

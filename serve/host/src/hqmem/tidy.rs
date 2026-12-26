@@ -12,12 +12,12 @@
 //! Each run is a row of `memory_dreams` (keyed by the agent) with the versions it wrote in `memory_dream_files`
 //! and its line changes in `hq_dream_changes`; [`undo`] puts the files back.
 
-use super::{Layout, Target, Who, now_ms, put, read, record_undo, sync, write};
+use super::{Layout, Target, Who, now_ms, read, sync, write};
 use anyhow::{Result, anyhow, bail};
 use hmac::{KeyInit as _, Mac as _};
 use kith_mem::files::{self, File, Version};
 use kith_mem::rusqlite::{Connection, params};
-use kith_mem::store::{self, Author, Entry, State};
+use kith_mem::store::{Author, Entry, State};
 use kith_mem::tidy::{
     self, Audience, Judgement, NoteFacets, Plan, Promote, Retag, Roster, Snapshot, judge, set_frontmatter,
 };
@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 
 pub mod bot;
 pub mod consolidate;
+mod undo;
+pub use undo::undo;
 
 /// The heading a tidy-up's own lines live under, in `MEMORY.md` (read every session) and in `user.md`.
 pub const SECTION: &str = "From conversations";
@@ -670,7 +672,7 @@ pub fn apply(conn: &Connection, m: &Material, plan: &Plan) -> Result<Applied> {
             doc.lines = vec!["---".into(), format!("description: {}", one_line(description)), "---".into()];
         }
         let mut added = Vec::new();
-        for note in group {
+        for note in &group {
             if !doc.has(&note.text) {
                 doc.push(&note.text);
                 added.push(note.text.trim().to_owned());
@@ -683,7 +685,9 @@ pub fn apply(conn: &Connection, m: &Material, plan: &Plan) -> Result<Applied> {
         }
         if wrote {
             for text in &added {
-                log("noted", &target, text, None)?;
+                // A line that comes from MEMORY.md is not new, so undo must not mark it as forgotten.
+                let moved = group.iter().any(|n| n.from.is_some() && norm(&n.text) == norm(text));
+                log(if moved { "moved" } else { "noted" }, &target, text, None)?;
             }
         }
     }
@@ -1058,97 +1062,6 @@ pub fn runs(conn: &Connection, agent: &str, limit: usize) -> Result<Vec<Value>> 
             })?
             .collect::<std::result::Result<_, _>>()?;
         out.push(json!({"id": run.id, "at": run.at, "undone": run.undone, "files": run.files, "changes": changes}));
-    }
-    Ok(out)
-}
-
-/// What an undo did.
-#[derive(Debug, Default)]
-pub struct Report {
-    pub restored: Vec<String>,
-    /// Files left as they are, with why.
-    pub refused: Vec<(String, String)>,
-    /// Every file is back (the run is marked undone).
-    pub undone: bool,
-}
-
-/// Puts back the files a run wrote. A file that changed after the run (the agent's turn, the user, a later run) is
-/// left as it is and named with the reason; the run counts as undone once all of its files are back.
-pub fn undo(conn: &Connection, layout: &Layout, agent: &str, id: i64) -> Result<Report> {
-    let run = tidy::get(conn, id)?.filter(|d| d.bot == agent).ok_or_else(|| anyhow!("unknown tidy"))?;
-    let mut out = Report { undone: run.undone, ..Report::default() };
-    let mut back: Vec<(String, bool)> = Vec::new();
-    if run.undone {
-        return Ok(out);
-    }
-    for file in &run.files {
-        let label = if file.shared { file.name.clone() } else { format!("{agent}/{}", file.name) };
-        let Some(target) = target_of(layout, agent, file.shared, &file.name) else {
-            out.refused.push((label, "the file is no longer here".into()));
-            continue;
-        };
-        // An edit made since the run, outside the hook, becomes a version before we compare.
-        sync(conn, &target)?;
-        let versions = files::versions(conn, target.bot.as_deref(), &target.name, usize::MAX)?;
-        let Some(at) = versions.iter().position(|v| v.id == file.version) else {
-            out.refused.push((label, "its history no longer holds this version".into()));
-            continue;
-        };
-        let before = versions.get(at + 1).and_then(|v| v.content.clone());
-        let now = read(&target.path);
-        if now == before {
-            // Already back, by hand or by an earlier undo.
-            back.push((file.name.clone(), file.shared));
-            out.restored.push(label);
-            continue;
-        }
-        if at != 0 {
-            let newest = &versions[0];
-            let who = match newest.author {
-                files::Author::User => "you".to_owned(),
-                files::Author::Bot => newest.author_bot.clone().unwrap_or_else(|| "the agent".into()),
-                files::Author::Tidy => "a later tidy".into(),
-                files::Author::Computer => "something outside kith".into(),
-            };
-            out.refused.push((label, format!("changed after the tidy (by {who}); restore a version by hand")));
-            continue;
-        }
-        put(&target.path, before.as_deref())?;
-        record_undo(conn, &target, Who::Kai)?;
-        back.push((file.name.clone(), file.shared));
-        out.restored.push(label);
-    }
-    // What the run added is not learned again.
-    let added: Vec<(String, String, bool)> = {
-        let mut stmt = conn.prepare(
-            "SELECT text, file, shared FROM hq_dream_changes WHERE dream = ?1 AND kind IN ('added', 'noted')",
-        )?;
-        stmt.query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<std::result::Result<_, _>>()?
-    };
-    for (text, file, shared) in added {
-        if back.contains(&(file, shared)) {
-            store::forbid(conn, (!shared).then_some(agent), &text, None)?;
-        }
-    }
-    out.undone = out.refused.is_empty();
-    if out.undone {
-        conn.execute("UPDATE memory_dreams SET undone = 1 WHERE id = ?1", [id])?;
-        // A retag's approval stops counting with the run, even if the note's text is as it was: touch the notes so
-        // the recall index reads them again.
-        let mut stmt = conn.prepare("SELECT file FROM hq_dream_changes WHERE dream = ?1 AND kind = 'retagged'")?;
-        let names: Vec<String> = stmt.query_map([id], |row| row.get(0))?.collect::<std::result::Result<_, _>>()?;
-        for name in names {
-            if let Some(target) = target_of(layout, agent, false, &name)
-                && let Ok(f) = std::fs::OpenOptions::new().write(true).open(&target.path)
-            {
-                let _ = f.set_modified(std::time::SystemTime::now());
-            }
-        }
-    }
-    if out.restored.is_empty() && !out.refused.is_empty() {
-        let why: Vec<String> = out.refused.iter().map(|(f, r)| format!("{f}: {r}")).collect();
-        bail!("can't undo this tidy-up. {}", why.join("; "));
     }
     Ok(out)
 }

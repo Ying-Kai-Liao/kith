@@ -26,9 +26,11 @@ passwords and keys, facts the user told Kith to forget) and every change is kept
 by the host's `kith memory` (kith-mem). The files are the truth: deleting memory.db loses history only.
 
 The files stay the only copy: each search indexes them afresh in memory (SQLite FTS5, ranked by bm25), so nothing
-goes stale and there is no index to commit. Passages are a heading or paragraph each. Words are ANDed; "a phrase"
-in quotes, prefix*, OR and NOT work as in FTS5. When the words match nothing, it falls back to a plain substring
-search, which also finds text FTS doesn't split into words (Chinese, for one).
+goes stale and there is no index to commit. A passage is a heading or paragraph, and inside one each unindented list
+item or dated line, so a hit on a long list of decisions or lessons is its own line. Words are ANDed; "a phrase"
+in quotes, prefix*, OR and NOT work as in FTS5. While there is room under -n, whole headings and paragraphs that hold
+them all follow, except those already shown by one of their entries. When the words match nothing, it falls back to a
+plain substring search, which also finds text FTS doesn't split into words (Chinese, for one).
 
 In a run for someone other than the owner (KITH_PERSON, checked with kith-auth) it searches only that agent's shared
 memory and theirs (memory/shared/, memory/people/<id>/), its learned skills, their people/<id>.md and the current
@@ -123,11 +125,16 @@ def guest_run():
     return pid if re.fullmatch(r'[a-z][a-z0-9-]*', pid) else '-'
 
 
-def passages(path):
-    """(first line number, text): split at headings and blank lines, so a hit points at the lines that matter."""
+# a line that starts an entry of its own: an unindented list item or a date
+ENTRY = re.compile(r'[-*] |\d{4}-\d\d-\d\d')
+
+
+def passages(text, entries):
+    """(first line number, text): split at headings and blank lines, and with `entries` at each list item or dated line,
+    so a hit points at the lines that matter. Indented and plain lines stay with the line above them."""
     chunk, start = [], 1
-    for i, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
-        if (not line.strip() or line.startswith('#')) and any(c.strip() for c in chunk):
+    for i, line in enumerate(text.splitlines(), 1):
+        if (not line.strip() or line.startswith('#') or (entries and ENTRY.match(line))) and any(c.strip() for c in chunk):
             yield start, '\n'.join(chunk).strip()
             chunk = []
         if not chunk:
@@ -145,21 +152,39 @@ def fts_query(words):
     return ' '.join('"%s"' % w.replace('"', '""') for w in words.split())
 
 
-def search(words, scope, limit, guest=None):
+def matches(rows, words, limit):
+    """The rows FTS finds, best first."""
     db = sqlite3.connect(':memory:')
     db.execute("create virtual table p using fts5(agent unindexed, path unindexed, line unindexed, text, "
                "tokenize='porter unicode61 remove_diacritics 2')")
-    rows = [(a, str(f), n, t) for a, f in files(scope, guest) for n, t in passages(f)]
     db.executemany('insert into p values (?, ?, ?, ?)', rows)
     try:
-        hits = db.execute("select agent, path, line, snippet(p, 3, '»', '«', ' … ', 24) from p where p match ? "
+        return db.execute("select agent, path, line, snippet(p, 3, '»', '«', ' … ', 24) from p where p match ? "
                           "order by bm25(p) limit ?", (fts_query(words), limit)).fetchall()
     except sqlite3.OperationalError as e:
         sys.exit('kith-memory: bad query %r: %s' % (words, e))
-    if not hits:  # substring fallback: every word must appear
-        ws = [w.lower() for w in words.split()]
-        hits = [(a, p, n, t if len(t) < 300 else t[:300] + ' …') for a, p, n, t in rows
-                if all(w in t.lower() for w in ws)][:limit]
+
+
+def search(words, scope, limit, guest=None):
+    texts = [(a, str(f), f.read_text(errors='replace')) for a, f in files(scope, guest)]
+    def split(entries):
+        return [(a, p, n, t) for a, p, text in texts for n, t in passages(text, entries)]
+    rows = split(True)
+    hits = matches(rows, words, limit)
+    if len(hits) >= limit:
+        return hits, len(rows)
+    # words are ANDed per passage: a paragraph that has them spread over several entries is only found whole
+    whole = split(False)
+    starts = {}
+    for _, path, line, _ in whole:
+        starts.setdefault(path, []).append(line)
+    shown = {(p, max(s for s in starts[p] if s <= line)) for _, p, line, _ in hits}
+    more = [h for h in matches(whole, words, limit + len(shown)) if (h[1], h[2]) not in shown]
+    hits += more[:limit - len(hits)]
+    ws = [w.lower() for w in words.split()]
+    for some in (rows, whole):   # substring fallback: every word must appear
+        hits = hits or [(a, p, n, t if len(t) < 300 else t[:300] + ' …') for a, p, n, t in some
+                        if all(w in t.lower() for w in ws)][:limit]
     return hits, len(rows)
 
 

@@ -99,6 +99,9 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
     };
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let origin = source::origin(store, jobs, who)?;
+    if let Some(engine) = origin.chat_only {
+        return Err(Refused::new("bad-input", format!("{engine} can't run a follow-up: it only chats")));
+    }
     let owner_requested = origin.owner_requested && !req.self_only;
     let old = store.fu_set_for_key(who.agent, &key).map_err(|e| db(&e))?;
     let pending = store

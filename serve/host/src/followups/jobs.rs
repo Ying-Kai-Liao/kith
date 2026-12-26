@@ -10,7 +10,11 @@ pub trait Jobs: Send + Sync {
     /// `agent`'s jobs as `schedule.jobs` shows them. `Ok(None)`: the agents folder is not mounted, nothing is known (a job
     /// is not "gone"). `Err`: the core did not answer.
     fn list(&self, agent: &str) -> Result<Option<Vec<Value>>, String>;
-    /// `schedule.put` with `params` (the agent is added).
+    /// The harness `agent`'s own file names; `None` when it can't be read.
+    fn harness(&self, _agent: &str) -> Option<String> {
+        None
+    }
+    /// `schedule.put` with `params` (the agent is added). A job of the same id is replaced whole.
     fn put(&self, agent: &str, params: &Value) -> Result<(), String>;
     /// `schedule.drop`; a job that is not there is dropped already.
     fn drop_job(&self, agent: &str, id: &str) -> Result<(), String>;
@@ -45,6 +49,10 @@ impl Jobs for CoreJobs {
             return Ok(None);
         }
         Ok(Some(v["jobs"].as_array().cloned().unwrap_or_default()))
+    }
+
+    fn harness(&self, agent: &str) -> Option<String> {
+        crate::kernel::harness_of_agent(agent)
     }
 
     fn put(&self, agent: &str, params: &Value) -> Result<(), String> {

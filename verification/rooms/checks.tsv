@@ -95,3 +95,94 @@ bind-code-reach-gaveup	RoomBind	fail	a turn whose load ended on another session 
 bind-design-reach-other	RoomBind	fail	another lane binds a session of its own to the conversation
 bind-design-reach-wake	RoomBind	fail	a wake turn prompts a session of its own
 bind-design-reach-stale	RoomBind	fail	the core refuses a rebind whose `replaces` is not what the row holds
+# --- account-switch-stable (2026-12-23): the host's turn-start loop with accounts, checked BEFORE the host is coded. TurnStart.tla (a module of its own: RoomBind has one account per conversation and models the bind rules; this one models the loop around it: which account, which process, give-ups, bounds, parking) and SendRecord.tla (the host's write-ahead send record, the architect's model, imported unchanged). NOT SHIPPED: no drift.sh file covers them yet; the host package moves SYNC and adds its files. Rules as ruled by the architect (review of #2190): no core mark of the turn (redeemedBefore cancels a redeemed turn whose host is gone; no host begins a turn it does not remember: ts-broken-rebegin is the host that would); step 5 is a host check of session, pid and account; the rebind is `rebind: true, replaces: <session>` (compare-and-set, ts-design-lanes, ts-broken-rebind-bare); a wake sends no rebind, writes no row (ts-design-wake, ts-broken-wake-insert); a send record (starting, sending, received) makes every crash end in a line the person sees (SendRecord rows, ts-design-crash) -----
+ts-design-accounts	TurnStart	pass	the protocol on a two-account chain: a real out (the core learns it, the host learns it, the engine refuses it, each at its own moment) and a host-only mark, an account that comes back (11,891 states)
+ts-design-backup	TurnStart	pass	the same with the first account safe and the second going out, both marked: the other direction of the chain (9,080 states)
+ts-design-allout	TurnStart	pass	every account goes out: the start ends in one notice, not a loop (46,647 states)
+ts-design-procs	TurnStart	pass	the process dies at each step, a lost claim reply, a stop; deaths past the bound park the turn (61,191 states)
+ts-design-sessions	TurnStart	pass	an old row (bound, never prompted), a terminal that moves the session, a reload that fails: the host gets past by a rebind (31,038 states)
+ts-design-history	TurnStart	pass	a prompted session bound, a terminal in between, two engines: the prompted session loads again, on a backup account too (3,254 states)
+ts-design-lanes	TurnStart	pass	another lane of the conversation moves the binding between the refusal and the retry: the compare-and-set rebind keeps it (17,150 states)
+ts-design-wake	TurnStart	pass	a wake (Keep) on a row bound to a session that cannot load, no rebind: no row written, no wedge (1,066 states)
+ts-design-wide-owner	TurnStart	pass	a bound session wider than the agent's mode, an owner's turn: replaced once, before the claim or on `have`, the fresh one bound with `replaces`; a fresh one that is still wide is used (934 states)
+ts-design-wide-guest	TurnStart	pass	the same for a guest: the fresh session is as wide, the turn ends visibly (refusedwide) (54 states)
+ts-design-wide-held	TurnStart	pass	a session that turns out wide under the claim: the claim is given up (Left) before the process is replaced, in the same process or a new one; at most one replacement per turn (3,707 states)
+ts-design-wide-held-guest	TurnStart	pass	the same for a guest (87 states)
+ts-design-wide-held-checked	TurnStart	pass	a host that replaces the process under the claim is still held by the step-5 check (1,222 states)
+ts-design-wide-wake	TurnStart	pass	a wake begins between the replacement and the claim: the rebind flag is kept, so the fresh session replaces the dropped one and it is not loaded again (378 states)
+ts-design-history-turn-pre	TurnStart	pass	a turn that needs its history, the bound session too wide and replaced before the claim: it ends visibly (nohistory), never prompted on a fresh session (162 states)
+ts-design-history-turn-held	TurnStart	pass	the same when the session is replaced under the claim: the check after the last load (1,754 states)
+ts-design-pulled-left	TurnStart	pass	a turn the core queued (schedule, wake) keeps its id over a Left: a failed load, a fork, a replacement under the claim; prompted at most once, never ended for a lost id (6,737 states)
+ts-design-pulled-account	TurnStart	pass	the same over an account move under the claim and a claim the core ends (9,582 states)
+ts-design-claims	TurnStart	pass	the core ends the claim, a stop, a terminal claims between two steps (3,228 states)
+ts-design-crash	TurnStart	pass	the host crashes (twice), before and after the write, an engine that outlives it, a process dies, a lost reply, a stop: one prompt at most, every end visible (EndsRight, NotSentTrue, ResumeKnown) (9,745 states)
+ts-design-plain	TurnStart	pass	a plain turn: a give-up cancels it and the message makes a new turn (14,584 states)
+ts-design-replace-checked	TurnStart	pass	a host that replaces P under the claim is still held by the step-5 check (377 states)
+sr-design	SendRecord	pass	the send record: one prompt per attempt, no false 'wasn't sent', 'resumed' only for a message taken, one retry per shown line, one engine, every history settles visibly (31,182 states)
+ts-broken-shipped	TurnStart	fail	the shipped bug: the core picks its own account, the host restarts the same launch, no bounds: the host sends account 2 (it knows 1 is out), the core names 1, for ever (Progress)
+ts-broken-core-picks-bounded	TurnStart	fail	the core picks the account and the bounds park the turn: it parks, starts over and never prompts (Progress)
+ts-broken-reload-new	TurnStart	fail	the shipped reload: a session refusal always makes a new session: a second in the process (OneNewSession) and the prompted one dropped (HistoryKept)
+ts-broken-step5-none	TurnStart	fail	no check at step 5: a prompt under a claim that ended (a core end, a stop), and a terminal writing (PromptGuarded, OneWriter)
+ts-broken-replace-under-claim	TurnStart	fail	a sync that replaces P under the claim and a step 5 that does not check the pid: a prompt under a claim that names a dead process (PromptGuarded)
+ts-broken-no-rebind	TurnStart	fail	a turn that cannot rebind (not a wake) on a row bound to a session that cannot load: parks for ever (Progress)
+ts-broken-rebind-bare	TurnStart	fail	a rebind that does not name the session it replaces: a terminal moves the binding between the refusal and the retry and the rebind takes the history away (HistoryKept)
+ts-broken-not-idempotent	TurnStart	fail	a repeated claim after a lost reply is refused as held by itself: the start waits for ever (Progress)
+ts-broken-rebegin	TurnStart	fail	a host that begins its item again after a crash and a core that requeues a redeemed turn: a second prompt (OnePrompt)
+ts-broken-wake-insert	TurnStart	fail	a wake that inserts the lane's session as the conversation's row (NoWakeRow)
+ts-broken-repl-per-load	TurnStart	fail	the replacement of a too-wide session remembered per load and the fresh one offered without `replaces`: the core answers `have`, the dropped session is loaded and replaced again (OneReplace)
+ts-broken-wake-clears-rebind	TurnStart	fail	a wake's begin clears the rebind flag: the next turn offers the fresh session without `replaces`, `have`, the dropped session is replaced again, across two turns (NoRereplace)
+ts-broken-replace-held	TurnStart	fail	the process replaced while the claim is still held, and no step-5 check: a prompt under a claim that names the old session and process (PromptGuarded)
+ts-broken-hist-early	TurnStart	fail	the history check only before the first claim: a session replaced under the claim is prompted with no history (HistoryNeeded)
+ts-broken-pulled-loses-id	TurnStart	fail	a Left that drops the id of a core-queued turn: the run fails because its id was lost (NoLostId)
+ts-broken-softmark-skip	TurnStart	fail	a host-only mark treated as a skip: both accounts marked, the chain is empty, a notice with usable accounts (EndsRight)
+sr-limit-is-sign	SendRecord	fail	a limit refusal counted as a sign from the engine: 'resumed' for work the agent never took (ResumeKnown)
+sr-move-with-work	SendRecord	fail	a limit after work still moves to the next account: the 'wasn't sent' line is a lie (NotSentTrue)
+sr-no-cas	SendRecord	fail	a retry that is not a compare-and-set on the shown line: two devices make two attempts (OneRetry)
+sr-no-record	SendRecord	fail	no record (today: 'sent' from the start, always resumed): 'resumed' for a message the agent never took (ResumeKnown)
+sr-no-wait	SendRecord	fail	a retry that does not wait for the old engine: two engines live (OneWriter)
+sr-save-late	SendRecord	fail	'sending' saved after the write: a crash between shows 'wasn't sent' for a message that was sent (NotSentTrue)
+# the TurnStart and SendRecord rows are not vacuous: every path they depend on happens
+ts-reach-acctmove	TurnStart	fail	an account move under the claim (the host learnt the account is out): the claim is given up
+ts-reach-corelearn1	TurnStart	fail	the core learns account 1 is out
+ts-reach-corelearn2	TurnStart	fail	the core learns account 2 is out
+ts-reach-diedmarked	TurnStart	fail	the process dies between the save and the write
+ts-reach-diedwriting	TurnStart	fail	the process dies writing the answer
+ts-reach-failed	TurnStart	fail	the engine dies writing: a visible failed end
+ts-reach-gaveup	TurnStart	fail	the step-5 check fails and the host gives up
+ts-reach-gone	TurnStart	fail	a process is gone at a step
+ts-reach-have	TurnStart	fail	the core answers with the session the conversation is bound to
+ts-reach-hostlearn1	TurnStart	fail	the host learns account 1 is out
+ts-reach-hostlearn2	TurnStart	fail	the host learns account 2 is out
+ts-reach-hostmark1	TurnStart	fail	a host-only mark of account 1
+ts-reach-hostmark2	TurnStart	fail	a host-only mark of account 2
+ts-reach-lanerebind	TurnStart	fail	another lane moves the binding
+ts-reach-left	TurnStart	fail	a claim is given up with the process alive
+ts-reach-lostreply	TurnStart	fail	a claim's reply is lost and the host asks again
+ts-reach-marked	TurnStart	fail	the send record is saved 'sending'
+ts-reach-maybe	TurnStart	fail	a crash ends the start as 'may not have been sent'
+ts-reach-mismatch	TurnStart	fail	the claim names another account than P's (the shipped core)
+ts-reach-nohistory	TurnStart	fail	a turn that needs its history ends visibly
+ts-reach-noticed	TurnStart	fail	a start ends in a notice
+ts-reach-notsent	TurnStart	fail	a crash ends the start as 'wasn't sent'
+ts-reach-out1	TurnStart	fail	account 1 goes out
+ts-reach-out2	TurnStart	fail	account 2 goes out
+ts-reach-parked	TurnStart	fail	a turn parks past a bound
+ts-reach-prompted	TurnStart	fail	a start is prompted
+ts-reach-rebound	TurnStart	fail	a conversation is rebound to the host's session
+ts-reach-refused1	TurnStart	fail	the core refuses account 1 (out in its view, the other usable)
+ts-reach-refused2	TurnStart	fail	the core refuses account 2 (the host marked 1 and so sent 2)
+ts-reach-refusedwide	TurnStart	fail	the fresh session is still too wide and a guest's turn ends visibly
+ts-reach-rejected1	TurnStart	fail	the engine refuses the prompt on account 1 (the core had not learnt it)
+ts-reach-rejected2	TurnStart	fail	the engine refuses the prompt on account 2
+ts-reach-reloaded	TurnStart	fail	a moved session is loaded again in the same process
+ts-reach-replhave	TurnStart	fail	a too-wide session is replaced on `have`
+ts-reach-replheld	TurnStart	fail	a too-wide session is replaced under the claim (Left first)
+ts-reach-replnew	TurnStart	fail	the replacement is made in a new process
+ts-reach-replpre	TurnStart	fail	a too-wide session is replaced before the claim
+ts-reach-resumed	TurnStart	fail	a crash ends the start as 'resumed' (the engine outlives the host)
+ts-reach-stillwide	TurnStart	fail	the fresh session is still too wide and an owner goes on with it
+ts-reach-stopped	TurnStart	fail	a start ends stopped
+ts-reach-wakebegin	TurnStart	fail	a wake begins between two turns
+sr-reach-maybe	SendRecord	fail	an interrupted start shows 'may not have been sent'
+sr-reach-moved	SendRecord	fail	a limit refusal moves to the next account and the message is answered
+sr-reach-retried	SendRecord	fail	a retry makes a second attempt that is answered
