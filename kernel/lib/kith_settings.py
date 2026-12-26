@@ -361,7 +361,7 @@ GUEST_ENGINES = {'claude': 'claude', 'claude-code': 'claude'}
 
 def guest_choice(key, value):
     """What `kith AGENT set guest-harness|guest-model` stores for `value` ('' forgets it): the engine must be one that serves
-    guests, the model is checked like ThreadEngine::ask (at most 64 characters: letters, digits and ._:[]-)."""
+    guests, the model is a plain name: at most 64 characters of letters, digits and ._:[]-."""
     if value in ('', 'default'):
         return ''
     if key == 'guest_harness':

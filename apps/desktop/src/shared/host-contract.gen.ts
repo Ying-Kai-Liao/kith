@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f'
+export const CONTRACT_SHA256 = '5863deb177626f554998e7f5c1a7568617671c93eb9b5d8330604ef857042d64'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1523,6 +1523,7 @@ export interface SendParams {
   stay?: number | null
   engine?: string | null
   engineModel?: string | null
+  engineEffort?: string | null
 }
 
 /** What `thread` takes. */
@@ -3014,7 +3015,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
-    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', queueOnly: 'bool?', steerEntryId: 'string?', from: 'SendFrom?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
+    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', queueOnly: 'bool?', steerEntryId: 'string?', from: 'SendFrom?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?', engineEffort: 'string?' } },
     ThreadParams: { fields: { botId: 'string', rootId: 'string' } },
     HistoryParams: { fields: { botId: 'string', beforeSeq: 'int?', limit: 'int?' } },
     NewSessionParams: { fields: { botId: 'string' } },

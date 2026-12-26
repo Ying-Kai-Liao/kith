@@ -374,11 +374,16 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             if let Some(checked) = start_in.as_ref().filter(|_| !starts_task) {
                 hub.apply_change(bot, &lane, checked)?;
             }
-            // A quick chat (a new thread of the built-in scratch agent) picks its engine and model for that thread
-            // alone. The owner's only, and only where the thread is new: a later message can't change them.
+            // A quick chat (a new thread of the built-in scratch agent) picks its engine, model and effort for that
+            // thread alone. The owner's only, and only where the thread is new: a later message can't change them.
             let engine = if starts_task && row.config.builtin && row.config.person.is_none() && b["asMember"].is_null()
             {
-                crate::agent::hq::ThreadEngine::ask(b["engine"].as_str(), b["engineModel"].as_str())?
+                crate::agent::hq::ThreadEngine::ask(
+                    &hub.store,
+                    b["engine"].as_str(),
+                    b["engineModel"].as_str(),
+                    b["engineEffort"].as_str(),
+                )?
             } else {
                 None
             };

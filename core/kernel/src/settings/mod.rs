@@ -416,7 +416,7 @@ fn guest_engines() -> Vec<&'static str> {
 }
 
 /// What `kith AGENT set guest-harness|guest-model` takes, as the id to store (`""` forgets it): the engine must be one that
-/// serves guests, the model is checked like `ThreadEngine::ask` (at most 64 characters of letters, digits and `._:[]-`).
+/// serves guests, the model is a plain name: at most 64 characters of letters, digits and `._:[]-`.
 fn guest_choice(key: &str, value: &str) -> Result<String, String> {
     match (key, value) {
         (_, "" | "default") => Ok(String::new()),

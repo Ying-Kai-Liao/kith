@@ -433,6 +433,18 @@ fn resolve_keeps_the_last_good_version_when_edits_fail_checks() {
     );
 }
 
+/// A quick chat kept as an agent writes its provider model to `agent.md`, which the check takes as `set model` does.
+#[test]
+fn a_provider_model_id_is_a_model_name() {
+    let t = Tmp::new();
+    t.put(
+        "agents/routed/role/agent.md",
+        "---\nname: routed\ndescription: d\nharness: opencode\nmodel: openrouter/x/y:free\n---\nbody\n",
+    );
+    let (_, note) = resolved(&t.ctx(), "routed");
+    assert!(!note.contains("is not a model name"), "{note}");
+}
+
 #[test]
 fn resolve_with_no_good_version_runs_unchecked_edits() {
     let t = Tmp::new();
