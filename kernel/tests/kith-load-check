@@ -58,7 +58,7 @@ check "project in both layouts: both load, no duplicates" \
   "[ \"\$(grep -c 'gamma flat note' <<<\"\$PG2\")\" = 1 ] && [ \"\$(grep -c 'gamma folder note' <<<\"\$PG2\")\" = 1 ]"
 check "owner output without that project is unchanged" "[ \"\$(P)\" = \"\$OWN\" ]"
 
-# the project's start files: the session file, codebase.md, decisions (the last 30 lines, own open lines from before)
+# the project's start files: the session file, codebase.md, decisions (the last 10 lines, own open lines from before)
 D=$KITH_STATE/projects/alpha; mkdir -p "$D" "$M/people/sam/sessions"
 echo 'alpha codebase map' > "$D/codebase.md"
 { for i in $(seq 1 12); do echo "2026-10-01 · echo · open: echo question $i · ctx"; done
@@ -68,10 +68,12 @@ echo 'alpha owner session' > "$M/sessions/alpha.md"; echo 'alpha sam session' > 
 SF=$(env "$K" echo -p alpha --print 2>&1)
 check "start files: the owner's session file and codebase.md load with the project" \
   "grep -q 'alpha owner session' <<<\"\$SF\" && grep -q 'alpha codebase map' <<<\"\$SF\" && ! grep -q 'alpha sam session' <<<\"\$SF\""
-check "start files: the last 30 decision lines, not older ones" \
-  "grep -q 'decision 40 ' <<<\"\$SF\" && grep -q 'decision 11 ' <<<\"\$SF\" && ! grep -q 'decision 10 ' <<<\"\$SF\""
-check "start files: only this agent's own older open lines, the newest 10 with the count" \
-  "grep -q 'echo question 12 ' <<<\"\$SF\" && grep -q 'echo question 3 ' <<<\"\$SF\" && ! grep -q 'echo question 2 ' <<<\"\$SF\" && ! grep -q 'other agent question' <<<\"\$SF\" && grep -q '(12, the newest 10 here' <<<\"\$SF\""
+check "start files: the last 10 decision lines, not older ones" \
+  "grep -q 'decision 40 ' <<<\"\$SF\" && grep -q 'decision 31 ' <<<\"\$SF\" && ! grep -q 'decision 30 ' <<<\"\$SF\""
+check "start files: only this agent's own older open lines, the newest 3 with the count" \
+  "grep -q 'echo question 12 ' <<<\"\$SF\" && grep -q 'echo question 10 ' <<<\"\$SF\" && ! grep -q 'echo question 9 ' <<<\"\$SF\" && ! grep -q 'other agent question' <<<\"\$SF\" && grep -q '(12, the newest 3 here' <<<\"\$SF\""
+check "start files: how many lines were left out, and the search that finds them" \
+  "grep -q 'The last 10 of 53 lines (40 left out; find them with .*/bin/kith-memory\" search <words>' <<<\"\$SF\""
 check "start files: none without a project, or for another project" \
   "! grep -qE 'alpha (owner session|codebase)|decision 40' <<<\"\$(P)\" && ! grep -q 'alpha codebase' <<<\"\$PG2\""
 SFS=$(env KITH_PERSON=sam "$K" echo -p alpha --print 2>&1)
@@ -111,6 +113,21 @@ check "a 1:1 naming another person stays closed" "! grep -q 'owner memory zebra'
 check "group runs say so on the session line" "grep -qE 'loaded=\"[0-9]+\" room=\"group\"' <<<\"\$GO\" && ! grep -qE 'loaded=\"[0-9]+\" room=\"group\"' <<<\"\$OWN\""
 check "a channel group chat with no KITH_ROOM is a group (like recall)" \
   "! grep -q 'owner memory zebra' <<<\"\$(P KITH_VIA=telegram)\" && grep -qE 'loaded=\"[0-9]+\" room=\"group\"' <<<\"\$(P KITH_VIA=telegram)\""
+
+# text left out at the start: a long shared index, user.md sections for other agents
+cp "$M/shared/MEMORY.md" "$T/shared.bak"; cp "$KITH_STATE/user.md" "$T/user.bak"
+{ for i in $(seq 1 200); do printf 'shared line %03d %s\n' "$i" "$(printf 'x%.0s' $(seq 1 84))"; done; } > "$M/shared/MEMORY.md"
+printf '# About\nabout the owner\n## Visual taste (shared by designer, video)\nvisual secret sauce\n## Own (shared by echo)\nown section\n' > "$KITH_STATE/user.md"
+LONG=$(P); LONGS=$(P KITH_PERSON=sam); LONGG=$(P KITH_ROOM=grp1)
+check "a long shared index is cut at a line end, with how to find the rest" \
+  "grep -q '^shared line 079 ' <<<\"\$LONG\" && ! grep -q '^shared line 080 ' <<<\"\$LONG\" && grep -q '^\[cut: .*kith-memory\" search' <<<\"\$LONG\" && grep -q 'owner memory zebra' <<<\"\$LONG\""
+check "the same for another person, who gets nothing more" \
+  "grep -q '^\[cut: ' <<<\"\$LONGS\" && ! grep -qE 'visual secret|own section|owner memory|about the owner' <<<\"\$LONGS\""
+check "group room: the pointer names the file, not the search" \
+  "grep -q '^\[cut: .*grep -i <words> \"$M/shared/MEMORY.md\"' <<<\"\$LONGG\" && ! grep -q '^\[cut: .*kith-memory' <<<\"\$LONGG\""
+check "user.md: a section for other agents is its heading and a pointer; this agent's loads" \
+  "grep -q '^## Visual taste (shared by designer, video)' <<<\"\$LONG\" && ! grep -q 'visual secret' <<<\"\$LONG\" && grep -q 'own section' <<<\"\$LONG\" && grep -q '^\[not loaded: ' <<<\"\$LONG\""
+cp "$T/shared.bak" "$M/shared/MEMORY.md"; cp "$T/user.bak" "$KITH_STATE/user.md"
 
 # KITH_ROOM_MEMBERS: the members of a group room, from the environment (kith_facets.py load)
 LM() { env "$@" python3 "$KERNEL/lib/kith_facets.py" load --agent echo --home "$KITH_HOME/agents/echo" \

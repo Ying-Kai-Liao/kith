@@ -385,6 +385,7 @@ pub fn build(i: &Input<'_>) -> Result<String, String> {
             project: i.project,
             agent_md: &i.src_pkg.join("agent.md"),
             state: &i.paths.state,
+            kernel: i.kernel,
         },
         i.env,
     );

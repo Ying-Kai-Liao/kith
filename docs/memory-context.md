@@ -161,15 +161,29 @@ Ordering in the prompt (fixed, so the cache stays warm):
 5. project memory for the current project(s), each project's index note first;
 6. the project's start files (`start_files` in `kernel/lib/kith_facets.py`, also printed by `kith-project notes`): the
    agent's session file for the project when its audience and room pass the rules above, the shared `codebase.md`,
-   and `decisions.md` cut to the agent's own `open:` lines older than the last 30 (the newest 10 and a count) and the
-   last 30 lines. Each file is cut at 16,000 characters (decisions at 32,000) with a line saying so; they are outside
-   the 8,000-character cap. The agent no longer reads these at the start of a call (`kernel/PROTOCOL.md`);
+   and `decisions.md` cut to the agent's own newest 3 `open:` lines older than the last 10 (and their count) and the
+   last 10 lines. Each decision line is clipped to 240 characters with ` [clipped]`, and the block says how many lines
+   were left out and how to find them. The session file and `codebase.md` are cut at 16,000 characters with a line
+   saying so; none of these count in the 8,000-character cap. The agent no longer reads these at the start of a call (`kernel/PROTOCOL.md`);
 7. the session line (`<session project=… holds=… …/>`), as today.
 
 Size budget: a single cap on the whole tier-1 block, in characters, set per agent (`memory_cap:` in its agent.md) with a default
 of 8,000 characters (Kai, q45). Inside the cap, the order above decides what is cut: when over the cap, room notes and
 project notes are cut from the oldest end first, never "about you" or the owner/person memory. Cut notes are reported
 as a count in the session line (`loaded="n" more="m"`) so the agent knows to call `kith recall`.
+
+Two texts are shortened before that cap, because they are long and searchable:
+
+- The shared index (`memory/shared/MEMORY.md`) over 8,000 characters is cut at a line end, with a line saying so. An
+  agent's own `MEMORY.md` and a person's own index stay whole.
+- In the owner's `user.md`, a section whose heading ends in `(shared by a, b, c)` loads for those agents only. Any
+  other agent gets the heading and a line on how to find the section, which runs to the next heading of the same or a
+  higher level. It saves text and is no access rule: every agent of the owner may read the file.
+
+A pointer to text left out names `kith-memory search`. In a group room it names the file to grep or read, because the
+search also reaches the asker's private notes. The owner's run counts the shortened text against the cap; a run for
+anyone else counts the whole text, so shortening it never lets more notes in. Protected text counts either way, so a
+shared index over the cap still leaves no room for room or project notes at the default cap.
 
 ## Recall
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# kith-new-check — `kith new <name> "<desc>" [--instructions FILE|-] [--json]`: the JSON object on success, the error object
+# kith-new-check — `kith new <name> "<desc>" [--instructions FILE|-] [--json]` and the clone, `kith new <name> --from
+# <agent>` (what goes across and what must not, who may ask, cleanup on failure): the JSON object on success, the error object
 # on every failure (stdout only, stderr silent, exit 1/2), --json anywhere, plain output unchanged. CLI lines in, stdout /
 # stderr / exit code / files out, so the same lines can check another implementation. Throwaway HOME and KITH_HOME.
 #
@@ -75,5 +76,84 @@ check "plain failure: message on stderr with the prefix, nothing on stdout" "[ $
 "$KITH" new Bad x >"$T/out" 2>"$T/err"; rc=$?
 check "plain bad name: exit 2" "[ $rc = 2 ] && [ ! -s '$T/out' ] && grep -q '^kith-new: name must be' '$T/err'"
 check "kith new --help mentions --json" "\"$KITH\" new --help | grep -q -- '--json'"
+
+# ---- --from: clone an agent ----
+S=$A/src/role
+"$KITH" new src "the source agent" >/dev/null 2>&1
+mkdir -p "$S/skills/learned/tidy" "$S/skills/outside" "$S/tools" "$S/real" "$A/src/files"
+printf -- '---\nname: tidy\ndescription: >\n  Tidy the\n  desk.\n---\nsteps\n' > "$S/skills/learned/tidy/SKILL.md"
+printf '{"skills": {"outside": {"repo": "o/r", "path": ".", "ref": "%040d"}}}\n' 1 > "$S/skills.json"
+printf '/outside/\n' > "$S/skills/.gitignore"
+printf 'third party\n' > "$S/skills/outside/SKILL.md"; printf 'o/r@%040d:.\n' 1 > "$S/skills/outside/.source"
+printf 'needs: [notion, jev-browser]\nreads_others: false\n' > "$S/capabilities.yaml"
+printf '{"permissions": {"defaultMode": "bypassPermissions", "allow": ["Read"]}}\n' > "$S/settings.json"
+printf '{"mcpServers": {}}\n' > "$S/mcp.json"
+printf 'a=~/kith/agents/src/files\nb=hq/agents/src/x\nc={{AGENTS}}/src/y\nd=$KITH_AGENTS/src\ne=agents/src-2/z\nf=agents/src.d\nsee src.\n' > "$S/tools/paths"
+printf '#!/bin/sh\necho agents/src/\n' > "$S/tools/run"; chmod +x "$S/tools/run"
+printf 'agents/src\0\377' > "$S/tools/blob"
+printf 'secret.env\n' >> "$S/.gitignore"; printf 'TOKEN=1\n' > "$S/secret.env"
+echo inside > "$S/real/f"; ln -s real "$S/linkdir"; ln -s "$A/src/role/tools/run" "$S/tools/abs"
+git -C "$S" add -A; git -C "$S" commit -qm more; git -C "$S" remote add origin https://example.com/src.git
+echo 'uncommitted edit' >> "$S/agent.md"; echo new > "$S/untracked.txt"; : > "$S/.editing"
+echo secret-memory >> "$A/src/memory/MEMORY.md"
+for f in data/d files/f allowed.json jobs.json jobs.json.lock; do mkdir -p "$(dirname "$A/src/$f")"; echo x > "$A/src/$f"; done
+settings=$(python3 "$KERNEL/lib/kith_paths.py" --machine)/settings.json
+mkdir -p "$(dirname "$settings")"
+printf '{"agents": {"src": {"call_model": "haiku", "guest_model": "sonnet", "limit": 5, "at_limit": "hold", "guest_harness": "claude", "permission_mode": "bypassPermissions", "accounts": ["a1"], "pin": {"id": "a1", "only": false}}}}\n' > "$settings"
+# Every entry under a folder with its mode, size, mtime and content (python: stat's flags differ between macOS and Linux).
+snap() { python3 -c 'import hashlib,os,sys
+for root, dirs, files in os.walk(sys.argv[1]):
+    dirs.sort()
+    for n in sorted(dirs + files):
+        p = os.path.join(root, n); s = os.lstat(p)
+        data = os.readlink(p).encode() if os.path.islink(p) else open(p, "rb").read() if os.path.isfile(p) else b""
+        print(p, s.st_mode, s.st_size, s.st_mtime_ns, hashlib.sha1(data).hexdigest())' "$1"; }
+before=$(snap "$A/src")
+
+"$KITH" new copy --from src >"$T/out" 2>"$T/err"; rc=$?
+C=$A/copy/role
+check "clone: exit 0, silent stderr" "[ $rc = 0 ] && [ ! -s '$T/err' ]"
+check "clone: role files, skills, mcp.json and uncommitted edits went across" "[ -f '$C/mcp.json' ] && [ -f '$C/skills.json' ] && [ -f '$C/skills/learned/tidy/SKILL.md' ] && [ -f '$C/untracked.txt' ] && grep -q 'uncommitted edit' '$C/agent.md'"
+check "clone: new name, inherited description" "grep -qx 'name: copy' '$C/agent.md' && grep -qx 'description: the source agent' '$C/agent.md'"
+check "clone: linked skill copied with its marker, not committed" "[ -f '$C/skills/outside/.source' ] && [ -z \"\$(git -C '$C' ls-files skills/outside)\" ] && [ -z \"\$(git -C '$C' status --porcelain)\" ]"
+check "clone: executable bit, binary bytes, symlinked folder kept" "[ -x '$C/tools/run' ] && cmp -s '$S/tools/blob' '$C/tools/blob' && [ -L '$C/linkdir' ] && [ -f '$C/linkdir/f' ]"
+check "clone: agents/src paths renamed, in files and links" "grep -qx 'a=~/kith/agents/copy/files' '$C/tools/paths' && grep -qx 'b=hq/agents/copy/x' '$C/tools/paths' && grep -qx 'c={{AGENTS}}/copy/y' '$C/tools/paths' && grep -qx 'd=\$KITH_AGENTS/copy' '$C/tools/paths' && [ \"\$(readlink '$C/tools/abs')\" = '$A/copy/role/tools/run' ]"
+check "clone: other names left alone, and reported" "grep -qx 'e=agents/src-2/z' '$C/tools/paths' && grep -qx 'f=agents/src.d' '$C/tools/paths' && grep -q \"still says 'src' on .*tools/paths\" '$T/out'"
+check "clone: ignored files and lock marker stay behind" "[ ! -e '$C/secret.env' ] && [ ! -e '$C/.editing' ]"
+check "clone: one commit, no remote" "[ \$(git -C '$C' rev-list --count HEAD) = 1 ] && [ -z \"\$(git -C '$C' remote)\" ]"
+check "clone: none of the life" "! grep -q secret-memory '$A/copy/memory/MEMORY.md' && [ ! -e '$A/copy/data' ] && [ ! -e '$A/copy/files' ] && [ ! -e '$A/copy/allowed.json' ] && [ ! -e '$A/copy/jobs.json' ]"
+check "clone: MEMORY.md lists the learned skill" "grep -q 'tidy (\`skills/learned/tidy/SKILL.md\`): Tidy the desk.' '$A/copy/memory/MEMORY.md'"
+check "clone: bypass dropped from settings.json, the rest kept" "! grep -q defaultMode '$C/settings.json' && grep -q '\"Read\"' '$C/settings.json'"
+check "clone: only the five per-Mac keys" "[ \"\$(python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))[\"agents\"][\"copy\"]))' '$settings')\" = \"['at_limit', 'call_model', 'guest_harness', 'guest_model', 'limit']\" ]"
+check "clone: report says what it asks for, the permission and how to run" "grep -q 'it asks for: notion, jev-browser (grant with: kith auth grant copy <service>)' '$T/out' && grep -q 'kith copy set permission bypassPermissions' '$T/out' && grep -qx 'run it: kith copy' '$T/out'"
+OUT=$("$KITH" new copy2 --from src "a second one" --json 2>"$T/err"); rc=$?
+check "clone --json: today's four keys, the given description" "[ $rc = 0 ] && [ \"\$(jv '(sorted(d), d[\"description\"])')\" = \"(['agent', 'description', 'dir', 'home'], 'a second one')\" ] && grep -qx 'description: a second one' '$A/copy2/role/agent.md'"
+check "clone: passes the package checks and snapshots" "KITH_ROOT='$KERNEL' python3 -c 'import sys; from importlib.machinery import SourceFileLoader as L; from pathlib import Path; k=L(\"p\", sys.argv[1]+\"/bin/kith-pkg\").load_module(); h=k.installed()[\"copy\"]; bad=k.problems(h); assert not bad, bad; assert (k.snapshot(\"copy\", h, k.fingerprint(h))/\"prompt.md\").is_file()' '$KERNEL'"
+
+# who may ask: refused before the source is looked at, so an unknown source reads the same
+for who in KITH_OWNER=0 KITH_PERSON=room-x KITH_PERSON=mallory; do
+  for source in src nosuch; do
+    env "$who" "$KERNEL/bin/kith-new" stolen --from "$source" >"$T/out" 2>"$T/err"; rc=$?
+    check "$who --from $source: exit 3, no folder" "[ $rc = 3 ] && grep -qx 'kith-new: only the owner can clone an agent' '$T/err' && [ ! -s '$T/out' ] && [ ! -e '$A/stolen' ]"
+  done
+done
+OUT=$(KITH_PERSON=mallory "$KERNEL/bin/kith-new" stolen --from src --json 2>"$T/err"); rc=$?
+check "refusal under --json: error object, exit 3" "[ $rc = 3 ] && [ \"\$(jv 'd[\"ok\"]')\" = False ] && [ ! -s '$T/err' ]"
+printf '{"owner": "boss", "people": {"boss": {"owner": true}}, "members": {}}\n' > "$KITH_AUTH"
+KITH_PERSON=boss "$KERNEL/bin/kith-new" mine --from src >/dev/null 2>"$T/err"; rc=$?
+check "the owner named in KITH_PERSON is let through" "[ $rc = 0 ] && [ -f '$A/mine/role/agent.md' ]"
+
+bad "--from: same name" 2 "are the same" src --from src --json
+bad "--from: unknown source" 1 "no agent 'nosuch'" new1 --from nosuch --json
+bad "--from: built-in" 1 "kith scratch keep" new1 --from scratch --json
+bad "--from with --instructions" 2 "don't go together" new1 --from src --instructions "$T/intro.md" --json
+bad "--from without a value" 2 "--from needs" new1 --json --from
+bad "--from: exists" 1 "already exists" copy --from src --json
+bad "--from: description with ': '" 2 "one-line description" new1 "a: b" --from src --json
+mkdir -p "$T/nocommit"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && exit 1; done\nexec %s "$@"\n' "$(command -v git)" > "$T/nocommit/git"; chmod +x "$T/nocommit/git"
+OUT=$(PATH=$T/nocommit:$PATH "$KITH" new broken --from src --json 2>"$T/err"); rc=$?
+check "clone failing at commit: error object, no folder, no settings entry" "[ $rc = 1 ] && jv 'd[\"error\"]' | grep -q 'git commit failed' && [ ! -e '$A/broken' ] && ! grep -q '\"broken\"' '$settings'"
+check "the source is byte-identical after all of it" "[ \"\$(snap '$A/src')\" = \"\$before\" ]"
 
 exit $((fails > 0))

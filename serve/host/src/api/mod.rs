@@ -109,6 +109,9 @@ mod person_agents_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod person_chat_tests;
+mod project_files;
+#[cfg(test)]
+mod project_files_tests;
 #[cfg(test)]
 mod proof_tests;
 #[cfg(test)]
@@ -404,6 +407,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match work::call(hub, method, b)? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match project_files::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

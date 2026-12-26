@@ -8,6 +8,7 @@ import hashlib, hmac, os, re, sqlite3, sys
 from pathlib import Path
 
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+KERNEL = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))   # where the search command a pointer names lives
 KINDS = ('fact', 'preference', 'lesson', 'decision', 'project-detail')
 OWNER_ONLY = {'audience': 'owner', 'room': '', 'projects': [], 'kind': 'fact', 'thread': '', 'about': ''}
 
@@ -267,6 +268,55 @@ def _project_notes(mem, p, agent):
     return sorted(notes, key=lambda n: (n[0].rsplit('/', 1)[-1] not in INDEX_NAMES, -n[2]))
 
 
+def _find_hint(kernel, path, group):
+    """How a run finds what was left out of `path`. In a group room the owner's search reaches their private notes (and a
+    member's their own), which the room may not see, so there the pointer names the file alone."""
+    if group:
+        return '`grep -i <words> "%s"` (or read that file)' % path
+    return '`"%s/bin/kith-memory" search <words>`' % kernel
+
+
+def _cut_index(text, find):
+    """The shared index over LOAD_CAP characters, cut at the last line end that fits (inside the first line when that
+    alone is longer), with a line saying so. An agent's own index and a person's stay whole."""
+    if len(text.rstrip('\n')) <= LOAD_CAP:
+        return text
+    window = text[:LOAD_CAP + 1]
+    i = window.rfind('\n')
+    head = window[:i] if i >= 0 and window[:i].strip() else window[:LOAD_CAP]
+    return '%s\n[cut: this index is longer than %d characters. Find the rest with %s]' % (head, LOAD_CAP, find)
+
+
+def _shared_by(heading):
+    """The agents a heading ending in `(shared by a, b, c)` names, else None."""
+    t = heading.rstrip()
+    if not t.endswith(')') or '(shared by ' not in t:
+        return None
+    return [n.strip() for n in t[:-1].rsplit('(shared by ', 1)[1].split(',')]
+
+
+def _own_sections(text, agent, find):
+    """The owner's user.md for `agent`: a section whose heading says it is shared by other agents is left as its heading
+    and a line on how to find it. It runs to the next heading of the same or a higher level. This saves text, it is no
+    fence: every agent of the owner may read the file."""
+    out, skip, fence, cut = [], 0, False, False
+    for line in text.split('\n'):
+        m = None if fence else re.match(r'(#{1,6})[ \t]', line)
+        level = len(m.group(1)) if m else 0
+        if line.lstrip().startswith(('```', '~~~')):
+            fence = not fence
+        if level and level <= skip:
+            skip = 0
+        if skip:
+            continue
+        out.append(line)
+        names = _shared_by(line) if level else None
+        if names is not None and agent not in names:
+            out.append('[not loaded: this section is for those agents. Find it with %s]' % find)
+            skip, cut = level, True
+    return '\n'.join(out) if cut else text
+
+
 def _tag(path, text, scope):
     text = text.replace('</long-term-memory>', '<\u200b/long-term-memory>')
     return '<long-term-memory path="%s"%s>\n%s\n</long-term-memory>' % (
@@ -351,12 +401,14 @@ def record_room_write(agent, room, rel, present, existed, state=None):
         os.replace(tmp, f)
 
 
-def load_memory(agent, home, person_file, reader, room, projects, cap=LOAD_CAP, members=None, ledger=None):
+def load_memory(agent, home, person_file, reader, room, projects, cap=LOAD_CAP, members=None, ledger=None,
+                kernel=KERNEL):
     """The tier-1 block for a run: {'block', 'loaded', 'more', 'withheld'}. Fixed order: about you, the agent's memory
     with the person, room notes (newest first), project notes (index first, then newest). In a group room with `ledger` given (main
     always gives one), a room note loads only if every member was in the room when it was written. Over `cap` characters the
-    oldest room and project notes go first; about you and the person's memory never do. `withheld` is set in a group
-    room when the asker's own 1:1 would have loaded notes that were left out here."""
+    oldest room and project notes go first; about you and the person's memory never do. A long shared index (_cut_index)
+    and the sections of the owner's user.md for other agents (_own_sections) are left out first. `withheld` is set in a
+    group room when the asker's own 1:1 would have loaded notes that were left out here."""
     mem = Path(home) / 'memory'
     kind = reader.get('kind')
     who = 'owner' if kind == 'owner' else reader.get('id', '-')
@@ -366,29 +418,38 @@ def load_memory(agent, home, person_file, reader, room, projects, cap=LOAD_CAP, 
     aud = load_audiences(reader, room, agent, members)
     solo = audience_set(reader)
     solo_room = own_room(agent, reader)
-    cands = []   # (section, path, text, mtime, facets, scope, protected)
+    in_group = is_group_room(room, agent, reader)
+
+    def counted(whole, loaded):
+        # what the cap counts for a text that was shortened: the owner's run counts what loads; for anyone else it counts
+        # the whole text, so shortening it never lets more notes into their run
+        return len(loaded) if kind == 'owner' else len(whole)
+
+    cands = []   # (section, path, text, mtime, facets, scope, protected, characters against the cap)
     t = _read(Path(person_file))
     if t and t.strip():
         f = state_file_facets('user' if kind == 'owner' else 'person', '' if kind == 'owner' else who, t)
-        cands.append(('about', person_file, t, 0, f, 'about', True))
+        short = _own_sections(t, agent, _find_hint(kernel, person_file, in_group)) if kind == 'owner' else t
+        cands.append(('about', person_file, short, 0, f, 'about', True, counted(t, short)))
     own = [('MEMORY.md', '')] if kind == 'owner' else [('people/%s/MEMORY.md' % who, who)]
     shared = ('shared/MEMORY.md', 'shared')
     for rel, scope in ([*own, shared] if kind == 'owner' else [shared, *own]):
         t = _read(mem / rel) or ''
         if kind == 'owner' and scope == 'shared' and not t.strip():
             continue   # as before: the owner sees the shared part only when there is one
-        cands.append(('memory', str(mem / rel), t, 0, facets_for(rel, agent, t), scope, True))
+        short = _cut_index(t, _find_hint(kernel, mem / rel, in_group)) if rel == 'shared/MEMORY.md' else t
+        cands.append(('memory', str(mem / rel), short, 0, facets_for(rel, agent, t), scope, True, counted(t, short)))
     if room and ID.match(room):
         ids = None if members is None else [m.get('id', '') for m in members]
         for rel, t, mt, f in sorted(_notes(mem, 'rooms/' + room, agent), key=lambda n: -n[2]):
             if group and ledger is not None and f['audience'] == 'room:' + room and not (
                     ids is not None and room_note_ok(ledger, rel, ids)):
                 continue   # not everyone here was there when it was written (a Tidy grant changes the audience, so it skips this)
-            cands.append(('room', str(mem / rel), t, mt, f, 'room:' + room, False))
+            cands.append(('room', str(mem / rel), t, mt, f, 'room:' + room, False, len(t)))
     for p in projects:
         if ID.match(p):
             notes = _project_notes(mem, p, agent)
-            cands += [('project', str(mem / rel), t, mt, f, 'project:' + p, False) for rel, t, mt, f in notes]
+            cands += [('project', str(mem / rel), t, mt, f, 'project:' + p, False, len(t)) for rel, t, mt, f in notes]
     shown, withheld = [], False
     for c in cands:
         if loads(c[4], aud, room, projects):
@@ -397,7 +458,7 @@ def load_memory(agent, home, person_file, reader, room, projects, cap=LOAD_CAP, 
             withheld = True
     more = 0
     for c in sorted((c for c in shown if not c[6]), key=lambda c: c[3]):   # oldest room/project notes go first
-        if sum(len(x[2]) for x in shown) <= cap:
+        if sum(x[7] for x in shown) <= cap:
             break
         shown.remove(c)
         more += 1
@@ -407,13 +468,19 @@ def load_memory(agent, home, person_file, reader, room, projects, cap=LOAD_CAP, 
     return {'block': block, 'loaded': len(shown), 'more': more, 'withheld': withheld, 'group': group}
 
 
-DECISIONS_TAIL = 30   # the last lines of a project's decisions.md every run starts with
-OWN_OPEN_MAX = 10     # and at most this many of the agent's own `open:` lines from before them, newest
+DECISIONS_TAIL = 10   # the last lines of a project's decisions.md every run starts with
+OWN_OPEN_MAX = 3      # and at most this many of the agent's own `open:` lines from before them, newest
+LINE_CAP = 240        # characters of one decision line, the mark that it was cut among them
+CLIPPED = ' [clipped]'
 START_CAP = 16000     # characters of one start file
 
 
 def _cut(text, cap=START_CAP):
     return text if len(text) <= cap else text[:cap] + '\n[cut at %d characters: read the file for the rest]' % cap
+
+
+def _clip(line):
+    return line if len(line) <= LINE_CAP else line[:LINE_CAP - len(CLIPPED)] + CLIPPED
 
 
 def env_room_projects(env=None):
@@ -437,10 +504,11 @@ def project_files_load(agent, reader, room, project, env=None):
     return not ids or project in (env_room_projects(env) or [])
 
 
-def start_files(agent, home, reader, room, project, members=None, state=None):
+def start_files(agent, home, reader, room, project, members=None, state=None, kernel=KERNEL):
     """The start files of `project` after the notes: where the reader's last call on it left off (sessions/<ID>.md, by
     the same audience and room rule as a note), its codebase map, and its decisions: the last
-    DECISIONS_TAIL lines plus this agent's own open lines from before them. The project's files load for a run in the
+    DECISIONS_TAIL lines plus this agent's newest OWN_OPEN_MAX open lines from before them, each clipped to LINE_CAP
+    characters, with a count of the lines left out and how to find them. The project's files load for a run in the
     project unless `project_files_load` says the room may not read them."""
     if not (project and ID.match(project)):
         return ''
@@ -475,9 +543,13 @@ def start_files(agent, home, reader, room, project, members=None, state=None):
             text = 'Your own open lines older than the last %d (%d%s; all: grep \'· %s · open:\'):\n%s\n\n' % (
                 DECISIONS_TAIL,
                 len(opens), ', the newest %d here' % OWN_OPEN_MAX if len(opens) > OWN_OPEN_MAX else '', agent,
-                '\n'.join(opens[-OWN_OPEN_MAX:]))
-        text += 'The last %d of %d lines:\n%s' % (len(tail), len(lines), '\n'.join(tail))
-        out.append(_tag(str(d / 'decisions.md'), _cut(text, 2 * START_CAP), 'project:' + project))
+                '\n'.join(map(_clip, opens[-OWN_OPEN_MAX:])))
+        left = len(before) - len(opens[-OWN_OPEN_MAX:])
+        find = _find_hint(kernel, d / 'decisions.md', is_group_room(room, agent, reader))
+        text += 'The last %d of %d lines%s:\n%s' % (
+            len(tail), len(lines), ' (%d left out; find them with %s)' % (left, find) if left else '',
+            '\n'.join(map(_clip, tail)))
+        out.append(_tag(str(d / 'decisions.md'), text, 'project:' + project))
     return '\n'.join(out)
 
 

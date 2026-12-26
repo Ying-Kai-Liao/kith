@@ -14,8 +14,11 @@ use std::path::{Path, PathBuf};
 pub const LOAD_CAP: usize = 8000;
 const INDEX_NAMES: [&str; 3] = ["README.md", "MEMORY.md", "index.md"];
 const WITHHELD: &str = "Some of what you know is kept out of this room because not everyone here may see it. When it would help the person asking, you may say \"ask me in our 1:1\"; never say what it is.";
-pub const DECISIONS_TAIL: usize = 30;
-const OWN_OPEN_MAX: usize = 10;
+pub const DECISIONS_TAIL: usize = 10;
+const OWN_OPEN_MAX: usize = 3;
+/// A decision line is a pointer to what was settled, not the place to read all of its reasons.
+const LINE_CAP: usize = 240;
+const CLIPPED: &str = " [clipped]";
 const START_CAP: usize = 16000;
 const KINDS: [&str; 5] = ["fact", "preference", "lesson", "decision", "project-detail"];
 const CHANNEL_VIAS: [&str; 3] = ["telegram", "slack", "discord"];
@@ -452,6 +455,8 @@ pub struct Loaded {
 struct Cand {
     path: String,
     text: String,
+    /// Characters against the cap.
+    size: usize,
     mtime: f64,
     facets: Facets,
     scope: String,
@@ -468,6 +473,8 @@ pub struct LoadArgs<'a> {
     pub cap: usize,
     pub members: Option<&'a [Reader]>,
     pub ledger: Option<&'a HashMap<String, Vec<String>>>,
+    /// Where the search command a pointer names lives.
+    pub kernel: &'a Path,
 }
 
 fn chars(s: &str) -> usize {
@@ -478,9 +485,80 @@ fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// How a run finds what was left out of `path`. In a group room the owner's search reaches their private notes (and a
+/// member's their own), which the room may not see, so there the pointer names the file alone.
+fn find_hint(kernel: &Path, path: &str, group: bool) -> String {
+    if group {
+        format!("`grep -i <words> \"{path}\"` (or read that file)")
+    } else {
+        format!("`\"{}/bin/kith-memory\" search <words>`", kernel.display())
+    }
+}
+
+/// The shared index over `LOAD_CAP` characters, cut at the last line end that fits (inside the first line when that
+/// alone is longer), with a line saying so. An agent's own index and a person's stay whole.
+fn cut_index(text: String, find: &str) -> String {
+    if chars(text.trim_end_matches('\n')) <= LOAD_CAP {
+        return text;
+    }
+    let window: String = text.chars().take(LOAD_CAP + 1).collect();
+    let head = match window.rfind('\n') {
+        Some(i) if !strip(&window[..i]).is_empty() => window[..i].to_owned(),
+        _ => window.chars().take(LOAD_CAP).collect(),
+    };
+    format!(
+        "{head}\n[cut: this index is longer than {LOAD_CAP} characters. Find the rest with {find}]"
+    )
+}
+
+/// The level of a markdown `#` heading line, `None` for any other line.
+fn heading_level(line: &str) -> Option<usize> {
+    let n = line.bytes().take_while(|b| *b == b'#').count();
+    ((1..=6).contains(&n) && line[n..].starts_with([' ', '\t'])).then_some(n)
+}
+
+/// The agents a heading ending in `(shared by a, b, c)` names.
+fn shared_by(heading: &str) -> Option<Vec<&str>> {
+    let t = heading.trim_end().strip_suffix(')')?;
+    let (_, names) = t.rsplit_once("(shared by ")?;
+    Some(names.split(',').map(strip).collect())
+}
+
+/// The owner's user.md for `agent`: a section whose heading says it is shared by other agents is left as its heading and
+/// a line on how to find it. It runs to the next heading of the same or a higher level. This saves text, it is no fence:
+/// every agent of the owner may read the file.
+fn own_sections(text: String, agent: &str, find: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let (mut skip, mut fence, mut cut) = (None, false, false);
+    for line in text.split('\n') {
+        let level = heading_level(line).filter(|_| !fence);
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fence = !fence;
+        }
+        if level.is_some_and(|l| skip.is_some_and(|s| l <= s)) {
+            skip = None;
+        }
+        if skip.is_some() {
+            continue;
+        }
+        out.push(line.to_owned());
+        if level.is_some()
+            && let Some(names) = shared_by(line)
+            && !names.contains(&agent)
+        {
+            out.push(format!(
+                "[not loaded: this section is for those agents. Find it with {find}]"
+            ));
+            (skip, cut) = (level, true);
+        }
+    }
+    if cut { out.join("\n") } else { text }
+}
+
 /// The tier-1 block for a run: about you, the agent's memory with the person, room notes (newest first), project notes
 /// (index first, then newest). Over `cap` characters the oldest room and project notes go first; about you and the
-/// person's memory never do.
+/// person's memory never do. A long shared index ([`cut_index`]) and the sections of the owner's user.md for other agents
+/// ([`own_sections`]) are left out first.
 pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
     let mem = a.home.join("memory");
     let (agent, reader) = (a.agent, a.reader);
@@ -494,11 +572,23 @@ pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
     let solo = audience_set(reader, "");
     let solo_room = own_room(agent, reader);
     let owner = reader.kind == Kind::Owner;
+    let in_group = is_group_room(&room, reader);
+    // What the cap counts for a text that was shortened. The owner's run counts what loads; for anyone else it counts the
+    // whole text, so shortening it never lets more notes into their run.
+    let counted = |whole: usize, loads: &str| if owner { chars(loads) } else { whole };
     let mut cands: Vec<Cand> = vec![];
     if let Some(t) = read(a.person_file).filter(|t| !strip(t).is_empty()) {
         let f = state_file_facets(owner, if owner { "" } else { &who }, &t);
+        let path = path_str(a.person_file);
+        let whole = chars(&t);
+        let t = if owner {
+            own_sections(t, agent, &find_hint(a.kernel, &path, in_group))
+        } else {
+            t
+        };
         cands.push(Cand {
-            path: path_str(a.person_file),
+            size: counted(whole, &t),
+            path,
             text: t,
             mtime: 0.0,
             facets: f,
@@ -518,8 +608,16 @@ pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
             continue; // the owner sees the shared part only when there is one
         }
         let facets = facets_for(&rel, agent, &t);
+        let path = path_str(&mem.join(&rel));
+        let whole = chars(&t);
+        let t = if rel == "shared/MEMORY.md" {
+            cut_index(t, &find_hint(a.kernel, &path, in_group))
+        } else {
+            t
+        };
         cands.push(Cand {
-            path: path_str(&mem.join(&rel)),
+            size: counted(whole, &t),
+            path,
             text: t,
             mtime: 0.0,
             facets,
@@ -542,6 +640,7 @@ pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
                 continue; // not everyone here was there when it was written
             }
             cands.push(Cand {
+                size: chars(&n.text),
                 path: path_str(&mem.join(&n.rel)),
                 text: n.text,
                 mtime: n.mtime,
@@ -554,6 +653,7 @@ pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
     for p in a.projects.iter().filter(|p| is_id(p)) {
         for n in project_notes(&mem, p, agent) {
             cands.push(Cand {
+                size: chars(&n.text),
                 path: path_str(&mem.join(&n.rel)),
                 text: n.text,
                 mtime: n.mtime,
@@ -592,7 +692,7 @@ pub fn load_memory(a: &LoadArgs<'_>) -> Loaded {
             .iter()
             .zip(&gone)
             .filter(|(_, g)| !**g)
-            .map(|(c, _)| chars(&c.text))
+            .map(|(c, _)| c.size)
             .sum();
         if total <= a.cap {
             break;
@@ -631,6 +731,19 @@ fn cut(text: &str, cap: usize) -> String {
     format!("{head}\n[cut at {cap} characters: read the file for the rest]")
 }
 
+/// A decision line of at most `LINE_CAP` characters, the mark that it was cut among them.
+fn clip(line: &str) -> String {
+    if chars(line) <= LINE_CAP {
+        return line.to_owned();
+    }
+    let head: String = line.chars().take(LINE_CAP - CLIPPED.len()).collect();
+    format!("{head}{CLIPPED}")
+}
+
+fn clipped(lines: &[&str]) -> String {
+    lines.iter().map(|l| clip(l)).collect::<Vec<_>>().join("\n")
+}
+
 /// `\d{4}-\d\d-\d\d · AGENT · open:` at the start of a line.
 fn is_open_line(line: &str, agent: &str) -> bool {
     let b = line.as_bytes();
@@ -658,7 +771,8 @@ pub fn env_room_projects(env: &dyn Fn(&str) -> Option<String>) -> Option<Vec<Str
 
 /// The start files of `project` after the notes: where the reader's last call on it left off (sessions/<ID>.md, by the
 /// same audience and room rule as a note), its codebase map, and its decisions: the last `DECISIONS_TAIL` lines plus
-/// this agent's own open lines from before them.
+/// this agent's newest `OWN_OPEN_MAX` open lines from before them, each clipped to `LINE_CAP` characters, with a count of
+/// the lines left out and how to find them.
 ///
 /// The project's own files (codebase map, decisions) carry no audience: in a group room they load only when the room
 /// is the owner's alone (`members` is `Some([])`) or every person in it has the project (`room_projects`, the
@@ -674,6 +788,7 @@ pub fn start_files(
     members: Option<&[Reader]>,
     room_projects: Option<&[String]>,
     state: &Path,
+    kernel: &Path,
 ) -> String {
     if project.is_empty() || !is_id(project) {
         return String::new();
@@ -728,9 +843,9 @@ pub fn start_files(
             .copied()
             .filter(|x| is_open_line(x, agent))
             .collect();
+        let shown = &opens[opens.len().saturating_sub(OWN_OPEN_MAX)..];
         let mut text = String::new();
         if !opens.is_empty() {
-            let shown = &opens[opens.len().saturating_sub(OWN_OPEN_MAX)..];
             let newest = if opens.len() > OWN_OPEN_MAX {
                 format!(", the newest {OWN_OPEN_MAX} here")
             } else {
@@ -739,20 +854,24 @@ pub fn start_files(
             text = format!(
                 "Your own open lines older than the last {DECISIONS_TAIL} ({}{newest}; all: grep '\u{b7} {agent} \u{b7} open:'):\n{}\n\n",
                 opens.len(),
-                shown.join("\n")
+                clipped(shown)
             );
         }
+        let path = path_str(&d.join("decisions.md"));
+        let left = before.len() - shown.len();
+        let left = if left == 0 {
+            String::new()
+        } else {
+            let find = find_hint(kernel, &path, is_group_room(&room, reader));
+            format!(" ({left} left out; find them with {find})")
+        };
         text.push_str(&format!(
-            "The last {} of {} lines:\n{}",
+            "The last {} of {} lines{left}:\n{}",
             tail.len(),
             lines.len(),
-            tail.join("\n")
+            clipped(tail)
         ));
-        out.push(tag(
-            &path_str(&d.join("decisions.md")),
-            &cut(&text, 2 * START_CAP),
-            &format!("project:{project}"),
-        ));
+        out.push(tag(&path, &text, &format!("project:{project}")));
     }
     out.join("\n")
 }
@@ -774,6 +893,7 @@ pub struct Request<'a> {
     pub project: &'a str,
     pub agent_md: &'a Path,
     pub state: &'a Path,
+    pub kernel: &'a Path,
 }
 
 fn room_ok(r: &str) -> bool {
@@ -864,6 +984,7 @@ pub fn load(r: &Request<'_>, env: &dyn Fn(&str) -> Option<String>) -> Load {
         cap,
         members: members.as_deref(),
         ledger: Some(&ledger),
+        kernel: r.kernel,
     });
     let attrs = format!(
         " loaded=\"{}\"{}{}",
@@ -884,6 +1005,7 @@ pub fn load(r: &Request<'_>, env: &dyn Fn(&str) -> Option<String>) -> Load {
         members.as_deref(),
         env_room_projects(env).as_deref(),
         r.state,
+        r.kernel,
     );
     let block = [out.block, start]
         .into_iter()

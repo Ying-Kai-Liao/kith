@@ -54,6 +54,7 @@ git clone https://github.com/Ying-Kai-Liao/kith ~/kith && ~/kith/install.sh   # 
 kith builder                           # meet the starter: it learns who you are, then builds your agents with you
 kith install <owner>/<repo>            # an agent someone shared: any GitHub repo with an agent.md at its root
 kith new reading "tracks what I read"  # or start one yourself
+kith new reading2 --from reading          # or clone one: same role, skills and settings, empty memory
 kith doctor                            # check everything, with what to fix
 kith backup run                            # everything to private GitHub repos: state, memories, your agents
 ```
@@ -425,6 +426,9 @@ kernel/bin/project-id --register acme [dir]   # add dir's remote (or path) to a 
 `bin/kith-new <name> "<description>"`, or ask the builder. It creates `agents/<name>/` with its role as its own git
 repo in `role/` (`agent.md`, `capabilities.yaml` with `needs:`, `settings.json`) and its memory folders next to it;
 put its skills in `role/skills/`. New sessions pick it up; `kith share <name>` puts it on GitHub.
+
+`kith new <name> --from <agent>` starts from an agent you have instead: its role, skills, tools and settings go into a
+new repo with one commit and no remote. Its memory, data, files, jobs, git history and grants stay behind.
 
 ## Notes
 - The state folder holds personal data: keep its remote **private**. `kith-state commit` commits and pushes it, then

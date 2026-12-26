@@ -96,6 +96,10 @@ export class FakeHost {
       this.bots.set(story.chatBot.id, normalizeBot({ ...story.chatBot, cwd: story.cwd, createdAt: now - 86_400_000, permission: 'default', workingLanes: story.chatLanes }))
       for (const s of story.chatEntries) this.add({ botId: s.botId, threadId: s.threadId ?? null, kind: s.kind, data: s.data }, s.id, now - s.at * 60_000, false)
     }
+    // `?held`: a message the host kept after a restart, with its Retry.
+    if (typeof location !== 'undefined' && /[?&]held\b/.test(location.search)) {
+      this.add({ botId: 'pacer', threadId: null, kind: 'user', data: { text: 'Also cover the week that spans New Year.', status: 'failed', send: { state: 'notSent', text: "This wasn't sent", group: 'held-1' } } }, 'held-1', now, false)
+    }
     // `?people`: Studio, a room with people (see people-scene.ts).
     if (typeof location !== 'undefined' && /[?&]people\b/.test(location.search)) this.seedPeople(now)
     // `?room=live|livebot|idle|spent|quiet|stopped|late|bot` puts a room run in the Ship room (screenshots of the agent conversations).
@@ -490,6 +494,19 @@ export class FakeHost {
       }
       case 'respondPermission':
         return this.respond(str('entryId'), str('optionId') || null)
+      case 'retrySend': {
+        const e = this.entries.find((x) => x.id === str('entryId') && x.botId === str('botId'))
+        if (!e) throw fail('unknown message')
+        if (e.data.send) {
+          e.data = { ...e.data, status: 'queued', send: undefined }
+          this.emitEntry(e)
+          setTimeout(() => {
+            e.data = { ...e.data, status: 'sent' }
+            this.emitEntry(e)
+          }, 800)
+        }
+        return { entry: { ...e } }
+      }
       case 'unsend': {
         const e = this.entries.find((x) => x.id === str('entryId') && x.botId === str('botId'))
         if (!e) throw fail('That message is gone.')

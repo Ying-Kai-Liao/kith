@@ -20,11 +20,13 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 VERSION = "2.1.355"
 EMAIL = "mark-email@example.com"
@@ -322,15 +324,42 @@ def adapter_runs(tree, adapter):
                    f"{found(request)} {sorted(hooks)} {err[-800:]}")
 
 
+def kill_group(p):
+    """SIGKILL the group `p` leads. Killing `p` alone leaves what it started running and writing into the tree."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # macOS's answer for a group that holds only the leader, exited and not yet waited for.
+        if p.poll() is None:
+            raise
+
+
+def wait_group(pgid):
+    """Until the group is empty: all but its leader are not ours to wait() for. Bounded, for an init that never reaps."""
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass  # macOS, while what is left has exited and is not yet reaped
+        time.sleep(0.05)
+
+
 def acp(tree, adapter, env, meta):
     """One session and one prompt over ACP; the adapter's stderr."""
     entry = json.loads((adapter / "package.json").read_text())["bin"]
     entry = entry if isinstance(entry, str) else next(iter(entry.values()))
     log = tree.t / "adapter.log"
     with log.open("w") as err:
+        # A group of its own, so that the Claude Code the adapter starts ends with it: the tree is removed after this.
+        # A child that starts a session of its own would leave the group; none was checked for.
         p = subprocess.Popen(["node", str(adapter / entry)], cwd=tree.guest, env=env, stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=err, text=True)
-        timer = threading.Timer(120, p.kill)
+                             stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
+        timer = threading.Timer(120, kill_group, (p,))
         timer.start()
 
         def call(n, method, params):
@@ -351,8 +380,10 @@ def acp(tree, adapter, env, meta):
                 call(3, "session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "hi"}]})
         finally:
             timer.cancel()
-            p.kill()
+            timer.join()  # one already firing is done before the leader is waited for and its number is free
+            kill_group(p)
             p.wait()
+            wait_group(p.pid)
     return log.read_text()
 
 

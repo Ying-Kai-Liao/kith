@@ -44,6 +44,7 @@
 #                                 pid (default: the caller) lives; pass the long-lived process's pid. KITH_VIA=<name> tags the cost ledger.
 #   kith versions|pin|unpin|rollback <agent> [VERSION]   agent package versions (kith-pkg)
 #   kith new <name> "<description>" [--json]                   start a new agent (kith-new)
+#   kith new <name> --from <agent> ["<description>"] [--json]  clone an agent, without its memory (owner only)
 #   kith rename <old> <new> [--json]                           rename an agent: the core re-keys everything held under its name and records old -> new
 #                                 (access, grants, conversations, schedules, cards ...). Safe to run again; also records a folder you already moved by hand.
 #                                 Each Mac needs its own run: the folder is per Mac and the record is per core.
