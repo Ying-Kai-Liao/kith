@@ -7,6 +7,10 @@
 #                                       in place of the TODO line (kith scratch keep uses it; nothing is asked either way)
 #                                       --json (anywhere): print {"agent","home","dir","description"} on success, and
 #                                       {"ok": false, "error": "..."} on any failure (stdout only, stderr silent); same exit codes
+#   kith-new <name> --from <agent> ["<description>"] [--json]
+#                                       clone an agent: the same role, skills, tools and settings under a new name, with
+#                                       empty memory (lib/kith_clone.py says what goes across). The owner only: anyone
+#                                       else exits 3. Without a description it keeps <agent>'s.
 #
 # Creates agent.md (frontmatter + section skeleton), capabilities.yaml, settings.json (every installed plugin off
 # except kith: an agent carries only its own tools), skills/learned/, and its state (memory/) in the state folder
@@ -27,16 +31,30 @@ fail() {
   else echo "kith-new: $2" >&2; fi
   exit "$1"
 }
-instr_from=""; args=()
+instr_from=""; from=""; cloning=0; args=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --json) json=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$src" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     --instructions) [[ $# -ge 2 ]] || { fail 2 "--instructions needs a file or -"; }; instr_from=$2; shift 2 ;;
+    --from) [[ $# -ge 2 && -n $2 ]] || { fail 2 "--from needs an agent"; }; from=$2; cloning=1; shift 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 name=${args[0]:-}; desc=${args[1]:-}
+if [[ $cloning == 1 ]]; then
+  # A clone carries another agent's role, so only the owner may ask, and this comes before anything about that agent is
+  # read. Anything that can't be decided is a no.
+  owner() {
+    local rc=0 why
+    python3 "$KITH/lib/kith_paths.py" --guest-sandbox >/dev/null 2>&1 || rc=$?
+    [[ $rc == 1 && ${KITH_OWNER-1} == 1 && ${KITH_PERSON:-} != room-* ]] || return 1
+    [[ -z ${KITH_PERSON:-} ]] && return 0
+    why=$("$KITH/bin/kith-auth" may "$KITH_PERSON" "$name" 2>/dev/null) && [[ $why == owner ]]
+  }
+  owner || fail 3 "only the owner can clone an agent"
+  [[ -z $instr_from ]] || fail 2 "--from and --instructions don't go together"
+fi
 instr=""
 if [[ -n $instr_from ]]; then
   if [[ $instr_from == - ]]; then instr=$(cat); else instr=$(cat "$instr_from" 2>/dev/null) || fail 2 "can't read $instr_from"; fi
@@ -44,10 +62,11 @@ fi
 [[ $name =~ ^[a-z][a-z0-9-]{1,30}$ ]] || fail 2 "name must be lowercase letters, digits, dashes (got '$name')"
 [[ $name != kith ]] || fail 2 "an agent can't be called 'kith' (it is the command's own name)"
 [[ $name != rename ]] || fail 2 "an agent can't be called 'rename' (kith rename is a command)"
-[[ -n $desc && $desc != *": "* ]] || fail 2 "give a one-line description without ': ' in it"
+[[ ($cloning == 1 || -n $desc) && $desc != *": "* ]] || fail 2 "give a one-line description without ': ' in it"
 eval "$(python3 "$KITH/lib/kith_paths.py" --sh)"   # KITH_HOME, KITH_STATE, KITH_AGENTS
 agents=$KITH_AGENTS
 # The agent's folder: role/ (its own repo, what it is) next to memory/, data/, files/ (what it has lived).
+[[ $cloning == 0 || $from != "$name" ]] || fail 2 "--from and the new name are the same ('$name')"
 [[ -e $agents/$name ]] && fail 1 "agent '$name' already exists"
 home="$agents/$name/role"
 state="$agents/$name"
@@ -57,6 +76,14 @@ if [[ $json == 1 ]]; then exec 2>/dev/null; fi
 trap 'fail 1 "scaffolding $name failed at line $LINENO"' ERR
 
 made=$state
+if [[ $cloning == 1 ]]; then
+  trap - ERR
+  # The lib prints the report, or on failure the one message.
+  rc=0; out=$(KITH_ROOT=$KITH python3 "$KITH/lib/kith_clone.py" "$name" "$from" "$desc" "$json") || rc=$?
+  [[ $rc == 0 ]] || fail "$rc" "${out:-cloning $from failed}"
+  printf '%s\n' "$out"
+  exit 0
+fi
 mkdir -p "$home/skills/learned" "$state/memory/projects" "$state/memory/sessions"
 touch "$home/skills/learned/.keep"
 
