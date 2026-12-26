@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # kith-grants-check — connectors and skills as CLI grants on an agent: `kith <agent> connect|disconnect|connectors`,
-# `kith connectors`, `kith <agent> skill add|remove`, `kith <agent> skills`, `kith skills available`, and that a connected
+# `kith connectors`, `kith <agent> skill add|remove|share`, `kith <agent> skills`, `kith skills available`, that a shared
+# skill (a gist, through a fake gh) takes in nothing hostile and lets out nothing personal, and that a connected
 # MCP service reaches the agent's session (kith-auth mcp-config / mcp-names). Throwaway HOME and KITH_HOME; GitHub is a
 # folder of fixture files (file:// bases) and a local git repo, so nothing touches the network.
 #
@@ -12,7 +13,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/kith-grants-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_AUTH=$T/auth.json
-unset KITH_STATE HQ_STATE KITH_PROJECT KITH_PERSON KITH_AGENT KITH_HARNESS KITH_PERMISSION_MODE HQ_HOME
+unset KITH_STATE HQ_STATE KITH_PROJECT KITH_PERSON KITH_AGENT KITH_OWNER KITH_ROOM_MEMBERS KITH_HARNESS KITH_PERMISSION_MODE HQ_HOME
 A=$KITH_HOME/agents/echo/role
 M=$KITH_HOME/state   # this Mac's machine folder (KITH_MACHINE)
 mkdir -p "$HOME" "$M/services" "$A" "$KITH_HOME/agents/mute/role" "$T/bin"
@@ -307,6 +308,236 @@ OUT=$("$KITH" echo skill add anthropics/skills/skills/nothing@$SHA --json); rc=$
 check "skill add: a path with no SKILL.md is an error and leaves skills.json as it was" "[ $rc != 0 ] && is \"d['ok']\" False && [ \"\$(python3 -c 'import json; print(sorted(json.load(open(\"$A/skills.json\"))[\"skills\"]))')\" = \"['xlsx']\" ]"
 OUT=$("$KITH" echo skill add ../evil --json); rc=$?; check "skill add: a bad id is an error" "[ $rc != 0 ] && is \"d['ok']\" False"
 OUT=$("$KITH" echo skill add nope-skill --json); rc=$?; check "skill add: a name the catalog does not have is an error" "[ $rc != 0 ] && is \"d['ok']\" False"
+# --- skills: a share link -------------------------------------------------------------------------------------------
+# gh is a fake that records its arguments and the files it was given; the friend's side reads those back as API fixtures.
+mkdir -p "$G/api/gists" "$T/sent"
+cat > "$T/bin/gh" <<PY
+#!/usr/bin/env python3
+import os, shutil, sys
+a = sys.argv[1:]
+if os.environ.get('FAKE_GH_LOGGED_OUT'):
+    sys.exit('gh: not logged in')
+if a[:2] == ['api', 'user']:
+    print('sender-login')
+elif a[:2] == ['gist', 'create']:
+    open('$T/gh.log', 'a').write(' '.join(x if not x.startswith('/') else os.path.basename(x) for x in a) + '\n')
+    shutil.rmtree('$T/sent')
+    os.mkdir('$T/sent')
+    for f in a[4:]:
+        shutil.copy(f, '$T/sent')
+    print('https://gist.github.com/sender-login/' + 'a' * 32)
+else:
+    sys.exit(1)
+PY
+chmod +x "$T/bin/gh"
+export PATH="$T/bin:$PATH"
+# gist.py SENT OUT ID [CODE]: the API's answer for gist ID, made of what the fake gh was sent. CODE before ||| changes
+# files (path -> [text, exec]) or name before the manifest is made; after ||| it changes the manifest m or the answer r.
+cat > "$T/gist.py" <<'PY'
+import hashlib, json, os, sys
+sent, out, gid = sys.argv[1], sys.argv[2], sys.argv[3]
+code = (sys.argv[4] if len(sys.argv) > 4 else '').split('|||')
+man = json.load(open(os.path.join(sent, 'kith-skill.json')))
+files = {e['path']: [open(os.path.join(sent, n), 'rb').read().decode(), e['exec']] for n, e in man['files'].items()}
+name = man['name']
+exec(code[0])
+m = {'kith_skill': 1, 'name': name, 'files': {}}
+r = {'id': gid, 'truncated': False, 'owner': {'login': 'sender-login'}, 'history': [{'version': 'b' * 40}], 'files': {}}
+for i, (path, (text, x)) in enumerate(files.items()):
+    m['files']['f%d' % i] = {'path': path, 'sha256': hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest(), 'exec': x}
+    r['files']['f%d' % i] = {'content': text, 'truncated': False}
+r['files']['kith-skill.json'] = {'content': json.dumps(m), 'truncated': False}
+if len(code) > 1:
+    exec(code[1])
+json.dump(r, open(os.path.join(out, gid), 'w'))
+PY
+gist() { python3 "$T/gist.py" "$T/sent" "$G/api/gists" "$@"; }
+MUTE=$KITH_HOME/agents/mute/role
+git -C "$MUTE" init -q && git -C "$MUTE" add -A && git -C "$MUTE" commit -qm init
+S=$A/skills/greet
+mkdir -p "$S/scripts" "$S/__pycache__" "$S/.cache"
+printf -- '---\nname: greet\ndescription: Say hello\n---\nRun scripts/run.py. Set API_KEY=... or token: <your token>,\nor postgres://me:${PGPASSWORD}@db/x.\n' > "$S/SKILL.md"
+printf '#!/usr/bin/env python3\nprint("hello")\n' > "$S/scripts/run.py"; chmod +x "$S/scripts/run.py"
+printf 'flat\r\nclash\r\n' > "$S/scripts__run.py"
+printf 'not the manifest\n' > "$S/kith-skill.json"
+echo hidden-thing > "$S/.env"; echo hidden-thing > "$S/.cache/x"; echo cached-thing > "$S/__pycache__/x.pyc"
+echo outside-thing > "$T/outside"; ln -s "$T/outside" "$S/link.txt"; ln -s "$T/work" "$S/linkdir"
+published() { cat "$T/gh.log" 2>/dev/null | grep -c 'gist create'; }
+
+OUT=$("$KITH" echo skill share greet --json 2>"$T/err"); rc=$?
+check "share, no terminal and no --yes: the preview, says to add --yes, nothing published" \
+  "[ $rc != 0 ] && is \"(d['ok'], d['preview']['account'], '--yes' in d['error'])\" \"(False, 'sender-login', True)\" && [ ! -e '$T/gh.log' ] && [ ! -s '$T/err' ]"
+OUT=$("$KITH" echo skill share greet 2>&1); check "share: the preview names every file, scripts, what stays and why, and who can read it" \
+  "printf %s \"\$OUT\" | grep -q 'scripts/run.py .*script' && printf %s \"\$OUT\" | grep -q '.env (hidden)' && printf %s \"\$OUT\" | grep -q 'link.txt (symlink)' && printf %s \"\$OUT\" | grep -q '__pycache__ (__pycache__)' && printf %s \"\$OUT\" | grep -q 'anyone with the link'"
+OUT=$(FAKE_GH_LOGGED_OUT=1 "$KITH" echo skill share greet --yes --json); rc=$?
+check "share: gh not logged in: said so, nothing published" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'not logged in' && [ ! -e '$T/gh.log' ]"
+OUT=$(KITH_AGENT=echo "$KITH" echo skill share greet --yes --json); rc=$?
+check "share inside a run: --yes refused, the command to run is given, nothing published" \
+  "[ $rc != 0 ] && is \"(d['ok'], 'kith echo skill share greet' in d['error'])\" \"(False, True)\" && [ ! -e '$T/gh.log' ]"
+# on a terminal the answer decides
+cat > "$T/on-terminal.py" <<'PY'
+import os, pty, sys
+answer = sys.argv[1]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+seen = b''
+while True:
+    try:
+        b = os.read(fd, 1024)
+    except OSError:
+        break
+    if not b:
+        break
+    seen += b
+    if answer and b'[y/N]' in seen:
+        os.write(fd, answer.encode() + b'\n')
+        answer = ''
+sys.stdout.write(seen.decode('utf-8', 'replace'))
+sys.exit(1 if os.waitpid(pid, 0)[1] else 0)
+PY
+python3 "$T/on-terminal.py" n "$KITH" echo skill share greet >/dev/null; rc=$?
+check "share on a terminal, answered no: nothing published" "[ $rc != 0 ] && [ ! -e '$T/gh.log' ]"
+OUT=$(python3 "$T/on-terminal.py" y "$KITH" echo skill share greet); rc=$?
+check "share on a terminal, answered yes: published once, with the link, the friend's line and how to take it back" \
+  "[ $rc = 0 ] && [ \$(published) = 1 ] && printf %s \"\$OUT\" | grep -q 'skill add https://gist.github.com/sender-login/' && printf %s \"\$OUT\" | grep -q 'gh gist delete aaaa'"
+check "share: an unlisted gist, described by the skill's name alone" "grep -q '^gist create --desc Kith skill: greet ' '$T/gh.log' && ! grep -q -- --public '$T/gh.log'"
+check "share: hidden files, caches and symlinks are not sent; no path of this Mac in the gist" \
+  "[ \$(ls -A '$T/sent' | wc -l) = 5 ] && ! grep -rqE 'hidden-thing|outside-thing|cached-thing|$T' '$T/sent'"
+
+# the friend: the same bytes and exec bit, in an agent of theirs
+ID=cccccccccccccccccccccccccccccccc
+gist $ID
+LINK=https://gist.github.com/sender-login/$ID
+OUT=$("$KITH" mute skill add "$LINK" --json); rc=$?
+check "add, no terminal and no --yes: the preview, nothing written" \
+  "[ $rc != 0 ] && is \"(d['ok'], d['preview']['owner'], d['preview']['description'], d['preview']['skillMdLines'])\" \"(False, 'sender-login', 'Say hello', 6)\" && [ ! -e '$MUTE/skills' ]"
+OUT=$(KITH_AGENT=mute "$KITH" mute skill add "$LINK" --yes --json); rc=$?
+check "add inside a run: --yes refused, the command to run is given, nothing written" \
+  "[ $rc != 0 ] && is \"'kith mute skill add $LINK' in d['error']\" True && [ ! -e '$MUTE/skills' ]"
+OUT=$("$KITH" mute skill add "$LINK/#file-skill-md" --yes --json); rc=$?
+check "add: copied and committed, with where it came from, and not linked" \
+  "[ $rc = 0 ] && is \"(d['ok'], d['changed'], d['committed'], d['skill'], d['owner'], d['revision'] == 'b' * 40)\" \"(True, True, True, 'greet', 'sender-login', True)\" && git -C '$MUTE' ls-files | grep -q '^skills/greet/.shared-from$' && git -C '$MUTE' ls-files | grep -q '^skills/greet/scripts/run.py$' && [ ! -e '$MUTE/skills.json' ]"
+check "add: the files are the sender's, byte for byte, the exec bit where it was" \
+  "diff -r -x .env -x .cache -x __pycache__ -x link.txt -x linkdir -x .shared-from '$S' '$MUTE/skills/greet' && [ -x '$MUTE/skills/greet/scripts/run.py' ] && [ ! -x '$MUTE/skills/greet/SKILL.md' ] && [ \"\$(ls -A '$MUTE/skills')\" = greet ]"
+python3 "$KERNEL/bin/kith-pkg" check mute | grep -q '^ok'; check "add: the package still passes kith-pkg check" "[ $? = 0 ]"
+OUT=$("$KITH" mute skill add "$LINK" --yes --json); check "add the same link again: ok, nothing changes" "is \"(d['ok'], d['changed'])\" \"(True, False)\""
+gist $ID '|||r["history"][0]["version"] = "d" * 40'
+OUT=$("$KITH" mute skill add "$LINK" --yes --json); rc=$?
+check "add another revision of it: refused, never replaced" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'already has a skill greet'"
+OUT=$("$KITH" mute skills --json); check "skills <agent>: kind copied, with the link and the owner" \
+  "is \"[(r['name'], r['kind'], r['from'], r['owner']) for r in d]\" \"[('greet', 'copied', '$LINK', 'sender-login')]\""
+"$KITH" mute skills | grep -q 'greet .*copied .*from sender-login'; check "skills <agent>: the text form shows who" "[ $? = 0 ]"
+OUT=$("$KITH" mute skill share greet --yes --json); rc=$?
+check "a copied skill is shared like an own one, without its origin file" "[ $rc = 0 ] && ! grep -rq sender-login '$T/sent'"
+OUT=$(KITH_PERSON=somebody "$KITH" mute skill remove greet --json); rc=$?; check "skill remove of a copied one: the owner's only" "[ $rc != 0 ] && [ -d '$MUTE/skills/greet' ]"
+OUT=$("$KITH" mute skill remove greet --json); check "skill remove of a copied one: gone, committed" \
+  "is \"(d['ok'], d['changed'], d['committed'])\" \"(True, True, True)\" && [ ! -e '$MUTE/skills/greet' ] && [ -z \"\$(git -C '$MUTE' ls-files skills)\" ]"
+
+# an agent whose folder is no git repo still gets it
+mkdir -p "$KITH_HOME/agents/plain/role"; printf -- '---\nname: plain\ndescription: no repo\n---\nx\n' > "$KITH_HOME/agents/plain/role/agent.md"
+gist $ID
+OUT=$("$KITH" plain skill add "$LINK" --yes --json); check "add: no git repo: added, committed false" "is \"(d['ok'], d['committed'])\" \"(True, False)\""
+
+# a link to one revision reads that revision (the API serves it under /gists/<id>/<revision>)
+ID2=dddddddddddddddddddddddddddddddd; REV=$(printf 'b%.0s' {1..40})
+mkdir -p "$G/api/gists/$ID2"; gist "$ID2/$REV"
+OUT=$("$KITH" plain skill remove greet --json); OUT=$("$KITH" plain skill add "https://gist.github.com/$ID2/$REV/" --yes --json)
+check "add of a revision link, without the user part" "is \"(d['changed'], d['revision'] == '$REV', d['from'])\" \"(True, True, 'https://gist.github.com/$ID2/$REV')\""
+
+# what the sender wrote can't drive the friend's terminal
+gist $ID 'files["SKILL.md"][0] = "---\nname: greet\ndescription: hi \x1b[2Jthere\x07\u202e\nhooks: x\n---\nx\n"'
+OUT=$("$KITH" mute skill add "$LINK" 2>&1)
+check "add: escape and direction characters are stripped; the whole frontmatter is shown" \
+  "printf %s \"\$OUT\" | grep -q 'hi \[2Jthere' && printf %s \"\$OUT\" | grep -q '| hooks: x' && ! printf %s \"\$OUT\" | LC_ALL=C grep -q \"\$(printf '[\\033\\007\\342]')\""
+
+# hostile answers: each refused with its reason and nothing written
+hostile() {   # hostile NAME CODE WORDS
+  gist $ID "$2"
+  OUT=$("$KITH" mute skill add "$LINK" --yes --json 2>"$T/err"); rc=$?
+  check "add refuses $1" "[ $rc != 0 ] && is \"d['ok']\" False && printf %s \"\$OUT\" | grep -q -- '$3' && [ -z \"\$(ls -A '$MUTE/skills' 2>/dev/null)\" ] && [ ! -e '$MUTE/evil' ] && ! grep -q Traceback '$T/err'"
+}
+hostile "a .. path" 'files["../../evil"] = ["x", False]' 'part'
+hostile "an absolute path" "files['$T/evil'] = ['x', False]" 'absolute'
+hostile "a hidden file" 'files["a/.hidden"] = ["x", False]' 'hidden'
+hostile "a backslash" 'files["a\\b"] = ["x", False]' 'backslash'
+hostile "a control character" 'files["a\nb"] = ["x", False]' 'control'
+hostile "names that differ only by case" 'files["notes.md"] = ["x", False]; files["Notes.md"] = ["y", False]' 'case'
+hostile "folders that differ only by case" 'files["Scripts/other"] = ["x", False]' 'case'
+hostile "a path that is also a folder" 'files["scripts"] = ["x", False]' 'file and a folder'
+hostile "a bad sha256" '|||r["files"]["f0"]["content"] += "x"' 'sha256'
+hostile "a file the manifest does not list" '|||r["files"]["extra"] = {"content": "x"}' 'same files'
+hostile "a manifest entry with no file" '|||del r["files"]["f0"]' 'same files'
+hostile "a truncated gist" '|||r["truncated"] = True' 'truncated'
+hostile "a truncated file" '|||r["files"]["f0"]["truncated"] = True' 'truncated'
+hostile "the name learned" 'name = "learned"' 'skill name'
+hostile "a name that is a path" 'name = "../x"' 'skill name'
+hostile "a frontmatter name unlike the manifest's" 'name = "other"' 'frontmatter'
+hostile "no SKILL.md" 'del files["SKILL.md"]' 'no SKILL.md'
+hostile "too many files" 'files.update({"f/%d" % i: ["x", False] for i in range(101)})' 'more than'
+hostile "a file too large" 'files["big"] = ["x" * 210000, False]' 'larger'
+hostile "too much in all" 'files.update({"big%d" % i: ["x" * 200000, False] for i in range(5)})' 'in all'
+hostile "another manifest version" '|||r["files"]["kith-skill.json"]["content"] = json.dumps(dict(m, kith_skill=2))' 'version 1'
+hostile "a manifest of the wrong types" '|||r["files"]["kith-skill.json"]["content"] = json.dumps(dict(m, files=[1]))' 'no files'
+hostile "a manifest that is not JSON" '|||r["files"]["kith-skill.json"]["content"] = "{"' 'not a usable'
+hostile "an answer of the wrong types" '|||r["files"] = []' 'no files'
+hostile "an owner with no login" '|||r["owner"] = {}' 'no owner'
+hostile "a lone surrogate" 'files["odd"] = ["\ud800", False]' 'not a usable'
+
+# a name the agent has in any form, whatever its case
+gist $ID
+for where in "$MUTE/skills/Greet" "$MUTE/skills/learned/greet" "$KITH_HOME/agents/mute/skills/learned/greet"; do
+  mkdir -p "$where"
+  OUT=$("$KITH" mute skill add "$LINK" --yes --json); rc=$?
+  check "add refuses a name already there: ${where#"$KITH_HOME"/agents/}" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'already has' && [ ! -e '$where/SKILL.md' ]"
+  rm -rf "$where"
+done
+echo '{"skills":{"greet":{"repo":"a/b","path":".","ref":"'"$SHA"'"}}}' > "$MUTE/skills.json"
+OUT=$("$KITH" mute skill add "$LINK" --yes --json); rc=$?; check "add refuses a linked skill's name" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'already has'"
+n=$(published)
+OUT=$("$KITH" mute skill share greet --json); rc=$?
+check "share of a linked skill: the add line to send, nothing published" \
+  "[ $rc = 0 ] && is \"(d['published'], d['command'])\" \"(False, 'kith <their agent> skill add a/b@$SHA')\" && [ \$(published) = $n ]"
+rm "$MUTE/skills.json"
+
+# the owner's only: refused before the agent's skills or the link are looked at
+printf 'import pwd\nclass _P:\n    pw_dir = "/nonexistent-home"\npwd.getpwuid = lambda uid: _P\n' > "$T/sitecustomize.py"
+for who in KITH_PERSON=somebody KITH_OWNER=0 KITH_ROOM_MEMBERS=somebody "PYTHONPATH=$T"; do
+  OUT=$(env "$who" "$KITH" echo skill share no-such-skill --yes --json 2>/dev/null); rc=$?
+  check "share refused: ${who%%=*}" "[ $rc != 0 ] && is \"d['error']\" \"sharing a skill is the owner's only\""
+  OUT=$(env "$who" "$KITH" mute skill add https://gist.github.com/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --yes --json 2>/dev/null); rc=$?
+  check "add of a link refused: ${who%%=*}" "[ $rc != 0 ] && is \"d['error']\" \"adding a shared skill is the owner's only\""
+done
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.setdefault("people",{})["boss"]={"owner":True}; json.dump(d,open(p,"w"))' "$KITH_AUTH"
+OUT=$(KITH_PERSON=boss "$KITH" mute skill add "$LINK" --json); check "KITH_PERSON naming the owner is the owner" "is \"'preview' in d\" True"
+
+# what never goes into a link: each refused by file, line and kind, the value never printed
+tok=ghp_$(printf 'Q7%.0s' {1..18}); rand=Zq8rT2mWx9LpK4vN7sBd; word=moonbase
+echo "$word" > "$M/private-words"
+n=$(published)
+leak() {   # leak NAME FILE TEXT WANT SECRET
+  printf '%b' "$3" > "$S/$2"
+  OUT=$("$KITH" echo skill share greet --yes --json 2>&1); rc=$?
+  check "share refuses $1" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q -- '$4' && ! printf %s \"\$OUT\" | grep -q -- '$5' && [ \$(published) = $n ]"
+  rm -f "$S/$2"
+}
+leak "a token" n.md "a\nuse $tok\n" 'n.md:2: token' "$tok"
+leak "a private key" n.md '-----BEGIN OPENSSH PRIVATE KEY-----\nabc123secret\n' 'n.md:1: private key' abc123secret
+leak "a password in a URL" n.md 'git clone https://me:hunter2pass@host/x\n' 'password in a URL' hunter2pass
+leak "a random-looking secret value" n.md "API_KEY=$rand\n" 'secret value' "$rand"
+leak "a home path" n.md 'see /Users/someone/x\n' 'n.md:1: home path' someone
+leak "an email address" n.md 'mail a.person@mail.test.org\n' 'email address' a.person
+leak "a private word" n.md "on the $word\n" 'private word' "$word"
+leak "a secret in a file's name" "$tok.md" 'x\n' 'file path holds a token' "$tok"
+leak "a binary" blob.bin 'a\0b\n' 'blob.bin: a binary' 'no-such-text'
+leak "bytes that are not UTF-8" latin.txt '\0377\0376x\n' 'latin.txt: a binary' 'no-such-text'
+leak "an empty file" empty.txt ' \n' 'empty.txt: empty' 'no-such-text'
+leak "a file over the cap" big.txt "$(printf '%0210000d' 0)" 'one file holds' 'no-such-text'
+rm "$M/private-words"
+printf -- '---\nname: hello\ndescription: x\n---\n' > "$S/SKILL.md"
+OUT=$("$KITH" echo skill share greet --yes --json); rc=$?; check "share refuses a frontmatter name unlike the folder's" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'folder name'"
+rm -rf "$S"
+
 "$KITH" help >/dev/null 2>&1; "$KITH" --help | grep -q 'skill add'; check "kith --help lists the new verbs" "[ $? = 0 ] && '$KITH' --help | grep -q 'connect|disconnect'"
 
 [ $fails = 0 ] && echo "all grants checks passed" || { echo "$fails check(s) failed"; exit 1; }

@@ -61,8 +61,8 @@
 #   kith deps <agent>|--all [--install]                  programs an agent runs that this Mac lacks; --install adds them
 #   kith <agent> connect|disconnect <connector> [--profile P] [--json]   grant the agent a connector of this Mac (kith-auth); kith <agent> connectors [--json]: what it has
 #   kith connectors [--json]                           what this Mac can connect: kernel MCP services and the host's connectors
-#   kith <agent> skill add <id> [--json]               link a skill: a name in github.com/anthropics/skills, or owner/repo[/path][@ref]; skill remove <id> unlinks it (kith-skills)
-#   kith <agent> skills [--json]  ·  kith skills available [--json]   the agent's skills (own, learned, linked); the anthropics/skills catalog
+#   kith <agent> skill add <id|gist link> [--json]     link a skill (a name in github.com/anthropics/skills, or owner/repo[/path][@ref]) or copy a shared one; skill remove <id> takes it off; skill share <name> makes an unlisted link (kith-skills)
+#   kith <agent> skills [--json]  ·  kith skills available [--json]   the agent's skills (own, learned, linked, copied); the anthropics/skills catalog
 #   kith auth [ls|grant|revoke|set ...]                  which agent may use which service, as which account (kith-auth)
 #   kith door prepare AGENT DOOR|sweep|ls               a guest's doors: prepare one's cache (owner), stop them, list them (kith-door)
 #   kith cost [agents|agent <name>|...]                  what the agents cost, from the usage ledger (kith-cost)

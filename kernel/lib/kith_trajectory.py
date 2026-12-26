@@ -27,18 +27,22 @@ THREAD_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}')
 
 _NAME = (r'[\w.-]*(?:secret|token|passw(?:or)?d|passphrase|api[_-]?key|private[_-]?key|access[_-]?key|credential|authorization'
          r'|_key|_pass|_dsn|database_url|db_url|dsn)[\w.-]*')
+# The secret shapes a skill share link also refuses (kith_skill_share.py), so they are named; redact() uses them all.
+PRIVATE_KEYS = (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S),
+                re.compile(r'-----BEGIN [A-Z ]*(?:CERTIFICATE|KEY)[A-Z ]*-----.*?(?:-----END [A-Z ]*-----|\Z)', re.S))
+# scheme://user:password@host
+URL_PASSWORD = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)([^\s@/]+)@')
+TOKEN = re.compile(r'\b(?:[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,}|hf_[A-Za-z0-9]{12,}'
+                   r'|ya29\.[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}'
+                   r'|(?:AKIA|ASIA)[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})')
+# NAME=value, NAME: value, "name": "value" for names that look secret; group 2 is the value
+NAMED_VALUE = re.compile(r'(?i)(["\']?' + _NAME + r'["\']?\s*[:=]\s*)("[^"\n]*"|\'[^\'\n]*\'|[^\s,;}\]]+)')
 REDACTIONS = [
-    (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S), '[redacted]'),
-    (re.compile(r'-----BEGIN [A-Z ]*(?:CERTIFICATE|KEY)[A-Z ]*-----.*?(?:-----END [A-Z ]*-----|\Z)', re.S), '[redacted]'),
-    # scheme://user:password@host
-    (re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+@'), r'\1[redacted]@'),
+    *((key, '[redacted]') for key in PRIVATE_KEYS),
+    (URL_PASSWORD, r'\1[redacted]@'),
     (re.compile(r'(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}'), r'\1 [redacted]'),
-    (re.compile(r'\b(?:[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,}|hf_[A-Za-z0-9]{12,}'
-                r'|ya29\.[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}'
-                r'|(?:AKIA|ASIA)[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})'),
-     '[redacted]'),
-    # NAME=value, NAME: value, "name": "value" for names that look secret
-    (re.compile(r'(?i)(["\']?' + _NAME + r'["\']?\s*[:=]\s*)(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s,;}\]]+)'), r'\1[redacted]'),
+    (TOKEN, '[redacted]'),
+    (NAMED_VALUE, r'\1[redacted]'),
     # Taiwan national id and US SSN shapes, as check.rs refuses them in memory
     (re.compile(r'(?<![A-Za-z0-9])[A-Z][1289]\d{8}(?![A-Za-z0-9])'), '[redacted]'),
     (re.compile(r'(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)'), '[redacted]'),
