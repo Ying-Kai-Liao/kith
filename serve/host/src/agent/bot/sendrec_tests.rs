@@ -259,10 +259,16 @@ async fn the_engine_asking_for_permission_is_the_first_sign() {
 
 #[tokio::test]
 async fn a_routine_cut_off_before_its_prompt_was_written_is_lost_and_one_that_may_have_been_written_resumes() {
-    for (step, lost, inflight) in [("starting", true, Some("")), ("sending", false, None)] {
+    // The last two are a follow-up's: nothing to mark, so it keeps its running mark and the resume says what became of it.
+    for (step, routine, lost, inflight) in [
+        ("starting", true, true, Some("")),
+        ("sending", true, false, None),
+        ("starting", false, false, None),
+        ("sending", false, false, None),
+    ] {
         let mut rig = Rig::new();
         let record = json!({"step": step, "chat": "a", "thread": null, "turn": 1, "session": null, "pid": null,
-            "entries": [], "at": now_ms()});
+            "entries": [], "routine": routine, "at": now_ms()});
         rig.store().kv_set("sendrec.turn.a", &record.to_string()).unwrap();
         rig.store().kv_set("turn.inflight.a", "1").unwrap();
         // `recover` alone: the actor would read (and take) the lost mark on its start.
@@ -402,6 +408,7 @@ async fn only_a_pid_that_began_when_the_record_says_blocks_a_retry() {
         pid: Some(old.id()),
         pid_start: real.clone(),
         entries: vec![],
+        routine: false,
         at: 0,
     };
     assert!(super::sendrec::old_engine_runs(&rec), "the same process");

@@ -587,7 +587,7 @@ impl Actor {
         let mut flush_tick = tokio::time::interval(Duration::from_millis(300));
         // Routines run in the bot's own chat actor.
         let recovered = if self.is_main() { self.hub.routines.recovery(&self.cfg.id) } else { None };
-        // A turn with no message of a person's (a routine, an ask) cut off before the engine surely had its prompt.
+        // A routine cut off before its prompt was written (`sendrec`).
         let lost = self.take_lost();
         if let Some(run) = recovered {
             self.active_routine = Some(run.id.clone());

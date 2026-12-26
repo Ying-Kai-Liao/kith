@@ -12,8 +12,11 @@
 //!
 //! At host start (`recover`): `starting` shows "This wasn't sent" and `sending` "This may not have been sent", each on the
 //! message with a retry (`retry`); `received` resumes as it always did (`RESUME_PROMPT`). Nothing is resent by itself and
-//! nothing is dropped by age. A turn with no message of the person's (a routine, an ask) whose prompt was never written has its
-//! record turned into a `lost` mark the actor reads on start (`take_lost`); one that may have been written resumes as before; a room turn's is read by the room (`room_turn_state`).
+//! nothing is dropped by age. A held message is told by its own mark alone: no resume runs, so no "Kith restarted" notice.
+//! A turn with no message of the person's (a wake's follow-up) has nothing to mark, so it resumes as before at every step
+//! and the resume says what became of it. A routine is the exception: cut off before its prompt was written, its record
+//! turns into a `lost` mark the actor reads on start (`take_lost`) and the run ends interrupted. A room turn's record is read
+//! by the room (`room_turn_state`).
 //!
 //! A message shows as `status: "failed"` (a word every app knows) with `data.send = {state, text, group}`; an app that
 //! does not know `send` shows a failed message. `retry` is a compare-and-set on the held record, so two devices make one
@@ -63,8 +66,11 @@ pub struct SendRec {
     /// When that process began (`terminal::proc_start`): a pid alone may be another process after a reboot.
     #[serde(default)]
     pub pid_start: Option<String>,
-    /// The person's messages this turn carries, in order; none for a routine, an ask or a room turn.
+    /// The person's messages this turn carries, in order; none for a routine, a follow-up or a room turn.
     pub entries: Vec<String>,
+    /// A routine run's turn: cut off unwritten it is never run again, where any other resumes.
+    #[serde(default)]
+    pub routine: bool,
     pub at: i64,
 }
 
@@ -141,6 +147,7 @@ impl Actor {
             pid: None,
             pid_start: None,
             entries: carried(&self.hub.store, entry_ids),
+            routine: self.active_routine.is_some(),
             at: now_ms(),
         };
         let value = serde_json::to_string(&rec)?;
@@ -210,10 +217,17 @@ impl Actor {
     /// just refused a write).
     pub(super) fn rec_failed_before_send(&mut self) {
         let Some(live) = self.send_rec.take() else { return };
+        if carried(&self.hub.store, &live.rec.entries).is_empty() {
+            // Nothing to mark, and this host is alive to end the turn with a notice: a `lost` mark would outlive it.
+            if let Err(error) = self.hub.store.kv_delete(&live.key) {
+                tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't clear the send record");
+            }
+            return;
+        }
         hold(&self.hub, &live.key, &live.rec, Step::Starting);
     }
 
-    /// `Some` when a restart found this actor's routine (or ask) cut off before the engine surely had its prompt.
+    /// `Some` when a restart found this actor's routine cut off before its prompt was written.
     pub(super) fn take_lost(&self) -> Option<Step> {
         let key = format!("{LOST}{}", self.rt);
         let step = self.hub.store.kv_get(&key).and_then(|v| serde_json::from_str::<SendRec>(&v).ok()).map(|r| r.step);
@@ -232,22 +246,19 @@ pub fn recover(hub: &Hub) {
             let _ = store.kv_delete(&key);
             continue;
         };
-        // A turn with none of a person's messages (a routine, an ask) whose prompt may have been written resumes as it always
-        // did: the engine has what it was given, and the resume prompt says to go on. Only one never written is lost.
+        // With none of a person's messages there is nothing to mark, so the turn resumes as it always did and the resume says
+        // what became of it: held, it would be lost with nothing said. A routine never written is held, to end interrupted.
         let nothing_of_theirs = carried(store, &rec.entries).is_empty();
-        match rec.step {
+        let held = match rec.step {
             // The engine had it: the turn resumes as it always did.
-            Step::Received => {
-                if let Err(error) = store.kv_delete(&key) {
-                    tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
-                }
-            }
-            Step::Sending if nothing_of_theirs => {
-                if let Err(error) = store.kv_delete(&key) {
-                    tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
-                }
-            }
-            step => hold(hub, &key, &rec, step),
+            Step::Received => false,
+            Step::Starting => rec.routine || !nothing_of_theirs,
+            Step::Sending => !nothing_of_theirs,
+        };
+        if held {
+            hold(hub, &key, &rec, rec.step);
+        } else if let Err(error) = store.kv_delete(&key) {
+            tracing::warn!(error = format!("{error:#}"), "couldn't clear a send record");
         }
     }
 }
@@ -272,8 +283,9 @@ pub fn recover_pending(hub: &Hub) {
     }
 }
 
-/// What a restart does with a record whose prompt the engine may not have: the person's messages show it with a retry; a turn
-/// with none is marked lost for its actor. The record, the messages and the actor's running mark change in one write.
+/// What a restart does with a record whose prompt the engine may not have: the person's messages show it with a retry; a
+/// routine's, which has none, is marked lost for its actor. The record, the messages and the actor's running mark change in
+/// one write.
 fn hold(hub: &Hub, key: &str, rec: &SendRec, step: Step) {
     let store = &hub.store;
     let state = if step == Step::Starting { NOT_SENT } else { MAYBE_SENT };
