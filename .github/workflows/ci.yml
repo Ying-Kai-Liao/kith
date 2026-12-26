@@ -2397,6 +2397,9 @@ jobs:
         run: kernel/tests/kith-model-coverage-check
       - name: Model coverage self-test (a dropped filter path and a missing covered file both fail)
         run: kernel/tests/kith-model-coverage-check --selftest
+      # Also here: the kernel shards are skipped when only serve/host or the apps change, and this check reads those files.
+      - name: Core boundary check (kith-core stays sealed)
+        run: kernel/tests/kith-core-boundary-check
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
