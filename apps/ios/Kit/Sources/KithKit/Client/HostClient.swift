@@ -321,7 +321,8 @@ public extension HostClient {
     /// Sends again a message the host holds (`data.send`); nil when the host didn't save it. The host answers only once
     /// the old engine is gone, which it waits up to 30 s for, so this call waits longer than the usual 20 s.
     func retrySend(botId: String, entryId: String) async throws -> Entry? {
-        let res: HostContract.MaybeEntry = try await call(.retrySend, ["botId": botId, "entryId": entryId], timeout: 45)
+        struct Res: Decodable { var entry: Entry? }
+        let res: Res = try await call(.retrySend, ["botId": botId, "entryId": entryId], timeout: 45)
         return res.entry
     }
 
