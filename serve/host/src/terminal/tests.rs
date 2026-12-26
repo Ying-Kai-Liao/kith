@@ -63,6 +63,11 @@ impl Rig {
         Self { children: std::cell::RefCell::default(), dir, hub, bot }
     }
 
+    /// Where the main-chat lookups find transcripts: this rig's own home, never the machine's.
+    fn search(&self) -> sync::TranscriptSearch {
+        sync::TranscriptSearch { home: self.dir.join("home"), machine: None, claude_config: None }
+    }
+
     /// The pid of a process that lives for the test: a registry can't name the test's own.
     fn sleeper(&self) -> u32 {
         let child = std::process::Command::new("sleep").arg("300").spawn().unwrap();
@@ -1148,15 +1153,192 @@ async fn the_repair_marks_each_turns_last_reply_final_once() {
     assert_eq!(r.hub.store.current_rev(), rev, "a second run changes nothing");
 }
 
+/// A second bot, made the way the rig's is; `person` makes it an invited person's chat.
+fn other_bot(r: &Rig, agent: &str, person: Option<&str>) -> String {
+    let cfg: BotConfig = serde_json::from_value(json!({
+        "id": "", "name": agent, "backend": "claude", "cwd": r.dir.to_string_lossy(),
+        "hqAgent": agent, "permission": "default", "tasks": true, "connectors": [], "skills": [], "person": person,
+    }))
+    .unwrap();
+    r.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+/// The session stored the way the host does for a main chat (`Actor::set_session`).
+fn main_session(r: &Rig, bot: &str, sid: Option<&str>) {
+    r.hub.store.set_session(bot, sid).unwrap();
+}
+
 #[tokio::test]
-async fn a_main_lane_session_resolves_with_its_busy_state() {
+async fn a_main_chat_session_resolves_idle_with_the_answer_the_kernel_claims_by() {
     let r = Rig::new();
-    r.hub.store.kv_set(&lane_key("session", &r.bot, &Lane::main(&r.bot)), "m1").unwrap();
-    let v = sync::resolve(&r.hub, "m1").await;
+    main_session(&r, &r.bot, Some("m1"));
+    let v = sync::resolve_in(&r.hub, "m1", &r.search()).await;
+    assert_eq!(v["botId"], r.bot.as_str());
+    assert!(v["threadId"].is_null(), "a main chat has no thread");
     assert_eq!(v["sessionId"], "m1", "the kernel claims it like a thread's, not as a raw session id");
     assert_eq!(v["agent"], "builder");
+    assert_ne!(v["cwd"].as_str().unwrap(), "");
     assert_eq!(v["hostBusy"], false);
     assert_eq!(v["claims"], 1);
+}
+
+#[tokio::test]
+async fn a_main_chat_is_busy_while_a_turn_runs_and_while_a_send_is_queued() {
+    let r = Rig::new();
+    main_session(&r, &r.bot, Some("m1"));
+    r.hub.set_runtime(&r.bot, |rt| {
+        rt.status = crate::hub::BotStatus::Working;
+        rt.lane = Some(Lane::main(&r.bot));
+    });
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["hostBusy"], true, "a turn is running");
+    r.hub.set_runtime(&r.bot, |rt| {
+        rt.status = crate::hub::BotStatus::Idle;
+        rt.lane = None;
+    });
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["hostBusy"], false);
+    let queued = r
+        .hub
+        .add_entry(
+            &Lane::main(&r.bot),
+            crate::store::EntryKind::User,
+            2,
+            &json!({"text": "hi", "status": "queued", "attachments": []}),
+        )
+        .unwrap();
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["hostBusy"], true, "queued, not running yet");
+    let mut sent = queued.data.clone();
+    sent["status"] = "cancelled".into();
+    r.hub.set_entry(&queued.id, &sent);
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["hostBusy"], false);
+}
+
+#[tokio::test]
+async fn a_main_chat_of_another_agent_names_that_agent() {
+    let r = Rig::new();
+    let other = other_bot(&r, "analyst", None);
+    main_session(&r, &r.bot, Some("m1"));
+    main_session(&r, &other, Some("m2"));
+    let v = sync::resolve_in(&r.hub, "m2", &r.search()).await;
+    assert_eq!((v["agent"].as_str(), v["botId"].as_str()), (Some("analyst"), Some(other.as_str())));
+    assert_eq!(
+        sync::resolve_in(&r.hub, "m1", &r.search()).await["agent"],
+        "builder",
+        "two bots of one agent: each by its own session"
+    );
+}
+
+#[tokio::test]
+async fn a_session_no_chat_has_is_unknown_and_an_empty_one_matches_nothing() {
+    let r = Rig::new();
+    main_session(&r, &r.bot, Some("m1"));
+    assert_eq!(sync::resolve_in(&r.hub, "nope", &r.search()).await["error"], "unknown thread");
+    main_session(&r, &r.bot, None);
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["error"], "unknown thread", "replaced or ended");
+    main_session(&r, &r.bot, Some(""));
+    assert_eq!(sync::resolve_in(&r.hub, "", &r.search()).await["error"], "unknown thread");
+}
+
+#[tokio::test]
+async fn a_deleted_bots_or_a_persons_main_chat_answers_exactly_like_no_chat() {
+    let r = Rig::new();
+    let unknown = sync::resolve_in(&r.hub, "nope", &r.search()).await;
+    let gone = other_bot(&r, "builder", None);
+    main_session(&r, &gone, Some("g1"));
+    // A delete clears the session; a row that kept one (an older host) must still not answer.
+    r.hub.store.delete_bot(&gone).unwrap();
+    assert_eq!(sync::resolve_in(&r.hub, "g1", &r.search()).await, unknown);
+    r.hub.store.set_session(&gone, Some("g1")).unwrap();
+    assert_eq!(sync::resolve_in(&r.hub, "g1", &r.search()).await, unknown, "deleted, session still stored");
+    let theirs = other_bot(&r, "builder", Some("person-1"));
+    main_session(&r, &theirs, Some("p1"));
+    assert_eq!(sync::resolve_in(&r.hub, "p1", &r.search()).await, unknown, "another person's chat");
+}
+
+/// A transcript of `sid` that names `cwd`, where the rig's search finds it.
+fn transcript(r: &Rig, sid: &str, cwd: &Path) {
+    let dir = r.dir.join("home/.claude/projects/-p");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{sid}.jsonl")), format!("{}\n", json!({"type": "user", "cwd": cwd}))).unwrap();
+}
+
+#[tokio::test]
+async fn a_main_chat_answers_the_folder_its_transcript_names_even_when_it_is_gone() {
+    let r = Rig::new();
+    main_session(&r, &r.bot, Some("m1"));
+    let chat_folder = r.dir.to_string_lossy().into_owned();
+    assert_eq!(
+        sync::resolve_in(&r.hub, "m1", &r.search()).await["cwd"],
+        chat_folder.as_str(),
+        "no transcript: the chat's"
+    );
+    let there = r.dir.join("there");
+    std::fs::create_dir_all(&there).unwrap();
+    transcript(&r, "m1", &there);
+    assert_eq!(
+        sync::resolve_in(&r.hub, "m1", &r.search()).await["cwd"],
+        there.to_string_lossy().as_ref(),
+        "both exist and differ: the transcript's"
+    );
+    let gone = r.dir.join("gone");
+    transcript(&r, "m1", &gone);
+    assert_eq!(
+        sync::resolve_in(&r.hub, "m1", &r.search()).await["cwd"],
+        gone.to_string_lossy().as_ref(),
+        "the transcript's folder is gone: still its, so the kernel refuses as it does without the host"
+    );
+}
+
+#[tokio::test]
+async fn a_main_chat_whose_own_folder_is_gone_resumes_in_its_transcripts() {
+    let r = Rig::new();
+    let mut cfg = r.hub.store.bot(&r.bot).unwrap().unwrap().config;
+    cfg.cwd = r.dir.join("deleted").to_string_lossy().into_owned();
+    r.hub.store.save_bot(&cfg).unwrap();
+    main_session(&r, &r.bot, Some("m1"));
+    transcript(&r, "m1", &r.dir);
+    assert_eq!(sync::resolve_in(&r.hub, "m1", &r.search()).await["cwd"], r.dir.to_string_lossy().as_ref());
+}
+
+/// The kernel asks this host (the rig's hub) the way `kith <agent> --resume` does.
+struct RigHost(Arc<Hub>, sync::TranscriptSearch, tokio::runtime::Handle);
+
+impl kith_kernel::threads::resolve::Host for RigHost {
+    fn resolve_thread(&self, thread: &str) -> Option<Value> {
+        Some(self.2.block_on(sync::resolve_in(&self.0, thread, &self.1)))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kernel_resumes_a_main_chat_in_its_transcripts_folder_and_refuses_a_busy_one() {
+    use kith_kernel::threads::{Ctx, resolve::resolve_taking};
+    let r = Rig::new();
+    main_session(&r, &r.bot, Some("m1"));
+    let there = r.dir.join("there");
+    std::fs::create_dir_all(&there).unwrap();
+    transcript(&r, "m1", &there);
+    let ask = |agent: &'static str| {
+        let (host, state, home) =
+            (RigHost(r.hub.clone(), r.search(), tokio::runtime::Handle::current()), r.state(), r.dir.join("home"));
+        tokio::task::spawn_blocking(move || {
+            let env = |_: &str| None;
+            let ctx = Ctx { state: Some(state), machine: None, home, env: &env };
+            resolve_taking(&ctx, &host, None, agent, "m1", i64::from(std::process::id()), std::time::Duration::ZERO)
+        })
+    };
+    // The agent is checked before any claim is taken.
+    let other = ask("analyst").await.unwrap();
+    assert!(other.unwrap_err().contains("belongs to builder"), "another agent's resume names the owner");
+    let got = ask("builder").await.unwrap().expect("an idle main chat resumes").resolved;
+    assert_eq!((got.sid.as_str(), got.cwd.as_str()), ("m1", there.to_string_lossy().as_ref()));
+}
+
+#[tokio::test]
+async fn a_threads_session_resolves_to_the_thread_also_when_a_main_chat_has_the_same_id() {
+    let r = Rig::new();
+    let root = r.app_thread("s9");
+    main_session(&r, &r.bot, Some("s9"));
+    let v = sync::resolve_in(&r.hub, "s9", &r.search()).await;
+    assert_eq!(v["threadId"], root.as_str());
 }
 
 #[tokio::test]
