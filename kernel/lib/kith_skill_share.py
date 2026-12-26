@@ -196,24 +196,139 @@ def walk(folder, rel='', files=None, left=None):
     return files, left
 
 
+# What a share refuses beyond redaction's shapes. A published key can't be taken back, so when unsure it is refused and
+# the line named; a false alarm costs an edit. Best effort, and the share says so (`mysql -phunter2pass` gets through).
+# These are the share's own: redaction (kith_trajectory) stays as it is.
+SECRET_WORDS = (r'secret|token|passw(?:or)?d|passphrase|pwd|_pass(?![a-z])|api[_-]?key|private[_-]?key|access[_-]?key'
+                r'|credential|authorization|dsn')
+LOOSE_WORDS = r'_key|database_url|db_url'   # redaction's other names (cache_key is one): only a random-looking value
+# A skill is the sender's to write, but a scan must still end. Lines with a longer run are refused unscanned (kith-pkg's
+# email pattern is quadratic in one), and every pattern here starts a match only where a name or a literal does, with
+# bounded values, so none of them walks the rest of the file from each character.
+MAX_RUN = 2000
+VALUE = r'("[^"\n]{0,300}"|\'[^\'\n]{0,300}\'|`[^`\n]{0,300}`|\S{1,300})'
+# The value is only looked ahead at: in `env: API_KEY=...` the next name is inside the value of the first.
+# NAME=value or NAME: value; the flag of a command line; "my password is value"
+BESIDE_NAME = (re.compile(r'(?<![\w.-])([\w.-]+)["\'`]?\s*[:=]\s*(?=' + VALUE + ')'),
+               re.compile(r'(?i)(--(?:password|passwd|token|secret|api-?key))[ \t=]+(?=' + VALUE + ')'),
+               re.compile(r'(?i)\b(password|passwd|passphrase|secret|token|api key) +is:? +(?=' + VALUE + ')'))
+TABLE_ROW = re.compile(r'\|[ \t]*([^|\n]{1,60}?)[ \t]*(?=\|[ \t]*([^|\s]{1,300})[ \t]*\|)')   # | password | value |
+URL_PASSWORD = re.compile(r'://[^\s:/@]{0,200}:([^\s@/]{1,300})@')   # the user may be empty (redis://:value@host)
+USER_FLAG = re.compile(r'(?<!\S)(?:-u|--user)[ \t=]*["\']?[^\s:"\'/]{1,100}:([^\s"\']{1,300})')
+# A variable: ${any}, or $NAME in capitals. `$RealSecret9` is a password that starts with a dollar.
+VARIABLE = r'\$\{[A-Za-z_]\w*\}|\$[A-Z_][A-Z0-9_]*'
+# A call, an index or process.env, as code writes it: only unquoted, and only when it is the whole value.
+REFERENCE = re.compile(r'(?:[A-Za-z_][\w.]*(?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])|process\.env\.\w+)'
+                       r'(?![^\s,;)\]}.`])')
+ANGLED = re.compile(r'<[^<>\n]*>(?![^\s,;)\]}."\'`])')
+STAND_IN_WORDS = {'your', 'example', 'placeholder', 'changeme', 'replaceme', 'change', 'replace', 'here'}
+# What a share also counts as a home path, beyond kith-pkg's /Users/<name>/: no slash after the name, and Linux's.
+HOME_PATH = re.compile(r'(?<![\w.-])/(?:Users|home)/[A-Za-z0-9._-]+')
+
+
+def stands_in(text, at):
+    """Whether what starts at `at` is, as a whole, a placeholder or a reference to somewhere else."""
+    quoted = text[at:at + 1] in ('"', "'", '`')
+    rest = text[at + quoted:at + 400].split('\n', 1)[0]
+    if ANGLED.match(rest) or (not quoted and REFERENCE.match(rest)):
+        return True
+    value = rest.split(text[at])[0] if quoted else (rest.split() or [''])[0]
+    value = value.rstrip(',;)]}"\'`')
+    if re.fullmatch(VARIABLE, value) or re.fullmatch('[A-Za-z_-]*(\\.\\.\\.|\u2026)', value):
+        return True
+    if re.fullmatch(r'(?:[A-Za-z]{1,5}[-_])?[xX]{3,}', value):
+        return True
+    words = re.split(r'[-_]', value.lower())
+    return all(w.isalpha() for w in words) and bool(STAND_IN_WORDS & set(words))
+
+
+def like_password(name, value):
+    """Beside a secret's name: 6+ characters with a digit, or 12+ of letters and hyphens."""
+    if re.match(r'(?i)https?://', value):   # a token_url; the other rules read what is in it
+        return False
+    if value.isdigit() and re.search(r'(?i)tokens|limit|length|count|ttl|expir|timeout', name):   # max_tokens: 128000
+        return False
+    return bool((len(value) >= 6 and re.search(r'\d', value)) or re.fullmatch(r'[A-Za-z-]{12,}', value))
+
+
+def looks_random(value):
+    """For a looser name (cache_key): a UUID, a long hex string, or 16+ key characters with a run that mixes letters and
+    digits (`report-2026-12-27-v2` has none)."""
+    if re.fullmatch(r'[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}', value):
+        return True
+    if not re.fullmatch(r'[A-Za-z0-9+/_=-]{16,}', value):
+        return False
+    mixed = len(re.findall(r'\d', value)) >= 2 and re.search(r'[a-z]', value) and re.search(r'[A-Z]', value)
+    return bool(mixed) or any(len(run) >= 10 and len(re.findall(r'\d', run)) >= 2 and len(re.findall(r'[A-Za-z]', run)) >= 2
+                              for run in re.split(r'[-_/=+]', value))
+
+
+def bare_keys(text):
+    """Offsets of random-looking runs that need no name beside them. A plain hex string or UUID (a commit, an id) counts
+    only on a line that speaks of a key."""
+    for m in re.finditer(r'[A-Za-z0-9_-]{20,}', text):
+        run = m.group()
+        if re.fullmatch(r'(?:sha\d+-)?[0-9a-fA-F-]+', run):
+            continue
+        parts = re.split(r'[-_]', run)
+        long_part = any(len(p) >= 20 and re.search(r'\d', p) and re.search(r'[A-Za-z]', p)
+                        and not re.fullmatch(r'[0-9a-fA-F]+', p) for p in parts)
+        url_safe = (len(re.findall(r'\d', run)) >= 3 and re.search(r'[a-z]', run) and re.search(r'[A-Z]', run)
+                    and any(len(p) >= 8 and re.search(r'\d', p) and re.search(r'[A-Za-z]', p) for p in parts))
+        if long_part or url_safe:
+            yield m.start(), m
+    for m in re.finditer(r'(?<![\w-])(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,})(?![\w-])',
+                         text):
+        line = text[text.rfind('\n', 0, m.start()) + 1:m.end()]
+        if re.search(r'(?i)key|secret|token|passw|credential', line):
+            yield m.start(), m
+
+
+def bare_base64(text):
+    """Offsets of 40-character runs holding / or + that read as random (an AWS secret key). A file path of that length
+    changes between lower case, capitals and digits far less often."""
+    for m in re.finditer(r'(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])', text):
+        run = re.sub(r'[+/]', '', m.group())
+        kinds = ['d' if c.isdigit() else 'u' if c.isupper() else 'l' for c in run]
+        if len(run) < 40 and set(kinds) == {'d', 'u', 'l'} \
+                and sum(a != b for a, b in zip(kinds, kinds[1:])) >= 0.4 * len(kinds):
+            yield m.start(), m
+
+
 def secrets(text):
-    """[(offset, kind, match)] of secret shapes. The broad NAME=value one counts only when the value looks random, so
-    `API_KEY=...` or `token: <your token>` in ordinary docs passes."""
+    """[(offset, kind, match)] of secret shapes."""
     out = [(m.start(), 'private key', m) for p in kith_trajectory.PRIVATE_KEYS for m in p.finditer(text)]
-    out += [(m.start(), 'password in a URL', m) for m in kith_trajectory.URL_PASSWORD.finditer(text)
-            if not re.fullmatch(r'\$\{?\w+\}?|<[^<>]*>', m.group(2))]
+    out += [(m.start(), 'password in a URL', m) for m in URL_PASSWORD.finditer(text)
+            if not re.fullmatch(VARIABLE + '|<[^<>]*>', m.group(1))]
     out += [(m.start(), 'token', m) for m in kith_trajectory.TOKEN.finditer(text)]
-    for m in kith_trajectory.NAMED_VALUE.finditer(text):
-        v = m.group(2).strip('"\'')
-        mixed = (re.fullmatch(r'[A-Za-z0-9+/_=-]{16,}', v) and len(re.findall(r'\d', v)) >= 2
-                 and re.search(r'[a-z]', v) and re.search(r'[A-Z]', v))
-        if mixed or re.fullmatch(r'[0-9a-fA-F]{32,}', v):
-            out.append((m.start(), 'secret value', m))
+    for m in kith_trajectory.BEARER.finditer(text):
+        value = m.group(2)
+        # "basic" is an English word: its value must also look encoded
+        if (len(value) >= 16 and (m.group(1).lower() == 'bearer' or re.search(r'\d|=|[a-z][A-Z]', value))
+                and not stands_in(text, m.start(2))):
+            out.append((m.start(), 'bearer or basic credential', m))
+    for pattern in (*BESIDE_NAME, TABLE_ROW):
+        for m in pattern.finditer(text):
+            name, at = m.group(1), m.start(2)
+            value = m.group(2).strip('"\'`').rstrip(',;)]}.')
+            if re.search('(?i)' + SECRET_WORDS, name):
+                hit = like_password(name, value) or (pattern is BESIDE_NAME[0] and looks_random(value))
+            else:
+                hit = pattern is BESIDE_NAME[0] and re.search('(?i)' + LOOSE_WORDS, name) and looks_random(value)
+            if hit and not stands_in(text, at):
+                out.append((m.start(), 'secret value', m))
+    out += [(m.start(), 'password on a command line', m) for m in USER_FLAG.finditer(text)
+            if not m.group(1).isdigit() and not stands_in(text, m.start(1))]
+    out += [(at, 'key-like string', m) for find in (bare_keys, bare_base64) for at, m in find(text)]
     return out
 
 
 def findings(pats, text):
     """[(line number, kind)] in a text. Only the kind: the value is never printed."""
+    long = [(n, f'more than {MAX_RUN} characters without a space, too long to check')
+            for n, line in enumerate(text.split('\n'), 1) if max(map(len, line.split()), default=0) > MAX_RUN]
+    if long:
+        return long
     out = {(text.count('\n', 0, at) + 1, kind) for at, kind, _ in secrets(text)}
     for n, line in enumerate(text.split('\n'), 1):
         hit = kith_pkg_github.personal(line, pats)
@@ -243,7 +358,7 @@ def find_skill(k, home, agent, name):
 def read_skill(k, folder, name):
     """([{path, data, exec, size, script}], left out, description), or Fail naming every reason it can't be shared."""
     kith_pkg_github.use(vars(k))   # kith-pkg's check for personal details, which runs on that program's globals
-    pats = kith_pkg_github.private_patterns()
+    pats = kith_pkg_github.private_patterns() + [(HOME_PATH, 'home path')]
     found, left = walk(folder)
     if len(found) > MAX_FILES:
         raise Fail(f'{name} has {len(found)} files; a shared skill holds at most {MAX_FILES}')
@@ -292,7 +407,8 @@ def read_skill(k, folder, name):
     if not any(p == 'SKILL.md' for p, _ in found):
         wrong.append('no SKILL.md (that exact spelling)')
     if wrong:
-        raise Fail(f'{name} is not shared:\n  ' + '\n  '.join(wrong))
+        advice = '\nReplace each key or private detail with a placeholder such as <your key>, then share again.'
+        raise Fail(f'{name} is not shared:\n  ' + '\n  '.join(wrong) + advice)
     return files, left, description
 
 
@@ -371,6 +487,7 @@ def share(agent, name, links, yes=False, as_json=False):
         shown += ['Left out:'] + [f'  {s["path"]} ({s["why"]})' for s in stay]
     shown.append(f'It is published on GitHub under your account ({account}) as an unlisted gist: anyone with the link '
                  'can read it, and deleting the gist is the only way back.')
+    shown.append('The check for keys and personal details is best effort: look through the files before saying yes.')
     confirm(shlex.join(['kith', agent, 'skill', 'share', name]), shown, preview, 'Publish it?', yes, as_json)
     link, gist = publish(name, files)
     friend, delete = f'kith <their agent> skill add {link}', f'gh gist delete {gist}'

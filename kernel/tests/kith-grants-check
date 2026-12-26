@@ -512,19 +512,108 @@ python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.setdefault("
 OUT=$(KITH_PERSON=boss "$KITH" mute skill add "$LINK" --json); check "KITH_PERSON naming the owner is the owner" "is \"'preview' in d\" True"
 
 # what never goes into a link: each refused by file, line and kind, the value never printed
-tok=ghp_$(printf 'Q7%.0s' {1..18}); rand=Zq8rT2mWx9LpK4vN7sBd; word=moonbase
+tok=ghp_$(printf 'Q7%.0s' {1..18}); rand=Zq8r^^T2mW^^x9Lp^^K4vN^^7sBd; word=moonbase
+rand=${rand//'^^'/}
 echo "$word" > "$M/private-words"
+# whatever a skill holds, the scan ends: 200 KB with no space, and with one often enough to be scanned
+check "share: the secret check stays fast on 200 KB of one thing" "python3 -c 'import signal, sys; sys.path.insert(0, \"$KERNEL/lib\")
+import kith_skill_share as s
+signal.alarm(30)
+import time
+for unit in (\"a\", \"_\", \"a-\", \"a.\", \"a:\", \"token\", \"a://\"):
+    text = (unit * 204800)[:204800]
+    for t in (text, \" \".join(text[i:i + 1900] for i in range(0, len(text), 1900))):
+        start = time.time(); s.secrets(t); s.findings([], t)
+        assert time.time() - start < 5, (unit, time.time() - start)'"
 n=$(published)
 leak() {   # leak NAME FILE TEXT WANT SECRET
-  printf '%b' "$3" > "$S/$2"
+  printf '%b' "${3//'^^'/}" > "$S/$2"
   OUT=$("$KITH" echo skill share greet --yes --json 2>&1); rc=$?
-  check "share refuses $1" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q -- '$4' && ! printf %s \"\$OUT\" | grep -q -- '$5' && [ \$(published) = $n ]"
+  local secret=${5//'^^'/}
+  check "share refuses $1" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q -- '$4' && ! printf %s \"\$OUT\" | grep -qF -- '$secret' && [ \$(published) = $n ]"
   rm -f "$S/$2"
 }
 leak "a token" n.md "a\nuse $tok\n" 'n.md:2: token' "$tok"
-leak "a private key" n.md '-----BEGIN OPENSSH PRIVATE KEY-----\nabc123secret\n' 'n.md:1: private key' abc123secret
-leak "a password in a URL" n.md 'git clone https://me:hunter2pass@host/x\n' 'password in a URL' hunter2pass
-leak "a random-looking secret value" n.md "API_KEY=$rand\n" 'secret value' "$rand"
+leak "a private key" n.md '-----BEGIN OPENSSH PRIVATE KE^^Y-----\nabc1^^23se^^cret\n' 'n.md:1: private key' abc1^^23se^^cret
+leak "a password in a URL" n.md 'git clone https://me:hunt^^er2p^^ass@host/x\n' 'password in a URL' hunt^^er2p^^ass
+leak "a random-looking secret value" n.md "API_KE^^Y=$rand\n" 'secret value' "$rand"
+# each line alone: what looks like a real secret is refused. The invented ones are written with a ^^ break, taken out
+# here, so that secret scanners don't read this file as holding them.
+i=0
+while IFS= read -r line; do
+  i=$((i + 1))
+  printf '%s\n' "${line//'^^'/}" > "$S/n.md"
+  OUT=$("$KITH" echo skill share greet --yes --json 2>&1); rc=$?
+  check "share refuses secret sample $i" "[ $rc != 0 ] && printf %s \"\$OUT\" | grep -q 'n.md:1: ' && printf %s \"\$OUT\" | grep -q 'placeholder such as' && [ \$(published) = $n ]"
+done <<'SAMPLES'
+API_KE^^Y=k3jd^^92mf^^a81l^^s0qp^^z7xn^^4b6c
+to^^ken: 3f2b^^8c1e^^-9a4^^d-4e^^7b-8^^c2f-^^1a2b^^3c4d^^5e6f
+SENDGRID_API_KE^^Y=SG.a^^B3dE^^5fG7^^hJ9.^^kL2m^^N4pQ^^6rS8
+pa^^ssword: "Xk9#^^mQ2!^^vL7p^^R$w4"
+pa^^ssword=hunt^^er2p^^ass
+Au^^thorization: Be^^arer abcd^^ef12^^3456^^7890^^abcd^^ef
+https://me:$Rea^^lSec^^ret9@h/x
+cache_ke^^y: 3f2b^^8c1e^^-9a4^^d-4e^^7b-8^^c2f-^^1a2b^^3c4d^^5e6f
+session_ke^^y = k3jd^^92mf^^a81l^^s0qp^^z7xn^^4b6c
+see /Users/someone
+cd /home/someone/notes
+pa^^ssword: Xk(9^^#mQ2^^!vL7^^pRw4
+pa^^ssword: Tr[4^^]ve9^^!kkQ^^z
+pa^^ssword: your^^Mom4^^Ever^^99
+pa^^ssword=hunt^^er2
+pa^^ssword: corr^^ect-^^hors^^e-ba^^tter^^y-st^^aple
+pa^^ssword: letm^^einp^^leas^^e
+pa^^ssword: 8462^^9104
+client_se^^cret: qwer^^tzui^^opas^^dfgh^^jkly^^xcvb
+DB_PA^^SS=hunt^^er2p^^ass
+cu^^rl -^^u ad^^min:hunt^^er2p^^ass https://h
+mysql --pa^^ssword hunt^^er2p^^ass
+my pa^^ssword is hunt^^er2p^^ass
+use the ke^^y 3f2b^^8c1e^^-9a4^^d-4e^^7b-8^^c2f-^^1a2b^^3c4d^^5e6f
+the ke^^y is k3jd^^92mf^^a81l^^s0qp^^z7xn^^4b6c
+Be^^arer qwer^^tzui^^opas^^dfgh^^jkly^^xcvb
+SG.a^^B3dE^^5fG7^^hJ9k^^LmN.^^kL2m^^N4pQ^^6rS8^^tUvW^^xYz0^^1234
+1234^^5678^^9:AA^^Fkq3^^mZ0p^^L8vN^^x2Rt^^YwB6^^cDeG^^hJkL^^sQuT^^e
+https://hooks.example.com/services/T01A^^B2CD^^3/B0^^4EF5^^GH6/k3jd^^92mf^^a81l^^s0qp^^z7xn^^4b6c
+redis://:Zx81^^qqTT@db.h.com
+wJb7^^r/Ut^^nFEM^^I/K7^^MDqE^^NG+b^^PxRf^^iCYz^^zQmW^^8kLp
+| pa^^ssword | hunt^^er2p^^ass |
+SAMPLES
+# and all of these together are ordinary text
+cat > "$S/n.md" <<'SAMPLES'
+API_KEY=...
+token: <your token>
+API_KEY=your_api_key_here
+token = process.env.API_KEY
+password: $DB_PASSWORD
+access_key = get_key(user1, "v2")
+max_tokens: 4096
+cache_key: report-2026-12-27-v2
+git clone https://x:${GITHUB_TOKEN}@github.com/o/r
+see https://example.com/home/page2 and /home/<name>
+Authorization: Bearer $TOKEN
+Authorization: Bearer <your token>
+token = os.environ["TOKEN"]
+password = getpass.getpass()
+Basic understanding of git is enough.
+The password must have 8 characters. Reset your password: click the link.
+commit 1e9f5fc27aa0b1c2d3e4f5061728394a5b6c7d8e
+api_key: string
+password: required
+secret: true
+max_tokens: 128000
+docker run -u 1000:1000 img
+token: your-key-here
+SECRET=changeme
+| token | string |
+| max_tokens | 128000 |
+see Sources/Components2/SettingsView/RowModel+Tests
+redis://:${REDIS_PASSWORD}@db.h.com
+SAMPLES
+OUT=$("$KITH" echo skill share greet --json 2>&1)
+check "share: placeholders and references pass" "is \"'files' in d.get('preview', {})\" True"
+OUT=$("$KITH" echo skill share greet 2>&1); check "share: the preview says the check is best effort" "printf %s \"\$OUT\" | grep -q 'best effort'"
+rm "$S/n.md"
 leak "a home path" n.md 'see /Users/someone/x\n' 'n.md:1: home path' someone
 leak "an email address" n.md 'mail a.person@mail.test.org\n' 'email address' a.person
 leak "a private word" n.md "on the $word\n" 'private word' "$word"

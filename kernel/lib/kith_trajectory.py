@@ -32,6 +32,7 @@ PRIVATE_KEYS = (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A
                 re.compile(r'-----BEGIN [A-Z ]*(?:CERTIFICATE|KEY)[A-Z ]*-----.*?(?:-----END [A-Z ]*-----|\Z)', re.S))
 # scheme://user:password@host
 URL_PASSWORD = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)([^\s@/]+)@')
+BEARER = re.compile(r'(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})')
 TOKEN = re.compile(r'\b(?:[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,}|hf_[A-Za-z0-9]{12,}'
                    r'|ya29\.[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}'
                    r'|(?:AKIA|ASIA)[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})')
@@ -40,7 +41,7 @@ NAMED_VALUE = re.compile(r'(?i)(["\']?' + _NAME + r'["\']?\s*[:=]\s*)("[^"\n]*"|
 REDACTIONS = [
     *((key, '[redacted]') for key in PRIVATE_KEYS),
     (URL_PASSWORD, r'\1[redacted]@'),
-    (re.compile(r'(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}'), r'\1 [redacted]'),
+    (BEARER, r'\1 [redacted]'),
     (TOKEN, '[redacted]'),
     (NAMED_VALUE, r'\1[redacted]'),
     # Taiwan national id and US SSN shapes, as check.rs refuses them in memory
