@@ -533,7 +533,7 @@ async fn member_call(
     permitted: Result<(), Forbidden>,
 ) -> Result<Value> {
     // Who is asking, set here so a client can't claim to be someone else (see `threads::resolve_citation`).
-    if matches!(method, "resolveCitation" | "respondPermission") {
+    if matches!(method, "resolveCitation" | "respondPermission" | "retrySend") {
         b["asPerson"] = person.into();
     }
     if let Some(o) = b.as_object_mut() {

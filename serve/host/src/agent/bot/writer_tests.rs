@@ -3155,6 +3155,12 @@ fn wake_saying(rig: &Rig, turn: i64, text: &str) {
     rig.hub.send_cmd("a", Cmd::WakeBatch { lane, items, by_id: Some((turn, pulled)) }).unwrap();
 }
 
+/// Whether the host has saved that the engine has a running turn's prompt (`sendrec`): a death from here on resumes it.
+fn received(rig: &Rig) -> bool {
+    let store = &rig.hub.store;
+    store.kv_prefix("sendrec.turn.").iter().any(|k| store.kv_get(k).is_some_and(|v| v.contains("\"received\"")))
+}
+
 /// The host dies under a message in `place`, is started again, and the cut-off turn's session has to be a new one. One
 /// notice of it, in the lane the message was in, saying `told`; the message is not sent again; nothing more after
 /// another restart; and in a chat with a preface the next message carries it over.
@@ -3228,7 +3234,7 @@ fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
         loop {
             let there = match cut {
                 Cut::BeforeClaim => died_rx.try_recv().is_ok(),
-                _ => events(&rig)[asked..].iter().any(|e| e.starts_with("prompt ")),
+                _ => events(&rig)[asked..].iter().any(|e| e.starts_with("prompt ")) && received(&rig),
             };
             if there {
                 break;
@@ -3243,6 +3249,13 @@ fn a_cut_off_message_is_told_once(place: CutIn, cut: Cut, told: &str) {
         (rig, chat, root, before)
     });
     host_dies(host, &rig);
+    // A person's message left unstarted by a host that kept no send record, as at the first start after an update. With the
+    // record it is held with a retry instead (`send_record_tests`).
+    if cut == Cut::BeforeClaim && matches!(place, CutIn::Main | CutIn::Thread) {
+        for key in rig.hub.store.kv_prefix("sendrec.") {
+            rig.hub.store.kv_delete(&key).unwrap();
+        }
+    }
     flag(&rig, "wider-load");
     if cut == Cut::Twice {
         rig.after("hostclaim.report", second);
@@ -3356,7 +3369,7 @@ fn a_lost_session_beside(left: &str) {
         crate::api::dispatch(&rig.hub, &Caller::Local, "send", json!({"botId": "a", "text": "cut off here"}))
             .await
             .unwrap();
-        rig.until("the prompt", |r| prompts(r).len() > asked).await;
+        rig.until("the sign", |r| prompts(r).len() > asked && received(r)).await;
         (rig, before)
     });
     host_dies(host, &rig);
@@ -3439,3 +3452,7 @@ mod wake_wider_tests;
 #[cfg(test)]
 #[path = "writer_isolated_wider_tests.rs"]
 mod isolated_wider_tests;
+
+#[cfg(test)]
+#[path = "writer_sendrec_tests.rs"]
+mod send_record_tests;
