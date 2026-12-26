@@ -100,7 +100,14 @@ for f in data/d files/f allowed.json jobs.json jobs.json.lock; do mkdir -p "$(di
 settings=$(python3 "$KERNEL/lib/kith_paths.py" --machine)/settings.json
 mkdir -p "$(dirname "$settings")"
 printf '{"agents": {"src": {"call_model": "haiku", "guest_model": "sonnet", "limit": 5, "at_limit": "hold", "guest_harness": "claude", "permission_mode": "bypassPermissions", "accounts": ["a1"], "pin": {"id": "a1", "only": false}}}}\n' > "$settings"
-snap() { (cd "$1" && find . -print0 | sort -z | xargs -0 stat -f '%N %p %z %m' 2>/dev/null || find . -printf '%p %m %s %T@\n' | sort); (cd "$1" && find . -type f -print0 | sort -z | xargs -0 cksum); }
+# Every entry under a folder with its mode, size, mtime and content (python: stat's flags differ between macOS and Linux).
+snap() { python3 -c 'import hashlib,os,sys
+for root, dirs, files in os.walk(sys.argv[1]):
+    dirs.sort()
+    for n in sorted(dirs + files):
+        p = os.path.join(root, n); s = os.lstat(p)
+        data = os.readlink(p).encode() if os.path.islink(p) else open(p, "rb").read() if os.path.isfile(p) else b""
+        print(p, s.st_mode, s.st_size, s.st_mtime_ns, hashlib.sha1(data).hexdigest())' "$1"; }
 before=$(snap "$A/src")
 
 "$KITH" new copy --from src >"$T/out" 2>"$T/err"; rc=$?
