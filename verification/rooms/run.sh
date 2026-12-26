@@ -2,7 +2,8 @@
 # Model-checks rooms with people (Rooms2.tla: what a room turn reads, stamps and is reused for; RoomJobs.tla: what a revoke
 # ends; RoomsRename.tla: one stay per person across a rename; RoomGrants.tla: a seated person who was not given the agent,
 # PR #1439; RoomSeat.tla: the host's seat by a room allow, decisions L2071; RoomBind.tla: which session a room turn prompts and who
-# names the conversation's session, the room-turn design's step 3) with TLC. The models are the architect's
+# names the conversation's session, the room-turn design's step 3; TurnStart.tla: the host's turn-start loop with accounts,
+# checked before the host is coded) with TLC. The models are the architect's
 # (designs/2026-11-12-rooms-with-people/model, designs/2026-11-16-rooms-rename), copied here with the variants the code is
 # held to. Same tools and cache as verification/threads/run.sh (which this asks where they are).
 #
