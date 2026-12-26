@@ -336,6 +336,8 @@ pub(crate) enum Fence {
     Stopped(String),
     /// The turn is a schedule's and its job is paused (level-triggered: pause wins over a turn that was already queued).
     Paused,
+    /// The turn is of a person's scheduled job and their share no longer allows it (`sched_run::share_off_in`).
+    ShareOff,
     /// The turn is an ask from another computer whose pairing epoch has ended (`ask.endPeer`): nothing of it starts.
     Cut(String),
     /// The turn is an ask from another computer that already has its places running here (Mac link limits): the turn stays
@@ -351,6 +353,7 @@ impl Fence {
         match self {
             Self::Stopped(_) => "stopped",
             Self::Paused => "paused",
+            Self::ShareOff => super::share_off::REASON,
             Self::Cut(_) => "cut",
             Self::Busy(_) => "busy",
             Self::Revoked => "revoked",
@@ -359,7 +362,10 @@ impl Fence {
 
     /// Whether the turn is cancelled for this fence (a stopped ask's, a paused job's).
     fn cancels(&self) -> bool {
-        matches!(self, Self::Stopped(_) | Self::Paused | Self::Cut(_))
+        matches!(
+            self,
+            Self::Stopped(_) | Self::Paused | Self::ShareOff | Self::Cut(_)
+        )
     }
 
     pub(crate) fn refusal(&self, req: &NewClaim<'_>) -> Error {
@@ -372,6 +378,10 @@ impl Fence {
             )),
             Self::Paused => Error::Refused(format!(
                 "kith-core: the job of turn {:?} is paused; the turn is cancelled",
+                req.turn
+            )),
+            Self::ShareOff => Error::Refused(format!(
+                "kith-core: turn {:?} is of a routine that is stopped; the turn is cancelled",
                 req.turn
             )),
             Self::Cut(computer) => Error::Refused(format!(
@@ -435,7 +445,10 @@ fn held_in(tx: &rusqlite::Connection, turn: i64) -> Result<Option<Fence>> {
     if let Some(computer) = crate::asks::busy_origin_in(tx, turn)? {
         return Ok(Some(Fence::Busy(computer)));
     }
-    Ok(super::sched_run::paused_in(tx, turn)?.then_some(Fence::Paused))
+    if super::sched_run::paused_in(tx, turn)? {
+        return Ok(Some(Fence::Paused));
+    }
+    Ok(super::sched_run::share_off_in(tx, turn)?.then_some(Fence::ShareOff))
 }
 
 /// After a claim refused by `fence` (its transaction rolled back): if that fence cancels, cancels the request's turn in

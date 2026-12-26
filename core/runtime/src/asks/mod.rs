@@ -37,6 +37,7 @@ mod peer_b_tests;
 #[cfg(all(test, unix))]
 mod peer_tests;
 mod rows;
+mod scheduled;
 mod sweep;
 mod waiting;
 // The tests replay the import's files and the daemon's hooks: Unix only, like the import.
@@ -47,6 +48,7 @@ pub(crate) use call::{call, serves};
 pub(crate) use peer::cut_origin_in;
 pub(crate) use peer_b::busy_origin_in;
 pub(crate) use rows::mark_read_by_wake_in;
+pub(crate) use scheduled::end_scheduled_in;
 pub(crate) use sweep::{Looked, Seen, look, seen_in, settle_in as sweep_in};
 
 /// Characters of an ask's text a record keeps (`BRIEF_MAX` in kith-ask).
@@ -603,6 +605,7 @@ fn open_checked_in(
     {
         return Ok(peer::replayed(&old));
     }
+    scheduled::refuse_stopped_run(tx, env)?;
     let by_id = regs(&asks);
     // An ask that crosses to another computer (either end of it) is a crossing hop.
     let crossing = o.crossing || peering || origin.is_some();

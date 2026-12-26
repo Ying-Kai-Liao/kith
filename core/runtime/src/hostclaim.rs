@@ -14,6 +14,7 @@
 //! | `{refused: "budget", why}` | the turn's per-message budget is spent (R-f): the caller drops the item with the note's line |
 //! | `{refused: "session", why}` | `hostclaim.ensure` or `hostclaim.enqueue` with `bind` named a new conversation by another conversation's session |
 //! | `{refused: "session", have, why}` | `hostclaim.turn` (bind protocol): the session to prompt is not the conversation's. `have` is the session the conversation is bound to (load that one, or send `rebind` for a session this process made), `null` when the session is another conversation's and the host makes its own |
+//! | `{refused: "account", account, outUntil, reason, why}` | `hostclaim.turn`: the account the host's process runs as ran out of usage and the host named another it could start (`accountElse`); nothing was written, the host restarts on another account and asks again |
 //! | `{refused: "other", why}` | any other refusal (an unknown conversation) |
 //!
 //! A conversation is the core's row, and the session it prompts is the one its `engine_sessions` row names for the
@@ -35,6 +36,9 @@ use crate::conversations::{detached, sched_run};
 use crate::db::Core;
 use crate::error::{Error, Result};
 use crate::transcripts::rows;
+
+#[path = "hostclaim_ended.rs"]
+mod ended;
 
 /// `hostclaim.*` methods this module answers.
 pub(crate) fn serves(method: &str) -> bool {
@@ -399,6 +403,9 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
             let reason = need(p, "reason")?;
             let tx = core.claim_tx()?;
             let done = claims::cancel_waiting_in(&tx, &[turn], reason, now)?;
+            if !done.is_empty() {
+                ended::mark(&tx, turn, reason)?;
+            }
             tx.commit()?;
             Ok(json!({ "cancelled": !done.is_empty() }))
         }
@@ -421,6 +428,7 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
             Ok(json!({ "turns": turns }))
         }
         "hostclaim.queued" => queued(core, &sources_of(p)?),
+        "hostclaim.scheduleEnded" => ended::list(core, owner_id(core).as_deref(), int(p, "since")?),
         "hostclaim.park" => match claims::park(core, int(p, "turn")?, need(p, "reason")?, now) {
             Ok(parked) => Ok(json!({ "parked": parked })),
             Err(e) => refusal(e),
@@ -631,6 +639,13 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
         process: None,
         revoke_seen: int(p, "revokeSeen")?,
     };
+    let account_else: Vec<String> = match p.get("accountElse") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .and_then(|a| a.iter().map(|e| e.as_str().map(str::to_owned)).collect())
+            .ok_or_else(|| bad("accountElse is a list of account ids"))?,
+    };
     let started = claim_next(
         core,
         &ctx,
@@ -640,6 +655,7 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
             cwd: need(p, "cwd")?,
             session_id: need(p, "sessionId")?,
             bind,
+            account_else: &account_else,
         },
         now,
     );
@@ -656,6 +672,14 @@ fn turn(core: &mut Core, p: &Value, now: i64) -> Result<Value> {
         Ok(Started::Session { have, why }) => {
             Ok(json!({ "refused": "session", "have": have, "why": why }))
         }
+        Ok(Started::Account {
+            account,
+            out_until,
+            reason,
+            why,
+        }) => Ok(json!({
+            "refused": "account", "account": account, "outUntil": out_until, "reason": reason, "why": why,
+        })),
         Ok(Started::Exhausted(text)) => Ok(json!({ "status": "exhausted", "text": text })),
         Err(e) => refusal(e),
     }
@@ -675,3 +699,12 @@ mod tests;
 #[cfg(test)]
 #[path = "hostclaim_bind_tests.rs"]
 mod bind_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+#[path = "hostclaim_ended_tests.rs"]
+mod ended_tests;
+
+#[cfg(test)]
+#[path = "hostclaim_account_tests.rs"]
+mod account_tests;

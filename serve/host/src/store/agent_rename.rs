@@ -184,6 +184,13 @@ impl Store {
             done.moved.push((id.clone(), cfg.person.clone()));
             dirty.insert(id.clone());
         }
+        // A room's lead is stored by agent name: the rooms of `old` now have `new` as their lead.
+        for (id, row) in &mut rows {
+            if row.config.is_group() && row.config.lead.as_deref() == Some(rec.old.as_str()) {
+                row.config.lead = Some(rec.new.clone());
+                dirty.insert(id.clone());
+            }
+        }
         // 2. Per principal, the fresh bot of the new name is folded into the moved one.
         for (fresh, into) in &merges {
             let n = fold(&tx, fresh, into)?;
@@ -396,7 +403,12 @@ fn lane_key_moved(k: &str, fresh: &str, into: &str) -> Option<String> {
 }
 
 fn rekey_tables(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
-    for (table, id_col) in [("people", "person_id"), ("invites", "invite_id"), ("suspended_invites", "invite_id")] {
+    for (table, id_col) in [
+        ("people", "person_id"),
+        ("invites", "invite_id"),
+        ("suspended_invites", "invite_id"),
+        ("invite_made", "invite_id"),
+    ] {
         rekey_map(tx, table, id_col, rec, done)?;
     }
     rekey_list(tx, rec, done)?;
@@ -414,7 +426,7 @@ fn note(done: &mut Applied, table: &str, n: usize) {
     }
 }
 
-/// `people`, `invites`, `suspended_invites`: `agents` is `{agent: role}`. A row made after the rename holds no leftover.
+/// `people`, `invites`, `suspended_invites`, `invite_made`: `agents` is `{agent: role}`. A row made after the rename holds no leftover.
 fn rekey_map(tx: &Connection, table: &str, id_col: &str, rec: &RenameRec, done: &mut Applied) -> Result<()> {
     let rows: Vec<(String, String, i64)> = tx
         .prepare(&format!("SELECT {id_col}, agents, created_at FROM {table}"))?

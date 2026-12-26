@@ -159,6 +159,8 @@ public final class AccountStore {
         saved.removeAll { $0.id == id }
         persist()
         close(id)
+        // After the store is retired, so it writes nothing again.
+        UnsentFiles.erase(storage, computer: id)
         accessPolls.removeValue(forKey: id)?.cancel()
         setPending(id, nil)
         if selection?.computerId == id { selection = nil }

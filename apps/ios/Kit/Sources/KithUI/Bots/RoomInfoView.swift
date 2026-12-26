@@ -5,6 +5,8 @@ import SwiftUI
 /// brought in, and the way to add more. An agent or bot opens its own page; a bot's page ends with Remove.
 /// Adding a bot is the owner's yes in a sheet, not an alert: the card says what the bot will see. The owner also
 /// sets the room's notifications here (the `notify` setting, as an agent's Advanced page does).
+/// The owner also sees each agent's roles as the line under its name, the roles nobody holds among the agents, and the
+/// group's Routines after them (hidden while the host has no group routines); the members' view has none of it.
 public struct RoomInfoView: View {
     @Environment(BotStore.self) private var model
     let groupId: String
@@ -15,6 +17,11 @@ public struct RoomInfoView: View {
     @State private var opened: String?
     @State private var choosingAdd = false
     @State private var pickingProject = false
+    /// The owner's roles and routines for this room (nil for anyone else).
+    @State private var groupRoutines: GroupRoutinesStore?
+    @State private var openedRoutine: String?
+    @State private var creatingRoutine = false
+    @State private var choosingRole: GroupRole?
 
     /// `opened` is the member page already pushed (the demo shots).
     public init(groupId: String, adding: Bool = false, opened: String? = nil) {
@@ -27,6 +34,7 @@ public struct RoomInfoView: View {
 
     public var body: some View {
         NavigationStack { page }
+            .modifier(GroupRoutineSheets(store: groupRoutines, group: group, creating: $creatingRoutine, choosing: $choosingRole))
             .kithSheet(isPresented: $adding) { if let group { AddToRoomSheet(group: group) } }
             .kithSheet(isPresented: $editing) { GroupEditorView(group: group) }
             .kithSheet(item: $addingPerson) { preset in
@@ -37,6 +45,12 @@ public struct RoomInfoView: View {
                 guard model.isOwner, roomPeople == nil else { return }
                 let store = RoomPeopleStore(room: groupId, store: model)
                 roomPeople = store
+                await store.load()
+            }
+            .task {
+                guard model.isOwner, groupRoutines == nil else { return }
+                let store = GroupRoutinesStore(room: groupId) { [weak model] in model?.client }
+                groupRoutines = store
                 await store.load()
             }
     }
@@ -62,10 +76,13 @@ public struct RoomInfoView: View {
                 } else {
                     PageGrid {
                         ForEach(agents) { agent in
-                            PageRow(title: agent.name, subtitle: agent.description, trailing: .chevron, open: { opened = agent.id }) {
+                            // The roles it holds say more than its description does: they are the line under its name.
+                            PageRow(title: agent.name, subtitle: groupRoutines?.view.roleLine(for: agent.id) ?? agent.description,
+                                    trailing: .chevron, open: { opened = agent.id }) {
                                 CharacterAvatar(bot: agent, size: 46, animated: false)
                             }
                         }
+                        if let groupRoutines { GroupEmptyRoleRows(store: groupRoutines) { choosingRole = $0 } }
                         ForEach(bots) { bot in
                             PageRow(title: bot.name, subtitle: "Your bot · runs on \(bot.providerTitle), outside this Mac",
                                     shorter: ["Your bot · on \(bot.providerTitle)"], trailing: .chevron, open: { opened = bot.botId }) {
@@ -76,11 +93,20 @@ public struct RoomInfoView: View {
                 }
             }
             if !agents.isEmpty { PageFooter(answerRule) }
+            if let groupRoutines {
+                GroupRoutinesSection(store: groupRoutines, open: { openedRoutine = $0 }, add: { creatingRoutine = true })
+            }
             if model.isOwner, let group { notifications(group) }
         }
         .actions { actions }
         .navigationDestination(item: $opened) { id in
-            RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, since: bots.first { $0.botId == id }.map(sinceLine), remove: remove)
+            RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, since: bots.first { $0.botId == id }.map(sinceLine), roles: groupRoutines,
+                           remove: remove)
+        }
+        .navigationDestination(item: $openedRoutine) { id in
+            if let group, let groupRoutines {
+                GroupRoutinePage(store: groupRoutines, group: group, routineId: id, back: group.name)
+            }
         }
     }
 
@@ -184,6 +210,8 @@ private struct RoomMemberPage: View {
     let memberId: String
     /// "What's said here since today 7:28 PM"; nil for the owner's own agent.
     let since: String?
+    /// The owner's roles for the room: an agent's page lets the owner give or take its role.
+    let roles: GroupRoutinesStore?
     let remove: (String) async -> Bool
     @State private var removing = false
     @State private var failed = false
@@ -204,6 +232,7 @@ private struct RoomMemberPage: View {
         } context: {
             PageContextLine(agent != nil ? agent?.description ?? "" : "Your bot\(guest.map { " \u{00B7} on \($0.providerTitle)" } ?? "")")
         } content: {
+            if let agent, let roles { GroupAgentRolesSection(store: roles, agent: agent, roomName: roomName) }
             if let guest {
                 if let since {
                     PageGrid {

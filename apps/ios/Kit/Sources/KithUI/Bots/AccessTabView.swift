@@ -14,6 +14,7 @@ struct AccessTabView: View {
             asksBefore
             allowed
             people
+            AgentWebsitesSection(store: store)
             if let error = store.removeError {
                 Text("Not removed: \(error)").font(.footnote).foregroundStyle(Palette.danger)
             }
@@ -108,12 +109,16 @@ struct AccessTabView: View {
         case .hidden: EmptyView()
         case .loading: CardSection("People") { SheetNote(text: "Loading…") }
         case .failed(let message): CardSection("People") { SheetNote(text: "Couldn't read who may use this agent: \(message)", danger: true) }
-        case .loaded(let grants):
-            CardSection("People", footer: grants.isEmpty ? nil : "Kept until removed. Removing someone takes effect at this agent's next run.") {
-                if grants.isEmpty {
+        case .loaded:
+            let persons = store.persons
+            CardSection("People", footer: persons?.contains(where: { !$0.grants.isEmpty }) == true
+                        ? "Kept until removed. Removing someone takes effect at this agent's next run." : nil) {
+                if persons == nil {
+                    SheetNote(text: "Loading…")
+                } else if persons?.isEmpty == true {
                     SheetNote(text: "Only you use this agent")
                 } else {
-                    ForEach(AccessTab.people(grants)) { person in
+                    ForEach(persons ?? []) { person in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(person.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Palette.ink)
                             if let line = budgetLine(person.id) {

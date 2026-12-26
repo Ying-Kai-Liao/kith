@@ -712,6 +712,22 @@ if [[ -n $DPID ]] && kill -0 "$DPID" 2>/dev/null; then
      && grep -q 'not available to this run' "$T/e-g" "$T/e-g2" "$T/e-g3" "$T/e-g4" "$T/e-g5"; then
     ok "secret writers: a guest's run is refused by the core (exit 2), nothing changes"
   else bad "secret writers: a guest's run" "rc=$rc rc2=$rc2 $(cat "$T/e-g" "$T/e-g2")"; fi
+  # guest hosts and ledger entries: owner-only for add and remove
+  A agent-access house domain led.example.com >/dev/null 2>&1
+  before=$(sb_state)
+  KITH_PERSON=samuel A agent-access house domain g.example.com >/dev/null 2>"$T/e-h"; rc=$?
+  KITH_PERSON=samuel A agent-access house domain led.example.com --rm >/dev/null 2>"$T/e-h2"; rc2=$?
+  KITH_PERSON=samuel A ledger --rm 'domain:house:*:led.example.com' >/dev/null 2>"$T/e-h3"; rc3=$?
+  if [[ $rc == 2 && $rc2 == 2 && $rc3 == 2 && $(sb_state) == "$before" ]] \
+     && grep -q 'not available to this run' "$T/e-h" "$T/e-h2" "$T/e-h3"; then
+    ok "guest hosts: a guest's run is refused add and remove, nothing changes"
+  else bad "guest hosts: a guest's run" "rc=$rc rc2=$rc2 rc3=$rc3 $(cat "$T/e-h" "$T/e-h2" "$T/e-h3")"; fi
+  out=$(A ledger --rm 'domain:house:*:led.example.com' 2>"$T/e-h"); rc=$?
+  [[ $rc == 0 && $out == '* no longer has domain led.example.com for house' ]] \
+    && ok "ledger --rm through a daemon: the entry goes" || bad "ledger --rm through a daemon" "rc=$rc out=$out $(cat "$T/e-h")"
+  out=$(A ledger --rm 'domain:house:*:led.example.com' 2>"$T/e-h"); rc=$?
+  [[ $rc == 1 && -z $out ]] && grep -q '^kith-auth: the ledger has no domain:house' "$T/e-h" \
+    && ok "ledger --rm through a daemon: gone already is the file's refusal" || bad "ledger --rm, gone already" "rc=$rc $(cat "$T/e-h")"
   # the order: the Keychain item first, the core after, and what each failure leaves
   mkwrap_set() {   # DIR MODE: the probe answers (a switched daemon); the core's set does as MODE says; the rest goes to the real program
     mkdir -p "$1"
@@ -1016,7 +1032,7 @@ mkwrap "$T/w1" pass
 use_home "$T/sw4" "$T/w1/kith"
 # (the lift list in docs/plans/one-bot-model.md: each of these is exit 3 on purpose, with its callers)
 for v in "ls extra" "people" "people --matrix" "people samuel" "bots-cap" "bots-cap 60" "exec --secret rs_0123456789abcdef -- true" "ledger" \
-         "ledger --rm job:house:eve:edit" "once put"; do
+         "once put"; do
   # shellcheck disable=SC2086
   refuses "no route: $v" A $v
   grep -q 'moved to the Kith core (module authority)' "$T/e" || bad "no route: $v: not today's text" "$(cat "$T/e")"

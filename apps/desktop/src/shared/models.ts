@@ -306,6 +306,8 @@ export interface EntryData {
   memoryFile?: unknown
   routineId?: string
   runId?: string
+  /** agent, in a group room: the group routine whose run posted it, {id, name, run} (`routineOf` reads it); absent otherwise and from an older host. */
+  routine?: unknown
   text?: string
   final?: boolean
   /** agent: the backup chain entry that answered (`codex`, `claude:work`); null or absent when the agent's own account did. */
@@ -376,7 +378,7 @@ export interface EntryData {
   topic?: Topic
   author?: string
   /** user, in a bot-guest chat: the outside bot (and the person speaking for it) that wrote this message. */
-  sender?: { botId?: string; name?: string; speaker?: string; provider?: string }
+  sender?: { botId?: string; person?: string; name?: string; speaker?: string; provider?: string }
   /** agent reply and a bot's post in a group: the room conversation it belongs to (absent from an older host). */
   conversation?: string
   /** A reply that came after its run was over; `lateWhy` says why (absent from an older host). */

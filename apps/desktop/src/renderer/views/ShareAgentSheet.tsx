@@ -11,6 +11,7 @@ import { VStack } from '../components/Stack'
 import { Text } from '../components/Text'
 import { useModel } from '../lib/observable'
 import type { BotStore } from '../store/bot-store'
+import type { GuestRoutinesModel } from '../store/guest-routines'
 import { peopleCloud, shareDepsFor } from '../store/people-cloud'
 import { peopleFor } from '../store/people-store'
 import { ShareModel } from '../store/share-agents'
@@ -18,6 +19,7 @@ import { ChoiceSheet, type Choice } from './people/ChoiceSheet'
 import { InkButton, LevelLine, TextButton } from './people/Ink'
 import { QrImage } from './people/QrImage'
 import { OwnAccountsFoot, OwnAccountsSwitch, ShareAgentPage } from './people/OwnAccounts'
+import { ShareRoutines, useGuestRoutines } from './people/Routines'
 import { ShareFoot, ShareNote } from './people/SharePanel'
 import { inviteLife } from './settings/InviteSheet'
 import './settings/settings.css'
@@ -99,14 +101,15 @@ export function FacesRow({ faces, pick, onPick }: { faces: Face[]; pick: string 
 }
 
 /** The level line and "Share with <name>" for one picked contact; "Add <name> back" takes the button's place after the host's refusal. */
-export function ShareToContact({ share, name, accounts, onShared }: { share: ShareModel; name: string; /** Where the accounts switch's footer names the agent and the computer; without it (or a host that has no switch) no row shows. */ accounts?: { agent: string; computer: string }; onShared?: () => void }) {
+export function ShareToContact({ share, name, accounts, routines, onShared }: { share: ShareModel; name: string; /** Where the accounts switch's footer names the agent and the computer; without it (or a host that has no switch) no row shows. */ accounts?: { agent: string; computer: string }; /** The routines switch; `person` is who this contact is on the computer, null for nobody yet, undefined until that has been read. */ routines?: { model: GuestRoutinesModel; person: Person | null | undefined }; onShared?: () => void }) {
   useModel(share)
   return (
     <VStack gap={8}>
       <LevelLine level={share.level} meaning={levelMeaning(share.level, name)} onChange={(l) => share.setLevel(l)} disabled={share.busy} />
+      {accounts && routines ? <ShareRoutines share={share} model={routines.model} person={routines.person} agent={share.agents[0] ?? ''} name={name} computer={accounts.computer} /> : null}
       {accounts && share.canOwnAccounts ? (
         <>
-          <OwnAccountsSwitch userId={share.userId} name={name} on={share.ownAccounts} disabled={share.busy} onChange={(on) => share.setOwnAccounts(on)} />
+          <OwnAccountsSwitch userId={share.userId} name={name} on={share.ownAccounts} disabled={share.busy || share.switching} onChange={(on) => share.setOwnAccounts(on)} />
           {share.ownAccounts ? <OwnAccountsFoot name={name} agent={accounts.agent} computer={accounts.computer} /> : null}
         </>
       ) : null}
@@ -157,9 +160,12 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   const [choosing, setChoosing] = useState<{ title: string; choices: Choice[] } | null>(null)
   // One person's share of this agent, on its own page.
   const [page, setPage] = useState<string | null>(null)
+  // Whether someone already has the agent decides what the routines switch shows, so it waits for this open's read.
+  const [peopleRead, setPeopleRead] = useState(false)
+  const routines = useGuestRoutines(store, agent)
   useEffect(() => {
     people.notice = null
-    void people.load()
+    void people.load().then(() => setPeopleRead(true))
     void peopleCloud.contacts().then(setContacts, () => {})
   }, [people])
 
@@ -190,7 +196,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
 
   const inviteChoices = (invite: PendingInvite): Choice[] => [{ label: 'Cancel link', destructive: true, action: () => void people.revokeInvite(invite.inviteId) }]
 
-  if (page) return <ShareAgentPage store={store} personId={page} agent={agent} agentName={name} onBack={() => { setPage(null); void people.load() }} />
+  if (page) return <ShareAgentPage store={store} personId={page} agent={agent} agentName={name} onBack={() => { routines.forget(); setPage(null); void people.load() }} />
 
   if (made) {
     return (
@@ -217,7 +223,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
           </VStack>
         ) : null}
 
-        {face?.userId && share ? <ShareToContact share={share} name={face.name} accounts={{ agent: name, computer: store.hostName }} onShared={() => void people.load()} /> : null}
+        {face?.userId && share ? <ShareToContact share={share} name={face.name} accounts={{ agent: name, computer: store.hostName }} routines={{ model: routines, person: peopleRead && people.supported ? (people.people.find((p) => p.userId === face.userId) ?? null) : undefined }} onShared={() => void people.load()} /> : null}
 
         <VStack gap={2}>
           <Text size="caption" tone="secondary">{`Has ${name}`}</Text>

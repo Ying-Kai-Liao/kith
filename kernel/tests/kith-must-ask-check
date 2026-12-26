@@ -62,6 +62,10 @@ cases = [
     ("trust", "Bash", {"command": "kith people undo sam"}),
     ("trust", "Bash", {"command": "kith people approve 123456"}),
     ("trust", "Bash", {"command": "kith people deny req_1"}),
+    ("trust", "Bash", {"command": "kith-auth agent-access echo domain example.org"}),
+    ("trust", "Bash", {"command": "kith auth agent-access echo domain example.org --rm"}),
+    ("trust", "Bash", {"command": "kith people agent-access echo example.org"}),
+    ("trust", "Bash", {"command": "kith-people agent-access echo example.org"}),
     ("trust", "Bash", {"command": "kith-people grant sam echo"}),
     ("trust", "Bash", {"command": '"' + K + '/bin/kith-people" suspend sam'}),
     # destroy outside the run's roots
@@ -133,6 +137,8 @@ cases = [
     # near misses: routine
     ("-", "Bash", {"command": "kith people ls --json"}),
     ("-", "Bash", {"command": "kith people requests"}),
+    ("-", "Bash", {"command": "kith-auth ledger --agent echo --json"}),
+    ("-", "Bash", {"command": "kith-auth ledger --rm 'domain:echo:*:example.org'"}),
     ("-", "Bash", {"command": "git -C /tmp/x log --oneline"}),
     ("-", "Bash", {"command": "git -C /tmp/x status"}),
     ("-", "Bash", {"command": "gh pr view 12"}),

@@ -215,8 +215,11 @@ pub async fn thread(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
 }
 
 /// `person` says something in the room: checked live, then written in one step with that check ([`Hub::commit_room_post`]).
-/// Text and files of their own (`attachments`: ids of finished uploads they made in this room); threads, tasks, pasted text,
-/// projects, folders and calls are not part of this slice. The message asks the agents it @-mentions to answer.
+/// Text and files of their own (`attachments`: ids of finished uploads they made in this room), a reply in a thread
+/// (`threadId`: the root must be a message they are shown), and `pasted` (the pieces of the text that were pasted, kept
+/// so memory never takes them as their own words). `newTask` is accepted and means nothing: a room never has tasks (the
+/// owner's own send ignores it there too), so it is no way to run more than a plain post does, whatever their level.
+/// Projects, folders and calls are not part of this slice. The message asks the agents it @-mentions to answer.
 pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     let room = b["botId"].as_str().unwrap_or_default();
     let text = b["text"].as_str().unwrap_or_default().trim();
@@ -240,7 +243,7 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
         Value::Array(a) => !a.is_empty(),
         _ => true,
     };
-    if ["pasted", "threadId", "newTask", "project", "folder", "clear", "via"].iter().any(|k| present(k)) {
+    if ["project", "folder", "clear", "via"].iter().any(|k| present(k)) {
         bail!("In a room you can send text and files only for now.");
     }
     let seat = seat_of(hub, person, room).await?;
@@ -249,21 +252,107 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     if b["stay"].as_i64() != Some(seat.joined) {
         return Err(NotAllowed("You're not in that room as you were: open it again.".to_owned()).into());
     }
+    // A reply goes under a message of the main chat they are shown now (the rule of [`seen_by`]), never under one
+    // hidden from them or one of another room.
+    let lane = match b["threadId"].as_str().filter(|t| !t.is_empty()) {
+        None => Lane::main(room),
+        Some(thread_root) => {
+            let shown = hub.store.entry(thread_root).filter(|e| {
+                e.bot_id == room && e.thread_id.is_none() && seen_by(seat.joined, &e.kind, hub.store.origin_gen(&e.id))
+            });
+            if shown.is_none() {
+                return Err(NotAllowed("That message isn't in this room for you.".to_owned()).into());
+            }
+            Lane::in_thread(room, thread_root)
+        }
+    };
     // Their own finished uploads in this room, read off the disk here, never taken from the body.
     let attachments = own_uploads(hub, person, room, &files)?;
     let name = hub.store.person(person).map_or_else(|| person.to_owned(), |p| p.name);
-    let data = json!({
+    let mut data = json!({
         "text": text, "clientNonce": nonce, "status": "sent", "sender": {"person": person, "name": name},
         "attachments": attachments,
         "prompter": crate::prompter::value(crate::prompter::Kind::Person, Some(person)),
     });
-    let (entry, new) = hub.commit_room_post_new(room, person, &seat, nonce, &data)?;
+    let pasted: Vec<&str> = b["pasted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && text.contains(p))
+        .collect();
+    if !pasted.is_empty() {
+        data["pasted"] = json!(pasted);
+    }
+    let (entry, new) = hub.commit_room_post_new(room, person, &seat, nonce, &lane, &data)?;
     // The post asks the agents it @-mentions to answer (rule 6), at the default budget whatever the post says: what a person
     // may spend is the owner's to give (their cap), not theirs to raise. A repeat of its nonce asks nothing more.
     if new {
-        super::group::start(hub, &Lane::main(room), super::group::budget_of(None), person, &entry.id)?;
+        super::group::start(hub, &lane, super::group::budget_of(None), person, &entry.id)?;
     }
     Ok(json!({"entry": shown_entries(person, &[entry]).remove(0)}))
+}
+
+/// Whether `entry` is a message `seat`'s person wrote (under any id of theirs). An entry with no sender (the owner's, an
+/// agent's, or one written before senders were kept) is nobody's here.
+fn written_by(seat: &Seat, entry: &Entry) -> bool {
+    entry.kind == "user"
+        && entry.data["sender"]["person"].as_str().is_some_and(|who| seat.ids.iter().any(|id| id == who))
+}
+
+/// `person` stops their own turn: only the conversations a message of theirs opened (`group::stop_own`), never the
+/// owner's or another person's. Nothing running of theirs is a no-op, so a second stop, or one that arrives after the
+/// turn ended, is not an error.
+pub async fn stop(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
+    let room = b["botId"].as_str().unwrap_or_default();
+    let seat = seat_of(hub, person, room).await?;
+    // The stay is checked again under the membership lock the stop is made under, as a post's and a read marker's are.
+    let _members = super::group::membership_lock();
+    if hub.store.room_open_seat(room, &seat.under) != Some(seat.joined) {
+        return Err(not_in_room());
+    }
+    super::group::stop_own(hub, room, &seat.ids);
+    Ok(json!({}))
+}
+
+/// `person` takes back a message of their own. One that still waits for its turn, or is already taken back, goes on the
+/// owner's terms (`api::bots::take_back`). A sent one (a room post is written "sent" at once) is unsent within
+/// `ROOM_UNSEND_WINDOW_SECS` of being written (`api::bots::unsend_sent`: a tombstone for everyone); after that it is
+/// refused. The stay is checked again under the membership lock the write is made under, as a post's and a read marker's
+/// are. Another's message, one with no sender and one from before their stay are refused in the same words.
+pub async fn unsend(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
+    let room = b["botId"].as_str().unwrap_or_default();
+    let seat = seat_of(hub, person, room).await?;
+    let id = b["entryId"].as_str().unwrap_or_default();
+    let mine = |e: &Entry| e.bot_id == room && written_by(&seat, e) && sees(seat.joined, hub.store.origin_gen(&e.id));
+    let Some(entry) = hub.store.entry(id).filter(mine) else {
+        return Err(NotAllowed("That isn't your message.".to_owned()).into());
+    };
+    let written = matches!(entry.data["status"].as_str(), Some("sent" | "unsent"));
+    let unsent = if written {
+        let _members = super::group::membership_lock();
+        if hub.store.room_open_seat(room, &seat.under) != Some(seat.joined) {
+            return Err(not_in_room());
+        }
+        crate::api::bots::unsend_sent(hub, &entry)?
+    } else {
+        crate::api::bots::take_back(hub, &entry).await?
+    };
+    Ok(json!({"entry": shown_entries(person, &[unsent]).remove(0)}))
+}
+
+/// `person` has read the room: their own marker moves to the newest line they are shown, and the owner's read state (the
+/// bot row's) is never touched. Whatever scope they name (`threadId`, `all`) is the one marker: a room keeps one per person.
+pub async fn mark_read(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
+    let room = b["botId"].as_str().unwrap_or_default();
+    let seat = seat_of(hub, person, room).await?;
+    let _members = super::group::membership_lock();
+    if hub.store.room_open_seat(room, &seat.under) != Some(seat.joined) {
+        return Err(not_in_room());
+    }
+    hub.store.mark_room_read(room, &seat.under, seat.joined)?;
+    Ok(json!({}))
 }
 
 /// The upload folder of `room`.
@@ -380,7 +469,8 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             owner = Some(name);
         }
         let stay = seat.joined;
-        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay});
+        let unread = hub.store.room_unread(&row.config.id, &seat.under, stay);
+        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread});
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }

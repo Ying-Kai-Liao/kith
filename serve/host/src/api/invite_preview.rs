@@ -80,7 +80,7 @@ pub async fn build(
             kind: InvitePreviewKind::Group,
             name: group.config.name.clone(),
             level: None,
-            line: names.join(", ").chars().take(welcome::MAX_LINE).collect(),
+            line: welcome::one_line(&names.join(", ")),
         });
     }
     let owner = match agents.keys().next() {

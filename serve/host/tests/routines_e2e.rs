@@ -458,6 +458,12 @@ async fn only_one_host_can_own_a_data_directory_even_on_another_port() {
         .args(["serve", "--bind", "127.0.0.1", "--port", "0"])
         .env("KITH_SERVE_CLOUD", "off")
         .env("KITH_SERVE_HOME", &host.home)
+        // The same folders as the first host's (`common::serve_with`): its start-up must refuse for the data folder alone.
+        .env_remove("KITH_KERNEL")
+        .env_remove("HQ_KERNEL")
+        .env_remove("KITH_MACHINE")
+        .env_remove("HQ_MACHINE")
+        .envs(common::isolated_env(&host.home, &[]))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

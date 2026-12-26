@@ -29,6 +29,11 @@ pub fn job_name(id: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// [`job_name`] of a job of `person`'s (`None`: the owner's), whose filed id carries a share number they are not told.
+pub fn job_name_for(person: Option<&str>, id: &str) -> String {
+    job_name(person.map_or(id, |_| kith_kernel::launch::sched_turn::person_job_name(id)))
+}
+
 fn clock(hour: u32, minute: u32) -> String {
     format!("{hour}:{minute:02}")
 }
@@ -131,7 +136,7 @@ pub fn schedule(
     if !valid_id || !ok || job.is_some_and(|j| j["person"].as_str() != person) {
         return None;
     }
-    let name = job_name(&op.id);
+    let name = job_name_for(person, &op.id);
     let mut snapshot = json!({"name": name, "op": op.op, "at": now.timestamp_millis(), "person": person});
     if let Some(job) = job {
         let cron = job["cron"].as_str().unwrap_or_default();

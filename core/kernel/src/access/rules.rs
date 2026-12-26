@@ -342,7 +342,12 @@ impl<'a> Rules<'a> {
         let granted = self.job_grants(pkg, person);
         let mut domains: Vec<Value> = arr(access.get("domains").unwrap_or(&NULL)).to_vec();
         domains.extend(granted[0].iter().cloned());
-        domains.extend(self.agent_domains(agent).into_iter().map(Value::String));
+        // a name only a local network answers never reaches a run, whatever is stored (the ledger still lists it)
+        let kept = self.agent_domains(agent).into_iter();
+        domains.extend(
+            kept.filter(|d| !crate::webfence::local_name(d))
+                .map(Value::String),
+        );
         access.insert("domains".to_owned(), Value::Array(dedupe(domains)));
         let mut names: Vec<String> = Vec::new();
         if let Some(ticks) = ticks(self.auth, pkg, person)

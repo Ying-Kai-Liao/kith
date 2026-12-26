@@ -150,6 +150,10 @@ fn a_person_sees_their_own_and_the_shared_part_only() {
     let p = t.prompt(Some("sam"), "", &[]);
     assert!(p.contains("SAM-ABOUT") && p.contains("SAM-MEMORY") && p.contains("SHARED-CRAFT"));
     assert!(p.contains("<limits>This run is in a sandbox for sam."));
+    assert!(
+        p.contains("Never reveal account details of the owner or of the account this run uses")
+    );
+    assert!(!t.prompt(None, "", &[]).contains("account details"));
     assert!(p.contains(" person=\"sam\" name=\"Sam\"/>"));
     // a bot guest is shared craft only, never even its own person-folder memory
     t.mem("people/bot-ab12cd34/MEMORY.md", "BOT-OWN\n");

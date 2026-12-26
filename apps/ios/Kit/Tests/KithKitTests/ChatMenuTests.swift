@@ -5,8 +5,8 @@ import Testing
     #expect(ChatMenu.row(isOwner: true, isGroup: false) == .owner)
     #expect(ChatMenu.row(isOwner: true, isGroup: true) == .owner)
     #expect(ChatMenu.row(isOwner: false, isGroup: false) == .markRead)
-    // The host refuses markRead on a room for a member.
-    #expect(ChatMenu.row(isOwner: false, isGroup: true) == .none)
+    // A member's markRead on a room moves only their own marker: offered like in an agent chat.
+    #expect(ChatMenu.row(isOwner: false, isGroup: true) == .markRead)
 }
 
 @Test func threadMenuByRole() {

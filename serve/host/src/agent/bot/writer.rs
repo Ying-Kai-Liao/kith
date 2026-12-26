@@ -166,6 +166,13 @@ pub(crate) fn core(hub: &crate::hub::Hub) -> Option<Arc<CoreWriter>> {
     Some(made)
 }
 
+/// Points `hub`'s core at the folders of a test's own core.
+#[cfg(test)]
+pub(crate) fn use_core_for_test(hub: &crate::hub::Hub, folders: kith_kernel::paths::Paths) {
+    let mut cores = CORES.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cores.insert(hub.terminal.env().state, Arc::new(CoreWriter::new(folders)));
+}
+
 /// The mode right now, with the core to use when it is Writer. A blocking read (the gate is a core row).
 pub(super) async fn mode_of(hub: &Arc<crate::hub::Hub>) -> (Mode, Option<Arc<CoreWriter>>) {
     let Some(core) = core(hub) else { return (Mode::Files, None) };
