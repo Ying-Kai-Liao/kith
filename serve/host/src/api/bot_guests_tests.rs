@@ -41,8 +41,8 @@ fn token_of(link: &str) -> String {
 }
 
 /// A bot joined the way the cloud reports it: the invite made, the key listed. Not yet proven.
-struct Joined {
-    caller: Caller,
+pub(super) struct Joined {
+    pub(super) caller: Caller,
     bot: String,
     invite: String,
     token: String,
@@ -89,7 +89,7 @@ async fn prove(r: &Rig, j: &Joined) -> anyhow::Result<Value> {
 }
 
 /// A bot of Kai's, joined and let in.
-async fn active_bot(r: &Rig) -> Joined {
+pub(super) async fn active_bot(r: &Rig) -> Joined {
     let j = join(r, &Caller::Local, json!({"name": "Rex", "provider": "grok", "agents": ["house"]})).await;
     assert_eq!(prove(r, &j).await.unwrap()["state"], "active");
     j
@@ -506,6 +506,7 @@ async fn rotation_replaces_the_key_in_one_step() {
 fn router_methods() -> BTreeSet<String> {
     let sources = [
         include_str!("my_accounts.rs"),
+        include_str!("project_files.rs"),
         include_str!("bots.rs"),
         include_str!("calls.rs"),
         include_str!("cards.rs"),

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f";
+pub const CONTRACT_SHA256: &str = "3a87adaa57079f12ef929b4e03a6c0142a4ab6f32f0f55c55788de06cae34eae";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -750,6 +750,29 @@ impl SectionState {
     }
 }
 
+/// What a listed project file is (owner-only): `file` can be opened with projectFileRead, `folder` can't. One this version doesn't know is drawn without opening.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProjectFileKind {
+    #[serde(rename = "file")]
+    File,
+    #[serde(rename = "folder")]
+    Folder,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl ProjectFileKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Folder => "folder",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OwnAccountState {
@@ -1172,7 +1195,7 @@ pub struct Uploaded {
     pub attachment: Option<Attachment>,
 }
 
-/// A chunk of a sent file: base64 data, and the file's whole size.
+/// A chunk of a file (sent in a message, or one of a project's): base64 data, and the file's whole size.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadChunk {
@@ -2085,6 +2108,43 @@ pub struct FeedAsks {
 pub struct WorkProject {
     pub id: String,
     pub name: String,
+}
+
+/// One item at the top of a project's folders, as the owner's `projectFiles` lists it (owner-only). id is opaque and is what `projectFileRead` takes. size is a file's bytes; count the files inside a folder and countMore that the walk stopped at its bound. changedAt is a file's time, or the newest file's inside a folder. agent is the bot id of the agent whose folder it is in, absent in the project's home folder. path is where it is on the host computer, for an app on that Mac to open it or show it in Finder.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFile {
+    pub id: String,
+    pub name: String,
+    pub kind: ProjectFileKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_more: Option<bool>,
+    pub changed_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// One project's files, newest first then by name (owner-only). total counts them before the limit cut; more says some are left out.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileList {
+    pub project: WorkProject,
+    pub files: Vec<ProjectFile>,
+    pub total: i64,
+    pub more: bool,
+}
+
+/// The answer of the owner's `projectFiles` (owner-only): the projects by their newest file first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFiles {
+    pub projects: Vec<ProjectFileList>,
 }
 
 /// Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread.
@@ -3413,6 +3473,25 @@ pub struct ProjectPageParams {
     pub project: String,
 }
 
+/// What `projectFiles` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFilesParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// What `projectFileRead` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileReadParams {
+    pub project: String,
+    pub id: String,
+    pub offset: i64,
+}
+
 /// What `topicEntries` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3802,6 +3881,10 @@ pub mod method {
     pub const CONNECT_CHECK: &str = "connectCheck";
     /// The owner's page of one project (see ProjectPage). Owner-only until invited people get pages (P4): never a member's or a bot's method. A host from before project pages refuses it; the app then keeps today's page.
     pub const PROJECT_PAGE: &str = "projectPage";
+    /// The files of the owner's projects, owner-only: one entry per item at the top of each live agent's files folder for the project and of the project's home folder (not its code repos, nor the agents' notes; no dot names, links, secrets, checkouts or build folders). Without project: every project that has a file. With it: that project, with empty files when it has none; an unknown id is an error. limit cuts each project's files, 500 at most and when left out.
+    pub const PROJECT_FILES: &str = "projectFiles";
+    /// A file that projectFiles lists for the project, one chunk at a time from offset as readFile gives it, up to 100 MB; owner-only. id is the entry's id; only a file, not a folder.
+    pub const PROJECT_FILE_READ: &str = "projectFileRead";
     /// A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.
     pub const TOPIC_ENTRIES: &str = "topicEntries";
     /// The owner's person chats: each contact with its last message, unread count, live or ended, and devices the other person added after the chat began. Read from the history this computer keeps. A host from before person chats refuses it.
@@ -3857,7 +3940,7 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::GUEST_ROUTINES, method::SET_GUEST_ROUTINES, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::PROJECT_FILES, method::PROJECT_FILE_READ, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::GUEST_ROUTINES, method::SET_GUEST_ROUTINES, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
@@ -3905,6 +3988,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "BotErrorCode", values: &["pending", "notGranted", "rateLimited", "busy", "notFound", "badRequest", "tooLong", "notSupported", "syncing", "heldByOtherWriter", "tooMany", "nonceReused"], unknown: "unknown" },
         crate::check::EnumSchema { name: "SectionSource", values: &["blocks"], unknown: "unknown" },
         crate::check::EnumSchema { name: "SectionState", values: &["filled", "empty"], unknown: "empty" },
+        crate::check::EnumSchema { name: "ProjectFileKind", values: &["file", "folder"], unknown: "unknown" },
         crate::check::EnumSchema { name: "OwnAccountState", values: &["connected", "connecting", "signedOut", "failed"], unknown: "failed" },
         crate::check::EnumSchema { name: "RoutineRunState", values: &["queued", "running", "done", "failed", "skipped", "stopped", "interrupted"], unknown: "unknown" },
         crate::check::EnumSchema { name: "RoomRoutineOp", values: &["pause", "resume", "run", "remove"], unknown: "pause" },
@@ -4012,6 +4096,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Stories", fields: &[("stories", "[Story]")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedAsks", fields: &[("asks", "[Entry]"), ("rev", "int"), ("more", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkProject", fields: &[("id", "string"), ("name", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectFile", fields: &[("id", "string"), ("name", "string"), ("kind", "ProjectFileKind"), ("size", "int?"), ("count", "int?"), ("countMore", "bool?"), ("changedAt", "int"), ("agent", "string?"), ("path", "string?")], may_omit: &["size", "count", "countMore", "agent", "path"] },
+        crate::check::TypeSchema { name: "ProjectFileList", fields: &[("project", "WorkProject"), ("files", "[ProjectFile]"), ("total", "int"), ("more", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectFiles", fields: &[("projects", "[ProjectFileList]")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkAsk", fields: &[("text", "string"), ("entryId", "string"), ("chat", "string"), ("thread", "string?")], may_omit: &["thread"] },
         crate::check::TypeSchema { name: "WorkStop", fields: &[("n", "int"), ("title", "string?"), ("state", "string?")], may_omit: &["title", "state"] },
         crate::check::TypeSchema { name: "WorkTopic", fields: &[("id", "string"), ("kind", "string"), ("title", "string"), ("project", "WorkProject?"), ("agents", "[string]"), ("ask", "WorkAsk?"), ("staleAsk", "string?"), ("kaiCount", "int"), ("msgCount", "int"), ("threadCount", "int"), ("stops", "[WorkStop]"), ("updatedAt", "int"), ("lastLine", "string?")], may_omit: &["project", "ask", "staleAsk", "lastLine"] },
@@ -4148,6 +4235,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "ConnectFieldsParams", fields: &[("entryId", "string"), ("mode", "string"), ("fields", "json")], may_omit: &[] },
         crate::check::TypeSchema { name: "ConnectCheckParams", fields: &[("entryId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "ProjectPageParams", fields: &[("project", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectFilesParams", fields: &[("project", "string?"), ("limit", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectFileReadParams", fields: &[("project", "string"), ("id", "string"), ("offset", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "TopicEntriesParams", fields: &[("topicId", "string"), ("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatHistoryParams", fields: &[("contactId", "string"), ("before", "string?"), ("limit", "int?")], may_omit: &[] },
@@ -4263,6 +4352,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "connectFields", who: &["owner"], params: "ConnectFieldsParams", result: "MaybeEntry" },
         crate::check::MethodSchema { name: "connectCheck", who: &["owner"], params: "ConnectCheckParams", result: "MaybeEntry" },
         crate::check::MethodSchema { name: "projectPage", who: &["owner"], params: "ProjectPageParams", result: "ProjectPage" },
+        crate::check::MethodSchema { name: "projectFiles", who: &["owner"], params: "ProjectFilesParams", result: "ProjectFiles" },
+        crate::check::MethodSchema { name: "projectFileRead", who: &["owner"], params: "ProjectFileReadParams", result: "UploadChunk" },
         crate::check::MethodSchema { name: "topicEntries", who: &["owner"], params: "TopicEntriesParams", result: "Entries" },
         crate::check::MethodSchema { name: "personChats", who: &["owner"], params: "PersonChatsParams", result: "PersonChats" },
         crate::check::MethodSchema { name: "personChatHistory", who: &["owner"], params: "PersonChatHistoryParams", result: "PersonChatPage" },
@@ -4398,6 +4489,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Stories" => serde_json::from_value::<Stories>(value).map(drop),
         "FeedAsks" => serde_json::from_value::<FeedAsks>(value).map(drop),
         "WorkProject" => serde_json::from_value::<WorkProject>(value).map(drop),
+        "ProjectFile" => serde_json::from_value::<ProjectFile>(value).map(drop),
+        "ProjectFileList" => serde_json::from_value::<ProjectFileList>(value).map(drop),
+        "ProjectFiles" => serde_json::from_value::<ProjectFiles>(value).map(drop),
         "WorkAsk" => serde_json::from_value::<WorkAsk>(value).map(drop),
         "WorkStop" => serde_json::from_value::<WorkStop>(value).map(drop),
         "WorkTopic" => serde_json::from_value::<WorkTopic>(value).map(drop),
@@ -4534,6 +4628,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "ConnectFieldsParams" => serde_json::from_value::<ConnectFieldsParams>(value).map(drop),
         "ConnectCheckParams" => serde_json::from_value::<ConnectCheckParams>(value).map(drop),
         "ProjectPageParams" => serde_json::from_value::<ProjectPageParams>(value).map(drop),
+        "ProjectFilesParams" => serde_json::from_value::<ProjectFilesParams>(value).map(drop),
+        "ProjectFileReadParams" => serde_json::from_value::<ProjectFileReadParams>(value).map(drop),
         "TopicEntriesParams" => serde_json::from_value::<TopicEntriesParams>(value).map(drop),
         "PersonChatsParams" => serde_json::from_value::<PersonChatsParams>(value).map(drop),
         "PersonChatHistoryParams" => serde_json::from_value::<PersonChatHistoryParams>(value).map(drop),

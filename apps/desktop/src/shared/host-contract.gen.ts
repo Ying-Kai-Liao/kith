@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '2fa3f4070650af2162e5258cfb80b9f657f4852750ca4afd6c22868d8d6d3b6f'
+export const CONTRACT_SHA256 = '3a87adaa57079f12ef929b4e03a6c0142a4ab6f32f0f55c55788de06cae34eae'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -175,6 +175,12 @@ export const SectionStateValues = ['filled', 'empty'] as const
 export type SectionState = (typeof SectionStateValues)[number]
 /** How a consumer reads a SectionState word: one this version doesn't know is 'empty'. */
 export const decodeSectionState = (raw: unknown): SectionState => known(SectionStateValues, raw, 'empty')
+
+/** What a listed project file is (owner-only): `file` can be opened with projectFileRead, `folder` can't. One this version doesn't know is drawn without opening. */
+export const ProjectFileKindValues = ['file', 'folder'] as const
+export type ProjectFileKind = (typeof ProjectFileKindValues)[number]
+/** How a consumer reads a ProjectFileKind word: one this version doesn't know is 'unknown'. */
+export const decodeProjectFileKind = (raw: unknown): ProjectFileKind | 'unknown' => known(ProjectFileKindValues, raw, 'unknown')
 
 /** Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again. */
 export const OwnAccountStateValues = ['connected', 'connecting', 'signedOut', 'failed'] as const
@@ -427,7 +433,7 @@ export interface Uploaded {
   attachment?: Attachment | null
 }
 
-/** A chunk of a sent file: base64 data, and the file's whole size. */
+/** A chunk of a file (sent in a message, or one of a project's): base64 data, and the file's whole size. */
 export interface UploadChunk {
   data: string
   size: number
@@ -1074,6 +1080,32 @@ export interface FeedAsks {
 export interface WorkProject {
   id: string
   name: string
+}
+
+/** One item at the top of a project's folders, as the owner's `projectFiles` lists it (owner-only). id is opaque and is what `projectFileRead` takes. size is a file's bytes; count the files inside a folder and countMore that the walk stopped at its bound. changedAt is a file's time, or the newest file's inside a folder. agent is the bot id of the agent whose folder it is in, absent in the project's home folder. path is where it is on the host computer, for an app on that Mac to open it or show it in Finder. */
+export interface ProjectFile {
+  id: string
+  name: string
+  kind: ProjectFileKind
+  size?: number | null
+  count?: number | null
+  countMore?: boolean | null
+  changedAt: number
+  agent?: string | null
+  path?: string | null
+}
+
+/** One project's files, newest first then by name (owner-only). total counts them before the limit cut; more says some are left out. */
+export interface ProjectFileList {
+  project: WorkProject
+  files: ProjectFile[]
+  total: number
+  more: boolean
+}
+
+/** The answer of the owner's `projectFiles` (owner-only): the projects by their newest file first. */
+export interface ProjectFiles {
+  projects: ProjectFileList[]
 }
 
 /** Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread. */
@@ -2003,6 +2035,19 @@ export interface ProjectPageParams {
   project: string
 }
 
+/** What `projectFiles` takes. */
+export interface ProjectFilesParams {
+  project?: string | null
+  limit?: number | null
+}
+
+/** What `projectFileRead` takes. */
+export interface ProjectFileReadParams {
+  project: string
+  id: string
+  offset: number
+}
+
 /** What `topicEntries` takes. */
 export interface TopicEntriesParams {
   topicId: string
@@ -2262,6 +2307,9 @@ export interface Types {
   Stories: Stories
   FeedAsks: FeedAsks
   WorkProject: WorkProject
+  ProjectFile: ProjectFile
+  ProjectFileList: ProjectFileList
+  ProjectFiles: ProjectFiles
   WorkAsk: WorkAsk
   WorkStop: WorkStop
   WorkTopic: WorkTopic
@@ -2398,6 +2446,8 @@ export interface Types {
   ConnectFieldsParams: ConnectFieldsParams
   ConnectCheckParams: ConnectCheckParams
   ProjectPageParams: ProjectPageParams
+  ProjectFilesParams: ProjectFilesParams
+  ProjectFileReadParams: ProjectFileReadParams
   TopicEntriesParams: TopicEntriesParams
   PersonChatsParams: PersonChatsParams
   PersonChatHistoryParams: PersonChatHistoryParams
@@ -2428,8 +2478,8 @@ export interface Types {
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource, RoutineRunState. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, RoutineRunState> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, ConnectStartStatus, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource, ProjectFileKind, RoutineRunState. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, ConnectStartStatus> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, ProjectFileKind> | Same<T, RoutineRunState> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2533,6 +2583,8 @@ export const METHODS = {
   connectFields: { who: ['owner'], params: 'ConnectFieldsParams', result: 'MaybeEntry' },
   connectCheck: { who: ['owner'], params: 'ConnectCheckParams', result: 'MaybeEntry' },
   projectPage: { who: ['owner'], params: 'ProjectPageParams', result: 'ProjectPage' },
+  projectFiles: { who: ['owner'], params: 'ProjectFilesParams', result: 'ProjectFiles' },
+  projectFileRead: { who: ['owner'], params: 'ProjectFileReadParams', result: 'UploadChunk' },
   topicEntries: { who: ['owner'], params: 'TopicEntriesParams', result: 'Entries' },
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
   personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
@@ -2649,6 +2701,8 @@ export interface Params {
   connectFields: ConnectFieldsParams
   connectCheck: ConnectCheckParams
   projectPage: ProjectPageParams
+  projectFiles: ProjectFilesParams
+  projectFileRead: ProjectFileReadParams
   topicEntries: TopicEntriesParams
   personChats: PersonChatsParams
   personChatHistory: PersonChatHistoryParams
@@ -2764,6 +2818,8 @@ export interface Results {
   connectFields: MaybeEntry
   connectCheck: MaybeEntry
   projectPage: ProjectPage
+  projectFiles: ProjectFiles
+  projectFileRead: UploadChunk
   topicEntries: Entries
   personChats: PersonChats
   personChatHistory: PersonChatPage
@@ -2793,7 +2849,7 @@ export interface Results {
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'guestRoutines', 'setGuestRoutines', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'projectFiles', 'projectFileRead', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'guestRoutines', 'setGuestRoutines', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
@@ -2853,6 +2909,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotErrorCode: { values: BotErrorCodeValues, unknown: 'unknown' },
     SectionSource: { values: SectionSourceValues, unknown: 'unknown' },
     SectionState: { values: SectionStateValues, unknown: 'empty' },
+    ProjectFileKind: { values: ProjectFileKindValues, unknown: 'unknown' },
     OwnAccountState: { values: OwnAccountStateValues, unknown: 'failed' },
     RoutineRunState: { values: RoutineRunStateValues, unknown: 'unknown' },
     RoomRoutineOp: { values: RoomRoutineOpValues, unknown: 'pause' },
@@ -2960,6 +3017,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Stories: { fields: { stories: '[Story]' } },
     FeedAsks: { fields: { asks: '[Entry]', rev: 'int', more: 'int' } },
     WorkProject: { fields: { id: 'string', name: 'string' } },
+    ProjectFile: { fields: { id: 'string', name: 'string', kind: 'ProjectFileKind', size: 'int?', count: 'int?', countMore: 'bool?', changedAt: 'int', agent: 'string?', path: 'string?' }, mayOmit: ['size', 'count', 'countMore', 'agent', 'path'] },
+    ProjectFileList: { fields: { project: 'WorkProject', files: '[ProjectFile]', total: 'int', more: 'bool' } },
+    ProjectFiles: { fields: { projects: '[ProjectFileList]' } },
     WorkAsk: { fields: { text: 'string', entryId: 'string', chat: 'string', thread: 'string?' }, mayOmit: ['thread'] },
     WorkStop: { fields: { n: 'int', title: 'string?', state: 'string?' }, mayOmit: ['title', 'state'] },
     WorkTopic: { fields: { id: 'string', kind: 'string', title: 'string', project: 'WorkProject?', agents: '[string]', ask: 'WorkAsk?', staleAsk: 'string?', kaiCount: 'int', msgCount: 'int', threadCount: 'int', stops: '[WorkStop]', updatedAt: 'int', lastLine: 'string?' }, mayOmit: ['project', 'ask', 'staleAsk', 'lastLine'] },
@@ -3096,6 +3156,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ConnectFieldsParams: { fields: { entryId: 'string', mode: 'string', fields: 'json' } },
     ConnectCheckParams: { fields: { entryId: 'string' } },
     ProjectPageParams: { fields: { project: 'string' } },
+    ProjectFilesParams: { fields: { project: 'string?', limit: 'int?' } },
+    ProjectFileReadParams: { fields: { project: 'string', id: 'string', offset: 'int' } },
     TopicEntriesParams: { fields: { topicId: 'string', before: 'int?', limit: 'int?' } },
     PersonChatsParams: { fields: {} },
     PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
