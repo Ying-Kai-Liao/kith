@@ -1,6 +1,9 @@
 //! The reasoning effort to ask an engine for over ACP, given what its `thought_level` option lists. One rule for app
 //! chats and one-shots; the terminal has its own flags (`tui`).
 
+/// The levels Kith itself names (`kith <agent> set effort`, routines). An engine may list others, which `-e` passes on.
+pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 /// A value the engine lists goes as it is. `max` when it isn't listed becomes `xhigh`, the highest level of an engine
 /// with no `max`. Nothing listed: the option takes any value. The caller checks the answer against `listed`.
 pub fn effort_for<'a>(effort: &'a str, listed: &[&str]) -> &'a str {

@@ -119,6 +119,9 @@ const pages = [
   // A group room's catch-up line: the offer (and 100+), writing, written, failed and the usage refusal.
   { name: 'catchup', path: '/catchup.html', widths: { wide: 760 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },
+  // New chat's model picker over fixtures: the list with its effort column, and a search across engines.
+  { name: 'model-picker', path: '/model-picker.html?s=open', widths: { wide: 760, narrow: 420 } },
+  { name: 'model-picker-search', path: '/model-picker.html?s=search', widths: { wide: 760 } },
   // The Feed in the main pane: asks first, then posts of every kind, and the empty Feed.
   { name: 'feed', path: '/feed.html', widths: { wide: 1280 } },
   // The agent Details panel (inspector width) on an agent with connectors and skills, the Details tab.

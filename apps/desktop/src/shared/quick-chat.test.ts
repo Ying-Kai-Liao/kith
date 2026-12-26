@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canHaveRoutines, keepNameError, parseQuickEngines, QUICK_ENGINES, quickChatBot, quickEngine } from './quick-chat.ts'
+import { canHaveRoutines, keepNameError, parseQuickEngines, quickChatBot, quickEngine } from './quick-chat.ts'
 import { normalizeBot } from './models.ts'
 
 const bot = (over: Record<string, unknown>) => normalizeBot({ id: 'b', ...over } as never)
@@ -10,7 +10,9 @@ test("the engine picks send nothing when both are left at scratch's own", () => 
   assert.equal(quickEngine(' ', ' '), null)
   assert.deepEqual(quickEngine('codex', ''), { engine: 'codex' })
   assert.deepEqual(quickEngine('', 'opus'), { engine: 'claude', engineModel: 'opus' }, 'a model alone means Claude')
-  assert.deepEqual(QUICK_ENGINES.map((e) => e.id), ['', 'claude', 'codex'])
+  assert.deepEqual(quickEngine('codex', 'gpt-5', 'high'), { engine: 'codex', engineModel: 'gpt-5', engineEffort: 'high' })
+  assert.deepEqual(quickEngine('', '', 'max'), { engine: 'claude', engineEffort: 'max' })
+  assert.equal(quickEngine('', '', 'default'), null)
 })
 
 test('Quick chat talks to the built-in scratch bot only', () => {

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "e5d4e782dd16f2af2c3211d4dc853dc7a1fc80bf7eb5fe449c92daa07ff505b5"
+    public static let sha256 = "11dc0fd4b0621cf6e78815b02ab3af8c2700c4db0f6c065b79a1d096890013f3"
 }
 
 extension HostContract {
@@ -2956,8 +2956,9 @@ extension HostContract {
         public var stay: Int64?
         public var engine: String?
         public var engineModel: String?
+        public var engineEffort: String?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, queueOnly: Bool? = nil, steerEntryId: String? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, queueOnly: Bool? = nil, steerEntryId: String? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil, engineEffort: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -2976,6 +2977,7 @@ extension HostContract {
             self.stay = stay
             self.engine = engine
             self.engineModel = engineModel
+            self.engineEffort = engineEffort
         }
     }
 
