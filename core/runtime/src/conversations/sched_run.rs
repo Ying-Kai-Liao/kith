@@ -53,6 +53,44 @@ pub(crate) fn paused_in(tx: &rusqlite::Connection, turn: i64) -> Result<bool> {
     }
 }
 
+/// Whether `turn` is of a person's job that may not run now (`schedules/person.rs`). The fire asked already, and every
+/// write that takes the right away cancels what waits; this is the belt for a turn that got past both.
+pub(crate) fn share_off_in(tx: &rusqlite::Connection, turn: i64) -> Result<bool> {
+    let found: std::result::Result<Option<(String, String)>, _> = tx
+        .query_row(
+            "SELECT j.agent, j.def FROM turns t
+               JOIN sched_fires f ON f.turn_id = CAST(t.id AS TEXT)
+               JOIN sched_jobs j ON j.agent = f.agent AND j.job = f.job
+             WHERE t.id = ?1 AND t.source = 'schedule'",
+            [turn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional();
+    let (agent, def) = match found {
+        Ok(Some(row)) => row,
+        Ok(None) => return Ok(false),
+        // As `paused_in`: a core with the conversations lane alone has no schedule tables.
+        Err(rusqlite::Error::SqliteFailure(_, Some(m))) if m.contains("no such table") => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let def: Value = serde_json::from_str(&def).unwrap_or(Value::Null);
+    if def.get("share").is_none() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        let auth = crate::authority::tables_within(tx)?;
+        Ok(crate::schedules::share_stopped(&auth, &agent, &def))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = agent;
+        Ok(true)
+    }
+}
+
 /// Step 1: claims a pulled detached turn (a schedule's or a wake's: [`super::detached::SOURCES`]) for a run that has no
 /// process yet. Refused for any turn of another source (the other kinds of turn go through `claim_next`, which picks their
 /// account).

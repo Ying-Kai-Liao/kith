@@ -3,8 +3,10 @@
 //! of Kith's to such a bot, so the agent runs with its own prompt, memory, skills, servers and settings.
 
 use crate::LockExt as _;
+use crate::chat::room_turn::{Level, RoomBasis};
 use crate::store::BotConfig;
 use anyhow::{Context, Result, anyhow, bail};
+use kith_kernel::launch::isolated;
 use kith_wire::kernel::{self, command};
 pub use kith_wire::kernel::{Agent as HqAgent, Harness, PermissionMode, Project, RolePrompt};
 use serde::Deserialize;
@@ -936,8 +938,8 @@ async fn launch_text(
 ///
 /// `engine`: the engine and model a quick chat's thread was started with; None for every other launch.
 ///
-/// `room_files`: the group room's upload folder when the run is a person's in it (made if missing, so a member who may work can leave
-/// outputs there); None for every other run, whose folders the kernel does not box.
+/// `room_files`: the upload folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
+/// chat ([`chat_files`]); empty for every other run.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
 /// map, decisions) only when every one of them has it (shared with them, or through a group they are in). None sets nothing, and the kernel then loads none of them.
@@ -958,7 +960,7 @@ pub async fn launch(
     room: &str,
     members: &Members,
     room_projects: Option<&[String]>,
-    room_files: Option<&Path>,
+    room_files: &[PathBuf],
     access: Option<&(crate::runauth::RunGrant, Vec<(String, String)>)>,
     engine: Option<&ThreadEngine>,
 ) -> Result<Launch> {
@@ -973,10 +975,13 @@ pub async fn launch(
     if let Some(projects) = room_projects {
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
-    // The room's own upload folder, for a run that is boxed (a person's): the kernel opens just that folder, for reading and, for a
-    // member who may work, writing (core/kernel launch settings, `room_files_dir`).
-    if let Some(dir) = room_files {
-        env.push((ROOM_FILES_ENV.to_owned(), dir.to_string_lossy().into_owned()));
+    // The upload folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
+    // (core/kernel launch settings, `room_files_dirs` and `chat_files_dirs`).
+    let own_chat = room == room_of(agent, person, None);
+    if !room_files.is_empty() {
+        let var = if own_chat { CHAT_FILES_ENV } else { ROOM_FILES_ENV };
+        let dirs: Vec<_> = room_files.iter().map(|d| d.to_string_lossy()).collect();
+        env.push((var.to_owned(), dirs.join("\n")));
     }
     let access = access.filter(|_| person.is_some());
     if let Some((_, vars)) = access {
@@ -984,7 +989,7 @@ pub async fn launch(
     }
     // A 1:1 chat's run leaves what it sends with `kith-send` here, for this chat (`run_outbox`); the kernel lets a
     // person's sandbox write it, so it has to see it too.
-    let outbox = (room == room_of(agent, person, None))
+    let outbox = own_chat
         .then(|| crate::run_outbox::for_chat(agent, person))
         .and_then(|made| {
             made.inspect_err(|error| tracing::warn!(agent, error = format!("{error:#}"), "no run outbox")).ok()
@@ -1075,9 +1080,84 @@ pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
 /// The projects every person of [`MEMBERS_ENV`] has, shared with them or through a group they are in
 /// ([`room_projects`]); the kernel loads a project's start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
-/// The room's upload folder (`data/bots/<room>/uploads`) for a boxed run in that group room; the kernel takes it only when it lies
-/// at that place for the room named in `KITH_ROOM`.
+/// The upload folders (`data/bots/<room>/uploads/<id>`, one a line) a boxed run in that group room may read; the kernel takes each
+/// only when it is a folder at that place for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
+
+/// The same for the files attached in a person's own 1:1 chat; the kernel takes them only while `KITH_ROOM` is that
+/// person's 1:1 with the run's agent.
+pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
+
+/// Most upload folders one launch names, the newest first. There is a limit because every folder is written out on command
+/// lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
+/// is the one Claude Code starts for each Bash command, `sandbox-exec -p <profile>`: an estimate, made with its open-source
+/// `sandbox-runtime` 0.0.81 and not Claude Code itself, puts a folder at 625 to 770 bytes of profile (a path of 110 bytes),
+/// and sandbox-exec refused the profile between 1,000 and 1,200 folders (850 to 1,000 KB). 500 is about 400 KB, which leaves
+/// room for longer paths, the rest of the profile, the environment and the command itself. Each folder also costs every
+/// such command a few milliseconds (500: about 2 s) and the prompt one line. An older file is named to the run as too old
+/// to open (`chat::group::too_old_note`).
+pub const ROOM_FILES_MAX: usize = 500;
+
+/// The upload folders of a room or a 1:1 chat a run may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// `too_old` are left out, and the prompt says so. Both newest first.
+#[derive(Default)]
+pub struct RoomFiles {
+    pub open: Vec<PathBuf>,
+    pub too_old: Vec<PathBuf>,
+}
+
+/// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
+/// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
+/// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
+/// them. Nothing without a room-level basis.
+pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
+    let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
+    let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
+    let Some(row) = row else { return RoomFiles::default() };
+    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
+}
+
+/// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
+/// theirs in it. Nothing for a chat that isn't this very person's, a group or a deleted one. A bot guest gets none:
+/// default-deny, nobody asked for it.
+pub fn split_chat_files(store: &crate::store::Store, bot: &str, person: &str) -> RoomFiles {
+    // A failed read here answers None, so it lets a bot guest through to its own chat's files only: the
+    // `config.person` check below still holds.
+    if store.bot_guest_of_person(person).is_some() {
+        return RoomFiles::default();
+    }
+    let row = store
+        .bot(bot)
+        .ok()
+        .flatten()
+        .filter(|r| !r.deleted && !r.config.is_group() && r.config.person.as_deref() == Some(person));
+    let Some(row) = row else { return RoomFiles::default() };
+    upload_dirs(&row.config, store.chat_uploads(bot))
+}
+
+/// The folders the launch names ([`split_chat_files`]).
+pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<PathBuf> {
+    split_chat_files(store, bot, person).open
+}
+
+/// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`]. Only real folders (no
+/// links) named by a UUID count for either half; never the upload folder itself.
+fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
+    let root = crate::chat::uploads::root(cfg);
+    let mut open: Vec<PathBuf> = ids
+        .into_iter()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| root.join(id))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .collect();
+    let too_old = open.split_off(open.len().min(ROOM_FILES_MAX));
+    RoomFiles { open, too_old }
+}
+
+/// The folders the launch names ([`split_room_files`]).
+pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
+    split_room_files(store, basis).open
+}
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
 /// ([`super::project_access`]): `None` unless `members` lists people. A person the store has no row for (a bot guest, a
@@ -1241,6 +1321,22 @@ impl Launch {
         env
     }
 
+    /// Whether this run starts with only its own context (`kith_kernel::launch::isolated`): anyone but the owner's, and the
+    /// owner's in a room with other people. A launch that does not say it is the owner's is not.
+    pub fn isolated(&self) -> bool {
+        self.confined
+            || self.env.get("KITH_OWNER").is_none_or(|o| o != "1")
+            || self.env.get(MEMBERS_ENV).is_some_and(|m| !m.is_empty())
+    }
+
+    /// The kernel's machine folder, where the marks of isolated sessions are: the launch's own word, else the host's.
+    pub fn machine(&self) -> PathBuf {
+        match self.env.get("KITH_MACHINE").filter(|m| !m.is_empty()) {
+            Some(m) => PathBuf::from(m),
+            None => crate::kernel::machine_dir(&kith_kernel::paths::known_home().unwrap_or_default()),
+        }
+    }
+
     /// claude-agent-acp's `_meta` for `session/new` and `session/load`. The adapter passes `claudeCode.options`
     /// to the Claude Agent SDK as its `Options`, so hq's pieces map one to one:
     /// system prompt → `systemPrompt.append` (on top of Claude Code's own, as `hq <agent>` does);
@@ -1248,6 +1344,10 @@ impl Launch {
     /// starting mode); servers → `mcpServers` in Claude's own format, with `strictMcpConfig` so only hq's count;
     /// `add_dirs` → `additionalDirectories`; `allowed_tools` → `allowedTools`; slash commands off →
     /// `extraArgs` `disable-slash-commands`; model and effort → `model`, `effort` (hq already applied the user's pick).
+    ///
+    /// An isolated run ([`Launch::isolated`]) also gets `settingSources: []` (the adapter spreads these options over its
+    /// own default of user, project and local), the settings key that leaves out git and the environment that goes with
+    /// it. The host says so itself, whatever the kernel's version put in the settings.
     pub fn meta(&self) -> Value {
         let mut settings = match &self.settings {
             Some(s @ Value::Object(_)) => s.clone(),
@@ -1261,6 +1361,17 @@ impl Launch {
             settings["permissions"]["defaultMode"] = mode.as_str().into();
         }
         let mut options = Map::new();
+        if self.isolated() {
+            if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
+                for (name, _) in isolated::ENV {
+                    env.remove(name);
+                }
+            }
+            settings[isolated::NO_GIT] = false.into();
+            options.insert("settingSources".into(), json!([]));
+            let env: Map<String, Value> = isolated::ENV.iter().map(|(k, v)| ((*k).to_owned(), (*v).into())).collect();
+            options.insert("env".into(), env.into());
+        }
         options.insert("settings".into(), settings);
         options.insert("strictMcpConfig".into(), true.into());
         if self.confined {
@@ -1399,7 +1510,7 @@ impl Launch {
 #[cfg(test)]
 pub(crate) fn printed_launch(over: Value) -> Launch {
     let mut v = json!({
-        "version": 1, "agent": "house", "agent_version": "1", "cwd": "", "env": {}, "system_prompt": "",
+        "version": 1, "agent": "house", "agent_version": "1", "cwd": "", "env": {"KITH_OWNER": "1"}, "system_prompt": "",
         "mcp_servers": {}, "add_dirs": [], "allowed_tools": [], "disable_slash_commands": false,
         "cost_tag": {"agent": "house", "version": "1", "via": "serve"},
     });
@@ -1457,7 +1568,7 @@ mod tests {
     fn launch() -> Launch {
         serde_json::from_value(json!({
             "version": 1, "agent": "house", "agent_version": "3", "harness": "claude", "cwd": "/agents/house",
-            "env": {"KITH_AGENT": "house", "KITH_VIA": "serve"},
+            "env": {"KITH_AGENT": "house", "KITH_VIA": "serve", "KITH_OWNER": "1"},
             "system_prompt": "You are house.",
             "settings": {"hooks": {"SessionStart": []}},
             "mcp_servers": {"files": {"command": "x", "args": ["1"], "env": {}}},
@@ -1646,10 +1757,10 @@ mod tests {
         let o = &params["_meta"]["claudeCode"]["options"];
         assert_eq!(o["mcpServers"], json!({}));
         assert!(o.get("extraArgs").is_none() && o.get("allowedTools").is_none());
-        assert_eq!(
-            sparse.env(),
-            vec![("KITH_VIA".to_owned(), "serve".to_owned()), ("HQ_VIA".to_owned(), "serve".to_owned())]
-        );
+        let env = sparse.env();
+        for via in ["KITH_VIA", "HQ_VIA"] {
+            assert!(env.contains(&(via.to_owned(), "serve".to_owned())), "{env:?}");
+        }
     }
 
     #[test]
@@ -1784,5 +1895,31 @@ mod tests {
         for bad in ["", "Sam", "-x", "1x", "a b", "a;b", "sam\n"] {
             assert!(!is_person_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_the_owners_own_run_reads_setting_sources() {
+        let owner = printed_launch(json!({"env": {"KITH_OWNER": "1"}, "settings": {"env": {"A": "1"}}}));
+        assert!(!owner.isolated());
+        let options = &owner.meta()["claudeCode"]["options"];
+        assert!(options.get("settingSources").is_none() && options.get("env").is_none());
+        assert_eq!(options["settings"], json!({"env": {"A": "1"}}));
+        // Anyone else's, the owner's in a room with other people, and a launch that does not say.
+        for env in [json!({"KITH_OWNER": "0"}), json!({"KITH_OWNER": "1", "KITH_ROOM_MEMBERS": "sam"}), json!({})] {
+            let launch = printed_launch(json!({"env": env, "settings": {
+                "includeGitInstructions": true,
+                "env": {"A": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "0"},
+            }}));
+            assert!(launch.isolated());
+            let options = &launch.meta()["claudeCode"]["options"];
+            assert_eq!(options["settingSources"], json!([]));
+            assert_eq!(options["settings"], json!({"includeGitInstructions": false, "env": {"A": "1"}}));
+            assert_eq!(options["env"]["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1");
+            assert_eq!(options["env"]["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"], "0");
+            assert_eq!(options["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
+        }
+        let mut confined = printed_launch(json!({"env": {"KITH_OWNER": "1"}}));
+        confined.confined = true;
+        assert!(confined.isolated());
     }
 }

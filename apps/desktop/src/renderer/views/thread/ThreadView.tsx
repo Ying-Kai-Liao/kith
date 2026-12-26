@@ -28,6 +28,7 @@ import { ChatRow, lateQuoteOf, TimeSeparator, WorkingIndicator } from './ChatRow
 import { AddToRoomSheet } from './AddToRoomSheet'
 import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
+import { CatchUp } from './CatchUp'
 import { WontAnswerLine } from './RoomChatBits'
 import { AskedLine, MemberStartLines, RoomClosed, useMemberRoom } from './MemberRoom'
 import { Composer } from './Composer'
@@ -560,6 +561,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
               <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
             </div>
           ))}
+          {group ? <CatchUp botId={botId} entries={entries} following={following} canLoadOlder={store.canLoadOlder(botId)} /> : null}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
           {bot && live && !inTask ? (
             <div className={arrivals.has('working') ? 'chat-working row-in' : 'chat-working'}>

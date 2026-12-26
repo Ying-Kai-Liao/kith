@@ -43,6 +43,8 @@ public struct ThreadView: View {
     /// Counts the changes that resize rows in place; the list keeps the reader's place across each.
     @State var foldEpoch = 0
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    /// The group room's "Catch me up" line: its read point and what it wrote, until the room is left.
+    @State var catchUp = CatchUpSession()
 
     var bot: Bot? { model.bots[botId] }
 
@@ -119,6 +121,7 @@ public struct ThreadView: View {
     var conversation: some View {
         chrome(chat)
             .readingConversation(botId)
+            .catchUpLifecycle(botId: botId, session: catchUp)
             // Where the room's run stands: on opening it and after every reconnect. The bots in it are named under the title.
             .task(id: model.connection) {
                 guard bot?.isGroup == true else { return }
@@ -132,7 +135,7 @@ public struct ThreadView: View {
             }
             .kithSheet(isPresented: $addToGroup) { MemberGroupAddSheet(roomId: botId) }
             .memberRoomRefresh(botId)
-            .overlay { if let name = model.closedRooms[botId] { MemberRoomClosed(name: name) } }
+            .overlay { ChatClosedCover(botId: botId) }
             .kithSheet(item: Binding<FileDownloads.Export?>(get: {
                 guard let item = model.fileDownloads.export, item.botId == botId else { return nil }
                 return item
@@ -159,6 +162,10 @@ public struct ThreadView: View {
             .kithSheet(item: $titling) { TopicTitleSheet(botId: botId, request: $0) }
             // A topic divider opens its room; closing it comes back to this chat.
             .fullScreenCover(item: $room) { RoomScreen(store: model, topicId: $0.topicId).background(Palette.background) }
+            // Taken away with a topic room or an agent-to-agent history open over the chat: they close onto its closed line.
+            .onChange(of: model.lostAccess(botId)) { _, lost in
+                if lost { (room, botChat) = (nil, nil) }
+            }
             // The dividers read their titles from Work's list of topics.
             .task { if model.isOwner, model.work.phase == .idle { await model.work.load() } }
             // The system menu can't be opened for a shot, so the demo shows the dialog its New session row opens.
@@ -597,6 +604,7 @@ extension ThreadView {
     public var body: some View {
         conversation
             .askChatHost(chat: botId)
+            .groupRoutineHost()
             #if DEBUG
             // Simulator checks cannot pinch: `-kithDemoPinch` spreads, pinches and spreads again, then pinches past the limit.
             .task {
@@ -691,6 +699,14 @@ extension ThreadView {
                         model.send(RoomEndLine.moreText, to: botId, budget: RoomEndLine.moreTurns)
                     } : nil)
                 })
+            }
+        }
+        // Right under the newest message; a member's read point is per stay, so a new stay has none.
+        if bot?.isGroup == true {
+            let key = CatchUpLogic.key(room: botId, stay: model.myRooms[botId]?.stay)
+            let offer = CatchUpLogic.offer(entries: model.allEntries(botId), point: catchUp.point(forKey: key), ceiling: catchUp.ceiling, canLoadOlder: moreOnComputer)
+            if offer != nil || ![.idle, .dropped].contains(catchUp.phase) {
+                rows.append(ConversationRow("catch-up") { CatchUpLine(botId: botId, offer: offer, session: catchUp) })
             }
         }
         if let room = model.myRooms[botId], let asked = MemberRoomLogic.askedLine(entries: model.chat(botId), agents: MemberRoomLogic.agentNames(room)),

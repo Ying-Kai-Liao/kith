@@ -212,12 +212,16 @@ fn owned_bot_chat_agent(hub: &Hub, person: &str, chat: &str) -> Option<String> {
     row.config.hq_agent.map(String::from)
 }
 
-/// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`
-/// and `readUpload`, and `react` through its entry). `None` for every other call and every other chat. A file a person
-/// sends or opens in a room goes by the room rules too (`chat/room_post.rs`), never `own_bot`'s.
+/// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`,
+/// `readUpload` and `catchUp`, their own `stop`, `unsend` and `markRead`, each scoped to what is theirs by `chat/room_post.rs`;
+/// and `react` through its entry). Not `newSession`: it resets the room for everyone, so it is the owner's alone there. `None`
+/// for every other call and every other chat. A file a person sends or opens in a room goes by the room rules too
+/// (`chat/room_post.rs`), never `own_bot`'s.
 pub fn room_named(hub: &Hub, method: &str, b: &Value) -> Option<String> {
     let id = match method {
-        "history" | "thread" | "send" | "upload" | "readUpload" => b["botId"].as_str()?.to_owned(),
+        "history" | "thread" | "send" | "upload" | "readUpload" | "catchUp" | "stop" | "unsend" | "markRead" => {
+            b["botId"].as_str()?.to_owned()
+        }
         "react" => hub.store.entry(b["entryId"].as_str()?)?.bot_id,
         _ => return None,
     };
@@ -244,6 +248,9 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
     if method == "send" && !b["from"].is_null() {
         return Err(denied("Only the owner can send from a room."));
     }
+    if method == "newSession" && crate::chat::room_post::is_room(&hub.store, b["botId"].as_str().unwrap_or_default()) {
+        return Err(denied("Only the owner can start a new session in a room."));
+    }
     // A call on a group room is the room's rules, never `own_bot`'s (a room has no person): an open stay and every agent
     // of the room granted now. The handlers check again at the moment they read or write (chat/room_post.rs).
     if let Some(room) = room_named(hub, method, b) {
@@ -260,6 +267,8 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         | "linkCode"
         | "scheduleMessages"
         | "startChat"
+        | "registerDevice"
+        | "unregisterDevice"
         | "callAccept"
         | "callDecline"
         | "callGreet"
@@ -302,6 +311,24 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
                 };
             }
             own_bot(hub, person, &entry.bot_id).await?;
+        }
+        // A sent file: judged by its message's chat alone (a `botId` in the body says nothing). A message that does not
+        // exist, one of another chat and a secret card answer in the same words, so none of them shows it is there.
+        "readFile" => {
+            let id = b["entryId"].as_str().unwrap_or_default();
+            let entry = hub.store.entry(id).ok_or_else(|| denied("That chat isn't yours."))?;
+            if secret_card(&entry.data)
+                || hub.store.card_by_entry(id).is_some_and(|c| c.tool == crate::cards::secret::TOOL)
+            {
+                return Err(denied("That chat isn't yours."));
+            }
+            own_bot(hub, person, &entry.bot_id).await?;
+            // Only what a finished reply lists. A page post's own page and picture are not listed there: they stay the
+            // owner's (api/files.rs).
+            let listed = entry.data["files"].as_array().into_iter().flatten().any(|f| f["id"] == b["fileId"]);
+            if !(listed && entry.kind == crate::store::EntryKind::Agent.as_str() && entry.data["final"] == true) {
+                return Err(denied("That file wasn't sent in this message."));
+            }
         }
         // Reading the chat of a bot guest they own (docs/kith-bot-guests.md 6.1); every other method, writes included,
         // falls to `own_bot`, which refuses a chat that is not the person's own.
@@ -579,7 +606,17 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
         }
         "bot" => v["bot"]["id"].as_str().map(str::to_owned),
         "entry" => v["entry"]["botId"].as_str().or_else(|| v["entry"]["bot_id"].as_str()).map(str::to_owned),
-        "resync" => return Some(v),
+        // With `persons` (their agents changed, `people::resync_persons`): for those people alone, and the ids are
+        // never sent. Without, a plain "read again" for anyone.
+        "resync" => {
+            let Some(persons) = v.as_object_mut().and_then(|o| o.remove("persons")) else {
+                return Some(v);
+            };
+            let me = who?;
+            let named =
+                persons.as_array()?.iter().filter_map(Value::as_str).any(|p| p == me || ids.iter().any(|i| i == p));
+            return named.then_some(v);
+        }
         // A room turn waiting on an outside bot is for that bot alone.
         "turn" => return None,
         // Where a room's conversation stands: seen by whoever sees that room's entries, and never by a bot.
@@ -629,7 +666,8 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
 /// taking it out of a room, `botLeave` or a revoke stops them at once.
 pub fn event_for_bot(store: &Store, bot_id: &str, v: Value) -> Option<Value> {
     match v["type"].as_str()? {
-        "resync" => Some(v),
+        // One that names people is about their agents, never a bot's (`route`).
+        "resync" => v.get("persons").is_none().then_some(v),
         "turn" => {
             let room = v["room"].as_str()?;
             (v["botId"] == bot_id && crate::chat::group::is_room_member(store, room, bot_id)).then_some(v)

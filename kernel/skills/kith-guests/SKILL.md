@@ -1,6 +1,6 @@
 ---
 name: kith-guests
-description: A refused action (a permission card, "Operation not permitted", a refused network), a run for someone other than the owner, or a bug in Kith itself.
+description: A refused action (a permission card, "Operation not permitted", a refused network), a run for someone other than the owner, which websites an agent's guests can connect to, or a bug in Kith itself.
 ---
 # Refusals, guests and Kith bugs
 
@@ -16,6 +16,16 @@ description: A refused action (a permission card, "Operation not permitted", a r
   turn. The owner gets a card; a yes applies the next time you run, not during this turn, and you are resumed when it
   is answered. Don't retry, don't look for another way in, and don't ask for secrets, logins or startup files (they
   are refused outright).
+- **The websites an agent's guests can connect to** (the owner's run only; a run for a guest has just `request_access`):
+  - "which sites can guests of radar connect to?": `<kernel>/bin/kith-auth ledger --agent radar --json`; they are the
+    `domain` rows whose `person` is `*` (`approved_by` `package` came with the agent, `owner` was added).
+  - "let guests of radar connect to example.org": `<kernel>/bin/kith-auth agent-access radar domain example.org`. Exact
+    host names only; a card may appear for the owner.
+  - To take one away: `<kernel>/bin/kith-auth ledger --rm 'domain:radar:*:example.org'`. One from the package can't be
+    removed this way.
+
+  Say "connect to", never "read". A change applies from the guests' next message. The list is about commands in guests'
+  runs; opening other web pages may still ask.
 - **A key** you don't have: `kith-keys`.
 - **Working for someone other than the owner** (`person=` on the session tag): answer them by name and in their
   language. `user.md` and the owner's private matters aren't theirs to see: don't repeat them from memory. What kith

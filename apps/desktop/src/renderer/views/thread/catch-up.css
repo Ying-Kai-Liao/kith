@@ -1,0 +1,43 @@
+/* The offer under a group room's newest message and the summary that replaces it (design group-catch-up, "Mac, the offer" and "Mac, written"). */
+.catchup-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-top: 14px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.catchup-pill {
+  min-height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text);
+}
+.catchup-pill:disabled {
+  opacity: 0.5;
+}
+.catchup-done {
+  margin-top: 18px;
+}
+.catchup-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.catchup-rule::before,
+.catchup-rule::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.catchup-text {
+  max-width: 620px;
+  margin: 10px 0 12px;
+}

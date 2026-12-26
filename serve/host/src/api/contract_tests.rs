@@ -95,6 +95,9 @@ async fn member_answers(r: &Rig, sam: &Caller) -> BTreeMap<&'static str, Value> 
     got.insert("react", call(r, sam, "react", json!({"entryId": answer.id, "emoji": "👍"})).await);
     got.insert("markRead", call(r, sam, "markRead", json!({"botId": chat, "all": true})).await);
     got.insert("stop", call(r, sam, "stop", json!({"botId": chat})).await);
+    let phone = json!({"ticket": "sam-ticket", "name": "Phone"});
+    got.insert("registerDevice", call(r, sam, "registerDevice", phone).await);
+    got.insert("unregisterDevice", call(r, sam, "unregisterDevice", json!({})).await);
     got.insert("kithInfo", call(r, sam, "kithInfo", json!({"botId": chat})).await);
     got.insert("projects", call(r, sam, "projects", json!({})).await);
     got.insert("threadProjects", call(r, sam, "threadProjects", json!({"botId": chat})).await);
@@ -111,6 +114,15 @@ async fn member_answers(r: &Rig, sam: &Caller) -> BTreeMap<&'static str, Value> 
         "readUpload",
         call(r, sam, "readUpload", json!({"botId": chat, "uploadId": "6f1c0e2a-5b7d-4c1e-9a3f-2d8b4e6a0c11"})).await,
     );
+    let id = "0b7a3c58-1f4e-4a2b-8d60-9c5e2a1f7b34";
+    let root = crate::chat::files::root(&chat);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join(id), "hi").unwrap();
+    let file = json!({"id": id, "name": "note.txt", "size": 2, "sha256": "x"});
+    let report = json!({"text": "here", "final": true, "author": chat, "files": [file]});
+    let report = r.hub.add_entry(&lane, EntryKind::Agent, 1, &report).unwrap();
+    let body = json!({"entryId": report.id, "fileId": id, "offset": 0});
+    got.insert("readFile", call(r, sam, "readFile", body).await);
     got.insert(
         "resolveCitation",
         call(r, sam, "resolveCitation", json!({"citation": "kith://thread/none#entry=1"})).await,

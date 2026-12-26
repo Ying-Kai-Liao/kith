@@ -298,6 +298,12 @@ public extension HostClient {
         let _: Empty = try await call(.markRead, Body(botId: id, threadId: threadId, all: all))
     }
 
+    /// A short summary of the main-chat messages after `after`, for this reader alone. The host writes it with a model
+    /// and gives up at 60 s, so this call waits longer than the usual 20 s.
+    func catchUp(botId: String, after: Int64) async throws -> HostContract.CatchUp {
+        try await call(.catchUp, HostContract.CatchUpParams(botId: botId, after: after), timeout: 70)
+    }
+
     /// Toggles the user's `emoji` reaction on a chat message.
     func react(entryId: String, emoji: String) async throws -> Entry {
         struct Res: Decodable { var entry: Entry }
@@ -321,17 +327,23 @@ public extension HostClient {
     /// `from`: a thread a topic room shows; the message starts Kai's own new thread with `botId` in that room's topic.
     func send(botId: String, text: String, clientNonce: String, threadId: String? = nil, attachments: [String]? = nil,
               pasted: [String]? = nil, newTask: Bool = false, start: FolderChoice? = nil, via: String? = nil,
-              budget: Int? = nil, stay: Int64? = nil, from: HostContract.SendFrom? = nil) async throws -> Entry {
+              budget: Int? = nil, stay: Int64? = nil, from: HostContract.SendFrom? = nil, delivery: ChatDelivery? = nil) async throws -> Entry {
         struct Body: Encodable {
             var botId: String; var text: String; var clientNonce: String; var threadId: String?; var attachments: [String]?
             var pasted: [String]?; var newTask: Bool?; var project: String?; var folder: String?; var via: String?
             var budget: Int?; var stay: Int64?; var from: HostContract.SendFrom?
+            var queueOnly: Bool?; var steerEntryId: String?
         }
         struct Res: Decodable { var entry: Entry }
-        let body = Body(botId: botId, text: text, clientNonce: clientNonce, threadId: threadId, attachments: attachments,
+        var body = Body(botId: botId, text: text, clientNonce: clientNonce, threadId: threadId, attachments: attachments,
                         pasted: pasted?.isEmpty == false ? pasted : nil, newTask: newTask ? true : nil,
                         project: start?.projectId, folder: start?.folderPath, via: via,
                         budget: budget.map(Turns.clamp), stay: stay, from: from)
+        switch delivery {
+        case .queue: body.queueOnly = true
+        case .steer(let id): body.steerEntryId = id
+        case nil: break
+        }
         do {
             let res: Res = try await call(.send, body)
             return res.entry
@@ -537,6 +549,13 @@ public extension HostClient {
         let _: Removed = try await call("removeGrant", Body(kind: grant.kind, key: grant.key), timeout: 30)
     }
 
+    /// Lets everyone `agent` is shared with reach `host`; answers the new ledger row. An older host answers "unknown
+    /// method".
+    func addGuestSite(agent: String, host: String) async throws -> AccessLedger.Added {
+        struct Body: Encodable { var agent: String; var host: String }
+        return try await call("addGuestSite", Body(agent: agent, host: host), timeout: 30)
+    }
+
     /// The backup chain (serve/host/src/api/backups.rs); this app only reads it. A host before it answers 404.
     func backups() async throws -> Backups {
         try await call("backups", timeout: 90)
@@ -720,6 +739,20 @@ public extension HostClient {
 
     func termClose(_ term: String) async throws {
         let _: Empty = try await call("termClose", ["term": term])
+    }
+}
+
+// MARK: - A person's routines switch (the owner's)
+
+public extension HostClient {
+    /// Each share's switch and how many routines it keeps. A failure means no switch, never an off one; a share
+    /// without `kept` has a count that couldn't be read, which is not zero.
+    func guestRoutines(agent: String? = nil, person: String? = nil) async throws -> HostContract.GuestRoutines {
+        try await call(.guestRoutines, HostContract.GuestRoutinesParams(agent: agent, person: person))
+    }
+
+    func setGuestRoutines(agent: String, person: String, on: Bool) async throws -> HostContract.GuestRoutine {
+        try await call(.setGuestRoutines, HostContract.SetGuestRoutinesParams(agent: agent, person: person, on: on), timeout: 30)
     }
 }
 

@@ -47,6 +47,165 @@ async fn events(r: &Rig, caller: &Caller) -> Vec<Value> {
     Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await
 }
 
+/// The `resync`s a stream opened before `change` hears.
+async fn resyncs(r: &Rig, caller: &Caller, change: (&str, Value)) -> Vec<Value> {
+    let s = events_stream(&r.hub, 0, None, caller).unwrap();
+    call(r, &Caller::Local, change.0, change.1).await.unwrap();
+    let all: Vec<Value> = Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await;
+    all.into_iter().filter(|v| v["type"] == "resync").collect()
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_open_stream_is_told_when_the_owner_takes_an_agent_away() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    let change = ("setPersonAccess", json!({"personId": "sam", "agents": {"house": "member"}}));
+    assert_eq!(resyncs(&r, &sam, change).await, [json!({"type": "resync"})]);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_resync_for_an_access_change_reaches_that_person_alone_and_only_when_something_changed() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    r.auth(&["person", "lee"]);
+    let (sam, _) = joined(&r, json!({"house": "member"})).await;
+    let lee = r.device("lee-phone", Some("lee"));
+    let owner = r.device("owner-phone", None);
+    let set = |agents: Value| ("setPersonAccess", json!({"personId": "sam", "agents": agents}));
+    let one = [json!({"type": "resync"})];
+    let none: [Value; 0] = [];
+    // Given, then only its role changed, then asked for again as it is.
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "member"}))).await, one);
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await, one);
+    assert_eq!(resyncs(&r, &sam, set(json!({"house": "member", "money": "guest"}))).await, none);
+    // Taken away: nobody else hears it.
+    for other in [&lee, &owner, &Caller::Local] {
+        assert_eq!(resyncs(&r, other, set(json!({"house": "member"}))).await, none);
+        call(&r, &Caller::Local, "setPersonAccess", set(json!({"house": "member", "money": "guest"})).1).await.unwrap();
+    }
+    // `kith people grant|revoke`: the CLI writes, then asks the host, which cannot know what it was before.
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let enforce = ("enforcePersonAccess", json!({"personId": "sam", "lost": true}));
+    assert_eq!(resyncs(&r, &sam, enforce.clone()).await, one);
+    assert_eq!(resyncs(&r, &lee, enforce).await, none);
+}
+
+/// The `resync`s each caller's stream, opened before `change`, hears.
+async fn resyncs_each<const N: usize>(
+    r: &Rig,
+    callers: [&Caller; N],
+    change: impl Future<Output = ()>,
+) -> [Vec<Value>; N] {
+    let streams = callers.map(|c| events_stream(&r.hub, 0, None, c).unwrap());
+    change.await;
+    let mut heard = Vec::new();
+    for s in streams {
+        let all: Vec<Value> = Box::pin(s).take_until(tokio::time::sleep(Duration::from_millis(300))).collect().await;
+        heard.push(all.into_iter().filter(|v| v["type"] == "resync").collect::<Vec<_>>());
+    }
+    heard.try_into().unwrap()
+}
+
+/// A change made with `kith-auth member` reaches the host only through the mirror, which is what tells their apps:
+/// by the 10 s look, or by whichever call mirrors first.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_change_made_outside_the_app_is_told_to_that_person_once_by_whoever_mirrors_it() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    r.auth(&["person", "lee"]);
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    let lee = r.device("lee-phone", Some("lee"));
+    let owner = r.device("owner-phone", None);
+    let all = [&sam, &lee, &owner, &Caller::Local];
+    let look = || members::refresh_mirror(&r.hub);
+    let list = || {
+        Box::pin(async {
+            call(&r, &Caller::Local, "people", json!({})).await.unwrap();
+        })
+    };
+    let one = vec![json!({"type": "resync"})];
+    let none: Vec<Value> = Vec::new();
+    let to_sam = [one.clone(), none.clone(), none.clone(), none.clone()];
+    let to_nobody = [none.clone(), none.clone(), none.clone(), none.clone()];
+    look().await;
+
+    r.auth(&["member", "money", "sam", "--rm"]);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_sam);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_nobody);
+
+    // The People list mirrors too: it uses the change up, so it has to tell them itself.
+    r.auth(&["member", "money", "sam", "preset=guest"]);
+    assert_eq!(resyncs_each(&r, all, list()).await, to_sam);
+    assert_eq!(resyncs_each(&r, all, list()).await, to_nobody);
+    assert_eq!(resyncs_each(&r, all, look()).await, to_nobody);
+
+    // So does an access change of somebody else.
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let enforce = || {
+        Box::pin(async {
+            call(&r, &Caller::Local, "enforcePersonAccess", json!({"personId": "lee"})).await.unwrap();
+        })
+    };
+    assert_eq!(resyncs_each(&r, [&sam, &lee], enforce()).await, [one.clone(), one]);
+}
+
+/// A `setPersonAccess` that fails after its mirror ran still tells everyone that mirror found, the person it was for
+/// included: no later look finds a difference. One that succeeds tells each of them once.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_access_change_tells_everyone_its_mirror_found_even_when_it_fails() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    r.owner_bot("money");
+    let (sam, _) = joined(&r, json!({"house": "member", "money": "guest"})).await;
+    call(&r, &Caller::Local, "createInvite", json!({"name": "Lee", "agents": {"house": "member"}})).await.unwrap();
+    let lee = r.device("lee-phone", Some("lee"));
+    let look = || members::refresh_mirror(&r.hub);
+    let one = vec![json!({"type": "resync"})];
+    let none: Vec<Value> = Vec::new();
+    look().await;
+
+    r.auth(&["member", "money", "sam", "--rm"]);
+    let failing = Box::pin(async {
+        let b = json!({"personId": "lee", "agents": {"house": "member", "money": "guest"}, "projects": "site"});
+        let e = call(&r, &Caller::Local, "setPersonAccess", b).await.unwrap_err();
+        assert!(format!("{e:#}").contains("`projects` is a list"), "{e:#}");
+    });
+    assert_eq!(resyncs_each(&r, [&sam, &lee], failing).await, [one.clone(), one.clone()]);
+    assert_eq!(resyncs_each(&r, [&sam, &lee], look()).await, [none.clone(), none]);
+
+    r.auth(&["member", "money", "sam", "preset=guest"]);
+    let valid = Box::pin(async {
+        let b = json!({"personId": "lee", "agents": {"house": "member"}});
+        call(&r, &Caller::Local, "setPersonAccess", b).await.unwrap();
+    });
+    assert_eq!(resyncs_each(&r, [&sam, &lee], valid).await, [one.clone(), one]);
+}
+
+/// A stream reads its person's ids once, so one opened under a former id is still named; a bot's stream never is.
+#[tokio::test]
+async fn a_resync_naming_people_finds_a_former_id_and_never_a_bot() {
+    let r = Rig::new().await;
+    let store = &r.hub.store;
+    let access = super::authority::HostData(store);
+    let ids = ["sam".to_owned(), "sam-old".to_owned()];
+    let named = json!({"type": "resync", "persons": ["sam-old"]});
+    let plain = json!({"type": "resync"});
+    let heard = |who, v| roles::event_for_held(&access, store, who, &ids, v);
+    assert_eq!(heard(Some("sam"), named.clone()), Some(plain.clone()));
+    assert_eq!(heard(None, named.clone()), None);
+    assert_eq!(roles::event_for(store, Some("lee"), named.clone()), None);
+    assert_eq!(roles::event_for_bot(store, "bot", named), None);
+    assert_eq!(roles::event_for_bot(store, "bot", plain.clone()), Some(plain));
+}
+
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_caller_is_the_owner_or_a_person() {
@@ -215,6 +374,8 @@ async fn every_router_method_is_denied_to_members_unless_listed() {
         "revokePerson",
         "shareAgent",
         "audit",
+        "addGuestSite",
+        "removeGrant",
     ] {
         assert!(!roles::member_may(m), "{m} is the owner's");
         assert!(call(&r, &sam, m, json!({})).await.unwrap_err().is::<NotAllowed>());
@@ -323,9 +484,12 @@ async fn create_invite_makes_the_person_the_grants_and_the_cloud_record() {
     let link = made["appLink"].as_str().unwrap();
     let scheme = crate::environment::URL_SCHEME;
     let query = link.strip_prefix(&format!("{scheme}://invite?")).unwrap();
-    // The shared link is the web one when there is a web origin, else the cloud's page, else the app link.
-    let shared = [&made["webLink"], &made["pageLink"], &made["appLink"]].into_iter().find(|v| !v.is_null()).unwrap();
+    // The shared link is the cloud's page when there is one (it opens the installed app), else the web one, else the app link.
+    let shared = [&made["pageLink"], &made["webLink"], &made["appLink"]].into_iter().find(|v| !v.is_null()).unwrap();
     assert_eq!(&made["link"], shared);
+    if !made["pageLink"].is_null() {
+        assert_eq!(made["link"], made["pageLink"], "with a cloud, the shared link is the page that opens the app");
+    }
     match made["webLink"].as_str() {
         Some(web) => {
             let frag = web.split_once("/join#").unwrap().1;
@@ -1266,4 +1430,13 @@ async fn a_failing_step_card_is_the_owners_alone() {
 
     call(&r, &Caller::Local, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap();
     assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "answered");
+}
+
+#[test]
+fn shared_link_prefers_the_page_then_the_web_then_the_app() {
+    use super::people::shared_link;
+    assert_eq!(shared_link(Some("p"), Some("w"), "a"), "p");
+    assert_eq!(shared_link(None, Some("w"), "a"), "w");
+    assert_eq!(shared_link(Some("p"), None, "a"), "p");
+    assert_eq!(shared_link(None, None, "a"), "a");
 }

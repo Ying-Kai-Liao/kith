@@ -202,9 +202,11 @@ export function followAgents(picked: readonly string[], rooms: readonly InviteRo
   })
 }
 
-/** A new invite's starting point for a room: its agents on as guest, this room ticked (Add person → Invite someone new). */
-export function roomInviteStart(room: InviteRoomOption): { roles: Record<string, Role>; rooms: string[] } {
-  return { roles: Object.fromEntries(room.agents.map((a) => [a.id, 'guest' as Role])), rooms: [room.id] }
+/** Rebuild the draft per recipient. A room adds missing agents without lowering existing access. */
+export function roomInviteStart(room?: InviteRoomOption, held: Record<string, Role> = {}): { roles: Record<string, Role>; rooms: string[] } {
+  const roles = { ...held }
+  for (const agent of room?.agents ?? []) roles[agent.id] ??= 'guest'
+  return { roles, rooms: room ? [room.id] : [] }
 }
 
 /** "Mia joins Studio when Mia accepts." under the invite link. */

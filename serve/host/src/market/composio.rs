@@ -101,7 +101,7 @@ fn save(store: &Store, c: &Config) -> Result<()> {
 /// to is only logged: the vault is the truth and the next vault open rebuilds the catalog.
 fn publish(store: &Store, connections: &[Connection]) {
     match super::catalog::write_composio(store, super::catalog::composio_entries_in(store, connections)) {
-        Ok(Some(entries)) => super::mirror::refresh(&entries),
+        Ok(Some(entries)) => super::mirror::refresh(store, &entries),
         Ok(None) => {}
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the Composio apps in the catalog"),
     }
@@ -868,6 +868,8 @@ mod tests {
         pub(super) seen: Seen,
         /// The API key each request came with, in order (a fingerprint is enough to tell which key paid a delete).
         pub(super) keys: Arc<Mutex<Vec<(String, String, String)>>>,
+        /// Each request's method, path and query string.
+        pub(super) queries: Arc<Mutex<Vec<(String, String, String)>>>,
         _serial: tokio::sync::MutexGuard<'static, ()>,
     }
 
@@ -878,6 +880,8 @@ mod tests {
             let seen: Seen = Arc::default();
             let keys: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
             let key_log = keys.clone();
+            let queries: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+            let query_log = queries.clone();
             let log = seen.clone();
             let answer = Arc::new(answer);
             let app = axum::Router::new().fallback(
@@ -886,7 +890,13 @@ mod tests {
                       headers: axum::http::HeaderMap,
                       body: axum::body::Bytes| {
                     let (log, answer, key_log) = (log.clone(), answer.clone(), key_log.clone());
+                    let query_log = query_log.clone();
                     async move {
+                        query_log.lock().unwrap().push((
+                            method.to_string(),
+                            uri.path().to_owned(),
+                            uri.query().unwrap_or_default().to_owned(),
+                        ));
                         let key = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
                         key_log.lock().unwrap().push((method.to_string(), uri.path().to_owned(), key));
                         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -900,7 +910,7 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             *TEST_API.lock().unwrap() = Some(format!("http://{}", listener.local_addr().unwrap()));
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            Fake { seen, keys, _serial: serial }
+            Fake { seen, keys, queries, _serial: serial }
         }
 
         /// The keys the requests of `method` `path` came with.

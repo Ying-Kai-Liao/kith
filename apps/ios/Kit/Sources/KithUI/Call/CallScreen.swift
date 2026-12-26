@@ -113,8 +113,8 @@ struct CallScreen: View {
                 begin(cloud: nil)
             }
         }
-        .onChange(of: bot == nil) { _, gone in
-            // The bot was deleted (on another device) mid-call.
+        .onChange(of: bot == nil || model.lostAccess(botId)) { _, gone in
+            // The bot was deleted (on another device) or taken away from this invited person mid-call.
             if gone { close() }
         }
         .kithSheet(isPresented: $settings) { VoiceChatSettingsView() }

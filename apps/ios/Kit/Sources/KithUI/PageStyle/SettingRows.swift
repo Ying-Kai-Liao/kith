@@ -7,9 +7,12 @@ public struct SettingRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
     let picture: AnyView
+    /// The title and subtitle take the lines they need, for a line that must not be cut off.
+    var wraps = false
     @ViewBuilder let trailing: Trailing
 
-    public init(_ title: String, subtitle: String? = nil, icon: String, @ViewBuilder trailing: () -> Trailing) {
+    public init(_ title: String, subtitle: String? = nil, icon: String, wraps: Bool = false, @ViewBuilder trailing: () -> Trailing) {
+        self.wraps = wraps
         self.title = title
         self.subtitle = subtitle
         self.picture = AnyView(TileIcon(systemName: icon))
@@ -27,11 +30,12 @@ public struct SettingRow<Trailing: View>: View {
         HStack(spacing: 14) {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(wraps ? nil : 1)
                 if let subtitle {
-                    Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
+                    Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(wraps ? nil : 1)
                 }
             }
+            .fixedSize(horizontal: false, vertical: wraps)
             Spacer(minLength: 8)
             trailing.fixedSize()
         }
@@ -78,8 +82,10 @@ public struct SettingToggleRow: View {
     var subtitle: String?
     let icon: String
     let isOn: Binding<Bool>
+    var wraps = false
 
-    public init(_ title: String, subtitle: String? = nil, icon: String, isOn: Binding<Bool>) {
+    public init(_ title: String, subtitle: String? = nil, icon: String, isOn: Binding<Bool>, wraps: Bool = false) {
+        self.wraps = wraps
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
@@ -87,7 +93,7 @@ public struct SettingToggleRow: View {
     }
 
     public var body: some View {
-        SettingRow(title, subtitle: subtitle, icon: icon) {
+        SettingRow(title, subtitle: subtitle, icon: icon, wraps: wraps) {
             Toggle(isOn: isOn) { EmptyView() }
                 .toggleStyle(.kithInk)
                 .labelsHidden()

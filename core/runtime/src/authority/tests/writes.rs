@@ -125,7 +125,11 @@ impl Rig {
     }
 
     pub(super) fn tables(&mut self) -> Value {
-        store::read(&mut self.core, Value::clone).unwrap()
+        let mut t = store::read(&mut self.core, Value::clone).unwrap();
+        // The share numbers come from a counter, so two worlds that did the same hold different ones. Their rules are
+        // tested on the raw tables (`routines.rs`).
+        crate::authority::routines::without_shares(&mut t);
+        t
     }
 }
 
@@ -1882,6 +1886,43 @@ fn a_kept_domain_must_be_a_plain_host_and_the_agent_a_name() {
         .unwrap_err();
     assert!(e.contains("agent-access <agent>"), "{e}");
     assert!(rig.tables()["agent_access"].as_object().unwrap().is_empty());
+}
+
+#[test]
+fn a_local_network_name_is_not_kept_and_a_stored_one_never_reaches_a_run() {
+    let mut rig = Rig::new(&base());
+    rig.lines("people.grant", &grant("sam", "house", &json!({})))
+        .unwrap();
+    for bad in ["printer.local", "nas.home.arpa", "box.tail1234.ts.net"] {
+        let e = rig
+            .lines("people.agentAccess", &access("house", bad, false))
+            .unwrap_err();
+        assert!(e.contains("only answers on a local network"), "{bad}: {e}");
+    }
+    assert!(rig.tables()["agent_access"].as_object().unwrap().is_empty());
+    // a row stored before the rule
+    rig.core
+        .conn()
+        .execute(
+            "INSERT INTO agent_access (agent, domains, since, by) VALUES ('house', '[\"printer.local\",\"a.example.com\"]', '{}', '{}')",
+            [],
+        )
+        .unwrap();
+    let r = Authority::new(rig.core.conn(), &rig.c)
+        .resolve("house", "sam", None, false)
+        .unwrap();
+    assert_eq!(r["access"]["domains"], json!(["a.example.com"]), "{r:?}");
+    let listed = rig.call("people.ledger", &json!({})).unwrap();
+    assert!(listed.to_string().contains("printer.local"), "{listed}");
+    rig.lines(
+        "people.agentAccess",
+        &access("house", "printer.local", true),
+    )
+    .unwrap();
+    assert_eq!(
+        rig.tables()["agent_access"]["house"]["domains"],
+        json!(["a.example.com"])
+    );
 }
 
 #[test]

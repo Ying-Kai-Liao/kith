@@ -180,3 +180,35 @@ private final class FakeTopicHost: TopicHost, @unchecked Sendable {
     let old = try JSONDecoder().decode(Entry.self, from: Data(#"{"id":"e","seq":1,"botId":"b","rev":1,"kind":"agent","turn":1,"data":{},"createdAt":1,"updatedAt":1}"#.utf8))
     #expect(old.topicId == nil && old.aside == nil)
 }
+
+@Test func steeringTargetsTheLatestSentMessage() {
+    var root = entry(1, "user", task: true)
+    root.data.status = "sent"
+    var waiting = entry(2, "user", thread: "e1")
+    waiting.data.status = "queued"
+    #expect(ChatCorrection.target([root, waiting], thread: "e1") == "e1")
+    #expect(ChatCorrection.target([root, waiting], thread: nil) == nil)
+}
+
+@Test func aRoomDraftPinsItsAudienceAndRetriesOnlyMissingReplies() throws {
+    var draft = RoomDraft()
+    draft.edit("Review it", defaultTag: "coder")
+    #expect(draft.recipients(defaultTag: "designer") == ["coder"])
+    draft.pick("designer", defaultTag: "coder")
+    #expect(draft.tags == ["designer"])
+    draft.pick("coder", defaultTag: "designer")
+    #expect(draft.tags == ["designer", "coder"])
+    draft.begin()
+    let nonce = draft.nonces["designer"]
+    #expect(nonce != nil)
+    draft.delivered("coder")
+    draft = try JSONDecoder().decode(RoomDraft.self, from: JSONEncoder().encode(draft))
+    draft.begin()
+    #expect(draft.tags == ["designer"])
+    #expect(draft.nonces["designer"] == nonce)
+    draft.edit("Revised", defaultTag: "coder")
+    #expect(draft.nonces.isEmpty)
+    draft.delivered("designer")
+    #expect(draft.text.isEmpty)
+    #expect(draft.recipients(defaultTag: "coder") == ["coder"])
+}

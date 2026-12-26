@@ -49,7 +49,8 @@ const failure = (e: unknown): string => {
 /** The Add people sheet: this account's code to show, and what happens when a pasted link is opened (the confirm card comes first). */
 export class AddPeopleModel extends Observable {
   phase: AddPhase = { kind: 'idle' }
-  mine: MyCode | null = null
+  get signedIn() { return this.d.signedIn() }
+  get mine(): MyCode | null { return this.signedIn ? cachedMyCode(this.d.myUserId()) : null }
   mineFailed = false
   resetting = false
   resetFailed = false
@@ -60,18 +61,17 @@ export class AddPeopleModel extends Observable {
   constructor(d: AddPeopleDeps) {
     super()
     this.d = d
-    this.mine = cachedMyCode(d.myUserId())
   }
 
   /** Shows the cached code at once and refreshes it behind; a failed refresh keeps a code already on screen. */
   async loadMine() {
+    if (!this.signedIn) return
     const who = this.d.myUserId()
     try {
       const fresh = await this.d.myCode()
       // The account may have changed while this was in flight: its code is not for the new one.
       if (this.d.myUserId() === who) {
         cacheMyCode(who, fresh)
-        if (!this.mine || this.mine.code !== fresh.code || this.mine.link !== fresh.link) this.mine = fresh
         this.mineFailed = false
       }
     } catch {
@@ -82,12 +82,13 @@ export class AddPeopleModel extends Observable {
 
   /** The old code and link stop working; people already added stay. A second press while one runs does nothing. */
   async reset() {
-    if (this.resetting) return
+    if (this.resetting || !this.signedIn) return
+    const who = this.d.myUserId()
     this.resetting = true
     this.changed()
     try {
-      this.mine = await this.d.resetMyCode()
-      cacheMyCode(this.d.myUserId(), this.mine)
+      const fresh = await this.d.resetMyCode()
+      if (this.d.myUserId() === who) cacheMyCode(who, fresh)
       this.resetFailed = false
     } catch {
       this.resetFailed = true

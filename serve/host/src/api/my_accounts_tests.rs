@@ -118,7 +118,7 @@ async fn connecting_is_refused_without_the_switch_and_for_an_app_with_no_read_on
     // allowed on one share, but Composio isn't set up here: said plainly, nothing started
     let on = Pinned::new(&tables(&shared(true), &json!({}), false)).await;
     let e = on.as_sam("myAccountConnect", json!({"connector": CONNECTOR})).await.unwrap_err().to_string();
-    assert!(e.contains("Composio isn't set up"), "{e}");
+    assert_eq!(e, "The owner needs to set this up first.");
 }
 
 #[tokio::test]
@@ -202,4 +202,100 @@ async fn a_disconnect_drops_an_unfinished_sign_in_and_owes_its_account_a_delete(
     assert_eq!(guest::pendings_of(&p.0.hub.store, "sam"), Vec::<Pending>::new());
     // Composio isn't set up in this rig, so the delete could not be made: it is owed, not forgotten
     assert_eq!(guest::owed(&p.0.hub.store), ["ca_sam"]);
+}
+
+/// A sign-in for sam that is past waiting for: Composio still says it is open, or (with no key here) can't be asked.
+fn open_sign_in(store: &crate::store::Store) {
+    use crate::market::composio::guest::{self, Pending};
+    let open = Pending {
+        first: "sam".into(),
+        connector: CONNECTOR.into(),
+        profile: PROFILE.into(),
+        inc: "0123456789abcdef".into(),
+        user_id: "kith-guest-sam".into(),
+        account_id: "ca_sam".into(),
+        started_at: crate::store::now_ms(),
+        key_fp: String::new(),
+    };
+    store.kv_set(&guest::pending_key("sam", CONNECTOR), &serde_json::to_string(&open).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn a_sign_in_that_ended_without_an_account_reads_failed_until_something_newer() {
+    use crate::market::composio::guest;
+    let p = Pinned::new(&bare(tables(&shared(true), &json!({}), false))).await;
+    let store = &p.0.hub.store;
+    guest::mark_failed(store, "sam", CONNECTOR).unwrap();
+    let failed = json!([{"connector": CONNECTOR, "name": "Googledrive", "state": "failed", "usedBy": []}]);
+    // every poll, from any device of theirs, says the same
+    for _ in 0..2 {
+        assert_eq!(p.as_sam("myAccounts", json!({})).await.unwrap()["accounts"], failed);
+    }
+    // a sign-in that is really open wins over an old failure
+    open_sign_in(store);
+    assert_eq!(p.as_sam("myAccounts", json!({})).await.unwrap()["accounts"][0]["state"], "connecting");
+    // disconnecting forgets it
+    p.as_sam("myAccountDisconnect", json!({"connector": CONNECTOR})).await.unwrap();
+    assert_eq!(p.as_sam("myAccounts", json!({})).await.unwrap()["accounts"], json!([]));
+}
+
+#[tokio::test]
+async fn a_person_who_is_removed_leaves_no_failed_sign_in_behind() {
+    use crate::market::composio::guest;
+    let p = Pinned::new(&bare(tables(&shared(true), &json!({}), false))).await;
+    let store = &p.0.hub.store;
+    guest::mark_failed(store, "sam", CONNECTOR).unwrap();
+    guest::mark_failed(store, "samuel", CONNECTOR).unwrap();
+    store.forget_person_rows("sam").unwrap();
+    assert_eq!(guest::failed_of(store, "sam"), Vec::<String>::new());
+    assert_eq!(guest::failed_of(store, "samuel"), [CONNECTOR], "another id that starts the same keeps its own");
+}
+
+#[tokio::test]
+async fn what_a_guest_reads_of_a_failed_connect_or_disconnect_is_plain() {
+    let p = Pinned::new(&tables(&shared(true), &json!({}), false)).await;
+    // a core that can't be asked: its words are for the log, not the guest
+    *TEST_VIEW.lock().unwrap() = Some(Err("Composio request failed (500): Reconnect in Extensions".to_owned()));
+    for method in ["myAccountConnect", "myAccountDisconnect"] {
+        let e = p.as_sam(method, json!({"connector": CONNECTOR})).await.unwrap_err().to_string();
+        for leak in ["request failed", "Extensions", "500"] {
+            assert!(!e.contains(leak), "{method}: {e}");
+        }
+    }
+}
+
+#[test]
+fn what_the_core_refuses_is_said_without_the_persons_id() {
+    use super::authority::CoreRefused;
+    use super::my_accounts::use_said;
+    for (core, said) in [
+        (
+            "the owner has not allowed p-7f3a to use their own accounts on designer",
+            "The owner has turned off using your own accounts on designer.",
+        ),
+        (
+            "p-7f3a is revoked or suspended: nothing is granted to designer@p-7f3a",
+            "That couldn't be changed just now. Try again in a moment.",
+        ),
+        ("designer is not shared with p-7f3a", "That couldn't be changed just now. Try again in a moment."),
+    ] {
+        let e = use_said(anyhow::Error::new(CoreRefused(core.to_owned())), "designer");
+        assert_eq!(format!("{e:#}"), said);
+        assert!(!format!("{e:#}").contains("p-7f3a"));
+    }
+    // what isn't the core's refusal is left as it was
+    let ours = "connect your account first, then turn it on for designer";
+    assert_eq!(use_said(anyhow::anyhow!(ours), "designer").to_string(), ours);
+}
+
+#[test]
+fn a_sign_in_that_just_landed_never_reads_failed_when_composio_cannot_be_asked() {
+    use super::my_accounts::row_state;
+    use crate::market::composio::guest::Seen;
+    let unasked = || Err(anyhow::anyhow!("Composio request failed"));
+    assert_eq!(row_state(&unasked(), true), "connected");
+    assert_eq!(row_state(&unasked(), false), "failed");
+    let expired = Seen { status: "expired".into(), email: None, read_only: true };
+    assert_eq!(row_state(&Ok(Some(expired)), true), "signedOut", "what Composio says still counts");
+    assert_eq!(row_state(&Ok(None), true), "failed");
 }

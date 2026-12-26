@@ -145,8 +145,8 @@ impl Hub {
 
     /// A command for a bot, delivered to the actor of the place it concerns: a message or a room turn to that
     /// place (started if it isn't running yet), a card's answer to the actor whose turn shows it, a group's stop to
-    /// the bot's actors in that group. Stop, tool and settings changes and shutdown reach all of its actors; the
-    /// rest (routines, other bots' requests, a new session) go to its own chat.
+    /// the bot's actors in that group. Stop, an expired card, tool and settings changes and shutdown reach all of its
+    /// actors; the rest (routines, other bots' requests, a new session) go to its own chat.
     pub fn send_cmd(&self, bot_id: &str, cmd: Cmd) -> Result<()> {
         match cmd {
             // To the actor already talking there (a routine run in a thread), so one session never runs twice.
@@ -176,9 +176,16 @@ impl Hub {
                 let key = if self.has_place(bot_id, &place_of(&key)) { key } else { bot_id.to_owned() };
                 self.send_to_actor(&key, cmd)
             }
-            Cmd::CancelGroup { chat } => {
-                self.each_actor(bot_id, |home| home.chat == chat, || Cmd::CancelGroup { chat: chat.clone() })
+            // Every running actor, so a room person's or a routine's is reached; only the one holding the request acts.
+            // None is started: with none running there is no request left to answer.
+            Cmd::CardExpired { ref entry_id } => {
+                self.each_actor(bot_id, |_| true, || Cmd::CardExpired { entry_id: entry_id.clone() })
             }
+            Cmd::CancelGroup { chat, only } => self.each_actor(
+                bot_id,
+                |home| home.chat == chat,
+                || Cmd::CancelGroup { chat: chat.clone(), only: only.clone() },
+            ),
             Cmd::Stop => {
                 crate::cards::resume::stopped_bot(self, bot_id);
                 self.each_actor(bot_id, |_| true, || Cmd::Stop)
@@ -262,6 +269,17 @@ impl Hub {
     /// Whether an actor is running under exactly this key (a room person's included).
     pub fn has_actor(&self, key: &str) -> bool {
         self.bots.locked().get(bot_of(key)).is_some_and(|a| a.places.contains_key(key))
+    }
+
+    /// The commands sent to `bot_id`'s running actors from now on, which get none of them: for tests of who is told what.
+    #[cfg(test)]
+    pub(crate) fn tap(&self, bot_id: &str) -> mpsc::UnboundedReceiver<Cmd> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut bots = self.bots.locked();
+        for (_, handle) in bots.get_mut(bot_id).expect("a running bot").places.values_mut() {
+            handle.tx = tx.clone();
+        }
+        rx
     }
 
     /// Tells every bot of these people (any of their ids) to end what runs in a project they may no longer have

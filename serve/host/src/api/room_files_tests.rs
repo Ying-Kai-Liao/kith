@@ -6,7 +6,9 @@
 use super::devices::{Caller, NotAllowed};
 use super::dispatch;
 use super::rig::Rig;
+use crate::agent::hq;
 use crate::chat::room_people::FLAG;
+use crate::chat::room_turn::RoomBasis;
 use crate::chat::uploads::{self, Uploader};
 use crate::remote::members::{self, Listed};
 use crate::store::{Entry, EntryKind, Lane};
@@ -178,4 +180,165 @@ async fn leaving_or_a_revoke_closes_uploads_and_files_at_once() {
     assert!(denied(&open(&r, &phone, &room, &seen).await.unwrap_err()), "left: the owner's file");
     assert!(denied(&open(&r, &phone, &room, &mine).await.unwrap_err()), "left: their own");
     assert!(denied(&call(&r, &phone, "send", send).await.unwrap_err()), "left: send");
+}
+
+/// The upload folders a launch names for a room turn of Sam's room whose newest join is `floor` and whose gen is `upto`.
+fn launch_folders(r: &Rig, room: &str, floor: i64, upto: i64) -> Vec<std::path::PathBuf> {
+    let basis = RoomBasis { room: room.to_owned(), people: vec!["sam".into()], room_gen: upto, join_gen: floor, floor };
+    hq::room_files(&r.hub.store, Some(&basis))
+}
+
+/// A message of the owner's in `room`, stamped `origin`, with the attachments `ids`.
+fn owner_message(r: &Rig, room: &str, ids: &[&str], origin: i64) {
+    let files: Vec<Value> = ids.iter().map(|id| json!({"id": id, "name": "a.txt", "size": 1})).collect();
+    let data = json!({"text": "t", "attachments": files});
+    r.hub.store.insert_entry_from_gen(&Lane::main(room), EntryKind::User, 1, &data, 1, origin).unwrap();
+}
+
+/// An upload folder in `room` on no message yet.
+fn put(r: &Rig, room: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    uploads::append(&root(r, room), &id, "a.txt", 0, b"x", true, Uploader::Owner).unwrap();
+    id
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_launch_names_only_the_folders_every_person_of_the_turn_may_read() {
+    let (r, room, _, joined) = rig().await;
+    // The newest join of the turn: a line before it is not one everybody there was shown.
+    let floor = joined + 1;
+    let upto = floor + 1;
+    let (older, shown, last, later, unstamped, loose) =
+        (put(&r, &room), put(&r, &room), put(&r, &room), put(&r, &room), put(&r, &room), put(&r, &room));
+    owner_message(&r, &room, &[&older], floor - 1);
+    // An app may name an id in capitals; the folder is lowercase.
+    owner_message(&r, &room, &[&shown.to_uppercase()], floor);
+    // In a thread of the room, and attached twice.
+    let thread = Lane { chat: room.clone(), thread: Some("root".into()) };
+    let data = json!({"text": "t", "attachments": [{"id": last, "name": "a.txt"}, {"id": last, "name": "a.txt"}]});
+    r.hub.store.insert_entry_from_gen(&thread, EntryKind::Agent, 2, &data, 2, upto).unwrap();
+    owner_message(&r, &room, &[&later], upto + 1);
+    let data = json!({"text": "t", "attachments": [{"id": unstamped, "name": "a.txt"}]});
+    r.hub.add_entry(&Lane::main(&room), EntryKind::User, 1, &data).unwrap();
+    let other = room_of(&r, "Other");
+    let elsewhere = put(&r, &other);
+    owner_message(&r, &other, &[&elsewhere], floor);
+    // Named on a message with no folder, or with no UUID: nothing to open.
+    owner_message(&r, &room, &[&uuid::Uuid::new_v4().to_string(), "..", "."], floor);
+
+    let folder = |id: &str| root(&r, &room).join(id);
+    assert_eq!(launch_folders(&r, &room, floor, upto), vec![folder(&last), folder(&shown)], "newest first; {loose}");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_launch_names_no_link_at_most_the_newest_folders_and_nothing_without_a_room_basis() {
+    let (r, room, _, joined) = rig().await;
+    let ids: Vec<String> = (0..=hq::ROOM_FILES_MAX).map(|_| put(&r, &room)).collect();
+    for id in &ids {
+        owner_message(&r, &room, &[id], joined);
+    }
+    #[cfg(unix)]
+    {
+        let link = uuid::Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(root(&r, &room).join(&ids[0]), root(&r, &room).join(&link)).unwrap();
+        owner_message(&r, &room, &[&link], joined);
+    }
+    let named = launch_folders(&r, &room, joined, joined);
+    let want: Vec<_> = ids.iter().rev().take(hq::ROOM_FILES_MAX).map(|id| root(&r, &room).join(id)).collect();
+    assert_eq!(named, want);
+
+    assert!(hq::room_files(&r.hub.store, None).is_empty(), "no basis");
+    let owner_level = RoomBasis::of(&room, vec![], joined, &[]);
+    assert!(hq::room_files(&r.hub.store, Some(&owner_level)).is_empty(), "nobody in the room");
+    // The basis the turn itself reads.
+    assert_eq!(hq::room_files(&r.hub.store, Some(&RoomBasis::read(&r.hub.store, &room))), want);
+}
+
+/// A message in `lane` with the attachments `ids` and no gen, as a 1:1's entries are.
+fn chat_message(r: &Rig, lane: &Lane, kind: EntryKind, ids: &[&str]) {
+    let files: Vec<Value> = ids.iter().map(|id| json!({"id": id, "name": "a.txt", "size": 1})).collect();
+    r.hub.add_entry(lane, kind, 1, &json!({"text": "t", "attachments": files})).unwrap();
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_launch_in_a_persons_own_chat_names_only_what_was_attached_to_their_messages_there() {
+    let (r, room, phone, _) = rig().await;
+    let started = call(&r, &phone, "startChat", json!({"agent": "house"})).await.unwrap();
+    let chat = started["bot"]["id"].as_str().unwrap().to_owned();
+    let main = Lane::main(&chat);
+    let thread = Lane { chat: chat.clone(), thread: Some("root".into()) };
+    let folder = |id: &str| root(&r, &chat).join(id);
+
+    let (first, threaded, loose, gone, agents) =
+        (put(&r, &chat), put(&r, &chat), put(&r, &chat), put(&r, &chat), put(&r, &chat));
+    // An app may name an id in capitals; the folder is lowercase.
+    chat_message(&r, &main, EntryKind::User, &[&first.to_uppercase()]);
+    chat_message(&r, &main, EntryKind::User, &[&gone]);
+    std::fs::remove_dir_all(folder(&gone)).unwrap();
+    chat_message(&r, &main, EntryKind::Agent, &[&agents]);
+    // In a thread, and attached twice.
+    chat_message(&r, &thread, EntryKind::User, &[&threaded, &threaded]);
+    #[cfg(unix)]
+    {
+        let link = uuid::Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(folder(&first), folder(&link)).unwrap();
+        chat_message(&r, &main, EntryKind::User, &[&link]);
+    }
+    // The owner's chat and a group room.
+    let owners = r.owner_bot("house");
+    for other in [&owners, &room] {
+        let id = put(&r, other);
+        chat_message(&r, &Lane::main(other), EntryKind::User, &[&id]);
+    }
+    // Another person's chat with the same agent.
+    let cfg = json!({"id": "", "name": "house", "backend": "claude", "cwd": r.dir.to_string_lossy(),
+        "hqAgent": "house", "person": "ann"});
+    let anns = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+    let id = put(&r, &anns);
+    chat_message(&r, &Lane::main(&anns), EntryKind::User, &[&id]);
+
+    let named = hq::chat_files(&r.hub.store, &chat, "sam");
+    assert_eq!(named, vec![folder(&threaded), folder(&first)], "newest first; {loose} is on no message");
+    assert!(hq::chat_files(&r.hub.store, &chat, "ann").is_empty(), "not her chat");
+    assert!(hq::chat_files(&r.hub.store, &anns, "sam").is_empty(), "not their chat");
+    assert!(hq::chat_files(&r.hub.store, &owners, "sam").is_empty(), "the owner's chat");
+    assert!(hq::chat_files(&r.hub.store, &room, "sam").is_empty(), "a group room");
+    // A bot guest of Sam's with a chat of its own with the same agent and a file posted there.
+    #[cfg(unix)]
+    {
+        let bot = super::roles_props::bot_guest("rex", "bot-rex", Some("sam".into()));
+        r.hub.store.put_bot_guest(&bot).unwrap();
+        let cfg = json!({"id": "", "name": "house", "backend": "claude", "cwd": r.dir.to_string_lossy(),
+            "hqAgent": "house", "person": "bot-rex"});
+        let made = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap();
+        let bots = made["id"].as_str().unwrap().to_owned();
+        let id = put(&r, &bots);
+        chat_message(&r, &Lane::main(&bots), EntryKind::User, &[&id]);
+        assert!(hq::chat_files(&r.hub.store, &bots, "bot-rex").is_empty(), "a bot guest gets none");
+        assert!(hq::chat_files(&r.hub.store, &chat, "bot-rex").is_empty(), "nor its owner's chat's files");
+        assert!(hq::split_chat_files(&r.hub.store, &bots, "bot-rex").too_old.is_empty(), "so no note either");
+    }
+    r.hub.delete_bot(&chat).unwrap();
+    assert!(hq::chat_files(&r.hub.store, &chat, "sam").is_empty(), "a deleted chat");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_newest_files_of_a_persons_own_chat_are_the_ones_named() {
+    let (r, _, phone, _) = rig().await;
+    let started = call(&r, &phone, "startChat", json!({"agent": "house"})).await.unwrap();
+    let chat = started["bot"]["id"].as_str().unwrap().to_owned();
+    let main = Lane::main(&chat);
+    let ids: Vec<String> = (0..=hq::ROOM_FILES_MAX).map(|_| put(&r, &chat)).collect();
+    for id in &ids {
+        chat_message(&r, &main, EntryKind::User, &[id]);
+    }
+    let named = hq::chat_files(&r.hub.store, &chat, "sam");
+    let want: Vec<_> = ids.iter().rev().take(hq::ROOM_FILES_MAX).map(|id| root(&r, &chat).join(id)).collect();
+    assert_eq!(named, want, "the file just sent is named, the oldest is not");
+    let left = hq::split_chat_files(&r.hub.store, &chat, "sam").too_old;
+    assert_eq!(left, vec![root(&r, &chat).join(&ids[0])]);
 }

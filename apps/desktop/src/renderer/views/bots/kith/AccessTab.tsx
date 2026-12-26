@@ -6,6 +6,8 @@ import { useStore } from '../../../store/context'
 import type { KithInfoStore } from '../../../store/kith-info-store'
 import { GiveKeySheet } from './GiveKeySheet'
 import { AccessGrants } from './AccessGrants'
+import { useAccessLedger } from './use-access-ledger'
+import { Websites } from './Websites'
 import { PermissionRow } from './HqSettings'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -96,8 +98,20 @@ function AllowedRules({ agent }: { agent: string }) {
   )
 }
 
+/** People, then Websites (last): both drawn from one read of the agent's ledger. */
+function Shared({ agent }: { agent: string }) {
+  const ledger = useAccessLedger(agent)
+  return (
+    <>
+      <AccessGrants ledger={ledger} title="People" />
+      <Websites agent={agent} ledger={ledger} />
+    </>
+  )
+}
+
 /**
- * The agent sheet's Access tab: the accounts this agent holds, its keys, when it asks first, and who else may use it.
+ * The agent sheet's Access tab: the accounts this agent holds, its keys, when it asks first, who else may use it, and the
+ * websites they may reach.
  * Owner only; each section hides itself on a 403 or an older host's 404 and says so quietly when it has nothing.
  */
 export function AccessTab({ agent, kith }: { agent: string; kith: KithInfoStore }) {
@@ -174,7 +188,7 @@ export function AccessTab({ agent, kith }: { agent: string; kith: KithInfoStore 
         </Section>
       ) : null}
       <AllowedRules agent={agent} />
-      <AccessGrants agent={agent} title="People" />
+      <Shared key={agent} agent={agent} />
     </>
   )
 }

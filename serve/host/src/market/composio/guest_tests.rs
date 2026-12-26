@@ -45,6 +45,7 @@ fn slot() -> Slot {
         user_id: "kith-guest-ben".into(),
         account_id: "ca_ben".into(),
         key_fp: guest::key_fp(KEY),
+        at: 0,
     }
 }
 
@@ -273,6 +274,14 @@ impl OwnCore for FakeCore {
             "people.ownAccountDisconnect" => {
                 let inc = v["profile_incs"][profile.as_str()].clone();
                 v["closing_profiles"][profile.as_str()] = inc;
+                // as the core does: every row naming it goes with the mark
+                for row in v["grants"].as_object_mut().into_iter().flatten().filter_map(|(_, r)| r.as_object_mut()) {
+                    row.retain(|_, p| p.as_str() != Some(profile.as_str()));
+                }
+            }
+            "people.ownAccountUse" => {
+                let key = format!("{}@{}", params["agent"].as_str().unwrap(), params["person"].as_str().unwrap());
+                v["grants"][key.as_str()][profile.split('/').next().unwrap()] = json!(profile);
             }
             "people.secretDrop" => {
                 v["closing_profiles"].as_object_mut().unwrap().remove(&profile);
@@ -312,7 +321,7 @@ async fn a_finished_sign_in_makes_the_profile_under_the_start_once() {
         (params["person"].as_str(), params["start"].as_str(), params["inc"].as_str()),
         (Some("ben"), Some("ben"), Some("0123456789abcdef"))
     );
-    assert_eq!(guest::read_slot(&store, &p.profile, &p.inc).unwrap(), Some(slot()));
+    assert_eq!(guest::read_slot(&store, &p.profile, &p.inc).unwrap(), Some(Slot { at: p.started_at, ..slot() }));
     assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
     // polled twice: the second finds no pending row and writes nothing
     assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
@@ -424,20 +433,20 @@ async fn use_reads_the_revision_under_the_current_id_and_retries_once_after_a_st
     core.view.lock().unwrap()["grant_revs"]["designer@ben-now"] = json!({CONNECTOR: 4});
     *core.stale_once.lock().unwrap() = true;
     // asked under the first id, as the guest's device says it
-    own_accounts::use_account(&core, "ben", "designer", CONNECTOR, true).await.unwrap();
+    own_accounts::use_account(&store, &core, "ben", "designer", CONNECTOR, true).await.unwrap();
     let (m, params) = core.writes.lock().unwrap()[0].clone();
     assert_eq!(m, "people.ownAccountUse");
     assert_eq!(params["person"], "ben-now");
     assert_eq!((params["profile"].as_str(), params["ifRev"].as_u64()), (Some(profile.as_str()), Some(4)));
-    own_accounts::use_account(&core, "ben", "designer", CONNECTOR, false).await.unwrap();
+    own_accounts::use_account(&store, &core, "ben", "designer", CONNECTOR, false).await.unwrap();
     assert_eq!(core.methods(), ["people.ownAccountUse", "people.ownAccountUnuse"]);
     // with no account of their own there is nothing to turn on
     let empty = FakeCore::new(view());
-    assert!(own_accounts::use_account(&empty, "ben", "designer", CONNECTOR, true).await.is_err());
+    assert!(own_accounts::use_account(&store, &empty, "ben", "designer", CONNECTOR, true).await.is_err());
     // a core that keeps saying "changed" is an error after the one retry
     *core.stale_once.lock().unwrap() = false;
     core.refuse.lock().unwrap().push("people.ownAccountUse");
-    assert!(own_accounts::use_account(&core, "ben", "designer", CONNECTOR, true).await.is_err());
+    assert!(own_accounts::use_account(&store, &core, "ben", "designer", CONNECTOR, true).await.is_err());
 }
 
 #[tokio::test]
@@ -994,4 +1003,262 @@ async fn an_end_that_cannot_reach_the_core_is_an_error_so_a_forget_changes_nothi
     *core.down.lock().unwrap() = true;
     assert!(own_accounts::end_marks(&core, "ben-now").await.is_err());
     assert!(guest::read_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef").unwrap().is_some());
+}
+
+// ---- a sign-in that ends without an account is remembered ----
+
+#[tokio::test]
+async fn every_way_a_sign_in_ends_without_an_account_is_remembered() {
+    let failed = |store: &Store| guest::failed_of(store, "ben");
+    // abandoned after its time, and not read only, and gone at Composio
+    for (status, scopes, code) in [("INITIATED", true, 200), ("ACTIVE", false, 200), ("", false, 404)] {
+        let _fake = Fake::start(move |m, p, _| match (m, p) {
+            ("GET", "/connected_accounts/ca_ben") => {
+                let scopes = if scopes { json!([READ_ONLY_A]) } else { json!([]) };
+                (code, json!({"status": status, "requested_scopes": scopes}))
+            }
+            ("DELETE", _) => (200, json!({})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let (store, core) = (guest_store(), FakeCore::new(view()));
+        let p = Pending { started_at: 0, ..pending("ben") };
+        set_pending(&store, &p);
+        assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+        assert_eq!(failed(&store), [CONNECTOR], "{status} {code}");
+        // the second look finds nothing of its own to end and changes nothing
+        assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+        assert_eq!(failed(&store), [CONNECTOR]);
+    }
+    let _fake = Fake::start(drive_fake("ACTIVE")).await;
+    // refused by the core
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    core.refuse.lock().unwrap().push("people.ownProfileCreate");
+    own_accounts::finish(&store, &core, &p).await.unwrap();
+    assert_eq!(failed(&store), [CONNECTOR]);
+    // made under an older key
+    let (store, p) = (guest_store(), Pending { key_fp: "old".into(), ..pending("ben") });
+    set_pending(&store, &p);
+    own_accounts::finish(&store, &core, &p).await.unwrap();
+    assert_eq!(failed(&store), [CONNECTOR]);
+    // and a success forgets it
+    core.refuse.lock().unwrap().clear();
+    let p = pending("ben");
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Done);
+    assert_eq!(failed(&store), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_new_start_forgets_the_failure_and_a_replaced_sign_in_leaves_none() {
+    let _fake = Fake::start(config_fake(false)).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    guest::mark_failed(&store, "ben", CONNECTOR).unwrap();
+    let (first, _) = guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    assert_eq!(guest::failed_of(&store, "ben"), Vec::<String>::new());
+    guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    own_accounts::finish(&store, &FakeCore::new(view()), &first).await.unwrap();
+    assert_eq!(guest::failed_of(&store, "ben"), Vec::<String>::new(), "the newer one is still open");
+}
+
+#[tokio::test]
+async fn an_ended_person_has_no_failed_sign_in_left() {
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    guest::mark_failed(&store, "ben", CONNECTOR).unwrap();
+    own_accounts::end_person(&store, &core, "ben-now").await.unwrap();
+    assert_eq!(guest::failed_of(&store, "ben"), Vec::<String>::new());
+}
+
+// ---- a new sign-in replaces the older account ----
+
+const OLD: &str = "composio-googledrive/g-9";
+const NEW: &str = "composio-googledrive/g-1";
+
+/// Two accounts of ben's, `designer` on the old one. The old one's name sorts last, so a pick by name would take it.
+fn two_accounts(core: &FakeCore, store: &Store) {
+    with_account(core, store);
+    guest::write_slot(store, NEW, "0123456789abcdef", &Slot { account_id: "ca_new".into(), at: 2, ..slot() }).unwrap();
+    guest::write_slot(store, OLD, "fedcba9876543210", &Slot { at: 1, ..slot() }).unwrap();
+    let mut v = core.view.lock().unwrap();
+    v["profiles"][OLD] = json!({"person": "ben-now", "by_person": true});
+    v["profile_incs"][OLD] = json!("fedcba9876543210");
+    v["grants"]["designer@ben-now"][CONNECTOR] = json!(OLD);
+}
+
+fn accounts_fake(
+    old: &'static str,
+    new: &'static str,
+    emails: (&'static str, &'static str),
+) -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+    let account = |status: &str, email: &str| {
+        (200, json!({"status": status, "data": {"email": email}, "requested_scopes": [READ_ONLY_A]}))
+    };
+    move |m, p, _| match (m, p) {
+        ("GET", "/connected_accounts/ca_ben") => account(old, emails.0),
+        ("GET", "/connected_accounts/ca_new") => account(new, emails.1),
+        ("DELETE", _) => (200, json!({})),
+        _ => (404, json!({})),
+    }
+}
+
+fn revoked(fake: &Fake, account: &str) -> Vec<String> {
+    let path = format!("/connected_accounts/{account}");
+    fake.queries.lock().unwrap().iter().filter(|(m, p, _)| m == "DELETE" && *p == path).map(|q| q.2.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_newer_account_takes_the_agents_of_the_older_one_and_then_it_is_disconnected() {
+    let fake = Fake::start(accounts_fake("ACTIVE", "ACTIVE", ("ben@example.test", "ben@example.test"))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(core.methods(), ["people.ownAccountUse", "people.ownAccountDisconnect", "people.secretDrop"]);
+    assert_eq!(core.view.lock().unwrap()["grants"]["designer@ben-now"][CONNECTOR], NEW);
+    // the same Google account: revoking the old token would take the new one's consent with it
+    assert_eq!(revoked(&fake, "ca_ben"), ["revoke_on_delete=false"]);
+    assert_eq!(revoked(&fake, "ca_new"), Vec::<String>::new());
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(core.methods().len(), 3, "nothing left to do");
+}
+
+#[tokio::test]
+async fn a_replaced_account_of_another_google_user_is_revoked() {
+    let fake = Fake::start(accounts_fake("ACTIVE", "ACTIVE", ("old@example.test", "new@example.test"))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(revoked(&fake, "ca_ben"), ["revoke_on_delete=true"]);
+}
+
+#[tokio::test]
+async fn of_two_accounts_the_one_that_works_is_kept_even_when_older() {
+    let _fake = Fake::start(accounts_fake("ACTIVE", "EXPIRED", ("", ""))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    let v = core.view.lock().unwrap().clone();
+    assert_eq!(v["grants"]["designer@ben-now"][CONNECTOR], OLD);
+    assert!(v["profiles"].get(NEW).is_none());
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_moved_keeps_the_older_account_for_the_next_pass() {
+    let fake = Fake::start(accounts_fake("ACTIVE", "ACTIVE", ("", ""))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    core.refuse.lock().unwrap().push("people.ownAccountUse");
+    assert!(own_accounts::settle_all(&store, &core).await.is_err());
+    assert_eq!(core.methods(), Vec::<String>::new());
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0);
+    core.refuse.lock().unwrap().clear();
+    // the move landed, then the host died before the older one was marked
+    core.refuse.lock().unwrap().push("people.ownAccountDisconnect");
+    assert!(own_accounts::settle_all(&store, &core).await.is_err());
+    assert_eq!(core.view.lock().unwrap()["grants"]["designer@ben-now"][CONNECTOR], NEW);
+    core.refuse.lock().unwrap().clear();
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert!(core.view.lock().unwrap()["profiles"].get(OLD).is_none());
+}
+
+#[tokio::test]
+async fn finishing_a_new_sign_in_replaces_the_account_at_once_and_use_picks_by_age_not_name() {
+    let _fake = Fake::start(accounts_fake("ACTIVE", "ACTIVE", ("", ""))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    own_accounts::use_account(&store, &core, "ben", "coder", CONNECTOR, true).await.unwrap();
+    assert_eq!(core.writes.lock().unwrap()[0].1["profile"], NEW);
+    // NEW is the sign-in finishing now; its profile does not exist before the finish
+    core.view.lock().unwrap()["profiles"].as_object_mut().unwrap().remove(NEW);
+    let p = Pending { account_id: "ca_new".into(), ..pending("ben") };
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Done);
+    let v = core.view.lock().unwrap().clone();
+    assert!(v["profiles"].get(OLD).is_none());
+    assert_eq!(v["grants"]["designer@ben-now"][CONNECTOR], NEW);
+}
+
+#[tokio::test]
+async fn a_use_is_refused_unless_the_guests_next_run_could_get_the_server() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let store = guest_store();
+    let mut tables = view();
+    tables["profiles"][format!("{CONNECTOR}/g-1").as_str()] = json!({"person": "ben-now", "by_person": true});
+    tables["profile_incs"][format!("{CONNECTOR}/g-1").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables.clone());
+    let ready = async |core: &FakeCore, agent: &str| {
+        own_accounts::ready_for_use(&store, core, "ben", agent, CONNECTOR).await.map_err(|e| e.to_string())
+    };
+    // no sign-in beside the profile on this computer
+    assert!(ready(&core, "designer").await.unwrap_err().contains("no longer works"));
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    assert_eq!(ready(&core, "designer").await, Ok(()));
+    assert_eq!(store.kv_get("composio.guest_apps").unwrap(), json!([CONNECTOR]).to_string());
+    assert!(ready(&core, "coder").await.unwrap_err().contains("isn't shared with you"));
+    let mut off = tables.clone();
+    off["members"]["designer"]["ben-now"] = json!({});
+    assert!(ready(&FakeCore::new(off), "designer").await.unwrap_err().contains("turned off"));
+    assert!(ready(&FakeCore::new(view()), "designer").await.unwrap_err().contains("Connect your Google Drive first"));
+    drop(fake);
+    let _gone = Fake::start(drive_fake("EXPIRED")).await;
+    assert!(ready(&core, "designer").await.unwrap_err().contains("signed out"));
+}
+
+#[tokio::test]
+async fn the_app_stays_while_any_guest_holds_it_and_goes_with_the_last() {
+    let store = guest_store();
+    let mut tables = view();
+    for (n, who) in [(1, "ben-now"), (2, "amy"), (3, "cat")] {
+        let profile = format!("{CONNECTOR}/g-{n}");
+        tables["profiles"][profile.as_str()] = json!({"person": who, "by_person": true});
+        tables["profile_incs"][profile.as_str()] = json!("0123456789abcdef");
+    }
+    // cat was removed: their account is closing and counts no more
+    tables["closing_profiles"][format!("{CONNECTOR}/g-3").as_str()] = json!("0123456789abcdef");
+    let core = FakeCore::new(tables);
+    let apps = || store.kv_get("composio.guest_apps").unwrap_or_default();
+    let held = json!([CONNECTOR]).to_string();
+    own_accounts::sync_apps(&store, &core).await.unwrap();
+    assert_eq!(apps(), held);
+    own_accounts::disconnect(&store, &core, "ben-now", &format!("{CONNECTOR}/g-1")).await.unwrap();
+    assert_eq!(apps(), held, "amy still holds it");
+    own_accounts::disconnect(&store, &core, "amy", &format!("{CONNECTOR}/g-2")).await.unwrap();
+    assert_eq!(apps(), "[]", "only a closing account is left");
+}
+
+#[tokio::test]
+async fn a_guest_with_two_accounts_is_ready_on_the_newer_and_keeps_the_app_while_the_older_goes() {
+    let down = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let delete_down = down.clone();
+    // the older one is signed out, so a check that looked at it would refuse
+    let answer = accounts_fake("EXPIRED", "ACTIVE", ("", ""));
+    let _fake = Fake::start(move |m, p, b| {
+        if m == "DELETE" && delete_down.load(std::sync::atomic::Ordering::SeqCst) {
+            return (500, json!({}));
+        }
+        answer(m, p, b)
+    })
+    .await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    two_accounts(&core, &store);
+    let apps = || store.kv_get("composio.guest_apps").unwrap_or_default();
+    let held = json!([CONNECTOR]).to_string();
+    own_accounts::ready_for_use(&store, &core, "ben", "designer", CONNECTOR).await.unwrap();
+    assert_eq!(apps(), held);
+
+    // NEW is the sign-in finishing now; forget the list, so only the replace can write it back
+    store.kv_set("composio.guest_apps", "[]").unwrap();
+    core.view.lock().unwrap()["profiles"].as_object_mut().unwrap().remove(NEW);
+    let p = Pending { account_id: "ca_new".into(), ..pending("ben") };
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Done);
+    let v = core.view.lock().unwrap().clone();
+    assert_eq!(v["grants"]["designer@ben-now"][CONNECTOR], NEW);
+    assert!(v["closing_profiles"].get(OLD).is_some(), "Composio could not delete it yet");
+    assert_eq!(apps(), held);
+
+    down.store(false, std::sync::atomic::Ordering::SeqCst);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert!(core.view.lock().unwrap()["profiles"].get(OLD).is_none());
+    assert_eq!(apps(), held);
 }

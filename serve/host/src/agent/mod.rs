@@ -4,6 +4,7 @@
 pub mod acp;
 pub mod auth;
 pub mod backends;
+pub mod background_accounts;
 pub mod backups;
 pub mod bot;
 pub mod folder;

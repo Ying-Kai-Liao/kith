@@ -163,7 +163,6 @@ async fn a_post_that_asks_for_more_than_text_is_refused_and_writes_nothing() {
     for extra in [
         json!({"attachments": ["u1"]}),
         json!({"threadId": "x"}),
-        json!({"newTask": true}),
         json!({"folder": "/tmp"}),
         json!({"project": "p"}),
         json!({"clear": true}),
@@ -422,7 +421,8 @@ async fn my_rooms_names_the_granted_agents_by_id_and_shows_nothing_else_of_a_bot
     assert_eq!(shown["agents"], json!(["Housekeeper"]));
     for key in shown.as_object().unwrap().keys() {
         assert!(
-            ["agentList", "agents", "id", "members", "name", "ownerName", "stay", "welcome"].contains(&key.as_str()),
+            ["agentList", "agents", "id", "members", "name", "ownerName", "stay", "unread", "welcome"]
+                .contains(&key.as_str()),
             "unexpected field {key}"
         );
     }

@@ -103,7 +103,7 @@
 #
 # Same prompt the Claude Code plugin gives kith:<agent>: agent.md + PROTOCOL.md (the core; the rest is in
 # kernel/skills/), plus the agent's memory, the project's start files and the project:
-# -p ID, else the project whose remote/path matches the current directory, else none.
+# -p ID, else (the owner's runs only) the project whose remote/path matches the current directory, else none.
 # agents/<name>/settings.json is merged over your global Claude Code settings.
 # Model and effort: `model:` and `effort:` in agent.md's frontmatter (the same fields the kith:<name> subagent uses),
 # overridden by -m/-e or KITH_MODEL/KITH_EFFORT; unset means your global setting. Every session is tagged in the cost
@@ -417,11 +417,23 @@ case ${1:-} in
 esac
 src_pkg=$(agent_dir "$agent")
 if [[ -z $src_pkg ]]; then
+  # A run for anyone but the owner (ask_helper starts one outside their sandbox) hears what it hears for an agent not
+  # shared with its person, and no suggestion: neither may tell which agents the owner has.
+  others=0
+  if [[ -n ${KITH_PERSON:-} ]] && python3 "$KITH/lib/kith_paths.py" --guest-sandbox; then
+    others=1   # inside their shell there is nothing to ask kith-auth about
+  elif [[ -n ${KITH_PERSON:-} ]]; then
+    via=${KITH_AGENT:-}; [[ $via == "$agent" ]] && via=""
+    why=$("$KITH/bin/kith-auth" may "$KITH_PERSON" "$agent" ${via:+--via "$via"} 2>/dev/null) && may_rc=0 || may_rc=$?
+    [[ $why == owner ]] || others=1
+    if [[ $others == 1 && $may_rc == 1 && -n $why ]]; then echo "kith: $why (kith-auth member $agent ${KITH_PERSON})" >&2; exit 3; fi
+  fi
   echo "kith: no agent named \"$agent\"." >&2
   # A guest's shell cannot start another run: Claude Code needs the network and the login its sandbox withholds, and the
   # agents folder is closed to it. A helper its membership grants is asked through the ask_helper tool, which runs outside.
   python3 "$KITH/lib/kith_paths.py" --guest-sandbox \
     && echo "kith: from a guest's shell a helper is asked with the ask_helper tool (mcp__kithpermit__ask_helper: agent and task), for a helper your membership grants." >&2
+  [[ $others == 1 ]] && exit 2
   guess=$(agent_suggest "$agent")
   if [[ -n $guess ]]; then echo "Did you mean: $guess?" >&2; else echo "Run kith ls to see your agents." >&2; fi
   exit 2
@@ -765,11 +777,23 @@ fi
 # bin/project-id is a stub for `kith kernel project-id`. A guest's own calls never come through here (the token is dropped
 # above): they reach the stub too, and the program asks the core over its run socket.
 project_id() { ( unset KITH_RUN_TOKEN; [[ -z ${_kith_core_bin:-} ]] || export KITH_BIN=$_kith_core_bin; exec "$KITH/bin/project-id" "$@" ); }
+# The project of the working folder. The owner's run takes it when none is named. A run for anyone else never does: its
+# project is the one the host or the owner named (-p), else none, and the folder only narrows (below).
+# For them a folder whose project can't be checked counts as one not given (folder_why): `--folder` answers an id or
+# "none", and anything else is a failure, an older program that does not know it included.
+folder_project="" folder_why=""
+if [[ $p_owner == 0 ]]; then
+  if folder_project=$(project_id --folder 2>&1) && [[ $folder_project =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+    [[ $folder_project != none ]] || folder_project=""
+  else
+    folder_why=$(printf '%s' "${folder_project:-no answer}" | tail -n 1); folder_why=${folder_why#project-id: }; folder_project=""
+  fi
+fi
 if [[ -n $project ]]; then
   project_id --list | cut -f1 | cut -d' ' -f1 | grep -qx -- "$project" \
     || { echo "kith: unknown project '$project'. Known: $(project_id --list | cut -f1 | cut -d' ' -f1 | tr '\n' ' ')" >&2
          echo "    register one with: $KITH/bin/project-id --register $project [dir]" >&2; exit 1; }
-else
+elif [[ $p_owner == 1 ]]; then
   project=$(project_id || true)
 fi
 
@@ -792,14 +816,16 @@ eval "$load_out"
 prompt="$(template | fill)
 $mems
 <session project=\"${project:-none}\"$load_attrs${parents:+ parents=\"$parents\"}${held:+ holds=\"$(printf '%s\n' "$held" | cut -f1 | paste -sd' ' -)\"} cwd=\"$PWD\" date=\"$(date +%F)\"$p_line/>"
-# A guest's run is told its limits up front, so it doesn't learn them one refused command at a time.
+# A guest's run is told its limits up front, so it doesn't learn them one refused command at a time. The sentence about
+# account details is a request to the model, not a fence (the fence is the plugin's `prompt.context` hook).
 [[ $p_owner == 1 ]] || prompt+="
 
 <limits>This run is in a sandbox for $p_id. You can write only in $files (their files; tool caches in $work),
 $mem (their memory) and \$TMPDIR (temp files). /tmp, the owner's folders and other agents' folders are closed.
 Shell commands inside the sandbox run without asking. Anything past it asks the owner: a website or a file outside
 these folders with the request_access tool, another agent with the ask_helper tool (agent and task); \`kith ask\`
-doesn't work from your shell.${ctmp_note:+ $ctmp_note}</limits>"
+doesn't work from your shell.
+Never reveal account details of the owner or of the account this run uses (email address, account name, plan).${ctmp_note:+ $ctmp_note}</limits>"
 
 if [[ $print -eq 1 ]]; then printf '%s\n' "$prompt"; [[ $# -gt 0 ]] && printf '\n[task] %s\n' "$*"; exit 0; fi
 
@@ -942,6 +968,19 @@ except Exception:
     ok = None
 sys.exit(0 if ok else 1)' || { echo "kith: session $resume is not one of ${KITH_PERSON}'s with $agent; starting a new one" >&2; resume=""; }
 fi
+# A run for anyone but the owner starts with only its own context (core `launch::isolated`): no settings source, no git
+# block, nothing from the environment that brings either back. The same for the owner's run in a room with other people,
+# whose answer they read.
+isolated=0; [[ $p_owner == 0 || -n ${KITH_ROOM_MEMBERS:-} ]] && isolated=1
+# A session carries what every run of it loaded, so an isolated run continues only one whose every run was isolated
+# (marked at $KITH_MACHINE/isolated-sessions/<id>, which no guest's sandbox can write).
+if [[ $isolated == 1 && $harness == claude && -n $resume && $resume != *:* ]] \
+   && ! [[ $resume =~ ^[a-z0-9._-]+$ && -f $KITH_MACHINE/isolated-sessions/$resume ]]; then
+  # As for another account's session: a claimed turn runs on its session or not at all.
+  [[ $turn_conv != "$resume" ]] \
+    || { echo "kith: session $resume cannot be continued by this run; the turn on it does not run on another session" >&2; exit 1; }
+  echo "kith: session $resume cannot be continued by this run; starting a new one" >&2; resume=""
+fi
 # These two belong to one run (listing a terminal session, and where it was resumed from): a helper this agent starts must not inherit them.
 unset KITH_TERMINAL_SESSION KITH_RESUMED_FROM
 # What kind of one-shot this is, for the apps' rooms (bin/kith-sessions record lists it): kith-ask and kith-sched pass
@@ -960,6 +999,7 @@ fi
 # An ask token (the owner's approval cards, KITH_ASK_*) belongs to one run: a helper this run starts, or any run for a person
 # who isn't the owner, never inherits it. A helper of the owner's asks the host for its own below.
 [[ $nested -eq 1 || $p_owner == 0 ]] && unset KITH_ASK_TOKEN KITH_ASK_SOCKET HQ_ASK_TOKEN HQ_ASK_SOCKET   # (kith_env_sync would fill the KITH_ names back from the HQ_ ones)
+unset KITH_RUN_ROUTINES HQ_RUN_ROUTINES   # the key to a person's routine tools is the host's, for one chat's process: a helper has none
 # The kith ask this run answers (kith-ask sets KITH_LAUNCH_ASK_ID for the one run it starts): the ask token below carries it,
 # so a card the run parks on answers that ask later (kith-ask). The owner's runs only; a run this one starts never has it.
 ask_id=${KITH_LAUNCH_ASK_ID:-}
@@ -985,6 +1025,7 @@ mac_mode=""
 [[ -z $perm_mode ]] && { perm_mode=$(python3 "$KITH/lib/kith_settings.py" permission_mode "$agent"); mac_mode=$perm_mode; }
 # An owner's run of an agent that reads other people's text never starts in bypass (capabilities.yaml reads_others: false
 # lifts that for agents on the owner's own files); the cap wins over the caller and this Mac, the conservative side.
+# The cap covers the Mac-wide mode too, on every engine (the settings' defaultMode for Claude, emit_launch for the rest).
 # Only the owner's own word at their own terminal wins over it: --bypass (or --permission-mode bypassPermissions) typed on
 # this command line, or this Mac's choice of bypass for the agent when nothing was typed; never for a run another run
 # started (KITH_AGENT), an entry point (KITH_VIA other than terminal) or an entry point's KITH_PERMISSION_MODE.
@@ -1005,6 +1046,8 @@ if [[ $p_owner == 0 ]]; then
   cv=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1) || cv=""   # (no claude: set -e would end the run without the line below)
   [[ -n $cv && $(printf '%s\n2.1.295\n' "$cv" | sort -V | head -1) == 2.1.295 ]] \
     || { echo "kith: runs for anyone but the owner need Claude Code 2.1.295 or newer (read limits); Claude Code is ${cv:+version $cv}${cv:-missing or gives no version}" >&2; exit $([[ -n $backup ]] && echo 4 || echo 3); }
+  # Built-in tools the model is not even offered; the toolfence hook refuses them and every other unlisted one.
+  p_deny+=$'\n'"$(python3 -I "$KITH/lib/kith_toolfence.py" --hidden)"
   # They see this agent's own life only: every other agent's folder and the owner's user.md are denied by path
   # (logical and resolved), on top of the narrower directories below.
   for d in "$KITH_AGENTS"/*/; do
@@ -1245,7 +1288,9 @@ if os.environ["P_OWNER"] == "0":
         import subprocess
         out = subprocess.run([os.environ["KITH_ROOT"] + "/bin/kith-auth", "agent-access", os.path.basename(os.environ["AGENT_HOME"]), "--json"],
                              capture_output=True, text=True, timeout=20, check=True).stdout
-        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))]
+        import kith_webfence
+        hosts = [r["domain"] for r in json.loads(out) if isinstance(r, dict) and kith_guard.valid_domain(r.get("domain"))
+                 and not kith_webfence.local_name(r["domain"])]
     except Exception as e:  # noqa: BLE001
         hosts = []
         print("kith: could not read the guest domains of the agent (%s); the run goes on without them" % e, file=sys.stderr)
@@ -1367,11 +1412,24 @@ fi
 # what uv and python need to start); the file tools from blockReadsOutsideWorkingDirectories, which already limits them to
 # the working directory and the --add-dir folders.
 if [[ $p_owner == 0 && $harness == claude ]]; then
-  # A working directory that is the home folder, or holds one of the folders above, would be readable whole (the bridge
-  # runs people's turns from the home folder): they work in their own files folder instead.
-  wide=0; [[ $PWD == "$HOME" || $PWD == "$(cd "$HOME" && pwd -P)" ]] && wide=1
-  for ((i = 1; i < ${#dirs[@]}; i += 2)); do [[ ${dirs[i]} == "$PWD" || ${dirs[i]} == "$PWD"/* ]] && wide=1; done
-  [[ $wide == 1 && $PWD != "$files" ]] && { echo "kith: working directory $PWD is wider than a guest may read; working in $files" >&2; cd "$files"; }
+  # The working directory is readable whole, so this run does not stay in the folder of a project it was not given. Their
+  # own files may lie inside one (the Kith folder in a repo): they stay there.
+  refused=""
+  [[ -z $folder_project || $folder_project == "$project" ]] || refused="working directory $PWD belongs to a project this run wasn't given"
+  [[ -z $folder_why ]] || refused="could not check which project working directory $PWD belongs to ($folder_why)"
+  if [[ -n $refused && "$(pwd -P)/" != "$(cd "$files" && pwd -P)"/* ]]; then
+    echo "kith: $refused; working in $files" >&2; cd "$files"
+  fi
+  # A working directory that is or holds the home folder, or one of the folders above, would be readable whole (the bridge
+  # runs people's turns from the home folder): they work in their own files folder instead. A link spells one folder two
+  # ways, so real paths are compared as well as the text, by whole parts; ${real_pwd%/} lets / hold everything.
+  real_pwd=$(pwd -P)
+  wide=0; [[ $PWD == "$HOME" || "$(cd "$HOME" && pwd -P)/" == "${real_pwd%/}"/* ]] && wide=1
+  for ((i = 1; i < ${#dirs[@]}; i += 2)); do
+    [[ ${dirs[i]} == "$PWD" || ${dirs[i]} == "$PWD"/* ]] && wide=1
+    [[ -d ${dirs[i]} && "$(cd "${dirs[i]}" && pwd -P)/" == "${real_pwd%/}"/* ]] && wide=1
+  done
+  [[ $wide == 1 && $real_pwd != "$(cd "$files" && pwd -P)" ]] && { echo "kith: working directory $PWD is wider than a guest may read; working in $files" >&2; cd "$files"; }
   read_dirs=$PWD
   for ((i = 1; i < ${#dirs[@]}; i += 2)); do read_dirs+=$'\n'"${dirs[i]}"; done
   GUEST_KBIN=$guest_kbin READ_DIRS=$read_dirs RUN_OUTBOX=$run_outbox WORK=$work CTMP=$ctmp GUARD_TREES=$(printf '%s\n' "$KITH" "$src_pkg/role" "$src_pkg/skills" "$pkg" "$src_pkg" "$KITH_STATE/people" "$KITH_STORE") python3 -I -c '
@@ -1482,12 +1540,32 @@ fence = "out=$(%s -I %s/lib/kith_readfence.py %s) || out=%s; printf %%s \"$out\"
     shlex.quote(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                    "permissionDecisionReason": "the read check could not run, so this read is refused"}})))
 s["hooks"].setdefault("PreToolUse", []).append({"matcher": "Read|Grep|Glob|LS|NotebookRead", "hooks": [{"type": "command", "command": fence, "timeout": 30, "onFailure": "block"}]})
+# The run uses the owner Claude login, so a second hook with no matcher keeps it to a fixed list of tools
+# (lib/kith_toolfence.py). A deny from any hook wins over an allow from another.
+tools = "out=$(%s -I %s/lib/kith_toolfence.py) || out=%s; printf %%s \"$out\"" % (
+    shlex.quote(py3), shlex.quote(os.environ["KITH_ROOT"]),
+    shlex.quote(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                   "permissionDecisionReason": "the tool check could not run, so this call is refused"}})))
+s["hooks"]["PreToolUse"].append({"hooks": [{"type": "command", "command": tools, "timeout": 30, "onFailure": "block"}]})
 # The tool reads the owner global config (name, email, credential helpers), which sits in the closed home folder and
 # makes it fail outright when it cannot be read: point it at nothing instead.
 s.setdefault("env", {})["GIT_CONFIG_GLOBAL"] = "/dev/null"
 for k in ("KITH_WORK", "CLAUDE_ENV_FILE"):
     if os.environ.get(k):   # their workspace, for their sandboxed shell only (lib/guest-env.sh); also for a launch-json run
         s["env"][k] = os.environ[k]
+json.dump(s, open(f, "w"), indent=1)' "$runs/$$.settings.json"
+fi
+# Over the role's own settings: its `env` can't bring back what an isolated run leaves out, nor its key turn git on.
+if [[ $isolated == 1 && $harness == claude ]]; then
+  python3 -I -c '
+import json, sys
+f = sys.argv[1]
+s = json.load(open(f))
+if isinstance(s.get("env"), dict):
+    for k in ("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
+              "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"):
+        s["env"].pop(k, None)
+s["includeGitInstructions"] = False
 json.dump(s, open(f, "w"), indent=1)' "$runs/$$.settings.json"
 fi
 # The read-only kernel commands PROTOCOL tells agents to run, allowed without a prompt. Under every path the kernel
@@ -1502,7 +1580,7 @@ while IFS= read -r base; do
   done
 done < <(printf '%s\n' "$KITH" "$kith_real" "${KITH_KERNEL:-$KITH_MACHINE/cli/current/share/kith/kernel}" | awk '!seen[$0]++')
 # The way out of the guest sandbox is a request, not a prompt: asking is always allowed (the host makes the card, F11 2b).
-[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper")
+[[ $p_owner == 0 ]] && allowed+=("mcp__kithpermit__request_access" "mcp__kithpermit__report_bug" "mcp__kithpermit__ask_helper" "mcp__kithpermit__routine_add" "mcp__kithpermit__routines" "mcp__kithpermit__routine_remove")
 # Each agent carries only its own tools: the shared services it needs and is granted (kith-auth), its own mcp.json
 # for servers no one else uses, and no global skills unless capabilities.yaml says global_skills: true (or the owner is at
 # their own terminal, below). Its own skills are files it reads on demand. A broken auth.json costs the agent its
@@ -1543,10 +1621,16 @@ print(json.dumps({"mcpServers": servers}))' "${f[@]}"
 }
 # The launch JSON for kith serve, from the lists built above: dirs[] holds --add-dir pairs; the arguments are the argv to give
 # claude (none for Codex, which the host builds itself: settings and claude_args are then null).
-# Claude Code turns the Artifact tools off under the SDK and -p; every Claude run gets them, guests' included (a guest's
-# artifacts publish to the owner's claude.ai account, which is accepted).
+# Claude Code turns the Artifact tools off under the SDK and -p; every Claude run gets this, guests' included, though a
+# guest's run may not call them: they act on the owner's claude.ai account (the tool fence above refuses them).
 [[ $harness == claude ]] && export CLAUDE_CODE_ARTIFACT=1
 export KITH_OWNER=$p_owner   # the plugin's answer to "is this run the owner's": KITH_PERSON can name the owner too
+# An isolated run's process, over what the owner's shell holds: no CLAUDE.md from added folders, no git block (the variable
+# outranks the setting), no auto memory, and the plugin's own hooks loaded (the owner's settings are not read).
+if [[ $isolated == 1 ]]; then
+  export CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0 CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1 \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
+fi
 emit_launch() {
   # Only a Claude run on the agent's own model: a person's membership picks their model, and another harness names its own.
   local call_model=""
@@ -1562,7 +1646,7 @@ emit_launch() {
   local work_env=""; [[ $p_owner == 1 ]] || work_env="CLAUDE_CODE_TMPDIR KITH_WORK CLAUDE_ENV_FILE${guest_kbin:+ KITH_BIN}"
   ENV_NAMES="$(printf '%s\n' "$kith_paths_sh" | sed -n 's/^export \([A-Z_]*\)=.*/\1/p' | paste -sd' ' -) KITH_ROOT KITH_AGENT KITH_AGENT_DIR KITH_AGENT_HOME KITH_AGENT_VERSION KITH_MODEL KITH_EFFORT KITH_PROJECT KITH_PERSON KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_CORE_RUN_SOCKET KITH_ROOM KITH_ROOM_MEMBERS KITH_ROOM_PROJECTS KITH_ROOM_GEN KITH_ROOM_OWNER_ONLY KITH_VIA KITH_PROVIDER KITH_ACCOUNT KITH_ACCOUNT_ID KITH_ACCOUNT_VAR KITH_OWNER CLAUDE_CODE_ARTIFACT $backup_cfg_var $p_env_names $work_env HQ_ROOT HQ_AGENT HQ_AGENT_DIR HQ_AGENT_HOME HQ_AGENT_VERSION HQ_MODEL HQ_EFFORT HQ_PROJECT HQ_PERSON HQ_VIA" \
     ADD_DIRS=$add_dirs ALLOWED=$allowed_tools SETTINGS=$settings MCP=$(merged_mcp) PROMPT=$prompt PERM_MODE=$perm_mode NO_SLASH=$no_slash CALL_MODEL=$call_model \
-    BACKUP=$backup HARNESS=$harness KITH_LIB=$KITH/lib ENGINE_SPEC=$engine_spec \
+    BACKUP=$backup HARNESS=$harness CAP_BYPASS=$([[ $p_owner == 1 && $reads_others == 1 ]] && echo 1 || echo 0) KITH_LIB=$KITH/lib ENGINE_SPEC=$engine_spec \
     python3 -I -c '
 import json, os
 e = os.environ.get
@@ -1573,6 +1657,10 @@ env = {k: os.environ[k] for k in e("ENV_NAMES").split() if k in os.environ}
 settings = json.loads(e("SETTINGS"))
 nz = lambda k: e(k) or None
 claude = e("HARNESS") == "claude"
+# Another engine takes no settings, so the Mac-wide mode is applied here, under the same reader cap as for Claude.
+def mac_wide():
+    mode = get("permission_mode")
+    return "auto" if e("CAP_BYPASS") == "1" and mode == "bypassPermissions" else mode
 # Another engine (not claude, not codex): its table row, so the host can start it over ACP. Additive; claude and codex print
 # what they always printed.
 spec = json.loads(e("ENGINE_SPEC") or "null")
@@ -1583,7 +1671,7 @@ print(json.dumps({
     "add_dirs": [d for d in e("ADD_DIRS").split("\n") if d], "allowed_tools": [a for a in e("ALLOWED").split("\n") if a],
     "disable_slash_commands": e("NO_SLASH") == "true", "model": nz("KITH_MODEL"), "effort": nz("KITH_EFFORT"),
     "project": nz("KITH_PROJECT"), "call_model": nz("CALL_MODEL"),
-    "permission_mode": e("PERM_MODE") or (settings or {}).get("permissions", {}).get("defaultMode") or (None if claude else get("permission_mode")),
+    "permission_mode": e("PERM_MODE") or (settings or {}).get("permissions", {}).get("defaultMode") or (None if claude else mac_wide()),
     "cost_tag": {"agent": e("KITH_AGENT"), "version": e("KITH_AGENT_VERSION"), "model": nz("KITH_MODEL"), "effort": nz("KITH_EFFORT"),
                  "via": e("KITH_VIA"), "project": nz("KITH_PROJECT"), "person": nz("KITH_PERSON")},
     "claude_args": sys.argv[1:] if claude else None,
@@ -1667,7 +1755,9 @@ if [[ $launch -eq 1 ]]; then
   mcp_arg=$(merged_mcp)
 fi
 [[ $p_owner == 0 ]] && mcp_arg=$(permit_mcp)
-args=(--append-system-prompt "$prompt" "${dirs[@]}" --settings "$settings_arg" --allowedTools "${allowed[@]}")
+args=(--append-system-prompt "$prompt" "${dirs[@]}" --settings "$settings_arg")
+[[ $isolated == 0 ]] || args+=(--setting-sources "")
+args+=(--allowedTools "${allowed[@]}")
 # The owner at their own terminal gets Claude Code whole (/plugin, /mcp, their skills and MCP servers, the agent's granted
 # servers on top); only runs between agents, the host's launches and everyone else's runs go lean.
 [[ $terminal -eq 1 ]] || args+=(--strict-mcp-config)
@@ -1685,16 +1775,26 @@ if [[ -n $resume ]]; then
 fi
 if [[ $launch -eq 1 ]]; then emit_launch "${args[@]}"; exit 0; fi
 # Extra claude flags from a caller such as kith serve (e.g. --output-format json --resume <session>).
-# For anyone but the owner, permission flags in them are dropped: the membership's mode stands.
+# For anyone but the owner, permission flags in them are dropped: the membership's mode stands. An isolated run also loses
+# every flag that would add settings, plugins or folders, or continue a session: the launch decides those alone.
 if [[ -n ${KITH_CLAUDE_ARGS:-} ]]; then
   read -r -a extra <<< "$KITH_CLAUDE_ARGS"
-  if [[ $p_owner == 0 ]]; then
-    kept=(); skip=0
+  if [[ $isolated == 1 ]]; then
+    kept=(); skip=0 list=0
     for a in "${extra[@]}"; do
-      if [[ $skip == 1 ]]; then skip=0; continue; fi
+      # The words a dropped flag takes with it: its one value, or all of them for a flag that takes a list.
+      if [[ $a != -* ]]; then
+        [[ $skip == 0 && $list == 0 ]] || { skip=0; continue; }
+      fi
+      skip=0 list=0
       case $a in
-        --permission-mode) skip=1 ;;
-        --permission-mode=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions) ;;
+        --permission-mode) [[ $p_owner == 0 ]] && skip=1 || kept+=("$a") ;;
+        --permission-mode=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions)
+          [[ $p_owner == 0 ]] || kept+=("$a") ;;
+        --setting-sources|--settings|--plugin-dir|--plugin-url|--resume|-r|--session-id|--from-pr) skip=1 ;;
+        --setting-sources=*|--settings=*|--plugin-dir=*|--plugin-url=*|--resume=*|-r=*|--session-id=*|--from-pr=*) ;;
+        --continue|-c|--fork-session|--continue=*|-c=*|--fork-session=*|--add-dir=*) ;;
+        --add-dir) list=1 ;;
         *) kept+=("$a") ;;
       esac
     done
@@ -1725,7 +1825,14 @@ if [[ $harness == claude ]]; then
   if [[ -n $given ]]; then csid=$given
   elif [[ -n $resumed && $fork == 0 ]]; then csid=$resumed
   elif [[ $cont == 0 || $fork == 1 ]]; then csid=$(python3 -I -c 'import uuid; print(uuid.uuid4())'); args+=(--session-id "$csid")
+    # Which sessions an isolated run may resume (above): a new one of this run's is marked.
+    if [[ $isolated == 1 ]]; then
+      mkdir -p "$KITH_MACHINE/isolated-sessions" && : > "$KITH_MACHINE/isolated-sessions/$csid" \
+        || echo "kith: could not record session $csid" >&2
+    fi
   fi
+  # A run that isn't isolated continues a session: no isolated run resumes it again.
+  if [[ $isolated == 0 && $csid =~ ^[a-z0-9._-]+$ && $csid != . && $csid != .. ]]; then rm -f "$KITH_MACHINE/isolated-sessions/$csid"; fi
 fi
 # The conversation's writer lock (runtime-design section 4): a claude run with a known session id starts under kith-stub, which
 # takes <machine>/core/locks/<id> and keeps it until claude exits, whether or not a core answers. It runs claude as its child

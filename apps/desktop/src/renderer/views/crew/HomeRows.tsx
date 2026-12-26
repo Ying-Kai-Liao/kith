@@ -38,7 +38,7 @@ export function useHomeLines(stores: BotStore[], asks: number): HomeLines {
     .sort((a, b) => b.at - a.at)
     .map((p) => p.name)
   const working = owned.reduce((n, s) => n + s.roster.filter((b) => isWorkingIn(b, b.id, null) || b.status === 'working').length, 0)
-  return { feed: feedLine(posters), work: workLine(working), asks }
+  return { feed: feedLine(posters, asks), work: workLine(working), asks }
 }
 
 function HomeRow({ home, line, count = 0, selected, onOpen }: { home: Home; line: string; count?: number; selected: boolean; onOpen: () => void }) {

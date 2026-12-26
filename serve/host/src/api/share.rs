@@ -397,6 +397,10 @@ async fn share_agent_inner(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     hub.store.set_person_agents(&person, &mirror)?;
     hub.store.set_person_made(&person, &made)?;
+    // Shared by the owner: an earlier invite's cancel no longer takes these back.
+    let ids = crate::remote::core_revokes::held_under(&person).await;
+    let shared: Vec<&str> = want.keys().map(String::as_str).collect();
+    hub.store.end_invite_claims(&ids, Some(&shared))?;
     hub.auth_changed();
     // With no live binding the card carries an invite for this account: the person's own open one, else a new one.
     let bound_now = hub.store.membership_of_user(user).is_some_and(|m| m.person_id == person);
@@ -472,7 +476,7 @@ pub(super) async fn after_access_change(hub: &Arc<Hub>, person: &str) {
     let bound = hub.store.memberships().is_ok_and(|ms| ms.iter().any(|m| m.person_id == person));
     if row.agents.is_empty() && !bound {
         for invite in hub.store.open_bound_invites_of(person, now_ms()) {
-            if let Err(e) = super::people::revoke_invite(hub, &invite).await {
+            if let Err(e) = super::invite_undo::revoke_invite(hub, &invite).await {
                 tracing::warn!(error = format!("{e:#}"), person, "couldn't revoke an invite nobody can use");
             }
         }

@@ -32,7 +32,7 @@ pub mod botguests;
 #[cfg(test)]
 #[cfg(unix)]
 mod botguests_props;
-mod bots;
+pub(crate) mod bots;
 mod calls;
 mod cards;
 #[cfg(test)]
@@ -51,6 +51,13 @@ pub(crate) mod files;
 #[cfg(test)]
 mod files_tests;
 mod folders;
+mod guest_routines;
+// Unix-only until W22b: a real core daemon holds authority.
+#[cfg(test)]
+mod guest_files_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod guest_routines_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -61,9 +68,10 @@ pub(crate) mod invite_preview;
 mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
+pub(crate) mod invite_undo;
 mod kith_info;
 mod kith_new;
-mod kith_schedules;
+pub(crate) mod kith_schedules;
 pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;
@@ -89,6 +97,8 @@ mod peers_tests;
 #[cfg(test)]
 mod invite_proof_tests;
 #[cfg(test)]
+mod invite_undo_tests;
+#[cfg(test)]
 mod leave_tests;
 pub(crate) mod people;
 #[cfg(test)]
@@ -101,6 +111,8 @@ mod person_agents_tests;
 mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
+#[cfg(test)]
+mod push_tests;
 mod remote;
 #[cfg(test)]
 mod share_tests;
@@ -113,6 +125,8 @@ pub(crate) mod rig;
 pub mod roles;
 pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+#[cfg(test)]
+mod catch_up_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod group_project_tests;
@@ -142,12 +156,18 @@ mod room_hold_tests;
 mod room_invite_tests;
 mod room_member;
 #[cfg(test)]
+mod room_member_controls_tests;
+#[cfg(test)]
 mod room_member_tests;
 mod room_people;
 #[cfg(test)]
 mod room_people_tests;
 #[cfg(test)]
 mod room_pointer_tests;
+#[cfg(test)]
+mod room_roles_tests;
+#[cfg(test)]
+mod upload_errors_tests;
 #[cfg(test)]
 mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).
@@ -448,6 +468,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match my_accounts::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match guest_routines::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

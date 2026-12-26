@@ -12,6 +12,7 @@ mod m0015_person_handles;
 mod m0016_helper_since;
 mod m0017_person_budget;
 mod m0018_own_accounts;
+mod m0019_routines;
 
 pub(super) const STEPS: &[Migration] = &[
     m0010_authority_read::MIGRATION,
@@ -23,4 +24,5 @@ pub(super) const STEPS: &[Migration] = &[
     m0016_helper_since::MIGRATION,
     m0017_person_budget::MIGRATION,
     m0018_own_accounts::MIGRATION,
+    m0019_routines::MIGRATION,
 ];

@@ -22,6 +22,15 @@ final class AccessStore {
     /// The merged rules (`agentRules`); nil on a host that doesn't answer it, and the page falls back to `allowed`.
     private(set) var rules: [HostContract.AgentRule]?
     private(set) var people: AgentPeople?
+    /// Whether `agentPeople` has answered or failed. Until then an empty ledger doesn't mean "only you".
+    private(set) var peopleRead = false
+    /// Names for the people the agent is shared with who have no ledger row to carry one.
+    private(set) var hostPeople: [HostPerson] = []
+    /// False once the host has answered that it can't add a website (an older host).
+    private(set) var canAddSite = true
+    private(set) var addingSite = false
+    /// "Couldn't remove example.org. Try again.": the Websites section says it, never the host's own words.
+    private(set) var siteError: String?
     /// Remove calls on their way: "key/<profile>" or "grant/<key>"; their rows are disabled.
     private(set) var removing: Set<String> = []
     private(set) var removeError: String?
@@ -55,6 +64,7 @@ final class AccessStore {
         #if DEBUG
         if DemoAccess.active(agent) {
             keys = .loaded(DemoAccess.keys); ledger = .loaded(DemoAccess.grants); people = DemoAccess.people
+            hostPeople = []; peopleRead = true
             allowed = .loaded(DemoAccess.allowed); rules = DemoAccess.rules
             return
         }
@@ -114,13 +124,67 @@ final class AccessStore {
         do {
             let c = try await client()
             ledger = .loaded(try await c.accessLedger(agent: agent).grants)
-            // Spend is a nicety: without it a person shows no budget line.
-            people = try? await c.agentPeople(agent)
+            // A failure keeps what was read before; without it a person shows no budget line.
+            if let answer = try? await c.agentPeople(agent) {
+                let named = Set(persons(with: answer).filter { $0.name != $0.id }.map(\.id))
+                if !AccessTab.shared(answer).allSatisfy(named.contains), let all = try? await c.people() { hostPeople = all }
+                people = answer
+            }
+            peopleRead = true
         } catch where AccessTab.isUnavailable(error) {
             ledger = .hidden
         } catch {
             if case .loaded = ledger {} else { ledger = .failed(error.localizedDescription) }
         }
+    }
+
+    // MARK: people and websites
+
+    private func persons(with people: AgentPeople?) -> [AccessTab.Person] {
+        guard case .loaded(let grants) = ledger else { return [] }
+        return AccessTab.people(grants, shared: AccessTab.shared(people)) { id in
+            hostPeople.first { $0.personId == id }?.name
+        }
+    }
+
+    /// The People section and card; nil while it isn't known whether anyone has the agent.
+    var persons: [AccessTab.Person]? {
+        guard case .loaded = ledger else { return nil }
+        let list = persons(with: people)
+        return list.isEmpty && !peopleRead ? nil : list
+    }
+
+    /// Adds a website for everyone the agent is shared with. Returns nil when the sheet is done with (added, or this
+    /// host can't add, which hides the row), else what the sheet says. A second call while one is on its way does
+    /// nothing.
+    func addSite(_ host: String) async -> String? {
+        guard !addingSite else { return nil }
+        addingSite = true
+        siteError = nil
+        defer { addingSite = false }
+        #if DEBUG
+        if DemoAccess.active(agent) {
+            show(AccessGrant(key: "domain:\(agent):*:\(host)", kind: "domain", agent: agent, person: "*", target: host, approvedBy: "owner"))
+            return nil
+        }
+        #endif
+        do {
+            let answer = try await client().addGuestSite(agent: agent, host: host)
+            if let row = answer.added { show(row) }
+        } catch where AccessTab.isUnavailable(error) {
+            canAddSite = false
+            return nil
+        } catch {
+            return Websites.couldNotAdd(host)
+        }
+        // The row is already up; the reread only brings it in line with the host, so the sheet doesn't wait for it.
+        Task { await loadLedger() }
+        return nil
+    }
+
+    private func show(_ row: AccessGrant) {
+        guard case .loaded(let grants) = ledger else { return }
+        ledger = .loaded(grants.filter { $0.key != row.key } + [row])
     }
 
     func revoke(_ key: KeyRecord) async {
@@ -190,13 +254,22 @@ final class AccessStore {
     func remove(_ grant: AccessGrant) async {
         let token = "grant/" + grant.key
         guard removing.insert(token).inserted else { return }
-        removeError = nil
+        let website = AccessTab.isWebsite(grant)
+        if website { siteError = nil } else { removeError = nil }
         defer { removing.remove(token) }
+        #if DEBUG
+        if DemoAccess.active(agent) {
+            if case .loaded(let grants) = ledger { ledger = .loaded(grants.filter { $0.key != grant.key }) }
+            return
+        }
+        #endif
         do {
             try await client().removeGrant(grant)
             await loadLedger()
+        } catch where website && AccessTab.isNotFound(error) {
+            await loadLedger()
         } catch {
-            removeError = error.localizedDescription
+            if website { siteError = Websites.couldNotRemove(grant.target) } else { removeError = error.localizedDescription }
         }
     }
 }
@@ -217,6 +290,8 @@ enum DemoAccess {
         AccessGrant(key: "g1", kind: "read", agent: "coder", person: "sam", name: "Sam", target: "~/docs", since: 1_760_000_000_000),
         AccessGrant(key: "g2", kind: "domain", agent: "coder", person: "sam", name: "Sam", target: "pypi.org"),
         AccessGrant(key: "g3", kind: "write", agent: "coder", person: "jo", name: "Jo", target: "~/notes"),
+        AccessGrant(key: "g4", kind: "domain", agent: "coder", person: "*", target: "registry.example.com", approvedBy: "package"),
+        AccessGrant(key: "g5", kind: "domain", agent: "coder", person: "*", target: "docs.example.org", approvedBy: "owner"),
     ]
     static let allowed = AllowedList(allowed: [
         AllowedRule(id: "a1b2c3d4", rule: "Bash(ls /tmp)", reason: "[Data Exfiltration]",

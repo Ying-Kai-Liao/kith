@@ -69,7 +69,8 @@ pub(super) fn program() -> Option<PathBuf> {
     String::from_utf8_lossy(&out.stdout).contains(&format!("\"{TOKEN}\"")).then_some(program)
 }
 
-/// The job as its agent's `jobs.json` has it (the turn's settings win over it in the launch), else just its id.
+/// The job as its agent's `jobs.json` has it (the turn's settings win over it in the launch), else just its id, with
+/// the share number a person's id carries: what the run sends is still checked against that share.
 fn job_of(folders: &Paths, agent: &str, id: &str) -> Value {
     let own = folders.agents.join(agent);
     let file = if own.join("role").is_dir() { own } else { folders.state.join("agents").join(agent) }.join("jobs.json");
@@ -82,7 +83,10 @@ fn job_of(folders: &Paths, agent: &str, id: &str) -> Value {
             j.remove("task");
             Value::Object(j)
         }
-        _ => json!({"id": id}),
+        _ => match kith_kernel::launch::sched_turn::filed_parts(id) {
+            Some((share, _)) => json!({"id": id, "share": share}),
+            None => json!({"id": id}),
+        },
     }
 }
 
@@ -99,7 +103,7 @@ fn open_log(folders: &Paths, agent: &str, job: &str) -> std::io::Result<(std::fs
 
 /// The run's origin as `kith-sched`'s `run_env` made it: the call key and chat of the person's app chat with the agent, and the
 /// run's outbox (not for the owner with no app chat: what they send goes where it always went). A guest with no chat has an
-/// outbox too, so what the run sends is dropped, never the owner's.
+/// outbox too: the chat is made when the run sends something (`deliver`), and it is never the owner's.
 fn origin_of(
     hub: &Hub,
     agent: &str,

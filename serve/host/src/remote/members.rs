@@ -36,6 +36,10 @@ pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>)
     // Every pass, whatever changed (or whether the cloud lists memberships at all): a request of a person with no
     // membership here is dead.
     super::cloud::deny_without_membership(hub).await;
+    // The host's 5-minute state pull is the sweep of invites that ran out unused; beside the pull, which it never holds up.
+    if let Some(shared) = hub.shared() {
+        tokio::spawn(async move { crate::api::invite_undo::sweep_expired(&shared).await });
+    }
     if listed.is_none() {
         return Ok(());
     }
@@ -309,8 +313,12 @@ pub async fn auth_people_now(bin: &Path) -> Result<Vec<AuthPerson>> {
 /// removed with `kith-auth member` shows in the one sync reader of it, `roles::event_for`. kith-auth wins: a person
 /// kith-auth no longer lists holds nothing. A revoked person's copy is left as it stands (their rows stand for the
 /// undo, and a revoke already cuts them off whatever the copy says). Only called with a list kith-auth really gave.
-pub fn mirror_agents(store: &Store, auth: &[AuthPerson]) {
-    let Ok(stored) = store.people() else { return };
+///
+/// Returns the people whose copy it changed: the caller tells their open apps to read again (`people::resync_each`),
+/// after it lets go of `AUTH_WRITES`. A write that failed is not returned, or every look would tell them again.
+pub fn mirror_agents(store: &Store, auth: &[AuthPerson]) -> Vec<String> {
+    let mut changed = Vec::new();
+    let Ok(stored) = store.people() else { return changed };
     for row in stored {
         let want: std::collections::BTreeMap<String, String> = match auth.iter().find(|a| a.id == row.person_id) {
             Some(a) if a.revoked_at.is_some() => continue,
@@ -320,27 +328,34 @@ pub fn mirror_agents(store: &Store, auth: &[AuthPerson]) {
             Some(a) => a.agents.iter().map(|r| (r.agent.clone(), r.role.clone())).collect(),
             None => std::collections::BTreeMap::new(),
         };
-        if want != row.agents
-            && let Err(e) = store.set_person_agents(&row.person_id, &want)
-        {
-            tracing::warn!(error = format!("{e:#}"), person = row.person_id, "couldn't mirror kith-auth's agents");
+        if want == row.agents {
+            continue;
+        }
+        match store.set_person_agents(&row.person_id, &want) {
+            Ok(()) => changed.push(row.person_id),
+            Err(e) => {
+                tracing::warn!(error = format!("{e:#}"), person = row.person_id, "couldn't mirror kith-auth's agents");
+            }
         }
     }
+    changed
 }
 
 /// Reads kith-auth and mirrors it (see [`mirror_agents`]); a failed read changes nothing. Read and write happen under
 /// `AUTH_WRITES`, as every other change of kith-auth's rows and this copy does: otherwise a `setPersonAccess` landing
-/// between the read and the write would be overwritten by the older list.
+/// between the read and the write would be overwritten by the older list. Then, with the lock let go, those whose copy
+/// changed are told to read again.
 pub async fn refresh_mirror(hub: &Hub) {
     let Some(bin) = account::bin().await else { return };
-    let _w = crate::api::people::AUTH_WRITES.lock().await;
-    if let Ok(auth) = auth_people_now(&bin).await {
-        mirror_agents(&hub.store, &auth);
-    }
+    let changed = {
+        let _w = crate::api::people::AUTH_WRITES.lock().await;
+        auth_people_now(&bin).await.map(|auth| mirror_agents(&hub.store, &auth)).unwrap_or_default()
+    };
+    crate::api::people::resync_each(hub, &changed).await;
 }
 
 /// How often the mirror is brought back in step with kith-auth, for a change made with the CLI. A member removed there
-/// can hear events of their own chat for this long at most.
+/// can hear events of their own chat, and keep it listed, for this long at most.
 const MIRROR_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub fn start_mirror(hub: &std::sync::Arc<Hub>) {

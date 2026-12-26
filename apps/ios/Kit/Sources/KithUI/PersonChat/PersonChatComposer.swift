@@ -75,7 +75,7 @@ struct PersonChatComposer: View {
             }
         } label: {
             Image(systemName: "at").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.muted)
-                .frame(width: 36, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("Mention an agent"))
@@ -87,7 +87,7 @@ struct PersonChatComposer: View {
             Button(shareTitle ?? "", systemImage: "person.badge.plus", action: onShare)
         } label: {
             Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.muted)
-                .frame(width: 36, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("More"))
@@ -114,33 +114,37 @@ struct PersonChatComposer: View {
     }
 
     private var box: some View {
-        HStack(alignment: .bottom, spacing: 4) {
-            if shareTitle != nil { plusMenu }
-            if !agents.isEmpty { mentionMenu }
-            TextField(placeholder, text: $text, axis: .vertical)
+        VStack(spacing: 0) {
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(Palette.muted), axis: .vertical)
                 .kithText(.body)
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1...6)
                 .padding(.vertical, 8)
-                .padding(.leading, 12)
+                .padding(.horizontal, 12)
                 .focused(focus)
-            if remaining <= 200 {
-                Text("\(max(remaining, 0)) left").kithText(.secondary)
-                    .foregroundStyle(remaining < 0 ? Palette.danger : Palette.muted)
-                    .padding(.bottom, 14)
-            }
-            if !blank {
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.background)
-                        .frame(width: 44, height: 44)
-                        .background(Palette.ink, in: Circle())
-                        .contentShape(Circle())
+            HStack(spacing: 4) {
+                if shareTitle != nil { plusMenu }
+                if !agents.isEmpty { mentionMenu }
+                Spacer(minLength: 0)
+                if remaining <= 200 {
+                    Text(remaining < 0 ? "\(-remaining) over limit" : "\(remaining) left").kithText(.secondary)
+                        .foregroundStyle(remaining < 0 ? Palette.danger : Palette.muted)
+                        .padding(.trailing, 6)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .opacity(canSend ? 1 : 0.4)
-                .accessibilityLabel(Text("Send"))
+                if !blank {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.background)
+                            .frame(width: 44, height: 44)
+                            .background(Palette.ink, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .opacity(canSend ? 1 : 0.4)
+                    .accessibilityLabel(Text("Send"))
+                }
             }
+            .padding(.bottom, !blank || shareTitle != nil || !agents.isEmpty ? 5 : 0)
         }
         .padding(.horizontal, 5)
         .frame(minHeight: KithSize.chatBoxHeight)

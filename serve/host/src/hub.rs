@@ -448,6 +448,15 @@ impl Hub {
     pub fn delete_bot(&self, id: &str) -> Result<()> {
         self.routines.disable_bot(&self.store, id)?;
         crate::chat::group::stop(self, id);
+        // Who may lose a group's project by this: the people of the room going, or of each room this agent is in. Read
+        // while their stays are there; they are told once the access is gone.
+        let mut seated = Vec::new();
+        for row in self.store.bots()? {
+            let group = &row.config;
+            if !row.deleted && group.is_group() && (group.id == id || group.members.iter().any(|m| m == id)) {
+                seated.extend(self.store.room_open_people(&group.id));
+            }
+        }
         self.store.drop_room(id)?;
         // Secrets of this room (if a group), and any this bot sent or was handed in another room (if a member).
         crate::cards::room_secret::end(self, Some(id), None);
@@ -459,6 +468,8 @@ impl Hub {
             let _ =
                 self.events.send(json!({"type": "bot", "rev": rev, "bot": {"id": id, "deleted": true, "rev": rev}}));
         }
+        // A room it led has no lead now: the lead is stored by agent name.
+        crate::team::scope::clear_gone_leads(self);
         // Its shared files are unreachable once the bot is deleted.
         // The owner's own Delete also takes a host-native row's old memory files and its export bundle (C5 itself
         // deletes nothing).
@@ -491,6 +502,8 @@ impl Hub {
                 self.emit_bot(&group.id);
             }
         }
+        // The row is deleted and the members saved: a run of theirs in a project they lost ends.
+        self.recheck_project_access(&seated);
         Ok(())
     }
 
@@ -1082,13 +1095,8 @@ impl Hub {
         }
     }
 
-    /// Any person's phone app is connected (a chat alert is held while one is: it shows the chat itself).
-    pub fn phone_connected(&self) -> bool {
-        !self.phone_clients.locked().is_empty()
-    }
-
-    /// This person's own phone app is connected. A call rings only its person's devices, so another person's open
-    /// app must not hold it back.
+    /// This person's own phone app is connected. A chat alert for them is held while it is (the app shows the chat
+    /// itself); another person's open app holds nothing of theirs. A call rings anyway.
     pub fn phone_connected_for(&self, person: Option<&str>) -> bool {
         self.phone_clients.locked().contains_key(&person.map(str::to_owned))
     }

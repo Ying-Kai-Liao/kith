@@ -145,3 +145,67 @@ test('a contact I was added by (invitee) shares and undoes exactly like one I ad
   assert.equal(sent.length, 2)
   assert.equal(model.phase.kind, 'shared')
 })
+
+type Switches = { routines?: Error; accounts?: Error }
+function switchRig(fail: Switches, after: { on: boolean } = { on: false }) {
+  const calls: string[] = []
+  let shares = 0
+  const deps: ShareDeps = {
+    shareAgent: async () => (shares++, { personId: 'ben', card: 'sc_x', sent: true }),
+    unrevokePerson: async () => {}, contacts: async () => [], undoEnd: async () => {},
+    setGuestRoutines: async (a, p, on) => { calls.push(`routines ${a} ${p} ${on}`); if (fail.routines) throw fail.routines },
+    guestRoutines: async () => ({ shares: [{ agent: 'designer', person: 'ben', on: after.on }] }),
+    setGuestAccounts: async (a, p, on) => { calls.push(`accounts ${a} ${p} ${on}`); if (fail.accounts) throw fail.accounts },
+  }
+  const model = new ShareModel(deps, 'user_ben', ['designer'])
+  model.setRoutines(true)
+  model.setOwnAccounts(true)
+  return { model, calls, shares: () => shares }
+}
+const failedOf = (m: ShareModel) => m.phase.kind === 'shared' ? [!!m.phase.routinesFailed, !!m.phase.accountsFailed] : null
+const no = () => Object.assign(new Error('no'), { status: 400 })
+
+test('both switches are set after the share', async () => {
+  const { model, calls } = switchRig({})
+  await model.share()
+  assert.deepEqual(calls, ['routines designer ben true', 'accounts designer ben true'])
+  assert.deepEqual(failedOf(model), [false, false])
+  assert.equal(model.routines, true)
+})
+
+test('one failing switch does not stop the other, and the failed one goes back to off', async () => {
+  for (const [fail, want] of [[{ routines: no() }, [true, false]], [{ accounts: no() }, [false, true]], [{ routines: no(), accounts: no() }, [true, true]]] as const) {
+    const { model, calls } = switchRig(fail)
+    await model.share()
+    assert.equal(calls.length, 2)
+    assert.deepEqual(failedOf(model), want)
+    assert.equal(model.routines, !want[0])
+    assert.equal(model.ownAccounts, !want[1])
+  }
+})
+
+test('a routines set with no reply that did take is not a failure', async () => {
+  const { model } = switchRig({ routines: Object.assign(new Error('timeout'), { status: 0 }) }, { on: true })
+  await model.share()
+  assert.deepEqual(failedOf(model), [false, false])
+})
+
+test('trying the accounts switch again after it failed sets only the switch', async () => {
+  const fail: Switches = { accounts: no() }
+  const { model, calls, shares } = switchRig(fail)
+  await model.share()
+  delete fail.accounts
+  calls.length = 0
+  model.setOwnAccounts(true)
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(calls, ['accounts designer ben true'])
+  assert.equal(shares(), 1)
+  assert.deepEqual(failedOf(model), [false, false])
+})
+
+test('routines turned on from the row after a failure drops the line about it', async () => {
+  const { model } = switchRig({ routines: no() })
+  await model.share()
+  model.routinesTook()
+  assert.deepEqual(failedOf(model), [false, false])
+})

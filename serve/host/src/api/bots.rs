@@ -16,6 +16,50 @@ fn lane_conversation(hub: &Hub, lane: &Lane) -> Value {
     hub.store.newest_conversation(lane).map_or(Value::Null, |c| crate::chat::group::conversation_view(hub, &c))
 }
 
+/// Takes back the user message `e` when it still waits for its turn (the owner's `unsend`, and a person's own in a room,
+/// `room_post::unsend`); the entry as it stands after. A message already taken back is fine.
+pub(crate) async fn take_back(hub: &Arc<Hub>, e: &crate::store::Entry) -> Result<crate::store::Entry> {
+    let unsent = e.data["status"] == "cancelled"
+        || (e.data["status"] == "queued"
+            && (hub.unsend(&e.bot_id, &e.id).await? || crate::cards::resume::unsend_waiting(hub, e).await));
+    if !unsent {
+        bail!("This message already went to the bot. Stop ends its turn.");
+    }
+    hub.store.entry(&e.id).ok_or_else(|| anyhow!("unknown message"))
+}
+
+/// How long after it was written the author of a sent group-room message may still unsend it (Kai, 2026-12-24: about ten
+/// minutes). Apps read it as `createdAt + 600 s` from the contract. Queued and cancelled messages are not bound by it.
+pub const ROOM_UNSEND_WINDOW_SECS: i64 = 600;
+
+/// Unsends a message of a group room that was already sent (a room post is written "sent" at once): within
+/// [`ROOM_UNSEND_WINDOW_SECS`] of `created_at` its content is removed from the stored row, which stays as a tombstone
+/// (`status: "unsent"`, the sender kept) so every way it is served, and the text agents are given next, shows "Message
+/// unsent". What an agent already read stays with it: no turn, session or memory is touched. Replies in its thread stay,
+/// and the uploads it carried stay on disk (other messages may name them). Unsent already is fine; any other state is
+/// the queued path's ([`take_back`]). The caller has checked whose message it is.
+pub(crate) fn unsend_sent(hub: &Hub, e: &crate::store::Entry) -> Result<crate::store::Entry> {
+    let e = hub.store.entry(&e.id).ok_or_else(|| anyhow!("unknown message"))?;
+    match e.data["status"].as_str() {
+        Some("unsent") => Ok(e),
+        Some("sent") => {
+            if now_ms() - e.created_at > ROOM_UNSEND_WINDOW_SECS * 1000 {
+                return Err(crate::api::UserError("It's too late to unsend this message.".to_owned()).into());
+            }
+            let mut data = e.data.clone();
+            if let Some(o) = data.as_object_mut() {
+                for key in ["attachments", "pasted", "reactions", "via"] {
+                    o.remove(key);
+                }
+            }
+            data["text"] = "".into();
+            data["status"] = "unsent".into();
+            hub.set_entry(&e.id, &data).ok_or_else(|| anyhow!("couldn't unsend the message"))
+        }
+        _ => bail!("This message already went to the bot. Stop ends its turn."),
+    }
+}
+
 pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     // An invited person in a group room (set by `member_call` alone): the room's rules read and write for them, never
     // the owner's arms below.
@@ -26,7 +70,12 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             "thread" => Some(room_post::thread(hub, person, &b).await?),
             "send" => Some(room_post::send(hub, person, &b).await?),
             "react" => Some(room_post::react(hub, person, &b).await?),
+            "stop" => Some(room_post::stop(hub, person, &b).await?),
+            "unsend" => Some(room_post::unsend(hub, person, &b).await?),
+            "markRead" => Some(room_post::mark_read(hub, person, &b).await?),
             "readUpload" => Some(room_post::read_upload(hub, person, &b).await?),
+            // The room's own call, never the owner's arm below: it summarises what this person may read and nothing more.
+            "catchUp" => Some(crate::chat::catch_up::call(hub, Some(person), &b).await?),
             // Only the room check is theirs; the chunk is written below, under their quota (`asMember`).
             "upload" => {
                 room_post::may_upload(hub, person, &b).await?;
@@ -56,6 +105,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             str_arg(&b, "id")?,
             b["rotate"].as_bool().unwrap_or(false),
         )?,
+        // The owner's own catch-up of a room (a member's is answered above, from their stay).
+        "catchUp" => crate::chat::catch_up::call(hub, None, &b).await?,
         "chatCall" => {
             let (bot, name) = (str_arg(&b, "botId")?, str_arg(&b, "name")?);
             if name == "call_person" {
@@ -279,6 +330,25 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             // A group has no agent of its own to queue behind: its message is simply sent.
             let status = if row.config.is_group() { "sent" } else { "queued" };
             let mut data = json!({"text": text, "clientNonce": nonce, "status": status, "attachments": attachments});
+            // Explicit follow-ups bypass the automatic router. Only an owner's own typed message
+            // can correct a turn, and the actor rechecks its id after the message reaches the queue.
+            let explicit_queue = b["queueOnly"] == true;
+            let steer = b["steerEntryId"].as_str();
+            if let Some(id) = steer {
+                ensure!(
+                    !explicit_queue
+                        && !id.is_empty()
+                        && b["asMember"].is_null()
+                        && row.config.person.is_none()
+                        && !row.config.is_group()
+                        && !call
+                        && !starts_task
+                        && !waits
+                        && start_in.is_none(),
+                    "This turn cannot be steered. Send a follow-up instead."
+                );
+                data["steerEntryId"] = json!(id);
+            }
             if call {
                 data["via"] = "call".into();
             }
@@ -362,7 +432,15 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 let budget = crate::chat::group::budget_of(b["budget"].as_i64());
                 crate::chat::group::start(hub, &lane, budget, b["asMember"].as_str().unwrap_or("owner"), &e.id)?;
             } else {
-                hub.send_cmd(bot, Cmd::Send { lane: turn_lane, entry_id: e.id.clone(), text: prompt, route: true })?;
+                hub.send_cmd(
+                    bot,
+                    Cmd::Send {
+                        lane: turn_lane,
+                        entry_id: e.id.clone(),
+                        text: prompt,
+                        route: !explicit_queue && steer.is_none(),
+                    },
+                )?;
             }
             json!({"entry": e})
         }
@@ -432,13 +510,17 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let (bot, entry_id) = (str_arg(&b, "botId")?, str_arg(&b, "entryId")?);
             let e = hub.store.entry(entry_id).filter(|e| e.bot_id == bot && e.kind == EntryKind::User.as_str());
             let e = e.ok_or_else(|| anyhow!("unknown message"))?;
-            let unsent = e.data["status"] == "cancelled"
-                || (e.data["status"] == "queued"
-                    && (hub.unsend(bot, entry_id).await? || crate::cards::resume::unsend_waiting(hub, &e).await));
-            if !unsent {
-                bail!("This message already went to the bot. Stop ends its turn.");
+            // A sent message exists only in a group room; there the owner may unsend their own (no person or bot sender)
+            // for a while. Everywhere else the owner's unsend is queued-only, as before.
+            let sent = matches!(e.data["status"].as_str(), Some("sent" | "unsent"));
+            if sent && crate::chat::room_post::is_room(&hub.store, bot) {
+                ensure!(
+                    e.data["sender"]["person"].is_null() && e.data["sender"]["botId"].is_null(),
+                    "That isn't your message."
+                );
+                return Ok(ControlFlow::Break(json!({"entry": unsend_sent(hub, &e)?})));
             }
-            json!({"entry": hub.store.entry(entry_id)})
+            json!({"entry": take_back(hub, &e).await?})
         }
         "newSession" => {
             hub.send_cmd(str_arg(&b, "botId")?, Cmd::NewSession)?;

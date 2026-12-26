@@ -671,7 +671,7 @@ impl CallSpec {
 
 /// Method names that name their chat through an entry, not a `botId`.
 fn by_entry(m: &str) -> bool {
-    matches!(m, "respondPermission" | "react" | "editHandoff" | "keepConversation")
+    matches!(m, "respondPermission" | "react" | "editHandoff" | "keepConversation" | "readFile")
 }
 
 fn nothing_to_check(m: &str) -> bool {
@@ -682,6 +682,9 @@ fn nothing_to_check(m: &str) -> bool {
             | "linkCode"
             | "scheduleMessages"
             | "startChat"
+            // The caller's own device row only, by its key (`api/remote.rs`).
+            | "registerDevice"
+            | "unregisterDevice"
             | "callAccept"
             | "callDecline"
             | "callGreet"
@@ -1332,6 +1335,8 @@ fn event_value(e: &EventSpec, ids: &Ids, hub: &Hub) -> Value {
             let owner = [json!("p1"), json!("p2"), json!(7)][e.key].clone();
             json!({"type": "botUpdated", "bot": {"id": chat, "ownerPerson": owner}})
         }
+        // 1 and 2: one that names people, sent when their agents change.
+        "resync" if e.key > 0 => json!({"type": "resync", "rev": 1, "persons": ([["p1"], ["p2"]][e.key - 1])}),
         t => json!({"type": t, "rev": 1}),
     }
 }
@@ -1350,6 +1355,17 @@ fn events_reach_only_the_person_they_are_about() {
                 prop_assert!(out.is_none(), "a secret card reached a person: {out:?}");
             }
             let ty = EVENT_TYPES[e.kind];
+            // A resync that names people reaches those alone, without the names; one that names none reaches anyone.
+            if ty == "resync" {
+                let want = match ev["persons"].as_array() {
+                    None => Some(ev.clone()),
+                    Some(named) => who
+                        .filter(|p| named.iter().any(|n| n.as_str() == Some(p)))
+                        .map(|_| json!({"type": "resync", "rev": 1})),
+                };
+                prop_assert_eq!(out, want);
+                return Ok(());
+            }
             let chat = ids.bots.get(e.bot).unwrap_or(&ids.ghost);
             // The chat an entry event is about is `botId`, else `bot_id` (what the code reads; a non-string `botId` falls through).
             let about = matches!(ty, "bot" | "entry").then_some(chat.as_str());
@@ -1357,10 +1373,10 @@ fn events_reach_only_the_person_they_are_about() {
             match (who, out) {
                 (Some(p), Some(v)) => {
                     // (5) A person's event is about their own chat, of an agent the host still lists for them.
-                    prop_assert!(["bot", "entry", "resync", "botUpdated"].contains(&ty), "{ty} reached {p}");
+                    prop_assert!(["bot", "entry", "botUpdated"].contains(&ty), "{ty} reached {p}");
                     if ty == "botUpdated" {
                         prop_assert_eq!(v["bot"]["ownerPerson"].as_str(), Some(p), "a bot's update reached a stranger");
-                    } else if ty != "resync" {
+                    } else {
                         let row = row.ok_or_else(|| fail("event about an unknown chat reached a person"))?;
                         let i = PEOPLE.iter().position(|x| *x == p).unwrap();
                         let role = |a: usize| sc.people[i].as_ref().map_or(0, |s| s.agents[a]);
@@ -1591,6 +1607,8 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "deleteBot",
         "createInvite",
         "people",
+        "addGuestSite",
+        "removeGrant",
     ] {
         assert!(!roles::bot_may(m), "{m} must not be a bot's");
     }

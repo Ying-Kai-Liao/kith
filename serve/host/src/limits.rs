@@ -14,6 +14,7 @@ use crate::hub::Hub;
 use crate::remote::push::{self, AlertKind};
 use crate::store::{BotConfig, Entry, EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
+use chrono::{Datelike, Months, NaiveDate};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -229,6 +230,73 @@ pub async fn over(agent: &str) -> Option<Value> {
     (state["over"] == true).then_some(state)
 }
 
+/// Why a person's own background run (a room catch-up) may not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spend {
+    /// Their budget on the agent, or their limit over all their agents, is used up this month.
+    Over,
+    /// A limit or what they spent could not be read: not "no limit", so the run does not start.
+    Unreadable,
+}
+
+/// Dollars as the kernel prints them: a number, or text of one; `None` for no limit (null or empty). Anything else, a
+/// negative or a value that is not finite, can not be read (`Err`).
+fn amount(v: &Value) -> Result<Option<f64>, ()> {
+    let n = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if s.trim().is_empty() => return Ok(None),
+        Value::String(s) => s.trim().parse::<f64>().map_err(drop)?,
+        Value::Number(n) => n.as_f64().ok_or(())?,
+        _ => return Err(()),
+    };
+    if n.is_finite() && n >= 0.0 { Ok(Some(n)) } else { Err(()) }
+}
+
+/// What `person` (under any of `ids`) is answered for `agent` in `room`: the core's `people.resolve` with the room,
+/// where a person who only has a place in the room carries the budget the owner gave with it (`cost members` leaves
+/// room grants out, so they would look unlimited); the file's answer when the core is not the authority.
+async fn budget_bundle(person: &str, agent: &str, room: &str) -> Option<Value> {
+    if !crate::api::authority::switched_now() {
+        return crate::api::roles::resolve(person, agent).await;
+    }
+    let params = json!({"person": person, "agent": agent, "room": room, "dies": true, "viaSwitch": true});
+    let said = crate::api::authority::owner_call("people.resolve", params, true).await.ok()?;
+    said["allowed"].is_boolean().then_some(said)
+}
+
+/// Whether `person` may start a run of `agent` for themselves in `room` under the limits a turn of theirs would meet
+/// (`launch/plan.rs`): their budget on the agent and their limit over all their agents (`launch/person_cap.rs`), both
+/// against this month's spend over every id they have had. Asked before the run, and anything that can't be read
+/// refuses it. The owner is never asked: no limit stops them.
+pub async fn member_may_spend(person: &str, ids: &[String], agent: &str, room: &str) -> Result<(), Spend> {
+    if !valid_agent(agent) || !valid_agent(person) {
+        return Err(Spend::Unreadable);
+    }
+    let bundle = budget_bundle(person, agent, room).await.filter(|b| b["allowed"] == true).ok_or(Spend::Unreadable)?;
+    let mut who: Vec<&str> = std::iter::once(person).chain(ids.iter().map(String::as_str)).collect();
+    who.extend(bundle["was"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    if let Some(budget) = amount(&bundle["budget"]).map_err(|()| Spend::Unreadable)? {
+        let on = bundle["budget_agent"].as_str().filter(|a| !a.is_empty()).unwrap_or(agent);
+        if !valid_agent(on) {
+            return Err(Spend::Unreadable);
+        }
+        let people = kith_json(&["cost", "members", on, "--json"], CHECK).await.map_err(|_| Spend::Unreadable)?;
+        let people = people["people"].as_object().ok_or(Spend::Unreadable)?;
+        let spent: f64 = who.iter().filter_map(|id| people.get(*id)).filter_map(Value::as_f64).sum();
+        if spent >= budget {
+            return Err(Spend::Over);
+        }
+    }
+    let state = kith_json(&["cost", "person", person, "--json"], CHECK).await.map_err(|_| Spend::Unreadable)?;
+    if let Some(cap) = amount(&state["cap"]).map_err(|()| Spend::Unreadable)? {
+        let spent = state["spent"].as_f64().ok_or(Spend::Unreadable)?;
+        if spent >= cap {
+            return Err(Spend::Over);
+        }
+    }
+    Ok(())
+}
+
 /// Whether the "tell me" line for `agent` is due (once a month); marks it told.
 pub fn tell_due(agent: &str, month: &str) -> bool {
     let mut told = TOLD.locked();
@@ -339,7 +407,9 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
         }
         let spent = dollars(&people["people"][&person]);
         let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
-        let card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
+        let mut card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        add_reset_and_owner(&mut card, hub.owner_name(&agent).await, chrono::Local::now().date_naive());
         if let Some(mut open) = open_card(&hub, &lane, "person") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
@@ -369,6 +439,46 @@ fn refused_at(refused: &str) -> Option<&'static str> {
     }
 }
 
+/// The 1st of the month after `today`: when the monthly limits start again.
+fn next_month(today: NaiveDate) -> NaiveDate {
+    today.with_day(1).and_then(|first| first.checked_add_months(Months::new(1))).unwrap_or(today)
+}
+
+/// What a guest's limit card tells the apps beyond its numbers: the day the limit resets (the host's local month, a
+/// plain date) and the owner's name, left out when kith-auth has none.
+fn add_reset_and_owner(card: &mut Value, owner_name: Option<String>, today: NaiveDate) {
+    card["limit"]["resets"] = next_month(today).format("%Y-%m-%d").to_string().into();
+    if let Some(name) = owner_name {
+        card["ownerName"] = name.into();
+    }
+}
+
+/// What the chat says about a run the kernel refused (`refused`, its text). At a limit the guest reads plain words,
+/// with no person id or command; any other refusal is the kernel's own. It doesn't say the owner was asked: the card is
+/// made later, on its own task, and may not be made at all.
+pub fn refusal_notice(store: &crate::store::Store, bot: &BotConfig, refused: &str) -> String {
+    let bot_chat = bot.person.as_deref().is_some_and(|p| store.bot_guest_of_person(p).is_some());
+    notice_text(refused, bot_chat, chrono::Local::now().date_naive())
+}
+
+/// [`refusal_notice`] for a given day; `bot_chat` when the chat is a bot guest's, whose limit is not "yours".
+fn notice_text(refused: &str, bot_chat: bool, today: NaiveDate) -> String {
+    let limit = refused
+        .split_once("of their $")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|amount| amount.parse::<f64>().ok());
+    let (Some(kind), Some(limit)) = (refused_at(refused), limit) else {
+        return format!("Couldn't run this agent for you: {refused}");
+    };
+    let (limit, month) = (money(limit), today.format("%B"));
+    let used = match kind {
+        "personAll" if !bot_chat => format!("You've used your {limit} for {month}."),
+        "person" if !bot_chat => format!("You've used your {limit} for {month} with this agent."),
+        _ => format!("The {limit} limit for {month} is used up."),
+    };
+    format!("{used} It resets on {}. The owner can raise it.", next_month(today).format("%-d %B"))
+}
+
 /// A guest stopped at their limit over all their agents: the same card as a per-agent one, raising that limit.
 ///
 /// A member's bot guest spends against its parent's cap, so the card names the parent and raises the parent's cap
@@ -386,6 +496,8 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
         if cap <= 0.0 {
             return;
         }
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        let owner_name = hub.owner_name(&agent).await;
         if let Some(mut open) = open_card(&hub, &lane, "personAll") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
@@ -405,6 +517,7 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
         if let Some(bot_name) = &holder.bot {
             bot_card_words(&mut card, bot_name, &name, cap, state["month"].as_str());
         }
+        add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
         }
@@ -455,14 +568,17 @@ fn bots_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<S
         if cap <= 0.0 {
             return;
         }
+        // Asked before the look for an open card: nothing may wait between that look and the add.
+        let owner_name = hub.owner_name(&agent).await;
         if let Some(mut open) = open_card(&hub, &lane, "bots") {
             add_ids(&mut open.data, &ids);
             hub.set_entry(&open.id, &open.data);
             return;
         }
         let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
-        let card =
+        let mut card =
             bots_card(&bot.id, &agent, &person, &name, dollars(&state["spent"]), cap, state["month"].as_str(), &ids);
+        add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
         }
@@ -641,6 +757,7 @@ fn resend(hub: &Hub, bot: &str, mut entry: Entry) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn agent_names_reach_the_kernel_only_when_plain() {
@@ -791,6 +908,63 @@ mod tests {
         assert!(person_id(&json!({"personId": "../x"})).is_err());
         assert!(person_id(&json!({})).is_err());
         assert_eq!(DEFAULT_PERSON_CAP, "20");
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn a_guests_card_says_when_the_limit_resets_and_whose_it_is() {
+        let cards = [
+            guest_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("December"), &[]),
+            person_all_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("December"), &[]),
+            bots_card("b1", "house", "bot-k", "Rex", 50.2, 50.0, Some("December"), &[]),
+        ];
+        for mut card in cards {
+            add_reset_and_owner(&mut card, Some("Sam".into()), day(2026, 12, 23));
+            assert_eq!(card["limit"]["resets"], "2027-01-01");
+            assert_eq!(card["ownerName"], "Sam");
+        }
+        let mut card = guest_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("October"), &[]);
+        add_reset_and_owner(&mut card, None, day(2026, 10, 31));
+        assert_eq!(card["limit"]["resets"], "2026-11-01");
+        assert!(card.get("ownerName").is_none(), "no name, no field");
+    }
+
+    #[test]
+    fn a_guest_is_told_about_their_limit_in_their_own_words() {
+        let today = day(2026, 12, 23);
+        let all = kith_kernel::launch::person_cap::over_text("mia", 20.1, "20");
+        assert_eq!(
+            notice_text(&all, false, today),
+            "You've used your $20 for December. It resets on 1 January. The owner can raise it."
+        );
+        let one = kernel_refusal("kith: %s has used", &["mia", "20.1", "20", "video", "video", "mia"]);
+        assert_eq!(
+            notice_text(&one, false, today),
+            "You've used your $20 for December with this agent. It resets on 1 January. The owner can raise it."
+        );
+        let used_up = "The $50 limit for December is used up. It resets on 1 January. The owner can raise it.";
+        let bots = kernel_refusal("kith: your bots", &["50.2", "50", "bot-k"]);
+        assert_eq!(notice_text(&bots, false, today), used_up);
+        // A bot guest's chat is not told "your": the limit is its parent's.
+        let parent = kith_kernel::launch::person_cap::over_text("sam", 50.2, "50");
+        assert_eq!(notice_text(&parent, true, today), used_up);
+    }
+
+    #[test]
+    fn any_other_refusal_keeps_the_kernels_words() {
+        for refused in [
+            "kith: not allowed (kith-auth member video mia)",
+            "kith: mia's spending limit across their agents can't be read; ask the owner",
+            "kith: mia has used $20.10 of their budget",
+        ] {
+            assert_eq!(
+                notice_text(refused, false, day(2026, 12, 23)),
+                format!("Couldn't run this agent for you: {refused}")
+            );
+        }
     }
 
     #[test]
