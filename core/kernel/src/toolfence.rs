@@ -15,7 +15,8 @@ const COULD_NOT_RUN: &str = "the tool check could not run, so this call is refus
 /// Follows the tool's name in a refusal. The second sentence: a model told "no" may still say it arranged the thing.
 const REFUSAL: &str = " is not available in this run. Do not tell the person that a reminder, a schedule, a page or a message to someone else was set up with it.";
 
-/// The built-in tools such a run may call. `Agent` and `Task` are not here: [`run`] looks at their input.
+/// The built-in tools such a run may call. `Agent` and `Task` are not here: [`run`] looks at their input. The two resource
+/// tools pass only for a server Kith gave the run.
 pub const ALLOWED: &[&str] = &[
     "AskUserQuestion",
     "Bash",
@@ -69,15 +70,34 @@ pub const HIDDEN: &[&str] = &[
     "ExitWorktree",
 ];
 
+/// Whether `server` is one a Claude Code plugin or Claude Code itself registers, not one Kith gives a run. A resource call
+/// names it as configured (`plugin:a:b`, `claude.ai Gmail`), a tool's name with every other character as `_`.
+fn is_account_server(server: &str) -> bool {
+    let name: String = server
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c.to_ascii_lowercase(),
+            _ => '_',
+        })
+        .collect();
+    name.starts_with("claude")
+        || name.starts_with("plugin_")
+        || name == "computer-use"
+        || name == "ide"
+}
+
 fn allowed(tool: &str, input: Option<&Value>) -> bool {
     // The servers Kith gives a run pass without being listed (the host adds some after the launch). Strict MCP config does
     // not keep out what a Claude Code plugin or Claude Code itself registers, so those are refused by their server's name.
     if let Some(rest) = tool.strip_prefix("mcp__") {
-        let server = rest.split("__").next().unwrap_or(rest).to_lowercase();
-        return !(server.starts_with("claude")
-            || server.starts_with("plugin_")
-            || server == "computer-use"
-            || server == "ide");
+        return !is_account_server(rest.split("__").next().unwrap_or(rest));
+    }
+    // A server's resources follow the same rule. Without a server a list covers every one, those too: refused.
+    if tool == "ListMcpResourcesTool" || tool == "ReadMcpResourceTool" {
+        return input
+            .and_then(|i| i.get("server"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty() && !is_account_server(s));
     }
     // A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
     if tool == "Agent" || tool == "Task" {
@@ -165,8 +185,9 @@ mod tests {
             "WebSearch",
             "Write",
         ] {
-            // WebFetch passes only with a public address.
-            assert_eq!(call(t, &json!({"url": "https://1.1.1.1/"})), "", "{t}");
+            // WebFetch passes only with a public address, the resource tools only with a server of the run's own.
+            let input = json!({"url": "https://1.1.1.1/", "server": "kithpermit"});
+            assert_eq!(call(t, &input), "", "{t}");
         }
     }
 
@@ -216,6 +237,43 @@ mod tests {
             "mcp__ideas__add",
         ] {
             assert_eq!(call(t, &json!({})), "", "{t}");
+        }
+    }
+
+    #[test]
+    fn a_resource_call_follows_its_servers_name() {
+        for t in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+            for own in ["kithpermit", "kith-files", "ideas"] {
+                assert_eq!(
+                    call(t, &json!({"server": own, "uri": "x://y"})),
+                    "",
+                    "{t} {own}"
+                );
+            }
+            // The name as configured, not as a tool's name spells it; and as a tool's name does.
+            for account in [
+                "plugin:jev-browser:jev-browser",
+                "plugin_jev-browser_jev-browser",
+                "claude.ai Gmail",
+                "Claude_Browser",
+                "claude-in-chrome",
+                "computer-use",
+                "IDE",
+            ] {
+                let out = call(t, &json!({"server": account, "uri": "x://y"}));
+                assert!(denied(&out), "{t} {account}: {out}");
+            }
+            // Without a server a list covers every server, those too.
+            for input in [
+                json!({}),
+                json!(null),
+                json!("x"),
+                json!({"server": null}),
+                json!({"server": ""}),
+                json!({"server": 1}),
+            ] {
+                assert!(denied(&call(t, &input)), "{t} {input}");
+            }
         }
     }
 

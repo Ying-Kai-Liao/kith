@@ -10,13 +10,15 @@ Fails closed: a payload that cannot be read is refused.
 """
 import json
 import os
+import re
 import sys
 
 # -I leaves the script's folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import kith_webfence  # noqa: E402
 
-# The built-in tools such a run may call. Agent and Task are not here: allowed() looks at their input.
+# The built-in tools such a run may call. Agent and Task are not here: allowed() looks at their input. The two resource
+# tools pass only for a server Kith gave the run.
 ALLOWED = frozenset("""AskUserQuestion Bash BashOutput KillShell Edit MultiEdit EnterPlanMode ExitPlanMode Glob Grep LS
 ListMcpResourcesTool ReadMcpResourceTool NotebookEdit NotebookRead Read ReportFindings Skill StructuredOutput TaskCreate
 TaskGet TaskList TaskUpdate TaskOutput TaskStop TodoWrite ToolSearch WebFetch WebSearch Write""".split())
@@ -36,12 +38,22 @@ def deny(why):
                                    "permissionDecisionReason": why}}
 
 
+def is_account_server(server):
+    """One a Claude Code plugin or Claude Code itself registers, not one Kith gives a run. A resource call names it as
+    configured (`plugin:a:b`, `claude.ai Gmail`), a tool's name with every other character as `_`."""
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_", server).lower()
+    return name.startswith(("claude", "plugin_")) or name in ("computer-use", "ide")
+
+
 def allowed(tool, given):
     # The servers Kith gives a run pass. Strict MCP config does not keep out what a Claude Code plugin or Claude Code
     # itself registers, so those are refused by their server's name.
     if tool.startswith("mcp__"):
-        server = tool[len("mcp__"):].split("__")[0].lower()
-        return not (server.startswith(("claude", "plugin_")) or server in ("computer-use", "ide"))
+        return not is_account_server(tool[len("mcp__"):].split("__")[0])
+    # A server's resources follow the same rule. Without a server a list covers every one, those too: refused.
+    if tool in ("ListMcpResourcesTool", "ReadMcpResourceTool"):
+        server = given.get("server") if isinstance(given, dict) else None
+        return isinstance(server, str) and server != "" and not is_account_server(server)
     # A subagent's own calls come through this hook again; "remote" would start a cloud session on the owner's account.
     if tool in ("Agent", "Task"):
         return isinstance(given, dict) and given.get("isolation") in (None, "worktree")

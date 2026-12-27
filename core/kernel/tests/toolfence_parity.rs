@@ -86,6 +86,33 @@ fn matches_the_python_for_every_payload() {
         }
         payloads.push(json!({"tool_name": t}).to_string().into_bytes());
     }
+    for t in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+        for input in [
+            json!(null),
+            json!("x"),
+            json!([]),
+            json!({}),
+            json!({"server": null}),
+            json!({"server": ""}),
+            json!({"server": 1}),
+            json!({"server": ["kith"]}),
+            json!({"server": "kithpermit"}),
+            json!({"server": "kith-files", "uri": "x://y"}),
+            json!({"server": "plugin:jev-browser:jev-browser"}),
+            json!({"server": "plugin_a_b"}),
+            json!({"server": "claude.ai Gmail"}),
+            json!({"server": "CLAUDE\n"}),
+            json!({"server": "computer-use"}),
+            json!({"server": "IDE"}),
+            json!({"server": "\u{212a}ith\u{e9}\u{1f600}"}),
+        ] {
+            payloads.push(
+                json!({"tool_name": t, "tool_input": input})
+                    .to_string()
+                    .into_bytes(),
+            );
+        }
+    }
     for p in payloads {
         assert_eq!(run(&p), py(&[], &p), "{}", String::from_utf8_lossy(&p));
     }
