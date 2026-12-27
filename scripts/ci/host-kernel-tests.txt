@@ -5,6 +5,7 @@
 #
 # Read kernel files directly (CARGO_MANIFEST_DIR/../../kernel).
 src/agent/hq_person_tests.rs	agent::hq_person_tests::
+src/api/known_agent.rs	api::known_agent::tests::
 src/cards/access_tests.rs	cards::access_tests::
 src/cards/autoallow_tests.rs	cards::autoallow_tests::
 src/cards/resume_tests.rs	cards::resume_tests::

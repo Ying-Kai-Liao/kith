@@ -73,6 +73,7 @@ mod kith_info;
 mod kith_new;
 pub(crate) mod kith_schedules;
 pub(crate) mod kith_tools;
+mod known_agent;
 pub mod local;
 mod marketplace;
 pub(crate) mod native_export;
