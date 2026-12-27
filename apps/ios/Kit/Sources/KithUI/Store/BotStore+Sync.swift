@@ -7,14 +7,14 @@ private let log = Logger(subsystem: "com.yingkailiao.kith", category: "BotStore"
 extension BotStore {
     /// Events (catch-up since `rev`, then live) for as long as the link stays ready.
     func runEvents(_ client: HostClient) async {
-        var backoff: Double = 1
+        var backoff = firstEventsRetry
         while !Task.isCancelled {
-            upToDate = false
             do {
                 // `rev` is the cache's until it is read.
                 await cacheReady()
                 // What the last stream sent goes in before the hello (which may rewind) and before `rev` is read.
                 flushEvents()
+                upToDate = false
                 try await proveInviteIfNeeded(client)
                 try await refreshHello(client)
                 guard !Task.isCancelled, !retired else { return }
@@ -30,7 +30,7 @@ extension BotStore {
                 for try await event in client.events(since: requestedSince, client: "ios") {
                     guard !Task.isCancelled, !retired else { return }
                     setConnection(.online)
-                    backoff = 1
+                    backoff = firstEventsRetry
                     enqueue(event)
                 }
             } catch is CancellationError {
@@ -43,6 +43,9 @@ extension BotStore {
                     return
                 }
             }
+            // The stream ended: what it sent goes in now, so a held batch can't say the mirror is current without it.
+            flushEvents()
+            upToDate = false
             try? await Task.sleep(for: .seconds(backoff))
             backoff = min(backoff * 2, 20)
         }
@@ -332,7 +335,11 @@ extension BotStore {
 
     private func bump(_ r: Int64) {
         rev = max(rev, r)
-        if !caughtUp && rev >= catchUpRev { (caughtUp, upToDate) = (true, true) }
+        if !caughtUp && rev >= catchUpRev {
+            caughtUp = true
+            // A batch held when the link went lands after it.
+            upToDate = eventsTask != nil
+        }
     }
 
     /// Per bot, the lowest synced main-chat `seq` in the mirror (optimistic entries don't count).

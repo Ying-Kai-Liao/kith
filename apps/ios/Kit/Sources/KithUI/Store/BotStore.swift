@@ -97,6 +97,8 @@ public final class BotStore {
     /// Per store so tests can shrink or stretch the timers instead of racing wall-clock defaults.
     var dropGraceDuration = BotStore.dropGrace
     var initialGraceDuration = BotStore.initialConnectionGrace
+    /// Seconds before the first retry of an events stream that ended; a test makes it long to look at the wait.
+    var firstEventsRetry: Double = 1
     var actionPatienceDuration = BotStore.actionPatience
     var heldDrop: Connection?
     var dropTimer: Task<Void, Never>?

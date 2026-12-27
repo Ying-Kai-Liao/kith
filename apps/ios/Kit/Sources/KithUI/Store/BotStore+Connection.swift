@@ -199,6 +199,7 @@ extension BotStore {
     }
 
     private func stopEvents() {
+        upToDate = false
         eventsTask?.cancel()
         eventsTask = nil
         setHostRoute(nil)

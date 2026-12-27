@@ -202,6 +202,69 @@ private func entryJSON(_ seq: Int) -> String {
     #expect(!store.isCurrent("room") && store.caughtUp)
 }
 
+/// The link drops with the app in front, 12 messages arrive, and the reader opens the room before it is back.
+@MainActor @Test func aLinkThatDropsInFrontLeavesTheCeilingToTheReconnect() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    let session = CatchUpSession(defaults: UserDefaults(suiteName: suite)!)
+    session.save(key: "k", newest: 5)
+    var newest: Int64? { CatchUpLogic.newestSeq(store.allEntries("room")) }
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":5}"#)
+    for seq in 1...5 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.isCurrent("room") })
+
+    await fake.set(.connecting)
+    #expect(await until { !store.isCurrent("room") })
+    session.load(key: "k", newest: newest, current: store.isCurrent("room"))
+    #expect(session.ceiling == nil)
+
+    await fake.set(.ready(.relay))
+    #expect(await until { await fake.eventSince.count == 2 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":17}"#)
+    for seq in 6...17 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.isCurrent("room") })
+    session.settle(newest: newest)
+    let offer = CatchUpLogic.offer(entries: store.allEntries("room"), point: session.point(forKey: "k"), ceiling: session.ceiling, canLoadOlder: false)
+    #expect(offer?.count == 12)
+}
+
+@MainActor @Test func aStreamThatEndsIsNotCurrentWhileItWaitsToRetry() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.firstEventsRetry = 600 // the retry clears it too, and that is too late
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":0}"#)
+    #expect(await until { store.isCurrent("room") })
+    await fake.endEvents()
+    #expect(await until { !store.isCurrent("room") })
+}
+
+/// A batch still held when the link goes is applied, but it finishes a catch-up of a link that is no longer there.
+@MainActor @Test(arguments: [true, false]) func aBatchAppliedAfterTheLinkWentDoesNotMakeItCurrent(linkDrops: Bool) async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.firstEventsRetry = 600 // the retry clears it too, and that is too late
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":3}"#)
+    for seq in 1...3 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.pendingEvents.count == 4 || store.caughtUp })
+    if linkDrops { await fake.set(.connecting) } else { await fake.endEvents() }
+    #expect(await until { store.caughtUp && !store.isCurrent("room") })
+}
+
 @MainActor @Test func aPersonsRoomIsCurrentOnlyOnceItWasRead() async throws {
     let (storage, suite) = context()
     defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
