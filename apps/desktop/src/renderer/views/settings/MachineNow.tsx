@@ -25,13 +25,17 @@ export function MachineNotice({ store }: { store: BotStore }) {
 
 function ProblemCard({ problem, action }: { problem: Problem; action?: string }) {
   return (
-    <div className="settings-problem" role="group" aria-label={`${problem.title}. ${problem.detail}`}>
+    <div className={action ? 'settings-problem stacked' : 'settings-problem'} role="group" aria-label={`${problem.title}. ${problem.detail}`}>
       <Icon name="exclamationmark.triangle" size={20} color="var(--attention)" />
       <div className="settings-problem-text">
         <div className="settings-problem-title">{problem.title}</div>
         <div className="settings-problem-detail">{problem.detail}</div>
       </div>
-      {action ? <Button onClick={() => openSettingsWindow('computers')}>{action}</Button> : null}
+      {action ? (
+        <Button title={action} onClick={() => openSettingsWindow('computers')}>
+          <span className="settings-problem-action">{action}</span>
+        </Button>
+      ) : null}
     </div>
   )
 }
