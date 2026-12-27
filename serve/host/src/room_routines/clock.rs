@@ -19,7 +19,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// How long after its slot a queued run may still start; then it is skipped.
+/// How long after it was queued a run may still start; then it is skipped. Not counted from its slot, which may be up to
+/// `CATCH_UP_MS` older (the computer was off).
 pub const START_MS: i64 = 10 * 60 * 1000;
 /// The least time between two sends of one run (a refused start is composed again after it).
 const RETRY_MS: u64 = 15_000;
@@ -100,7 +101,7 @@ pub(super) fn send(hub: &Hub, run: &RoomRunRow, now: i64) -> Result<()> {
         hub.store.rr_remove(&r.id)?;
         return Ok(());
     };
-    if now - run.slot > START_MS {
+    if now - run.at > START_MS {
         let why = "It could not start in time: the room or the agent was not ready.";
         hub.store.rr_settle(&run.id, &["queued"], "skipped", None, Some(why), true)?;
         return Ok(());
@@ -153,7 +154,7 @@ pub(super) fn compose(
     let author = if basis.level() == Level::Room { NOBODY } else { OWNER };
     let (reply, answer) = tokio::sync::oneshot::channel();
     let epoch = hub.store.lane_epoch(&lane);
-    let start = Start::new(&run.id, &r.id, &r.name, run.slot, basis.people.clone());
+    let start = Start::new(&run.id, &r.id, &r.name, run.at, basis.people.clone());
     let turn = GroupTurn {
         lane,
         prompt,

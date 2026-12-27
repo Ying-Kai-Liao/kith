@@ -168,7 +168,7 @@ async fn a_revoke_made_while_the_host_was_down_starts_and_posts_nothing() {
     assert!(t.lines().iter().all(|(kind, _, _)| kind == "notice"), "no agent line: nothing posted");
 
     // Its time to start is over: skipped, and the owner told, once.
-    clock::send(&t.r.hub, &t.run(&queued.id), queued.slot + START_MS + 1).unwrap();
+    clock::send(&t.r.hub, &t.run(&queued.id), queued.at + START_MS + 1).unwrap();
     t.repair_and_tell(now);
     assert_eq!(t.run(&queued.id).state, "skipped");
     let told: Vec<String> = t.lines().into_iter().map(|(_, text, _)| text).collect();
@@ -176,7 +176,7 @@ async fn a_revoke_made_while_the_host_was_down_starts_and_posts_nothing() {
     assert!(told.iter().any(|l| l.starts_with("Routine \"Digest\" did not run.")), "{told:?}");
 }
 
-/// The start's compare-and-set needs the agent to hold the role, the room to be as composed and the slot no more than
+/// The start's compare-and-set needs the agent to hold the role, the room to be as composed and it queued no more than
 /// `START_MS` ago; a slot starts once.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
@@ -187,7 +187,7 @@ async fn a_run_starts_only_for_the_holder_in_the_room_it_was_composed_for_and_on
     let r = t.r.hub.store.rr_get(&id).unwrap().unwrap();
     let compose = || clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &run).unwrap().0;
     // A turn that waited behind others past its time to start does not start.
-    let late = RoomRunRow { slot: now_ms() - START_MS - 1, ..run.clone() };
+    let late = RoomRunRow { at: now_ms() - START_MS - 1, ..run.clone() };
     let mut stale = clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &late).unwrap().0;
     assert_eq!(stale.routine.as_mut().unwrap().begin(&t.r.hub, &t.house), Err("its time to start is over"));
     assert_eq!(t.run(&run.id).state, "queued");
@@ -247,6 +247,34 @@ async fn fire_queues_for_a_holder_skips_otherwise_and_never_touches_jobs_json() 
     assert!(runs.iter().all(|r| r.state == "skipped"));
     assert_eq!(runs.iter().filter(|r| r.owed_tell).count(), 1, "nobody holds the role: told once");
     assert!(!t.r.dir.join("home/agents/house/jobs.json").exists(), "nothing of it is in the agent's jobs.json");
+}
+
+/// A slot the clock found late (the computer was off, up to `CATCH_UP_MS`) has its whole `START_MS` from when it was queued,
+/// and a refused start gives it no more time: once that is over it is skipped.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_slot_caught_up_late_still_starts_and_a_refused_start_does_not_give_it_more_time() {
+    let t = rig().await;
+    let id = t.routine("Brief").await;
+    let mut r = t.r.hub.store.rr_get(&id).unwrap().unwrap();
+    let slot = now_ms() - 6 * START_MS;
+    r.next_at = Some(slot);
+    t.r.hub.store.rr_put(&r).unwrap();
+    clock::fire(&t.r.hub, &r, now_ms()).unwrap();
+    let run = t.r.hub.store.rr_runs(&id, 1).unwrap().remove(0);
+    assert_eq!((run.state.as_str(), run.slot), ("queued", slot));
+    let mut turn = clock::compose(&t.r.hub, &t.cfg(&t.room), &t.cfg(&t.house), &r, &run).unwrap().0;
+    let start = turn.routine.as_mut().unwrap();
+    // Some time passes in the queue, then it starts and the live check refuses.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(start.begin(&t.r.hub, &t.house), Ok(()));
+    assert!(t.run(&run.id).at > run.at, "running: counted from its start");
+    start.refused(&t.r.hub);
+    drop(turn);
+    let back = t.run(&run.id);
+    assert_eq!((back.state.as_str(), back.at), ("queued", run.at), "still counted from when it was queued");
+    clock::send(&t.r.hub, &back, run.at + START_MS + 1).unwrap();
+    assert_eq!(t.run(&run.id).state, "skipped");
 }
 
 /// Pause stops what is queued; the room's Stop stops what is queued and running; a deleted room's routines go with it.

@@ -77,26 +77,26 @@ pub struct Start {
     pub run: String,
     pub routine: String,
     pub name: String,
-    /// The slot it fired for: it starts only within `clock::START_MS` of it.
-    pub slot: i64,
+    /// When it was queued: it starts only within `clock::START_MS` of it.
+    pub queued_at: i64,
     /// The room's people the turn was composed for: it starts only in that room.
     pub people: Vec<String>,
     guard: Option<RunGuard>,
 }
 
 impl Start {
-    pub fn new(run: &str, routine: &str, name: &str, slot: i64, people: Vec<String>) -> Self {
-        Self { run: run.to_owned(), routine: routine.to_owned(), name: name.to_owned(), slot, people, guard: None }
+    pub fn new(run: &str, routine: &str, name: &str, queued_at: i64, people: Vec<String>) -> Self {
+        Self { run: run.to_owned(), routine: routine.to_owned(), name: name.to_owned(), queued_at, people, guard: None }
     }
 
     /// The start's compare-and-set, on the actor of `bot` before its room turn begins. Registered first, so the repair
     /// never takes a run that is starting for one that lost its turn; then, under the membership lock (no member, role or
     /// person change lands between the check and the write), `queued -> running` only while the room is live, the routine
-    /// not paused, `bot` seated and the role's holder, the people the ones composed for, and its slot no more than
+    /// not paused, `bot` seated and the role's holder, the people the ones composed for, and queued no more than
     /// `clock::START_MS` ago (a turn that waited behind others past that does not start: the clock skips it).
     pub fn begin(&mut self, hub: &Hub, bot: &str) -> Result<(), &'static str> {
         let _members = crate::chat::group::membership_lock();
-        if crate::store::now_ms() - self.slot > clock::START_MS {
+        if crate::store::now_ms() - self.queued_at > clock::START_MS {
             return Err("its time to start is over");
         }
         let guard = RunGuard::register(&self.run).ok_or("another turn is running it")?;
@@ -115,9 +115,10 @@ impl Start {
         Ok(())
     }
 
-    /// The room turn's live check refused after [`Self::begin`]: the row is queued again, to be composed again.
+    /// The room turn's live check refused after [`Self::begin`]: the row is queued again, to be composed again,
+    /// still counted from when it was first queued.
     pub fn refused(&mut self, hub: &Hub) {
-        if let Err(error) = hub.store.rr_requeue(&self.run) {
+        if let Err(error) = hub.store.rr_requeue(&self.run, self.queued_at) {
             tracing::warn!(run = self.run, error = format!("{error:#}"), "couldn't put a routine run back");
         }
         self.guard = None;

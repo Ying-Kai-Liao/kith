@@ -52,7 +52,7 @@ pub struct RoomRunRow {
     pub entry: Option<String>,
     pub detail: Option<String>,
     pub owed_tell: bool,
-    /// When it was fired, then when it started or settled.
+    /// When it was fired, then when it started or settled; back to when it was fired when a start is refused.
     pub at: i64,
 }
 
@@ -253,12 +253,13 @@ impl Store {
         )? > 0)
     }
 
-    /// The start's live check refused after the compare-and-set: `running -> queued`, to be composed again.
-    pub fn rr_requeue(&self, run: &str) -> Result<bool> {
+    /// The start's live check refused after the compare-and-set: `running -> queued`, to be composed again. `queued_at`: when it was
+    /// first queued, which its time to start still counts from.
+    pub fn rr_requeue(&self, run: &str, queued_at: i64) -> Result<bool> {
         let c = self.db.locked();
         Ok(c.execute(
-            "UPDATE room_routine_runs SET state = 'queued', agent = NULL WHERE id = ?1 AND state = 'running'",
-            [run],
+            "UPDATE room_routine_runs SET state = 'queued', agent = NULL, at = ?2 WHERE id = ?1 AND state = 'running'",
+            params![run, queued_at],
         )? > 0)
     }
 
@@ -344,7 +345,7 @@ mod tests {
         assert_eq!(s.rr_get("r1").unwrap().unwrap().next_at, Some(2000));
         assert!(s.rr_start(&run, "bot-a").unwrap());
         assert!(!s.rr_start(&run, "bot-b").unwrap(), "a slot never starts twice");
-        assert!(s.rr_requeue(&run).unwrap());
+        assert!(s.rr_requeue(&run, 1000).unwrap());
         assert!(s.rr_start(&run, "bot-b").unwrap(), "after a refused live check it may start again");
         assert!(s.rr_settle(&run, &["running"], "done", Some("e1"), None, false).unwrap());
         assert!(!s.rr_settle(&run, &["running"], "interrupted", None, None, true).unwrap(), "settled once");
