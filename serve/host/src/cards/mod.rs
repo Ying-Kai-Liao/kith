@@ -22,6 +22,7 @@ pub mod resume;
 pub mod room_secret;
 pub mod secret;
 pub mod session;
+mod starter;
 
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -348,12 +349,6 @@ async fn request_card(
     }
 }
 
-/// "<agent>, asked by <caller>" for a card a `kith ask` run opened (rule 7): whose request it is reaches the approver.
-fn chain_of(card: &Card) -> Option<String> {
-    card.reply_to.as_ref()?;
-    Some(format!("{}, asked by {}", card.agent, card.asked_by.as_deref().unwrap_or("a terminal")))
-}
-
 /// A card a `kith ask` run parked on ended without a yes: that is the ask's answer (rule 7). The kernel's mailbox keeps it
 /// for the asker's `kith ask --wait`, or wakes the asker's session (`kith-ask --answer`).
 fn tell_asker(card: &Card, how: &str) {
@@ -497,7 +492,8 @@ fn show(
         let key = if kept["kind"] == "auto" { "autoAllow" } else { "edge" };
         data[key] = kept;
     }
-    if let Some(chain) = chain_of(card) {
+    // Who started the owner's own run (rule 7 and beyond): whose request it is reaches the approver.
+    if let Some(chain) = starter::chain(&hub.store, who) {
         data["chain"] = chain.into();
     }
     // What the asker's app says while the owner hasn't answered (it can't answer, so it shows no buttons).
@@ -524,10 +520,7 @@ fn show(
     let turn = hub.store.max_turn(&chat.id);
     let entry = hub.add_entry(&lane, EntryKind::Permission, turn, &data)?;
     let live = hub.store.card_live(&card.id, Some(&entry.id), Some(&who.run_id)).ok().flatten()?;
-    let heading = match data["chain"].as_str() {
-        Some(chain) => format!("{chain} needs you"),
-        None => format!("{} needs you", chat.name),
-    };
+    let heading = starter::heading(data["chain"].as_str(), &chat.name);
     tell_approver(hub, &chat, &live, &data, heading, &title);
     Some(live)
 }
@@ -570,7 +563,8 @@ pub fn approver_changed(hub: &Hub, card: &Card, before: Option<&str>) {
     let chat = e.data["author"].as_str().unwrap_or(&e.bot_id).to_owned();
     let Some(chat) = chat_of(hub, &chat) else { return };
     let title = e.data["title"].as_str().unwrap_or_default().to_owned();
-    tell_approver(hub, &chat, card, &e.data, format!("{} needs you", chat.name), &title);
+    let heading = starter::heading(e.data["chain"].as_str(), &chat.name);
+    tell_approver(hub, &chat, card, &e.data, heading, &title);
 }
 
 // ---- answers
@@ -1129,6 +1123,9 @@ mod intent_tests;
 mod props;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod starter_tests;
 #[cfg(test)]
 mod tests;
 

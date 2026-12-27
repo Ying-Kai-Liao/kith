@@ -367,7 +367,9 @@ async fn a_card_with_no_chat_goes_to_the_approvers_needs_you_list() {
     assert!(r.hub.store.bot("cards:house").unwrap().is_none(), "the lane is never a chat");
     assert_eq!(shaped(None, &card).unwrap()["entry"]["data"]["canAnswer"], true);
     assert!(
-        crate::remote::push::SENT.lock().unwrap()[pushed_before..].iter().any(|m| m == "house needs you\nRun ls /tmp")
+        crate::remote::push::SENT.lock().unwrap()[pushed_before..]
+            .iter()
+            .any(|m| m == "house needs you · from a command on this Mac\nRun ls /tmp")
     );
     answer(&r.hub, &entry.id, Some("allow"), None).unwrap();
     assert!(call.await.unwrap().allow);
