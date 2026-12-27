@@ -12,6 +12,8 @@ final class InviteJoinModel: Identifiable {
     /// The invite itself. The join runs only after the person signed in: signing in is the accept.
     let preview: InvitePreviewModel
     private(set) var accepted = false
+    /// The account that tapped Join (or signed in from the sheet, which is the same). The join is only ever its own.
+    @ObservationIgnored private var acceptedBy: String?
     private(set) var screen: InviteScreen = .joining
     /// Set by the sheet's own sign-in buttons; without it a sign-in (a restored session) joins nothing.
     @ObservationIgnored var wish = InviteJoinWish()
@@ -34,6 +36,7 @@ final class InviteJoinModel: Identifiable {
     func accept() {
         wish = InviteJoinWish()
         accepted = true
+        acceptedBy = app.account.userID
         start()
     }
 
@@ -43,13 +46,14 @@ final class InviteJoinModel: Identifiable {
         guard accepted, task == nil else { return }
         task = Task { [weak self] in
             guard let self else { return }
-            await InviteJoin.keepTrying(link, deps: AppInviteDeps(app: app)) { self.show($0) }
+            await InviteJoin.keepTrying(link, account: acceptedBy, deps: AppInviteDeps(app: app)) { self.show($0) }
             // A cancelled run must not clear the one started after it.
             if !Task.isCancelled { task = nil }
         }
     }
 
     private func show(_ new: InviteJoinState) {
+        if new.step == .otherAccount { return reset() }
         state = new
         screen = InviteJoin.screen(for: new.step, after: screen, asking: .zero)
         guard new.step == .asking || new.step == .connecting else { return stopTimer() }
@@ -70,9 +74,15 @@ final class InviteJoinModel: Identifiable {
     func reset() {
         cancel()
         accepted = false
+        acceptedBy = nil
         wish = InviteJoinWish()
         state = InviteJoinState(.joining, computerId: link.computerId)
         screen = .joining
+    }
+
+    /// Another account signed in while the join ran or waited: back to the invite at once, not at the next try.
+    func accountChanged(to id: String?) {
+        if accepted, let id, let acceptedBy, id != acceptedBy { reset() }
     }
 
     func cancel() {
@@ -88,10 +98,10 @@ struct AppInviteDeps: InviteJoinDeps {
     let app: AppStore
 
     /// Signed in, and the app has moved to that account's stores.
-    var isSignedIn: Bool { app.account.isSignedIn && app.accounts.accountId == app.account.userID && app.cloud != nil }
+    var account: String? { app.accounts.accountId == app.account.userID && app.cloud != nil ? app.account.userID : nil }
 
     func waitForSignIn() async throws {
-        while !isSignedIn {
+        while account == nil {
             try Task.checkCancellation()
             try await Task.sleep(for: .milliseconds(300))
         }
@@ -148,6 +158,7 @@ struct InviteJoinView: View {
                         ended: { model.wish.signInEnded(signedIn: $0, busy: $1) }))
             }
         }
+        .onChange(of: account.userID) { _, id in model.accountChanged(to: id) }
         .onChange(of: account.isSignedIn) { _, signedIn in
             // A used invite waits for the person's tap on Join: it may not be theirs.
             var used = false
