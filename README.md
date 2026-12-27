@@ -399,7 +399,8 @@ An agent's `defaultMode` is its author's suggestion. Installing someone's agent 
 4. **Session:** the live conversation, plus `memory/sessions/<id>.md` across calls.
 
 `kith memory search <words>` searches it all (every agent's memory and learned skills, `user.md` and `projects/`) and prints
-`path:line` with the passage; agents use it for anything their index doesn't cover. It indexes the files afresh on
+`path:line` with the passage; agents use it for anything their index doesn't cover. Notes kept for and about other
+people (`memory/people/`) are left out unless you add `--people`. It indexes the files afresh on
 each search, so the markdown stays the only copy.
 
 Memory is the agent's perspective, not the truth: code, specs and live data win. Current facts (expenses, calendar,

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """kith-memory — search what the agents have written down.
 
-  kith-memory search <words> [--agent NAME | --all] [-n N]   ranked matches as path:line and the passage
+  kith-memory search <words> [--agent NAME | --all] [-n N] [--people]   ranked matches as path:line and the passage
   kith-memory ls [--agent NAME | --all]                      the memory files and their sizes
   kith-memory ls --agent NAME --json                         {dir, files: [{path, bytes, modified}]} for programs
-  kith-memory search <words> --agent NAME --json [-n N]      {hits: [{path, line, snippet}]}, path relative to memory/
+  kith-memory search <words> --agent NAME --json [-n N] [--people]   {hits: [{path, line, snippet}]}, path relative to memory/
 
   kith-memory check <file> [--file F]       run the write checks on text from stdin (or F) meant for a memory file; exit 1 and the reason when refused
   kith-memory log <file> [--json] [-n N]    every version of a memory file: number, when, who (agent, tidy, kai, unknown), why
@@ -20,6 +20,8 @@
 Searches the markdown in the state folder: an agent's memory/ (MEMORY.md, topic files, projects/, sessions/) and its
 learned skills, plus what all agents share: user.md and projects/ (project maps, decisions). Inside a kith run
 ($KITH_AGENT set) the default is that agent and the shared files; from your terminal it is every agent. --agent picks one, --all every one.
+For the owner a search leaves out the notes kept for and about other people (every agent's memory/people/), with --agent
+and --all too; --people brings them in. ls lists them either way.
 
 Writes to a memory file by an agent are checked (hidden characters, links that carry a prompt, planted instructions,
 passwords and keys, facts the user told Kith to forget) and every change is kept as a version in <state>/memory.db, made
@@ -68,17 +70,19 @@ def lives():
     return out
 
 
-def files(scope, guest=None):
+def files(scope, guest=None, people=True):
     """(label, path) for every markdown file in scope: agents' memory and learned skills, then the shared files.
     guest: the id of a person other than the owner the run is for: their part of the memory and only the current
-    project's shared files."""
+    project's shared files.
+    people: False leaves out the top-level memory/people/ folder (other people's notes) from a run with no guest."""
     for n, home in lives().items():
         if scope is not None and n != scope:
             continue
         subs = ('memory/shared', f'memory/people/{guest}') if guest else ('memory',)
         for sub in (*subs, 'skills/learned', 'role/skills/learned'):
             for f in sorted((home / sub).rglob('*.md')):
-                yield n, f
+                if people or guest or f.relative_to(home).parts[:2] != ('memory', 'people'):
+                    yield n, f
     project = os.environ.get('KITH_PROJECT', '')
     shared = [STATE / 'user.md', *sorted((STATE / 'projects').rglob('*.md'))] if not guest else \
         [STATE / 'people' / f'{guest}.md',
@@ -165,8 +169,8 @@ def matches(rows, words, limit):
         sys.exit('kith-memory: bad query %r: %s' % (words, e))
 
 
-def search(words, scope, limit, guest=None):
-    texts = [(a, str(f), f.read_text(errors='replace')) for a, f in files(scope, guest)]
+def search(words, scope, limit, guest=None, people=False):
+    texts = [(a, str(f), f.read_text(errors='replace')) for a, f in files(scope, guest, people)]
     def split(entries):
         return [(a, p, n, t) for a, p, text in texts for n, t in passages(text, entries)]
     rows = split(True)
@@ -199,7 +203,7 @@ def main(argv):
         if not binary:
             sys.exit('kith-memory: %s needs the kith program, and this Mac has none (kith serve start builds it)' % cmd)
         os.execv(binary, [binary, 'memory', cmd, *rest, '--state', str(STATE), '--agents', str(paths()['KITH_AGENTS'])])
-    scope, limit, words, as_json = os.environ.get('KITH_AGENT') or None, 10, [], False
+    scope, limit, words, as_json, people = os.environ.get('KITH_AGENT') or None, 10, [], False, False
     own = scope
     i = 0
     while i < len(rest):
@@ -208,6 +212,7 @@ def main(argv):
         elif a == '--all': scope = None; own = None; i += 1
         elif a == '-n': limit = int(rest[i + 1]); i += 2
         elif a == '--json': as_json = True; i += 1
+        elif a == '--people': people = True; i += 1
         else: words.append(a); i += 1
     guest = guest_run()
     if guest:   # their own agent's memory only, whatever they asked for
@@ -225,10 +230,10 @@ def main(argv):
             print('%-10s %6d  %s' % (a, f.stat().st_size, f))
         return
     if cmd != 'search' or not words:
-        sys.exit('usage: kith-memory search <words> [--agent NAME | --all] [-n N]')
+        sys.exit('usage: kith-memory search <words> [--agent NAME | --all] [-n N] [--people]')
     if scope and scope not in lives():
         sys.exit('kith-memory: no agent %r' % scope)
-    hits, n = search(' '.join(words), scope, limit, guest)
+    hits, n = search(' '.join(words), scope, limit, guest, people)
     if as_json:   # paths relative to the agent's memory/ when inside it, else absolute (learned skills, shared files)
         def rel(a, p):
             mem = lives().get(a)
