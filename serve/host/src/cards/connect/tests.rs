@@ -4,11 +4,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty, clippy::unused_async_trait_impl)]
 
 use super::super::resume::tests_seen;
-use super::super::{RESUME_KEY, sweep as card_sweep};
+use super::super::tests::{owner_run, shown, window};
+use super::super::{RESUME_KEY, request_permission, sweep as card_sweep};
 use super::*;
 use crate::api::rig::Rig;
 use crate::api::roles;
-use crate::runauth::ask_identity;
+use crate::runauth::{AskReply, RunIdentity, ask_identity};
 use crate::store::Store;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -698,4 +699,51 @@ async fn not_now_while_a_settle_holds_the_card_answers_busy_and_leaves_it_open()
     drop(held);
     assert_eq!(respond_with(w.hub(), &f, &id, Some("deny")).await.unwrap(), json!({}));
     assert_eq!(w.card(&card).state, CardState::Denied);
+}
+
+// ---- who started the run
+
+/// The pushes that start with `head`: `SENT` is shared by every test, so each test's heading is its own.
+fn pushed(head: &str) -> usize {
+    crate::remote::push::SENT.lock().unwrap().iter().filter(|m| m.starts_with(head)).count()
+}
+
+async fn asked(w: &World, f: &Fake, who: &RunIdentity) {
+    ask(w.hub(), f, &Origin::run(who), &target(true), "to plan the week").await;
+}
+
+#[tokio::test]
+async fn a_connect_card_names_who_started_the_run_and_a_repeat_keeps_the_first() {
+    let w = World::new().await;
+    let f = Fake::ready();
+    let by = |session: &str, by: &str| ask_identity("house", session, AskReply::parse("ask-1", Some(by)));
+    asked(&w, &f, &by(SESSION, "connect-asker")).await;
+    let (card, data) = w.open("house");
+    assert_eq!(data["chain"], "house, asked by connect-asker");
+    let head = "house needs you · asked by connect-asker\n";
+    assert_eq!(pushed(head), 1);
+
+    // Another session joins the same card.
+    asked(&w, &f, &by("another", "connect-second")).await;
+    assert_eq!(w.entry(&card)["chain"], "house, asked by connect-asker");
+    assert_eq!((pushed(head), pushed("house needs you · asked by connect-second\n")), (1, 0));
+}
+
+#[tokio::test]
+async fn a_run_resumed_by_a_connect_card_still_names_who_started_the_first_one() {
+    let w = World::new().await;
+    w.hub().store.kv_set(RESUME_KEY, "off").unwrap();
+    w.hub().terminal.set_env(crate::terminal::Env { state: w.r.dir.join("claims"), sessions: None });
+    window(w.hub(), 0);
+    let f = Fake::ready();
+    asked(&w, &f, &RunIdentity { interactive: true, ..owner_run(SESSION) }).await;
+    let (card, _) = w.open("house");
+    w.tap(&f, &card).await.unwrap();
+    assert!(w.hub().store.card_resume_claim(&card.id, now_ms()).unwrap());
+
+    // The resumed run's token holds only the session.
+    let bash = json!({"command": "echo after-the-connect"});
+    request_permission(w.hub(), &owner_run(SESSION), "Bash", &bash).await;
+    let later = shown(w.hub()).await;
+    assert_eq!(w.entry(&later)["chain"], "house, from your terminal");
 }

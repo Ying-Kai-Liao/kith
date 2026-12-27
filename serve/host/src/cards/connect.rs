@@ -25,7 +25,7 @@ mod settle;
 mod tests;
 
 use super::secret::{Origin, Slot, agent_ok};
-use super::{Card, chat_for, close_entry, settings};
+use super::{Card, chat_for, close_entry, settings, starter};
 use crate::api::UserError;
 use crate::hub::Hub;
 use crate::market::{catalog, composio, oauth, removal};
@@ -180,12 +180,13 @@ async fn ask(hub: &Arc<Hub>, ports: &impl Ports, o: &Origin, target: &Target, wh
     // One open card per agent and app, whichever run asked (`card_open` joins only within one session).
     if let Some(card) = hub.store.connect_card_open_for(&o.agent, &target.id) {
         replan(hub, &card, target, plan);
-        if show(hub, &chat, &card, target, plan, &why) {
+        if show(hub, &chat, &card, target, plan, &why, o.starter(hub).as_deref()) {
             return carded(&o.agent, target).await;
         }
         return refused("Connections aren't available right now.");
     }
     let now = now_ms();
+    let chain = o.starter(hub);
     let new = NewCard {
         session: o.session.clone(),
         source: o.source,
@@ -215,7 +216,7 @@ async fn ask(hub: &Arc<Hub>, ports: &impl Ports, o: &Origin, target: &Target, wh
         let _ = hub.store.card_withdraw(&card.id);
         return refused("Connections aren't available right now.");
     }
-    if !show(hub, &chat, &card, target, plan, &why) {
+    if !show(hub, &chat, &card, target, plan, &why, chain.as_deref()) {
         return refused("Connections aren't available right now.");
     }
     carded(&o.agent, target).await
@@ -341,9 +342,17 @@ fn title_of(agent: &str, target: &Target, plan: &str) -> String {
     }
 }
 
-/// Puts the card's entry in the owner's chat with the agent (a repeat reuses the entry it has) and tells the owner.
-/// False when it could not be shown.
-fn show(hub: &Arc<Hub>, chat: &crate::store::BotConfig, card: &Card, target: &Target, plan: &str, why: &str) -> bool {
+/// Puts the card's entry in the owner's chat with the agent (a repeat reuses the entry it has, and so keeps the first
+/// asker's `chain`) and tells the owner. False when it could not be shown.
+fn show(
+    hub: &Arc<Hub>,
+    chat: &crate::store::BotConfig,
+    card: &Card,
+    target: &Target,
+    plan: &str,
+    why: &str,
+    chain: Option<&str>,
+) -> bool {
     if let Some(entry_id) = &card.entry_id
         && let Some(mut e) = hub.store.entry(entry_id)
     {
@@ -358,7 +367,7 @@ fn show(hub: &Arc<Hub>, chat: &crate::store::BotConfig, card: &Card, target: &Ta
     } else {
         OLD_APP_DETAIL.to_owned()
     };
-    let data = json!({
+    let mut data = json!({
         "title": title,
         "tool": TOOL,
         "toolKind": "other",
@@ -377,20 +386,23 @@ fn show(hub: &Arc<Hub>, chat: &crate::store::BotConfig, card: &Card, target: &Ta
         "card": "connect",
         "connect": connect_data(target, plan, &card.agent, why),
     });
+    if let Some(chain) = chain {
+        data["chain"] = chain.into();
+    }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);
     let Some(entry) = hub.add_entry(&lane, EntryKind::Permission, turn, &data) else { return false };
     if hub.store.card_live(&card.id, Some(&entry.id), card.run_id.as_deref()).ok().flatten().is_none() {
         return false;
     }
-    // The owner's devices; the text names the agent and the app only.
+    // The owner's devices; the text names the agent, the app and who started the run.
     let mut push_to = chat.clone();
     push_to.person = None;
     crate::remote::push::notify(
         hub,
         &push_to,
         Some(&chat.id),
-        &format!("{} needs you", chat.name),
+        &starter::heading(chain, &chat.name),
         &title,
         crate::remote::push::AlertKind::NeedsInput,
     );
