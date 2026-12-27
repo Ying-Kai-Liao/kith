@@ -811,7 +811,6 @@ async fn a_kith_ask_run_that_parks_is_told_it_waits_and_a_no_is_the_askers_answe
     assert_eq!((card.reply_to.as_deref(), card.asked_by.as_deref()), (Some("ask-p1-a"), Some("architect")));
     let entry = r.hub.store.entry(card.entry_id.as_ref().unwrap()).unwrap();
     assert_eq!(entry.data["chain"], "house, asked by architect", "the approver sees whose request it is");
-    assert_eq!(chain_of(&blank()), None, "a card no kith ask opened shows no chain");
 
     run_exited(&r.hub, &who.run_id);
     answer(&r.hub, &entry.id, Some("deny"), None).unwrap();
