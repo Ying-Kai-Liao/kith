@@ -37,6 +37,11 @@ public final class BotStore {
     public internal(set) var connection: Connection = .connecting
     /// The first catch-up has arrived: everything up to the host's rev when this app connected.
     public internal(set) var caughtUp = false
+    /// This connection's catch-up has arrived. Unlike `caughtUp`, false again as soon as the link goes, not at the next hello:
+    /// until then the mirror is what the cache or the last connection held.
+    var upToDate = false
+    /// How often each of an invited person's rooms was read from the host (`loadRoom`): events never bring theirs.
+    var roomReads: [String: Int] = [:]
     /// A thread's root message the chat scrolls to once it is on screen (the bot's page sends the owner to a conversation); the chat clears it.
     public var pendingThread: PendingThread?
     /// THE "jump to message" primitive: set this to open or scroll a chat to a message and flash it once. The open chat
@@ -387,6 +392,16 @@ public final class BotStore {
 
     /// Everything in a chat, threads included (the full conversation), without what belongs in a room.
     public func allEntries(_ botId: String) -> [Entry] { (entries[botId] ?? []).filter { $0.aside != true } }
+
+    /// The chat holds everything the host has now, rather than what was cached. Never so for an invited person's room: it is
+    /// read on a timer, so only the next read (`roomReads`) says so.
+    func isCurrent(_ botId: String) -> Bool {
+        #if DEBUG
+        // The screenshot demo has no computer to read from.
+        if DemoScreens.active { return true }
+        #endif
+        return isOwner && upToDate
+    }
 
     /// The chat's entries as the host sent them, rooms' rows included (a room reads its topic's from here too).
     public func allEntriesIncludingAside(_ botId: String) -> [Entry] { entries[botId] ?? [] }

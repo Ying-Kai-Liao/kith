@@ -99,6 +99,7 @@ extension BotStore {
         guard let client, myRooms[id] != nil else { return }
         do {
             for e in try await client.history(botId: id, beforeSeq: Int64.max, limit: 100) { upsert(e) }
+            roomReads[id, default: 0] += 1
         } catch {
             if MemberRoomLogic.isClosedRefusal(error) { closeRoom(id) } else { await refreshMyRooms() }
         }

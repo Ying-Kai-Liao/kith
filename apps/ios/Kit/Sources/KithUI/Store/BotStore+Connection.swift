@@ -80,6 +80,7 @@ extension BotStore {
     }
 
     private func stopTransport() {
+        upToDate = false
         streamTask?.cancel()
         streamTask = nil
         eventsTask?.cancel()

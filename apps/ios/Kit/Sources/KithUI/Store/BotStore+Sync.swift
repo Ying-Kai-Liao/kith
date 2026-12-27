@@ -9,6 +9,7 @@ extension BotStore {
     func runEvents(_ client: HostClient) async {
         var backoff: Double = 1
         while !Task.isCancelled {
+            upToDate = false
             do {
                 // `rev` is the cache's until it is read.
                 await cacheReady()
@@ -331,7 +332,7 @@ extension BotStore {
 
     private func bump(_ r: Int64) {
         rev = max(rev, r)
-        if !caughtUp && rev >= catchUpRev { caughtUp = true }
+        if !caughtUp && rev >= catchUpRev { (caughtUp, upToDate) = (true, true) }
     }
 
     /// Per bot, the lowest synced main-chat `seq` in the mirror (optimistic entries don't count).
