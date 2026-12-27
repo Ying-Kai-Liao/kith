@@ -104,11 +104,23 @@ pub fn needing_a_card(all: &[Delegation]) -> Vec<&Delegation> {
     out
 }
 
-/// "architect, asked by a terminal": the chain as the owner knows it, from the record of its root ask when this Mac has it.
-fn label(all: &[Delegation], d: &Delegation) -> String {
+/// The chain's agent and who asked it, from the record of its root ask when this Mac has it.
+fn root_ask<'a>(all: &'a [Delegation], d: &'a Delegation) -> (&'a str, &'a str) {
     let root = all.iter().find(|r| r.id == d.chain).unwrap_or(d);
     let agent = root.agent.split('@').next().unwrap_or(&root.agent);
-    format!("{agent}, asked by {}", root.caller.agent.as_deref().unwrap_or("a terminal"))
+    (agent, root.caller.agent.as_deref().unwrap_or("a terminal"))
+}
+
+/// "architect, asked by a terminal": the chain as the owner knows it.
+fn label(all: &[Delegation], d: &Delegation) -> String {
+    let (agent, caller) = root_ask(all, d);
+    format!("{agent}, asked by {caller}")
+}
+
+/// The push heading of the chain's card: "echo needs you · asked by architect".
+fn heading(all: &[Delegation], d: &Delegation) -> String {
+    let (agent, caller) = root_ask(all, d);
+    format!("{agent} needs you · asked by {caller}")
 }
 
 /// The card's entry data for a chain at its cap.
@@ -139,8 +151,7 @@ pub fn card(bot: &str, agent: &str, label: &str, chain: &str, spent: f64, cap: f
 /// Puts the chain's card in the owner's Needs-you (the agent's card lane when it has no chat) and tells their devices.
 fn raise(hub: &Hub, all: &[Delegation], d: &Delegation) -> bool {
     let (Some(cost), Some(cap)) = (d.chain_cost_micro_usd, d.cap_micro_usd) else { return false };
-    let root = all.iter().find(|r| r.id == d.chain).unwrap_or(d);
-    let agent = root.agent.split('@').next().unwrap_or(&root.agent);
+    let (agent, _) = root_ask(all, d);
     let chat = crate::cards::chat_for(hub, "", agent);
     let lane = Lane::main(&chat.id);
     let label = label(all, d);
@@ -150,7 +161,7 @@ fn raise(hub: &Hub, all: &[Delegation], d: &Delegation) -> bool {
         return false;
     }
     let title = data["title"].as_str().unwrap_or_default();
-    push::notify(hub, &chat, Some(&chat.id), &format!("{label} needs you"), title, AlertKind::NeedsInput);
+    push::notify(hub, &chat, Some(&chat.id), &heading(all, d), title, AlertKind::NeedsInput);
     true
 }
 
@@ -293,9 +304,11 @@ mod tests {
         let mut nested = rec("b", "a", true, false, 1, None);
         nested.agent = "relay@mini".into();
         assert_eq!(label(&[root.clone(), nested.clone()], &nested), "echo, asked by architect");
+        assert_eq!(heading(&[root.clone(), nested.clone()], &nested), "echo needs you · asked by architect");
         let mut terminal = root;
         terminal.caller.agent = None;
         assert_eq!(label(&[terminal.clone()], &terminal), "echo, asked by a terminal");
+        assert_eq!(heading(&[terminal.clone()], &terminal), "echo needs you · asked by a terminal");
     }
 
     // A host started inside an agent's run still changes the cap and marks cards, through the real kernel.
@@ -413,7 +426,7 @@ mod tests {
             assert_eq!(cards[0].data["delegation"]["chain"], "a");
             let sent = push::SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
             assert!(
-                sent.iter().any(|s| s.starts_with("echo, asked by architect needs you")),
+                sent.iter().any(|s| s.starts_with("echo needs you · asked by architect")),
                 "the owner is told: {sent:?}"
             );
         }
