@@ -43,6 +43,8 @@ extension BotStore {
                     return
                 }
             }
+            // Cancelled, a stream ends without an error: the loop that replaced this one has the flag now.
+            guard !Task.isCancelled, !retired else { return }
             // The stream ended: what it sent goes in now, so a held batch can't say the mirror is current without it.
             flushEvents()
             upToDate = false
