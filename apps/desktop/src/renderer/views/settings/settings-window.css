@@ -374,6 +374,29 @@
   color: var(--kith-ground);
 }
 
+/* The card with an action is the sidebar's, too narrow to share a row with a button (iOS MacProblemCard): the button
+   takes its own row, and a long computer name wraps in the text and truncates in the button. */
+.settings-problem.stacked {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  row-gap: 10px;
+}
+.settings-problem.stacked .settings-problem-text {
+  overflow-wrap: anywhere;
+}
+.settings-problem.stacked .styled-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  max-width: 100%;
+}
+.settings-problem-action {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Change photo: tiles for the linked photos, the Kith skies and an upload. */
 .photo-picker {
   display: flex;
