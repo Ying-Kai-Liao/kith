@@ -234,7 +234,8 @@ impl TokenTable {
     }
 
     /// Writes the API-issued owner tokens to the file, if this table keeps one. A failed write is logged: the tokens
-    /// still work until the host restarts.
+    /// still work until the host restarts. The room is kept because it is what refuses a group's run: a token reloaded
+    /// without it would be the owner's own again.
     fn save(&self) {
         let Some((path, order)) = &self.saved else { return };
         let _order = order.locked();
@@ -253,6 +254,7 @@ impl TokenTable {
                         "pid": pid,
                         "expires": ends.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
                         "agent": e.identity.agent,
+                        "room": e.identity.room,
                         "session": e.identity.session,
                         "runId": e.identity.run_id,
                         "interactive": e.identity.interactive,
@@ -435,6 +437,13 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
         else {
             continue;
         };
+        // Not `field`: "" is a room too (the checks ask `is_some`). No key is a record from before the room was kept;
+        // any other type is not ours, so the token is not restored.
+        let room = match &r["room"] {
+            Value::Null => None,
+            Value::String(s) => Some(s.clone()),
+            _ => continue,
+        };
         if !alive(pid) {
             continue;
         }
@@ -442,7 +451,7 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
         let identity = RunIdentity {
             person: String::new(),
             agent,
-            room: None,
+            room,
             run_id,
             scope: TokenScope::OwnerAsk,
             session,
@@ -1849,6 +1858,73 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    // A group's owner run stays one across a host restart: the reloaded token refuses what it refused before, also after the
+    // file is written again from the reloaded table.
+    #[test]
+    fn a_group_runs_token_keeps_its_room_across_host_restarts() {
+        let path = saved_file();
+        let me = std::process::id();
+        let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
+        let roomed = owner_env_identity("echo", "wk#1", None, false, owner_group_room(None, Some(group)));
+        assert!(roomed.room.is_some());
+        let plain = ask_identity("echo", "s1", None);
+        let before = TokenTable::persisted(path.clone(), |_| true);
+        let token = before.insert_ask(roomed.clone(), me, Duration::from_secs(60)).unwrap();
+        let plain_token = before.insert_ask(plain, me, Duration::from_secs(60)).unwrap();
+        let lines: Vec<Value> = standing_lines()
+            .into_iter()
+            .map(|(_, line)| line)
+            .chain(key_and_feed_lines().into_iter().map(|(line, _)| line))
+            .chain([json!({"method": "requestConnection", "service": "googlecalendar"})])
+            .collect();
+        let call = |t: &TokenTable, token: &str, line: &Value| {
+            let mut l = line.clone();
+            l["token"] = json!(token);
+            authorize(t, l.to_string().as_bytes(), peer(me))
+        };
+        let refusals: Vec<_> = lines.iter().map(|line| call(&before, &token, line)).collect();
+        assert!(refusals.iter().all(Result::is_err), "{refusals:?}");
+        let check = |after: &TokenTable| {
+            assert_eq!(after.resolve(&token, peer(me)), Some(roomed.clone()));
+            for (line, refusal) in lines.iter().zip(&refusals) {
+                assert_eq!(&call(after, &token, line), refusal, "{line}");
+                assert!(call(after, &plain_token, line).is_ok(), "a run in no room: {line}");
+            }
+        };
+        let after = TokenTable::persisted(path.clone(), |_| true);
+        check(&after);
+        after.insert_ask(ask_identity("echo", "s3", None), me, Duration::from_secs(60)).unwrap();
+        check(&TokenTable::persisted(path.clone(), |_| true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    // What `load_saved` makes of the `room` of a record: none for a record without one, the string as it is (empty too),
+    // and no token at all for anything else.
+    #[test]
+    fn a_kept_records_room_loads_as_written_or_not_at_all() {
+        let path = saved_file();
+        let me = std::process::id();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let load = |room: Option<Value>| {
+            let ends = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 60;
+            let mut record = json!({"digest": hex(&digest("tok")), "pid": me, "expires": ends, "agent": "echo",
+                "session": "run:o:s1", "runId": "r1"});
+            if let Some(room) = room {
+                record["room"] = room;
+            }
+            std::fs::write(&path, json!([record]).to_string()).unwrap();
+            TokenTable::persisted(path.clone(), |_| true).resolve("tok", peer(me)).map(|i| i.room)
+        };
+        assert_eq!(load(None), Some(None));
+        assert_eq!(load(Some(Value::Null)), Some(None));
+        assert_eq!(load(Some(json!("grp1"))), Some(Some("grp1".to_owned())));
+        assert_eq!(load(Some(json!(""))), Some(Some(String::new())));
+        for wrong in [json!(1), json!(false), json!(["grp1"]), json!({"room": "grp1"})] {
+            assert_eq!(load(Some(wrong.clone())), None, "{wrong}");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn a_kept_token_whose_run_ended_or_expired_does_not_come_back() {
         let path = saved_file();
@@ -2118,6 +2194,30 @@ mod tests {
         }
     }
 
+    fn follow_up_line() -> Value {
+        json!({"method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"})
+    }
+
+    // Each line a group's text must not reach: a follow-up, asking another agent (`ask_agent`) and a standing job
+    // (`routine_add`).
+    fn standing_lines() -> [(&'static str, Value); 3] {
+        [
+            ("followUp", follow_up_line()),
+            ("askAgent", json!({"method": "askAgent", "agent": "coder", "task": "t"})),
+            ("routineAdd", json!({"method": "routineAdd", "every": 3600, "task": "t"})),
+        ]
+    }
+
+    // A key card and the Feed, each with what a group's run is told.
+    fn key_and_feed_lines() -> [(Value, String); 4] {
+        [
+            (json!({"method": "requestSecret", "service": "github", "purpose": "x"}), room_secret_refusal("the owner")),
+            (json!({"method": "feedPost", "kind": "k", "title": "t"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedTopics"}), FEED_ROOM_REFUSAL.to_owned()),
+            (json!({"method": "feedEnd", "topic": "x"}), FEED_ROOM_REFUSAL.to_owned()),
+        ]
+    }
+
     // An owner run of a group channel thread carries the room in its token, so a follow-up, an ask of another agent and a
     // routine set from it are refused: its own channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's
     // resume or a wake (no KITH_ROOM; the room comes from the thread record), and a thread with no private mark and no
@@ -2139,15 +2239,10 @@ mod tests {
             l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
             authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
         };
-        let follow_up = json!({"method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
+        let follow_up = follow_up_line();
         let ask = |room: Option<String>, owner_channel: bool| call(room, owner_channel, follow_up.clone());
-        // Each line a group's text must not reach: a follow-up, asking another agent (`ask_agent`) and a standing job
-        // (`routine_add`); each is judged on the token the real mint gave.
-        let lines = [
-            ("followUp", follow_up.clone()),
-            ("askAgent", json!({"method": "askAgent", "agent": "coder", "task": "t"})),
-            ("routineAdd", json!({"method": "routineAdd", "every": 3600, "task": "t"})),
-        ];
+        // Each is judged on the token the real mint gave.
+        let lines = standing_lines();
         let refused = |room: Option<String>, what: &str| {
             for (method, line) in &lines {
                 let Err(Response::Line(got)) = call(room.clone(), false, line.clone()) else {
@@ -2189,12 +2284,7 @@ mod tests {
             l["token"] = json!(t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap());
             authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
         };
-        let lines = [
-            (json!({"method": "requestSecret", "service": "github", "purpose": "x"}), room_secret_refusal("the owner")),
-            (json!({"method": "feedPost", "kind": "k", "title": "t"}), FEED_ROOM_REFUSAL.to_owned()),
-            (json!({"method": "feedTopics"}), FEED_ROOM_REFUSAL.to_owned()),
-            (json!({"method": "feedEnd", "topic": "x"}), FEED_ROOM_REFUSAL.to_owned()),
-        ];
+        let lines = key_and_feed_lines();
         for room in [
             owner_group_room(None, Some(group.clone())),
             owner_group_room(Some(ThreadRoom::Group(group.clone())), None),
