@@ -520,10 +520,7 @@ fn show(
     let turn = hub.store.max_turn(&chat.id);
     let entry = hub.add_entry(&lane, EntryKind::Permission, turn, &data)?;
     let live = hub.store.card_live(&card.id, Some(&entry.id), Some(&who.run_id)).ok().flatten()?;
-    let heading = match data["chain"].as_str() {
-        Some(chain) => format!("{chain} needs you"),
-        None => format!("{} needs you", chat.name),
-    };
+    let heading = starter::heading(data["chain"].as_str(), &chat.name);
     tell_approver(hub, &chat, &live, &data, heading, &title);
     Some(live)
 }
@@ -566,7 +563,7 @@ pub fn approver_changed(hub: &Hub, card: &Card, before: Option<&str>) {
     let chat = e.data["author"].as_str().unwrap_or(&e.bot_id).to_owned();
     let Some(chat) = chat_of(hub, &chat) else { return };
     let title = e.data["title"].as_str().unwrap_or_default().to_owned();
-    let heading = format!("{} needs you", e.data["chain"].as_str().unwrap_or(&chat.name));
+    let heading = starter::heading(e.data["chain"].as_str(), &chat.name);
     tell_approver(hub, &chat, card, &e.data, heading, &title);
 }
 

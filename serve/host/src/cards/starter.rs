@@ -1,5 +1,5 @@
-//! Who started the run behind an owner card: "<agent>, <label>" in the entry's `chain` and in the push heading, so the
-//! owner knows who is asking before they say yes.
+//! Who started the run behind an owner card: "<agent>, <label>" in the entry's `chain`, and "<agent> needs you ·
+//! <label>" as the push heading, so the owner knows who is asking before they say yes.
 //!
 //! The label is read from what the run's token already holds and decides nothing: no access, approver, allow-rule,
 //! once-grant, resume or edge code reads it, or `data["chain"]`.
@@ -37,6 +37,15 @@ pub(super) fn chain(store: &Store, who: &RunIdentity) -> Option<String> {
         .or_else(|| carried(store, who))
         .unwrap_or_else(|| format!("{}, {COMMAND}", who.agent));
     Some(chain)
+}
+
+/// The push heading of a card with this `chain`; `name`, the chat's, heads a card that has none.
+pub(super) fn heading(chain: Option<&str>, name: &str) -> String {
+    match chain.map(|c| c.split_once(", ").unwrap_or((c, ""))) {
+        Some((agent, starter)) if !starter.is_empty() => format!("{agent} needs you · {starter}"),
+        Some((agent, _)) => format!("{agent} needs you"),
+        None => format!("{name} needs you"),
+    }
 }
 
 /// The label the token itself gives. `None` only when it says nothing about the starter, the one case that may take an

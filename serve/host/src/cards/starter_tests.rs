@@ -132,10 +132,17 @@ async fn the_push_names_the_starter_and_a_new_approver_is_told_the_same() {
     };
     let first = pushes();
     assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first[0].starts_with("house, from your terminal needs you\n"), "{first:?}");
+    assert!(first[0].starts_with("house needs you · from your terminal\n"), "{first:?}");
 
     approver_changed(&r.hub, &card, None);
     assert_eq!(pushes().last(), Some(&first[0]));
+
+    let who = ask_identity("house", "asked", AskReply::parse("ask-1", Some("architect")));
+    parked(&r, &who, "echo starter-asked").await;
+    let asked = "house needs you · asked by architect\n";
+    assert!(
+        crate::remote::push::SENT.lock().unwrap().iter().any(|m| m.starts_with(asked) && m.ends_with("starter-asked"))
+    );
 
     // A card stored before chains were written is headed by its chat.
     let entry_id = card.entry_id.as_ref().unwrap();
