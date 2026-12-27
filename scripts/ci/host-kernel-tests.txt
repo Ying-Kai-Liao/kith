@@ -19,6 +19,7 @@ src/remote/owner.rs	remote::owner::tests::
 src/calls/tests.rs	calls::tests::
 src/cards/tests.rs	cards::tests::
 src/cards/room_secret_tests.rs	cards::room_secret_tests::
+src/cards/starter_tests.rs	cards::starter_tests::
 src/cards/edge_tests.rs	cards::edge_tests::
 src/cards/secret/tests.rs	cards::secret::tests::
 src/cards/connect/tests.rs	cards::connect::tests::

@@ -493,7 +493,7 @@ fn show(
         data[key] = kept;
     }
     // Who started the owner's own run (rule 7 and beyond): whose request it is reaches the approver.
-    if let Some(chain) = starter::chain(who) {
+    if let Some(chain) = starter::chain(&hub.store, who) {
         data["chain"] = chain.into();
     }
     // What the asker's app says while the owner hasn't answered (it can't answer, so it shows no buttons).
@@ -1126,6 +1126,9 @@ mod intent_tests;
 mod props;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod starter_tests;
 #[cfg(test)]
 mod tests;
 

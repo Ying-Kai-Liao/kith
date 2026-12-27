@@ -3,8 +3,14 @@
 //!
 //! The label is read from what the run's token already holds and decides nothing: no access, approver, allow-rule,
 //! once-grant, resume or edge code reads it, or `data["chain"]`.
+//!
+//! A run resumed after a yes gets a fresh token holding only a bare Claude session, which says nothing. Its card takes the
+//! chain of this session's card whose resume is in flight (claimed, its turn not yet applied). The gap: the token can't
+//! tell that resume from any other run of the session in that window, so one started by hand before the next queue
+//! check gets the old label.
 
 use crate::runauth::{RunIdentity, TokenScope};
+use crate::store::Store;
 
 const ASKED_BY: &str = "asked by ";
 const ROUTINE: &str = "routine ";
@@ -22,33 +28,51 @@ const COMMAND: &str = "from a command on this Mac";
 const NAME_MAX: usize = 40;
 
 /// "<agent>, <label>" for an owner run's card. A person's or a guest's run has none.
-pub(super) fn chain(who: &RunIdentity) -> Option<String> {
+pub(super) fn chain(store: &Store, who: &RunIdentity) -> Option<String> {
     if who.scope != TokenScope::OwnerAsk || !who.person.is_empty() {
         return None;
     }
-    Some(format!("{}, {}", who.agent, label(who)))
+    let chain = told(who)
+        .map(|label| format!("{}, {label}", who.agent))
+        .or_else(|| carried(store, who))
+        .unwrap_or_else(|| format!("{}, {COMMAND}", who.agent));
+    Some(chain)
 }
 
-fn label(who: &RunIdentity) -> String {
+/// The label the token itself gives. `None` only when it says nothing about the starter, the one case that may take an
+/// earlier card's: a reply or a schedule that names nobody still says what kind of run this is.
+fn told(who: &RunIdentity) -> Option<String> {
     let fallback = || COMMAND.to_owned();
     if let Some(reply) = &who.reply {
         let by = reply.asked_by.as_deref().and_then(|a| named(&visible(a)));
-        return by.map_or_else(fallback, |a| format!("{ASKED_BY}{a}"));
+        return Some(by.map_or_else(fallback, |a| format!("{ASKED_BY}{a}")));
     }
     let session = who.session.strip_prefix("run:o:").unwrap_or(&who.session);
     if let Some(job) = who.schedule.as_deref().or_else(|| session.strip_prefix("schedule:")) {
-        return routine(job, &who.agent).unwrap_or_else(fallback);
+        return Some(routine(job, &who.agent).unwrap_or_else(fallback));
     }
     let channel = session.rsplit_once('#').is_some_and(|(key, agent)| {
         agent == who.agent && key.contains(':') && !key.starts_with("continue:") && !key.starts_with("acp:")
     });
     if who.owner_channel || channel {
-        return CHANNEL.to_owned();
+        return Some(CHANNEL.to_owned());
     }
     if session.strip_prefix("acp:").and_then(|s| s.split_once(':')).is_some_and(|(chat, _)| !chat.is_empty()) {
-        return APP_CHAT.to_owned();
+        return Some(APP_CHAT.to_owned());
     }
-    if who.interactive { TERMINAL.to_owned() } else { fallback() }
+    who.interactive.then(|| TERMINAL.to_owned())
+}
+
+/// The chain of the newest card of this agent and session whose resume is in flight.
+fn carried(store: &Store, who: &RunIdentity) -> Option<String> {
+    let prefix = format!("{}, ", who.agent);
+    store
+        .cards_unapplied()
+        .iter()
+        .rev()
+        .filter(|c| c.session == who.session && c.agent == who.agent && c.person.is_empty() && c.resumed_at.is_some())
+        .filter_map(|c| store.entry(c.entry_id.as_deref()?)?.data["chain"].as_str().map(str::to_owned))
+        .find(|chain| chain.starts_with(&prefix))
 }
 
 /// The label of a job's turn, `<agent>:<job>:<engine>`. `None` when it isn't one of this agent's.
