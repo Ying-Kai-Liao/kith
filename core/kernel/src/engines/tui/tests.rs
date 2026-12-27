@@ -385,15 +385,16 @@ fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or
         );
         assert!(t.argv.contains(&want), "{network}: {:#?}", t.argv);
         assert!(t.argv.contains(&format!("default_permissions=\"{name}\"")));
-        // uv in the box's commands: the agent's own folders, a flag each, never the codex process's environment.
+        // uv and HuggingFace tools in the box's commands: the agent's own folders, a flag each, never the codex process's environment.
         for (var, dir) in [
-            ("UV_CACHE_DIR", "cache"),
-            ("UV_TOOL_DIR", "tools"),
-            ("UV_TOOL_BIN_DIR", "bin"),
-            ("UV_PYTHON_INSTALL_DIR", "python"),
-            ("UV_PYTHON_BIN_DIR", "bin"),
+            ("UV_CACHE_DIR", ".uv/cache"),
+            ("UV_TOOL_DIR", ".uv/tools"),
+            ("UV_TOOL_BIN_DIR", ".uv/bin"),
+            ("UV_PYTHON_INSTALL_DIR", ".uv/python"),
+            ("UV_PYTHON_BIN_DIR", ".uv/bin"),
+            ("HF_HOME", ".hf"),
         ] {
-            let want = format!("shell_environment_policy.set.{var}=\"/a/files/.uv/{dir}\"");
+            let want = format!("shell_environment_policy.set.{var}=\"/a/files/{dir}\"");
             assert!(t.argv.contains(&want), "{var}: {:#?}", t.argv);
         }
         assert_eq!(t.env.len(), 0, "{:?}", t.env);
