@@ -1,11 +1,12 @@
-//! Who started the run behind an owner card: "<agent>, <label>" in the entry's `chain`, and "<agent> needs you ·
+//! Who started the run behind an owner card (permission, key and sign-in cards): "<agent>, <label>" in the entry's `chain`, and "<agent> needs you ·
 //! <label>" as the push heading, so the owner knows who is asking before they say yes.
 //!
 //! The label is read from what the run's token already holds and decides nothing: no access, approver, allow-rule,
 //! once-grant, resume or edge code reads it, or `data["chain"]`.
 //!
-//! A run resumed after a yes gets a fresh token holding only a bare Claude session, which says nothing. Its card takes the
-//! chain of this session's card whose resume is in flight (claimed, its turn not yet applied). The gap: the token can't
+//! A run resumed after a yes (a saved key or a connected app too) gets a fresh token holding only a bare Claude session,
+//! which says nothing. Its card takes the chain of this session's card whose resume is in flight (claimed, its turn not
+//! yet applied). The gap: the token can't
 //! tell that resume from any other run of the session in that window, so one started by hand before the next queue
 //! check gets the old label.
 

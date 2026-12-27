@@ -4,14 +4,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::super::resume::tests_seen;
-use super::super::tests::{joined, owner_run};
-use super::super::{RESUME_KEY, sweep};
+use super::super::tests::{joined, owner_run, shown, window};
+use super::super::{RESUME_KEY, request_permission, sweep};
 use super::*;
 use crate::api::devices::{Caller, Forbidden};
 use crate::api::rig::Rig;
 use crate::api::{dispatch, roles};
 use crate::channels::hq::TEST_ENV;
 use crate::remote::account::TEST_BIN;
+use crate::runauth::{AskReply, RunIdentity, ask_identity};
 use std::path::PathBuf;
 
 const STUB: &str = r#"#!/usr/bin/env python3
@@ -1070,4 +1071,67 @@ async fn open_key_card_is_the_owners_alone_and_leaks_no_value() {
     let _ = std::fmt::Write::write_fmt(&mut seen, format_args!("{:?}{:?}", f.card(&card), f.entry(&card)));
     assert!(!seen.contains(&url) && !seen.contains(&key));
     assert!(!f.log("calls.log").contains(&key) && !f.log("env.log").contains(&key));
+}
+
+// ---- who started the run
+
+/// The pushes that start with `head`: `SENT` is shared by every test, so each test's heading is its own.
+fn pushed(head: &str) -> usize {
+    crate::remote::push::SENT.lock().unwrap().iter().filter(|m| m.starts_with(head)).count()
+}
+
+fn asked_by(session: &str, by: &str) -> RunIdentity {
+    ask_identity("house", session, AskReply::parse("ask-1", Some(by)))
+}
+
+#[tokio::test]
+async fn a_secret_card_names_who_started_the_run_and_a_repeat_keeps_the_first() {
+    let f = Fake::new().await;
+    f.state(NONE);
+    let first = asked_by(SESSION, "secret-asker");
+    request(&f.r.hub, &Origin::run(&first), "github", "x").await;
+    let (card, data) = f.open();
+    assert_eq!(data["chain"], "house, asked by secret-asker");
+    let head = "house needs you · asked by secret-asker\n";
+    assert_eq!(pushed(head), 1);
+
+    request(&f.r.hub, &Origin::run(&asked_by(SESSION, "secret-second")), "github", "x").await;
+    assert_eq!(f.entry(&card)["chain"], "house, asked by secret-asker");
+    assert_eq!((pushed(head), pushed("house needs you · asked by secret-second\n")), (1, 0));
+}
+
+#[tokio::test]
+async fn a_run_resumed_by_a_saved_key_card_still_names_who_started_the_first_one() {
+    let f = Fake::new().await;
+    f.r.hub.store.kv_set(RESUME_KEY, "off").unwrap();
+    f.r.hub.terminal.set_env(crate::terminal::Env { state: f.r.dir.join("claims"), sessions: None });
+    window(&f.r.hub, 0);
+    f.state(PROFILES);
+    let first = RunIdentity { interactive: true, ..owner_run(SESSION) };
+    request(&f.r.hub, &Origin::run(&first), "github", "x").await;
+    let (card, _) = f.open();
+    respond(&f.r.hub, card.entry_id.as_ref().unwrap(), Some("profile:github/work")).await.unwrap();
+    assert!(f.r.hub.store.card_resume_claim(&card.id, now_ms()).unwrap());
+
+    // The resumed run's token holds only the session.
+    let bash = json!({"command": "echo after-the-key"});
+    request_permission(&f.r.hub, &owner_run(SESSION), "Bash", &bash).await;
+    let later = shown(&f.r.hub).await;
+    assert_eq!(f.entry(&later)["chain"], "house, from your terminal");
+}
+
+#[tokio::test]
+async fn the_owners_own_key_card_and_a_chats_tool_card_have_no_starter() {
+    let f = Fake::new().await;
+    f.state(NONE);
+    open_key_card(&f.r.hub, "github", "unlabelled", "house").await.unwrap();
+    let (card, data) = f.open();
+    assert_eq!(data["chain"], Value::Null);
+    let want = format!("house needs you\n{}", data["title"].as_str().unwrap());
+    assert!(crate::remote::push::SENT.lock().unwrap().contains(&want), "{want}");
+
+    respond(&f.r.hub, card.entry_id.as_ref().unwrap(), None).await.unwrap();
+    let chat = f.r.hub.store.bots().unwrap().remove(0).config.id;
+    chat_request(&f.r.hub, &chat, &chat, &json!({"service": "github", "purpose": "pr"})).await.unwrap();
+    assert_eq!(f.open().1["chain"], Value::Null);
 }

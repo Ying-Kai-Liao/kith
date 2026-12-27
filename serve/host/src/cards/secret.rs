@@ -18,7 +18,7 @@
 //!
 //! "Secrets are never carded" (`resource::classify`) is the other direction: no card lets an agent READ a secret.
 
-use super::{Card, chat_for, follow_up, lane_of, settings};
+use super::{Card, chat_for, follow_up, lane_of, settings, starter};
 use crate::api::UserError;
 use crate::hub::Hub;
 use crate::runauth::RunIdentity;
@@ -68,6 +68,8 @@ pub struct Origin {
     pub run_id: Option<String>,
     /// The agent whose `kith ask` this run answers: never pointed back at, or the two would ask each other forever.
     pub asked_by: Option<String>,
+    /// The run's token, for the card's starter label only. None for a chat's built-in tool, which holds none.
+    who: Option<RunIdentity>,
 }
 
 impl Origin {
@@ -80,6 +82,7 @@ impl Origin {
             bot_id: None,
             run_id: Some(who.run_id.clone()),
             asked_by: who.reply.as_ref().and_then(|r| r.asked_by.clone()),
+            who: Some(who.clone()),
         }
     }
 
@@ -92,7 +95,13 @@ impl Origin {
             bot_id: Some(bot.to_owned()),
             run_id: None,
             asked_by: None,
+            who: None,
         }
+    }
+
+    /// Who started the asking run ([`starter::chain`]), for its card's `chain` and push heading.
+    pub(super) fn starter(&self, hub: &Hub) -> Option<String> {
+        self.who.as_ref().and_then(|who| starter::chain(&hub.store, who))
     }
 }
 
@@ -306,6 +315,7 @@ pub async fn request(hub: &Arc<Hub>, o: &Origin, service: &str, purpose: &str) -
     let chat = chat_for(hub, "", &o.agent);
     let cfg = settings(&hub.store);
     let now = now_ms();
+    let chain = o.starter(hub);
     let ask = crate::access::Request { person: "", agent: &o.agent, owner_run: true, ask: crate::access::Ask::Secret };
     let answerable_by = crate::access::approver(&hub.store, &ask).await;
     let new = NewCard {
@@ -332,7 +342,7 @@ pub async fn request(hub: &Arc<Hub>, o: &Origin, service: &str, purpose: &str) -
             return refused("Keys aren't available right now.");
         }
     };
-    if !show(hub, &chat, &card, service, &purpose, &plan, None) {
+    if !show(hub, &chat, &card, service, &purpose, &plan, None, chain.as_deref()) {
         return refused("Keys aren't available right now.");
     }
     let owner = crate::api::roles::owner_name(&o.agent).await.unwrap_or_else(|| "the owner".into());
@@ -358,8 +368,9 @@ fn options_of(plan: &Plan) -> Value {
     Value::Array(all)
 }
 
-/// Puts the card's entry in the owner's chat with the agent (a repeat reuses the entry it has) and tells the owner.
-/// False when it could not be shown.
+/// Puts the card's entry in the owner's chat with the agent (a repeat reuses the entry it has, and so keeps the first
+/// asker's `chain`) and tells the owner. False when it could not be shown.
+#[allow(clippy::too_many_arguments)] // the card and everything its entry says of it
 fn show(
     hub: &Arc<Hub>,
     chat: &crate::store::BotConfig,
@@ -368,6 +379,7 @@ fn show(
     purpose: &str,
     plan: &Plan,
     title: Option<String>,
+    chain: Option<&str>,
 ) -> bool {
     if let Some(entry_id) = &card.entry_id
         && let Some(mut e) = hub.store.entry(entry_id)
@@ -387,7 +399,7 @@ fn show(
     } else {
         OLD_APP_DETAIL.to_owned()
     };
-    let data = json!({
+    let mut data = json!({
         "title": title,
         "toolKind": "secret",
         "command": Value::Null,
@@ -414,20 +426,23 @@ fn show(
             "state": "pending",
         },
     });
+    if let Some(chain) = chain {
+        data["chain"] = chain.into();
+    }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);
     let Some(entry) = hub.add_entry(&lane, EntryKind::Permission, turn, &data) else { return false };
     if hub.store.card_live(&card.id, Some(&entry.id), card.run_id.as_deref()).ok().flatten().is_none() {
         return false;
     }
-    // The owner's devices; the text names the agent and the service only.
+    // The owner's devices; the text names the agent, the service and who started the run.
     let mut target = chat.clone();
     target.person = None;
     crate::remote::push::notify(
         hub,
         &target,
         Some(&chat.id),
-        &format!("{} needs you", chat.name),
+        &starter::heading(chain, &chat.name),
         &title,
         crate::remote::push::AlertKind::NeedsInput,
     );
@@ -847,7 +862,8 @@ pub async fn open_key_card(hub: &Arc<Hub>, service: &str, profile: &str, grant: 
         }
     };
     let title = format!("{} {profile} key for {grant}", if exists { "Replace the" } else { "Add the" });
-    if !show(hub, &chat, &card, service, "", &plan, Some(title)) {
+    // The owner's own card: no run asked for it, so no starter.
+    if !show(hub, &chat, &card, service, "", &plan, Some(title), None) {
         return Err(user("Keys aren't available right now."));
     }
     Ok(json!({"opened": true, "profile": profile, "service": service, "grant": grant, "vars": state.secrets,
