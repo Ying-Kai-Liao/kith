@@ -7,10 +7,14 @@ export const CATCH_UP_WINDOW = 100
 /** The slice of `Storage` the read point needs, so tests give a plain map. */
 export type PointStore = Pick<Storage, 'getItem' | 'setItem'>
 
+/** The seq of a message still sending (`BotStore.send`): it sorts last and is no place in the room's history. */
+const LOCAL_SEQ = Number.MAX_SAFE_INTEGER
+
 /**
  * Where this device last had the room's main chat on screen: a seq, kept per room AND per stay (a member removed and added
  * again has a new stay, so an old point never counts). The owner has one stay (null). No point means no offer: the reader
- * has not seen the room here yet (just joined, re-added, a new device).
+ * has not seen the room here yet (just joined, re-added, a new device). A stored `LOCAL_SEQ` (older builds saved it after a
+ * send, and nothing is past it) is no point either: the next save replaces it.
  */
 export const readPointKey = (room: string, stay: number | null) => `kith-catchup-v1-${JSON.stringify([room, stay])}`
 
@@ -18,7 +22,7 @@ export function readPoint(store: PointStore, room: string, stay: number | null):
   try {
     const raw = store.getItem(readPointKey(room, stay))
     const n = raw === null ? NaN : Number(raw)
-    return Number.isInteger(n) && n >= 0 ? n : null
+    return Number.isInteger(n) && n >= 0 && n !== LOCAL_SEQ ? n : null
   } catch {
     return null
   }
@@ -36,8 +40,8 @@ export function saveReadPoint(store: PointStore, room: string, stay: number | nu
 /** The kinds the host counts for `catchUp`: people's lines and agents' final lines of the main chat (a thread's replies, cards, tool lines and notices are not). */
 export const isCatchUpLine = (e: Entry) => !e.threadId && !e.aside && (e.kind === 'user' || (e.kind === 'agent' && e.data.final === true))
 
-/** The newest seq of the main chat the reader can have seen: what the point moves to. */
-export const newestSeq = (entries: Entry[]) => entries.reduce((m, e) => (e.threadId ? m : Math.max(m, e.seq)), 0)
+/** The newest seq of the main chat the reader can have seen: what the point moves to. 0 when only unsent messages are held. */
+export const newestSeq = (entries: Entry[]) => entries.reduce((m, e) => (e.threadId || e.seq === LOCAL_SEQ ? m : Math.max(m, e.seq)), 0)
 
 export interface Offer {
   /** How many loaded messages came after the point. */

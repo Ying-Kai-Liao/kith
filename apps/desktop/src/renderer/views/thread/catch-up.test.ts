@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
-import { canStart, failure, offerFor, offerText, OVER_LIMIT, readPoint, resolved, saveReadPoint, writingText } from './catch-up.ts'
+import { canStart, failure, newestSeq, offerFor, offerText, OVER_LIMIT, readPoint, readPointKey, resolved, saveReadPoint, writingText } from './catch-up.ts'
 
 const line = (seq: number, over: Partial<Entry> = {}): Entry =>
   ({ id: `e${seq}`, seq, botId: 'room', threadId: null, rev: 1, kind: 'user', turn: 1, data: { text: 'hi' }, createdAt: seq * 1000, updatedAt: 0, ...over })
@@ -52,6 +52,18 @@ test('the read point is kept per room and per stay, and only moves forward', () 
   assert.equal(readPoint(s, 'other', 3), null)
   saveReadPoint(s, 'room', null, 7)
   assert.equal(readPoint(s, 'room', null), 7, 'the owner has one stay')
+})
+
+test('a message still sending does not become the read point, and a stored one reads as none', () => {
+  const sending = line(Number.MAX_SAFE_INTEGER, { id: 'local-n1' })
+  assert.equal(newestSeq([...lines(1, 5), sending]), 5)
+  assert.equal(newestSeq([sending]), 0)
+  const s = map()
+  // What a build before this one stored: no point, and the next save heals it.
+  s.setItem(readPointKey('room', 3), String(Number.MAX_SAFE_INTEGER))
+  assert.equal(readPoint(s, 'room', 3), null)
+  saveReadPoint(s, 'room', 3, 40)
+  assert.equal(readPoint(s, 'room', 3), 40)
 })
 
 test('a finished call: summary, an empty one drops the offer, usage refusal stays plain', () => {
