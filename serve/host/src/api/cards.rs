@@ -6,6 +6,7 @@
 //!   - `agent`: the hq agent the run is for. `session`: what the run continues (a card is per session and resource, and a
 //!     once grant is only good in its own session). `pid`: the process the run will be started under (usually the
 //!     kernel's own pid): the socket only accepts the token from that process or one of its children.
+//!     No token for an `agent` that is neither in this host's agents folder nor a built-in of its kernel.
 //!   - `replyTo`: the `kith ask` id the run was started by, and `askedBy` the agent that asked (empty for a terminal). A
 //!     card the run parks on answers that ask when it is answered, denied or expires (`kith-ask --answer`/`--reply`).
 //!   - `room`: the room the run was started in (`KITH_ROOM`); a group room goes into the token (see `owner_group_room`).
@@ -42,6 +43,9 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, mut b: Value) -> Result<C
                     None => bail!("`replyTo` must be a kith ask id"),
                 },
             };
+            // No token for an agent this host does not have (known_agent.rs): a test's throwaway agent once reached the
+            // owner's host and raised cards the owner could not judge. Ahead of the socket check.
+            super::known_agent::require(agent).await?;
             let Some(socket) = crate::runauth::socket() else { bail!("the run socket isn't listening") };
             let ttl = crate::runauth::ASK_TOKEN_TTL;
             let identity = kernel_identity(&b, agent, session, reply);
