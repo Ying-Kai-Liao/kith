@@ -308,6 +308,7 @@ TQ='"saved thought alpha" AND (poster OR kumquat)'
 found() { env "$@" "$MS" search --all "$TQ" -n 5 2>&1 | grep -q 'thoughts/alpha.md'; }
 check "saved thought: the owner's run of another agent finds it with --all" "found KITH_AGENT=other"
 check "saved thought: a shell with no KITH_AGENT or KITH_PERSON finds it" "found"
+check "saved thought: the owner's search does not return another person's" "! env KITH_AGENT=echo \"$MS\" search --all \"\$TQ\" -n 5 | grep -q 'people/sam/'"
 check "saved thought: a guest's --all search is refused and shows none of it" "! found KITH_AGENT=echo KITH_PERSON=sam"
 check "saved thought: a guest's search of the agent holding it finds none of it" "! env KITH_AGENT=echo KITH_PERSON=sam \"$MS\" search \"$TQ\" -n 5 | grep -qE 'memory/thoughts/|kumquat'"
 mine() { env KITH_AGENT=echo KITH_PERSON=$1 "$MS" search "$TQ" -n 5 2>&1 | grep -q 'people/sam/thoughts/alpha.md'; }
