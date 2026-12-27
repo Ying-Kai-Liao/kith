@@ -154,6 +154,39 @@ check "search, another person: their files and the shared ones only" \
   "is \"$PATHS\" \"['people/sam/MEMORY.md', 'shared/MEMORY.md', 'state/people/sam.md', 'state/projects/alpha/decisions.md']\""
 OUT=$(G 'quokka numbat')
 check "search, another person: the whole-paragraph search reads no other file" "is \"$PATHS\" \"['people/sam/MEMORY.md']\""
+OUT=$(G quokka --people)
+check "search, another person: --people gives them nothing more" \
+  "is \"$PATHS\" \"['people/sam/MEMORY.md', 'shared/MEMORY.md', 'state/people/sam.md', 'state/projects/alpha/decisions.md']\""
+
+# the owner's search leaves other people's notes (the top-level memory/people/ only) out unless --people
+mkdir -p "$M/people/eve" "$M/projects/people"
+echo '- quokka of eve' > "$M/people/eve/MEMORY.md"
+echo '- quokka project file named people' > "$M/projects/people.md"
+echo '- quokka project folder named people' > "$M/projects/people/x.md"
+OUT=$(G quokka --people)
+check "search, another person: --people finds nothing of a third person" "is \"any('eve' in h['path'] for h in d['hits'])\" False"
+OWN="['MEMORY.md', 'projects/people.md', 'projects/people/x.md', 'shared/MEMORY.md', 'state/projects/alpha/decisions.md', 'state/projects/beta/decisions.md', 'state/user.md']"
+ALL="['MEMORY.md', 'people/eve/MEMORY.md', 'people/sam/MEMORY.md', 'projects/people.md', 'projects/people/x.md', 'shared/MEMORY.md', 'state/projects/alpha/decisions.md', 'state/projects/beta/decisions.md', 'state/user.md']"
+for how in 'KITH_AGENT=echo' 'KITH_AGENT=echo --agent echo' 'KITH_AGENT=echo --all' 'KITH_PERSON=kai --all' '-u'; do
+  # the first word is the environment (-u: none), the rest the flags
+  read -r who flags <<<"$how"
+  [ "$who" = -u ] && who=KITH_AGENT=
+  OUT=$(env "$who" python3 "$KERNEL/bin/kith-memory" search quokka $flags --json -n 50)
+  check "search, the owner ($how): no one else's notes" "is \"$PATHS\" \"$OWN\""
+  OUT=$(env "$who" python3 "$KERNEL/bin/kith-memory" search quokka $flags --people --json -n 50)
+  check "search, the owner ($how): --people brings them in" "is \"$PATHS\" \"$ALL\""
+done
+OUT=$(FIND quokka --agent echo -n 50)
+check "search, the owner, plain: no one else's notes" "! grep -q 'memory/people/' <<<\"\$OUT\""
+OUT=$(FIND quokka --agent echo -n 50 --people)
+check "search, the owner, plain: --people brings them in" "grep -q 'memory/people/sam/' <<<\"\$OUT\""
+# left out before the limit: the only note that would outrank the owner's does not take the one place
+echo '- axolotl axolotl axolotl' > "$M/people/eve/MEMORY.md"
+echo '- the owner once saw an axolotl in a tank at the museum' > "$M/MEMORY.md"
+OUT=$(FIND axolotl --agent echo -n 1 --json)
+check "search: another person's note does not use up -n" "is \"$PATHS\" \"['MEMORY.md']\""
+OUT=$(python3 "$KERNEL/bin/kith-memory" ls --agent echo --json)
+check "ls: still lists people's notes" "is \"sorted(f['path'] for f in d['files'] if f['path'].startswith('people/'))\" \"['people/eve/MEMORY.md', 'people/sam/MEMORY.md']\""
 exit $fails
 )
 fails=$((fails + $?))

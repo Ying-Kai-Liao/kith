@@ -69,8 +69,9 @@ path, and anything that is not a regular file.
 ```
 
 Runs `kith memory search <query> --agent <name> --json -n <limit>`; `hits` are kith's, `path` relative to the memory
-folder (`line` may be null). `limit` defaults to 20, at most 50. An empty query gives `{ "hits": [] }`. When kith
-fails, `hits` is empty and `error` says why. Same 400 for an unknown or non-kith bot as above.
+folder (`line` may be null). Notes kept for and about other people (`people/`) are left out. `limit` defaults to 20, at
+most 50. An empty query gives `{ "hits": [] }`. When kith fails, `hits` is empty and `error` says why. Same 400 for an
+unknown or non-kith bot as above.
 
 Each hit gets `"openable": bool`, added by the host: true only when `kithMemoryFile` would accept the hit's `path`.
 Hits in the memory folder have relative paths. Learned-skill and shared-file hits keep the absolute path kith gives
