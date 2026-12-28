@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod jobrule;
-pub(crate) use jobrule::may_touch_job;
+pub(crate) use jobrule::{may_install_job, may_touch_job};
 mod runvalue;
 use runvalue::host_program;
 #[cfg(unix)]
@@ -103,7 +103,8 @@ pub(crate) fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("KITH_SERVE_HOME").map_or_else(default_data_dir, PathBuf::from)
+    // Empty is unset, as the rule for the job takes it (`jobrule`): not a path relative to the current folder.
+    std::env::var_os("KITH_SERVE_HOME").filter(|v| !v.is_empty()).map_or_else(default_data_dir, PathBuf::from)
 }
 
 /// The host a client command of this binary reaches: `(its data folder, the port to knock on)`, or why this run has none

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.kith.serve</string>
+  <key>ProgramArguments</key><array><string>/opt/kith/kith-serve</string><string>serve</string><string>--port</string><string>19224</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/bin:/bin</string><key>KITH_SERVE_HOME</key><string>/srv/a &amp; &lt;b&gt; 100% "q" \w/serve</string><key>HOME</key><string>/srv/home</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/srv/host.log</string>
+  <key>StandardErrorPath</key><string>/srv/host.log</string>
+</dict>
+</plist>

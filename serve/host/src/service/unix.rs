@@ -594,6 +594,18 @@ mod tests {
         )
     }
 
+    // The rule for the job reads these files back (`kith_kernel::hostlocal`, and Python's scan): a writer that changes
+    // shape without them would leave every moved install unreadable.
+    #[test]
+    fn the_job_files_are_what_the_rules_scans_are_tested_on() {
+        let data = r#"/srv/a & <b> 100% "q" \w/serve"#;
+        let (exe, path, home, log) = ("/opt/kith/kith-serve", "/usr/bin:/bin", "/srv/home", "/srv/host.log");
+        let plist = plist_text("dev.kith.serve", &[], false, exe, 19224, path, data, home, None, None, log);
+        assert_eq!(plist, include_str!("../../../../kernel/tests/fixtures/serve-job/written.plist"));
+        let unit = unit_text(&[], exe, 19224, path, data, home, None, None);
+        assert_eq!(unit, include_str!("../../../../kernel/tests/fixtures/serve-job/written.service"));
+    }
+
     #[test]
     fn a_job_behind_a_launcher_runs_the_supervisor_after_the_port() {
         let args = program_arguments(&words(&UV), true, "/h/kith", 19224);

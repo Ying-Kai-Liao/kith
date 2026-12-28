@@ -1,0 +1,16 @@
+# job file <TAB> the KITH_SERVE_HOME the scan finds, or - for none. Read by job.rs and kith-other-home-check.
+written.plist	/srv/a & <b> 100% "q" \w/serve
+written.service	/srv/a & <b> 100% "q" \w/serve
+reindented.plist	/srv/a & <b> 100% "q" \w/serve
+no-key.plist	-
+empty-string.plist	-
+self-closed-string.plist	-
+outside-env.plist	-
+not-a-string.plist	-
+relative.plist	serve
+truncated.plist	-
+commented.plist	-
+two-lines.service	-
+truncated.service	-
+commented.service	-
+binary.plist	-

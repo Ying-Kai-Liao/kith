@@ -9,7 +9,8 @@ host that is down, or not ours, is an error that says so, and one with a port bu
 Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/hostlocal/which.rs, which states the rule):
 KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
 this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
-may touch the launchd job (a named folder only when it is the account's own), and refusal is what `kith serve` asks. The host
+may touch the launchd job (a named folder only when it is the account's own, and KITH_SERVE_HOME, when set, only the folder
+that job uses: `_moved_ok`), and refusal is what `kith serve` asks. The host
 store (serve.db) is that host's too (kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no
 chats. The one exception is store_host, for `kith recall`, `forget`, `summarise`, the index and `kith scratch`'s store reads: a
 sandbox named only by KITH_SERVE_HOME, the host binary's data folder, is their host, so a sandbox host's runs read their own
@@ -27,6 +28,7 @@ import os
 import socket
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -34,6 +36,13 @@ OLDER = 'the Kith host is older than this command and has no local endpoint: res
 NOT_MINE = ("its Kith folder is not this account's default, so it has no host; to use one, set KITH_SERVE_DIR and "
             "KITH_SERVE_PORT")
 FOLDERS = ('KITH_HOME', 'KITH_AGENTS', 'KITH_STATE', 'HQ_HOME', 'HQ_AGENTS', 'HQ_STATE')
+NAMED = ("KITH_SERVE_DIR names a folder that is not this account's own ~/.kith/serve, and the background service is "
+         "that host's: unset it to act on the service")
+# the same words as serve/host/src/service/jobrule.rs's MOVED
+MOVED = ("KITH_SERVE_HOME names a folder the background service does not use: unset it to act on the service; to move the "
+         "service there, uninstall it first")
+_SPACE = ' \t\r\n'
+ABSENT, UNKNOWN = object(), object()   # _job_folder's answers that are no folder
 
 
 class HostUnreachable(Exception):
@@ -110,9 +119,74 @@ def _whose():
     return 'mine' if account is not None and _same(Path.home(), account) else 'temp-home'
 
 
-def may_restart():
-    """Whether this run may restart the account's launchd job: never from another home or a throwaway HOME, and for a named
-    folder only when it is the account's own ~/.kith/serve (the job is that host's: a sandbox that is down must not restart it)."""
+def _after(s, tag):
+    """`s` after `tag`, which only whitespace may precede; None without it."""
+    s = s.lstrip(_SPACE)
+    return s[len(tag):] if s.startswith(tag) else None
+
+
+def _plist_folder(text):
+    """The KITH_SERVE_HOME of a launchd job file as `install` writes it, or None. A narrow scan, not plistlib: the Rust twin
+    (core/kernel/src/hostlocal/job.rs) cannot read what plistlib can."""
+    if '<!--' in text or not text.rstrip(_SPACE).endswith('</plist>'):
+        return None
+    pieces = text.split('<key>EnvironmentVariables</key>')
+    values = _after(pieces[1], '<dict>') if len(pieces) == 2 else None
+    if values is None or '</dict>' not in values:
+        return None
+    pieces = values.split('</dict>')[0].split('<key>KITH_SERVE_HOME</key>')
+    value = _after(pieces[1], '<string>') if len(pieces) == 2 else None
+    if value is None or '</string>' not in value:
+        return None
+    value = value.split('</string>')[0]
+    if not value or '<' in value:
+        return None
+    return value.replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')   # &amp; last
+
+
+def _unit_folder(text):
+    """The KITH_SERVE_HOME of a systemd user unit as `install` writes it (one quoted line), or None."""
+    lines = [line.strip(_SPACE) for line in text.split('\n')]
+    lines = [line for line in lines if line.startswith('Environment=') and 'KITH_SERVE_HOME=' in line]
+    head = 'Environment="KITH_SERVE_HOME='
+    if len(lines) != 1 or not lines[0].startswith(head) or not lines[0][len(head):].endswith('"'):
+        return None
+    out, chars = [], iter(lines[0][len(head):-1])
+    for c in chars:
+        if c == '"':
+            return None
+        if c in '\\%':
+            escaped = next(chars, None)
+            if escaped not in (('\\', '"') if c == '\\' else ('%',)):
+                return None
+            c = escaped
+        out.append(c)
+    return ''.join(out) or None
+
+
+def _job_file(account):
+    if sys.platform == 'darwin':
+        return account / 'Library' / 'LaunchAgents' / 'dev.kith.serve.plist'
+    config = os.environ.get('XDG_CONFIG_HOME', '')
+    return (Path(config) if os.path.isabs(config) else account / '.config') / 'systemd' / 'user' / 'kith-serve.service'
+
+
+def _job_folder(account):
+    """The folder the account's installed job runs the host from: ABSENT (no job file, and only that), UNKNOWN (one that
+    does not say) or the path. Reads the file; never launchctl."""
+    try:
+        text = _job_file(account).read_bytes().decode()
+    except FileNotFoundError:
+        return ABSENT
+    except (OSError, UnicodeDecodeError):
+        return UNKNOWN
+    folder = (_plist_folder if sys.platform == 'darwin' else _unit_folder)(text)
+    return folder if folder and os.path.isabs(folder) else UNKNOWN
+
+
+def _own_job():
+    """Never from another home or a throwaway HOME, and for a named folder only when it is the account's own ~/.kith/serve
+    (the job is that host's: a sandbox that is down must not restart it)."""
     whose = _whose()
     if whose != 'told':
         return whose == 'mine'
@@ -120,17 +194,48 @@ def may_restart():
     return account is not None and _same(os.environ['KITH_SERVE_DIR'], account / '.kith' / 'serve')
 
 
-def refusal(job):
-    """Why `kith serve` (kernel/bin/kith-serve) must refuse this run, or None. `job`: start, stop or restart, which act on the
-    launchd job, and relay URL, which writes that job's config.json. A throwaway HOME is left to the script's home_guard, and a test's own job label is never the account's."""
-    if job and (os.environ.get('KITH_SERVE_TEST_LABEL') or may_restart()):
+def _moved_ok(install):
+    """The moved-folder test on KITH_SERVE_HOME, the host binary's data folder, which `install` writes into the job:
+    KITH_SERVE_DIR never excuses it. It passes unset or empty, as the account's own ~/.kith/serve, or as the folder the job
+    file names; with no job file, only for a command that writes one (`install`). Not asked on Windows."""
+    named = os.environ.get('KITH_SERVE_HOME')
+    if os.name != 'posix' or not named:
+        return True
+    try:
+        named.encode()   # bytes that are not UTF-8 arrive as surrogates
+    except UnicodeEncodeError:
+        return False
+    account = _account_home()
+    if account is None or not os.path.isabs(named):
+        return False
+    if _same(named, account / '.kith' / 'serve'):
+        return True
+    folder = _job_folder(account)
+    if folder is ABSENT:
+        return install
+    return folder is not UNKNOWN and _same(named, folder)
+
+
+def may_restart():
+    """Whether this run may act on the account's installed job: it is this run's (_own_job) and KITH_SERVE_HOME does not
+    point away from it (_moved_ok)."""
+    return _own_job() and _moved_ok(False)
+
+
+def refusal(mode):
+    """Why `kith serve` (kernel/bin/kith-serve) must refuse this run, or None. `mode`: 'install' for start, which writes the
+    launchd job; 'job' for stop and restart, which act on it, and relay URL, which writes its config.json; 'host' for the
+    rest. A throwaway HOME is left to the script's home_guard, and a test's own job label is never the account's."""
+    job, install = mode != 'host', mode == 'install'
+    if job and (os.environ.get('KITH_SERVE_TEST_LABEL') or (_own_job() and _moved_ok(install))):
         return None
     whose = _whose()
     if whose == 'other':
         return NOT_MINE
-    if job and whose == 'told':
-        return ("KITH_SERVE_DIR names a folder that is not this account's own ~/.kith/serve, and the background service is "
-                "that host's: unset it to act on the service")
+    if job and whose != 'temp-home':
+        if not _own_job():
+            return NAMED if whose == 'told' else None
+        return MOVED
     return None
 
 

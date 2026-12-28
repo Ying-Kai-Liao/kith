@@ -1,5 +1,5 @@
-//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job
-//! ([`elsewhere`] says when a refusal is about another Kith home).
+//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] (stop, restart, uninstall, the
+//! relay URL) and [`may_install`] (install, start, a typed update) let one touch the launchd job ([`elsewhere`] says when a refusal is about another Kith home).
 //! The host binary's own clients (`kith serve mcp`, the statusline, `kith memory summary`, the preview of `kith rename`) and
 //! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`, whose `store_host`
 //! also takes [`find_own`]'s sandbox for `kith recall`, `forget`, `summarise` and the recall index.
@@ -12,6 +12,12 @@
 //!   `$HOME/.kith/serve`'s own socket, never a knock on the live port and never a restart.
 //! - Else this account's host.
 //!
+//! The job has a second condition on top of that, the moved-folder test on `KITH_SERVE_HOME`, which the host binary takes
+//! its data folder from (and so `install` writes into the job). `KITH_SERVE_DIR` never excuses it. It passes when the
+//! variable is unset or empty, or really is the account's own `~/.kith/serve`, or the folder the account's job file names
+//! ([`super::job`]); with no job file at all, for [`may_install`] only. A relative path, or a job file that does not say,
+//! refuses. Not asked on Windows, whose Run key records no folder.
+//!
 //! [`find_own`] differs in two ways. `KITH_SERVE_HOME` (the host binary's own data folder) names the host when it really is
 //! somewhere else than the account's `~/.kith/serve` and `$HOME/.kith/serve`: a sandbox host's children keep reaching the
 //! sandbox, while the live host's launchd job, whose runs inherit the variable, names nothing. And `kith-serve endpoint` is
@@ -23,6 +29,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::job::{self, Job};
 use super::{LocalErr, connect};
 use crate::paths::{self, Env};
 
@@ -237,18 +244,30 @@ pub fn find_own_for(
     }
 }
 
-/// Whether this run may restart the account's launchd job: never from another home or a throwaway `HOME`, and for a named
-/// folder only when it is the account's own.
+/// Whether this run may act on the account's installed launchd job (stop, restart, uninstall, the relay URL): the job
+/// must be this run's ([`own_job`]) and `KITH_SERVE_HOME` must not point away from it (see the top comment).
 pub fn may_restart(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
     may_restart_for(home, crate::secrets::os_home().as_deref(), kernel, env)
 }
 
-pub(crate) fn may_restart_for(
-    home: &Path,
-    account: Option<&Path>,
-    kernel: &Path,
-    env: Env<'_>,
-) -> bool {
+/// [`may_restart`] with the account's home given.
+pub fn may_restart_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> bool {
+    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, false)
+}
+
+/// Whether this run may write the job (install, start, a typed update): [`may_restart`], except that with no job file yet
+/// there is no folder to disagree with, so a moved one may be installed.
+pub fn may_install(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
+    may_install_for(home, crate::secrets::os_home().as_deref(), kernel, env)
+}
+
+/// [`may_install`] with the account's home given.
+pub fn may_install_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> bool {
+    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, true)
+}
+
+/// Never from another home or a throwaway `HOME`, and for a named folder only when it is the account's own.
+fn own_job(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> bool {
     let home = or_account(home, account);
     match whose(home, account, kernel, env) {
         Whose::Mine => true,
@@ -257,6 +276,29 @@ pub(crate) fn may_restart_for(
                 .is_some_and(|d| same(Path::new(&d), &a.join(".kith").join("serve")))
         }),
         Whose::TempHome | Whose::Other => false,
+    }
+}
+
+/// The moved-folder test. Not [`find_own`]'s sandbox test, which `KITH_SERVE_DIR` answers first.
+fn folder_is_the_jobs(account: Option<&Path>, env: Env<'_>, absent_passes: bool) -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    let Some(named) = env("KITH_SERVE_HOME").filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    let named = Path::new(&named);
+    // A relative folder is another one wherever the job runs.
+    let Some(account) = account.filter(|_| named.is_absolute()) else {
+        return false;
+    };
+    if same(named, &account.join(".kith").join("serve")) {
+        return true;
+    }
+    match job::read(account, env) {
+        Job::Absent => absent_passes,
+        Job::Folder(folder) => same(named, &folder),
+        Job::Unknown => false,
     }
 }
 

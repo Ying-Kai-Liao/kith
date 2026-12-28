@@ -253,6 +253,142 @@ fn a_named_folder_is_restarted_only_when_it_is_the_accounts_own() {
     assert!(!may_restart_for(&rig.home, mine, &rig.kernel, &elsewhere));
 }
 
+// --- the moved-folder test on KITH_SERVE_HOME -------------------------------------------------------------------------
+
+/// Writes `folder` into the job file of `home` as this system's `install` shapes it (the scans' own cases are in job.rs).
+fn job_names(home: &Path, folder: &str) -> PathBuf {
+    let file = job::file(home, &|_| None);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = if cfg!(target_os = "macos") {
+        format!(
+            "<plist><dict><key>EnvironmentVariables</key><dict><key>KITH_SERVE_HOME</key><string>{folder}</string></dict></dict></plist>\n"
+        )
+    } else {
+        format!("[Service]\nEnvironment=\"KITH_SERVE_HOME={folder}\"\n")
+    };
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+/// (may stop or restart, may install) for the rig's own run with these variables.
+fn may(rig: &Rig, home: &Path, vars: &[(&str, &str)]) -> (bool, bool) {
+    let env = |k: &str| {
+        vars.iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| (*v).to_owned())
+    };
+    let account = Some(rig.home.as_path());
+    (
+        may_restart_for(home, account, &rig.kernel, &env),
+        may_install_for(home, account, &rig.kernel, &env),
+    )
+}
+
+const PASS: (bool, bool) = (true, true);
+const REFUSED: (bool, bool) = (false, false);
+
+/// A rig with the live folder, a moved one, a sandbox and a link to the home.
+fn moved_rig(tag: &str) -> Rig {
+    let rig = Rig::new(tag);
+    for d in ["home/.kith/serve", "moved", "sandbox"] {
+        std::fs::create_dir_all(rig.root.join(d)).unwrap();
+    }
+    symlink(&rig.home, rig.root.join("h2")).unwrap();
+    symlink(rig.root.join("moved"), rig.root.join("moved-link")).unwrap();
+    rig
+}
+
+fn folder(rig: &Rig, value: &str) -> (bool, bool) {
+    may(rig, &rig.home, &[("KITH_SERVE_HOME", value)])
+}
+
+#[test]
+fn a_sandbox_named_only_by_kith_serve_home_does_not_touch_the_job() {
+    let rig = moved_rig("sbx");
+    let live = rig.path("home/.kith/serve");
+    job_names(&rig.home, &live);
+    assert_eq!(folder(&rig, &rig.path("sandbox")), REFUSED);
+    // the named folder does not excuse it, and the folder does not excuse a named sandbox
+    let both = [
+        ("KITH_SERVE_DIR", live.as_str()),
+        ("KITH_SERVE_HOME", &rig.path("sandbox")),
+    ];
+    assert_eq!(may(&rig, &rig.home, &both), REFUSED);
+    let both = [
+        ("KITH_SERVE_DIR", &*rig.path("sandbox")),
+        ("KITH_SERVE_HOME", live.as_str()),
+    ];
+    assert_eq!(may(&rig, &rig.home, &both), REFUSED);
+}
+
+#[test]
+fn the_live_folder_passes_whatever_the_job_file_is_like() {
+    let rig = moved_rig("live");
+    let file = job_names(&rig.home, &rig.path("moved"));
+    for broken in [false, true] {
+        if broken {
+            std::fs::write(&file, "not a job").unwrap();
+        }
+        for dir in ["home/.kith/serve", "h2/.kith/serve"] {
+            assert_eq!(folder(&rig, &rig.path(dir)), PASS, "{dir} {broken}");
+        }
+    }
+}
+
+#[test]
+fn a_moved_install_passes_with_its_own_folder_only() {
+    let rig = moved_rig("mv");
+    for named in ["moved", "moved-link"] {
+        job_names(&rig.home, &rig.path(named));
+        for dir in ["moved", "moved-link"] {
+            assert_eq!(folder(&rig, &rig.path(dir)), PASS, "{named} {dir}");
+        }
+        assert_eq!(folder(&rig, &rig.path("sandbox")), REFUSED, "{named}");
+    }
+    // unset or empty is a run that moves nothing
+    assert_eq!(may(&rig, &rig.home, &[]), PASS);
+    assert_eq!(folder(&rig, ""), PASS);
+    // the matching folder does not make another home's run this one's
+    let other = [
+        ("KITH_HOME", &*rig.path("other")),
+        ("KITH_SERVE_HOME", &*rig.path("moved")),
+    ];
+    assert_eq!(may(&rig, &rig.home, &other), REFUSED);
+}
+
+#[test]
+fn only_a_job_file_that_is_not_there_is_absent() {
+    let rig = moved_rig("abs");
+    let moved = rig.path("moved");
+    assert_eq!(folder(&rig, &moved), (false, true));
+    let file = job_names(&rig.home, &moved);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(folder(&rig, &moved), REFUSED);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(folder(&rig, &moved), REFUSED);
+}
+
+#[test]
+fn a_relative_folder_is_refused_even_when_it_resolves_to_live() {
+    let rig = moved_rig("rel");
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let relative = "../".repeat(up) + rig.path("home/.kith/serve").trim_start_matches('/');
+    assert!(same(Path::new(&relative), &rig.home.join(".kith/serve")));
+    assert_eq!(folder(&rig, &relative), REFUSED);
+}
+
+#[test]
+fn the_accounts_job_file_is_read_not_the_one_under_home() {
+    let rig = moved_rig("own");
+    job_names(&rig.home, &rig.path("home/.kith/serve"));
+    let throwaway = rig.root.join("other");
+    job_names(&throwaway, &rig.path("sandbox"));
+    let vars = [("KITH_SERVE_HOME", &*rig.path("sandbox"))];
+    assert_eq!(may(&rig, &throwaway, &vars), REFUSED);
+    assert_eq!(may(&rig, &rig.home, &vars), REFUSED);
+}
+
 /// [`find_own_for`] as the host binary asks it, with the rig's home and `account`.
 fn own(rig: &Rig, account: Option<&Path>, vars: &[(&str, String)], port: u16, used: Use) -> Find {
     let vars: HashMap<String, String> = vars
