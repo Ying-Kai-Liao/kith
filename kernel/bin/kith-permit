@@ -740,7 +740,7 @@ def host_up():
 def restart_host():
     """Restarts the host's launchd job as the Mac app does (apps/desktop host-service.ts): a job that was stopped is loaded
     from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up, and for a run that may
-    not restart it (another home, a throwaway HOME: kith_hostlocal.may_restart)."""
+    not restart it (another home, a throwaway HOME, a named folder that is not the account's: kith_hostlocal.may_restart)."""
     import time
     from pathlib import Path
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))

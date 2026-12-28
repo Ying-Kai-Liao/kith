@@ -1,7 +1,9 @@
-//! Which host a run may reach. Every tool that looks a host up asks [`find`], and only [`may_restart`] lets one touch the
-//! launchd job. Python twin: `kernel/lib/kith_hostlocal.py`.
+//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job.
+//! `kith serve mcp` (`serve/host/src/mcp.rs`) and the statusline (`serve/host/src/main.rs`) do not ask yet: they take
+//! `service::data_dir()`. Python twin: `kernel/lib/kith_hostlocal.py`.
 //!
-//! - `KITH_SERVE_DIR` set: that host, as told.
+//! - `KITH_SERVE_DIR` set: that host, as told. It may be restarted only when the folder really is the account's own
+//!   `~/.kith/serve`: the launchd job is that host's, so a sandbox that is down must not restart it.
 //! - Else, a Kith folder, agents folder or state folder that really is somewhere else than this account's default (a scratch
 //!   home, a worker's own state): no host. Without this, such a run raised cards on the owner's live host.
 //! - Else the default folders under a `HOME` that is not the account's (a test's throwaway home): only a host that answers on
@@ -56,15 +58,16 @@ enum Whose {
     Other,
 }
 
+/// Whether two paths really are one place. A path that cannot be resolved (a loop of links) counts as different.
+fn same(a: &Path, b: &Path) -> bool {
+    paths::realpath_strict(a).is_some_and(|a| Some(a) == paths::realpath_strict(b))
+}
+
 /// `account` is the home the OS names (`None`: it can't say, which is not the account's home).
 fn whose(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> Whose {
     if env("KITH_SERVE_DIR").is_some_and(|v| !v.is_empty()) {
         return Whose::Told;
     }
-    // A path that cannot be resolved (a loop of links) counts as different.
-    let same = |a: &Path, b: &Path| {
-        paths::realpath_strict(a).is_some_and(|a| Some(a) == paths::realpath_strict(b))
-    };
     let own = paths::paths(home, kernel, env);
     let bare = |n: &str| (!FOLDERS.contains(&n)).then(|| env(n)).flatten();
     let default = paths::paths(home, kernel, &bare);
@@ -134,14 +137,27 @@ fn find_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) ->
     }
 }
 
-/// Whether this run may restart the account's launchd job: never from another home or a throwaway `HOME`.
+/// Whether this run may restart the account's launchd job: never from another home or a throwaway `HOME`, and for a named
+/// folder only when it is the account's own.
 pub fn may_restart(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
-    let account = crate::secrets::os_home();
-    let home = or_account(home, account.as_deref());
-    matches!(
-        whose(home, account.as_deref(), kernel, env),
-        Whose::Told | Whose::Mine
-    )
+    may_restart_for(home, crate::secrets::os_home().as_deref(), kernel, env)
+}
+
+pub(crate) fn may_restart_for(
+    home: &Path,
+    account: Option<&Path>,
+    kernel: &Path,
+    env: Env<'_>,
+) -> bool {
+    let home = or_account(home, account);
+    match whose(home, account, kernel, env) {
+        Whose::Mine => true,
+        Whose::Told => account.is_some_and(|a| {
+            env("KITH_SERVE_DIR")
+                .is_some_and(|d| same(Path::new(&d), &a.join(".kith").join("serve")))
+        }),
+        Whose::TempHome | Whose::Other => false,
+    }
 }
 
 /// What `kith-serve endpoint` says: two words, within 4 seconds.

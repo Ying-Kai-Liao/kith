@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # kith-other-home-check — which host a run may reach (core/kernel/src/hostlocal/which.rs, kernel/lib/kith_hostlocal.py): a run
 # whose Kith, agents or state folder is not this account's default has none unless KITH_SERVE_DIR names one. It sends no token,
-# knocks on no port and restarts nothing, in the Python and the Rust kernel alike.
+# knocks on no port and restarts nothing, in the Python and the Rust kernel alike. A named folder is restarted only when it is
+# the account's own, and `kith forget` writes only the store of the host the run asks.
 #
 #   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
 #
+# Where the run must count as the account's own, a Python process of this check's replaces kith_hostlocal._account_home.
 # Everything is throwaway: HOME is a temp folder (so this never reads the real ~/.kith), the host is a fake on a socket under it,
 # every port given is a listener of this check's (a knock is logged, and code that is wrong knocks there, not on a real host),
 # and launchctl is a stub that logs its argv and fails.
@@ -20,7 +22,7 @@ PIDS=()
 trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 unset KITH_HOME KITH_STATE KITH_AGENTS HQ_HOME HQ_STATE HQ_AGENTS KITH_MACHINE HQ_MACHINE KITH_SERVE_DIR HQ_SERVE_DIR KITH_SERVE_HOME \
   KITH_PERSON KITH_AGENT KITH_ASK_ID KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_ASK_TOKEN KITH_ASK_SOCKET KITH_ROOM KITH_PERMIT_NO_RESTART \
-  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH
+  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH KITH_VIA KITH_SERVE_DB
 export HOME=$T/home KITH_BIN=$BIN PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$HOME/.kith/serve" "$HOME/kith/agents/house/role" "$T/other" "$T/bin"
 touch "$HOME/.kith/.migrated"
@@ -121,12 +123,73 @@ check "held from the default home" "A resolve house --person sam >'$T/out' 2>&1 
 check "still held from another home" "KITH_HOME='$T/other' KITH_STATE='$T/other' KITH_AGENTS='$HOME/kith/agents' A resolve house --person sam >'$T/out' 2>&1; grep -q '\"held\": true' '$T/out'"
 rm -f "$HOME/.kith/serve/cloud-sync.json"; unset KITH_AUTH
 
+# --- kith forget writes only the store of the host the run asks ---------------------------------------------------------
+LIVE=$HOME/.kith/serve/serve.db
+INDEX=$HOME/.kith/index/memory.db
+store() { python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("create table thread_summaries (thread_id text)"); c.execute("insert into thread_summaries values (\"t1\")"); c.commit()' "$1"; }
+forgotten() { python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from thread_forgotten where thread_id=\"t1\"").fetchone()[0])' "$1" 2>/dev/null | grep -qx 1; }
+forget() { python3 "$KERNEL/bin/kith-recall" forget --thread t1; }
+# as the account: the same command in a process that takes HOME for the account's home
+AS_ACCOUNT='import os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import kith_hostlocal
+kith_hostlocal._account_home = lambda: pathlib.Path(os.environ["HOME"])'
+my_forget() {
+  python3 - "$KERNEL/lib" "$KERNEL/bin/kith-recall" <<PY
+$AS_ACCOUNT
+import runpy
+sys.argv = [sys.argv[2], 'forget', '--thread', 't1']
+runpy.run_path(sys.argv[0], run_name='__main__')
+PY
+}
+store "$LIVE"; mkdir -p "$(dirname "$INDEX")"; echo untouched > "$INDEX"
+before=$(cksum "$LIVE" "$INDEX"); others=$(find "$T/other" -name '*.db')
+unchanged() { [ "$(cksum "$LIVE" "$INDEX")" = "$before" ] && [ "$(find "$T/other" -name '*.db')" = "$others" ]; }
+for var in KITH_HOME KITH_AGENTS KITH_STATE; do
+  export "$var=$T/other"
+  check "forget: $var elsewhere is refused and writes nothing" "refused forget && unchanged"
+  check "forget: nor does KITH_SERVE_HOME name a store ($var)" "KITH_SERVE_HOME='$HOME/.kith/serve' refused forget && unchanged"
+  unset "$var"
+done
+reset; rm -f "$INDEX"
+check "forget: a throwaway HOME with a host names that HOME's store" "forget >'$T/out' 2>&1 && forgotten '$LIVE'"
+rm -f "$LIVE" "$INDEX"; store "$LIVE"; before=$(cksum "$LIVE")
+mkdir -p "$T/sandbox"
+check "forget: a named folder that is down and has no store is refused" \
+  "! KITH_SERVE_DIR='$T/sandbox' forget >'$T/out' 2>&1 && grep -q 'no Kith host store' '$T/out' && [ \"\$(cksum '$LIVE')\" = \"$before\" ] && [ ! -e '$INDEX' ]"
+store "$T/sandbox/serve.db"
+check "forget: a named folder that is down gets the write, the live store none" \
+  "KITH_SERVE_DIR='$T/sandbox' forget >'$T/out' 2>&1 && forgotten '$T/sandbox/serve.db' && [ \"\$(cksum '$LIVE')\" = \"$before\" ]"
+store "$T/named.db"
+check "forget: KITH_SERVE_DB from another home is the one written" \
+  "KITH_HOME='$T/other' KITH_SERVE_DB='$T/named.db' forget >'$T/out' 2>&1 && forgotten '$T/named.db' && [ \"\$(cksum '$LIVE')\" = \"$before\" ]"
+
+# --- the account's own run, with the default folders --------------------------------------------------------------------
+reset
+python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY
+$AS_ACCOUNT
+want = (pathlib.Path.home() / '.kith' / 'serve', os.environ['KITH_SERVE_PORT'])
+assert kith_hostlocal.host_endpoint() == want, kith_hostlocal.host_endpoint()
+assert kith_hostlocal.may_restart()
+status, _ = kith_hostlocal.request('/api/asTheAccount', {})
+assert status == 200, status
+os.environ['KITH_HOME'] = os.environ['HOME'] + '/elsewhere'
+assert kith_hostlocal.not_mine() and not kith_hostlocal.may_restart()
+PY
+rc=$?
+check "python: the account's own run finds its host and may restart it" "[ $rc = 0 ] && asked asTheAccount"
+
 # --- a throwaway HOME where nothing answers: no knock, no restart --------------------------------------------------------
 kill "$HOST" 2>/dev/null; wait "$HOST" 2>/dev/null; rm -rf "$HOME/.kith/serve/owner"
 check "python: nothing answering under a throwaway HOME is no host" "refused py_permit"
 check "rust: nothing answering under a throwaway HOME is no host" "refused rs_permit"
 
-# --- a named host that is down is still restarted (macOS alone restarts; elsewhere the Python is told it is on macOS) -----
+# the host is down now
+my_forget >"$T/out" 2>&1; rc=$?
+check "forget: the account's own run with the host down writes its store" "[ $rc = 0 ] && forgotten '$LIVE'"
+
+# --- a named host that is down: restarted only when its folder is the account's own --------------------------------------
+# (macOS alone restarts; elsewhere the Python is told it is on macOS)
 export KITH_SERVE_DIR=$T/nohost KITH_SERVE_PORT=1
 reset
 python3 - "$KERNEL/bin/kith-permit" >"$T/out" 2>&1 <<'PY'
@@ -134,14 +197,56 @@ import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader('kith_permit', sys.argv[1])
 kp = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_permit', loader)); loader.exec_module(kp)
 sys.platform = 'darwin'
-kp.issue('house', 's1', '1')
+sys.exit(kp.issue('house', 's1', '1'))
 PY
-check "python: a named host that is down asks launchctl" "grep -q '^print ' '$T/launchctl.log'"
-if [[ $(uname) == Darwin ]]; then
-  reset
-  rs_permit >"$T/out" 2>&1
-  check "rust: a named host that is down asks launchctl" "grep -q '^print ' '$T/launchctl.log'"
+rc=$?
+check "python: a named sandbox that is down asks launchctl nothing" \
+  "[ $rc = 1 ] && grep -q \"isn't running\" '$T/out' && [ ! -e '$T/launchctl.log' ]"
+reset
+rs_permit >"$T/out" 2>&1; rc=$?
+check "rust: a named sandbox that is down asks launchctl nothing" \
+  "[ $rc = 1 ] && grep -q \"isn't running\" '$T/out' && [ ! -e '$T/launchctl.log' ]"
+
+# the account's own folder, named directly and through a link: the app's order, then the wait for the host to answer
+ACCT=$T/acct/.kith/serve
+mkdir -p "$ACCT"; echo serve-bearer > "$ACCT/token"; ln -s "$T/acct" "$T/acctlink"
+cat > "$T/bin/launchctl-up" <<SH
+#!/bin/sh
+echo "\$*" >> "$T/launchctl.log"
+[ "\$1" = print ] && exit 1
+if [ "\$1" = kickstart ]; then
+  PYTHONPATH="$KERNEL/tests" python3 "$T/late.py" "$ACCT" >/dev/null 2>&1 &
+  echo \$! > "$T/late.pid"
 fi
+exit 0
+SH
+chmod +x "$T/bin/launchctl-up"
+# the host answers a moment after the kickstart, so the restart has to wait for it
+cat > "$T/late.py" <<'PY'
+import http.server, sys, time
+import fakehost
+time.sleep(1)
+fakehost.UnixHTTPServer(fakehost.sock_path(sys.argv[1]), http.server.BaseHTTPRequestHandler).serve_forever()
+PY
+for dir in "$ACCT" "$T/acctlink/.kith/serve"; do
+  reset; rm -rf "$ACCT/owner"
+  KITH_SERVE_DIR=$dir KITH_LAUNCHCTL=$T/bin/launchctl-up python3 - "$KERNEL/lib" "$KERNEL/bin/kith-permit" "$T/acct" >"$T/out" 2>&1 <<'PY'
+import importlib.machinery, importlib.util, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import kith_hostlocal
+kith_hostlocal._account_home = lambda: None
+assert not kith_hostlocal.may_restart(), 'the OS could not say whose folder it is'
+kith_hostlocal._account_home = lambda: pathlib.Path(sys.argv[3])
+loader = importlib.machinery.SourceFileLoader('kith_permit', sys.argv[2])
+kp = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_permit', loader)); loader.exec_module(kp)
+sys.platform = 'darwin'
+assert kp.restart_host(), 'the restarted host did not answer'
+PY
+  rc=$?
+  [[ -s $T/late.pid ]] && { late=$(cat "$T/late.pid"); PIDS+=("$late"); kill "$late" 2>/dev/null; rm -f "$T/late.pid"; }
+  check "python: the account's own folder ($dir) is restarted in the app's order" \
+    "[ $rc = 0 ] && [ \"\$(cut -d' ' -f1 '$T/launchctl.log' | tr '\n' ' ')\" = 'print bootstrap kickstart ' ]"
+done
 
 echo
 if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

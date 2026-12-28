@@ -202,10 +202,25 @@ pub fn restart_host(_: &Env, _: &Path, _: bool, _: Duration) -> bool {
 
 /// Restarts the host's launchd job as the Mac app does (apps/desktop host-service.ts): a job that was stopped is loaded
 /// from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up, on any system
-/// but macOS (`mac`), and for a run that may not restart it ([`which::may_restart`]: another home, a throwaway `HOME`).
+/// but macOS (`mac`), and for a run that may not restart it ([`which::may_restart`]: another home, a throwaway `HOME`, a
+/// named folder that is not the account's).
 #[cfg(unix)]
 pub fn restart_host(env: &Env, kernel: &Path, mac: bool, wait: Duration) -> bool {
-    if !mac || !which::may_restart(&env.home, kernel, &|k: &str| env.get(k).map(str::to_owned)) {
+    let account = crate::secrets::os_home();
+    restart_host_for(env, account.as_deref(), kernel, mac, wait)
+}
+
+/// [`restart_host`] with the account's home given, so a test can stand in for it.
+#[cfg(unix)]
+pub(crate) fn restart_host_for(
+    env: &Env,
+    account: Option<&Path>,
+    kernel: &Path,
+    mac: bool,
+    wait: Duration,
+) -> bool {
+    let vars = |k: &str| env.get(k).map(str::to_owned);
+    if !mac || !which::may_restart_for(&env.home, account, kernel, &vars) {
         return false;
     }
     let label = "dev.kith.serve";

@@ -197,17 +197,34 @@ fn a_throwaway_home_finds_only_a_host_that_answers_under_it() {
 }
 
 #[test]
-fn only_a_named_host_may_be_restarted_from_a_throwaway_home() {
-    // the real account's home: the rig's is never it
+fn a_named_folder_is_restarted_only_when_it_is_the_accounts_own() {
     let rig = Rig::new("restart");
-    let none = |_: &str| None;
-    assert!(!may_restart(&rig.home, &rig.kernel, &none));
-    let told = |k: &str| (k == "KITH_SERVE_DIR").then(|| rig.path("sandbox"));
-    assert!(may_restart(&rig.home, &rig.kernel, &told));
-    // the account's own default home may; another one may not
-    if let Some(account) = crate::secrets::os_home() {
-        assert!(may_restart(&account, &rig.kernel, &none));
-        let other = |k: &str| (k == "KITH_HOME").then(|| rig.path("other"));
-        assert!(!may_restart(&account, &rig.kernel, &other));
+    let data = rig.home.join(".kith/serve");
+    std::fs::create_dir_all(&data).unwrap();
+    symlink(&rig.home, rig.root.join("h2")).unwrap();
+    let other = rig.root.join("other");
+    let may = |home: &Path, account: Option<&Path>, serve: Option<String>| {
+        let env = |k: &str| serve.clone().filter(|_| k == "KITH_SERVE_DIR");
+        may_restart_for(home, account, &rig.kernel, &env)
+    };
+    let mine = Some(rig.home.as_path());
+    // the account's own default run may; from a throwaway HOME, or with no account to compare, not
+    assert!(may(&rig.home, mine, None));
+    assert!(!may(&rig.home, Some(&other), None));
+    assert!(!may(&rig.home, None, None));
+    // a sandbox is not the account's host
+    assert!(!may(&rig.home, mine, Some(rig.path("sandbox"))));
+    // its own folder is, named directly or through a link, whatever HOME says
+    for dir in ["home/.kith/serve", "h2/.kith/serve"] {
+        for home in [&rig.home, &other] {
+            assert!(may(home, mine, Some(rig.path(dir))), "{dir}");
+        }
+        assert!(!may(&rig.home, Some(&other), Some(rig.path(dir))), "{dir}");
+        assert!(!may(&rig.home, None, Some(rig.path(dir))), "{dir}");
     }
+    // the OS's answer, not $HOME, is what the public one compares with
+    let told = |k: &str| (k == "KITH_SERVE_DIR").then(|| rig.path("sandbox"));
+    assert!(!may_restart(&rig.home, &rig.kernel, &told));
+    let elsewhere = |k: &str| (k == "KITH_HOME").then(|| rig.path("other"));
+    assert!(!may_restart_for(&rig.home, mine, &rig.kernel, &elsewhere));
 }

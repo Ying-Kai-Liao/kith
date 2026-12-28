@@ -9,7 +9,7 @@ host that is down, or not ours, is an error that says so, and one with a port bu
 Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/hostlocal/which.rs, which states the rule):
 KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
 this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
-may touch the launchd job. The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as
+may touch the launchd job (a named folder only when it is the account's own). The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as
 "a guest is not held".
 
     request(path, body, timeout)   (status, bytes), or raises HostUnreachable(why)
@@ -90,8 +90,13 @@ def _whose():
 
 
 def may_restart():
-    """Whether this run may restart the account's launchd job: never from another home or a throwaway HOME."""
-    return _whose() in ('told', 'mine')
+    """Whether this run may restart the account's launchd job: never from another home or a throwaway HOME, and for a named
+    folder only when it is the account's own ~/.kith/serve (the job is that host's: a sandbox that is down must not restart it)."""
+    whose = _whose()
+    if whose != 'told':
+        return whose == 'mine'
+    account = _account_home()
+    return account is not None and _same(os.environ['KITH_SERVE_DIR'], account / '.kith' / 'serve')
 
 
 def not_mine():
