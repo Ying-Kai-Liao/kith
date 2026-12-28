@@ -18,7 +18,8 @@
 #   kith serve sample-cards         post one of every card into a "Samples" chat (replacing the last one); their buttons do nothing
 #   From another Kith home (KITH_HOME, KITH_AGENTS or KITH_STATE somewhere else, no host named) the commands above, mcp
 #   aside, are refused: that run has no host. start, stop, restart and relay URL also refuse a KITH_SERVE_DIR that is not
-#   ~/.kith/serve.
+#   ~/.kith/serve, and a KITH_SERVE_HOME that is neither that nor the folder the installed service uses (start, with no
+#   service installed, takes any). To move an installed service: uninstall it, then install with KITH_SERVE_HOME set.
 #
 # Data dir ~/.kith/serve, port 19224, launchd label dev.kith.serve, logs inside the data dir. The host's own
 # subcommands (install, stop, status) do the launchd work. `kith serve ...` is the same command.
@@ -35,7 +36,7 @@ PORT=19224
 # The build runs inside serve/host, so a relative target dir is fixed against the caller's folder first.
 case ${CARGO_TARGET_DIR:-/} in /*) ;; *) export CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 find_cargo() {
   command -v cargo 2>/dev/null && return 0
@@ -100,14 +101,14 @@ install_stub() { install_helper "$1" kith-stub "runs the host starts go unlocked
 install_holder() { install_helper "$1" kith-holder "Writer mode has no holder to connect to"; }
 
 # Which run may act on this account's host is kernel/lib/kith_hostlocal.py's rule, asked here too because the installed
-# binary can be older than this script. $1 is `job` (start, stop, restart, relay URL) or `host` (the rest). Only its exit 3 refuses:
+# binary can be older than this script. $1 is `install` (start), `job` (stop, restart, relay URL) or `host` (the rest). Only its exit 3 refuses:
 # a copy of this script without kernel/lib goes on, to home_guard and the binary's own check.
 rule_guard() {
   local rc=0
   python3 -I -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import kith_hostlocal
-why = kith_hostlocal.refusal(sys.argv[2] == "job")
+why = kith_hostlocal.refusal(sys.argv[2])
 if why:
     print("kith serve: " + why, file=sys.stderr)
     sys.exit(3)' "$REPO/kernel/lib" "$1" || rc=$?
@@ -142,7 +143,7 @@ home_guard() {
 
 cmd_start() {
   local build=1 dev=0 a
-  rule_guard job
+  rule_guard install
   home_guard
   [ "${KITH_SERVE_DEV:-}" = 1 ] && dev=1
   for a in "$@"; do case $a in --no-build) build=0 ;; --dev) dev=1 ;; *) echo "kith serve start: unknown option $a" >&2; exit 2 ;; esac; done

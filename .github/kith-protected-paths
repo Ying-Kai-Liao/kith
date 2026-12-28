@@ -181,5 +181,6 @@ serve/host/src/market/composio.rs
 
 # which run may reach or restart the owner's live host
 core/kernel/src/hostlocal/which.rs
+core/kernel/src/hostlocal/job.rs
 kernel/lib/kith_hostlocal.py
 serve/host/src/service/jobrule.rs
