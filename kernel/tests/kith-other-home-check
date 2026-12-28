@@ -217,6 +217,7 @@ blind() {
   recall "$1" --tier all >"$T/out" 2>"$T/err" && grep -qx 'nothing recalled' "$T/out" && grep -qF "$NOT_MINE" "$T/err" \
     && [ "$(recall "$1" --tier all --json 2>/dev/null)" = '[]' ] && ! indexed "$1" && quiet
 }
+export KITH_AGENT=house   # an owner's recall names the agent it reads for (kernel/bin/kith sets it)
 chats "$LIVE" livewalrus; harness
 for var in KITH_HOME KITH_AGENTS KITH_STATE; do
   export "$var=$T/other"
@@ -235,7 +236,7 @@ done
 noindex; chats "$T/sandbox/serve.db" sandboxwalrus
 check "forget: the refresh after it reads the store that was written" \
   "KITH_SERVE_DIR='$T/sandbox' recall forget --thread t1 >'$T/out' 2>&1 && indexed sandboxwalrus && ! indexed livewalrus"
-noindex
+noindex; unset KITH_AGENT
 
 # --- the built program's own clients -------------------------------------------------------------------------------------
 PORT=$KITH_SERVE_PORT

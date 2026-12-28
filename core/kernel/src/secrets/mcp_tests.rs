@@ -190,7 +190,7 @@ fn the_person_is_copied_into_the_server_s_env() {
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
     // no folder variable: the entry is the settings and the person alone
-    for name in ["KITH_STATE", "KITH_HOME", "KITH_AGENTS"] {
+    for name in crate::hostlocal::which::HOST_VARS {
         env.remove(name);
     }
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
