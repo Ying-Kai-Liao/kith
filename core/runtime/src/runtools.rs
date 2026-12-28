@@ -13,6 +13,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use kith_kernel::hostlocal::which;
+
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -162,6 +164,23 @@ pub(crate) fn project_info(
     json!({"stdout": out.stdout, "stderr": out.stderr, "code": out.code})
 }
 
+/// serve.db of the host this core belongs to (`hostlocal::which::find_own`); None when the core is another home's.
+fn host_db(bin: &Path) -> Option<PathBuf> {
+    let real = bin.canonicalize().unwrap_or_else(|_| bin.to_path_buf());
+    let kernel = real.parent().and_then(Path::parent).unwrap_or(&real);
+    let env = &kith_kernel::paths::process_env;
+    match which::find_own(
+        &kith_kernel::paths::process_home(),
+        kernel,
+        env,
+        0,
+        which::Use::Files,
+    ) {
+        which::Find::Host { data, .. } => Some(data.join("serve.db")),
+        which::Find::NotMine => None,
+    }
+}
+
 fn both(command: &mut Command, name: &str, value: &str) {
     command.env(format!("KITH_{name}"), value);
     command.env(format!("HQ_{name}"), value);
@@ -198,6 +217,13 @@ pub(crate) fn run(tool: Tool, who: &RunIdentity, args: &[String]) -> Result<Valu
     both(&mut command, "VIA", "serve");
     if let Some(room) = &who.room {
         both(&mut command, "ROOM", room);
+    }
+    // recall reads chats from the host's store, and its own rule reads no `KITH_SERVE_HOME`: a sandbox core names it.
+    if tool == Tool::Recall
+        && std::env::var_os("KITH_SERVE_DB").is_none()
+        && let Some(db) = host_db(&bin)
+    {
+        command.env("KITH_SERVE_DB", db);
     }
     if !who.members.is_empty() {
         command.env("KITH_ROOM_MEMBERS", who.members.join(","));

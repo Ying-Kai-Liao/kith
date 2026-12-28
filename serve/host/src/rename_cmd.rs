@@ -23,7 +23,11 @@ fn call(method: &str, params: &Value) -> Result<Value, Fail> {
         CallEnd::Answered(mut v) if v.is_object() => {
             // A dry run says what the host would do too: its bots and tables, read from a copy of serve.db.
             if method == "agents.rename" && params["dryRun"] == true {
-                add_host_preview(&mut v, params, &serve_db());
+                // A run with no host (another Kith home) reads no serve.db, so the host's part is not previewed.
+                match crate::service::reach_db() {
+                    Ok(db) => add_host_preview(&mut v, params, &db),
+                    Err(why) => no_host_preview(&mut v, why),
+                }
             }
             Ok(v)
         }
@@ -42,9 +46,11 @@ pub fn main(args: &[String]) -> i32 {
     run(args, &process_env, c, &mut out, &mut err)
 }
 
-/// Where the host keeps its database (`KITH_SERVE_DB` names another, as for `kith memory`).
-fn serve_db() -> PathBuf {
-    std::env::var_os("KITH_SERVE_DB").map_or_else(|| crate::service::data_dir().join("serve.db"), PathBuf::from)
+fn no_host_preview(said: &mut Value, why: &str) {
+    said["host"] = Value::Null;
+    if let Some(lines) = said["lines"].as_array_mut() {
+        lines.push(format!("host: not previewed: {why}").into());
+    }
 }
 
 /// Adds what the host's follow (`Store::apply_agent_rename`) would change to a dry run's answer: `host` (bots moved and
@@ -133,6 +139,13 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("owner-new") && l.contains("folds into owner-old")), "{lines:?}");
         assert_eq!(configs(&store), before, "the real database is untouched");
         assert_eq!(store.renames_seen(), 0);
+    }
+
+    #[test]
+    fn a_dry_run_with_no_host_says_why_the_hosts_part_is_missing() {
+        let mut said = json!({"lines": ["core line"]});
+        no_host_preview(&mut said, "why");
+        assert_eq!(said, json!({"host": null, "lines": ["core line", "host: not previewed: why"]}));
     }
 
     #[test]

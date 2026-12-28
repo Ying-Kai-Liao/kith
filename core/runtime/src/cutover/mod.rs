@@ -63,6 +63,14 @@ pub(crate) mod tombstone;
 pub(crate) use same_answer::Guard;
 use state::{Phase, Switch};
 
+/// Who asks, as a test says it (see [`Env::caller`]).
+#[cfg(test)]
+pub(crate) struct Caller {
+    pub home: PathBuf,
+    pub account: Option<PathBuf>,
+    pub vars: std::collections::BTreeMap<String, String>,
+}
+
 /// Where a module's files are.
 pub(crate) struct Env {
     pub machine: PathBuf,
@@ -76,9 +84,12 @@ pub(crate) struct Env {
     pub home: PathBuf,
     /// The folders (agents, state ...), for the modules that read agents' files (schedules). `new` leaves them empty.
     pub paths: Option<kith_kernel::paths::Paths>,
-    /// The host's `serve.db`, when it is not where the host keeps it (`$KITH_SERVE_DB`, `$KITH_SERVE_HOME`, else
-    /// `<home>/.kith/serve/serve.db`): the schedules module reads the routines from it.
+    /// The host's `serve.db`, when a test keeps it elsewhere. `None`: the schedules module finds it (`$KITH_SERVE_DB`, else
+    /// the host of this run, `modules::schedules::serve_db_of`) and reads the routines from it.
     pub serve_db: Option<PathBuf>,
+    /// A test's own homes and variables for that lookup, in place of the process's.
+    #[cfg(test)]
+    pub caller: Option<Caller>,
 }
 
 impl Env {
@@ -91,6 +102,8 @@ impl Env {
             home: machine.to_path_buf(),
             paths: None,
             serve_db: None,
+            #[cfg(test)]
+            caller: None,
         }
     }
 

@@ -1041,6 +1041,7 @@ pub fn reindex() {
     let Some(kernel) = crate::kernel::current_kernel() else { return };
     let _ = std::process::Command::new(kernel.join("bin/kith-recall"))
         .args(["index", "update"])
+        .envs(crate::service::own_db_env())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

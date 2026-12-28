@@ -1249,6 +1249,7 @@ pub async fn recall_for_first_message(
     let query = words.join(" ");
     let mut env = room_env(room, members);
     env.extend(crate::kernel::both("AGENT", agent));
+    env.extend(crate::service::own_db_env());
     let mut args = vec!["recall", query.as_str(), "-n", RECALL_HITS];
     // The chat's project narrows the search (it never widens what the person may see).
     if let Some(project) = project {
@@ -1469,12 +1470,21 @@ impl Launch {
     /// Adds the host's `kith-files` server (`send_file`) to the agent's own: an hq agent's launch carries none of the
     /// host's tools, so without this it had no way to give the user an image or a file in an app chat. Named so it
     /// can't replace a server of the agent's; `rt` is the actor key, so a file lands in the place the call came from.
+    ///
+    /// The entry's env names this host (`KITH_SERVE_DIR` its data folder, `KITH_SERVE_PORT` its port): the run's Kith
+    /// folders may not be the account's, and an engine may give a server only what is listed. ONLY here, never in the
+    /// run's own environment: a scratch home started from inside the run would count as told and reach this host.
     pub fn with_files_server(&mut self, exe: &str, port: u16, rt: &str) {
         if !self.mcp_servers.is_object() {
             self.mcp_servers = json!({});
         }
-        self.mcp_servers[FILES_SERVER] =
-            json!({"command": exe, "args": ["mcp", "files", "--bot", rt, "--port", port.to_string()], "env": {}});
+        let data = crate::service::data_dir();
+        let data = std::path::absolute(&data).unwrap_or(data);
+        self.mcp_servers[FILES_SERVER] = json!({
+            "command": exe,
+            "args": ["mcp", "files", "--bot", rt, "--port", port.to_string()],
+            "env": {"KITH_SERVE_DIR": data.to_string_lossy(), "KITH_SERVE_PORT": port.to_string()},
+        });
         let allow = format!("mcp__{FILES_SERVER}");
         if !self.allowed_tools.contains(&allow) {
             self.allowed_tools.push(allow);
@@ -1727,6 +1737,24 @@ mod tests {
         for server in ["chat", "memory", "team", "routines", "connectors", "composio"] {
             assert!(!meta.to_string().contains(&format!("\"{server}\"")), "{server}");
         }
+    }
+
+    /// The files server is told where its host is; the run is not (a scratch home started from inside it would count as
+    /// told), and the address changes no session's profile.
+    #[test]
+    fn the_files_server_alone_is_told_where_the_host_is() {
+        let mut told = launch();
+        told.with_files_server("/k/kith", 7, "rt");
+        let env = &told.mcp_servers[FILES_SERVER]["env"];
+        assert_eq!(env["KITH_SERVE_DIR"], std::path::absolute(crate::service::data_dir()).unwrap().to_str().unwrap());
+        assert_eq!(env["KITH_SERVE_PORT"], "7");
+        assert!(told.env().iter().all(|(k, _)| k != "KITH_SERVE_DIR" && k != "KITH_SERVE_PORT"));
+        let acp = kith_acp::mcp_servers(&json!({"mcpServers": told.mcp_servers}));
+        let entry = acp.as_array().unwrap().iter().find(|s| s["name"] == FILES_SERVER).unwrap();
+        assert!(entry["env"].as_array().unwrap().iter().any(|v| v["name"] == "KITH_SERVE_DIR"));
+        let mut untold = told.clone();
+        untold.mcp_servers[FILES_SERVER]["env"] = json!({});
+        assert_eq!(told.profile_digest(), untold.profile_digest());
     }
 
     /// Codex refuses a writable root with a symlink in it, so an ACP engine's extra folders reach it resolved, each once.

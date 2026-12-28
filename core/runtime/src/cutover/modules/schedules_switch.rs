@@ -1,8 +1,8 @@
 //! The schedules switch's locks and the host's next runs (M4-5 handover; architect MUST 2, rule H1 on the core side,
 //! H2). Wiring only: `schedules.rs` calls these.
 //!
-//! - [`HostHold`]: `host.lock` in the host's data folder (`KITH_SERVE_HOME`, else `~/.kith/serve`: where the host puts
-//!   it, whatever `KITH_SERVE_DB` says), held EXCLUSIVELY from where `step` / `rollback` take their source
+//! - [`HostHold`]: `host.lock` in the host's data folder (`schedules::host_dir_of`: a named or sandbox host's, else
+//!   `~/.kith/serve`, where the host puts it, whatever `KITH_SERVE_DB` says), held EXCLUSIVELY from where `step` / `rollback` take their source
 //!   lock to the end. The host takes the same file with `try_lock_exclusive` when it starts (`serve/host/src/service/
 //!   mod.rs`), so no host can start between the refusal check and the tombstone (a host that started then would read no
 //!   switch file, run as `Gate::Own`, fire serve.db's routines and save `next_runs` after the import read them; during a
