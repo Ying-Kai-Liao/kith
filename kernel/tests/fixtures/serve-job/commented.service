@@ -1,0 +1,14 @@
+[Unit]
+Description=Kith host
+After=network-online.target
+
+[Service]
+ExecStart="/opt/kith/kith-serve" serve --port 19224
+Environment="PATH=/usr/bin:/bin"
+# Environment="KITH_SERVE_HOME=/srv/a & <b> 100%% \"q\" \\w/serve"
+Environment="HOME=/srv/home"
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

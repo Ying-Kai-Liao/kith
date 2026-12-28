@@ -1690,7 +1690,7 @@ async fn main() -> Result<()> {
         }
         Sub::Install { port } => {
             // Before the store and the status line below: a refused install changes nothing.
-            service::may_touch_job()?;
+            service::may_install_job()?;
             service::guard()?;
             open_store()?;
             // Windows: the shell Claude Code runs status lines in varies (Git Bash, PowerShell), so
@@ -1724,7 +1724,7 @@ async fn main() -> Result<()> {
             // The update worker and automatic updates are the host's own: only what a person types is asked.
             if !worker {
                 if auto.is_none() && !status && !check {
-                    service::may_touch_job()?;
+                    service::may_install_job()?;
                 } else {
                     service::reach_own(port).map_err(service::no_host)?;
                 }

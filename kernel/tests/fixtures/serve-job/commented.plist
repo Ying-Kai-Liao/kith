@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<!-- 	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/srv/home</string>
+		<key>KITH_SERVE_HOME</key>
+		<string>/srv/a &amp; &lt;b&gt; 100% "q" \w/serve</string>
+		<key>PATH</key>
+		<string>/usr/bin:/bin</string>
+	</dict>
+ -->
+	<key>Label</key>
+	<string>dev.kith.serve</string>
+</dict>
+</plist>

@@ -7,6 +7,9 @@
 # statusline of the built program read no token and open nothing. KITH_SERVE_HOME set to the live folder changes none of it;
 # set to a sandbox, it names the store and host of `kith recall`, `forget` and `summarise`, and of no other command.
 # The `kith serve` commands of the built program and of kernel/bin/kith-serve are refused the same way.
+# The launchd job (or systemd unit) has one more condition: KITH_SERVE_HOME, the host binary's data folder, may be unset,
+# the account's own serve folder or the folder the job file names (none installed: install and start take any). Python's
+# scan of that file answers the fixtures job.rs answers (kernel/tests/fixtures/serve-job).
 #
 #   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
 #
@@ -26,7 +29,8 @@ PIDS=()
 trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 unset KITH_HOME KITH_STATE KITH_AGENTS HQ_HOME HQ_STATE HQ_AGENTS KITH_MACHINE HQ_MACHINE KITH_SERVE_DIR HQ_SERVE_DIR KITH_SERVE_HOME \
   KITH_PERSON KITH_AGENT KITH_ASK_ID KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_ASK_TOKEN KITH_ASK_SOCKET KITH_ROOM KITH_PERMIT_NO_RESTART \
-  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH KITH_VIA KITH_SERVE_DB CLAUDE_CONFIG_DIR
+  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH KITH_VIA KITH_SERVE_DB CLAUDE_CONFIG_DIR KITH_SERVE_TEST_LABEL \
+  XDG_CONFIG_HOME
 export HOME=$T/home KITH_BIN=$BIN PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$HOME/.kith/serve" "$HOME/kith/agents/house/role" "$T/other" "$T/bin"
 touch "$HOME/.kith/.migrated"
@@ -370,11 +374,11 @@ unset KITH_SERVE_DIR
 reset
 python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY
 $AS_ACCOUNT
-assert kith_hostlocal.refusal(True) is None and kith_hostlocal.refusal(False) is None
+assert kith_hostlocal.refusal('job') is None and kith_hostlocal.refusal('host') is None
 os.environ['KITH_SERVE_DIR'] = os.environ['HOME'] + '/.kith/serve'
-assert kith_hostlocal.refusal(True) is None
+assert kith_hostlocal.refusal('job') is None
 os.environ['KITH_SERVE_DIR'] = os.environ['HOME'] + '/sandbox'
-assert kith_hostlocal.refusal(True) and kith_hostlocal.refusal(False) is None
+assert kith_hostlocal.refusal('job') and kith_hostlocal.refusal('host') is None
 PY
 rc=$?
 check "script: the account's own run is not refused" "[ $rc = 0 ]"
@@ -400,11 +404,11 @@ assert $1
 PY
 }
 (export HOME=$T/h2; eval "$("$BIN" kernel paths --kernel "$REL" --sh)"
- [[ $KITH_HOME -ef $T/rel/share/kith ]] && job_rule 'kith_hostlocal.refusal(True) is None') >"$T/out" 2>&1
+ [[ $KITH_HOME -ef $T/rel/share/kith ]] && job_rule 'kith_hostlocal.refusal("job") is None') >"$T/out" 2>&1
 rc=$?
 check "app-only install: the account's own run may act on the job" "[ $rc = 0 ]"
 mkdir "$T/h2/kith"
-(export KITH_HOME=$T/rel/share/kith; job_rule 'kith_hostlocal.refusal(True) == kith_hostlocal.NOT_MINE') >"$T/out" 2>&1
+(export KITH_HOME=$T/rel/share/kith; job_rule 'kith_hostlocal.refusal("job") == kith_hostlocal.NOT_MINE') >"$T/out" 2>&1
 rc=$?
 check "with a ~/kith, the release folder is another home" "[ $rc = 0 ]"
 
@@ -491,6 +495,177 @@ PY
   check "python: the account's own folder ($dir) is restarted in the app's order" \
     "[ $rc = 0 ] && [ \"\$(cut -d' ' -f1 '$T/launchctl.log' | tr '\n' ' ')\" = 'print bootstrap kickstart ' ]"
 done
+
+# --- the moved-folder test: KITH_SERVE_HOME and the folder the job file names --------------------------------------------
+unset KITH_SERVE_DIR
+export KITH_SERVE_PORT=$(cat "$T/port")
+MOVED="KITH_SERVE_HOME names a folder the background service does not use: unset it to act on the service; to move the service there, uninstall it first"
+
+# Python's scan on the fixtures the Rust scan answers
+python3 - "$KERNEL/lib" "$KERNEL/tests/fixtures/serve-job" >"$T/out" 2>&1 <<'PY'
+import os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import kith_hostlocal as h
+where = pathlib.Path(sys.argv[2])
+cases = [line.split('\t') for line in (where / 'cases.tsv').read_text().splitlines() if not line.startswith('#')]
+assert len(cases) + 1 == len(os.listdir(where)), 'a fixture that is not listed'
+for name, want in cases:
+    try:
+        text = (where / name).read_bytes().decode()
+        got = (h._plist_folder if name.endswith('.plist') else h._unit_folder)(text)
+    except UnicodeDecodeError:
+        got = None
+    assert got == (None if want == '-' else want), (name, got)
+PY
+rc=$?
+check "python: the shared job files scan as listed" "[ $rc = 0 ]"
+
+# the rule, for a throwaway account of its own, with each system's job file
+mkdir -p "$T/m/.kith/serve" "$T/m-moved" "$T/m-sandbox" "$T/m-temp"
+ln -s "$T/m" "$T/m-link"; ln -s "$T/m-moved" "$T/m-moved-link"
+HOME=$T/m python3 - "$KERNEL/lib" "$T" >"$T/out" 2>&1 <<'PY'
+import os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import kith_hostlocal as h
+T = pathlib.Path(sys.argv[2])
+acct, temp = T / 'm', T / 'm-temp'
+h._account_home = lambda: acct
+live, moved, sandbox = str(acct / '.kith' / 'serve'), str(T / 'm-moved'), str(T / 'm-sandbox')
+
+def write(home, folder):
+    if sys.platform == 'darwin':
+        path = home / 'Library' / 'LaunchAgents' / 'dev.kith.serve.plist'
+        text = f'<plist><dict><key>EnvironmentVariables</key><dict><key>KITH_SERVE_HOME</key><string>{folder}</string></dict></dict></plist>\n'
+    else:
+        path = home / '.config' / 'systemd' / 'user' / 'kith-serve.service'
+        text = f'[Service]\nEnvironment="KITH_SERVE_HOME={folder}"\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+def ask(**env):
+    for name in ('KITH_SERVE_HOME', 'KITH_SERVE_DIR', 'KITH_HOME'):
+        os.environ.pop(name, None)
+    os.environ.update(env)
+    return h.refusal('job'), h.refusal('install')
+
+PASS, REFUSED = (None, None), (h.MOVED, h.MOVED)
+for sys.platform in ('darwin', 'linux'):
+    # no job file: only a command that writes one takes a moved folder
+    assert ask(KITH_SERVE_HOME=moved) == (h.MOVED, None) and not h.may_restart()
+    job = write(acct, live)
+    assert ask(KITH_SERVE_HOME=sandbox) == REFUSED and not h.may_restart()
+    assert h.refusal('host') is None
+    assert ask(KITH_SERVE_DIR=live, KITH_SERVE_HOME=sandbox) == REFUSED
+    assert ask(KITH_SERVE_DIR=sandbox, KITH_SERVE_HOME=live) == (h.NAMED, h.NAMED)
+    write(acct, moved)
+    for folder in (moved, str(T / 'm-moved-link')):
+        assert ask(KITH_SERVE_HOME=folder) == PASS and h.may_restart()
+    assert ask(KITH_SERVE_HOME=sandbox) == REFUSED
+    assert ask(KITH_HOME=sandbox, KITH_SERVE_HOME=moved) == (h.NOT_MINE, h.NOT_MINE)
+    assert ask() == PASS and ask(KITH_SERVE_HOME='') == PASS
+    write(acct, str(T / 'm-moved-link'))
+    assert ask(KITH_SERVE_HOME=moved) == PASS
+    job.write_text('not a job')
+    for folder in (live, str(T / 'm-link' / '.kith' / 'serve')):
+        assert ask(KITH_SERVE_HOME=folder) == PASS
+    assert ask(KITH_SERVE_HOME=moved) == REFUSED
+    write(acct, moved)
+    job.chmod(0)
+    assert ask(KITH_SERVE_HOME=moved) == REFUSED, 'unreadable is not absent'
+    job.unlink()
+    job.mkdir()
+    assert ask(KITH_SERVE_HOME=moved) == REFUSED, 'a directory is not absent'
+    job.rmdir()
+    # not absolute (though it resolves to live), and not UTF-8
+    os.chdir(acct)
+    for folder in ('.kith/serve', '/x\udcff'):
+        assert ask(KITH_SERVE_HOME=folder) == REFUSED, folder
+    # a throwaway HOME's own job file is not the one read
+    write(acct, live)
+    write(temp, sandbox)
+    os.environ['HOME'] = str(temp)
+    assert ask(KITH_SERVE_HOME=sandbox) == PASS   # left to home_guard
+    assert not h.may_restart() and not h._moved_ok(False) and not h._moved_ok(True)
+    os.environ['HOME'] = str(acct)
+    job.unlink()
+PY
+rc=$?
+check "python: the moved-folder rule" "[ $rc = 0 ]"
+
+# kernel/bin/kith-serve, for the account itself: a python3 that answers its rule_guard with HOME as the account's home.
+# Its home_guard still refuses this HOME, so a command the rule lets through stops there.
+mkdir -p "$T/acct-bin" "$HOME/.kith/serve/bin" "$HOME/Library/LaunchAgents" "$HOME/.config/systemd/user" "$HOME/.claude" "$T/sbx"
+printf "#!/bin/sh\nREAL='%s'\n" "$(command -v python3)" > "$T/acct-bin/python3"
+cat >> "$T/acct-bin/python3" <<'SH'
+if [ "$1" = -I ] && [ "$2" = -c ]; then
+  code=$3; shift 3
+  exec "$REAL" -I -c 'import os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import kith_hostlocal
+kith_hostlocal._account_home = lambda: pathlib.Path(os.environ["HOME"])
+'"$code" "$@"
+fi
+exec "$REAL" "$@"
+SH
+chmod +x "$T/acct-bin/python3"
+mine() { PATH="$T/acct-bin:$T/bin:$PATH" "$KERNEL/bin/kith-serve" "$@"; }
+PLIST=$HOME/Library/LaunchAgents/dev.kith.serve.plist
+UNIT=$HOME/.config/systemd/user/kith-serve.service
+# job_file FOLDER: both systems' job files name it
+job_file() {
+  echo "<plist><dict><key>EnvironmentVariables</key><dict><key>KITH_SERVE_HOME</key><string>$1</string></dict></dict></plist>" > "$PLIST"
+  printf '[Service]\nEnvironment="KITH_SERVE_HOME=%s"\n' "$1" > "$UNIT"
+}
+job_file "$HOME/.kith/serve"
+echo '{"relay_url": "https://old.invalid"}' > "$HOME/.kith/serve/config.json"
+printf '#!/bin/sh\necho "installed host $*" >> "%s"\n' "$T/launchctl.log" > "$HOME/.kith/serve/bin/kith-serve"
+chmod +x "$HOME/.kith/serve/bin/kith-serve"
+echo '{"statusLine": "mine"}' > "$HOME/.claude/settings.json"
+snap() { find "$PLIST" "$UNIT" "$HOME/.kith/serve/config.json" "$HOME/.kith/serve/bin" "$HOME/.claude/settings.json" -type f -exec cksum {} + 2>&1 | sort; }
+before=$(snap)
+untouched() { [ ! -e "$T/launchctl.log" ] && [ "$(snap)" = "$before" ]; }
+for cmd in stop restart start "start --no-build" "relay https://relay.invalid"; do
+  reset; check "script: a sandbox by KITH_SERVE_HOME does not reach the service: $cmd" \
+    "! KITH_SERVE_HOME='$T/sbx' mine $cmd >'$T/out' 2>&1 && grep -qF \"\$MOVED\" '$T/out' && untouched"
+done
+# Under this HOME the program may refuse for the HOME alone; its words for the folder are jobrule.rs's tests.
+for cmd in stop uninstall "install --port $PORT" "update --port $PORT"; do
+  reset; check "binary: a sandbox by KITH_SERVE_HOME does not reach the service: $cmd" \
+    "! KITH_SERVE_HOME='$T/sbx' serve $cmd >'$T/out' 2>&1 && untouched"
+done
+for cmd in stop start; do
+  reset; check "script: the live folder gets past the rule to the HOME guard: $cmd" \
+    "! KITH_SERVE_HOME='$T/homelink/.kith/serve' mine $cmd >'$T/out' 2>&1 && grep -q 'refusing to touch the job' '$T/out' && untouched"
+done
+rm -f "$PLIST" "$UNIT"
+reset; check "script: with no job installed, start takes a moved folder" \
+  "! KITH_SERVE_HOME='$T/sbx' mine start >'$T/out' 2>&1 && grep -q 'refusing to touch the job' '$T/out' && [ ! -e '$T/launchctl.log' ]"
+reset; check "script: with no job installed, stop does not" \
+  "! KITH_SERVE_HOME='$T/sbx' mine stop >'$T/out' 2>&1 && grep -qF \"\$MOVED\" '$T/out' && [ ! -e '$T/launchctl.log' ]"
+
+# kith-permit's restart, with the host down: a sandbox's run asks launchctl nothing, the folder the job uses does
+permit_as_account() {
+  python3 - "$KERNEL/lib" "$KERNEL/bin/kith-permit" "$1" <<PY
+$AS_ACCOUNT
+import importlib.machinery, importlib.util
+loader = importlib.machinery.SourceFileLoader('kith_permit', sys.argv[2])
+kp = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_permit', loader)); loader.exec_module(kp)
+sys.platform = 'darwin'
+if sys.argv[3] == 'issue':
+    sys.exit(kp.issue('house', 's1', '1'))
+kp.restart_host()
+PY
+}
+job_file "$HOME/.kith/serve"
+reset
+KITH_SERVE_HOME=$T/sbx KITH_SERVE_PORT=1 permit_as_account issue >"$T/out" 2>&1; rc=$?
+check "python: a sandbox's run with the host down says so and asks launchctl nothing" \
+  "[ $rc = 1 ] && grep -q \"isn't running\" '$T/out' && [ ! -e '$T/launchctl.log' ]"
+job_file "$T/sbx"
+reset
+KITH_SERVE_HOME=$T/sbx permit_as_account restart >"$T/out" 2>&1; rc=$?
+check "python: the folder the job uses does reach launchctl" "[ $rc = 0 ] && grep -q '^print ' '$T/launchctl.log'"
 
 echo
 if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

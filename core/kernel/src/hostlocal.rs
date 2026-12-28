@@ -17,6 +17,7 @@
 //!
 //! Which folder that is, or that a run has no host at all, is [`which`].
 
+mod job;
 pub mod which;
 
 use std::fmt;
