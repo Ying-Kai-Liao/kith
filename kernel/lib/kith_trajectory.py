@@ -71,20 +71,19 @@ def redact(text):
 # ---- the host store
 
 def host_db_path():
-    """serve.db of the host this run may reach (kith_hostlocal.host_endpoint): KITH_SERVE_DB, else the one in that host's
-    folder. Every read and `kith forget`'s write ask here, so they are never two stores; KITH_SERVE_HOME names none (the
-    live host's launchd job sets it, so runs inherit it). Raises kith_hostlocal.NotMine for a run with no host: it has no
-    store, which is not "nothing forgotten" and not "nothing found"."""
+    """serve.db of the host this run's store is (kith_hostlocal.store_host): KITH_SERVE_DB, else the one in that host's
+    folder. Every read and `kith forget`'s write ask here, so they are never two stores. Raises kith_hostlocal.NotMine for a
+    run with no host: it has no store, which is not "nothing forgotten" and not "nothing found"."""
     if os.environ.get('KITH_SERVE_DB'):
         return Path(os.environ['KITH_SERVE_DB'])
     import kith_hostlocal
-    return kith_hostlocal.host_endpoint()[0] / 'serve.db'
+    return kith_hostlocal.store_host()[0] / 'serve.db'
 
 
 def no_store():
     """Why this run has no host store, to say to a person; None when it has one. Runs no program."""
     import kith_hostlocal
-    if os.environ.get('KITH_SERVE_DB') or not kith_hostlocal.not_mine():
+    if os.environ.get('KITH_SERVE_DB') or kith_hostlocal.sandbox() or not kith_hostlocal.not_mine():
         return None
     return kith_hostlocal.NOT_MINE
 

@@ -10,9 +10,11 @@ Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/
 KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
 this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
 may touch the launchd job (a named folder only when it is the account's own). The host store (serve.db) is that host's too
-(kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no chats. KITH_SERVE_HOME, the host
-binary's data folder, names nothing to Python. The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no
-host" must not read as "a guest is not held".
+(kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no chats. The one exception is
+store_host, for `kith recall`, `forget`, `summarise` and the index: a sandbox named only by KITH_SERVE_HOME, the host binary's
+data folder, is their host, so a sandbox host's runs read their own chats. Everything else ignores the variable, as Rust
+`find` does. The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as "a guest is not
+held".
 
     request(path, body, timeout)   (status, bytes), or raises HostUnreachable(why)
     call(method, body, timeout)    (answer, None), or (None, why): the 2xx JSON, or what the host said, or why not reached
@@ -138,6 +140,24 @@ def host_endpoint():
     return Path(data), port
 
 
+def sandbox():
+    """The folder KITH_SERVE_HOME names when KITH_SERVE_DIR names none and it is a real sandbox, else None: the test of
+    `sandbox` in which.rs find_own_for. The live host's launchd job sets the variable to the live folder, so that names nothing."""
+    named, account = os.environ.get('KITH_SERVE_HOME'), _account_home()
+    if os.environ.get('KITH_SERVE_DIR') or not named or account is None:
+        return None
+    if any(_same(named, home / '.kith' / 'serve') for home in (account, Path.home())):
+        return None
+    return Path(named)
+
+
+def store_host():
+    """(data dir, port) of the host whose store this run reads and writes, and that `kith forget` and `summarise` call, so
+    the two are one host: the sandbox when there is one, else host_endpoint."""
+    data = sandbox()
+    return (data, '0') if data else host_endpoint()
+
+
 def _connect(data, timeout):
     if os.name != 'posix':
         raise HostUnreachable('this command does not reach the host on Windows yet', name='not on Windows yet')
@@ -183,9 +203,10 @@ def older_host(port):
         return False
 
 
-def request(path, body, timeout=30):
-    """One POST to the host with the serve token. (status, response bytes); raises HostUnreachable."""
-    data, port = host_endpoint()
+def request(path, body, timeout=30, host=None):
+    """One POST to the host with the serve token. (status, response bytes); raises HostUnreachable. `host` is (data dir,
+    port) when the caller asks another than host_endpoint (store_host)."""
+    data, port = host or host_endpoint()
     try:
         token = (data / 'token').read_text().strip()
     except OSError as e:

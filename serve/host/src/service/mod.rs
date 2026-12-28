@@ -125,7 +125,8 @@ pub(crate) fn reach_db() -> Result<PathBuf, &'static str> {
 }
 
 /// `KITH_SERVE_DB` for a `kith recall` or index run this host process starts: its own store, unless one is named already.
-/// The child's own rule reads no `KITH_SERVE_HOME`, so a sandbox host has to say. Only for the running host's children.
+/// The child's rule reads `KITH_SERVE_HOME` only for a sandbox and lets `KITH_SERVE_DIR` win, so the host names its store.
+/// Only for the running host's children.
 pub(crate) fn own_db_env() -> Option<(String, String)> {
     std::env::var_os("KITH_SERVE_DB")
         .is_none()

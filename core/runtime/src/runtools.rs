@@ -218,7 +218,8 @@ pub(crate) fn run(tool: Tool, who: &RunIdentity, args: &[String]) -> Result<Valu
     if let Some(room) = &who.room {
         both(&mut command, "ROOM", room);
     }
-    // recall reads chats from the host's store, and its own rule reads no `KITH_SERVE_HOME`: a sandbox core names it.
+    // recall reads chats from the host's store. Its own rule takes `KITH_SERVE_HOME` only for a sandbox, after
+    // `KITH_SERVE_DIR`, so the core names the store.
     if tool == Tool::Recall
         && std::env::var_os("KITH_SERVE_DB").is_none()
         && let Some(db) = host_db(&bin)

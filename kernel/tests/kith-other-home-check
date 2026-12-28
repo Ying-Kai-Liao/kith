@@ -4,7 +4,8 @@
 # knocks on no port and restarts nothing, in the Python and the Rust kernel alike. A named folder is restarted only when it is
 # the account's own, and `kith forget` writes only the store of the host the run asks. Such a run reads no store either:
 # `kith recall` indexes none of the live host's chats (nor harness logs), and `kith memory summary`, `kith serve mcp` and the
-# statusline of the built program read no token and open nothing. KITH_SERVE_HOME set to the live folder changes none of it.
+# statusline of the built program read no token and open nothing. KITH_SERVE_HOME set to the live folder changes none of it;
+# set to a sandbox, it names the store and host of `kith recall`, `forget` and `summarise`, and of no other command.
 #
 #   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
 #
@@ -58,21 +59,25 @@ PIDS+=($!); disown
 for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
 export KITH_SERVE_PORT=$(cat "$T/port")   # alone it names no host
 
+# fake_host [DATA LOG]: LOG gets the paths asked, LOG.auth the tokens they came with
 fake_host() {
-  PYTHONPATH="$KERNEL/tests" python3 - "$HOME/.kith/serve" "$T/host.log" <<'PY' &
+  local data=${1:-$HOME/.kith/serve}
+  PYTHONPATH="$KERNEL/tests" python3 - "$data" "${2:-$T/host.log}" <<'PY' &
 import http.server, json, sys
 import fakehost
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         open(sys.argv[2], 'a').write(self.path + '\n')
-        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': []}).encode()
+        open(sys.argv[2] + '.auth', 'a').write(self.headers.get('Authorization', '') + '\n')
+        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': [],
+                        'forgotten': True, 'written': True}).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(r))); self.end_headers(); self.wfile.write(r)
     def log_message(self, *a): pass
 fakehost.UnixHTTPServer(fakehost.sock_path(sys.argv[1]), H).serve_forever()
 PY
   HOST=$!; PIDS+=($HOST); disown
-  for _ in $(seq 50); do [[ -S $HOME/.kith/serve/owner/host.sock ]] && break; sleep 0.1; done
+  for _ in $(seq 50); do [[ -S $data/owner/host.sock ]] && break; sleep 0.1; done
 }
 
 py_permit() { python3 "$KERNEL/bin/kith-permit" issue house s1 $$; }
@@ -237,6 +242,67 @@ noindex; chats "$T/sandbox/serve.db" sandboxwalrus
 check "forget: the refresh after it reads the store that was written" \
   "KITH_SERVE_DIR='$T/sandbox' recall forget --thread t1 >'$T/out' 2>&1 && indexed sandboxwalrus && ! indexed livewalrus"
 noindex; unset KITH_AGENT
+
+# --- a sandbox named only by KITH_SERVE_HOME (a dev host's runs): recall, forget and summarise are its own --------------
+DEV=$T/dev
+mkdir -p "$DEV"; echo dev-bearer > "$DEV/token"; ln -s "$HOME" "$T/homelink"
+export KITH_AGENT=house
+chats "$LIVE" livewalrus; rm -f "$HOME/.kith/cost.db" "$T/other/cost.db"
+livesum=$(cksum "$LIVE")
+# sees CMD: recall by CMD finds the sandbox's chat, not the live one, says nothing and asks no host
+sees() {
+  reset; noindex
+  KITH_SERVE_HOME=$DEV "$1" sandboxwalrus --tier all >"$T/out" 2>"$T/err" && grep -q sandboxwalrus "$T/out" && [ ! -s "$T/err" ] \
+    && [ "$(KITH_SERVE_HOME=$DEV "$1" livewalrus --tier all 2>&1)" = 'nothing recalled' ] && ! indexed livewalrus && quiet
+}
+noindex
+check "recall: a sandbox with no store yet has nothing, and the live store is not read instead" \
+  "[ \"\$(KITH_SERVE_HOME='$DEV' my_recall livewalrus --tier all 2>&1)\" = 'nothing recalled' ] && ! indexed livewalrus"
+chats "$DEV/serve.db" sandboxwalrus
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store in the account's own run" "sees my_recall"
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store under a throwaway HOME" "sees recall"
+export KITH_HOME=$T/other
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store from another home" "sees recall"
+check "python: another command still has no host there" "KITH_SERVE_HOME='$DEV' refused py_permit"
+unset KITH_HOME
+for sub in update rebuild; do
+  noindex
+  check "recall: index $sub reads the sandbox's store" \
+    "KITH_SERVE_HOME='$DEV' recall index $sub >'$T/out' 2>'$T/err' && [ ! -s '$T/err' ] && indexed sandboxwalrus && ! indexed livewalrus"
+done
+noindex
+check "recall: KITH_SERVE_HOME at the live folder, through a link, still reads the live store" \
+  "KITH_SERVE_HOME='$T/homelink/.kith/serve' my_recall livewalrus --tier all >'$T/out' 2>&1 && grep -q livewalrus '$T/out'"
+noindex; unset KITH_AGENT
+KITH_SERVE_HOME=$DEV python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY
+$AS_ACCOUNT
+os.environ['KITH_SERVE_DIR'] = '$T/named'
+assert kith_hostlocal.sandbox() is None and str(kith_hostlocal.store_host()[0]) == '$T/named'
+del os.environ['KITH_SERVE_DIR']
+assert str(kith_hostlocal.store_host()[0]) == '$DEV' and kith_hostlocal.host_endpoint()[0] == pathlib.Path.home() / '.kith' / 'serve'
+kith_hostlocal._account_home = lambda: None
+assert kith_hostlocal.sandbox() is None
+PY
+rc=$?
+check "python: KITH_SERVE_DIR wins over the sandbox, host_endpoint ignores it, an unknown account home names none" "[ $rc = 0 ]"
+
+reset; rm -f "$DEV/serve.db"
+check "forget: a sandbox that is down and has no store is refused" \
+  "! KITH_SERVE_HOME='$DEV' forget >'$T/out' 2>&1 && grep -q 'no Kith host store' '$T/out' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+store "$DEV/serve.db"
+reset
+check "forget: a sandbox that is down gets the write, the account's host and store nothing" \
+  "KITH_SERVE_HOME='$DEV' my_forget >'$T/out' 2>&1 && forgotten '$DEV/serve.db' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+LIVE_HOST=$HOST
+fake_host "$DEV" "$T/dev.log"
+reset
+check "forget: a sandbox that is up is the host called, with its own token" \
+  "KITH_SERVE_HOME='$DEV' my_forget >'$T/out' 2>&1 && grep -qx /api/forgetThread '$T/dev.log' && grep -qx 'Bearer dev-bearer' '$T/dev.log.auth' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+reset; rm -f "$T/dev.log"
+check "summarise: the sandbox's host is the one called" \
+  "KITH_SERVE_HOME='$DEV' recall summarise --thread t1 >'$T/out' 2>&1 && grep -qx /api/summariseThread '$T/dev.log' && quiet"
+kill "$HOST" 2>/dev/null; wait "$HOST" 2>/dev/null; HOST=$LIVE_HOST
+noindex
 
 # --- the built program's own clients -------------------------------------------------------------------------------------
 PORT=$KITH_SERVE_PORT

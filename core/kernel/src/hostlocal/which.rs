@@ -1,6 +1,7 @@
 //! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job.
 //! The host binary's own clients (`kith serve mcp`, the statusline, `kith memory summary`, the preview of `kith rename`) and
-//! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`.
+//! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`, whose `store_host`
+//! also takes [`find_own`]'s sandbox for `kith recall`, `forget`, `summarise` and the recall index.
 //!
 //! - `KITH_SERVE_DIR` set: that host, as told. It may be restarted only when the folder really is the account's own
 //!   `~/.kith/serve`: the launchd job is that host's, so a sandbox that is down must not restart it.
