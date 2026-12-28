@@ -12,10 +12,12 @@ private struct StoreRefused: Error {}
 /// The cloud, the Keychain, the account and the computer, scripted; records the order things were done in.
 @MainActor
 private final class FakeDeps: InviteJoinDeps {
-    var isSignedIn = true
+    var account: String? = "user_me"
     var signInError: Error?
     var acceptResult: Result<InviteAccepted, Error> = .success(InviteAccepted(computerId: "comp_1", membershipId: "mem_1"))
     var keepError: Error?
+    /// What happens to the account while the cloud answers.
+    var duringAccept: ((FakeDeps) -> Void)?
     var askResult: Result<Bool, Error> = .success(true)
     var connectResult: Result<FakeHost?, Error> = .success(FakeHost())
     private(set) var log: [String] = []
@@ -25,11 +27,12 @@ private final class FakeDeps: InviteJoinDeps {
     func waitForSignIn() async throws {
         log.append("signIn")
         if let signInError { throw signInError }
-        isSignedIn = true
+        account = "user_me"
     }
 
     func accept(inviteId: String, proof: String) async throws -> InviteAccepted {
         log.append("accept")
+        duringAccept?(self)
         acceptedProof = proof
         return try acceptResult.get()
     }
@@ -85,14 +88,14 @@ private func run(_ deps: FakeDeps) async -> (final: InviteJoinState, steps: [Inv
 
 @MainActor @Test func signedOutOpensSignInFirstAndStopsIfItIsCancelled() async {
     let deps = FakeDeps()
-    deps.isSignedIn = false
+    deps.account = nil
     let (final, steps) = await run(deps)
     #expect(steps.first == .signingIn)
     #expect(final.step == .done)
     #expect(deps.log.first == "signIn")
 
     let cancelled = FakeDeps()
-    cancelled.isSignedIn = false
+    cancelled.account = nil
     cancelled.signInError = CancellationError()
     let (stopped, _) = await run(cancelled)
     #expect(stopped.step == .failed)
@@ -251,7 +254,7 @@ func theCloudsOwnWordsShowForEachAcceptFailure(status: Int, code: String, messag
     deps.askResult = .success(false)
     var pauses: [Duration] = []
     var steps: [InviteJoinStep] = []
-    await InviteJoin.keepTrying(link, deps: deps, pause: {
+    await InviteJoin.keepTrying(link, account: "user_me", deps: deps, pause: {
         pauses.append($0)
         if pauses.count == 2 { deps.askResult = .success(true) }
     }) { steps.append($0.step) }
@@ -265,7 +268,7 @@ func theCloudsOwnWordsShowForEachAcceptFailure(status: Int, code: String, messag
     deps.askResult = .success(false)
     var pauses = 0
     var states: [InviteJoinState] = []
-    await InviteJoin.keepTrying(link, deps: deps, pause: { _ in
+    await InviteJoin.keepTrying(link, account: "user_me", deps: deps, pause: { _ in
         pauses += 1
         if pauses == 1 { deps.acceptResult = .failure(URLError(.notConnectedToInternet)) }
         if pauses == 2 { deps.acceptResult = .failure(CloudError(status: 410, code: "inviteExpired", message: "This invite has expired")) }
@@ -280,12 +283,55 @@ func theCloudsOwnWordsShowForEachAcceptFailure(status: Int, code: String, messag
     let deps = FakeDeps()
     deps.askResult = .success(false)
     var pauses = 0
-    await InviteJoin.keepTrying(link, deps: deps, pause: { _ in
+    await InviteJoin.keepTrying(link, account: "user_me", deps: deps, pause: { _ in
         pauses += 1
         throw CancellationError()
     }) { _ in }
     #expect(pauses == 1)
     #expect(deps.log == ["accept", "keep", "ask"])
+}
+
+/// The person who tapped Join signed out while it waited, and someone else signed in on this iPhone.
+@MainActor @Test func aWaitingJoinIsNeverTakenByAnotherAccount() async {
+    let deps = FakeDeps()
+    deps.askResult = .success(false)
+    var pauses = 0
+    var steps: [InviteJoinStep] = []
+    await InviteJoin.keepTrying(link, account: "user_me", deps: deps, pause: { _ in
+        pauses += 1
+        deps.account = "user_other"
+        if pauses > 3 { throw CancellationError() }
+    }) { steps.append($0.step) }
+    #expect(pauses == 1)
+    #expect(steps.last == .otherAccount)
+    // Only the first try, as the account that tapped.
+    #expect(deps.log == ["accept", "keep", "ask"])
+}
+
+/// Signing in from the sheet is the accept, so the account is known only then; the later tries are that account's too.
+@MainActor @Test func theAccountThatSignsInIsTheOneTheJoinBelongsTo() async {
+    let deps = FakeDeps()
+    deps.account = nil
+    deps.askResult = .success(false)
+    var pauses = 0
+    var steps: [InviteJoinStep] = []
+    await InviteJoin.keepTrying(link, account: nil, deps: deps, pause: { _ in
+        pauses += 1
+        if pauses == 1 { deps.account = nil } // signed out, then back in as itself: it goes on
+        if pauses == 2 { deps.account = "user_other" }
+        if pauses > 3 { throw CancellationError() }
+    }) { steps.append($0.step) }
+    #expect(pauses == 2)
+    #expect(steps.last == .otherAccount)
+    #expect(deps.log == ["signIn", "accept", "keep", "ask", "signIn", "accept", "keep", "ask"])
+}
+
+@MainActor @Test func anAccountChangedMidTryKeepsNoTokenAndAsksForNothing() async {
+    let deps = FakeDeps()
+    deps.duringAccept = { $0.account = "user_other" }
+    let (final, _) = await run(deps)
+    #expect(final.step == .otherAccount)
+    #expect(deps.log == ["accept"] && deps.kept.isEmpty)
 }
 
 // MARK: - which screen

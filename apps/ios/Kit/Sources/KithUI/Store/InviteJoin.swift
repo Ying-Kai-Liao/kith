@@ -7,6 +7,8 @@ public enum InviteJoinStep: Equatable, Sendable {
     /// Paused until the computer is reachable; finishes by itself when it is.
     case waiting
     case failed
+    /// Another account is signed in than the one that tapped Join: nothing more is done until it taps itself.
+    case otherAccount
 }
 
 public struct InviteJoinState: Equatable, Sendable {
@@ -22,7 +24,7 @@ public struct InviteJoinState: Equatable, Sendable {
         self.message = message
     }
 
-    public var isFinished: Bool { step == .done || step == .failed }
+    public var isFinished: Bool { step == .done || step == .failed || step == .otherAccount }
 }
 
 /// What the sheet shows while the join runs.
@@ -49,7 +51,8 @@ public struct InviteJoinWish: Equatable, Sendable {
 /// What the join needs from the app; faked in tests.
 @MainActor
 public protocol InviteJoinDeps {
-    var isSignedIn: Bool { get }
+    /// The account signed in, once the app has moved to its stores; nil while signed out or moving.
+    var account: String? { get }
     /// Returns once the account is signed in (the person picks Apple, Google or GitHub on the sheet).
     func waitForSignIn() async throws
     /// `POST /v1/invites/<id>/accept` with `{token: h1}`.
@@ -93,6 +96,7 @@ public enum InviteJoin {
         case .waiting: .waiting
         // Later tries go through the steps again: stay on the waiting screen rather than flicker.
         case .asking, .connecting: previous == .waiting || asking >= longAsk ? .waiting : .joining
+        case .otherAccount: .joining
         case .signingIn, .joining, .proving: previous == .waiting ? .waiting : .joining
         }
     }
@@ -102,17 +106,19 @@ public enum InviteJoin {
         .seconds(min(5 + 2.5 * Double(tries - 1), 15))
     }
 
-    /// Runs the join and, while it ends waiting, again after a pause, until it is done, refused or cancelled.
+    /// Runs the join and, while it ends waiting, again after a pause, until it is done, refused or cancelled, or another
+    /// account is signed in than `account`, which tapped Join (nil: the first one signed in, since signing in is the accept).
     @MainActor
     public static func keepTrying(
-        _ link: InviteLink, deps: some InviteJoinDeps,
+        _ link: InviteLink, account: String?, deps: some InviteJoinDeps,
         pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         report: (InviteJoinState) -> Void
     ) async {
         var tries = 0
+        var account = account
         while !Task.isCancelled {
             // A cancelled run's errors are its own doing, so nothing more is said once cancelled.
-            let end = await run(link, deps: deps, retrying: tries > 0) { if !Task.isCancelled { report($0) } }
+            let end = await attempt(link, account: &account, deps: deps, retrying: tries > 0) { if !Task.isCancelled { report($0) } }
             guard end.step == .waiting else { return }
             tries += 1
             do { try await pause(retryDelay(after: tries)) } catch { return }
@@ -148,13 +154,32 @@ public enum InviteJoin {
     public static func run(
         _ link: InviteLink, deps: some InviteJoinDeps, retrying: Bool = false, report: (InviteJoinState) -> Void
     ) async -> InviteJoinState {
+        var account: String?
+        return await attempt(link, account: &account, deps: deps, retrying: retrying, report: report)
+    }
+
+    /// One run, for one account: `account`, or the one signed in at its start (then set). It is looked at again after every
+    /// wait on the cloud or the computer: the app's stores move with the account, so going on would keep the token and ask
+    /// for access as another person.
+    @MainActor
+    private static func attempt(
+        _ link: InviteLink, account: inout String?, deps: some InviteJoinDeps, retrying: Bool, report: (InviteJoinState) -> Void
+    ) async -> InviteJoinState {
+        /// How the run ends when `mine` is not the account signed in; nil while it is. Signed out is a wait: it may come back.
+        func ended(for mine: String?) -> InviteJoinState? {
+            if deps.account == mine { return nil }
+            return end(InviteJoinState(deps.account == nil ? .waiting : .otherAccount, computerId: link.computerId))
+        }
         func end(_ state: InviteJoinState) -> InviteJoinState { report(state); return state }
         func failed(_ message: String, _ id: ComputerID?) -> InviteJoinState { end(InviteJoinState(.failed, computerId: id, message: message)) }
 
-        if !deps.isSignedIn {
+        if deps.account == nil {
             report(InviteJoinState(.signingIn, computerId: link.computerId))
             do { try await deps.waitForSignIn() } catch { return failed(words(error, fallback: "Sign-in was cancelled."), link.computerId) }
         }
+        let mine = account ?? deps.account
+        account = mine
+        if let end = ended(for: mine) { return end }
 
         report(InviteJoinState(.joining, computerId: link.computerId))
         var computer = link.computerId
@@ -168,6 +193,7 @@ public enum InviteJoin {
             }
             return failed(acceptText(error), link.computerId)
         }
+        if let end = ended(for: mine) { return end }
         do {
             try deps.keep(StoredInvite(inviteId: link.inviteId, token: link.token), for: computer)
         } catch {
@@ -186,12 +212,14 @@ public enum InviteJoin {
             }
             return failed(words(error, fallback: "Couldn't ask for access."), computer)
         }
+        if let end = ended(for: mine) { return end }
 
         report(InviteJoinState(.connecting, computerId: computer))
         let host: (any InviteHost)?
         do { host = try await deps.connect(computer) } catch {
             return failed(words(error, fallback: "Couldn't connect."), computer)
         }
+        if let end = ended(for: mine) { return end }
         guard let host else {
             return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
         }
