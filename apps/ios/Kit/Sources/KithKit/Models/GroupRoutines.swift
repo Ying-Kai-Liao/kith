@@ -162,6 +162,12 @@ public struct GroupRole: Hashable, Sendable, Identifiable {
         self.holder = holder
         self.reserved = reserved
     }
+
+    /// Whether a tap on the role's row on `agent`'s page does something: gives the role, or takes back one it holds.
+    /// Lead is not taken back there: that would leave the room with no lead.
+    public func canToggle(for agent: String) -> Bool {
+        !(reserved && holder == agent)
+    }
 }
 
 public struct GroupRoutineLine: Hashable, Sendable {

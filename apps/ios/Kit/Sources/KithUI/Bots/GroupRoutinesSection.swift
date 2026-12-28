@@ -67,8 +67,9 @@ struct GroupRoutineSheets: ViewModifier {
     }
 }
 
-/// An agent's page in the group: the roles to give it or take back. A tap on a role it holds takes the role back; on any
-/// other, gives it here (moving it from whoever has it). New role names one and gives it here. The owner's alone.
+/// An agent's page in the group: the roles to give it or take back. A tap on a role it holds takes the role back, except
+/// Lead, which is only handed over; on any other, gives it here (moving it from whoever has it). New role names one and
+/// gives it here. The owner's alone.
 struct GroupAgentRolesSection: View {
     let store: GroupRoutinesStore
     let agent: Bot
@@ -85,7 +86,7 @@ struct GroupAgentRolesSection: View {
                     ForEach(roles.choosable) { role in
                         let mine = role.holder == agent.id
                         PageRow(title: role.name, subtitle: subtitle(role, mine: mine, roles), trailing: mine ? .done(label: "Has it") : .none,
-                                open: model.isOffline ? nil : { toggle(role, mine: mine) }) {
+                                open: model.isOffline || !role.canToggle(for: agent.id) ? nil : { toggle(role, mine: mine) }) {
                             GroupRoleFace(holder: role.holder)
                         }
                     }
