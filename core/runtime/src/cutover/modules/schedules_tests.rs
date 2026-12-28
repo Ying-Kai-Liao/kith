@@ -4,11 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
+use kith_kernel::hostlocal::which::NOT_MINE;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::cutover::modules::schedules::Schedules;
-use crate::cutover::{Env, Module, Opts, check, registry, rollback, state, step, tombstone};
+use crate::cutover::{
+    Caller, Env, Module, Opts, check, registry, rollback, state, step, tombstone,
+};
 use crate::db::{Core, MIGRATIONS};
 use crate::secrets::Envelope;
 use crate::secrets::keystore::{KeyStore, MemoryKeyStore};
@@ -1031,4 +1034,67 @@ fn a_build_that_cannot_run_fired_turns_refuses_the_step_and_says_so_in_the_dry_r
             .any(|l| l.starts_with(WORDS) && !l.contains("1:") && l.contains("4:")),
         "{c:?}"
     );
+}
+
+/// Without `env.serve_db` the store is the one of the asking run's host (`hostlocal::which::find_own`): the account's own
+/// run imports and writes back its `~/.kith/serve/serve.db`, a run from another Kith home is refused before anything.
+#[test]
+fn a_run_from_another_home_steps_and_rolls_back_nothing() {
+    let mut w = world(false);
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().to_path_buf();
+    let live = home.join(".kith/serve/serve.db");
+    std::fs::create_dir_all(live.parent().unwrap()).unwrap();
+    std::fs::copy(&w.serve, &live).unwrap();
+    w.env.serve_db = None;
+    w.serve = live.clone();
+    let caller = |vars: &[(&str, &str)]| Caller {
+        home: home.clone(),
+        account: Some(home.clone()),
+        vars: vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+    };
+    // the live folder in KITH_SERVE_HOME names nothing
+    let serve_home = live.parent().unwrap().to_str().unwrap().to_owned();
+    let elsewhere = || {
+        caller(&[
+            ("KITH_HOME", "/elsewhere"),
+            ("KITH_SERVE_HOME", &serve_home),
+        ])
+    };
+    let refused = |r: crate::error::Result<Vec<String>>| {
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(NOT_MINE), "{e}");
+    };
+    drop(w.core());
+
+    w.env.caller = Some(elsewhere());
+    let before = std::fs::read(&live).unwrap();
+    let jobs = std::fs::read(w.mel_jobs()).unwrap();
+    refused(step(&w.reg(), &w.env, "schedules", opts()));
+    let dry = Opts {
+        dry_run: true,
+        ..opts()
+    };
+    refused(step(&w.reg(), &w.env, "schedules", dry));
+    refused(check(&w.reg(), &w.env, "schedules"));
+    assert_eq!(std::fs::read(&live).unwrap(), before);
+    assert_eq!(std::fs::read(w.mel_jobs()).unwrap(), jobs);
+
+    w.env.caller = Some(caller(&[]));
+    step(&w.reg(), &w.env, "schedules", opts()).unwrap();
+    assert!(w.jobs().len() > 1, "the account's routines were imported");
+
+    w.env.caller = Some(elsewhere());
+    let before = std::fs::read(&live).unwrap();
+    let jobs = std::fs::read(w.mel_jobs()).unwrap();
+    refused(rollback(&w.reg(), &w.env, "schedules", opts()));
+    assert_eq!(std::fs::read(&live).unwrap(), before);
+    assert_eq!(std::fs::read(w.mel_jobs()).unwrap(), jobs);
+
+    w.env.caller = Some(caller(&[]));
+    rollback(&w.reg(), &w.env, "schedules", opts()).unwrap();
+    assert_eq!(w.jobs().len(), 1);
 }

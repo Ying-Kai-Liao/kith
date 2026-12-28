@@ -49,6 +49,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use kith_kernel::hostlocal::which::{self, Find, NOT_MINE, Use};
 use kith_kernel::paths::Paths;
 use kith_kernel::schedule::{Trigger, Zone};
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
@@ -217,49 +218,95 @@ struct Plan {
     notes: Vec<String>,
 }
 
-/// The folder the host keeps `host.lock` in: `KITH_SERVE_HOME`, else `~/.kith/serve` (`service::data_dir`), NOT the
-/// folder of serve.db (which `KITH_SERVE_DB` can move). `env.serve_db` (tests) names a folder of its own.
-pub(super) fn host_dir_of(env: &Env) -> PathBuf {
-    host_dir_with(env, &|k| std::env::var_os(k).filter(|v| !v.is_empty()))
+/// The host's port (`serve/host/src/environment.rs`), for a lookup that asks for one: the cutover never connects.
+const DEFAULT_PORT: u16 = 19224;
+
+/// A variable of the run that asked for this cutover (a test's own when it gave one), unset when empty.
+fn var_of(env: &Env, name: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(c) = &env.caller {
+        return c.vars.get(name).cloned().filter(|v| !v.is_empty());
+    }
+    let _ = env;
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-pub(super) fn host_dir_with(
-    env: &Env,
-    var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> PathBuf {
-    if let Some(d) = env.serve_db.as_ref().and_then(|p| p.parent()) {
-        return d.to_path_buf();
+/// The run's user home, and the home the OS names for the account (`env.home` is the Kith folder, not either).
+fn homes(env: &Env) -> (PathBuf, Option<PathBuf>) {
+    #[cfg(test)]
+    if let Some(c) = &env.caller {
+        return (c.home.clone(), c.account.clone());
     }
-    var("KITH_SERVE_HOME").map_or_else(
-        || {
-            var("HOME")
-                .map_or_else(|| env.home.clone(), PathBuf::from)
-                .join(".kith")
-                .join("serve")
-        },
-        PathBuf::from,
+    let _ = env;
+    (kith_kernel::paths::process_home(), which::account_home())
+}
+
+fn kernel_of(env: &Env) -> PathBuf {
+    env.ctx
+        .as_ref()
+        .map(|c| c.kernel.clone())
+        .unwrap_or_default()
+}
+
+/// The host this cutover may touch: `hostlocal::which::find_own`, by the files (a step works with the host stopped). A run
+/// from another Kith home has none unless it names one.
+fn host_of(env: &Env) -> Find {
+    let (home, account) = homes(env);
+    which::find_own_for(
+        &home,
+        account.as_deref(),
+        &kernel_of(env),
+        &|k| var_of(env, k),
+        DEFAULT_PORT,
+        Use::Files,
     )
 }
 
-pub(super) fn serve_db_of(env: &Env) -> PathBuf {
+/// The folder whose `host.lock` guards the files a step or rollback changes (`env.serve_db`, tests, names its own). Not
+/// the folder of serve.db (which `KITH_SERVE_DB` can move): the run's host's data folder.
+///
+/// A run with no host of its own (schedules refuses it, `no_store`; `claims`, `transcripts` and `wake` do not) is not one
+/// whose host is stopped. When the machine folder it changes is the account's (only the Kith or agents folder is
+/// elsewhere), the account's host uses those very files, so its lock is still the one asked. Else the run's files are its
+/// own and no live host may be called running for them: the named store's folder, or one beside the machine folder.
+pub(super) fn host_dir_of(env: &Env) -> PathBuf {
+    if let Some(d) = env.serve_db.as_ref().and_then(|p| p.parent()) {
+        return d.to_path_buf();
+    }
+    if let Find::Host { data, .. } = host_of(env) {
+        return data;
+    }
+    let (_, account) = homes(env);
+    if let Some(account) = account {
+        let kernel = kernel_of(env);
+        let theirs = kith_kernel::paths::paths(&account, &kernel, &|_| None).machine;
+        if kith_kernel::paths::realpath(&env.machine) == kith_kernel::paths::realpath(&theirs) {
+            return account.join(".kith").join("serve");
+        }
+    }
+    var_of(env, "KITH_SERVE_DB")
+        .and_then(|p| Path::new(&p).parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| env.machine.join("serve"))
+}
+
+/// The host's serve.db: `env.serve_db` (tests), `KITH_SERVE_DB`, else the one of this run's host. A run with no host is
+/// refused: it must not import the live host's routines, nor write `routines.v1` into the live store.
+pub(super) fn serve_db_of(env: &Env) -> Result<PathBuf> {
     if let Some(p) = &env.serve_db {
-        return p.clone();
+        return Ok(p.clone());
     }
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
-    if let Some(p) = var("KITH_SERVE_DB") {
-        return PathBuf::from(p);
+    if let Some(p) = var_of(env, "KITH_SERVE_DB") {
+        return Ok(PathBuf::from(p));
     }
-    var("KITH_SERVE_HOME")
-        .map_or_else(
-            || {
-                var("HOME")
-                    .map_or_else(|| env.home.clone(), PathBuf::from)
-                    .join(".kith")
-                    .join("serve")
-            },
-            PathBuf::from,
-        )
-        .join("serve.db")
+    match host_of(env) {
+        Find::Host { data, .. } => Ok(data.join("serve.db")),
+        Find::NotMine => Err(Error::Refused(format!("cutover: schedules: {NOT_MINE}"))),
+    }
+}
+
+/// The reason `step` and `rollback` refuse a run with no store, before anything is written.
+fn no_store(env: &Env) -> Option<String> {
+    serve_db_of(env).err().map(|_| NOT_MINE.to_owned())
 }
 
 /// Why the host cannot be called stopped, if it cannot: `host.lock` in its data folder ([`host_dir_of`]) is an
@@ -497,7 +544,7 @@ fn agent_of(db: &Connection, bot: &str) -> Owner {
 fn plan(env: &Env, mac: &str) -> Result<Plan> {
     let paths = paths_of(env)?;
     let mut plan = Plan::default();
-    let file = serve_db_of(env);
+    let file = serve_db_of(env)?;
     if !file.is_file() {
         plan.notes.push(format!(
             "no serve.db at {}: no routines to import",
@@ -872,6 +919,9 @@ impl Module for Schedules {
     }
 
     fn step_refusal(&self, env: &Env) -> Option<String> {
+        if let Some(why) = no_store(env) {
+            return Some(why);
+        }
         if let Some(why) = self.build_refusal(env) {
             return Some(why);
         }
@@ -881,6 +931,9 @@ impl Module for Schedules {
     }
 
     fn rollback_refusal(&self, env: &Env) -> Option<String> {
+        if let Some(why) = no_store(env) {
+            return Some(why);
+        }
         // Not a `live` reason: `--force` must not get past it. The running host saves its in-memory routines over
         // serve.db's `routines.v1`, silently undoing the keys and flags the rollback puts back there.
         if let Some(why) = host_refusal(env, ROLLBACK_RUNNING) {
@@ -1293,7 +1346,7 @@ impl Schedules {
                 }
             }
         }
-        let file = serve_db_of(env);
+        let file = serve_db_of(env)?;
         if keep.is_empty() || !file.is_file() {
             return Ok(vec![
                 "schedules: no routine to write back to serve.db".to_owned(),

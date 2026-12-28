@@ -2,7 +2,10 @@
 # kith-other-home-check — which host a run may reach (core/kernel/src/hostlocal/which.rs, kernel/lib/kith_hostlocal.py): a run
 # whose Kith, agents or state folder is not this account's default has none unless KITH_SERVE_DIR names one. It sends no token,
 # knocks on no port and restarts nothing, in the Python and the Rust kernel alike. A named folder is restarted only when it is
-# the account's own, and `kith forget` writes only the store of the host the run asks.
+# the account's own, and `kith forget` writes only the store of the host the run asks. Such a run reads no store either:
+# `kith recall` indexes none of the live host's chats (nor harness logs), and `kith memory summary`, `kith serve mcp` and the
+# statusline of the built program read no token and open nothing. KITH_SERVE_HOME set to the live folder changes none of it;
+# set to a sandbox, it names the store and host of `kith recall`, `forget` and `summarise`, and of no other command.
 #
 #   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
 #
@@ -22,7 +25,7 @@ PIDS=()
 trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 unset KITH_HOME KITH_STATE KITH_AGENTS HQ_HOME HQ_STATE HQ_AGENTS KITH_MACHINE HQ_MACHINE KITH_SERVE_DIR HQ_SERVE_DIR KITH_SERVE_HOME \
   KITH_PERSON KITH_AGENT KITH_ASK_ID KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_ASK_TOKEN KITH_ASK_SOCKET KITH_ROOM KITH_PERMIT_NO_RESTART \
-  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH KITH_VIA KITH_SERVE_DB
+  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH KITH_VIA KITH_SERVE_DB CLAUDE_CONFIG_DIR
 export HOME=$T/home KITH_BIN=$BIN PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$HOME/.kith/serve" "$HOME/kith/agents/house/role" "$T/other" "$T/bin"
 touch "$HOME/.kith/.migrated"
@@ -56,21 +59,24 @@ PIDS+=($!); disown
 for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
 export KITH_SERVE_PORT=$(cat "$T/port")   # alone it names no host
 
+# fake_host [DATA LOG]: LOG gets the paths asked, LOG.auth the tokens they came with
 fake_host() {
-  PYTHONPATH="$KERNEL/tests" python3 - "$HOME/.kith/serve" "$T/host.log" <<'PY' &
+  local data=${1:-$HOME/.kith/serve}
+  PYTHONPATH="$KERNEL/tests" python3 - "$data" "${2:-$T/host.log}" <<'PY' &
 import http.server, json, sys
 import fakehost
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         open(sys.argv[2], 'a').write(self.path + '\n')
-        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': []}).encode()
+        open(sys.argv[2] + '.auth', 'a').write(self.headers.get('Authorization', '') + '\n')
+        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': [], 'written': True}).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(r))); self.end_headers(); self.wfile.write(r)
     def log_message(self, *a): pass
 fakehost.UnixHTTPServer(fakehost.sock_path(sys.argv[1]), H).serve_forever()
 PY
   HOST=$!; PIDS+=($HOST); disown
-  for _ in $(seq 50); do [[ -S $HOME/.kith/serve/owner/host.sock ]] && break; sleep 0.1; done
+  for _ in $(seq 50); do [[ -S $data/owner/host.sock ]] && break; sleep 0.1; done
 }
 
 py_permit() { python3 "$KERNEL/bin/kith-permit" issue house s1 $$; }
@@ -163,6 +169,168 @@ check "forget: a named folder that is down gets the write, the live store none" 
 store "$T/named.db"
 check "forget: KITH_SERVE_DB from another home is the one written" \
   "KITH_HOME='$T/other' KITH_SERVE_DB='$T/named.db' forget >'$T/out' 2>&1 && forgotten '$T/named.db' && [ \"\$(cksum '$LIVE')\" = \"$before\" ]"
+
+# --- the chats of the live store: a run with no host reads none ----------------------------------------------------------
+# chats DB WORD: a store as the host makes it, with one owner chat that says WORD
+chats() {
+  rm -f "$1"
+  python3 - "$1" "$2" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.executescript("""
+CREATE TABLE bots(id TEXT PRIMARY KEY, deleted INTEGER NOT NULL DEFAULT 0, config TEXT NOT NULL);
+CREATE TABLE entries(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, bot_id TEXT, rev INTEGER, kind TEXT, data TEXT, created_at INTEGER, thread_id TEXT);
+CREATE TABLE thread_summaries(thread_id TEXT PRIMARY KEY, text TEXT, links TEXT, covered_seq INTEGER, written_at INTEGER);
+""")
+db.execute('INSERT INTO bots(id, config) VALUES(?, ?)', ('b1', json.dumps({'hqAgent': 'house'})))
+db.execute('INSERT INTO entries VALUES(1, "e1", "b1", 1, "user", ?, 1, NULL)', (json.dumps({'text': sys.argv[2] + ' said here'}),))
+db.commit()
+PY
+}
+# a terminal run of house that only the harness log holds
+harness() {
+  mkdir -p "$HOME/.claude/projects/-w"
+  echo '{"type":"user","message":{"role":"user","content":"logwalrus typed"}}' > "$HOME/.claude/projects/-w/s1.jsonl"
+  for d in "$HOME/.kith" "$T/other"; do
+    rm -f "$d/cost.db"
+    python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("create table runs(session text, agent text, via text, person text)"); c.execute("insert into runs values (\"s1\", \"house\", \"terminal\", \"\")"); c.commit()' "$d/cost.db"
+  done
+}
+# indexed WORD: any recall index of this check holds it
+indexed() {
+  python3 - "$1" "$HOME/.kith/index/memory.db" "$T/other/index/memory.db" <<'PY'
+import os, sqlite3, sys
+found = any(os.path.isfile(p) and sqlite3.connect(p).execute('select count(*) from index_rows where text like ?', ('%' + sys.argv[1] + '%',)).fetchone()[0]
+            for p in sys.argv[2:])
+sys.exit(0 if found else 1)
+PY
+}
+noindex() { rm -rf "$HOME/.kith/index" "$T/other/index"; }
+recall() { python3 "$KERNEL/bin/kith-recall" "$@"; }
+my_recall() {
+  python3 - "$KERNEL/lib" "$KERNEL/bin/kith-recall" "$@" <<PY
+$AS_ACCOUNT
+import runpy
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+PY
+}
+# blind WORD: recall says nothing is there and why, on stderr alone, and no row reached an index
+blind() {
+  reset; noindex
+  recall "$1" --tier all >"$T/out" 2>"$T/err" && grep -qx 'nothing recalled' "$T/out" && grep -qF "$NOT_MINE" "$T/err" \
+    && [ "$(recall "$1" --tier all --json 2>/dev/null)" = '[]' ] && ! indexed "$1" && quiet
+}
+export KITH_AGENT=house   # an owner's recall names the agent it reads for (kernel/bin/kith sets it)
+chats "$LIVE" livewalrus; harness
+for var in KITH_HOME KITH_AGENTS KITH_STATE; do
+  export "$var=$T/other"
+  check "recall: $var elsewhere reads no live chat and says why" "blind livewalrus"
+  check "recall: nor with KITH_SERVE_HOME at the live folder ($var)" "KITH_SERVE_HOME='$HOME/.kith/serve' blind livewalrus"
+  check "recall: $var elsewhere indexes no harness log" "blind logwalrus"
+  unset "$var"
+done
+noindex
+check "recall: the account's own run indexes its chats and logs" \
+  "my_recall livewalrus --tier all >'$T/out' 2>'$T/err' && grep -q livewalrus '$T/out' && [ ! -s '$T/err' ] && indexed livewalrus && indexed logwalrus"
+for sub in update rebuild; do
+  check "recall: index $sub with KITH_AGENTS elsewhere keeps the owner's rows and says why" \
+    "KITH_AGENTS='$T/other' recall index $sub >'$T/out' 2>'$T/err' && grep -qF \"\$NOT_MINE\" '$T/err' && indexed livewalrus && indexed logwalrus"
+done
+noindex; chats "$T/sandbox/serve.db" sandboxwalrus
+check "forget: the refresh after it reads the store that was written" \
+  "KITH_SERVE_DIR='$T/sandbox' recall forget --thread t1 >'$T/out' 2>&1 && indexed sandboxwalrus && ! indexed livewalrus"
+noindex; unset KITH_AGENT
+
+# --- a sandbox named only by KITH_SERVE_HOME (a dev host's runs): recall, forget and summarise are its own --------------
+DEV=$T/dev
+mkdir -p "$DEV"; echo dev-bearer > "$DEV/token"; ln -s "$HOME" "$T/homelink"
+export KITH_AGENT=house
+chats "$LIVE" livewalrus; rm -f "$HOME/.kith/cost.db" "$T/other/cost.db"
+livesum=$(cksum "$LIVE")
+# sees CMD: recall by CMD finds the sandbox's chat, not the live one, says nothing and asks no host
+sees() {
+  reset; noindex
+  KITH_SERVE_HOME=$DEV "$1" sandboxwalrus --tier all >"$T/out" 2>"$T/err" && grep -q sandboxwalrus "$T/out" && [ ! -s "$T/err" ] \
+    && [ "$(KITH_SERVE_HOME=$DEV "$1" livewalrus --tier all 2>&1)" = 'nothing recalled' ] && ! indexed livewalrus && quiet
+}
+noindex
+check "recall: a sandbox with no store yet has nothing, and the live store is not read instead" \
+  "[ \"\$(KITH_SERVE_HOME='$DEV' my_recall livewalrus --tier all 2>&1)\" = 'nothing recalled' ] && ! indexed livewalrus"
+chats "$DEV/serve.db" sandboxwalrus
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store in the account's own run" "sees my_recall"
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store under a throwaway HOME" "sees recall"
+export KITH_HOME=$T/other
+check "recall: KITH_SERVE_HOME alone reads the sandbox's store from another home" "sees recall"
+check "python: another command still has no host there" "KITH_SERVE_HOME='$DEV' refused py_permit"
+unset KITH_HOME
+for sub in update rebuild; do
+  noindex
+  check "recall: index $sub reads the sandbox's store" \
+    "KITH_SERVE_HOME='$DEV' recall index $sub >'$T/out' 2>'$T/err' && [ ! -s '$T/err' ] && indexed sandboxwalrus && ! indexed livewalrus"
+done
+noindex
+check "recall: KITH_SERVE_HOME at the live folder, through a link, still reads the live store" \
+  "KITH_SERVE_HOME='$T/homelink/.kith/serve' my_recall livewalrus --tier all >'$T/out' 2>&1 && grep -q livewalrus '$T/out'"
+noindex; unset KITH_AGENT
+KITH_SERVE_HOME=$DEV python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY
+$AS_ACCOUNT
+os.environ['KITH_SERVE_DIR'] = '$T/named'
+assert kith_hostlocal.sandbox() is None and str(kith_hostlocal.store_host()[0]) == '$T/named'
+del os.environ['KITH_SERVE_DIR']
+assert str(kith_hostlocal.store_host()[0]) == '$DEV' and kith_hostlocal.host_endpoint()[0] == pathlib.Path.home() / '.kith' / 'serve'
+kith_hostlocal._account_home = lambda: None
+assert kith_hostlocal.sandbox() is None
+PY
+rc=$?
+check "python: KITH_SERVE_DIR wins over the sandbox, host_endpoint ignores it, an unknown account home names none" "[ $rc = 0 ]"
+
+reset; rm -f "$DEV/serve.db"
+check "forget: a sandbox that is down and has no store is refused" \
+  "! KITH_SERVE_HOME='$DEV' forget >'$T/out' 2>&1 && grep -q 'no Kith host store' '$T/out' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+store "$DEV/serve.db"
+reset
+check "forget: a sandbox that is down gets the write, the account's host and store nothing" \
+  "KITH_SERVE_HOME='$DEV' my_forget >'$T/out' 2>&1 && forgotten '$DEV/serve.db' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+LIVE_HOST=$HOST
+fake_host "$DEV" "$T/dev.log"
+reset
+check "forget: a sandbox that is up is the host called, with its own token" \
+  "KITH_SERVE_HOME='$DEV' my_forget >'$T/out' 2>&1 && grep -qx /api/forgetThread '$T/dev.log' && grep -qx 'Bearer dev-bearer' '$T/dev.log.auth' && [ \"\$(cksum '$LIVE')\" = \"$livesum\" ] && quiet"
+reset; rm -f "$T/dev.log"
+check "summarise: the sandbox's host is the one called" \
+  "KITH_SERVE_HOME='$DEV' recall summarise --thread t1 >'$T/out' 2>&1 && grep -qx /api/summariseThread '$T/dev.log' && quiet"
+kill "$HOST" 2>/dev/null; wait "$HOST" 2>/dev/null; HOST=$LIVE_HOST
+noindex
+
+# --- the built program's own clients -------------------------------------------------------------------------------------
+PORT=$KITH_SERVE_PORT
+# mcp SERVER...: an MCP session of one tool call (files); stdin stays open for the answer
+mcp() {
+  { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_file","arguments":{}}}'; sleep 2; } \
+    | "$BIN" mcp "$@" --port "$PORT"
+}
+line() { echo '{"model":{"display_name":"M"},"rate_limits":{"five_hour":{"used_percentage":12}}}' | "$BIN" statusline --port "$PORT"; }
+posted() { grep -qx /ingest/statusline "$T/host.log" 2>/dev/null; }
+reset; check "mcp files: the default folders reach the host" "mcp files --bot b1 >'$T/out' 2>&1 && asked chatCall"
+reset; check "statusline: the default folders post to the host" "[ \"\$(line)\" = 'M · 5h 12%' ] && posted"
+export KITH_HOME=$T/other
+for home in "" "$HOME/.kith/serve"; do
+  [[ -z $home ]] || export KITH_SERVE_HOME=$home
+  reset; check "mcp files: another home is told why and nothing is opened (KITH_SERVE_HOME=${home:+live})" \
+    "mcp files --bot b1 >'$T/out' 2>&1 && grep -qF \"\$NOT_MINE\" '$T/out' && quiet"
+  reset; check "mcp composio: the same (${home:+live})" "mcp composio --connector x >'$T/out' 2>&1 && grep -qF \"\$NOT_MINE\" '$T/out' && quiet"
+  check "mcp remote: refused at start (${home:+live})" "refused mcp remote --connector x"
+  check "mcp local: refused at start (${home:+live})" "refused mcp local --connector x"
+  reset; check "statusline: the line prints and nothing is posted (${home:+live})" "[ \"\$(line)\" = 'M · 5h 12%' ] && quiet"
+  check "summary: no store is read (${home:+live})" "refused '$BIN' memory summary show --thread t1"
+done
+unset KITH_SERVE_HOME
+export KITH_SERVE_DIR=$HOME/.kith/serve
+reset; check "mcp files: a named host is reached from another home" "mcp files --bot b1 >'$T/out' 2>&1 && asked chatCall"
+reset; check "statusline: a named host is posted to" "[ \"\$(line)\" = 'M · 5h 12%' ] && posted"
+unset KITH_SERVE_DIR KITH_HOME
+rm -f "$LIVE" "$HOME/.kith/cost.db"; store "$LIVE"
 
 # --- the account's own run, with the default folders --------------------------------------------------------------------
 reset

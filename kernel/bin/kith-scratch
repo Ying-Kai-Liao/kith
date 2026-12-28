@@ -89,6 +89,10 @@ def thread_info(thread, session=None):
     if run and run['agent'] != 'scratch':
         fail(f'that thread belongs to {run["agent"]}, not scratch')
     summary = summary_of(thread)
+    # A run with no host (another Kith home) reads no store: the refusals below would claim what it cannot know.
+    why = None if run else kith_trajectory.no_store()
+    if why:
+        fail(f'whether thread "{thread}" is scratch\'s cannot be checked: {why}')
     if not run and not summary:
         fail(f'unknown thread "{thread}" (no run of scratch is recorded under it)')
     # No ledger row: a summary alone is not proof the thread is scratch's (any agent's thread has one), so the host's own
@@ -159,6 +163,9 @@ def keep(argv):
     not_carried = None
     if effort and effort not in EFFORTS and (harness == 'claude' or effort not in engine_levels().get(harness, ())):
         not_carried = f'effort {effort} was not carried: {harness} is not known to have it, so {name} uses the default'
+        why = kith_trajectory.no_store()
+        if why:
+            not_carried += f' (the host\'s levels were not read: {why})'
         effort = None
     desc, text = describe(info['summary']), draft(info['summary'])
     with tempfile.NamedTemporaryFile('w', suffix='.md') as f:

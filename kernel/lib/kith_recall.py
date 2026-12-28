@@ -176,9 +176,24 @@ def _lock(wait=None):
         os.close(fd)
 
 
+def _copy_index(db):
+    """The index as it is, copied into the empty `db`; False when there is none this version can use."""
+    if not db_path().is_file():
+        return False
+    try:
+        with contextlib.closing(_connect(db_path())) as old:
+            if old.execute('PRAGMA user_version').fetchone()[0] != VERSION:
+                return False
+            old.backup(db)
+    except sqlite3.DatabaseError:
+        return False
+    return True
+
+
 def rebuild():
     """Build everything into memory.db.new, then rename it over memory.db in one step: a reader keeps the old file
-    until it is done and never sees half an index. Two rebuilds take turns on a lock. Returns the row count."""
+    until it is done and never sees half an index. Two rebuilds take turns on a lock. Returns the row count. A run with no
+    host store cannot read the chats again, so it starts from a copy of the index and rebuilds the notes alone."""
     d = _private_dir()
     new = d / 'memory.db.new'
     with _lock():
@@ -186,8 +201,12 @@ def rebuild():
         try:
             new.unlink(missing_ok=True)
             db = _connect(new)
-            db.executescript(SCHEMA)
-            db.execute('PRAGMA user_version=%d' % VERSION)
+            if kith_trajectory.no_store() and _copy_index(db):
+                for (path,) in db.execute('SELECT path FROM sources').fetchall():
+                    drop(db, path)
+            else:
+                db.executescript(SCHEMA)
+                db.execute('PRAGMA user_version=%d' % VERSION)
             for src in sources():
                 put(db, *src)
             kith_trajectory.sync(db)

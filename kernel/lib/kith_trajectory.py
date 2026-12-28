@@ -1,7 +1,7 @@
 """kith_trajectory — thread summaries (tier 2) and trajectory chunks (tier 3) for the recall index (docs/memory-context.md).
 
 Sources, read-only and never rewritten here:
-  * the host store (kith serve's serve.db): `entries` for every chat and thread (imported terminal sessions are ordinary
+  * the host store (kith serve's serve.db, of the host this run may reach: host_db_path): `entries` for every chat and thread (imported terminal sessions are ordinary
     entries), `thread_summaries` (the host writes one per thread), `thread_forgotten` (the owner's `kith forget --thread`);
   * Claude harness logs ~/.claude/projects/*/<sid>.jsonl of runs the host did not import, only when the cost ledger
     attributes the session to an agent (and a person): anything else is skipped.
@@ -11,10 +11,10 @@ a person's chat is `person:<id>`, a group chat is `room:<chat>`. Text is redacte
 are not touched. A forgotten thread is never indexed again (its entries stay in the host store). The index is derived:
 this module only adds rows to it (the caller holds the index lock).
 """
-import hashlib, json, os, re, sqlite3, subprocess, time
+import hashlib, json, os, re, sqlite3, time
 from pathlib import Path
 
-from kith_paths import DOT, paths
+from kith_paths import paths
 
 MAX_ROW = 4000        # characters one chunk keeps
 BATCH = 2000          # entries per commit, so an interrupted first build resumes from its cursor
@@ -71,26 +71,27 @@ def redact(text):
 # ---- the host store
 
 def host_db_path():
-    """serve.db of this install's host: KITH_SERVE_DB, else the newest of the packaged and the dev data folders."""
+    """serve.db of the host this run's store is (kith_hostlocal.store_host): KITH_SERVE_DB, else the one in that host's
+    folder. Every read and `kith forget`'s write ask here, so they are never two stores. Raises kith_hostlocal.NotMine for a
+    run with no host: it has no store, which is not "nothing forgotten" and not "nothing found"."""
     if os.environ.get('KITH_SERVE_DB'):
         return Path(os.environ['KITH_SERVE_DB'])
-    if os.environ.get('KITH_SERVE_HOME'):
-        folders = [Path(os.environ['KITH_SERVE_HOME'])]
-    else:   # the data folder kith-serve is configured for ; the newest store only when it can't say
-        try:
-            out = subprocess.run([str(Path(__file__).resolve().parent.parent / 'bin' / 'kith-serve'), 'endpoint'],
-                                 capture_output=True, text=True, timeout=4, check=True).stdout.split()
-            folders = [Path(out[0])]
-        except Exception:  # noqa: BLE001
-            folders = [DOT / 'serve']
-    found = [f / 'serve.db' for f in folders if (f / 'serve.db').is_file()]
-    return max(found, key=lambda p: p.stat().st_mtime, default=None)
+    import kith_hostlocal
+    return kith_hostlocal.store_host()[0] / 'serve.db'
+
+
+def no_store():
+    """Why this run has no host store, to say to a person; None when it has one. Runs no program."""
+    import kith_hostlocal
+    if os.environ.get('KITH_SERVE_DB') or kith_hostlocal.sandbox() or not kith_hostlocal.not_mine():
+        return None
+    return kith_hostlocal.NOT_MINE
 
 
 def host_open(path=None):
-    """The host store, read-only; None when there is none or it can't be read."""
+    """The host store, read-only; None when there is none or it can't be read. Raises NotMine (host_db_path)."""
     path = path or host_db_path()
-    if not path or not Path(path).is_file():
+    if not Path(path).is_file():
         return None
     try:
         db = sqlite3.connect('file:%s?mode=ro' % Path(path).resolve(), uri=True, timeout=5)
@@ -168,10 +169,17 @@ def _rid(*parts):
 
 
 def sync(db):
-    """Bring the host's summaries and trajectory, and attributable harness logs, up to date in the index."""
+    """Bring the host's summaries and trajectory, and attributable harness logs, up to date in the index. A run with no
+    store (no_store) adds and removes nothing of either: without the store it cannot tell what was forgotten or what the
+    host already holds as entries, and what is indexed may be the owner's own."""
     db.execute('CREATE TABLE IF NOT EXISTS cursors(name TEXT PRIMARY KEY, value TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS traj_files(path TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER)')
-    host = host_open()
+    import kith_hostlocal
+    try:
+        host = host_open()
+    except kith_hostlocal.NotMine:
+        db.commit()
+        return
     try:
         if host is not None:
             sync_host(db, host)
@@ -413,7 +421,7 @@ def forget(thread_id, host_path=None):
     if not THREAD_ID.fullmatch(thread_id):
         raise ValueError('not a thread id')
     path = host_path or host_db_path()
-    if not path or not Path(path).is_file():
+    if not Path(path).is_file():
         return False
     db = sqlite3.connect(str(path), timeout=10)
     try:

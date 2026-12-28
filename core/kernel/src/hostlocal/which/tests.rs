@@ -228,3 +228,127 @@ fn a_named_folder_is_restarted_only_when_it_is_the_accounts_own() {
     let elsewhere = |k: &str| (k == "KITH_HOME").then(|| rig.path("other"));
     assert!(!may_restart_for(&rig.home, mine, &rig.kernel, &elsewhere));
 }
+
+/// [`find_own_for`] as the host binary asks it, with the rig's home and `account`.
+fn own(rig: &Rig, account: Option<&Path>, vars: &[(&str, String)], port: u16, used: Use) -> Find {
+    let vars: HashMap<String, String> = vars
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect();
+    let env = |k: &str| vars.get(k).cloned();
+    find_own_for(&rig.home, account, &rig.kernel, &env, port, used)
+}
+
+fn host(data: PathBuf, port: &str) -> Find {
+    Find::Host {
+        data,
+        port: port.to_owned(),
+        said: true,
+    }
+}
+
+#[test]
+fn a_client_of_the_hosts_own_finds_the_accounts_folder_for_a_normal_run() {
+    let rig = Rig::new("own");
+    symlink(&rig.home, rig.root.join("h2")).unwrap();
+    let want = host(rig.home.join(".kith/serve"), "19224");
+    let me = Some(rig.home.as_path());
+    for used in [Use::Socket, Use::Files] {
+        assert_eq!(own(&rig, me, &[], 19224, used), want);
+        let linked = [("KITH_HOME", rig.path("h2/kith"))];
+        assert_eq!(own(&rig, me, &linked, 19224, used), want);
+        // the live host's launchd job sets KITH_SERVE_HOME and its runs inherit it: it names nothing
+        for live in ["home/.kith/serve", "h2/.kith/serve"] {
+            let vars = [("KITH_SERVE_HOME", rig.path(live))];
+            assert_eq!(own(&rig, me, &vars, 19224, used), want, "{live}");
+        }
+    }
+}
+
+#[test]
+fn another_home_has_no_host_even_with_the_live_folder_in_kith_serve_home() {
+    let rig = Rig::new("oelse");
+    let me = Some(rig.home.as_path());
+    for name in [
+        "KITH_HOME",
+        "KITH_AGENTS",
+        "KITH_STATE",
+        "HQ_HOME",
+        "HQ_AGENTS",
+        "HQ_STATE",
+    ] {
+        for used in [Use::Socket, Use::Files] {
+            let mut vars = vec![(name, rig.path("other"))];
+            assert_eq!(own(&rig, me, &vars, 19224, used), Find::NotMine, "{name}");
+            vars.push(("KITH_SERVE_HOME", rig.path("home/.kith/serve")));
+            assert_eq!(own(&rig, me, &vars, 19224, used), Find::NotMine, "{name}");
+            // an account the OS can't name: the variable is ignored, a sandbox or not
+            vars[1].1 = rig.path("sandbox");
+            assert_eq!(own(&rig, None, &vars, 19224, used), Find::NotMine, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_named_host_is_reached_and_never_knocked_on_the_live_port() {
+    let rig = Rig::new("named");
+    let me = Some(rig.home.as_path());
+    let other = ("KITH_HOME", rig.path("other"));
+    for name in ["KITH_SERVE_DIR", "KITH_SERVE_HOME"] {
+        let vars = [other.clone(), (name, rig.path("sandbox"))];
+        let sandbox = rig.root.join("sandbox");
+        assert_eq!(
+            own(&rig, me, &vars, 19224, Use::Socket),
+            host(sandbox.clone(), "0"),
+            "{name}"
+        );
+        assert_eq!(
+            own(&rig, me, &vars, 7, Use::Socket),
+            host(sandbox.clone(), "7")
+        );
+        let vars = [
+            other.clone(),
+            (name, rig.path("sandbox")),
+            ("KITH_SERVE_PORT", "9".to_owned()),
+        ];
+        assert_eq!(own(&rig, me, &vars, 19224, Use::Files), host(sandbox, "9"));
+    }
+    // KITH_SERVE_DIR wins over a sandbox's KITH_SERVE_HOME, and may name the account's own folder
+    let vars = [
+        other,
+        ("KITH_SERVE_HOME", rig.path("sandbox")),
+        ("KITH_SERVE_DIR", rig.path("home/.kith/serve")),
+    ];
+    assert_eq!(
+        own(&rig, me, &vars, 19224, Use::Socket),
+        host(rig.home.join(".kith/serve"), "19224")
+    );
+}
+
+#[test]
+fn a_throwaway_home_reads_its_own_folder_and_opens_only_a_socket_that_answers() {
+    let rig = Rig::new("otemp");
+    let account = rig.root.join("other");
+    let data = rig.home.join(".kith/serve");
+    assert_eq!(
+        own(&rig, Some(&account), &[], 19224, Use::Socket),
+        Find::NotMine
+    );
+    assert_eq!(
+        own(&rig, Some(&account), &[], 19224, Use::Files),
+        host(data.clone(), "0")
+    );
+    std::fs::create_dir_all(&data).unwrap();
+    let _l = crate::hostlocal::testkit::listen(&data);
+    assert_eq!(
+        own(&rig, Some(&account), &[], 19224, Use::Socket),
+        host(data.clone(), "0")
+    );
+    // a folder that really is the account's is not this run's, however it is reached
+    std::fs::create_dir_all(account.join(".kith")).unwrap();
+    symlink(&data, account.join(".kith/serve")).unwrap();
+    assert_eq!(
+        own(&rig, Some(&account), &[], 19224, Use::Files),
+        Find::NotMine
+    );
+}

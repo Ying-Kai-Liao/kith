@@ -9,7 +9,7 @@ use kith_mem::rusqlite::{Connection, OpenFlags};
 use kith_mem::summary as rules;
 use serde_json::json;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The folders the kernel's kith-memory passes to every host verb; a summary lives in the host store, so unused.
@@ -78,16 +78,12 @@ fn thread_ok(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
 }
 
-fn db_path() -> PathBuf {
-    std::env::var_os("KITH_SERVE_DB").map_or_else(|| crate::service::data_dir().join("serve.db"), PathBuf::from)
-}
-
-fn open() -> Result<Option<Connection>> {
-    let path = db_path();
+/// The store at `path`, read-only; None when there is no file.
+fn open(path: &Path) -> Result<Option<Connection>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("open {}", path.display()))?;
     conn.busy_timeout(Duration::from_secs(10))?;
     Ok(Some(conn))
@@ -116,8 +112,16 @@ pub fn run(cmd: SummaryCmd) -> Result<i32> {
 }
 
 fn show(thread: &str, as_json: bool) -> Result<i32> {
+    // A run with no host has no store: said, never read as "no summary".
+    let path = match crate::service::reach_db() {
+        Ok(path) => path,
+        Err(why) => {
+            eprintln!("kith memory summary: {why}");
+            return Ok(1);
+        }
+    };
     let mut out = std::io::stdout().lock();
-    let (summary, forgotten) = match open()? {
+    let (summary, forgotten) = match open(&path)? {
         Some(conn) => (
             if has_table(&conn, "thread_summaries") { rules::get(&conn, thread)? } else { None },
             has_table(&conn, "thread_forgotten") && rules::forgotten(&conn, thread)?,

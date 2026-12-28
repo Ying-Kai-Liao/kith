@@ -189,10 +189,23 @@ fn the_person_is_copied_into_the_server_s_env() {
     proxy_services(&h);
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
+    // no folder variable: the entry is the settings and the person alone
+    for name in crate::hostlocal::which::HOST_VARS {
+        env.remove(name);
+    }
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
     assert_eq!(
         made.config["mcpServers"]["svca"]["env"],
         json!({"WHO": "agent-echo", "KITH_PERSON": "sam"})
+    );
+    // an engine may give the server only its entry: the host's proxy is told the run's folders and host
+    env.insert("KITH_HOME".to_owned(), "/other".to_owned());
+    env.insert("KITH_SERVE_DIR".to_owned(), "/sandbox".to_owned());
+    env.insert("KITH_SERVE_PORT".to_owned(), String::new());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    assert_eq!(
+        made.config["mcpServers"]["svca"]["env"],
+        json!({"WHO": "agent-echo", "KITH_PERSON": "sam", "KITH_SERVE_DIR": "/sandbox", "KITH_HOME": "/other", "HQ_HOME": "/other"})
     );
 }
 
