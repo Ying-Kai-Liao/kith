@@ -178,6 +178,10 @@
  {
   "name": "people-host-down",
   "command": "people",
+  "env": {
+   "KITH_SERVE_DIR": "{HOME}/nohost",
+   "KITH_SERVE_PORT": "1"
+  },
   "setup": [
    {
     "mkdir": "kith/state"
