@@ -259,6 +259,46 @@ fn a_file_changed_after_the_run_stops_the_whole_undo() {
     assert!(why.contains("user.md: changed after the tidy (by something outside kith)"), "{why}");
 }
 
+/// A run that adds one line to MEMORY.md. Returns the file as it was, and the run.
+fn added(home: &Home, line: &str) -> (String, i64) {
+    let before = Home::text(&home.memory("MEMORY.md"));
+    let m = home.load();
+    let kept = plan(
+        &m,
+        &said(SAID),
+        &serde_json::json!({"add": [{"text": line, "quote": "My daughter Mei plays the cello", "message": "m1"}]}),
+    );
+    (before, tidy::apply(&home.conn(), &m, &kept).unwrap().tidy.unwrap())
+}
+
+#[test]
+fn tidies_of_one_file_are_undone_one_after_another() {
+    let home = Home::seeded();
+    let runs = ["Has a daughter, Mei", "Mei plays the cello", "Goes to cello concerts"].map(|line| added(&home, line));
+    let conn = home.conn();
+    // Not the first while the later ones stand.
+    let why = tidy::undo(&conn, &home.layout, "builder", runs[0].1).unwrap_err().to_string();
+    assert!(why.contains("builder/MEMORY.md: changed after the tidy (by a later tidy)"), "{why}");
+    for (before, run) in runs.iter().rev() {
+        assert!(tidy::undo(&conn, &home.layout, "builder", *run).unwrap().undone);
+        assert_eq!(&Home::text(&home.memory("MEMORY.md")), before);
+    }
+}
+
+#[test]
+fn a_change_made_after_a_later_tidy_was_undone_still_stops_the_undo() {
+    let home = Home::seeded();
+    let (_, first) = added(&home, "Has a daughter, Mei");
+    let (_, second) = added(&home, "Mei plays the cello");
+    let conn = home.conn();
+    assert!(tidy::undo(&conn, &home.layout, "builder", second).unwrap().undone);
+    let edited = format!("{}- Works on the kith host\n", Home::text(&home.memory("MEMORY.md")));
+    Home::set(&home.memory("MEMORY.md"), &edited);
+    let why = tidy::undo(&conn, &home.layout, "builder", first).unwrap_err().to_string();
+    assert!(why.contains("builder/MEMORY.md: changed after the tidy (by something outside kith)"), "{why}");
+    assert_eq!(Home::text(&home.memory("MEMORY.md")), edited);
+}
+
 /// The error of an undo that something blocks; the run stays not undone.
 fn blocked(home: &Home, conn: &Connection, run: i64) -> String {
     let why = tidy::undo(conn, &home.layout, "builder", run).unwrap_err().to_string();
