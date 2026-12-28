@@ -39,10 +39,12 @@ def host_call(method, body, timeout=240):
 
 
 def say_no_store(cmd):
-    """A run with no host (another Kith home) reads no chats: said on stderr, so an empty answer is not taken for none."""
+    """A run with no host (another Kith home) reads no chats: said on stderr, so an empty answer is not taken for none. An
+    index update reads none into the index; the rows already there are kept."""
     why = kr.kith_trajectory.no_store()
     if why:
-        print('kith %s: chats were not searched or indexed: %s' % (cmd, why), file=sys.stderr)
+        what = 'chats were not searched' if cmd == 'recall' else 'no chats were read into the index'
+        print('kith %s: %s: %s' % (cmd, what, why), file=sys.stderr)
 
 
 def thread_command(cmd, argv):
