@@ -122,7 +122,7 @@ def may_restart():
 
 def refusal(job):
     """Why `kith serve` (kernel/bin/kith-serve) must refuse this run, or None. `job`: start, stop or restart, which act on the
-    launchd job. A throwaway HOME is left to the script's home_guard, and a test's own job label is never the account's."""
+    launchd job, and relay URL, which writes that job's config.json. A throwaway HOME is left to the script's home_guard, and a test's own job label is never the account's."""
     if job and (os.environ.get('KITH_SERVE_TEST_LABEL') or may_restart()):
         return None
     whose = _whose()

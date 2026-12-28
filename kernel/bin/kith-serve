@@ -17,7 +17,8 @@
 #   kith serve mcp local|remote [...]  stdio MCP proxy to the running host (what a connector's service file runs)
 #   kith serve sample-cards         post one of every card into a "Samples" chat (replacing the last one); their buttons do nothing
 #   From another Kith home (KITH_HOME, KITH_AGENTS or KITH_STATE somewhere else, no host named) the commands above, mcp
-#   aside, are refused: that run has no host. start, stop and restart also refuse a KITH_SERVE_DIR that is not ~/.kith/serve.
+#   aside, are refused: that run has no host. start, stop, restart and relay URL also refuse a KITH_SERVE_DIR that is not
+#   ~/.kith/serve.
 #
 # Data dir ~/.kith/serve, port 19224, launchd label dev.kith.serve, logs inside the data dir. The host's own
 # subcommands (install, stop, status) do the launchd work. `kith serve ...` is the same command.
@@ -34,7 +35,7 @@ PORT=19224
 # The build runs inside serve/host, so a relative target dir is fixed against the caller's folder first.
 case ${CARGO_TARGET_DIR:-/} in /*) ;; *) export CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 find_cargo() {
   command -v cargo 2>/dev/null && return 0
@@ -99,7 +100,7 @@ install_stub() { install_helper "$1" kith-stub "runs the host starts go unlocked
 install_holder() { install_helper "$1" kith-holder "Writer mode has no holder to connect to"; }
 
 # Which run may act on this account's host is kernel/lib/kith_hostlocal.py's rule, asked here too because the installed
-# binary can be older than this script. $1 is `job` (start, stop, restart) or `host` (the rest). Only its exit 3 refuses:
+# binary can be older than this script. $1 is `job` (start, stop, restart, relay URL) or `host` (the rest). Only its exit 3 refuses:
 # a copy of this script without kernel/lib goes on, to home_guard and the binary's own check.
 rule_guard() {
   local rc=0
@@ -267,7 +268,8 @@ case ${1:-help} in
   # Runs only the guard (a test uses it to see a pass); starts, stops and installs nothing.
   home-guard) home_guard; echo "kith serve: home guard ok" ;;
   status)  rule_guard host; cmd_status ;;
-  relay)   shift; rule_guard host; cmd_relay "$@" ;;
+  # relay URL writes the account's config.json whatever KITH_SERVE_DIR says, so it asks what the job's commands ask.
+  relay)   shift; if [ $# -eq 0 ]; then rule_guard host; else rule_guard job; fi; cmd_relay "$@" ;;
   cloud)   shift; rule_guard host; [ -x "$BIN" ] || { echo "kith serve: not installed" >&2; exit 1; }
            # Who owns this Mac is confirmed by a person at a terminal, never by a script or an agent piping an answer.
            for a in "$@"; do

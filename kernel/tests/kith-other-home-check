@@ -361,9 +361,9 @@ for cmd in stop uninstall "install --port $PORT" "update --port $PORT"; do
 done
 reset; check "binary: a named sandbox does not rotate this folder's token" \
   "! serve reset-token >'$T/out' 2>&1 && grep -q 'set KITH_SERVE_HOME' '$T/out' && quiet && kept && [ \"\$(files)\" = '$before' ]"
-for cmd in stop restart start; do
+for cmd in stop restart start "relay https://relay.invalid"; do
   reset; check "script: a named sandbox does not reach the service: $cmd" \
-    "! script $cmd >'$T/out' 2>&1 && grep -q 'unset it to act on the service' '$T/out' && quiet"
+    "! script $cmd >'$T/out' 2>&1 && grep -q 'unset it to act on the service' '$T/out' && quiet && kept"
 done
 unset KITH_SERVE_DIR
 # the script's rule, for the account itself
