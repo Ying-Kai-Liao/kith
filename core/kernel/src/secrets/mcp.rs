@@ -162,7 +162,8 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
     let mut s = Session::new(c, &tables, env.clone());
     let mut notes = Vec::new();
     let mut servers = Map::new();
-    // the folders the run itself set, both spellings (`settings` below fills the default ones into its own copy)
+    // the folders in the run's environment (default ones a real launch fills in included), both spellings; not the ones
+    // `settings` below fills into its own copy
     let mut given = env.clone();
     crate::launch::assemble::sync_env(&mut given);
     for (svc, declared) in wanted(&s, agent)? {
@@ -218,7 +219,8 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
             server_env.insert("KITH_PERSON".to_owned(), p.clone().into());
         }
         // An engine like Codex gives a server only what its entry lists: without the run's folders, the proxy of a run from
-        // another home would take itself for the account's and reach its host (`hostlocal::which`). Only what the run itself set.
+        // another home would take itself for the account's and reach its host (`hostlocal::which`). What the run's environment
+        // holds, default folders a real launch fills in included; not what `settings` fills into its own copy.
         if host_proxy(&spec) {
             for n in HOST_VARS {
                 if let Some(v) = given.get(n).filter(|v| !v.is_empty()) {

@@ -9,9 +9,9 @@ host that is down, or not ours, is an error that says so, and one with a port bu
 Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/hostlocal/which.rs, which states the rule):
 KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
 this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
-may touch the launchd job (a named folder only when it is the account's own). The host store (serve.db) is that host's too
+may touch the launchd job (a named folder only when it is the account's own), and refusal is what `kith serve` asks. The host store (serve.db) is that host's too
 (kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no chats. The one exception is
-store_host, for `kith recall`, `forget`, `summarise` and the index: a sandbox named only by KITH_SERVE_HOME, the host binary's
+store_host, for `kith recall`, `forget`, `summarise`, the index and `kith scratch`'s store reads: a sandbox named only by KITH_SERVE_HOME, the host binary's
 data folder, is their host, so a sandbox host's runs read their own chats. Everything else ignores the variable, as Rust
 `find` does. The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as "a guest is not
 held".
@@ -101,6 +101,20 @@ def may_restart():
         return whose == 'mine'
     account = _account_home()
     return account is not None and _same(os.environ['KITH_SERVE_DIR'], account / '.kith' / 'serve')
+
+
+def refusal(job):
+    """Why `kith serve` (kernel/bin/kith-serve) must refuse this run, or None. `job`: start, stop or restart, which act on the
+    launchd job. A throwaway HOME is left to the script's home_guard, and a test's own job label is never the account's."""
+    if job and (os.environ.get('KITH_SERVE_TEST_LABEL') or may_restart()):
+        return None
+    whose = _whose()
+    if whose == 'other':
+        return NOT_MINE
+    if job and whose == 'told':
+        return ("KITH_SERVE_DIR names a folder that is not this account's own ~/.kith/serve, and the background service is "
+                "that host's: unset it to act on the service")
+    return None
 
 
 def not_mine():
