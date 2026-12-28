@@ -394,8 +394,10 @@ fn a_relative_folder_is_refused_even_when_it_resolves_to_live() {
     assert_eq!(folder(&rig, &relative), REFUSED);
 }
 
+/// Only the account's job file is consulted: it names the live folder, so a named sandbox is refused by it. A throwaway
+/// HOME is refused on its own (not the account), even with a job file there that names the sandbox.
 #[test]
-fn the_accounts_job_file_is_read_not_the_one_under_home() {
+fn a_sandbox_is_refused_by_the_accounts_job_file_and_by_a_throwaway_home() {
     let rig = moved_rig("own");
     job_names(&rig.home, &rig.path("home/.kith/serve"));
     let throwaway = rig.root.join("other");
