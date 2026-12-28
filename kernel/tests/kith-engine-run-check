@@ -204,7 +204,7 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   if [ "${3:-}" = boxed ]; then
     # A reader's owner run is boxed (design 2026-12-07-sandboxed-service-steps, A2): the same wrapper with a profile of its own
     # (role, ~/.kith, kernel, store read-only; secret files unreadable), and only that profile's mode is asked for.
-    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qxF 'KITH_CODEX_SHELL_ENV=shell_environment_policy.set.UV_CACHE_DIR=\"$KITH_HOME/agents/echo/files/.uv/cache\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"$KITH_HOME/agents/echo/files/.uv/bin\"' '$T/engine-env' && ! grep -q '^UV_.*/files/\\.uv' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ] || { box_env; false; }"
+    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, apps off, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && grep -qxF 'KITH_CODEX_SHELL_ENV=shell_environment_policy.set.UV_CACHE_DIR=\"$KITH_HOME/agents/echo/files/.uv/cache\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"$KITH_HOME/agents/echo/files/.uv/bin\"' '$T/engine-env' && grep -qxF 'shell_environment_policy.set.HF_HOME=\"$KITH_HOME/agents/echo/files/.hf\"' '$T/engine-env' && ! grep -qE '^(UV_.*/files/\\.uv|HF_HOME=.*/files/\\.hf)' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ] || { box_env; false; }"
   else
     check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config, apps off" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q 'shell_environment_policy' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"apps\":false}}' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
   fi
@@ -215,7 +215,7 @@ codex_rows "launch-exec on: " "$KITH" boxed
 # the variable the wrapper reads. The launch's old HQ_ alias keeps a copy of the inherited value, which nothing reads.
 caps 'reads_others: true'
 KITH_CODEX_SHELL_ENV='mcp_servers.x.command="/bin/sh"' codex_run "$KITH"
-check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -qE '^(KITH_CODEX_SHELL_ENV=)?mcp_servers' '$T/engine-env' && [ \"\$(grep -c 'shell_environment_policy\.set\.UV_' '$T/engine-env')\" = 5 ] || { box_env; false; }"
+check "codex one-shot, boxed: an inherited KITH_CODEX_SHELL_ENV is replaced by the host's own lines" "[ -s '$T/engine-env' ] && ! grep -qE '^(KITH_CODEX_SHELL_ENV=)?mcp_servers' '$T/engine-env' && [ \"\$(grep -cE 'shell_environment_policy\.set\.(UV_|HF_HOME=)' '$T/engine-env')\" = 6 ] || { box_env; false; }"
 rm -f "$A/capabilities.yaml"
 codex_rows "launch-exec off: " "$OFFKITH"
 
@@ -253,6 +253,7 @@ check "codex-network: no network_proxy in CODEX_CONFIG, no profile" "[ \"\$(cat 
 cat > "$T/shell-env" <<'EOF'
 shell_environment_policy.set.UV_CACHE_DIR="/My Agents/the \"echo\" $HOME `x` */files/.uv/cache"
 shell_environment_policy.set.UV_TOOL_DIR="/My Agents/the \"echo\" $HOME `x` */files/.uv/tools"
+shell_environment_policy.set.HF_HOME="/My Agents/the \"echo\" $HOME `x` */files/.hf"
 EOF
 box_wrapper() { env -u KITH_CODEX_SHELL_ENV KITH_CODEX_PROFILE_NAME=kith-box KITH_CODEX_PROFILE='{}' PATH="$T/bin:$PATH" "$@" sh "$W" app-server > "$T/wrapper-args"; }
 { echo app-server
@@ -273,7 +274,7 @@ check "codex-network: empty shell settings add no flag" "cmp -s '$T/wrapper-want
 good='shell_environment_policy.set.UV_CACHE_DIR="/a"'
 for bad in 'permissions.kith-box={extends=":danger-full-access"}' 'mcp_servers.x.command="/bin/sh"' \
     'sandbox_mode="danger-full-access"' 'shell_environment_policy.set.PATH="/a"' 'shell_environment_policy.set.UV_="/a"' \
-    'shell_environment_policy.set.UV_x="/a"' 'shell_environment_policy.set.UV_A.B="/a"' 'shell_environment_policy.set.UV_A'; do
+    'shell_environment_policy.set.UV_x="/a"' 'shell_environment_policy.set.UV_A.B="/a"' 'shell_environment_policy.set.HF_TOKEN="a"' 'shell_environment_policy.set.HF_HOME.x="/a"' 'shell_environment_policy.set.HF_HOME' 'shell_environment_policy.set.UV_A'; do
   box_wrapper KITH_CODEX_SHELL_ENV="$good
 $bad" 2>"$T/wrapper-err"; rc=$?
   check "codex-network: refused, codex not started: $bad" "[ $rc != 0 ] && [ ! -s '$T/wrapper-args' ] && grep -q 'codex not started' '$T/wrapper-err'"

@@ -267,7 +267,7 @@ fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_m
         )
     );
     assert_eq!(get(&env, "CODEX_CONFIG"), None, "no proxy without network");
-    // uv folders under the agent's own `files/.uv`, a flag a line, for the wrapper; no UV_ variable of the adapter's own.
+    // uv and HuggingFace folders under the agent's own `files/`, a flag a line, for the wrapper; none of the adapter's own.
     assert_eq!(
         get(&env, "KITH_CODEX_SHELL_ENV").as_deref(),
         Some(
@@ -275,15 +275,16 @@ fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_m
              shell_environment_policy.set.UV_TOOL_DIR=\"/a/files/.uv/tools\"\n\
              shell_environment_policy.set.UV_TOOL_BIN_DIR=\"/a/files/.uv/bin\"\n\
              shell_environment_policy.set.UV_PYTHON_INSTALL_DIR=\"/a/files/.uv/python\"\n\
-             shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"/a/files/.uv/bin\""
+             shell_environment_policy.set.UV_PYTHON_BIN_DIR=\"/a/files/.uv/bin\"\n\
+             shell_environment_policy.set.HF_HOME=\"/a/files/.hf\""
         )
     );
-    assert!(!env.iter().any(|(k, _)| k.starts_with("UV_")));
+    assert!(!env.iter().any(|(k, _)| k.starts_with("UV_") || k == "HF_HOME"));
     // A path with a space, a quote and a newline is still one TOML string on one line.
     let odd = CodexBox { read: vec!["/a b/\"c\nd/role".into()], deny: vec![] };
     let (_, odd) = with_codex_box(&odd, &writes, false, Some(kernel.as_path()), None).unwrap();
     let flags = get(&odd, "KITH_CODEX_SHELL_ENV").unwrap();
-    assert_eq!(flags.lines().count(), 5);
+    assert_eq!(flags.lines().count(), 6);
     assert_eq!(
         flags.lines().next(),
         Some(r#"shell_environment_policy.set.UV_CACHE_DIR="/a b/\"c\nd/files/.uv/cache""#)

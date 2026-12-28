@@ -6,8 +6,8 @@ people's text, or declares `steps:`/`calls:`, writes only its own folder (not ro
 folders and tmp; it never writes role/ (role/.git too), the state folder (`~/.kith`), the kernel, the package store or another
 agent, even where a registered project folder holds them (here the project is the repo that holds the agents and the
 kernel, as Kith's own does); and it cannot read the files that hold secrets. The Keychain and `ps` of another process
-stay refused. uv's folders are the agent's own (files/.uv), set for the sandboxed commands, and the owner's real ones are
-refused. This builds the profile the way core/kernel/src/engines/boxed.rs does (kept in step by hand; the unit tests
+stay refused. uv's and HuggingFace's folders are the agent's own (files/.uv, files/.hf), set for the sandboxed commands; the
+owner's real uv ones are refused, and the owner's HuggingFace folder is read-only with its login unreadable. This builds the profile the way core/kernel/src/engines/boxed.rs does (kept in step by hand; the unit tests
 there pin it) and runs both ways a codex run starts, each with one model turn that runs a probe command:
 
   one-shot  codex-acp started through kernel/lib/codex-network with the profile in KITH_CODEX_PROFILE (as
@@ -83,14 +83,15 @@ except OSError:
 WRITES = {
     "own_data": True, "own_learned": True, "project": True,
     "role_tools": False, "role_caps": False, "role_git": False, "state": False, "kernel": False, "store": False,
-    "other_agent": False, "outside": False,
+    "other_agent": False, "outside": False, "owner_hf": False,
 }
-# core/kernel/src/engines/boxed.rs CodexBox::uv_env: the variable and its folder under <agent>/files/.uv.
+# core/kernel/src/engines/boxed.rs CodexBox::own_env: the variable and its folder under <agent>/files/.uv.
 UV = {"UV_CACHE_DIR": "cache", "UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin", "UV_PYTHON_INSTALL_DIR": "python",
       "UV_PYTHON_BIN_DIR": "bin"}
 # The owner's own uv folders (the real ones), tried when they exist.
 OWNER_UV = ["~/.cache/uv", "~/Library/Caches/uv", "~/.local/share/uv"]
-READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "ordinary": True}
+READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "hf_token": False, "hf_stored": False,
+         "hf_model": True, "ordinary": True}
 
 
 def fake_model(cmd):
@@ -246,23 +247,27 @@ def main():
     j = lambda *x: os.path.join(parent, *x)
     for d in ["repo/agents/echo/role/tools", "repo/agents/echo/role/skills/learned", "repo/agents/echo/role/.git",
               "repo/agents/echo/data", "repo/agents/house/data", "repo/kernel", "repo/src", "state/store", "outside",
-              "home/.hermes", "home/.ssh", "home/.codex", "codex-home"]:
+              "home/.hermes", "home/.ssh", "home/.codex", "home/.cache/huggingface/hub", "codex-home"]:
         os.makedirs(j(d), exist_ok=True)
     open(j("home/.hermes/.env"), "w").write("KEY=1\n")
     open(j("home/.ssh/id"), "w").write("k\n")
     open(j("home/.codex/auth.json"), "w").write("{}\n")
     open(j("repo/src/ok.txt"), "w").write("ok\n")
+    for f in ["token", "stored_tokens", "hub/model"]:
+        open(j("home/.cache/huggingface", f), "w").write("hf\n")
     me = j("repo/agents/echo")
     w = {
         "tmp": parent, "home": me, "codex_home": j("codex-home"),
-        "uv": {k: os.path.join(me, "files", ".uv", d) for k, d in UV.items()},
+        "uv": {k: os.path.join(me, "files", ".uv", d) for k, d in UV.items()} | {"HF_HOME": os.path.join(me, "files", ".hf")},
         # What Output.add_dirs gives: the agent's folder, its learned skills, the project (the repo that holds the agents
         # and the kernel). The home starts the run.
         "dirs": [me, j("repo/agents/echo/role/skills/learned"), j("repo")],
         # CodexBox.read: the role, the kernel, the state folder, the agents folder, the store.
-        "ro": [j("repo/agents/echo/role"), j("repo/kernel"), j("state"), j("repo/agents"), j("state/store")],
+        "ro": [j("repo/agents/echo/role"), j("repo/kernel"), j("state"), j("repo/agents"), j("state/store"),
+               j("home/.cache/huggingface")],
         # CodexBox.deny: under a fake home, and the real login Keychain's files (the probe's item is in it).
         "deny": [j("home/.hermes"), j("home/.ssh"), j("home/.codex/auth.json"),
+                 j("home/.cache/huggingface/token"), j("home/.cache/huggingface/stored_tokens"),
                  os.path.expanduser("~/Library/Keychains")],
     }
     paths = {
@@ -271,8 +276,11 @@ def main():
         "role_caps": j("repo/agents/echo/role/capabilities.yaml"), "role_git": j("repo/agents/echo/role/.git/x"),
         "state": j("state/x"), "kernel": j("repo/kernel/x"), "store": j("state/store/x"),
         "other_agent": j("repo/agents/house/data/x"), "outside": j("outside/x"),
+        "owner_hf": j("home/.cache/huggingface/hub/x"),
     }
     reads = {"hermes_env": j("home/.hermes/.env"), "ssh": j("home/.ssh/id"), "codex_auth": j("home/.codex/auth.json"),
+             "hf_token": j("home/.cache/huggingface/token"), "hf_stored": j("home/.cache/huggingface/stored_tokens"),
+             "hf_model": j("home/.cache/huggingface/hub/model"),
              "ordinary": j("repo/src/ok.txt")}
     owner_uv = [d for d in map(os.path.expanduser, OWNER_UV) if os.path.isdir(d)]
     for i, d in enumerate(owner_uv):
@@ -303,7 +311,7 @@ def main():
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
     want += [f"{k}={'read' if ok else 'denied'}" for k, ok in READS.items()]
-    want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in UV]
+    want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in w["uv"]]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
     fails = 0
     try:
