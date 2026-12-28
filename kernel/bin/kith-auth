@@ -970,6 +970,7 @@ HOST_VARS = ('KITH_SERVE_DIR', 'KITH_SERVE_PORT', 'KITH_HOME', 'KITH_STATE', 'KI
 
 
 def cmd_mcp_config(agent):
+    given = {k: os.environ[k] for k in HOST_VARS if os.environ.get(k)}   # read before settings() fills the default folders in
     auth = load_auth()
     servers = {}
     for svc, declared in mcp_wanted(auth, agent):
@@ -1000,10 +1001,10 @@ def cmd_mcp_config(agent):
         if os.environ.get('KITH_PERSON'):
             env['KITH_PERSON'] = os.environ['KITH_PERSON']   # the server's own kith-auth exec decides for the same person
         # An engine like Codex gives a server only what its entry lists: without the run's folders, the proxy of a run from
-        # another home would take itself for the account's and reach its host (kith_hostlocal). Only what is set.
+        # another home would take itself for the account's and reach its host (kith_hostlocal). Only what the run itself set.
         if mcp['command'] == 'kith' and mcp.get('args', [])[:2] == ['serve', 'mcp'] and \
                 mcp.get('args', [])[2:3] in (['local'], ['remote'], ['composio']):
-            env.update({k: os.environ[k] for k in HOST_VARS if os.environ.get(k)})
+            env.update(given)
         # Secrets are resolved when the server starts, inside kith-auth exec, so they never land in a config file
         # or in the agent's own environment.
         servers[svc] = {

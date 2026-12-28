@@ -205,7 +205,7 @@ fn the_person_is_copied_into_the_server_s_env() {
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
     assert_eq!(
         made.config["mcpServers"]["svca"]["env"],
-        json!({"WHO": "agent-echo", "KITH_PERSON": "sam", "KITH_SERVE_DIR": "/sandbox", "KITH_HOME": "/other"})
+        json!({"WHO": "agent-echo", "KITH_PERSON": "sam", "KITH_SERVE_DIR": "/sandbox", "KITH_HOME": "/other", "HQ_HOME": "/other"})
     );
 }
 
