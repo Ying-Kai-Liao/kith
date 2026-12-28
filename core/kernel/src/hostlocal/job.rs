@@ -19,9 +19,10 @@ pub(super) enum Job {
 
 const SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
 
-/// Where the account's job file is: launchd's on macOS, else the systemd user unit, where `install` writes it.
-pub(super) fn file(account: &Path, env: Env<'_>) -> PathBuf {
-    if cfg!(target_os = "macos") {
+/// Where the account's job file is: launchd's on macOS (`mac`), else the systemd user unit, where `install` writes it.
+/// The system is the caller's word, not `cfg!` here, so that the tests of one system cover both.
+pub(super) fn file(account: &Path, env: Env<'_>, mac: bool) -> PathBuf {
+    if mac {
         account.join("Library/LaunchAgents/dev.kith.serve.plist")
     } else {
         env("XDG_CONFIG_HOME")
@@ -32,13 +33,13 @@ pub(super) fn file(account: &Path, env: Env<'_>) -> PathBuf {
     }
 }
 
-pub(super) fn read(account: &Path, env: Env<'_>) -> Job {
-    let text = match std::fs::read_to_string(file(account, env)) {
+pub(super) fn read(account: &Path, env: Env<'_>, mac: bool) -> Job {
+    let text = match std::fs::read_to_string(file(account, env, mac)) {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => return Job::Absent,
         Err(_) => return Job::Unknown,
     };
-    let folder = if cfg!(target_os = "macos") {
+    let folder = if mac {
         plist_folder(&text)
     } else {
         unit_folder(&text)
@@ -134,5 +135,102 @@ mod tests {
         }
         // nothing in the folder is left out of the list
         assert_eq!(seen + 1, std::fs::read_dir(&dir).unwrap().count());
+    }
+
+    struct Account(PathBuf);
+
+    impl Account {
+        fn new(tag: &str) -> Account {
+            let dir = std::env::temp_dir().join(format!("kith-job-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Account(dir)
+        }
+    }
+
+    impl Drop for Account {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture(name: &str) -> String {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel/tests/fixtures/serve-job");
+        std::fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    /// What the reader answers at `path`, as the job file there changes. `relative` is a job file naming `serve`.
+    fn answers(
+        account: &Path,
+        env: Env<'_>,
+        mac: bool,
+        path: &Path,
+        written: &str,
+        relative: &str,
+    ) {
+        assert_eq!(read(account, env, mac), Job::Absent);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, fixture(written)).unwrap();
+        let named = Job::Folder(PathBuf::from(r#"/srv/a & <b> 100% "q" \w/serve"#));
+        assert_eq!(read(account, env, mac), named);
+        std::fs::write(path, relative).unwrap();
+        assert_eq!(read(account, env, mac), Job::Unknown);
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+        assert_eq!(read(account, env, mac), Job::Unknown);
+        std::fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn on_macos_the_job_file_is_the_accounts_launch_agent() {
+        let account = Account::new("mac");
+        let env = |k: &str| (k == "XDG_CONFIG_HOME").then(|| "/nonexistent-config".to_owned());
+        // the account given, whatever $HOME is, and no XDG folder moves it
+        let path = account.0.join("Library/LaunchAgents/dev.kith.serve.plist");
+        assert_eq!(file(&account.0, &env, true), path);
+        answers(
+            &account.0,
+            &env,
+            true,
+            &path,
+            "written.plist",
+            &fixture("relative.plist"),
+        );
+    }
+
+    #[test]
+    fn on_linux_the_job_file_is_the_user_unit_under_an_absolute_config_folder() {
+        let account = Account::new("linux");
+        let unit = "systemd/user/kith-serve.service";
+        let default = account.0.join(".config").join(unit);
+        let moved = account.0.join("cfg").to_string_lossy().into_owned();
+        let none = |_: &str| None;
+        let absolute = |k: &str| (k == "XDG_CONFIG_HOME").then(|| moved.clone());
+        let relative = |k: &str| (k == "XDG_CONFIG_HOME").then(|| "cfg".to_owned());
+        assert_eq!(file(&account.0, &none, false), default);
+        assert_eq!(file(&account.0, &relative, false), default);
+        assert_eq!(
+            file(&account.0, &absolute, false),
+            Path::new(&moved).join(unit)
+        );
+        let names_serve = "[Service]\nEnvironment=\"KITH_SERVE_HOME=serve\"\n";
+        answers(
+            &account.0,
+            &none,
+            false,
+            &default,
+            "written.service",
+            names_serve,
+        );
+        let there = Path::new(&moved).join(unit);
+        answers(
+            &account.0,
+            &absolute,
+            false,
+            &there,
+            "written.service",
+            names_serve,
+        );
     }
 }

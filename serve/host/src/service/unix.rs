@@ -594,6 +594,15 @@ mod tests {
         )
     }
 
+    // The rule's reader (`kith_kernel::hostlocal`) spells the path out itself: `dev.kith.serve` is the label.
+    #[test]
+    fn the_launchd_job_file_is_where_the_rules_reader_looks() {
+        let job = super::Job { label: LABEL.to_owned(), unit: String::new() };
+        let path = super::launchd_plist(&job);
+        let under_home = path.strip_prefix(super::home()).unwrap();
+        assert_eq!(under_home, Path::new(&format!("Library/LaunchAgents/{LABEL}.plist")));
+    }
+
     // The rule for the job reads these files back (`kith_kernel::hostlocal`, and Python's scan): a writer that changes
     // shape without them would leave every moved install unreadable.
     #[test]

@@ -33,6 +33,9 @@ use super::job::{self, Job};
 use super::{LocalErr, connect};
 use crate::paths::{self, Env};
 
+/// The system whose job file the moved-folder test reads.
+const MAC: bool = cfg!(target_os = "macos");
+
 /// What a run with no host is told. Part of a sentence: each caller says around it what that costs.
 pub const NOT_MINE: &str = "its Kith folder is not this account's default, so it has no host; to use one, set KITH_SERVE_DIR \
                             and KITH_SERVE_PORT";
@@ -252,7 +255,7 @@ pub fn may_restart(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
 
 /// [`may_restart`] with the account's home given.
 pub fn may_restart_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> bool {
-    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, false)
+    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, false, MAC)
 }
 
 /// Whether this run may write the job (install, start, a typed update): [`may_restart`], except that with no job file yet
@@ -263,7 +266,7 @@ pub fn may_install(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
 
 /// [`may_install`] with the account's home given.
 pub fn may_install_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> bool {
-    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, true)
+    own_job(home, account, kernel, env) && folder_is_the_jobs(account, env, true, MAC)
 }
 
 /// Never from another home or a throwaway `HOME`, and for a named folder only when it is the account's own.
@@ -280,7 +283,12 @@ fn own_job(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) -> 
 }
 
 /// The moved-folder test. Not [`find_own`]'s sandbox test, which `KITH_SERVE_DIR` answers first.
-fn folder_is_the_jobs(account: Option<&Path>, env: Env<'_>, absent_passes: bool) -> bool {
+fn folder_is_the_jobs(
+    account: Option<&Path>,
+    env: Env<'_>,
+    absent_passes: bool,
+    mac: bool,
+) -> bool {
     if cfg!(windows) {
         return true;
     }
@@ -295,7 +303,7 @@ fn folder_is_the_jobs(account: Option<&Path>, env: Env<'_>, absent_passes: bool)
     if same(named, &account.join(".kith").join("serve")) {
         return true;
     }
-    match job::read(account, env) {
+    match job::read(account, env, mac) {
         Job::Absent => absent_passes,
         Job::Folder(folder) => same(named, &folder),
         Job::Unknown => false,

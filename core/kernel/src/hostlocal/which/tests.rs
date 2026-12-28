@@ -255,22 +255,25 @@ fn a_named_folder_is_restarted_only_when_it_is_the_accounts_own() {
 
 // --- the moved-folder test on KITH_SERVE_HOME -------------------------------------------------------------------------
 
-/// Writes `folder` into the job file of `home` as this system's `install` shapes it (the scans' own cases are in job.rs).
-fn job_names(home: &Path, folder: &str) -> PathBuf {
-    let file = job::file(home, &|_| None);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let text = if cfg!(target_os = "macos") {
-        format!(
-            "<plist><dict><key>EnvironmentVariables</key><dict><key>KITH_SERVE_HOME</key><string>{folder}</string></dict></dict></plist>\n"
-        )
-    } else {
-        format!("[Service]\nEnvironment=\"KITH_SERVE_HOME={folder}\"\n")
-    };
-    std::fs::write(&file, text).unwrap();
-    file
+/// Writes `folder` into both systems' job files of `home`, as each `install` shapes one (the scans' own cases are in
+/// job.rs).
+fn job_names(home: &Path, folder: &str) -> [PathBuf; 2] {
+    [true, false].map(|mac| {
+        let file = job::file(home, &|_| None, mac);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = if mac {
+            format!(
+                "<plist><dict><key>EnvironmentVariables</key><dict><key>KITH_SERVE_HOME</key><string>{folder}</string></dict></dict></plist>\n"
+            )
+        } else {
+            format!("[Service]\nEnvironment=\"KITH_SERVE_HOME={folder}\"\n")
+        };
+        std::fs::write(&file, text).unwrap();
+        file
+    })
 }
 
-/// (may stop or restart, may install) for the rig's own run with these variables.
+/// (may stop or restart, may install) for the rig's own run with these variables, the same on either system.
 fn may(rig: &Rig, home: &Path, vars: &[(&str, &str)]) -> (bool, bool) {
     let env = |k: &str| {
         vars.iter()
@@ -278,10 +281,17 @@ fn may(rig: &Rig, home: &Path, vars: &[(&str, &str)]) -> (bool, bool) {
             .map(|(_, v)| (*v).to_owned())
     };
     let account = Some(rig.home.as_path());
-    (
+    let answer = (
         may_restart_for(home, account, &rig.kernel, &env),
         may_install_for(home, account, &rig.kernel, &env),
-    )
+    );
+    // the public two read this system's job file; the other system's gives the same answer
+    let own = own_job(home, account, &rig.kernel, &env);
+    for mac in [true, false] {
+        let on = |absent_passes| own && folder_is_the_jobs(account, &env, absent_passes, mac);
+        assert_eq!((on(false), on(true)), answer, "mac: {mac}");
+    }
+    answer
 }
 
 const PASS: (bool, bool) = (true, true);
@@ -324,10 +334,12 @@ fn a_sandbox_named_only_by_kith_serve_home_does_not_touch_the_job() {
 #[test]
 fn the_live_folder_passes_whatever_the_job_file_is_like() {
     let rig = moved_rig("live");
-    let file = job_names(&rig.home, &rig.path("moved"));
+    let files = job_names(&rig.home, &rig.path("moved"));
     for broken in [false, true] {
         if broken {
-            std::fs::write(&file, "not a job").unwrap();
+            for f in &files {
+                std::fs::write(f, "not a job").unwrap();
+            }
         }
         for dir in ["home/.kith/serve", "h2/.kith/serve"] {
             assert_eq!(folder(&rig, &rig.path(dir)), PASS, "{dir} {broken}");
@@ -361,11 +373,15 @@ fn only_a_job_file_that_is_not_there_is_absent() {
     let rig = moved_rig("abs");
     let moved = rig.path("moved");
     assert_eq!(folder(&rig, &moved), (false, true));
-    let file = job_names(&rig.home, &moved);
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let files = job_names(&rig.home, &moved);
+    for file in &files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
     assert_eq!(folder(&rig, &moved), REFUSED);
-    std::fs::remove_file(&file).unwrap();
-    std::fs::create_dir(&file).unwrap();
+    for file in &files {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }
     assert_eq!(folder(&rig, &moved), REFUSED);
 }
 
