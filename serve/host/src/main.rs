@@ -1785,15 +1785,11 @@ async fn main() -> Result<()> {
         Sub::Status { port } => {
             // Not `Use::Socket`: a host that is down is still this run's to report on.
             let (data, knock) = service::reach(port, Use::Files).map_err(service::no_host)?;
-            let running = http()
-                .get(format!("http://127.0.0.1:{knock}/health"))
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success());
+            let running = healthy(knock).await;
             println!(
-                "installed: {}\nrunning:   {running}\nport:      {port}\ndata:      {}",
+                "installed: {}\nrunning:   {running}\nport:      {}\ndata:      {}",
                 service::installed(),
+                port_text(knock),
                 data.display()
             );
             Ok(())
@@ -2145,7 +2141,11 @@ async fn main() -> Result<()> {
             }
             // With both given the person has named the host; else the token or the address is this run's own host's.
             let port = if url.is_none() || token.is_none() {
-                service::reach_own(port).map_err(service::no_host)?.1
+                let knock = service::reach_own(port).map_err(service::no_host)?.1;
+                if url.is_none() && knock == 0 {
+                    anyhow::bail!("No port for this run's host: name it with --port");
+                }
+                knock
             } else {
                 port
             };
@@ -2610,6 +2610,21 @@ async fn answer_link(port: u16, which: Option<String>, answer: LinkAnswer) -> Re
     Ok(())
 }
 
+/// Whether a host answers on `port`; port 0 is no port (`service::reach`), and nothing is knocked on.
+async fn healthy(port: u16) -> bool {
+    port != 0
+        && http()
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+}
+
+fn port_text(port: u16) -> String {
+    if port == 0 { "none".to_owned() } else { port.to_string() }
+}
+
 /// Reads the identity and token only; never creates them (that's `serve`'s job).
 async fn info(port: u16, as_json: bool) -> Result<()> {
     let (dir, knock) = service::reach(port, Use::Files).map_err(service::no_host)?;
@@ -2617,19 +2632,15 @@ async fn info(port: u16, as_json: bool) -> Result<()> {
         eprintln!("start kith-serve once first");
         std::process::exit(1);
     };
-    let running = http()
-        .get(format!("http://127.0.0.1:{knock}/health"))
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success());
+    let running = healthy(knock).await;
     let v = json!({
         "name": service::host_name(),
         "computerId": id.computer_id(),
         "signKey": id.sign_pub_b64(),
         "boxKey": id.box_pub_b64(),
         "version": env!("CARGO_PKG_VERSION"),
-        "port": port,
+        // The port tried; 0 when this run has none to try.
+        "port": knock,
         "token": token.trim(),
         "running": running,
     });
@@ -2637,10 +2648,11 @@ async fn info(port: u16, as_json: bool) -> Result<()> {
         println!("{v}");
     } else {
         println!(
-            "name:     {}\ncomputer: {}\nversion:  {}\nport:     {port}\nrunning:  {running}",
+            "name:     {}\ncomputer: {}\nversion:  {}\nport:     {}\nrunning:  {running}",
             v["name"].as_str().unwrap_or_default(),
             v["computerId"].as_str().unwrap_or_default(),
             env!("CARGO_PKG_VERSION"),
+            port_text(knock),
         );
     }
     Ok(())

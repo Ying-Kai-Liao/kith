@@ -173,8 +173,9 @@ fn find_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) ->
 }
 
 /// The host of a client that is part of the host binary or the core (see the top comment). `port` is the caller's
-/// `--port`: the account's own run keeps it, any other is given a port only when something names it, so a socket that is
-/// down never makes it knock on the live port.
+/// `--port`: the account's own run keeps it, any other is given a port only when something names it (`--port` other than
+/// the default, or for a named folder `KITH_SERVE_PORT`), so a socket that is down never makes it knock on the live port.
+/// Port 0 is none.
 pub fn find_own(home: &Path, kernel: &Path, env: Env<'_>, port: u16, used: Use) -> Find {
     find_own_for(home, account_home().as_deref(), kernel, env, port, used)
 }
@@ -221,9 +222,13 @@ pub fn find_own_for(
         (Whose::TempHome, Use::Files)
             if !account.is_some_and(|a| same(&data, &a.join(".kith").join("serve"))) =>
         {
+            let port = match port.to_string() {
+                p if p != PORT => p,
+                _ => "0".to_owned(),
+            };
             Find::Host {
                 data,
-                port: "0".to_owned(),
+                port,
                 said: true,
             }
         }

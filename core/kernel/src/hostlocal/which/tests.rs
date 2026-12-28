@@ -362,6 +362,16 @@ fn a_throwaway_home_reads_its_own_folder_and_opens_only_a_socket_that_answers() 
         own(&rig, Some(&account), &[], 19224, Use::Files),
         host(data.clone(), "0")
     );
+    // a port the caller typed is kept; KITH_SERVE_PORT alone names no host here
+    assert_eq!(
+        own(&rig, Some(&account), &[], 7, Use::Files),
+        host(data.clone(), "7")
+    );
+    let vars = [("KITH_SERVE_PORT", "9".to_owned())];
+    assert_eq!(
+        own(&rig, Some(&account), &vars, 19224, Use::Files),
+        host(data.clone(), "0")
+    );
     std::fs::create_dir_all(&data).unwrap();
     let _l = crate::hostlocal::testkit::listen(&data);
     assert_eq!(
