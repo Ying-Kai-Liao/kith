@@ -6,6 +6,7 @@
 # `kith recall` indexes none of the live host's chats (nor harness logs), and `kith memory summary`, `kith serve mcp` and the
 # statusline of the built program read no token and open nothing. KITH_SERVE_HOME set to the live folder changes none of it;
 # set to a sandbox, it names the store and host of `kith recall`, `forget` and `summarise`, and of no other command.
+# The `kith serve` commands of the built program and of kernel/bin/kith-serve are refused the same way.
 #
 #   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
 #
@@ -331,6 +332,81 @@ reset; check "mcp files: a named host is reached from another home" "mcp files -
 reset; check "statusline: a named host is posted to" "[ \"\$(line)\" = 'M · 5h 12%' ] && posted"
 unset KITH_SERVE_DIR KITH_HOME
 rm -f "$LIVE" "$HOME/.kith/cost.db"; store "$LIVE"
+
+# --- `kith serve` commands from another home: the binary's and the script's ------------------------------------------------
+# By the name kith-serve the built program is the host's own command line. launchctl is called by name, so the stub is first
+# on PATH; HOME is throwaway as well, so a command that got through would still be refused the real job.
+ln -s "$BIN" "$T/bin/kith-serve"
+serve() { PATH="$T/bin:$PATH" "$T/bin/kith-serve" "$@"; }
+script() { PATH="$T/bin:$PATH" "$KERNEL/bin/kith-serve" "$@"; }
+kept() { [ "$(cat "$HOME/.kith/serve/token")" = serve-bearer ] && [ ! -e "$HOME/.kith/serve/config.json" ]; }
+files() { find "$HOME/.kith/serve" | sort | cksum; }
+before=$(files)
+export KITH_HOME=$T/other
+for cmd in "cloud --port $PORT" "link --port $PORT" "unlink --port $PORT x" "pair --port $PORT" "info --port $PORT" \
+  "devices --port $PORT" "access --port $PORT" "sample-cards --port $PORT" "status --port $PORT" "stop" "install --port $PORT" \
+  "uninstall" "reset-token" "logs" "update --port $PORT" "update --check --port $PORT" "tui --port $PORT"; do
+  check "binary: another home is refused: $cmd" "refused serve $cmd && kept && [ \"\$(files)\" = '$before' ]"
+done
+for cmd in stop restart start status relay "relay wss://relay.invalid" cloud link "unlink x" sample-cards; do
+  check "script: another home is refused: $cmd" "refused script $cmd && kept && [ \"\$(files)\" = '$before' ]"
+done
+check "script: endpoint still answers" "[ \"\$(script endpoint)\" = '$HOME/.kith/serve 19224' ]"
+unset KITH_HOME
+# a sandbox named by KITH_SERVE_DIR: not the job's host, and not the folder reset-token writes
+export KITH_SERVE_DIR=$T/nohost
+for cmd in stop uninstall "install --port $PORT" "update --port $PORT"; do
+  reset; check "binary: a named sandbox does not reach the service: $cmd" \
+    "! serve $cmd >'$T/out' 2>&1 && grep -q 'unset it to act on the service' '$T/out' && quiet && [ \"\$(files)\" = '$before' ]"
+done
+reset; check "binary: a named sandbox does not rotate this folder's token" \
+  "! serve reset-token >'$T/out' 2>&1 && grep -q 'set KITH_SERVE_HOME' '$T/out' && quiet && kept && [ \"\$(files)\" = '$before' ]"
+for cmd in stop restart start "relay https://relay.invalid"; do
+  reset; check "script: a named sandbox does not reach the service: $cmd" \
+    "! script $cmd >'$T/out' 2>&1 && grep -q 'unset it to act on the service' '$T/out' && quiet && kept"
+done
+unset KITH_SERVE_DIR
+# the script's rule, for the account itself
+reset
+python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY
+$AS_ACCOUNT
+assert kith_hostlocal.refusal(True) is None and kith_hostlocal.refusal(False) is None
+os.environ['KITH_SERVE_DIR'] = os.environ['HOME'] + '/.kith/serve'
+assert kith_hostlocal.refusal(True) is None
+os.environ['KITH_SERVE_DIR'] = os.environ['HOME'] + '/sandbox'
+assert kith_hostlocal.refusal(True) and kith_hostlocal.refusal(False) is None
+PY
+rc=$?
+check "script: the account's own run is not refused" "[ $rc = 0 ]"
+
+# --- an app-only install: no ~/kith, a release kernel --------------------------------------------------------------------
+# bin/kith exports what `kith kernel paths` says before the script: there the folder around the kernel, which is no other home.
+# A copy, not a link: a link would resolve to this checkout. The installed host is a stub that says it was reached.
+REL=$T/rel/share/kith/kernel
+mkdir -p "$REL" "$T/h2/.kith/serve/bin"; cp -R "$KERNEL/bin" "$KERNEL/lib" "$REL/"
+touch "$T/h2/.kith/.migrated"
+printf '#!/bin/sh\necho "url: stub-host $*"\n' > "$T/h2/.kith/serve/bin/kith-serve"; chmod +x "$T/h2/.kith/serve/bin/kith-serve"
+app() { HOME=$T/h2 PATH="$T/bin:$PATH" "$REL/bin/kith" serve "$@"; }
+for cmd in status relay link; do
+  reset; check "app-only install: kith serve $cmd is not refused" \
+    "app $cmd >'$T/out' 2>&1 && ! grep -qF \"\$NOT_MINE\" '$T/out' && grep -q stub-host '$T/out' && quiet"
+done
+check "app-only install: a moved KITH_HOME is still refused" "KITH_HOME='$T/other' refused app status"
+# the job's half, for the account itself, with the folders bin/kith exports
+job_rule() {
+  HOME=$T/h2 python3 - "$REL/lib" <<PY
+$AS_ACCOUNT
+assert $1
+PY
+}
+(export HOME=$T/h2; eval "$("$BIN" kernel paths --kernel "$REL" --sh)"
+ [[ $KITH_HOME -ef $T/rel/share/kith ]] && job_rule 'kith_hostlocal.refusal(True) is None') >"$T/out" 2>&1
+rc=$?
+check "app-only install: the account's own run may act on the job" "[ $rc = 0 ]"
+mkdir "$T/h2/kith"
+(export KITH_HOME=$T/rel/share/kith; job_rule 'kith_hostlocal.refusal(True) == kith_hostlocal.NOT_MINE') >"$T/out" 2>&1
+rc=$?
+check "with a ~/kith, the release folder is another home" "[ $rc = 0 ]"
 
 # --- the account's own run, with the default folders --------------------------------------------------------------------
 reset

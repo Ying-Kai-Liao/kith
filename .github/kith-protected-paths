@@ -178,3 +178,8 @@ core/kernel/src/secrets/grants.rs
 core/kernel/src/secrets/mcp.rs
 serve/host/src/market/access.rs
 serve/host/src/market/composio.rs
+
+# which run may reach or restart the owner's live host
+core/kernel/src/hostlocal/which.rs
+kernel/lib/kith_hostlocal.py
+serve/host/src/service/jobrule.rs

@@ -17,6 +17,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+mod jobrule;
+pub(crate) use jobrule::may_touch_job;
 mod runvalue;
 use runvalue::host_program;
 #[cfg(unix)]
@@ -108,12 +110,32 @@ pub fn data_dir() -> PathBuf {
 /// (`kith_kernel::hostlocal::which::find_own`). A run from another Kith home must not read a token, open a socket or a
 /// serve.db of the live host, so those commands ask here and never take [`data_dir`], which is the host's own folder.
 pub(crate) fn reach(port: u16, used: Use) -> Result<(PathBuf, u16), &'static str> {
-    let kernel = crate::kernel::current_kernel().unwrap_or_default();
+    let home = kith_kernel::paths::process_home();
+    // With no kernel found, the one `folders` assumes: an empty path would make the current folder the default.
+    let kernel = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
     let env = &kith_kernel::paths::process_env;
-    match find_own(&kith_kernel::paths::process_home(), &kernel, env, port, used) {
+    match find_own(&home, &kernel, env, port, used) {
         Find::Host { data, port, .. } => Ok((data, port.parse().unwrap_or(0))),
         Find::NotMine => Err(NOT_MINE),
     }
+}
+
+/// What a command of this binary says when [`reach`] or [`reach_own`] refuses.
+pub(crate) fn no_host(why: &str) -> anyhow::Error {
+    anyhow::anyhow!("No host for this run: {why}")
+}
+
+/// [`reach`] for a command that reads or writes [`data_dir`] by that name: refused too when this run's host keeps another
+/// folder, so naming a sandbox never lets such a command act on the live one's.
+pub(crate) fn reach_own(port: u16) -> Result<(PathBuf, u16), &'static str> {
+    let (data, port) = reach(port, Use::Files)?;
+    if !kith_kernel::hostlocal::which::same(&data, &data_dir()) {
+        return Err(
+            "KITH_SERVE_DIR names a folder that is not this program's own data folder: set KITH_SERVE_HOME to it \
+                    too, or unset KITH_SERVE_DIR",
+        );
+    }
+    Ok((data, port))
 }
 
 /// serve.db for a command that opens it by path: `KITH_SERVE_DB`, else the one in [`reach`]'s folder.

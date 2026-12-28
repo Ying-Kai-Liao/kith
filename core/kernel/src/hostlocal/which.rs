@@ -1,4 +1,5 @@
-//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job.
+//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job
+//! ([`elsewhere`] says when a refusal is about another Kith home).
 //! The host binary's own clients (`kith serve mcp`, the statusline, `kith memory summary`, the preview of `kith rename`) and
 //! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`, whose `store_host`
 //! also takes [`find_own`]'s sandbox for `kith recall`, `forget`, `summarise` and the recall index.
@@ -93,7 +94,7 @@ enum Whose {
 }
 
 /// Whether two paths really are one place. A path that cannot be resolved (a loop of links) counts as different.
-fn same(a: &Path, b: &Path) -> bool {
+pub fn same(a: &Path, b: &Path) -> bool {
     paths::realpath_strict(a).is_some_and(|a| Some(a) == paths::realpath_strict(b))
 }
 
@@ -172,8 +173,9 @@ fn find_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) ->
 }
 
 /// The host of a client that is part of the host binary or the core (see the top comment). `port` is the caller's
-/// `--port`: the account's own run keeps it, any other is given a port only when something names it, so a socket that is
-/// down never makes it knock on the live port.
+/// `--port`: the account's own run keeps it, any other is given a port only when something names it (`--port` other than
+/// the default, or for a named folder `KITH_SERVE_PORT`), so a socket that is down never makes it knock on the live port.
+/// Port 0 is none.
 pub fn find_own(home: &Path, kernel: &Path, env: Env<'_>, port: u16, used: Use) -> Find {
     find_own_for(home, account_home().as_deref(), kernel, env, port, used)
 }
@@ -220,9 +222,13 @@ pub fn find_own_for(
         (Whose::TempHome, Use::Files)
             if !account.is_some_and(|a| same(&data, &a.join(".kith").join("serve"))) =>
         {
+            let port = match port.to_string() {
+                p if p != PORT => p,
+                _ => "0".to_owned(),
+            };
             Find::Host {
                 data,
-                port: "0".to_owned(),
+                port,
                 said: true,
             }
         }
@@ -252,6 +258,13 @@ pub(crate) fn may_restart_for(
         }),
         Whose::TempHome | Whose::Other => false,
     }
+}
+
+/// Whether this run is from another Kith home with no host named, so that a refusal can say [`NOT_MINE`].
+pub fn elsewhere(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
+    let account = crate::secrets::os_home();
+    let home = or_account(home, account.as_deref());
+    whose(home, account.as_deref(), kernel, env) == Whose::Other
 }
 
 /// What `kith-serve endpoint` says: two words, within 4 seconds.

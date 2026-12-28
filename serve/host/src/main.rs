@@ -86,6 +86,7 @@ use remote::identity;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use kith_kernel::hostlocal::which::Use;
 use serde_json::json;
 use std::fmt::Write as _;
 use std::future::IntoFuture;
@@ -1618,7 +1619,8 @@ async fn main() -> Result<()> {
                 .transpose()?;
             let since = since.map(|s| logs_cmd::parse_since(&s, chrono::Utc::now())).transpose()?;
             let filter = logs_cmd::Filter { since, person, room, bot, run, level, module, grep };
-            logs_cmd::run(&service::data_dir(), &logs_cmd::Request { filter, summary, json, limit })
+            let (data, _) = service::reach(service::DEFAULT_PORT, Use::Files).map_err(service::no_host)?;
+            logs_cmd::run(&data, &logs_cmd::Request { filter, summary, json, limit })
         }
         Sub::Shoot { html, out } => std::process::exit(feed::shot::cli(&html, &out)),
         Sub::Pair { port, json } => pair(port, json).await,
@@ -1687,9 +1689,10 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Sub::Install { port } => {
-            open_store()?;
-            // Before the status line below: a refused install changes nothing.
+            // Before the store and the status line below: a refused install changes nothing.
+            service::may_touch_job()?;
             service::guard()?;
+            open_store()?;
             // Windows: the shell Claude Code runs status lines in varies (Git Bash, PowerShell), so
             // the line stays the user's; usage still comes from `claude -p /usage` and ACP.
             if cfg!(unix)
@@ -1718,6 +1721,14 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Sub::Update { check, status, auto, force, skip_app_check, port, json, worker } => {
+            // The update worker and automatic updates are the host's own: only what a person types is asked.
+            if !worker {
+                if auto.is_none() && !status && !check {
+                    service::may_touch_job()?;
+                } else {
+                    service::reach_own(port).map_err(service::no_host)?;
+                }
+            }
             let status = if let Some(auto) = auto {
                 update::set_automatic(auto == "on")?
             } else if status {
@@ -1755,11 +1766,13 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Sub::Stop => {
+            service::may_touch_job()?;
             tokio::task::spawn_blocking(service::stop).await??;
             println!("Kith host stopped.");
             Ok(())
         }
         Sub::Uninstall => {
+            service::may_touch_job()?;
             service::uninstall()?;
             if let Some(home) = dirs::home_dir()
                 && let Err(e) = service::restore_statusline(&home.join(".claude/settings.json"))
@@ -1770,16 +1783,14 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Sub::Status { port } => {
-            let running = http()
-                .get(format!("http://127.0.0.1:{port}/health"))
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success());
+            // Not `Use::Socket`: a host that is down is still this run's to report on.
+            let (data, knock) = service::reach(port, Use::Files).map_err(service::no_host)?;
+            let running = healthy(knock).await;
             println!(
-                "installed: {}\nrunning:   {running}\nport:      {port}\ndata:      {}",
+                "installed: {}\nrunning:   {running}\nport:      {}\ndata:      {}",
                 service::installed(),
-                service::data_dir().display()
+                port_text(knock),
+                data.display()
             );
             Ok(())
         }
@@ -2112,6 +2123,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Sub::ResetToken => {
+            service::reach_own(service::DEFAULT_PORT).map_err(service::no_host)?;
             let (store, _, _) = open_store()?;
             rotate_token(&store)?;
             println!("Token rotated. Restart the host so local helpers pick it up.");
@@ -2127,6 +2139,16 @@ async fn main() -> Result<()> {
             if let Some(budget) = budget {
                 let _ = tui::GROUP_BUDGET.set(budget);
             }
+            // With both given the person has named the host; else the token or the address is this run's own host's.
+            let port = if url.is_none() || token.is_none() {
+                let knock = service::reach_own(port).map_err(service::no_host)?.1;
+                if url.is_none() && knock == 0 {
+                    anyhow::bail!("No port for this run's host: name it with --port");
+                }
+                knock
+            } else {
+                port
+            };
             tui::run(url.unwrap_or_else(|| format!("http://127.0.0.1:{port}")), token).await
         }
     }
@@ -2383,14 +2405,14 @@ async fn confirm_owner_here(port: u16) -> Result<()> {
 
 /// Calls the running host's local API (`~/.kith/serve/token` over its local endpoint).
 async fn local_call(port: u16, method: &str, body: serde_json::Value) -> Result<serde_json::Value> {
+    let (data, port) = service::reach(port, Use::Socket).map_err(service::no_host)?;
     let not_running =
         || anyhow::anyhow!("kith-serve isn't running here. Start it with `kith-serve install` (or `serve`).");
-    let token = std::fs::read_to_string(service::data_dir().join("token")).map_err(|_| not_running())?;
+    let token = std::fs::read_to_string(data.join("token")).map_err(|_| not_running())?;
     // Over the host's local endpoint, never loopback TCP; a host with no such endpoint is an older one and says so.
-    let (ok, v) =
-        api::local::call(service::data_dir(), port, token.trim().to_owned(), method, &body, Duration::from_secs(20))
-            .await
-            .map_err(|why| if why.contains("older") { anyhow::anyhow!("{why}") } else { not_running() })?;
+    let (ok, v) = api::local::call(data, port, token.trim().to_owned(), method, &body, Duration::from_secs(20))
+        .await
+        .map_err(|why| if why.contains("older") { anyhow::anyhow!("{why}") } else { not_running() })?;
     if !ok {
         anyhow::bail!("{}", v["error"].as_str().unwrap_or("the host refused"));
     }
@@ -2588,26 +2610,37 @@ async fn answer_link(port: u16, which: Option<String>, answer: LinkAnswer) -> Re
     Ok(())
 }
 
+/// Whether a host answers on `port`; port 0 is no port (`service::reach`), and nothing is knocked on.
+async fn healthy(port: u16) -> bool {
+    port != 0
+        && http()
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+}
+
+fn port_text(port: u16) -> String {
+    if port == 0 { "none".to_owned() } else { port.to_string() }
+}
+
 /// Reads the identity and token only; never creates them (that's `serve`'s job).
 async fn info(port: u16, as_json: bool) -> Result<()> {
-    let dir = service::data_dir();
+    let (dir, knock) = service::reach(port, Use::Files).map_err(service::no_host)?;
     let (Some(id), Ok(token)) = (identity::Identity::load(&dir)?, std::fs::read_to_string(dir.join("token"))) else {
         eprintln!("start kith-serve once first");
         std::process::exit(1);
     };
-    let running = http()
-        .get(format!("http://127.0.0.1:{port}/health"))
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success());
+    let running = healthy(knock).await;
     let v = json!({
         "name": service::host_name(),
         "computerId": id.computer_id(),
         "signKey": id.sign_pub_b64(),
         "boxKey": id.box_pub_b64(),
         "version": env!("CARGO_PKG_VERSION"),
-        "port": port,
+        // The port tried; 0 when this run has none to try.
+        "port": knock,
         "token": token.trim(),
         "running": running,
     });
@@ -2615,10 +2648,11 @@ async fn info(port: u16, as_json: bool) -> Result<()> {
         println!("{v}");
     } else {
         println!(
-            "name:     {}\ncomputer: {}\nversion:  {}\nport:     {port}\nrunning:  {running}",
+            "name:     {}\ncomputer: {}\nversion:  {}\nport:     {}\nrunning:  {running}",
             v["name"].as_str().unwrap_or_default(),
             v["computerId"].as_str().unwrap_or_default(),
             env!("CARGO_PKG_VERSION"),
+            port_text(knock),
         );
     }
     Ok(())
@@ -2632,7 +2666,7 @@ async fn statusline(port: u16, wrapped: String) {
     // The user's line prints first and unchanged; the usage POST comes after and is capped short.
     // A run from another Kith home has no host: the line prints as ever and nothing is read or posted.
     let ingest = || async {
-        if let Ok((data, port)) = service::reach(port, kith_kernel::hostlocal::which::Use::Socket)
+        if let Ok((data, port)) = service::reach(port, Use::Socket)
             && let Ok(token) = std::fs::read_to_string(data.join("token"))
         {
             let _ = api::local::post_to(

@@ -159,6 +159,30 @@ fn a_loop_of_links_is_not_mine() {
 }
 
 #[test]
+fn with_no_kith_folder_the_one_around_the_kernel_is_the_default() {
+    let rig = Rig::new("apponly");
+    std::fs::remove_file(rig.home.join("kith")).unwrap();
+    let kernel = rig.root.join("share/kith/kernel");
+    std::fs::create_dir_all(&kernel).unwrap();
+    // what `kith kernel paths` exports there
+    let around = rig.path("share/kith");
+    let vars = HashMap::from([
+        ("KITH_HOME", around.clone()),
+        ("KITH_AGENTS", format!("{around}/agents")),
+        ("KITH_STATE", rig.path("home/.kith")),
+    ]);
+    let env = |k: &str| vars.get(k).cloned();
+    assert!(may_restart_for(&rig.home, Some(&rig.home), &kernel, &env));
+    let moved = |k: &str| (k == "KITH_HOME").then(|| rig.path("other"));
+    assert!(!may_restart_for(
+        &rig.home,
+        Some(&rig.home),
+        &kernel,
+        &moved
+    ));
+}
+
+#[test]
 fn a_named_serve_folder_wins() {
     let rig = Rig::new("told");
     let vars = [
@@ -336,6 +360,16 @@ fn a_throwaway_home_reads_its_own_folder_and_opens_only_a_socket_that_answers() 
     );
     assert_eq!(
         own(&rig, Some(&account), &[], 19224, Use::Files),
+        host(data.clone(), "0")
+    );
+    // a port the caller typed is kept; KITH_SERVE_PORT alone names no host here
+    assert_eq!(
+        own(&rig, Some(&account), &[], 7, Use::Files),
+        host(data.clone(), "7")
+    );
+    let vars = [("KITH_SERVE_PORT", "9".to_owned())];
+    assert_eq!(
+        own(&rig, Some(&account), &vars, 19224, Use::Files),
         host(data.clone(), "0")
     );
     std::fs::create_dir_all(&data).unwrap();
