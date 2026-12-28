@@ -156,3 +156,35 @@ private func item(_ id: String, computer: Int = 0, pinned: Bool = false, positio
     let spread = CrewSearch.hits(entries, query: "due send")
     #expect(spread.first?.group == .topics && spread.first?.message == nil)
 }
+
+private func chat(_ id: String, at: Int64) -> PersonChatRow {
+    PersonChatRow(contactId: id, name: id, line: "", failed: false, at: at, unread: 3, removed: false, pinned: true)
+}
+
+@Test func anUnpinnedChatSortsByItsLastMessageBelowEverythingPinned() {
+    let items = [chat("jas", at: 5).orderItem(pinned: false), item("old", lastAt: 1), item("new", lastAt: 9),
+                 item("p", pinned: true, lastAt: 0), chat("none", at: 0).orderItem(pinned: false)]
+    // Unread does not lift it, and a chat with no message sorts last.
+    #expect(CrewOrder.sorted(items, mode: .automatic) == ["p", "new", "chat/jas", "old", "chat/none"])
+    #expect(CrewOrder.sorted(items, mode: .manual).suffix(2) == ["chat/jas", "chat/none"])
+}
+
+@Test func aPinnedChatIsAboveThePinnedRoomsInBothModes() {
+    let items = [item("p", pinned: true, lastAt: 99), chat("a", at: 1).orderItem(pinned: true),
+                 chat("b", at: 2).orderItem(pinned: true), item("r", lastAt: 100)]
+    for mode in CrewOrderMode.allCases {
+        #expect(CrewOrder.sorted(items, mode: mode) == ["chat/b", "chat/a", "p", "r"])
+    }
+}
+
+@Test func aDropCountsOnlyAmongTheRooms() throws {
+    // A held order can leave a chat row above and between rooms.
+    let isRoom = [false, true, false, true, true]
+    let down = try #require(CrewOrder.roomMove(isRoom: isRoom, source: [1], destination: 5))
+    #expect(down.source == [0] && down.destination == 3)
+    let up = try #require(CrewOrder.roomMove(isRoom: isRoom, source: [4], destination: 0))
+    #expect(up.source == [2] && up.destination == 0)
+    let between = try #require(CrewOrder.roomMove(isRoom: isRoom, source: [4], destination: 3))
+    #expect(between.source == [2] && between.destination == 1)
+    #expect(CrewOrder.roomMove(isRoom: isRoom, source: [2], destination: 0) == nil)
+}

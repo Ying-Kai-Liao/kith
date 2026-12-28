@@ -8,7 +8,7 @@ public enum CrewRowKind: Equatable, Sendable {
     case group
     /// A room on a computer joined by invite: shared with the person who owns it.
     case team
-    /// A person from the people store.
+    /// A person from the people store, or the chat of a contact none of them claims.
     case person
 }
 
@@ -29,9 +29,6 @@ public enum CrewFilter: String, CaseIterable, Sendable {
         case .groups: kind == .group
         }
     }
-
-    /// Whether the chat rows of contacts no host person claims (code contacts, the inviter) are listed under this chip.
-    public var showsContactChats: Bool { self == .all || self == .people }
 
     /// The chips to offer. A guest account (joined by invite only) has no people store, so no People chip.
     public static func available(hasPeople: Bool) -> [CrewFilter] {

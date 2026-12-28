@@ -15,8 +15,9 @@ struct BotListView: View {
     /// Person chats; nil until the account has a cloud, a box key and an answer from `listContacts`.
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     @Environment(\.scenePhase) private var scenePhase
-    /// Chats of people the owner pinned by default that this person unpinned (contact ids, comma separated).
+    /// Inviter chats this person unpinned, and those they pinned (contact ids, comma separated).
     @AppStorage("crew.unpinnedChats") private var unpinnedChats = ""
+    @AppStorage("crew.pinnedChats") private var pinnedChats = ""
     @State private var editing: EditTarget?
     @State private var editingGroup: GroupTarget?
     @State private var confirmDelete: RosterItem?
@@ -137,20 +138,24 @@ struct BotListView: View {
         var kind: CrewRowKind { item.bot.isGroup ? .group : team ? .team : .agent }
     }
 
-    /// One row of the list: a room, or a person from the people store.
+    /// One row of the list: a room, a person from the people store, or the chat of a contact no listed person claims.
     private enum Entry: Identifiable {
         case room(Room)
         case person(CrewPerson)
+        case chat(PersonChatRow, pinned: Bool)
 
         var id: String {
             switch self {
             case .room(let room): room.id
             case .person(let person): person.id
+            case .chat(let chat, _): chat.crewId
             }
         }
         var room: Room? { if case .room(let room) = self { room } else { nil } }
         var kind: CrewRowKind { room?.kind ?? .person }
-        var isPinned: Bool { room?.item.bot.pinned ?? false }
+        var isPinned: Bool {
+            if case .chat(_, let pinned) = self { pinned } else { room?.item.bot.pinned ?? false }
+        }
     }
 
     /// Person rows of the shown computers. Pending invites are not people.
@@ -181,6 +186,7 @@ struct BotListView: View {
 
     private var computedOrder: [String] {
         let items = rooms.map { CrewRows.orderItem($0.item, computerIndex: computerIndex($0.item.ref.computerId)) } + people.map(personOrderItem)
+            + unmatchedChats.map { $0.orderItem(pinned: chatPinned($0)) }
         return CrewOrder.sorted(items, mode: mode)
     }
 
@@ -199,6 +205,7 @@ struct BotListView: View {
             switch entry {
             case .room(let room): CrewRows.searchEntry(room.item, store: room.store, team: room.team)
             case .person(let person): CrewSearchEntry(id: person.id, kind: .team, name: person.person.name, status: person.rowModel.status ?? "")
+            case .chat(let chat, _): CrewSearchEntry(id: entry.id, kind: .team, name: chat.name, status: chat.line)
             }
         }
         return CrewSearch.hits(entries, query: trimmedQuery)
@@ -208,7 +215,7 @@ struct BotListView: View {
     private func displayed(_ all: [Entry], found hits: [CrewSearchHit]? = nil) -> [Entry] {
         guard searching else {
             let label = activeLabel(all)
-            // A label is a room's; a person has none, so choosing one leaves the people out.
+            // A label is a room's; a person or a chat has none, so choosing one leaves them out.
             return ordered(all).filter { $0.room.map { RoomLabels.matches($0.item.bot, label: label) } ?? (label == nil) }
         }
         let byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -260,7 +267,7 @@ struct BotListView: View {
     // MARK: body
 
     var body: some View {
-        let all = rooms.map(Entry.room) + people.map(Entry.person)
+        let all = rooms.map(Entry.room) + people.map(Entry.person) + unmatchedChats.map { Entry.chat($0, pinned: chatPinned($0)) }
         let hits = found(all)
         let shown = displayed(all, found: hits)
         let landing = landing(hits)
@@ -345,7 +352,8 @@ struct BotListView: View {
                                     create: newBot, showComputers: { app.showComputers = true })
                     }
                     needsYourOK
-                    if filter.showsContactChats { ForEach(unmatchedChats) { chatListRow($0) } }
+                    // Pinned chats sit above the pinned rooms and are never dragged.
+                    ForEach(shown.filter { $0.isPinned && $0.room == nil }) { entryRow($0, in: [], landing: landing) }
                 }
                 if !searching && !all.isEmpty && shown.isEmpty {
                     Text(filter == .people ? "Nobody here yet." : "Nothing here yet.")
@@ -435,6 +443,7 @@ struct BotListView: View {
         switch entry {
         case .room(let room): row(room, in: section, landing: landing)
         case .person(let person): personRow(person)
+        case .chat(let chat, _): chatListRow(chat)
         }
     }
 
@@ -447,25 +456,26 @@ struct BotListView: View {
     }
 
     /// Contacts no listed person claims, such as Kai in an invited person's Crew, or everyone while the Mac's list can't load.
-    /// Invited people's chats come first (the one who invited you is pinned), then the newest.
     private var unmatchedChats: [PersonChatRow] {
         #if DEBUG
         if DemoScreens.isInvitee { return [DemoScreens.inviteeKaiChat] }
         #endif
         guard let chats, chats.ready else { return [] }
         let unclaimed = Set(PersonChatMatch.unmatched(chats.contacts, people: people.map(\.person)).map(\.contactId))
-        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { (chatPinned($0) ? 1 : 0, $0.at) > (chatPinned($1) ? 1 : 0, $1.at) }
+        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }
     }
 
-    /// The inviter's chat is pinned by default; an unpin is kept, so it is never pinned again.
     private func chatPinned(_ chat: PersonChatRow) -> Bool {
-        InviteeCrew.isPinned(contactId: chat.contactId, byDefault: chat.pinned, unpinned: InviteeCrew.parse(unpinnedChats))
+        InviteeCrew.isPinned(contactId: chat.contactId,
+                             byDefault: InviteeCrew.pinnedByDefault(invitedMe: chat.pinned, ownsComputer: !accounts.ownedComputers.isEmpty),
+                             pinned: InviteeCrew.parse(pinnedChats), unpinned: InviteeCrew.parse(unpinnedChats))
     }
 
     private func setChatPinned(_ chat: PersonChatRow, _ pinned: Bool) {
-        var ids = InviteeCrew.parse(unpinnedChats)
-        if pinned { ids.remove(chat.contactId) } else { ids.insert(chat.contactId) }
-        unpinnedChats = InviteeCrew.store(ids)
+        var yes = InviteeCrew.parse(pinnedChats), no = InviteeCrew.parse(unpinnedChats)
+        InviteeCrew.setPinned(pinned, contactId: chat.contactId, pinned: &yes, unpinned: &no)
+        pinnedChats = InviteeCrew.store(yes)
+        unpinnedChats = InviteeCrew.store(no)
     }
 
     /// The owner of a computer this account was invited to, as the shared agents' rows name them.
@@ -494,7 +504,7 @@ struct BotListView: View {
     }
 
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
-        var model = base ?? CrewRowModel(id: "chat/\(chat.contactId)", shape: .person(personId: chat.contactId, name: chat.name), name: chat.name)
+        var model = base ?? CrewRowModel(id: chat.crewId, shape: .person(personId: chat.contactId, name: chat.name), name: chat.name)
         model.status = chat.line
         model.trailing = chat.at > 0 ? PersonChatTime.rowLabel(for: chat.at) : nil
         model.count = chat.unread
@@ -691,12 +701,13 @@ struct BotListView: View {
         }
     }
 
-    /// Manual puts people after every room, so a drop only counts among the rooms.
+    /// People and chats can sit between rooms (Manual puts them last, but a held order need not), so a drop counts
+    /// only among the rooms.
     private func moveRest(pinned: [Room], rest: [Entry]) -> (IndexSet, Int) -> Void {
         { source, destination in
+            guard let move = CrewOrder.roomMove(isRoom: rest.map { $0.room != nil }, source: source, destination: destination) else { return }
             var after = rest.compactMap(\.room)
-            guard source.allSatisfy({ $0 < after.count }) else { return }
-            after.move(fromOffsets: source, toOffset: min(destination, after.count))
+            after.move(fromOffsets: move.source, toOffset: move.destination)
             writeOrder(pinned: pinned, unpinned: after)
         }
     }
