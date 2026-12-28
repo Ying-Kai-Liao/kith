@@ -17,6 +17,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+mod jobrule;
+pub(crate) use jobrule::may_touch_job;
 mod runvalue;
 use runvalue::host_program;
 #[cfg(unix)]
@@ -114,6 +116,24 @@ pub(crate) fn reach(port: u16, used: Use) -> Result<(PathBuf, u16), &'static str
         Find::Host { data, port, .. } => Ok((data, port.parse().unwrap_or(0))),
         Find::NotMine => Err(NOT_MINE),
     }
+}
+
+/// What a command of this binary says when [`reach`] or [`reach_own`] refuses.
+pub(crate) fn no_host(why: &str) -> anyhow::Error {
+    anyhow::anyhow!("No host for this run: {why}")
+}
+
+/// [`reach`] for a command that reads or writes [`data_dir`] by that name: refused too when this run's host keeps another
+/// folder, so naming a sandbox never lets such a command act on the live one's.
+pub(crate) fn reach_own(port: u16) -> Result<(PathBuf, u16), &'static str> {
+    let (data, port) = reach(port, Use::Files)?;
+    if !kith_kernel::hostlocal::which::same(&data, &data_dir()) {
+        return Err(
+            "KITH_SERVE_DIR names a folder that is not this program's own data folder: set KITH_SERVE_HOME to it \
+                    too, or unset KITH_SERVE_DIR",
+        );
+    }
+    Ok((data, port))
 }
 
 /// serve.db for a command that opens it by path: `KITH_SERVE_DB`, else the one in [`reach`]'s folder.

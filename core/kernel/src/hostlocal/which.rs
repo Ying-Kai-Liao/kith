@@ -1,4 +1,5 @@
-//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job.
+//! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job
+//! ([`elsewhere`] says when a refusal is about another Kith home).
 //! The host binary's own clients (`kith serve mcp`, the statusline, `kith memory summary`, the preview of `kith rename`) and
 //! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`, whose `store_host`
 //! also takes [`find_own`]'s sandbox for `kith recall`, `forget`, `summarise` and the recall index.
@@ -93,7 +94,7 @@ enum Whose {
 }
 
 /// Whether two paths really are one place. A path that cannot be resolved (a loop of links) counts as different.
-fn same(a: &Path, b: &Path) -> bool {
+pub fn same(a: &Path, b: &Path) -> bool {
     paths::realpath_strict(a).is_some_and(|a| Some(a) == paths::realpath_strict(b))
 }
 
@@ -252,6 +253,13 @@ pub(crate) fn may_restart_for(
         }),
         Whose::TempHome | Whose::Other => false,
     }
+}
+
+/// Whether this run is from another Kith home with no host named, so that a refusal can say [`NOT_MINE`].
+pub fn elsewhere(home: &Path, kernel: &Path, env: Env<'_>) -> bool {
+    let account = crate::secrets::os_home();
+    let home = or_account(home, account.as_deref());
+    whose(home, account.as_deref(), kernel, env) == Whose::Other
 }
 
 /// What `kith-serve endpoint` says: two words, within 4 seconds.
