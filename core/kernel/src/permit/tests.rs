@@ -865,6 +865,24 @@ fn only_the_accounts_own_host_ever_reaches_launchctl() {
         wait
     ));
     assert!(!log.exists(), "a sandbox restarted the account's job");
+    // KITH_SERVE_HOME naming a sandbox folder (not the account's, and no job file names it) refuses silently.
+    let named_home = |dir: &Path| {
+        let mut env = rig(&[]);
+        env.set("KITH_SERVE_HOME", dir.to_str().unwrap());
+        env
+    };
+    let sandbox_home = named_home(&root.join("sandbox-serve"));
+    assert!(!restart_host_for(
+        &sandbox_home,
+        Some(&root),
+        &kernel,
+        true,
+        wait
+    ));
+    assert!(
+        !log.exists(),
+        "KITH_SERVE_HOME at a sandbox restarted the account's job"
+    );
     let told = named(&root.join(".kith/serve"));
     // a script written a moment ago can be "text file busy" when another test forks at that instant: try again
     for _ in 0..10 {
@@ -875,5 +893,25 @@ fn only_the_accounts_own_host_ever_reaches_launchctl() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(log.exists(), "the account's own host calls launchctl");
+    // KITH_SERVE_HOME naming the account's own folder is the matching one: launchctl is reached.
+    std::fs::remove_file(&log).unwrap();
+    let own_home = named_home(&root.join(".kith/serve"));
+    for _ in 0..10 {
+        assert!(!restart_host_for(
+            &own_home,
+            Some(&root),
+            &kernel,
+            true,
+            wait
+        ));
+        if log.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        log.exists(),
+        "KITH_SERVE_HOME at the account's own folder must reach launchctl"
+    );
     let _ = std::fs::remove_dir_all(root);
 }

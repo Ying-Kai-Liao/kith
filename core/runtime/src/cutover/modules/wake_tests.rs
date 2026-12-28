@@ -388,10 +388,12 @@ fn each_preflight_item_refuses_on_its_own_and_names_what_it_saw() {
     drop(host);
 
     // 3: a `kith-wake deliver` is running (and is not this process).
+    // Fake pids next to this process's own, so they never equal it (the preflight skips its own pid).
     fn one() -> Result<Vec<(u32, Vec<String>)>, String> {
+        let me = std::process::id();
         Ok(vec![
             (
-                4242,
+                me.wrapping_add(1),
                 vec![
                     "/usr/bin/python3".into(),
                     "/k/bin/kith-wake".into(),
@@ -400,7 +402,7 @@ fn each_preflight_item_refuses_on_its_own_and_names_what_it_saw() {
                 ],
             ),
             (
-                4243,
+                me.wrapping_add(2),
                 vec![
                     "/usr/bin/python3".into(),
                     "/k/bin/kith-wake".into(),
@@ -410,7 +412,13 @@ fn each_preflight_item_refuses_on_its_own_and_names_what_it_saw() {
         ])
     }
     let items = items_of(&r, one);
-    assert_eq!(items[2], ["pid 4242 delivering sess-d"]);
+    assert_eq!(
+        items[2],
+        [format!(
+            "pid {} delivering sess-d",
+            std::process::id().wrapping_add(1)
+        )]
+    );
     assert!(items[0].is_empty() && items[1].is_empty() && items[3].is_empty());
 
     // 3: a process table that cannot be read says so, and refuses.
