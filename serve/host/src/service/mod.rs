@@ -110,9 +110,11 @@ pub fn data_dir() -> PathBuf {
 /// (`kith_kernel::hostlocal::which::find_own`). A run from another Kith home must not read a token, open a socket or a
 /// serve.db of the live host, so those commands ask here and never take [`data_dir`], which is the host's own folder.
 pub(crate) fn reach(port: u16, used: Use) -> Result<(PathBuf, u16), &'static str> {
-    let kernel = crate::kernel::current_kernel().unwrap_or_default();
+    let home = kith_kernel::paths::process_home();
+    // With no kernel found, the one `folders` assumes: an empty path would make the current folder the default.
+    let kernel = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
     let env = &kith_kernel::paths::process_env;
-    match find_own(&kith_kernel::paths::process_home(), &kernel, env, port, used) {
+    match find_own(&home, &kernel, env, port, used) {
         Find::Host { data, port, .. } => Ok((data, port.parse().unwrap_or(0))),
         Find::NotMine => Err(NOT_MINE),
     }

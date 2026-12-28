@@ -31,9 +31,11 @@ pub(crate) fn may_touch_job() -> Result<()> {
     if std::env::var_os("KITH_SERVE_TEST_LABEL").is_some_and(|v| !v.is_empty()) {
         return guard();
     }
-    let kernel = crate::kernel::current_kernel().unwrap_or_default();
+    let home = kith_kernel::paths::process_home();
+    // With no kernel found, the one `folders` assumes: an empty path would make the current folder the default.
+    let kernel = crate::kernel::current_kernel().unwrap_or_else(|| home.join("kith/kernel"));
     let env = &kith_kernel::paths::process_env;
-    match refusal(&kith_kernel::paths::process_home(), &kernel, env) {
+    match refusal(&home, &kernel, env) {
         None => Ok(()),
         Some(why) if why == NOT_YOURS => {
             // `guard` names both homes; a `HOME` it accepts is still refused.

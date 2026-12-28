@@ -379,6 +379,35 @@ PY
 rc=$?
 check "script: the account's own run is not refused" "[ $rc = 0 ]"
 
+# --- an app-only install: no ~/kith, a release kernel --------------------------------------------------------------------
+# bin/kith exports what `kith kernel paths` says before the script: there the folder around the kernel, which is no other home.
+# A copy, not a link: a link would resolve to this checkout. The installed host is a stub that says it was reached.
+REL=$T/rel/share/kith/kernel
+mkdir -p "$REL" "$T/h2/.kith/serve/bin"; cp -R "$KERNEL/bin" "$KERNEL/lib" "$REL/"
+touch "$T/h2/.kith/.migrated"
+printf '#!/bin/sh\necho "url: stub-host $*"\n' > "$T/h2/.kith/serve/bin/kith-serve"; chmod +x "$T/h2/.kith/serve/bin/kith-serve"
+app() { HOME=$T/h2 PATH="$T/bin:$PATH" "$REL/bin/kith" serve "$@"; }
+for cmd in status relay link; do
+  reset; check "app-only install: kith serve $cmd is not refused" \
+    "app $cmd >'$T/out' 2>&1 && ! grep -qF \"\$NOT_MINE\" '$T/out' && grep -q stub-host '$T/out' && quiet"
+done
+check "app-only install: a moved KITH_HOME is still refused" "KITH_HOME='$T/other' refused app status"
+# the job's half, for the account itself, with the folders bin/kith exports
+job_rule() {
+  HOME=$T/h2 python3 - "$REL/lib" <<PY
+$AS_ACCOUNT
+assert $1
+PY
+}
+(export HOME=$T/h2; eval "$("$BIN" kernel paths --kernel "$REL" --sh)"
+ [[ $KITH_HOME -ef $T/rel/share/kith ]] && job_rule 'kith_hostlocal.refusal(True) is None') >"$T/out" 2>&1
+rc=$?
+check "app-only install: the account's own run may act on the job" "[ $rc = 0 ]"
+mkdir "$T/h2/kith"
+(export KITH_HOME=$T/rel/share/kith; job_rule 'kith_hostlocal.refusal(True) == kith_hostlocal.NOT_MINE') >"$T/out" 2>&1
+rc=$?
+check "with a ~/kith, the release folder is another home" "[ $rc = 0 ]"
+
 # --- the account's own run, with the default folders --------------------------------------------------------------------
 reset
 python3 - "$KERNEL/lib" >"$T/out" 2>&1 <<PY

@@ -159,6 +159,30 @@ fn a_loop_of_links_is_not_mine() {
 }
 
 #[test]
+fn with_no_kith_folder_the_one_around_the_kernel_is_the_default() {
+    let rig = Rig::new("apponly");
+    std::fs::remove_file(rig.home.join("kith")).unwrap();
+    let kernel = rig.root.join("share/kith/kernel");
+    std::fs::create_dir_all(&kernel).unwrap();
+    // what `kith kernel paths` exports there
+    let around = rig.path("share/kith");
+    let vars = HashMap::from([
+        ("KITH_HOME", around.clone()),
+        ("KITH_AGENTS", format!("{around}/agents")),
+        ("KITH_STATE", rig.path("home/.kith")),
+    ]);
+    let env = |k: &str| vars.get(k).cloned();
+    assert!(may_restart_for(&rig.home, Some(&rig.home), &kernel, &env));
+    let moved = |k: &str| (k == "KITH_HOME").then(|| rig.path("other"));
+    assert!(!may_restart_for(
+        &rig.home,
+        Some(&rig.home),
+        &kernel,
+        &moved
+    ));
+}
+
+#[test]
 fn a_named_serve_folder_wins() {
     let rig = Rig::new("told");
     let vars = [

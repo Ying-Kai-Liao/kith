@@ -9,10 +9,11 @@ host that is down, or not ours, is an error that says so, and one with a port bu
 Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/hostlocal/which.rs, which states the rule):
 KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
 this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
-may touch the launchd job (a named folder only when it is the account's own), and refusal is what `kith serve` asks. The host store (serve.db) is that host's too
-(kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no chats. The one exception is
-store_host, for `kith recall`, `forget`, `summarise`, the index and `kith scratch`'s store reads: a sandbox named only by KITH_SERVE_HOME, the host binary's
-data folder, is their host, so a sandbox host's runs read their own chats. Everything else ignores the variable, as Rust
+may touch the launchd job (a named folder only when it is the account's own), and refusal is what `kith serve` asks. The host
+store (serve.db) is that host's too (kith_trajectory.host_db_path): a run with no host reads and writes none, and indexes no
+chats. The one exception is store_host, for `kith recall`, `forget`, `summarise`, the index and `kith scratch`'s store reads: a
+sandbox named only by KITH_SERVE_HOME, the host binary's data folder, is their host, so a sandbox host's runs read their own
+chats. Everything else ignores the variable, as Rust
 `find` does. The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as "a guest is not
 held".
 
@@ -80,6 +81,20 @@ def _same(a, b):
     return real is not None and real == _real(b)
 
 
+def _around_kernel():
+    """The folders `bin/kith` fills in by itself on a Mac with no Kith folder (an app-only install), or {}. It exports what
+    `kith kernel paths` says, and Rust falls back to the folder around the kernel where kith_paths, for a release kernel,
+    says ~/kith: those count as the default too. Only when the default really is that fallback; with a ~/kith, naming the
+    release folder is another home."""
+    import kith_paths
+    links = (kith_paths.HOME / 'kith', kith_paths.HOME / 'hq')
+    if (not kith_paths.is_release() or any(p.is_dir() or p.is_symlink() for p in links)
+            or (kith_paths.DOT.is_symlink() and kith_paths.DOT.is_dir())):
+        return {}
+    around = kith_paths.KERNEL.parent
+    return {'KITH_HOME': around, 'KITH_AGENTS': around / 'agents', 'KITH_STATE': around / 'state'}
+
+
 def _whose():
     """'told', 'mine', 'temp-home' or 'other' for this process."""
     import kith_paths
@@ -87,7 +102,9 @@ def _whose():
         return 'told'
     own = kith_paths.paths()
     default = kith_paths.paths({k: v for k, v in os.environ.items() if k not in FOLDERS})
-    if not all(_same(own[k], default[k]) for k in ('KITH_HOME', 'KITH_AGENTS', 'KITH_STATE')):
+    around = _around_kernel()
+    if not all(_same(own[k], default[k]) or (k in around and _same(own[k], around[k]))
+               for k in ('KITH_HOME', 'KITH_AGENTS', 'KITH_STATE')):
         return 'other'
     account = _account_home()
     return 'mine' if account is not None and _same(Path.home(), account) else 'temp-home'
