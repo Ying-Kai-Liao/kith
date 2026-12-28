@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::authority::Authority;
 use super::session::{Env, Session};
 use super::{Ctx, Die, R, arr, canonical, die, get, is_owner, parent_of, pyjson, truthy};
+use crate::hostlocal::which::HOST_VARS;
 use crate::launch::room::is_room_person;
 
 /// How a server's start is written into the config (decided once per launch).
@@ -161,6 +162,9 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
     let mut s = Session::new(c, &tables, env.clone());
     let mut notes = Vec::new();
     let mut servers = Map::new();
+    // the folders the run itself set, both spellings (`settings` below fills the default ones into its own copy)
+    let mut given = env.clone();
+    crate::launch::assemble::sync_env(&mut given);
     for (svc, declared) in wanted(&s, agent)? {
         let Some(spec) = mcp_spec(&s, agent, &svc, declared, &mut notes)? else {
             continue;
@@ -212,6 +216,15 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
         if let Some(p) = s.env.get("KITH_PERSON").filter(|p| !p.is_empty()) {
             // the server's own exec decides for the same person
             server_env.insert("KITH_PERSON".to_owned(), p.clone().into());
+        }
+        // An engine like Codex gives a server only what its entry lists: without the run's folders, the proxy of a run from
+        // another home would take itself for the account's and reach its host (`hostlocal::which`). Only what the run itself set.
+        if host_proxy(&spec) {
+            for n in HOST_VARS {
+                if let Some(v) = given.get(n).filter(|v| !v.is_empty()) {
+                    server_env.insert(n.to_owned(), v.clone().into());
+                }
+            }
         }
         let mcp = get(&spec, "mcp");
         let mut start = vec![Value::String(mcp_command(&c.kernel, &spec)?)];

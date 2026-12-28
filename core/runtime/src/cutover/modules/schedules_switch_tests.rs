@@ -13,7 +13,7 @@ use super::schedules::Schedules;
 use super::schedules_tests::{
     Lifted, World, cron, find, host_runs, opts, routine, world, write_state,
 };
-use crate::cutover::{Env, Module, Opts, SourceLock, rollback, state, step, tombstone};
+use crate::cutover::{Caller, Env, Module, Opts, SourceLock, rollback, state, step, tombstone};
 use crate::db::Core;
 use crate::secrets::keystore::{KeyStore, MemoryKeyStore};
 
@@ -387,18 +387,47 @@ fn the_checks_compare_leaves_the_anchor_out() {
 #[test]
 fn the_host_lock_is_where_the_host_puts_it_not_beside_serve_db() {
     let mut w = world(false);
-    let home = w.env.home.clone();
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().to_path_buf();
     w.env.serve_db = None;
-    let var = |k: &str| match k {
-        "KITH_SERVE_DB" => Some("/elsewhere/serve.db".into()),
-        "HOME" => Some(home.clone().into_os_string()),
-        _ => None,
+    let caller = |vars: &[(&str, &str)]| Caller {
+        home: home.clone(),
+        account: Some(home.clone()),
+        vars: vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
     };
-    let dir = super::schedules::host_dir_with(&w.env, &var);
+    w.env.caller = Some(caller(&[("KITH_SERVE_DB", "/elsewhere/serve.db")]));
+    let dir = super::schedules::host_dir_of(&w.env);
     assert_eq!(dir, home.join(".kith").join("serve"));
-    let var = |k: &str| (k == "KITH_SERVE_HOME").then(|| "/data/kith-serve".into());
+    w.env.caller = Some(caller(&[("KITH_SERVE_HOME", "/data/kith-serve")]));
     assert_eq!(
-        super::schedules::host_dir_with(&w.env, &var),
+        super::schedules::host_dir_of(&w.env),
         PathBuf::from("/data/kith-serve")
+    );
+}
+
+/// A run with no host of its own is not one whose host is stopped: with the account's machine folder it still asks the
+/// account's lock, and with files of its own it never calls the live host running.
+#[test]
+fn a_run_with_no_host_asks_the_lock_of_whoever_uses_the_files_it_changes() {
+    let mut w = world(false);
+    let t = tempfile::tempdir().unwrap();
+    let account = t.path().to_path_buf();
+    std::fs::create_dir_all(account.join(".kith")).unwrap();
+    std::fs::write(account.join(".kith/.migrated"), "").unwrap();
+    w.env.serve_db = None;
+    w.env.caller = Some(Caller {
+        home: account.clone(),
+        account: Some(account.clone()),
+        vars: [("KITH_AGENTS".to_owned(), "/elsewhere".to_owned())].into(),
+    });
+    let own = w.env.machine.clone();
+    assert_eq!(super::schedules::host_dir_of(&w.env), own.join("serve"));
+    w.env.machine = account.join(".kith");
+    assert_eq!(
+        super::schedules::host_dir_of(&w.env),
+        account.join(".kith/serve")
     );
 }

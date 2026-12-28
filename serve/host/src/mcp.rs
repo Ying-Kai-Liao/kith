@@ -1,9 +1,11 @@
 //! Built-in stdio MCP servers: `files` shares files and rings the user; `local` and `remote` front a connector.
-//! Calls go through authenticated loopback HTTP to the running host.
+//! Calls go through authenticated loopback HTTP to the running host: the one [`crate::service::reach`] names. A run
+//! from another Kith home has none, so no token is read and nothing is opened, and the reason is what the server says.
 
 use anyhow::Result;
+use kith_kernel::hostlocal::which::Use;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -24,8 +26,12 @@ pub async fn serve_composio(connector: String, port: u16) -> Result<()> {
 
 /// Serves MCP on stdio until the agent closes it. For `Server::Composio`, `bot` is the connector id.
 pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
-    let token = std::fs::read_to_string(crate::service::data_dir().join("token")).unwrap_or_default();
-    let token: Arc<str> = token.trim().into();
+    // With no host of this run the server still starts, so the agent reads why as the tool call's error.
+    let host: Arc<Result<Host, &'static str>> =
+        Arc::new(crate::service::reach(port, Use::Socket).map(|(data, port)| {
+            let token = std::fs::read_to_string(data.join("token")).unwrap_or_default();
+            Host { data, port, token: token.trim().to_owned() }
+        }));
     let bot: Arc<str> = bot.into();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     // Requests run side by side (a send_file can take minutes); their replies share stdout.
@@ -57,8 +63,8 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
         let Some(id) = msg.get("id").filter(|id| !id.is_null()).cloned() else {
             continue; // notifications (`notifications/initialized`, cancellations)
         };
-        let (replies, token, bot, available_tools) =
-            (replies.clone(), token.clone(), bot.clone(), available_tools.clone());
+        let (replies, host, bot, available_tools) =
+            (replies.clone(), host.clone(), bot.clone(), available_tools.clone());
         tokio::spawn(async move {
             let params = &msg["params"];
             let reply = match msg["method"].as_str().unwrap_or_default() {
@@ -79,7 +85,10 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
                         json!({"content": [{"type": "text", "text": "unknown tool: only send_file, call_person and request_secret"}], "isError": true}),
                     )
                 }
-                "tools/call" => Ok(call(port, &token, &bot, params, server).await),
+                "tools/call" => Ok(match &*host {
+                    Ok(host) => call(host, &bot, params, server).await,
+                    Err(why) => tool_error(why),
+                }),
                 method => Err(json!({"code": -32601, "message": format!("unknown method {method}")})),
             };
             let _ = replies.send(match reply {
@@ -92,12 +101,23 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
     Ok(())
 }
 
+/// The host a server of this run calls.
+struct Host {
+    data: PathBuf,
+    port: u16,
+    token: String,
+}
+
+fn tool_error(text: &str) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
+}
+
 /// One tool call through the host. Failures are tool errors the agent can read, not protocol errors.
 /// `actor`: the `--bot` this server was started with, the key of the bot's actor that runs it
 /// (see `agent::bot::actor_key`), so a call reaches the turn of the place it came from.
-async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Server) -> Value {
+async fn call(host: &Host, actor: &str, params: &Value, server: Server) -> Value {
     if matches!(server, Server::Composio) {
-        return call_composio(port, token, actor, params).await;
+        return call_composio(host, actor, params).await;
     }
     let body = json!({
         "botId": crate::agent::bot::bot_of(actor),
@@ -117,13 +137,13 @@ async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Serve
             }),
         ),
     };
-    let res = crate::api::local::call(crate::service::data_dir(), port, token.to_owned(), method, &body, timeout).await;
+    let res = crate::api::local::call(host.data.clone(), host.port, host.token.clone(), method, &body, timeout).await;
     let error = match res {
         Ok((true, v)) => return json!({"content": [{"type": "text", "text": v.to_string()}]}),
         Ok((false, v)) => v["error"].as_str().unwrap_or("the Kith host refused the call").to_owned(),
         Err(e) => e,
     };
-    json!({"content": [{"type": "text", "text": error}], "isError": true})
+    tool_error(&error)
 }
 
 /// Who this proxy runs for, sent with every call it makes to the host so the host can check the grant and the person on
@@ -149,16 +169,16 @@ fn with_identity(mut body: Value) -> Value {
 }
 
 /// A tool call of the Composio server, through the host's local-only `composioCall`.
-async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) -> Value {
+async fn call_composio(host: &Host, connector: &str, params: &Value) -> Value {
     let body = with_identity(json!({
         "connector": connector,
         "name": params["name"],
         "arguments": params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({})),
     }));
     let res = crate::api::local::call(
-        crate::service::data_dir(),
-        port,
-        token.to_owned(),
+        host.data.clone(),
+        host.port,
+        host.token.clone(),
         "composioCall",
         &body,
         Duration::from_secs(120),
@@ -169,7 +189,7 @@ async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) 
         Ok((false, v)) => v["error"].as_str().unwrap_or("the Kith host refused the call").to_owned(),
         Err(e) => e,
     };
-    json!({"content": [{"type": "text", "text": error}], "isError": true})
+    tool_error(&error)
 }
 
 /// `kith-serve mcp remote`: a stdio MCP server that forwards every message to a remote
@@ -190,8 +210,9 @@ pub async fn serve_remote(
         headers.extend(env_headers_optional(header_env_optional, env_var)?);
         headers
     };
-    let token = std::fs::read_to_string(crate::service::data_dir().join("token")).map_err(|_| host_down())?;
-    let remote = Remote { port, token: token.trim().to_owned(), connector, headers };
+    let (data, port) = crate::service::reach(port, Use::Socket).map_err(|why| anyhow::anyhow!("{connector}: {why}"))?;
+    let token = std::fs::read_to_string(data.join("token")).map_err(|_| host_down())?;
+    let remote = Remote { data, port, token: token.trim().to_owned(), connector, headers };
     // A kith agent's session starts this with no bot to vouch for it: say why it can't work (host down, connector
     // gone, sign-in missing) on stderr now, instead of answering every request with the same error.
     remote.target(false).await.map_err(|e| anyhow::anyhow!("{}: {e:#}", remote.connector))?;
@@ -256,6 +277,7 @@ fn host_down() -> anyhow::Error {
 }
 
 struct Remote {
+    data: PathBuf,
     port: u16,
     token: String,
     connector: String,
@@ -365,7 +387,7 @@ impl Remote {
             body["vault"] = true.into();
         }
         let (ok, target) = crate::api::local::call(
-            crate::service::data_dir(),
+            self.data.clone(),
             self.port,
             self.token.clone(),
             "connectorTarget",
@@ -596,15 +618,15 @@ fn sse_data(event: &str) -> Option<Value> {
 
 /// One `connectorRuntime` call. `vault`: the environment lacked a name the launch declares, so the host is asked for the
 /// vault's values, which it gives only to the account the keys were copied to.
-async fn runtime(port: u16, token: &str, connector: &str, vault: bool) -> Result<Value> {
+async fn runtime(host: &Host, connector: &str, vault: bool) -> Result<Value> {
     let mut body = json!({"id": connector});
     if vault {
         body["vault"] = true.into();
     }
     let (ok, v) = crate::api::local::call(
-        crate::service::data_dir(),
-        port,
-        token.to_owned(),
+        host.data.clone(),
+        host.port,
+        host.token.clone(),
         "connectorRuntime",
         &with_identity(body),
         Duration::from_secs(60),
@@ -663,14 +685,14 @@ pub(crate) fn expand_args(
 /// and holds no value, so each declared name is read from this process's environment (`kith-auth exec` filled it from the
 /// agent's account) and put into the arguments. Only when one is missing (the session's file was written before the
 /// migration) is the host asked for the vault's values. Returns what to spawn, and the values to keep out of an error.
-async fn fill_from_environment(port: u16, token: &str, connector: &str, v: Value) -> Result<(Value, Vec<String>)> {
+async fn fill_from_environment(host: &Host, connector: &str, v: Value) -> Result<(Value, Vec<String>)> {
     let Some(declared) = v["secrets"].as_array() else { return Ok((v, vec![])) };
     let declared: Vec<String> = declared.iter().filter_map(Value::as_str).map(str::to_owned).collect();
     let get = |name: &str| std::env::var(name).ok().filter(|s| !s.is_empty());
     // A session started before the keys moved names the old host profile; whatever its environment holds is not the
     // account's, so it asks the host (which serves the vault only to the migrated account).
     if old_session(connector, env_var) || !declared.iter().all(|n| get(n).is_some()) {
-        return Ok((runtime(port, token, connector, true).await?, vec![]));
+        return Ok((runtime(host, connector, true).await?, vec![]));
     }
     let args: Vec<String> =
         v["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -682,10 +704,11 @@ async fn fill_from_environment(port: u16, token: &str, connector: &str, v: Value
 /// Inject secrets into the connector process, never the agent's MCP definition.
 pub async fn serve_local(connector: String, port: u16) -> Result<()> {
     use std::process::Stdio;
-    let token = tokio::fs::read_to_string(crate::service::data_dir().join("token")).await.map_err(|_| host_down())?;
-    let token = token.trim();
-    let first = runtime(port, token, &connector, false).await?;
-    let (v, kept) = fill_from_environment(port, token, &connector, first).await?;
+    let (data, port) = crate::service::reach(port, Use::Socket).map_err(|why| anyhow::anyhow!("{connector}: {why}"))?;
+    let token = tokio::fs::read_to_string(data.join("token")).await.map_err(|_| host_down())?;
+    let host = Host { data, port, token: token.trim().to_owned() };
+    let first = runtime(&host, &connector, false).await?;
+    let (v, kept) = fill_from_environment(&host, &connector, first).await?;
     let command = v["command"].as_str().ok_or_else(|| anyhow::anyhow!("Not a local connector"))?;
     let secret_args: Option<Vec<usize>> =
         v["secretArgs"].as_array().map(|a| a.iter().filter_map(|i| usize::try_from(i.as_u64()?).ok()).collect());

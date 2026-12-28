@@ -8,6 +8,7 @@
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use kith_kernel::hostlocal::which::{Find, NOT_MINE, Use, find_own};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -101,6 +102,35 @@ pub(crate) fn home() -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     std::env::var_os("KITH_SERVE_HOME").map_or_else(default_data_dir, PathBuf::from)
+}
+
+/// The host a client command of this binary reaches: `(its data folder, the port to knock on)`, or why this run has none
+/// (`kith_kernel::hostlocal::which::find_own`). A run from another Kith home must not read a token, open a socket or a
+/// serve.db of the live host, so those commands ask here and never take [`data_dir`], which is the host's own folder.
+pub(crate) fn reach(port: u16, used: Use) -> Result<(PathBuf, u16), &'static str> {
+    let kernel = crate::kernel::current_kernel().unwrap_or_default();
+    let env = &kith_kernel::paths::process_env;
+    match find_own(&kith_kernel::paths::process_home(), &kernel, env, port, used) {
+        Find::Host { data, port, .. } => Ok((data, port.parse().unwrap_or(0))),
+        Find::NotMine => Err(NOT_MINE),
+    }
+}
+
+/// serve.db for a command that opens it by path: `KITH_SERVE_DB`, else the one in [`reach`]'s folder.
+pub(crate) fn reach_db() -> Result<PathBuf, &'static str> {
+    match std::env::var_os("KITH_SERVE_DB") {
+        Some(db) => Ok(PathBuf::from(db)),
+        None => Ok(reach(DEFAULT_PORT, Use::Files)?.0.join("serve.db")),
+    }
+}
+
+/// `KITH_SERVE_DB` for a `kith recall` or index run this host process starts: its own store, unless one is named already.
+/// The child's rule reads `KITH_SERVE_HOME` only for a sandbox and lets `KITH_SERVE_DIR` win, so the host names its store.
+/// Only for the running host's children.
+pub(crate) fn own_db_env() -> Option<(String, String)> {
+    std::env::var_os("KITH_SERVE_DB")
+        .is_none()
+        .then(|| ("KITH_SERVE_DB".to_owned(), data_dir().join("serve.db").to_string_lossy().into_owned()))
 }
 
 #[cfg(not(test))]

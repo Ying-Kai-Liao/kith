@@ -1,6 +1,7 @@
 //! Which host a run may reach. The kernel's tools ask [`find`], and only [`may_restart`] lets one touch the launchd job.
-//! `kith serve mcp` (`serve/host/src/mcp.rs`) and the statusline (`serve/host/src/main.rs`) do not ask yet: they take
-//! `service::data_dir()`. Python twin: `kernel/lib/kith_hostlocal.py`.
+//! The host binary's own clients (`kith serve mcp`, the statusline, `kith memory summary`, the preview of `kith rename`) and
+//! the core's cutover ask [`find_own`]. Python twin of the kernel's half: `kernel/lib/kith_hostlocal.py`, whose `store_host`
+//! also takes [`find_own`]'s sandbox for `kith recall`, `forget`, `summarise` and the recall index.
 //!
 //! - `KITH_SERVE_DIR` set: that host, as told. It may be restarted only when the folder really is the account's own
 //!   `~/.kith/serve`: the launchd job is that host's, so a sandbox that is down must not restart it.
@@ -9,6 +10,11 @@
 //! - Else the default folders under a `HOME` that is not the account's (a test's throwaway home): only a host that answers on
 //!   `$HOME/.kith/serve`'s own socket, never a knock on the live port and never a restart.
 //! - Else this account's host.
+//!
+//! [`find_own`] differs in two ways. `KITH_SERVE_HOME` (the host binary's own data folder) names the host when it really is
+//! somewhere else than the account's `~/.kith/serve` and `$HOME/.kith/serve`: a sandbox host's children keep reaching the
+//! sandbox, while the live host's launchd job, whose runs inherit the variable, names nothing. And `kith-serve endpoint` is
+//! never run: the account's folder is `~/.kith/serve`.
 //!
 //! The `cloud-sync.json` lookups (`access.rs`, `kith-auth`) deliberately do not ask here: they decide whether a guest is held
 //! after a revoke, and "no host" must not read as "not held".
@@ -35,6 +41,34 @@ const FOLDERS: [&str; 6] = [
     "HQ_AGENTS",
     "HQ_STATE",
 ];
+
+/// What names a run's host and folders, for an MCP server's entry: an engine may give the server only what the entry lists
+/// (`secrets::mcp`).
+pub const HOST_VARS: [&str; 8] = [
+    "KITH_SERVE_DIR",
+    "KITH_SERVE_PORT",
+    "KITH_HOME",
+    "KITH_STATE",
+    "KITH_AGENTS",
+    "HQ_HOME",
+    "HQ_STATE",
+    "HQ_AGENTS",
+];
+
+/// What the caller of [`find_own`] does with the folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// Opens the host's socket: under a throwaway `HOME`, only a host that answers there.
+    Socket,
+    /// Reads or writes the folder's files, host up or not: under a throwaway `HOME`, `$HOME/.kith/serve` unless that really
+    /// is the account's.
+    Files,
+}
+
+/// The home the OS names for this account, not `$HOME`.
+pub fn account_home() -> Option<PathBuf> {
+    crate::secrets::os_home()
+}
 
 /// [`find`]'s answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -134,6 +168,66 @@ fn find_for(home: &Path, account: Option<&Path>, kernel: &Path, env: Env<'_>) ->
                 said,
             }
         }
+    }
+}
+
+/// The host of a client that is part of the host binary or the core (see the top comment). `port` is the caller's
+/// `--port`: the account's own run keeps it, any other is given a port only when something names it, so a socket that is
+/// down never makes it knock on the live port.
+pub fn find_own(home: &Path, kernel: &Path, env: Env<'_>, port: u16, used: Use) -> Find {
+    find_own_for(home, account_home().as_deref(), kernel, env, port, used)
+}
+
+/// [`find_own`] with the account's home given.
+pub fn find_own_for(
+    home: &Path,
+    account: Option<&Path>,
+    kernel: &Path,
+    env: Env<'_>,
+    port: u16,
+    used: Use,
+) -> Find {
+    let home = or_account(home, account);
+    let given = |k: &str| env(k).filter(|v| !v.is_empty());
+    let sandbox = || {
+        let v = PathBuf::from(given("KITH_SERVE_HOME")?);
+        let account = account?;
+        let live = [account, home].map(|h| h.join(".kith").join("serve"));
+        (!live.iter().any(|l| same(&v, l))).then_some(v)
+    };
+    if let Some(data) = given("KITH_SERVE_DIR").map(PathBuf::from).or_else(sandbox) {
+        let own = account.is_some_and(|a| same(&data, &a.join(".kith").join("serve")));
+        let port = match (port.to_string(), given("KITH_SERVE_PORT")) {
+            (p, _) if p != PORT => p,
+            (_, Some(p)) => p,
+            (p, None) if own => p,
+            _ => "0".to_owned(),
+        };
+        return Find::Host {
+            data,
+            port,
+            said: true,
+        };
+    }
+    let data = home.join(".kith").join("serve");
+    match (whose(home, account, kernel, env), used) {
+        (Whose::Mine, _) => Find::Host {
+            data,
+            port: port.to_string(),
+            said: true,
+        },
+        (Whose::TempHome, Use::Socket) => find_for(home, account, kernel, env),
+        (Whose::TempHome, Use::Files)
+            if !account.is_some_and(|a| same(&data, &a.join(".kith").join("serve"))) =>
+        {
+            Find::Host {
+                data,
+                port: "0".to_owned(),
+                said: true,
+            }
+        }
+        // `Told` was answered above.
+        _ => Find::NotMine,
     }
 }
 

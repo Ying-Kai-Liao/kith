@@ -2630,10 +2630,13 @@ async fn statusline(port: u16, wrapped: String) {
     let _ = std::io::stdin().read_to_string(&mut input);
     let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
     // The user's line prints first and unchanged; the usage POST comes after and is capped short.
+    // A run from another Kith home has no host: the line prints as ever and nothing is read or posted.
     let ingest = || async {
-        if let Ok(token) = std::fs::read_to_string(service::data_dir().join("token")) {
+        if let Ok((data, port)) = service::reach(port, kith_kernel::hostlocal::which::Use::Socket)
+            && let Ok(token) = std::fs::read_to_string(data.join("token"))
+        {
             let _ = api::local::post_to(
-                service::data_dir(),
+                data,
                 port,
                 "/ingest/statusline".to_owned(),
                 token.trim().to_owned(),
