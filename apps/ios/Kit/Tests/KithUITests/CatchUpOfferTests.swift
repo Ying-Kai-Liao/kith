@@ -80,22 +80,22 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     let defaults = UserDefaults(suiteName: "catchup-\(UUID().uuidString)")!
     let session = CatchUpSession(defaults: defaults)
     let first = CatchUpLogic.key(room: "room", stay: 1)
-    session.load(key: first, newest: nil)
+    session.load(key: first, newest: nil, current: false)
     #expect(session.point(forKey: first) == nil)
     session.save(key: first, newest: 40)
     session.save(key: first, newest: 30) // never moves back
-    session.load(key: first, newest: nil)
+    session.load(key: first, newest: nil, current: false)
     #expect(session.point(forKey: first) == 40)
     // Removed and added back: a new stay, so no point and no offer.
     let second = CatchUpLogic.key(room: "room", stay: 2)
-    session.load(key: second, newest: nil)
+    session.load(key: second, newest: nil, current: false)
     #expect(session.point(forKey: second) == nil)
     #expect(session.point(forKey: first) == nil)
 }
 
 @MainActor @Test func aSecondTapWhileWritingIsIgnoredAndTheSummaryLands() async throws {
     let session = CatchUpSession(defaults: UserDefaults(suiteName: "catchup-\(UUID().uuidString)")!)
-    session.load(key: "k", newest: nil)
+    session.load(key: "k", newest: nil, current: true)
     let offer = CatchUpLogic.Offer(count: 23, plus: false, after: 7)
     var calls = 0
     let gate = Gate()
@@ -116,7 +116,7 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
 
 @MainActor @Test func aFailureShowsOnePlainLineAndUsageLimitStaysVerbatim() async throws {
     let session = CatchUpSession(defaults: UserDefaults(suiteName: "catchup-\(UUID().uuidString)")!)
-    session.load(key: "k", newest: nil)
+    session.load(key: "k", newest: nil, current: true)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in throw HostError.http(500, "no agent in this room") }
     await session.running?.value
@@ -128,12 +128,12 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
 
 @MainActor @Test func emptyTextDropsTheOfferAndAResultAfterLeavingIsDropped() async throws {
     let session = CatchUpSession(defaults: UserDefaults(suiteName: "catchup-\(UUID().uuidString)")!)
-    session.load(key: "k", newest: nil)
+    session.load(key: "k", newest: nil, current: true)
     let offer = CatchUpLogic.Offer(count: 12, plus: false, after: 1)
     session.start(offer) { _ in HostContract.CatchUp(text: "  ", used: 0, total: 12) }
     await session.running?.value
     #expect(session.phase == .dropped)
-    session.load(key: "k2", newest: nil)
+    session.load(key: "k2", newest: nil, current: true)
     let gate = Gate()
     session.start(offer) { _ in
         await gate.wait()
@@ -155,14 +155,134 @@ private func run(_ range: ClosedRange<Int64>) -> [Entry] { range.map { entry($0)
     #expect(CatchUpLogic.offer(entries: rows, point: 10, ceiling: nil, canLoadOlder: false) == nil)
 }
 
-@MainActor @Test func theFirstPageToLandSetsTheCeilingOnce() {
+@MainActor @Test func theFirstReadFromTheHostSetsTheCeilingOnce() {
     let session = CatchUpSession(defaults: UserDefaults(suiteName: "catchup-\(UUID().uuidString)")!)
-    session.load(key: "k", newest: nil)
+    session.load(key: "k", newest: nil, current: true)
     session.settle(newest: 30)
     session.settle(newest: 45)
     #expect(session.ceiling == 30)
-    session.load(key: "k", newest: 45) // back from the foreground
+    session.load(key: "k", newest: 45, current: true) // back from the foreground
     #expect(session.ceiling == 45)
+}
+
+private func entryJSON(_ seq: Int) -> String {
+    #"{"id":"e\#(seq)","seq":\#(seq),"botId":"room","rev":\#(seq),"kind":"user","turn":1,"data":{"text":"m"},"createdAt":1,"updatedAt":1}"#
+}
+
+/// The reader last saw seq 5; 12 more came while they were away, and the phone's cache still ends at 5.
+@MainActor @Test func theOwnersCeilingWaitsForTheCatchUpAndNotTheCache() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    let session = CatchUpSession(defaults: UserDefaults(suiteName: suite)!)
+    session.save(key: "k", newest: 5)
+    var newest: Int64? { CatchUpLogic.newestSeq(store.allEntries("room")) }
+    func offer() -> CatchUpLogic.Offer? {
+        CatchUpLogic.offer(entries: store.allEntries("room"), point: session.point(forKey: "k"), ceiling: session.ceiling, canLoadOlder: false)
+    }
+    store.entries["room"] = run(1...5)
+    session.load(key: "k", newest: newest, current: store.isCurrent("room"))
+    #expect(session.ceiling == nil)
+
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":17}"#)
+    for seq in 6...17 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.isCurrent("room") })
+    session.settle(newest: newest)
+    #expect(session.ceiling == 17)
+    #expect(offer()?.count == 12)
+    // Reopened on the live link: nothing to wait for.
+    session.load(key: "k", newest: newest, current: store.isCurrent("room"))
+    #expect(session.ceiling == 17)
+    // Background and back: the mirror is old again until the next catch-up.
+    store.setActive(false)
+    #expect(!store.isCurrent("room") && store.caughtUp)
+}
+
+/// The link drops with the app in front, 12 messages arrive, and the reader opens the room before it is back.
+@MainActor @Test func aLinkThatDropsInFrontLeavesTheCeilingToTheReconnect() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    let session = CatchUpSession(defaults: UserDefaults(suiteName: suite)!)
+    session.save(key: "k", newest: 5)
+    var newest: Int64? { CatchUpLogic.newestSeq(store.allEntries("room")) }
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":5}"#)
+    for seq in 1...5 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.isCurrent("room") })
+
+    await fake.set(.connecting)
+    #expect(await until { !store.isCurrent("room") })
+    session.load(key: "k", newest: newest, current: store.isCurrent("room"))
+    #expect(session.ceiling == nil)
+
+    await fake.set(.ready(.relay))
+    #expect(await until { await fake.eventSince.count == 2 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":17}"#)
+    for seq in 6...17 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.isCurrent("room") })
+    session.settle(newest: newest)
+    let offer = CatchUpLogic.offer(entries: store.allEntries("room"), point: session.point(forKey: "k"), ceiling: session.ceiling, canLoadOlder: false)
+    #expect(offer?.count == 12)
+}
+
+@MainActor @Test func aStreamThatEndsIsNotCurrentWhileItWaitsToRetry() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.firstEventsRetry = 600 // the retry clears it too, and that is too late
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":0}"#)
+    #expect(await until { store.isCurrent("room") })
+    await fake.endEvents()
+    #expect(await until { !store.isCurrent("room") })
+}
+
+/// A batch still held when the link goes is applied, but it finishes a catch-up of a link that is no longer there.
+@MainActor @Test(arguments: [true, false]) func aBatchAppliedAfterTheLinkWentDoesNotMakeItCurrent(linkDrops: Bool) async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.firstEventsRetry = 600 // the retry clears it too, and that is too late
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    await fake.emit(#"{"type":"hello","hostId":"h1","rev":3}"#)
+    for seq in 1...3 { await fake.emit(#"{"type":"entry","entry":\#(entryJSON(seq))}"#) }
+    #expect(await until { store.pendingEvents.count == 4 || store.caughtUp })
+    if linkDrops { await fake.set(.connecting) } else { await fake.endEvents() }
+    #expect(await until { store.caughtUp && !store.isCurrent("room") })
+}
+
+@MainActor @Test func aPersonsRoomIsCurrentOnlyOnceItWasRead() async throws {
+    let (storage, suite) = context()
+    defer { storage.erase(); UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let fake = FakeRemote(.ready(.relay))
+    await fake.answer("history", #"{"entries":[\#((1...17).map(entryJSON).joined(separator: ","))]}"#)
+    let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
+    defer { store.retire() }
+    store.setActive(true)
+    #expect(await until { await fake.eventSince.count == 1 })
+    store.myRooms["room"] = HostContract.MyRoom(id: "room", name: "Demo", agents: [], ownerName: "Kai", stay: 1)
+    #expect(store.roomReads["room"] == nil)
+    await store.loadRoom("room")
+    #expect(store.roomReads["room"] == 1)
+    #expect(CatchUpLogic.newestSeq(store.allEntries("room")) == 17)
+    // A read that failed says nothing about what the host has.
+    await fake.fail("history", times: 1)
+    await store.loadRoom("room")
+    #expect(store.roomReads["room"] == 1)
 }
 
 @Test func theRuleCountsWhatTheSummaryUsed() {

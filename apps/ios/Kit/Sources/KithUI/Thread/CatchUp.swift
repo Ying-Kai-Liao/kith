@@ -74,7 +74,7 @@ enum CatchUpLogic {
     private(set) var running: Task<Void, Never>?
     private var key: String?
     private var point: Int64?
-    /// The newest seq loaded when the room opened (or came back to the foreground, or changed stay).
+    /// The newest seq the host had when the room opened (or came back to the foreground, or changed stay); nil until then.
     private(set) var ceiling: Int64?
     /// Counts room changes (a new stay, leaving): a call started before one has its answer dropped.
     private var generation = 0
@@ -87,15 +87,16 @@ enum CatchUpLogic {
         #endif
     }
 
-    /// The point read for `key`; a different key (another stay) starts clean.
-    func load(key: String, newest: Int64?) {
+    /// The point read for `key`; a different key (another stay) starts clean. `current`: `newest` is the host's, not the
+    /// cache's. A ceiling from the cache would shut out what came while the reader was away, so it waits for `settle`.
+    func load(key: String, newest: Int64?, current: Bool) {
         if let old = self.key, old != key { generation += 1; phase = .idle; request = nil }
         self.key = key
         point = defaults.object(forKey: key) as? Int64
-        ceiling = newest
+        ceiling = current ? newest : nil
     }
 
-    /// History that was still loading when the room opened: the first page to land sets the ceiling.
+    /// The room was read from the host after it opened: the first read sets the ceiling.
     func settle(newest: Int64?) {
         if ceiling == nil { ceiling = newest }
     }
@@ -231,20 +232,22 @@ private struct CatchUpLifecycle: ViewModifier {
     private var key: String { CatchUpLogic.key(room: botId, stay: model.myRooms[botId]?.stay) }
     private var newest: Int64? { CatchUpLogic.newestSeq(model.allEntries(botId)) }
     private var isRoom: Bool { model.bots[botId]?.isGroup == true }
+    private func load(_ key: String) { session.load(key: key, newest: newest, current: model.isCurrent(botId)) }
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if isRoom { session.load(key: key, newest: newest) } }
+            .onAppear { if isRoom { load(key) } }
             .onDisappear {
                 if isRoom { session.save(key: key, newest: CatchUpLogic.newestSeq(model.allEntries(botId))) }
                 session.leave()
             }
-            .onChange(of: key) { _, new in if isRoom { session.load(key: new, newest: newest) } }
-            .onChange(of: newest) { _, now in if isRoom { session.settle(newest: now) } }
+            .onChange(of: key) { _, new in if isRoom { load(new) } }
+            .onChange(of: model.isCurrent(botId)) { _, now in if isRoom, now { session.settle(newest: newest) } }
+            .onChange(of: model.roomReads[botId]) { _, _ in if isRoom { session.settle(newest: newest) } }
             .onChange(of: scenePhase) { _, phase in
                 guard isRoom else { return }
                 if phase == .active {
-                    session.load(key: key, newest: newest)
+                    load(key)
                 } else {
                     session.save(key: key, newest: CatchUpLogic.newestSeq(model.allEntries(botId)))
                 }

@@ -66,6 +66,12 @@ actor FakeRemote: RemoteTransport {
         for s in eventSinks { s.yield(Data(json.utf8)) }
     }
 
+    /// The host ends the events streams; the link itself stays as it is.
+    func endEvents() {
+        for s in eventSinks { s.finish() }
+        eventSinks = []
+    }
+
     func emit(_ event: MailboxEvent) {
         for s in mailboxSinks { s.yield(event) }
     }
