@@ -3,8 +3,11 @@
 //! `KITH_CALL_KEY`, in the env of this server's entry alone). The host judges the pair and holds the wait.
 
 use super::Env;
-use super::host::{ask_credentials, endpoint};
-use crate::hostlocal::{self, LocalErr};
+use super::host::{ask_credentials, endpoint, found};
+use crate::hostlocal::{
+    self, LocalErr,
+    which::{Find, NOT_MINE},
+};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -48,6 +51,9 @@ pub fn call_person(a: &Map<String, Value>, env: &Env, kernel: &Path) -> String {
     // may hold back or let through). The call pair stays what authorizes the ring.
     if let Some((token, _)) = ask_credentials(env) {
         body["ask"] = json!(token);
+    }
+    if found(env, kernel) == Find::NotMine {
+        return format!("No call: {NOT_MINE}; nothing was rung.");
     }
     let Some((data, _)) = endpoint(env, kernel) else {
         return "The Kith host could not be found; nothing was rung.".to_owned();

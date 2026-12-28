@@ -720,16 +720,6 @@ def serve():
     return 0
 
 
-def endpoint():
-    """(data dir, port) of this Mac's host: KITH_SERVE_DIR and KITH_SERVE_PORT, else what `kith-serve endpoint` says."""
-    data, port = os.environ.get('KITH_SERVE_DIR'), os.environ.get('KITH_SERVE_PORT')
-    if not (data and port):
-        d, p = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), 'kith-serve'), 'endpoint'],
-                              capture_output=True, text=True, timeout=4, check=True).stdout.split()
-        data, port = data or d, port or p
-    return data, port
-
-
 def host_call(method, body, timeout=8):
     """The host's local API over its local endpoint with the serve token (as kith-recall does). None when it can't be reached."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
@@ -749,10 +739,13 @@ def host_up():
 
 def restart_host():
     """Restarts the host's launchd job as the Mac app does (apps/desktop host-service.ts): a job that was stopped is loaded
-    from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up."""
+    from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up, and for a run that may
+    not restart it (another home, a throwaway HOME: kith_hostlocal.may_restart)."""
     import time
     from pathlib import Path
-    if sys.platform != 'darwin':
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+    import kith_hostlocal
+    if sys.platform != 'darwin' or not kith_hostlocal.may_restart():
         return False
     label = 'dev.kith.serve'
     domain = 'gui/%d' % os.getuid()
@@ -785,6 +778,12 @@ def issue(agent, session, pid):
     if re.fullmatch(r'[A-Za-z0-9._-]{1,64}', mid):
         body.update(replyTo=mid, askedBy=asked_by(mid))
     r = host_call('issueAskToken', body)
+    if r is None:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+        import kith_hostlocal
+        if kith_hostlocal.not_mine():   # before any restart: another home's run must never touch the live host
+            print(f'kith: no approval cards for this run: {kith_hostlocal.NOT_MINE}; asks are refused', file=sys.stderr)
+            return 1
     if r is None and not host_up():
         # The host is down: its job is restarted once (rule 5) and asked again, else nothing can show a card. A terminal
         # start (KITH_PERMIT_NO_RESTART) never waits for that: the run starts, the hook prints nothing.

@@ -1533,7 +1533,8 @@ jobs:
         run: |
           failed=0
           for c in kernel/tests/kith-project-id-guest-check kernel/tests/kith-project-id-lock-check kernel/tests/kith-project-check \
-                   kernel/tests/kith-contract-check kernel/tests/kith-load-check kernel/tests/kith-json-misc-check; do
+                   kernel/tests/kith-contract-check kernel/tests/kith-load-check kernel/tests/kith-json-misc-check \
+                   kernel/tests/kith-other-home-check; do
             echo "::group::$c"
             # stdin from /dev/null: a check that reads stdin must not eat the rest of the list.
             if KITH_BIN="$PWD/serve/host/target/debug/kith" "$c" </dev/null; then

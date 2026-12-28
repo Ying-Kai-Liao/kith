@@ -1,7 +1,10 @@
 //! The real backend: `kith-auth people --json` for who is invited, the host's local endpoint for invites.
 
 use super::Backend;
-use crate::hostlocal;
+use crate::hostlocal::{
+    self,
+    which::{self, Find},
+};
 use crate::secrets::pyjson;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -36,34 +39,13 @@ pub struct System {
 const HOST_WAIT: Duration = Duration::from_secs(30);
 
 impl System {
-    /// (data dir, port) of this install's `kith serve`: the env wins, else `kith-serve endpoint`, else the defaults.
-    fn endpoint(&self) -> (PathBuf, String) {
-        let given = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
-        let (dir, port) = (given(&self.env.serve_dir), given(&self.env.serve_port));
-        if let (Some(d), Some(p)) = (&dir, &port) {
-            return (PathBuf::from(d), p.clone());
-        }
-        let (d, p) = self.ask_endpoint().unwrap_or_else(|| {
-            (
-                self.home
-                    .join(".kith")
-                    .join("serve")
-                    .to_string_lossy()
-                    .into_owned(),
-                "19224".to_owned(),
-            )
-        });
-        (PathBuf::from(dir.unwrap_or(d)), port.unwrap_or(p))
-    }
-
-    /// `kith-serve endpoint`: two words, within 4 seconds.
-    fn ask_endpoint(&self) -> Option<(String, String)> {
-        let mut cmd = Command::new(self.kernel.join("bin").join("kith-serve"));
-        cmd.arg("endpoint");
-        let out = crate::secrets::run_command_with_timeout(cmd, Duration::from_secs(4))?;
-        let mut words = out.split_whitespace();
-        let (d, p) = (words.next()?, words.next()?);
-        words.next().is_none().then(|| (d.to_owned(), p.to_owned()))
+    /// The host this command may ask ([`hostlocal::which`]).
+    fn endpoint(&self) -> Find {
+        which::find(&self.home, &self.kernel, &|k: &str| match k {
+            "KITH_SERVE_DIR" => self.env.serve_dir.clone(),
+            "KITH_SERVE_PORT" => self.env.serve_port.clone(),
+            _ => crate::paths::process_env(k),
+        })
     }
 }
 
@@ -88,8 +70,13 @@ impl Backend for System {
     }
 
     fn host_call(&self, method: &str, body: &Value) -> Result<Value, String> {
-        let (dir, port) = self.endpoint();
         let unreachable = |why: &str| format!("kith serve is not reachable ({why})");
+        let Find::Host {
+            data: dir, port, ..
+        } = self.endpoint()
+        else {
+            return Err(unreachable(which::NOT_MINE));
+        };
         let token =
             std::fs::read(dir.join("token")).map_err(|e| unreachable(&os_error_name(&e)))?;
         let token = String::from_utf8(token)

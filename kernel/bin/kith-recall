@@ -29,6 +29,8 @@ def host_call(method, body, timeout=240):
     try:
         _, payload = kith_hostlocal.request(f'/api/{method}', body, timeout)
         return json.loads(payload)
+    except kith_hostlocal.NotMine as e:
+        return {'error': e.name}   # says what to set, where a command prints why
     except (kith_hostlocal.HostUnreachable, ValueError):
         return None
 

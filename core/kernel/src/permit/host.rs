@@ -3,7 +3,10 @@
 //! `host_up`) and its launchd job (`restart_host`; on Windows it is refused by name until the service exists, W11).
 
 use super::Env;
-use crate::hostlocal;
+use crate::hostlocal::{
+    self,
+    which::{self, Find},
+};
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
 #[cfg(unix)]
@@ -116,34 +119,22 @@ fn ask<S: Read + Write>(s: &mut S, line: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&buf).ok()
 }
 
-/// `(data dir, port)` of this Mac's host: `KITH_SERVE_DIR` and `KITH_SERVE_PORT`, else what `kith-serve endpoint` says.
+/// The host this run may reach ([`hostlocal::which`]).
+pub fn found(env: &Env, kernel: &Path) -> Find {
+    which::find(&env.home, kernel, &|k: &str| env.get(k).map(str::to_owned))
+}
+
+/// `(data dir, port)` of this run's host, or `None`: it has none, or nothing named it (on Windows only the run's own
+/// `KITH_SERVE_DIR` and `KITH_SERVE_PORT` do; [`ENDPOINT_UNKNOWN`] says so).
 pub fn endpoint(env: &Env, kernel: &Path) -> Option<(String, String)> {
-    let (data, port) = (env.get("KITH_SERVE_DIR"), env.get("KITH_SERVE_PORT"));
-    if let (Some(d), Some(p)) = (data, port) {
-        return Some((d.to_owned(), p.to_owned()));
+    match found(env, kernel) {
+        Find::Host {
+            data,
+            port,
+            said: true,
+        } => Some((data.to_string_lossy().into_owned(), port)),
+        _ => None,
     }
-    asked(kernel, data, port)
-}
-
-/// What `kith-serve endpoint` says, for the half the run's variables left out.
-#[cfg(unix)]
-fn asked(kernel: &Path, data: Option<&str>, port: Option<&str>) -> Option<(String, String)> {
-    let mut cmd = Command::new(kernel.join("bin/kith-serve"));
-    cmd.arg("endpoint");
-    let out = crate::secrets::run_command_with_timeout(cmd, Duration::from_secs(4))?;
-    let mut words = out.split_whitespace();
-    let (d, p) = (words.next()?, words.next()?);
-    if words.next().is_some() {
-        return None;
-    }
-    Some((data.unwrap_or(d).to_owned(), port.unwrap_or(p).to_owned()))
-}
-
-/// `kith-serve endpoint` is a script (windows-owner WI2): on Windows only the run's own `KITH_SERVE_DIR` and `KITH_SERVE_PORT`
-/// name the host, and a run without both has none to ask. [`ENDPOINT_UNKNOWN`] says so.
-#[cfg(windows)]
-fn asked(_: &Path, _: Option<&str>, _: Option<&str>) -> Option<(String, String)> {
-    None
 }
 
 /// Why a Windows run with no `KITH_SERVE_DIR` and `KITH_SERVE_PORT` cannot reach the host (named, never silent).
@@ -178,8 +169,11 @@ pub fn host_call(
 }
 
 /// What can be said of the host: its local endpoint takes a connection ([`hostlocal::Status::Up`], a host that answers no to a
-/// request is up), it is a host older than this command that has none, or it is down.
+/// request is up), it is a host older than this command that has none, it is down, or this run has no host at all.
 pub fn host_status(env: &Env, kernel: &Path) -> hostlocal::Status {
+    if found(env, kernel) == Find::NotMine {
+        return hostlocal::Status::NotMine;
+    }
     let Some((data, port)) = endpoint(env, kernel) else {
         return hostlocal::Status::Down;
     };
@@ -207,11 +201,11 @@ pub fn restart_host(_: &Env, _: &Path, _: bool, _: Duration) -> bool {
 }
 
 /// Restarts the host's launchd job as the Mac app does (apps/desktop host-service.ts): a job that was stopped is loaded
-/// from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up, and on any system
-/// but macOS (`mac`).
+/// from its plist first, then kickstarted. Then waits for its port. False when that didn't bring it up, on any system
+/// but macOS (`mac`), and for a run that may not restart it ([`which::may_restart`]: another home, a throwaway `HOME`).
 #[cfg(unix)]
 pub fn restart_host(env: &Env, kernel: &Path, mac: bool, wait: Duration) -> bool {
-    if !mac {
+    if !mac || !which::may_restart(&env.home, kernel, &|k: &str| env.get(k).map(str::to_owned)) {
         return false;
     }
     let label = "dev.kith.serve";

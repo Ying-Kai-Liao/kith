@@ -811,3 +811,54 @@ fn apply_with_no_home_adds_no_grants() {
     assert!(s["sandbox"].get("network").is_none());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Another home, or a throwaway `HOME` where nothing answers: no restart, however it is asked. The same rig with a named host
+/// does call launchctl, so the silence is the guard's.
+#[test]
+fn a_run_with_no_host_never_calls_launchctl_and_a_named_one_does() {
+    let root = world("nohost");
+    let log = root.join("calls");
+    let script = root.join("lc");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$@\" >> {}\nexit 1\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let rig = |vars: &[(&str, &str)]| {
+        let mut env = Env::with(&[("KITH_LAUNCHCTL", script.to_str().unwrap())]);
+        for (k, v) in vars {
+            env.set(k, v);
+        }
+        env.home = root.clone();
+        env
+    };
+    let other = root.join("other");
+    let kernel = root.join("kernel");
+    for env in [rig(&[("KITH_HOME", other.to_str().unwrap())]), rig(&[])] {
+        let out = super::issue::issue(&env, &kernel, "a", "s", "1");
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            out.stderr,
+            "kith: no approval cards for this run: its Kith folder is not this account's default, so it has no host; to use \
+             one, set KITH_SERVE_DIR and KITH_SERVE_PORT; asks are refused\n"
+        );
+        assert!(!restart_host(&env, &kernel, true, Duration::from_secs(1)));
+        assert!(!log.exists(), "launchctl was called");
+    }
+    let nohost = root.join("nohost");
+    let told = rig(&[
+        ("KITH_SERVE_DIR", nohost.to_str().unwrap()),
+        ("KITH_SERVE_PORT", "1"),
+    ]);
+    // a script written a moment ago can be "text file busy" when another test forks at that instant: try again
+    for _ in 0..10 {
+        assert!(!restart_host(&told, &kernel, true, Duration::from_secs(1)));
+        if log.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(log.exists(), "a named host's restart calls launchctl");
+    let _ = std::fs::remove_dir_all(root);
+}

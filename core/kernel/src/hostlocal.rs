@@ -14,6 +14,10 @@
 //!
 //! A host that is down is an error ([`LocalErr::Down`]), and so is one that is not ours ([`LocalErr::Untrusted`]): there is no
 //! fall back to TCP. [`status`] tells a host that is down from an older one that has no endpoint yet.
+//!
+//! Which folder that is, or that a run has no host at all, is [`which`].
+
+pub mod which;
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -200,6 +204,9 @@ pub enum Status {
     /// Nothing is sent to it.
     Older,
     Down,
+    /// This run has no host ([`which::Find::NotMine`]): nothing to reach, and nothing to restart. [`status`] never says it;
+    /// a caller that looked the folder up does.
+    NotMine,
 }
 
 /// Whether the host of `data` is reachable by [`post`]. The port is only knocked on (no byte is sent), to tell a host that is

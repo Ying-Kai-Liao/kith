@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
-from kith_host import host_call, host_endpoint  # noqa: E402
+from kith_host import host_call  # noqa: E402
 
 
 IDLE_S, CAP_S = float(os.environ.get('KITH_GROUP_IDLE_S') or 1.0), 10.0

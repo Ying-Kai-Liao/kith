@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# kith-other-home-check — which host a run may reach (core/kernel/src/hostlocal/which.rs, kernel/lib/kith_hostlocal.py): a run
+# whose Kith, agents or state folder is not this account's default has none unless KITH_SERVE_DIR names one. It sends no token,
+# knocks on no port and restarts nothing, in the Python and the Rust kernel alike.
+#
+#   KITH_BIN=<built kith> kernel/tests/kith-other-home-check     a few seconds; exits 1 when a check fails
+#
+# Everything is throwaway: HOME is a temp folder (so this never reads the real ~/.kith), the host is a fake on a socket under it,
+# every port given is a listener of this check's (a knock is logged, and code that is wrong knocks there, not on a real host),
+# and launchctl is a stub that logs its argv and fails.
+set -uo pipefail
+
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+BIN=${KITH_BIN:-${KITH_DIFFTEST_BIN:-}}
+[[ -x $BIN ]] || { echo "kith-other-home-check: set KITH_BIN to the built kith"; exit 1; }
+# short: a socket path is
+T=$(mktemp -d /tmp/koh.XXXXXX) || exit 1
+T=$(cd "$T" && pwd -P)
+PIDS=()
+trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
+unset KITH_HOME KITH_STATE KITH_AGENTS HQ_HOME HQ_STATE HQ_AGENTS KITH_MACHINE HQ_MACHINE KITH_SERVE_DIR HQ_SERVE_DIR KITH_SERVE_HOME \
+  KITH_PERSON KITH_AGENT KITH_ASK_ID KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_ASK_TOKEN KITH_ASK_SOCKET KITH_ROOM KITH_PERMIT_NO_RESTART \
+  KITH_SCHED_SESSION KITH_CALL_CHAT KITH_CALL_KEY KITH_AUTH
+export HOME=$T/home KITH_BIN=$BIN PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$HOME/.kith/serve" "$HOME/kith/agents/house/role" "$T/other" "$T/bin"
+touch "$HOME/.kith/.migrated"
+printf -- '---\nname: house\ndescription: test agent\n---\nbody\n' > "$HOME/kith/agents/house/role/agent.md"
+ln -s "$HOME/kith" "$T/link"
+echo serve-bearer > "$HOME/.kith/serve/token"
+
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1: $(cat "$T/out" 2>/dev/null | tail -3)"; fails=$((fails + 1)); fi; }
+NOT_MINE="its Kith folder is not this account's default, so it has no host; to use one, set KITH_SERVE_DIR and KITH_SERVE_PORT"
+
+cat > "$T/bin/launchctl" <<SH
+#!/bin/sh
+echo "\$*" >> "$T/launchctl.log"
+exit 1
+SH
+chmod +x "$T/bin/launchctl"
+export KITH_LAUNCHCTL=$T/bin/launchctl
+
+# the port: every connection to it is a knock
+python3 - "$T" <<'PY' &
+import socket, sys
+s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(64)
+open(sys.argv[1] + '/port', 'w').write(str(s.getsockname()[1]))
+while True:
+    c, _ = s.accept()
+    open(sys.argv[1] + '/knocks', 'a').write('knock\n')
+    c.close()
+PY
+PIDS+=($!); disown
+for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
+export KITH_SERVE_PORT=$(cat "$T/port")   # alone it names no host
+
+fake_host() {
+  PYTHONPATH="$KERNEL/tests" python3 - "$HOME/.kith/serve" "$T/host.log" <<'PY' &
+import http.server, json, sys
+import fakehost
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        open(sys.argv[2], 'a').write(self.path + '\n')
+        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': []}).encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(r))); self.end_headers(); self.wfile.write(r)
+    def log_message(self, *a): pass
+fakehost.UnixHTTPServer(fakehost.sock_path(sys.argv[1]), H).serve_forever()
+PY
+  HOST=$!; PIDS+=($HOST); disown
+  for _ in $(seq 50); do [[ -S $HOME/.kith/serve/owner/host.sock ]] && break; sleep 0.1; done
+}
+
+py_permit() { python3 "$KERNEL/bin/kith-permit" issue house s1 $$; }
+rs_permit() { "$BIN" kernel permit --kernel "$KERNEL" issue house s1 $$; }
+reset() { rm -f "$T/host.log" "$T/knocks" "$T/launchctl.log" "$T/out"; }
+quiet() { [ ! -e "$T/host.log" ] && [ ! -e "$T/knocks" ] && [ ! -e "$T/launchctl.log" ]; }
+asked() { grep -qx "/api/$1" "$T/host.log" 2>/dev/null; }
+# refused CMD...: fails, says what to set, and touches nothing
+refused() { reset; ! "$@" >"$T/out" 2>&1 && grep -qF "$NOT_MINE" "$T/out" && ! grep -qiE "isn't running|is not running|kith serve start|restart it" "$T/out" && quiet; }
+
+# --- the default folders, under a HOME a host answers in ----------------------------------------------------------------
+fake_host
+for side in py rs; do
+  reset
+  check "$side: the default folders find the host" "${side}_permit >'$T/out' 2>&1 && asked issueAskToken"
+  reset
+  check "$side: the default folders exported through a link still find it" \
+    "KITH_HOME='$T/link' KITH_AGENTS='$T/link/agents' KITH_STATE='$HOME/.kith' ${side}_permit >'$T/out' 2>&1 && asked issueAskToken"
+  # --- another home: the host under HOME is there to be found, and is not ----------------------------------------------
+  for var in KITH_HOME KITH_AGENTS KITH_STATE HQ_HOME HQ_AGENTS HQ_STATE; do
+    export "$var=$T/other"
+    check "$side: $var elsewhere has no host" "refused ${side}_permit"
+    unset "$var"
+  done
+done
+export KITH_HOME=$T/other
+check "python: kith connector" "refused python3 '$KERNEL/bin/kith-connector' ls"
+check "python: kith keys" "refused python3 '$KERNEL/bin/kith-keys' add openai --profile me"
+check "python: kith invite" "refused python3 '$KERNEL/bin/kith-people' invite ls"
+check "rust: kith invite" "refused '$BIN' kernel people --kernel '$KERNEL' invite ls"
+check "python: kith bot" "refused python3 '$KERNEL/bin/kith-group' bot ls"
+check "python: kith call" "refused env KITH_CALL_CHAT=c KITH_CALL_KEY=k '$KERNEL/bin/kith-call' 'a reason'"
+# a resume asks the host for the thread: here it behaves as a host that is not running, so nothing is sent
+reset; python3 "$KERNEL/bin/kith-sessions" resolve house w1 th-abc $$ >"$T/out" 2>&1
+check "python: a resume asks no host" "quiet"
+reset; "$BIN" kernel threads --kernel "$KERNEL" resolve house w2 th-abc $$ >"$T/out" 2>&1
+check "rust: a resume asks no host" "quiet"
+unset KITH_HOME
+
+# --- a guest who is held stays held from another home: the cloud-sync lookup does not ask which host this is ------------
+export KITH_AUTH=$T/auth.json
+A() { python3 "$KERNEL/bin/kith-auth" "$@"; }
+A person kai name=Kai owner >/dev/null 2>&1
+A person sam name=Sam >/dev/null 2>&1
+A member house sam >/dev/null 2>&1
+printf '{"linked": true, "until": 1}\n' > "$HOME/.kith/serve/cloud-sync.json"
+reset
+check "held from the default home" "A resolve house --person sam >'$T/out' 2>&1 && grep -q '\"held\": true' '$T/out'"
+# another Kith home and state; the agents stay, so the answer is about the hold and not a missing agent
+check "still held from another home" "KITH_HOME='$T/other' KITH_STATE='$T/other' KITH_AGENTS='$HOME/kith/agents' A resolve house --person sam >'$T/out' 2>&1; grep -q '\"held\": true' '$T/out'"
+rm -f "$HOME/.kith/serve/cloud-sync.json"; unset KITH_AUTH
+
+# --- a throwaway HOME where nothing answers: no knock, no restart --------------------------------------------------------
+kill "$HOST" 2>/dev/null; wait "$HOST" 2>/dev/null; rm -rf "$HOME/.kith/serve/owner"
+check "python: nothing answering under a throwaway HOME is no host" "refused py_permit"
+check "rust: nothing answering under a throwaway HOME is no host" "refused rs_permit"
+
+# --- a named host that is down is still restarted (macOS alone restarts; elsewhere the Python is told it is on macOS) -----
+export KITH_SERVE_DIR=$T/nohost KITH_SERVE_PORT=1
+reset
+python3 - "$KERNEL/bin/kith-permit" >"$T/out" 2>&1 <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader('kith_permit', sys.argv[1])
+kp = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_permit', loader)); loader.exec_module(kp)
+sys.platform = 'darwin'
+kp.issue('house', 's1', '1')
+PY
+check "python: a named host that is down asks launchctl" "grep -q '^print ' '$T/launchctl.log'"
+if [[ $(uname) == Darwin ]]; then
+  reset
+  rs_permit >"$T/out" 2>&1
+  check "rust: a named host that is down asks launchctl" "grep -q '^print ' '$T/launchctl.log'"
+fi
+
+echo
+if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi
