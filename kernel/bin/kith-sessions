@@ -254,6 +254,8 @@ def host_call(method, body):
     try:
         status, payload = kith_hostlocal.request(f'/api/{method}', body, 4)
     except kith_hostlocal.HostUnreachable as e:
+        if isinstance(e, kith_hostlocal.NotMine):
+            return None   # no host of this run's is like one that is not running: a raw session id will do
         # Down: the host is not running. Anything else (an older host, one we can't vouch for) may be running a turn.
         return None if e.down else {'error': str(e), 'unreachable': True}
     if status == 404:

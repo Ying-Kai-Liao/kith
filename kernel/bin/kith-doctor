@@ -640,7 +640,8 @@ def connectors():
             mirrored[f.stem] = c
     items, why = host_connectors()
     if items is None:
-        note('host not running: connectors not checked' + (f' ({why})' if why else ''))
+        state = 'no host for this run' if why and 'KITH_SERVE_DIR' in why else 'host not running'
+        note(f'{state}: connectors not checked' + (f' ({why})' if why else ''))
     else:
         catalog = {c['id']: c for c in items if isinstance(c, dict) and c.get('id')}
         if set(catalog) == set(mirrored):

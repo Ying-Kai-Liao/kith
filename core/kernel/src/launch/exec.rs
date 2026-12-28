@@ -825,8 +825,20 @@ fn codex_feed(
         tools.push("call_person");
         e.insert("KITH_CALL_CHAT".to_owned(), chat.into());
         e.insert("KITH_CALL_KEY".to_owned(), key.into());
-        // the tool reaches the host's local API: the agent it speaks for, and where the host is
-        for n in ["KITH_AGENT", "KITH_SERVE_DIR", "KITH_SERVE_PORT"] {
+        // the tool reaches the host's local API: the agent it speaks for, and where the host is. The folders too: an engine
+        // gives an MCP server only what is listed, and without them another home's run would find the account's host
+        // (`hostlocal::which`)
+        for n in [
+            "KITH_AGENT",
+            "KITH_SERVE_DIR",
+            "KITH_SERVE_PORT",
+            "KITH_HOME",
+            "KITH_STATE",
+            "KITH_AGENTS",
+            "HQ_HOME",
+            "HQ_STATE",
+            "HQ_AGENTS",
+        ] {
             if let Some(v) = env.get(n).filter(|v| !v.is_empty()) {
                 e.insert(n.to_owned(), v.clone().into());
             }
@@ -996,6 +1008,7 @@ mod tests {
             ("HQ_CALL_KEY", "key-1"),
             ("KITH_AGENT", "personal"),
             ("KITH_MODEL", "m"),
+            ("KITH_HOME", "/w/scratch"),
         ] {
             env.insert(k.to_owned(), v.to_owned());
         }
@@ -1006,13 +1019,15 @@ mod tests {
         left.sort_unstable();
         assert_eq!(
             left,
-            ["KITH_AGENT", "KITH_MODEL"],
+            ["KITH_AGENT", "KITH_HOME", "KITH_MODEL"],
             "neither name of either call variable stays"
         );
         let e = entry_env(&file);
         assert_eq!(e["KITH_CALL_CHAT"], "chat-1");
         assert_eq!(e["KITH_CALL_KEY"], "key-1");
         assert_eq!(e["KITH_AGENT"], "personal");
+        // the server must see the run's folders, or another home's run would find the account's host
+        assert_eq!(e["KITH_HOME"], "/w/scratch");
         assert_eq!(e["KITH_PERMIT_TOOLS"], "call_person");
         assert!(e.get("KITH_ASK_TOKEN").is_none());
         let mode = std::fs::metadata(&file).unwrap().permissions();

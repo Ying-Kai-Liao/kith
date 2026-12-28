@@ -9,7 +9,10 @@ use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kith_kernel::hostlocal;
+use kith_kernel::hostlocal::{
+    self,
+    which::{self, Find},
+};
 use kith_kernel::paths::{process_env, process_home};
 use kith_kernel::threads::core::{Core, CoreErr};
 use kith_kernel::threads::{self, Ctx, Host, cli};
@@ -25,24 +28,12 @@ pub(crate) struct Loopback {
 }
 
 impl Loopback {
-    /// `(data dir, port)` of this install's host: the env wins, else `kith-serve endpoint`, else the defaults.
-    fn endpoint(&self) -> (PathBuf, String) {
-        let (data, port) = (process_env("KITH_SERVE_DIR"), process_env("KITH_SERVE_PORT"));
-        if let (Some(d), Some(p)) = (&data, &port) {
-            return (PathBuf::from(d), p.clone());
+    /// `(data dir, port)` of the host this command may ask ([`which`]), or `None` when it has none.
+    fn endpoint(&self) -> Option<(PathBuf, String)> {
+        match which::find(&self.home, &self.kernel, &process_env) {
+            Find::Host { data, port, .. } => Some((data, port)),
+            Find::NotMine => None,
         }
-        let said = std::process::Command::new(self.kernel.join("bin").join("kith-serve"))
-            .arg("endpoint")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        let mut words = said.as_deref().unwrap_or("").split_whitespace();
-        let (d, p) = match (words.next(), words.next()) {
-            (Some(d), Some(p)) => (d.to_owned(), p.to_owned()),
-            _ => (self.home.join(".kith").join("serve").to_string_lossy().into_owned(), "19224".to_owned()),
-        };
-        (PathBuf::from(data.unwrap_or(d)), port.unwrap_or(p))
     }
 }
 
@@ -66,7 +57,8 @@ impl Core for Loopback {
 
 impl Host for Loopback {
     fn resolve_thread(&self, thread: &str) -> Option<Value> {
-        let (data, port) = self.endpoint();
+        // No host of this run's is a host that is not running: a raw session id will do.
+        let (data, port) = self.endpoint()?;
         let token = std::fs::read_to_string(data.join("token")).ok()?.trim().to_owned();
         let body = json!({ "thread": thread }).to_string();
         let reply = match hostlocal::post(&data, "/api/resolveThread", &token, &body, Duration::from_secs(4)) {

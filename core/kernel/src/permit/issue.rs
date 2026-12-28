@@ -4,7 +4,7 @@ use super::host::{HOST_START_S, host_call, host_status, restart_host};
 use super::pyval::{self, repr_str, str_of, truthy};
 use super::{Env, Out};
 use crate::cost::pyfmt::shell_quote;
-use crate::hostlocal::{OLDER_HOST, Status};
+use crate::hostlocal::{OLDER_HOST, Status, which::NOT_MINE};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -158,6 +158,14 @@ pub fn issue_with(
     } else {
         Status::Up
     };
+    if status == Status::NotMine {
+        // Before any restart: another home's run must never touch the live host.
+        return Out {
+            stderr: format!("kith: no approval cards for this run: {NOT_MINE}; asks are refused\n"),
+            code: 1,
+            ..Out::default()
+        };
+    }
     if status == Status::Older {
         // Up, but with no local endpoint: restarting it would end its running turns, so it is named instead.
         return Out {
