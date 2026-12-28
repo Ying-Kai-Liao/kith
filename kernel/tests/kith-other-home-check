@@ -70,8 +70,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         open(sys.argv[2], 'a').write(self.path + '\n')
         open(sys.argv[2] + '.auth', 'a').write(self.headers.get('Authorization', '') + '\n')
-        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': [],
-                        'forgotten': True, 'written': True}).encode()
+        r = json.dumps({'env': {'KITH_ASK_TOKEN': 't', 'KITH_ASK_SOCKET': '/s'}, 'items': [], 'invites': [], 'written': True}).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(r))); self.end_headers(); self.wfile.write(r)
     def log_message(self, *a): pass
 fakehost.UnixHTTPServer(fakehost.sock_path(sys.argv[1]), H).serve_forever()
