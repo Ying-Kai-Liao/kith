@@ -76,14 +76,15 @@ def sync_env(env=None):
 sync_env()
 
 
-def getenv(name, default=''):
-    """KITH_<name>, else the old HQ_<name>, else default (name without the prefix)."""
-    return os.environ.get('KITH_' + name) or os.environ.get('HQ_' + name) or default
+def getenv(name, default='', env=None):
+    """KITH_<name>, else the old HQ_<name>, else default (name without the prefix). env: os.environ by default."""
+    env = os.environ if env is None else env
+    return env.get('KITH_' + name) or env.get('HQ_' + name) or default
 
 
-def state_dir():
+def state_dir(env=None):
     """(this Mac's Kith folder, whether it is a real machine folder rather than the old link to the Kith folder)."""
-    given = getenv('STATE').strip()
+    given = getenv('STATE', env=env).strip()
     if given:
         d = Path(os.path.expanduser(given))
         # <home>/state is what the old link layout exports as KITH_STATE; children must not mistake it for a choice
@@ -133,9 +134,10 @@ def _first(*candidates):
     return next((c for c in candidates if c.exists()), candidates[0])
 
 
-def paths():
-    dot, mine = state_dir()   # mine: this Mac's folder, not a link to the Kith folder
-    given = getenv('HOME').strip()
+def paths(env=None):
+    """Every folder, as this environment (or `env`) names them."""
+    dot, mine = state_dir(env)   # mine: this Mac's folder, not a link to the Kith folder
+    given = getenv('HOME', env=env).strip()
     linked = HOME / 'kith'
     old_linked = HOME / 'hq'
     # Without either link: the Kith folder around the kernel when it sits there as kernel/, else the kernel folder.
@@ -144,7 +146,7 @@ def paths():
     home = (Path(os.path.expanduser(given)) if given else linked if linked.is_dir()
             else old_linked if old_linked.is_dir() else linked if linked.is_symlink()
             else old_linked if old_linked.is_symlink() else dot if dot.is_symlink() and dot.is_dir() else fallback)
-    given_agents = getenv('AGENTS').strip()   # moves the agents folder alone
+    given_agents = getenv('AGENTS', env=env).strip()   # moves the agents folder alone
     agents = Path(os.path.expanduser(given_agents)) if given_agents else home / 'agents'
     out = {'KITH_HOME': home, 'KITH_STATE': dot if mine else home / 'state', 'KITH_AGENTS': agents}
     out.update({k + '_REAL': Path(os.path.realpath(v)) for k, v in list(out.items())})

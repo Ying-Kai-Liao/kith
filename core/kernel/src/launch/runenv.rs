@@ -1,6 +1,7 @@
 //! The origin of an owner's terminal run, asked of the host (`kernel/lib/kith_runenv.py AGENT --outbox`): the call key and the
 //! outbox of the agent's app chat with the owner. The host answers `runEnv` over HTTP on its local endpoint (`hostlocal`: a socket only this
-//! account can open, never loopback TCP) with its bearer token; a host that is down, older or says no is no origin, and the run goes on without one.
+//! account can open, never loopback TCP) with its bearer token; a run with no host (`hostlocal::which`), or a host that is down,
+//! older or says no, is no origin, and the run goes on without one.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -8,7 +9,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::assemble::Env;
-use crate::hostlocal;
+use crate::hostlocal::{
+    self,
+    which::{self, Find},
+};
 
 /// The names a terminal run takes from the host's answer.
 const NAMES: [&str; 3] = ["KITH_CALL_CHAT", "KITH_CALL_KEY", "KITH_RUN_OUTBOX"];
@@ -16,50 +20,13 @@ const NAMES: [&str; 3] = ["KITH_CALL_CHAT", "KITH_CALL_KEY", "KITH_RUN_OUTBOX"];
 /// Python's `urlopen(timeout=4)`.
 const TIMEOUT: Duration = Duration::from_secs(4);
 
-/// (data dir, port) of this Mac's host: the env overrides, else what `kith-serve endpoint` says, else the dev defaults.
-fn host_endpoint(kernel: &Path, env: &Env) -> (PathBuf, String) {
-    let var = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
-    let (mut data, mut port) = (var("KITH_SERVE_DIR"), var("KITH_SERVE_PORT"));
-    if data.is_none() || port.is_none() {
-        // `kith-serve` is a bash script: only where there is bash. Windows has the defaults until its host says otherwise.
-        let asked = ask_endpoint(kernel);
-        let home = env.get("HOME").cloned().unwrap_or_default();
-        let (d, p) = asked.unwrap_or_else(|| {
-            (
-                Path::new(&home)
-                    .join(".kith")
-                    .join("serve")
-                    .to_string_lossy()
-                    .into_owned(),
-                "19224".to_owned(),
-            )
-        });
-        data = data.or(Some(d));
-        port = port.or(Some(p));
+/// The data folder of this run's host ([`hostlocal::which`]), or `None` when it has none.
+fn host_data(kernel: &Path, env: &Env) -> Option<PathBuf> {
+    let home = env.get("HOME").cloned().unwrap_or_default();
+    match which::find(Path::new(&home), kernel, &|k: &str| env.get(k).cloned()) {
+        Find::Host { data, .. } => Some(data),
+        Find::NotMine => None,
     }
-    (
-        PathBuf::from(data.unwrap_or_default()),
-        port.unwrap_or_default(),
-    )
-}
-
-#[cfg(unix)]
-fn ask_endpoint(kernel: &Path) -> Option<(String, String)> {
-    let out = crate::secrets::run_command_with_timeout(
-        {
-            let mut c = std::process::Command::new(kernel.join("bin/kith-serve"));
-            c.arg("endpoint");
-            c
-        },
-        Duration::from_secs(4),
-    )?;
-    let mut w = out.split_whitespace();
-    Some((w.next()?.to_owned(), w.next()?.to_owned()))
-}
-
-#[cfg(not(unix))]
-fn ask_endpoint(_kernel: &Path) -> Option<(String, String)> {
-    None
 }
 
 /// One `POST /api/runEnv` with a JSON body, over the host's local endpoint; the response's body when the status is 200.
@@ -71,7 +38,7 @@ fn post(data: &Path, token: &str, body: &str) -> Option<String> {
 /// The host's `runEnv` answer for the owner's run of `agent` with the run outbox, or `None` when it can't be reached or doesn't
 /// answer.
 pub fn fetch(agent: &str, kernel: &Path, env: &Env) -> Option<Value> {
-    let (data, _) = host_endpoint(kernel, env);
+    let data = host_data(kernel, env)?;
     let token = std::fs::read_to_string(data.join("token")).ok()?;
     let body = json!({"agent": agent, "person": Value::Null, "outbox": true}).to_string();
     let out: Value = serde_json::from_str(&post(&data, token.trim(), &body)?).ok()?;
@@ -168,5 +135,31 @@ mod tests {
                 panic!("the squatter was connected to; it read {got:?}");
             }
         }
+    }
+
+    /// Another home's run never reaches the host under `$HOME/.kith/serve`, which a run of the default folders would find.
+    #[test]
+    fn a_run_from_another_home_does_not_reach_the_host_under_home() {
+        let home = testkit::data_dir("renv-other");
+        let data = home.join(".kith").join("serve");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("token"), "tok\n").unwrap();
+        let host = testkit::listen(&data);
+        host.set_nonblocking(true).unwrap();
+        let env: Env = [
+            ("HOME", home.to_string_lossy().into_owned()),
+            (
+                "KITH_HOME",
+                home.join("scratch").to_string_lossy().into_owned(),
+            ),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into();
+        assert_eq!(
+            outbox_env("sam", Path::new("/nowhere"), &env),
+            Vec::<(String, String)>::new()
+        );
+        assert!(host.accept().is_err(), "the host was connected to");
+        let _ = std::fs::remove_dir_all(home);
     }
 }

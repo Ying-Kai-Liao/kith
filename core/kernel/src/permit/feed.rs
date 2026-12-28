@@ -12,9 +12,10 @@
 //! owner's alone (`feedTopics`, `feedEnd` on the owner's socket): a room person's run holds no such pair and is told so.
 
 use super::access::said;
-use super::host::{call_host, call_host_ask, credentials, host_call};
+use super::host::{call_host, call_host_ask, credentials, found, host_call};
 use super::issue::{is_agent_name, revoke_ask_token};
 use super::{Env, Out};
+use crate::hostlocal::which::{Find, NOT_MINE};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -170,6 +171,11 @@ pub(super) fn owner_call(
         ))
     });
     let Some((token, socket)) = pair else {
+        if found(env, kernel) == Find::NotMine {
+            return Err(format!(
+                "No Feed for this run: {NOT_MINE}. Nothing was posted."
+            ));
+        }
         return Err(
             "No Feed for this run: it has no owner token and this Mac's Kith host gave none (is it running?). \
              Nothing was posted."

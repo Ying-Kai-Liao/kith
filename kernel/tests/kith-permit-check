@@ -160,7 +160,7 @@ PYTHONPATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)${PYTHONPATH:+:$PYTHONP
 for _ in $(seq 50); do [[ -s $T/host.port ]] && break; sleep 0.1; done
 export KITH_SERVE_DIR=$T/serve KITH_SERVE_PORT=$(cat "$T/host.port")
 # launchctl is a stub that logs its argv and fails, so a host that isn't up is never restarted for real. With
-# $T/launchctl.up set to a port, print succeeds and kickstart starts a fake host there.
+# $T/launchctl.up set to a serve folder, print succeeds and kickstart starts a fake host there.
 mkdir -p "$T/fh"; cp "$(dirname "${BASH_SOURCE[0]}")/fakehost.py" "$T/fh/"
 cat > "$T/bin/launchctl" <<SH
 #!/bin/bash
@@ -211,17 +211,25 @@ is "no host: owner run still runs" "$(cat "$T/ran" 2>/dev/null)" ran
 hasnt "no host: no prompt tool" "$(cat "$T/args.nohost")" "$FLAG"
 has "no host: one stderr line" "$(cat "$T/stderr")" "the Kith host isn't running"
 is "no host: just one line from kith-permit" "$(grep -c 'no approval cards' "$T/stderr")" 1
-has "no host: its launchd job was asked for" "$(cat "$T/launchctl.log")" "print gui/$(id -u)/dev.kith.serve"
-has "no host: a job launchd doesn't know is loaded from its plist" "$(cat "$T/launchctl.log")" "bootstrap gui/$(id -u) $HOME/Library/LaunchAgents/dev.kith.serve.plist"
+is "no host: a named folder that isn't the account's asks launchd nothing" "$(cat "$T/launchctl.log" 2>/dev/null)" ""
 
-# no host, and restarting its launchd job brings it up: the token is asked for once more and the run gets it
-free=$T/serve2; mkdir -p "$free"; echo serve-bearer > "$free/token"
+# the account's own host is down, and restarting its launchd job brings it up: the token is asked for once more. $T/acct
+# stands in for the account's home, which only a process of this check's can say (kith_hostlocal._account_home).
+free=$T/acct/.kith/serve; mkdir -p "$free"; echo serve-bearer > "$free/token"
 echo "$free" > "$T/launchctl.up"; : > "$T/launchctl.log"; : > "$T/host.log"
-(export KITH_SERVE_DIR=$free KITH_SERVE_PORT=1; run "host restarted" >/dev/null)
+out=$(KITH_SERVE_DIR=$free KITH_SERVE_PORT=1 python3 - "$PERMIT" "$T/acct" "$KERNEL/lib" 2>"$T/stderr" <<'PY'
+import importlib.machinery, importlib.util, pathlib, sys
+sys.path.insert(0, sys.argv[3])
+import kith_hostlocal
+kith_hostlocal._account_home = lambda: pathlib.Path(sys.argv[2])
+loader = importlib.machinery.SourceFileLoader('kith_permit', sys.argv[1])
+kp = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_permit', loader)); loader.exec_module(kp)
+sys.exit(kp.issue('echo', 's1', '1'))
+PY
+)
 rm -f "$T/launchctl.up"; [[ -s $T/host2.pid ]] && PIDS+=($(cat "$T/host2.pid"))
 is "host restarted: kickstarted" "$(sed -n 2p "$T/launchctl.log")" "kickstart -k gui/$(id -u)/dev.kith.serve"
-is "host restarted: the run got a token" "$(stub ASK)" "issued-tok|/tmp/fake.sock"
-has "host restarted: prompt tool flag" "$(args)" "$FLAG"
+has "host restarted: the run got a token" "$out" "KITH_ASK_TOKEN=issued-tok"
 is "host restarted: asked once, after the restart" "$(wc -l < "$T/host.log" | tr -d ' ')" 1
 hasnt "host restarted: no refusal" "$(cat "$T/stderr")" "no approval cards"
 

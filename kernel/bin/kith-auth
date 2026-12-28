@@ -526,8 +526,9 @@ def cut_off(auth, person):
 
 
 def host_endpoint():
-    """(data dir, port) of this install's kith serve. kith-serve owns the rule (~/.kith/serve on 19224); the
-    env overrides win. Same as kith-sessions."""
+    """(data dir, port) of this install's kith serve, for cloud-sync.json alone: kith-serve's answer, the env wins.
+    Deliberately not kith_hostlocal's rule (calls to the host go there): a run that has no host must still see that a
+    guest is held."""
     data, port = os.environ.get('KITH_SERVE_DIR'), os.environ.get('KITH_SERVE_PORT')
     if not (data and port):
         try:
@@ -3367,9 +3368,9 @@ def revoke_person(pid, revoke, local):
         method = 'revokePerson' if revoke else 'unrevokePerson'
         _, why = host_call(method, {'personId': pid})
         if why:
+            again = '' if 'KITH_SERVE_DIR' in why else '. Try again once kith serve is running and online'
             die(f'not {"revoked" if revoke else "restored"}: this Mac is linked to the Kith cloud, and '
-                f'{"a revoke" if revoke else "an undo"} has to reach your other Macs through it: {why}. '
-                'Try again once kith serve is running and online')
+                f'{"a revoke" if revoke else "an undo"} has to reach your other Macs through it: {why}{again}')
         print(f'{pid}: access removed on every Mac (undo: kith-auth person {pid} --unrevoke)' if revoke
               else f'{pid}: access back as it was, on every Mac')
         return

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::apply::covers;
-use super::host::{call_host, restart_host};
+use super::host::{call_host, restart_host, restart_host_for};
 use super::{Env, Out, hooks, pyval, run};
 use serde_json::{Map, Value, json};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -294,16 +294,23 @@ fn restart_runs_launchctl_in_the_apps_order_and_waits_for_the_port() {
     )
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let _l = crate::hostlocal::testkit::listen(&root.join("serve"));
+    // `root` stands in for the account's home: a named folder is restarted only when it is that account's own
+    let data = root.join(".kith/serve");
+    std::fs::create_dir_all(&data).unwrap();
+    let _l = crate::hostlocal::testkit::listen(&data);
+    let restart = |env: &Env, mac: bool, secs: u64| {
+        let wait = Duration::from_secs(secs);
+        restart_host_for(env, Some(&root), Path::new("/k"), mac, wait)
+    };
     let mut env = Env::with(&[("KITH_LAUNCHCTL", script.to_str().unwrap())]);
-    env.set("KITH_SERVE_DIR", root.join("serve").to_str().unwrap());
+    env.set("KITH_SERVE_DIR", data.to_str().unwrap());
     env.set("KITH_SERVE_PORT", "1");
     env.home = root.clone();
     // a script written a moment ago can be "text file busy" when another test forks at that instant: try again
     let mut up = false;
     for _ in 0..10 {
         let _ = std::fs::remove_file(&log);
-        up = restart_host(&env, Path::new("/k"), true, Duration::from_secs(3));
+        up = restart(&env, true, 3);
         if up {
             break;
         }
@@ -327,21 +334,11 @@ fn restart_runs_launchctl_in_the_apps_order_and_waits_for_the_port() {
     assert!(calls[2].starts_with("kickstart -k gui/"), "{calls:?}");
     // not on macOS: nothing is run
     std::fs::remove_file(&log).unwrap();
-    assert!(!restart_host(
-        &env,
-        Path::new("/k"),
-        false,
-        Duration::from_secs(1)
-    ));
+    assert!(!restart(&env, false, 1));
     assert!(!log.exists());
     // a launchctl that refuses
     std::fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
-    assert!(!restart_host(
-        &env,
-        Path::new("/k"),
-        true,
-        Duration::from_secs(1)
-    ));
+    assert!(!restart(&env, true, 1));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -809,5 +806,74 @@ fn apply_with_no_home_adds_no_grants() {
     let s: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert!(s["sandbox"]["filesystem"].get("allowRead").is_none());
     assert!(s["sandbox"].get("network").is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Another home, a throwaway `HOME` where nothing answers, or a named folder that is not the account's: no restart. The same
+/// rig with the account's own folder named does call launchctl, so the silence is the guard's.
+#[test]
+fn only_the_accounts_own_host_ever_reaches_launchctl() {
+    let root = world("nohost");
+    let log = root.join("calls");
+    let script = root.join("lc");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$@\" >> {}\nexit 1\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let rig = |vars: &[(&str, &str)]| {
+        let mut env = Env::with(&[("KITH_LAUNCHCTL", script.to_str().unwrap())]);
+        for (k, v) in vars {
+            env.set(k, v);
+        }
+        env.home = root.clone();
+        env
+    };
+    let other = root.join("other");
+    let kernel = root.join("kernel");
+    for env in [rig(&[("KITH_HOME", other.to_str().unwrap())]), rig(&[])] {
+        let out = super::issue::issue(&env, &kernel, "a", "s", "1");
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            out.stderr,
+            "kith: no approval cards for this run: its Kith folder is not this account's default, so it has no host; to use \
+             one, set KITH_SERVE_DIR and KITH_SERVE_PORT; asks are refused\n"
+        );
+        assert!(!restart_host(&env, &kernel, true, Duration::from_secs(1)));
+        assert!(!log.exists(), "launchctl was called");
+    }
+    let named = |dir: &Path| {
+        rig(&[
+            ("KITH_SERVE_DIR", dir.to_str().unwrap()),
+            ("KITH_SERVE_PORT", "1"),
+        ])
+    };
+    let sandbox = named(&root.join("nohost"));
+    assert!(!restart_host(
+        &sandbox,
+        &kernel,
+        true,
+        Duration::from_secs(1)
+    ));
+    let wait = Duration::from_secs(1);
+    assert!(!restart_host_for(
+        &sandbox,
+        Some(&root),
+        &kernel,
+        true,
+        wait
+    ));
+    assert!(!log.exists(), "a sandbox restarted the account's job");
+    let told = named(&root.join(".kith/serve"));
+    // a script written a moment ago can be "text file busy" when another test forks at that instant: try again
+    for _ in 0..10 {
+        assert!(!restart_host_for(&told, Some(&root), &kernel, true, wait));
+        if log.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(log.exists(), "the account's own host calls launchctl");
     let _ = std::fs::remove_dir_all(root);
 }

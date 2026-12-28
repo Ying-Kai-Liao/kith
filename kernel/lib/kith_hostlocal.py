@@ -6,9 +6,16 @@ socket (0600) in a folder (0700); this checks that both are ours before it write
 core/kernel/src/hostlocal.rs (same checks, same wire: `POST /api/<method>` with the bearer token). Nothing falls back to TCP: a
 host that is down, or not ours, is an error that says so, and one with a port but no endpoint is an older host to restart.
 
+Which host, or that a run has none, is host_endpoint (Rust twin core/kernel/src/hostlocal/which.rs, which states the rule):
+KITH_SERVE_DIR names it; else a Kith, agents or state folder that is not this account's default means no host (NotMine); else
+this account's, and under a HOME that is not the account's only what answers on that HOME's own socket. may_restart says who
+may touch the launchd job (a named folder only when it is the account's own). The cloud-sync.json lookup (kith-auth) deliberately does not ask here: "no host" must not read as
+"a guest is not held".
+
     request(path, body, timeout)   (status, bytes), or raises HostUnreachable(why)
     call(method, body, timeout)    (answer, None), or (None, why): the 2xx JSON, or what the host said, or why not reached
 """
+import errno
 import http.client
 import json
 import os
@@ -19,6 +26,9 @@ from pathlib import Path
 
 
 OLDER = 'the Kith host is older than this command and has no local endpoint: restart it'
+NOT_MINE = ("its Kith folder is not this account's default, so it has no host; to use one, set KITH_SERVE_DIR and "
+            "KITH_SERVE_PORT")
+FOLDERS = ('KITH_HOME', 'KITH_AGENTS', 'KITH_STATE', 'HQ_HOME', 'HQ_AGENTS', 'HQ_STATE')
 
 
 class HostUnreachable(Exception):
@@ -32,8 +42,86 @@ class HostUnreachable(Exception):
         self.name = name
 
 
+class NotMine(HostUnreachable):
+    """This run has no host: no token is read, no socket opened, no port knocked on, nothing restarted. Not `down`."""
+
+    def __init__(self):
+        super().__init__(NOT_MINE, name=NOT_MINE)
+
+
+def _account_home():
+    """The home the OS names for this account, not $HOME; None when it can't say (which is not the account's home)."""
+    if os.name != 'posix':
+        return Path.home()
+    import pwd
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        return None
+
+
+def _real(path):
+    """The real path, as far as it exists; None when it can't be resolved (a loop of links)."""
+    real = os.path.realpath(path)
+    try:
+        os.stat(real)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return None
+    return real
+
+
+def _same(a, b):
+    real = _real(a)
+    return real is not None and real == _real(b)
+
+
+def _whose():
+    """'told', 'mine', 'temp-home' or 'other' for this process."""
+    import kith_paths
+    if os.environ.get('KITH_SERVE_DIR'):
+        return 'told'
+    own = kith_paths.paths()
+    default = kith_paths.paths({k: v for k, v in os.environ.items() if k not in FOLDERS})
+    if not all(_same(own[k], default[k]) for k in ('KITH_HOME', 'KITH_AGENTS', 'KITH_STATE')):
+        return 'other'
+    account = _account_home()
+    return 'mine' if account is not None and _same(Path.home(), account) else 'temp-home'
+
+
+def may_restart():
+    """Whether this run may restart the account's launchd job: never from another home or a throwaway HOME, and for a named
+    folder only when it is the account's own ~/.kith/serve (the job is that host's: a sandbox that is down must not restart it)."""
+    whose = _whose()
+    if whose != 'told':
+        return whose == 'mine'
+    account = _account_home()
+    return account is not None and _same(os.environ['KITH_SERVE_DIR'], account / '.kith' / 'serve')
+
+
+def not_mine():
+    """This run has no host."""
+    try:
+        host_endpoint()
+    except NotMine:
+        return True
+    return False
+
+
 def host_endpoint():
-    """(data dir, port) of this install's kith serve. kith-serve owns the rule (~/.kith/serve on 19224); the env wins."""
+    """(data dir, port) of the host this run may reach; raises NotMine. kith-serve owns the account's (~/.kith/serve on
+    19224); the env wins."""
+    whose = _whose()
+    if whose == 'other':
+        raise NotMine
+    if whose == 'temp-home':
+        data = Path.home() / '.kith' / 'serve'
+        try:
+            _connect(data, 2).close()
+        except HostUnreachable as e:
+            if e.down:
+                raise NotMine from None
+        return data, '0'   # port 0 takes no connection: nothing knocks on the live host's port from here
     data, port = os.environ.get('KITH_SERVE_DIR'), os.environ.get('KITH_SERVE_PORT')
     if not (data and port):
         try:
@@ -164,7 +252,7 @@ def call(method, body, timeout=30):
 
 
 def up():
-    """The local endpoint takes a connection (a host that answers no to a request is up)."""
+    """The local endpoint takes a connection (a host that answers no to a request is up); False too when there is no host."""
     try:
         _connect(host_endpoint()[0], 2).close()
         return True

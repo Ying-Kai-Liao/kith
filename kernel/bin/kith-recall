@@ -29,6 +29,8 @@ def host_call(method, body, timeout=240):
     try:
         _, payload = kith_hostlocal.request(f'/api/{method}', body, timeout)
         return json.loads(payload)
+    except kith_hostlocal.NotMine as e:
+        return {'error': e.name}   # says what to set, where a command prints why
     except (kith_hostlocal.HostUnreachable, ValueError):
         return None
 
@@ -50,11 +52,21 @@ def thread_command(cmd, argv):
     if len(argv) != 2 or argv[0] != '--thread' or not kr.kith_trajectory.THREAD_ID.fullmatch(argv[1]):
         print('usage: kith %s --thread <id> [--json]' % cmd, file=sys.stderr); return 2
     if cmd == 'forget':
+        # Only the store of the host this run asks is written: KITH_SERVE_DB, else the one in that host's folder. A run with no
+        # host (another Kith home) is refused, or forgetting there would write the live store. KITH_SERVE_HOME names nothing
+        # here: the live host's launchd job sets it too.
+        store = env('KITH_SERVE_DB')
+        if not store:
+            import kith_hostlocal
+            try:
+                store = kith_hostlocal.host_endpoint()[0] / 'serve.db'
+            except kith_hostlocal.NotMine as e:
+                print('kith forget: %s' % e, file=sys.stderr); return 1
         # Through the host when it is up, so the thread's row drops its summary and the apps hear of it; else the store alone
         # (the host strips the row's copy of a forgotten thread when it next serves it).
         r = host_call('forgetThread', {'thread': argv[1]}, timeout=20)
         via_host = isinstance(r, dict) and 'forgotten' in r
-        if not via_host and not kr.kith_trajectory.forget(argv[1]):
+        if not via_host and not kr.kith_trajectory.forget(argv[1], store):
             print('kith forget: no Kith host store on this Mac', file=sys.stderr); return 1
         kr.open_index().close()   # drops its rows now
         if as_json:
