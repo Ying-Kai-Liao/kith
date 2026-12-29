@@ -298,6 +298,12 @@ fn host_log(home: &Path) -> std::path::PathBuf {
     dir.join("host-output.log")
 }
 
+/// The end of the log of the test host of `home`, for a test with its own `Host`.
+#[allow(dead_code)]
+pub fn host_log_tail(home: &Path) -> String {
+    log_tail(&host_log(home))
+}
+
 /// The end of the host's log, for a failure message.
 fn log_tail(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
