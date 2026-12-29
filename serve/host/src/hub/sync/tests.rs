@@ -1,6 +1,6 @@
 //! What a row previews as (`lastMessage`): who it says wrote the newest line.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::needless_pass_by_value)]
 
 use crate::hub::Hub;
 use crate::remote::identity::Identity;
