@@ -18,6 +18,7 @@ import { prefs, usePref } from '../../lib/prefs'
 import { useApp, useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
+import { viewerOf } from './person-post'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
 import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
@@ -413,7 +414,8 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   const group = !!bot && isGroup(bot)
   // A topic divider reads the topic's title from the owner's Work; the list is read once, again for a topic it doesn't name.
   const topicVersion = store.topicRooms.version
-  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf), [entries, botId, endVersion, group, topicVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+  const viewer = viewerOf(store, botId)
+  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf, viewer), [entries, botId, endVersion, group, topicVersion, viewer.member, viewer.owner]) // eslint-disable-line react-hooks/exhaustive-deps
   const unnamed = all.some((i) => i.kind === 'topicDivider' && store.topicRooms.titleOf(i.topic.id) === undefined)
   useEffect(() => {
     if (store.isOwner && !group && unnamed) void store.topicRooms.loadTitles()
@@ -463,7 +465,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
     if (at === 0) {
       const anchor = list[0]?.id
       await store.loadOlder(botId)
-      list = buildChat(store.allEntries(botId), store.conversations.endedIn(botId), true, group)
+      list = buildChat(store.allEntries(botId), store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf, viewer)
       at = anchor ? Math.max(0, list.findIndex((i) => i.id === anchor)) : 0
     }
     if (at > 0) setFirstShown(list[Math.max(0, at - PAGE)]!.id)
@@ -557,7 +559,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
           ) : null}
           {items.length === 0 && bot ? <div className="transcript-intro">{isGroup(bot) ? <GroupIntroCard group={bot} /> : <IntroCard bot={bot} />}</div> : null}
           {items.map((item) => (
-            <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item) : undefined}>
+            <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
               <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
             </div>
           ))}

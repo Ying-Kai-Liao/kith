@@ -10,6 +10,9 @@ import { ThinkingOrb } from '../../components/ThinkingOrb'
 import { useStore as useLiveStore } from '../../store/context'
 import type { BotStore } from '../../store/bot-store'
 import { OpenCard } from './ChatRows'
+import { classifyPrompt } from './others-run'
+import { personName, personPost, viewerOf, type PersonNames } from './person-post'
+import { usePersonNames } from './PersonMessage'
 import { relativeTime } from './chat-items'
 import { OPEN_ROOM } from './room-model'
 import type { ChatItem } from './flat-chat'
@@ -20,13 +23,19 @@ import './others-fold.css'
 type TopicItem = Extract<ChatItem, { kind: 'topic' }>
 
 /** Who wrote a user or agent message in a topic: a key for counting faces, and the name its latest line starts with. */
-function authorOf(store: BotStore, e: Entry) {
+function authorOf(store: BotStore, e: Entry, names: PersonNames) {
   if (e.kind === 'agent') {
     const id = e.data.author ?? e.botId
-    return { key: `agent:${id}`, name: store.authorName(id), bot: id }
+    return { key: `agent:${id}`, name: store.authorName(id), bot: id, patch: id }
   }
   const sender = e.data.sender
-  return sender?.botId ? { key: `bot:${sender.botId}`, name: sender.name ?? 'Bot', bot: null } : { key: 'you', name: 'You', bot: null }
+  if (sender?.botId) return { key: `bot:${sender.botId}`, name: sender.name ?? 'Bot', bot: null, patch: `bot:${sender.botId}` }
+  // A person, whether posting here or asking through an agent from their own chat.
+  const post = personPost(e, viewerOf(store, e.botId))
+  const c = classifyPrompt(e)
+  if (!post && !(c.by === 'other' && c.who.kind === 'person')) return { key: 'you', name: 'You', bot: null, patch: 'you' }
+  const person = post ? post.person : c.by === 'other' ? (c.who.name ?? '') : ''
+  return { key: `person:${person ?? 'owner'}`, name: personName(person, sender?.name, names), bot: null, patch: person ?? 'owner' }
 }
 
 /** One face of a topic card: an agent's bot face, or a person's sky patch. */
@@ -34,7 +43,7 @@ function Face({ store, who }: { store: BotStore; who: ReturnType<typeof authorOf
   const bot = who.bot ? store.bots.get(who.bot) : undefined
   return bot
     ? <BotAvatar face={avatarImage(bot) ?? 'group'} color={bot.avatarColor} id={bot.id} size={24} animated={false} />
-    : <SkyPatch id={who.key} you={who.key === 'you'} size={24} />
+    : <SkyPatch id={who.patch} you={who.key === 'you'} size={24} />
 }
 
 const firstLine = plainFirstLine
@@ -60,6 +69,7 @@ export function TopicCard({ item, renderRow, focusId }: { item: TopicItem; rende
   const [open, setOpen] = useState(false)
   const menu = useContextMenu()
   const { root, topic, entries } = item
+  const names = usePersonNames(root.botId)
   // A jump to a message inside the topic (search, a notification) opens the card so the row itself can be reached.
   const holdsFocus = !!focusId && entries.some((e) => e.id === focusId)
   useLayoutEffect(() => {
@@ -76,7 +86,7 @@ export function TopicCard({ item, renderRow, focusId }: { item: TopicItem; rende
   const said = entries.filter((e) => e.kind === 'user' || e.kind === 'agent')
   const faces = new Map<string, ReturnType<typeof authorOf>>()
   for (const e of said) {
-    const who = authorOf(store, e)
+    const who = authorOf(store, e, names)
     if (faces.size < 2 && !faces.has(who.key)) faces.set(who.key, who)
   }
   const latest = said.filter((e) => firstLine(e.data.text)).at(-1)
@@ -99,7 +109,7 @@ export function TopicCard({ item, renderRow, focusId }: { item: TopicItem; rende
               <span className="topic-title">{topic.title}</span>
               <span className="topic-time">{relativeTime.time(newest)}</span>
             </span>
-            {latest ? <span className="topic-line">{`${authorOf(store, latest).name}: ${firstLine(latest.data.text)}`}</span> : null}
+            {latest ? <span className="topic-line">{`${authorOf(store, latest, names).name}: ${firstLine(latest.data.text)}`}</span> : null}
             <span className="topic-meta">
               {said.length === 1 ? '1 message' : `${said.length} messages`}
               {working ? <ThinkingOrb size={12} color="var(--secondary)" /> : null}

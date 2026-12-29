@@ -1,0 +1,17 @@
+/* Another person's message: an agent's header line, then a filled bubble and its files under it, all on the left. */
+.person-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: max(80px, 100% - 40px);
+}
+.bubble.person {
+  background: var(--bubble-agent);
+  color: var(--text);
+  font-size: var(--conversation);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
