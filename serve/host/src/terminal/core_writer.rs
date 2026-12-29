@@ -1056,8 +1056,6 @@ impl CoreWriter {
     /// is gone and the claim still `running`: [`Finished::ReportLost`], and the caller's slow tick sends [`End::Abandoned`] again.
     /// A process that outlives the wait still holds the lock, and the stopped claim leaves the kill to the core.
     pub fn abandon(&self, run: &Running, stub: &dyn WarmStub) -> Finished {
-        #[cfg(test)]
-        gglog(&format!("abandon leader {}", run.pid));
         // Stop first, as a room end does: `end_gone` settles only an `ending` claim (the stop also cancels the turn, not requeued).
         let stopped = self.stop_abandoned(run.claim);
         stub.kill_group();
@@ -1070,13 +1068,17 @@ impl CoreWriter {
 
     /// A process that outlived the kill its session was replaced with (`Rel::Replaced { stop: true }`): the claim is stopped,
     /// which cancels the turn, and the kill is left to the core. No release, and no report naming the process: the lock stays
-    /// with it until it is gone.
+    /// with it until it is gone. The stop's reason is not [`CoreWriter::abandon`]'s, so a log tells the two apart (the core
+    /// only records it; a stop it did not take is sent again as an abandon's).
     pub fn leave_to_core(&self, run: &Running) -> Finished {
-        #[cfg(test)]
-        gglog(&format!("leave_to_core leader {}", run.pid));
+        tracing::warn!(
+            pid = run.pid,
+            claim = run.claim,
+            "core writer: the process outlived the kill; leaving it to the core"
+        );
         strays::forget_turn(run.turn);
-        match self.stop_abandoned(run.claim) {
-            Ok(()) => Finished::Reported,
+        match self.data("hostclaim.stop", &json!({"claimId": run.claim, "reason": "outlived the kill"})) {
+            Ok(_) => Finished::Reported,
             Err(why) => Finished::ReportLost(why),
         }
     }
@@ -1190,18 +1192,6 @@ fn refusal(turn: Option<i64>, v: &Value) -> Begin {
         _ => Dropped::Refused,
     };
     Begin::Dropped { turn, why, said }
-}
-
-/// TEMPORARY diagnostics.
-#[cfg(test)]
-pub(crate) fn gglog(line: &str) {
-    use std::io::Write;
-    let name = std::thread::current().name().unwrap_or_default().to_owned();
-    let line = format!("GGDIAG [{} {name}] {line}\n", std::process::id());
-    eprint!("{line}");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/gg.log") {
-        let _ = f.write_all(line.as_bytes());
-    }
 }
 
 /// How long [`reap_orphan`] waits after each signal for the group to go.

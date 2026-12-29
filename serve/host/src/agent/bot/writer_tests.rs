@@ -284,8 +284,8 @@ impl Rig {
         while !ok(self) {
             assert!(
                 Instant::now() < by,
-                "timed out waiting for {what}; the core was asked: {:?}; the bot said: {:?}; in threads: {:?}",
-                self.w().log,
+                "timed out waiting for {what}; the core was asked: {}; the bot said: {:?}; in threads: {:?}",
+                self.core_asked(),
                 self.texts("a", "notice").into_iter().chain(self.texts("a", "agent")).collect::<Vec<_>>(),
                 self.thread_texts("a")
             );
@@ -301,6 +301,15 @@ impl Rig {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// The calls the core was asked, and why it was asked each stop: the reason tells which path gave a claim up. One
+    /// lock for both, since a second one inside the panic's arguments would hang.
+    fn core_asked(&self) -> String {
+        let w = self.w();
+        let stops: Vec<&serde_json::Value> =
+            w.asked.iter().filter(|(m, _)| m == "hostclaim.stop").map(|(_, p)| &p["reason"]).collect();
+        format!("{:?}; its stops said: {stops:?}", w.log)
     }
 
     /// Every line under `bot`'s main-chat messages: a line said in a thread is in neither of [`Self::texts`].
@@ -1421,10 +1430,6 @@ async fn an_engine_that_reports_no_mode_is_replaced_once_under_the_claim() {
 /// next turn begins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_session_replaced_under_the_claim_stops_with_the_plain_reason() {
-    gg_guest().await;
-}
-
-async fn gg_guest() {
     let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
     let root = a_thread_to_reload(&rig).await;
     let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
@@ -1753,6 +1758,8 @@ actor_test! {
         assert!(group_runs(group), "the case under test");
         assert!(a_lock_is_held(&rig), "the lock was not given back");
         assert_eq!(state, "ending", "the kill is the core's");
+        let outlived = |(m, p): &(String, serde_json::Value)| m == "hostclaim.stop" && p["reason"] == "outlived the kill";
+        assert!(rig.w().asked.iter().any(outlived), "{:?}", rig.w().log);
         assert!(!rig.w().reports.iter().any(|(kind, body)| kind == "exit" && body["pid"] == pid), "{:?}", rig.w().reports);
         assert_eq!(rig.turn_state(501), "cancelled");
         assert!(!rig.noticed("a", "Stopped."), "{:?}", rig.texts("a", "notice"));
@@ -3497,19 +3504,3 @@ mod isolated_wider_tests;
 #[cfg(test)]
 #[path = "writer_sendrec_tests.rs"]
 mod send_record_tests;
-
-macro_rules! gg_copies {
-    ($($m:ident)*) => {$(
-        mod $m {
-            #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-            async fn gg_guest() {
-                super::gg_guest().await;
-            }
-            #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-            async fn gg_engine() {
-                super::replaced_under_the_claim_once(false, "none").await;
-            }
-        }
-    )*};
-}
-gg_copies!(gg000 gg001 gg002 gg003 gg004 gg005 gg006 gg007 gg008 gg009 gg010 gg011 gg012 gg013 gg014 gg015 gg016 gg017 gg018 gg019 gg020 gg021 gg022 gg023 gg024 gg025 gg026 gg027 gg028 gg029 gg030 gg031 gg032 gg033 gg034 gg035 gg036 gg037 gg038 gg039 gg040 gg041 gg042 gg043 gg044 gg045 gg046 gg047 gg048 gg049 gg050 gg051 gg052 gg053 gg054 gg055 gg056 gg057 gg058 gg059 gg060 gg061 gg062 gg063 gg064 gg065 gg066 gg067 gg068 gg069 gg070 gg071 gg072 gg073 gg074 gg075 gg076 gg077 gg078 gg079 gg080 gg081 gg082 gg083 gg084 gg085 gg086 gg087 gg088 gg089 gg090 gg091 gg092 gg093 gg094 gg095 gg096 gg097 gg098 gg099 gg100 gg101 gg102 gg103 gg104 gg105 gg106 gg107 gg108 gg109 gg110 gg111 gg112 gg113 gg114 gg115 gg116 gg117 gg118 gg119 gg120 gg121 gg122 gg123 gg124 gg125 gg126 gg127 gg128 gg129 gg130 gg131 gg132 gg133 gg134 gg135 gg136 gg137 gg138 gg139 gg140 gg141 gg142 gg143 gg144 gg145 gg146 gg147 gg148 gg149 gg150 gg151 gg152 gg153 gg154 gg155 gg156 gg157 gg158 gg159 gg160 gg161 gg162 gg163 gg164 gg165 gg166 gg167 gg168 gg169 gg170 gg171 gg172 gg173 gg174 gg175 gg176 gg177 gg178 gg179 gg180 gg181 gg182 gg183 gg184 gg185 gg186 gg187 gg188 gg189 gg190 gg191 gg192 gg193 gg194 gg195 gg196 gg197 gg198 gg199 gg200 gg201 gg202 gg203 gg204 gg205 gg206 gg207 gg208 gg209 gg210 gg211 gg212 gg213 gg214 gg215 gg216 gg217 gg218 gg219 gg220 gg221 gg222 gg223 gg224 gg225 gg226 gg227 gg228 gg229 gg230 gg231 gg232 gg233 gg234 gg235 gg236 gg237 gg238 gg239 gg240 gg241 gg242 gg243 gg244 gg245 gg246 gg247 gg248 gg249 gg250 gg251 gg252 gg253 gg254 gg255 gg256 gg257 gg258 gg259 gg260 gg261 gg262 gg263 gg264 gg265 gg266 gg267 gg268 gg269 gg270 gg271 gg272 gg273 gg274 gg275 gg276 gg277 gg278 gg279 gg280 gg281 gg282 gg283 gg284 gg285 gg286 gg287 gg288 gg289 gg290 gg291 gg292 gg293 gg294 gg295 gg296 gg297 gg298 gg299 gg300 gg301 gg302 gg303 gg304 gg305 gg306 gg307 gg308 gg309 gg310 gg311 gg312 gg313 gg314 gg315 gg316 gg317 gg318 gg319 gg320 gg321 gg322 gg323 gg324 gg325 gg326 gg327 gg328 gg329 gg330 gg331 gg332 gg333 gg334 gg335 gg336 gg337 gg338 gg339 gg340 gg341 gg342 gg343 gg344 gg345 gg346 gg347 gg348 gg349 gg350 gg351 gg352 gg353 gg354 gg355 gg356 gg357 gg358 gg359 gg360 gg361 gg362 gg363 gg364 gg365 gg366 gg367 gg368 gg369 gg370 gg371 gg372 gg373 gg374 gg375 gg376 gg377 gg378 gg379 gg380 gg381 gg382 gg383 gg384 gg385 gg386 gg387 gg388 gg389 gg390 gg391 gg392 gg393 gg394 gg395 gg396 gg397 gg398 gg399 gg400 gg401 gg402 gg403 gg404 gg405 gg406 gg407 gg408 gg409 gg410 gg411 gg412 gg413 gg414 gg415 gg416 gg417 gg418 gg419 gg420 gg421 gg422 gg423 gg424 gg425 gg426 gg427 gg428 gg429 gg430 gg431 gg432 gg433 gg434 gg435 gg436 gg437 gg438 gg439 gg440 gg441 gg442 gg443 gg444 gg445 gg446 gg447 gg448 gg449 gg450 gg451 gg452 gg453 gg454 gg455 gg456 gg457 gg458 gg459 gg460 gg461 gg462 gg463 gg464 gg465 gg466 gg467 gg468 gg469 gg470 gg471 gg472 gg473 gg474 gg475 gg476 gg477 gg478 gg479 gg480 gg481 gg482 gg483 gg484 gg485 gg486 gg487 gg488 gg489 gg490 gg491 gg492 gg493 gg494 gg495 gg496 gg497 gg498 gg499 gg500 gg501 gg502 gg503 gg504 gg505 gg506 gg507 gg508 gg509 gg510 gg511 gg512 gg513 gg514 gg515 gg516 gg517 gg518 gg519 gg520 gg521 gg522 gg523 gg524 gg525 gg526 gg527 gg528 gg529 gg530 gg531 gg532 gg533 gg534 gg535 gg536 gg537 gg538 gg539 gg540 gg541 gg542 gg543 gg544 gg545 gg546 gg547 gg548 gg549 gg550 gg551 gg552 gg553 gg554 gg555 gg556 gg557 gg558 gg559 gg560 gg561 gg562 gg563 gg564 gg565 gg566 gg567 gg568 gg569 gg570 gg571 gg572 gg573 gg574 gg575 gg576 gg577 gg578 gg579 gg580 gg581 gg582 gg583 gg584 gg585 gg586 gg587 gg588 gg589 gg590 gg591 gg592 gg593 gg594 gg595 gg596 gg597 gg598 gg599);
