@@ -129,6 +129,10 @@ extension AccountStore {
                                                "card": "q1", "agent": "Ada", "state": "waiting", "waitingOn": "jasmine", "reason": "ask"]),
                 entry("notice", ago: 1, data: ["text": "Remy is waiting for the owner to answer a card.", "style": "info", "notice": "roomCardWaiting",
                                                "card": "h1", "agent": "Remy", "state": "waiting", "waitingOn": "owner", "reason": "hold"]),
+                entry("user", ago: 0, data: ["text": "@Ada here is the booth.\nCan the hero open on it?", "status": "sent",
+                                             "sender": ["person": "jasmine", "name": "Jasmine"],
+                                             "prompter": ["kind": "person", "name": "jasmine"],
+                                             "attachments": [store.demoPicture()]]),
             ]
             store.roomStays[id] = [HostContract.RoomPerson(person: "jasmine", joinedGen: 1)]
             // She holds ada (so Ada answers her question) and not remy: the banner names remy alone, as the hold note does.

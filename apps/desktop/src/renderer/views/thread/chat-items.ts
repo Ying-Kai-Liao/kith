@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import type { ChatItem } from './flat-chat'
 import { promptedBy } from './others-run'
+import { personPost, type Viewer } from './person-post'
 
 export { buildChat, stableId, type ChatItem } from './flat-chat'
 
@@ -21,8 +22,8 @@ export function useArrivals(ids: string[], following: boolean): Set<string> {
 }
 
 /** A new row pops in from its bubble's side. */
-export function rowIn(item: ChatItem): string {
-  return item.kind === 'entry' && item.entry.kind === 'user' && promptedBy(item.entry) !== 'other' ? 'row-in mine' : 'row-in'
+export function rowIn(item: ChatItem, viewer: Viewer): string {
+  return item.kind === 'entry' && item.entry.kind === 'user' && !personPost(item.entry, viewer) && promptedBy(item.entry) !== 'other' ? 'row-in mine' : 'row-in'
 }
 
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })

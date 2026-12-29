@@ -107,3 +107,17 @@ test('unanswered runs and wake-ups stay out', () => {
   const wake = entry('w', 'notice', 2, { text: '2 things happened while this session was idle: go on.', style: 'info' })
   assert.deepEqual(buildRoom([unanswered, wake]), [])
 })
+
+const photo = [{ id: 'f1', name: 'photo-1.jpg', size: 367588 }]
+
+test('another person\'s post is a row of its own with what they sent; one run shows their name once', () => {
+  const robin = (id: string, at: number, text: string) =>
+    entry(id, 'user', at, { text, attachments: photo, sender: { person: 'guest-1', name: 'Robin Park' }, prompter: { kind: 'person', name: 'guest-1' } })
+  const rows = buildRoom([robin('a', 1, '@designer'), robin('b', 2, '')]).filter((r) => r.kind === 'person')
+  assert.deepEqual(rows.map((r) => r.kind === 'person' && [r.id, r.person, r.head, r.entry.data.attachments?.length]), [['a', 'guest-1', true, 1], ['b', 'guest-1', false, 1]])
+})
+
+test('a photo-only message of your own or a prompt keeps its attachments', () => {
+  const rows = buildRoom([entry('k', 'user', 1, { attachments: photo }), entry('p', 'user', 2, { attachments: photo, prompter: { kind: 'manager' } })])
+  assert.deepEqual(rows.flatMap((r) => (r.kind === 'kai' || r.kind === 'prompt' ? [[r.kind, r.attachments?.[0]?.id]] : [])), [['kai', 'f1'], ['prompt', 'f1']])
+})

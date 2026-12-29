@@ -1,8 +1,9 @@
-import { isChat, type Entry } from '../../../shared/models.ts'
+import { isChat, type Attachment, type Entry } from '../../../shared/models.ts'
 import type { SendFrom } from '../../../shared/host-contract.gen.ts'
 import { plainFirstLine } from '../../../shared/topics.ts'
 import { botExchange } from './bot-exchange.ts'
 import { classifyPrompt, isWake, type Prompter } from './others-run.ts'
+import { OWNER_VIEW, personPost, type Viewer } from './person-post.ts'
 
 /** The event a topic divider raises to open that topic's room. */
 export const OPEN_ROOM = 'kith:open-room'
@@ -48,13 +49,21 @@ export interface RoomMessage {
 
 type Who = Prompter | { kind: 'bot'; name: string }
 
+/** What a person's line came with; `botId` is where the files are read from. */
+interface Sent {
+  attachments?: Attachment[]
+  botId?: string
+}
+
 export type RoomRow =
   | { kind: 'earlier'; id: string; more: number }
   | { kind: 'day'; id: string; at: number }
   /** What someone else asked, as a PromptLine (v52 `mline`): who, then the text on one line. */
-  | { kind: 'prompt'; id: string; who: Who; text: string; at: number }
+  | ({ kind: 'prompt'; id: string; who: Who; text: string; at: number } & Sent)
   /** One of Kai's own lines. */
-  | { kind: 'kai'; id: string; text: string; at: number }
+  | ({ kind: 'kai'; id: string; text: string; at: number } & Sent)
+  /** Another person's message, whole. `head`: the first of their run, with face and name. */
+  | { kind: 'person'; id: string; entry: Entry; person: string | null; head: boolean; at: number }
   /** Consecutive replies of one agent to one party: one face and name, the time once. */
   | { kind: 'group'; id: string; author: string; to: string | null; at: number; messages: RoomMessage[] }
 
@@ -65,7 +74,11 @@ export type RoomRow =
 interface Said {
   id: string
   at: number
-  body: { kind: 'kai'; text: string } | { kind: 'prompt'; who: Who; text: string } | { kind: 'reply'; author: string; to: string | null; text: string }
+  body:
+    | ({ kind: 'kai'; text: string } & Sent)
+    | ({ kind: 'prompt'; who: Who; text: string } & Sent)
+    | { kind: 'person'; entry: Entry; person: string | null }
+    | { kind: 'reply'; author: string; to: string | null; text: string }
 }
 
 const textOf = (e: Entry) => (e.data.text ?? '').trim()
@@ -85,7 +98,7 @@ export function message(id: string, body: string): RoomMessage {
 }
 
 /** Who each said line is from, with agent-to-agent traffic read as messages with a `→ @to`. */
-function said(entries: Entry[]): Said[] {
+function said(entries: Entry[], viewer: Viewer): Said[] {
   const out: Said[] = []
   // Whoever prompted a thread last: the agent that answers it is answering them.
   const askedBy = new Map<string, string | null>()
@@ -99,19 +112,25 @@ function said(entries: Entry[]): Said[] {
       continue
     }
     const text = textOf(e)
-    if (!text) continue
-    if (e.kind === 'user') {
+    // A person can send files with no words.
+    const sent: Sent = e.kind === 'user' && e.data.attachments?.length ? { attachments: e.data.attachments, botId: e.botId } : {}
+    if (!text && !sent.attachments) continue
+    const post = personPost(e, viewer)
+    if (post) {
+      askedBy.set(thread, null)
+      out.push({ id: e.id, at: e.createdAt, body: { kind: 'person', entry: e, person: post.person } })
+    } else if (e.kind === 'user') {
       const sender = e.data.sender?.botId
       const c = classifyPrompt(e)
       if (sender) {
         askedBy.set(thread, sender)
-        out.push({ id: e.id, at: e.createdAt, body: { kind: 'prompt', who: { kind: 'bot', name: sender }, text } })
+        out.push({ id: e.id, at: e.createdAt, body: { kind: 'prompt', who: { kind: 'bot', name: sender }, text, ...sent } })
       } else if (c.by === 'other') {
         askedBy.set(thread, c.who.kind === 'agent' ? (c.who.name ?? null) : null)
-        out.push({ id: e.id, at: e.createdAt, body: { kind: 'prompt', who: c.who, text } })
+        out.push({ id: e.id, at: e.createdAt, body: { kind: 'prompt', who: c.who, text, ...sent } })
       } else {
         askedBy.set(thread, null)
-        out.push({ id: e.id, at: e.createdAt, body: { kind: 'kai', text } })
+        out.push({ id: e.id, at: e.createdAt, body: { kind: 'kai', text, ...sent } })
       }
     } else if (e.kind === 'agent') {
       out.push({ id: e.id, at: e.createdAt, body: { kind: 'reply', author: e.data.author ?? e.botId, to: askedBy.get(thread) ?? null, text } })
@@ -124,8 +143,8 @@ function said(entries: Entry[]): Said[] {
  * A topic's room as rows, oldest first, opening at the newest: the newest `limit` messages with "Earlier · N more" for
  * the rest, day dividers, prompts as one-line PromptLines, and an agent's consecutive replies under one face and name.
  */
-export function buildRoom(entries: Entry[], limit = ROOM_PAGE): RoomRow[] {
-  const all = said([...entries].sort(byTime))
+export function buildRoom(entries: Entry[], limit = ROOM_PAGE, viewer: Viewer = OWNER_VIEW): RoomRow[] {
+  const all = said([...entries].sort(byTime), viewer)
   const shown = all.slice(Math.max(0, all.length - limit))
   const rows: RoomRow[] = []
   if (shown.length < all.length) rows.push({ kind: 'earlier', id: 'earlier', more: all.length - shown.length })
@@ -144,7 +163,12 @@ export function buildRoom(entries: Entry[], limit = ROOM_PAGE): RoomRow[] {
       continue
     }
     group = null
-    rows.push(b.kind === 'kai' ? { kind: 'kai', id: s.id, text: b.text, at: s.at } : { kind: 'prompt', id: s.id, who: b.who, text: b.text, at: s.at })
+    if (b.kind === 'person') {
+      const last = rows.at(-1)
+      rows.push({ kind: 'person', id: s.id, entry: b.entry, person: b.person, head: !(last?.kind === 'person' && last.person === b.person), at: s.at })
+      continue
+    }
+    rows.push({ ...b, id: s.id, at: s.at })
   }
   return rows
 }

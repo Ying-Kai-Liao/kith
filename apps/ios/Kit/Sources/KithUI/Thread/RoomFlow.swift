@@ -29,7 +29,7 @@ enum RoomRow: Identifiable, Equatable {
     case day(Date)
     /// Someone or something else started this (a manager's brief, a schedule, an agent): who, and the full text.
     case prompt(id: String, who: String, text: String, date: Date)
-    /// Kai's own message.
+    /// A message drawn as in a chat: Kai's own, or another person's.
     case user(Entry)
     case agent(RoomAgentRun)
     /// A question that waits on Kai, or its answered line.
@@ -59,6 +59,8 @@ enum RoomRow: Identifiable, Equatable {
 struct RoomNames {
     var agent: (String) -> String = { $0 }
     var prompters = PromptNames()
+    /// The other person who posted an entry (`BotStore.postingPerson`).
+    var person: (Entry) -> PostingPerson? = { $0.postingPerson(invitee: false, owner: "", known: { _ in nil }) }
 
     /// Who started a prompt, for its line: a routine by its job name.
     func who(_ prompter: EntryPrompter?) -> String {
@@ -74,7 +76,8 @@ struct RoomNames {
         case "manager": return "manager"
         // A routine is not someone to answer to: its run just speaks.
         case "schedule": return nil
-        case "person": return prompters.resolve(prompter) ?? prompter.name
+        // Its `name` is an id: unknown, the reply carries no tag.
+        case "person": return prompters.resolve(prompter)
         default: return nil
         }
     }
@@ -120,7 +123,11 @@ enum RoomFlow {
             case "user":
                 guard e.isChat else { continue }
                 let key = e.threadId ?? e.id
-                if e.promptSource() == .others {
+                if let person = names.person(e) {
+                    answering[key] = person.name
+                    day(e.date)
+                    out.append(.user(e))
+                } else if e.promptSource() == .others {
                     let prompter = e.resolvedPrompter()
                     answering[key] = names.to(prompter)
                     day(e.date)
@@ -149,5 +156,11 @@ enum RoomFlow {
             }
         }
         return out
+    }
+
+    /// Whether a message row shows its face and name: not when it follows one of the same person.
+    static func groupStart(_ entry: Entry, after previous: RoomRow?, invitee: Bool = false) -> Bool {
+        guard case let .user(before)? = previous else { return true }
+        return ThreadFeed.groupKey(before, invitee: invitee) != ThreadFeed.authorKey(entry, invitee: invitee)
     }
 }

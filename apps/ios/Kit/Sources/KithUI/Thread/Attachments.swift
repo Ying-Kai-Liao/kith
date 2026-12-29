@@ -88,22 +88,25 @@ enum AttachmentIcon {
     }
 }
 
-/// Files sent with a message, on the sender's side: images as pictures (tap for full size),
-/// other files as cards.
+/// Files sent with a message: images as pictures (tap for full size), other files as cards.
+/// On the sender's side unless `leading` (another person's message).
 struct AttachmentList: View {
     let attachments: [Attachment]
     let botId: String
+    var leading = false
     @State private var viewing: Attachment?
     @Environment(BotStore.self) private var model
 
+    private var fill: Color { leading ? Palette.bubbleAgent : Palette.bubbleUser }
+
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: leading ? .leading : .trailing, spacing: 4) {
             let images = attachments.filter(\.isImage)
             let grouped = images.count >= 2
             if grouped {
                 ImageGrid(images: images.map { file in
                     GalleryImage(id: file.id, name: file.name) { [model, botId] in await model.attachmentData(file, bot: botId) }
-                }, trailing: true, fill: Palette.bubbleUser)
+                }, trailing: !leading, fill: fill)
             }
             ForEach(grouped ? attachments.filter { !$0.isImage } : attachments) { file in
                 if file.isImage {
@@ -148,7 +151,7 @@ struct AttachmentList: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Palette.bubbleUser, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

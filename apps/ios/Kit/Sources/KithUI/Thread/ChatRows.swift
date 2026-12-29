@@ -58,9 +58,12 @@ struct ChatRow: View {
             // An outside bot someone brought into the room: its own face, name in Inter and the Bot tag.
             RoomBotRow(entry: entry, groupStart: groupStart, lateQuote: lateQuote)
                 .padding(.top, groupStart || entry.data.isLate ? 12 : 4)
-        case "user" where model.myRooms[entry.botId] != nil && entry.data.clientNonce == nil:
-            // In her group the host gives a message's `clientNonce` to its sender alone: one without it is somebody else's.
-            MemberOtherLine(entry: entry).padding(.top, groupStart ? 12 : 4)
+        case "user" where model.postingPerson(of: entry) != nil:
+            // Another person in the room: a message like anyone's, not a line about one.
+            if let person = model.postingPerson(of: entry) {
+                PersonMessageRow(entry: entry, person: person, groupStart: groupStart, reply: reply, makeTopic: topicAction, origin: quoteOrigin)
+                    .padding(.top, groupStart ? 12 : 4)
+            }
         case "user" where entry.promptSource(thread: promptThread) == .others:
             // Someone or something else asked: not the owner's bubble. Who started it leads the line.
             VStack(alignment: .leading, spacing: 4) {
