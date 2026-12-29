@@ -110,38 +110,60 @@ pub(super) fn gone_for(how: Option<Rel>, pid: u32, started: &str) -> bool {
         matches!(kith_kernel::procstart::probe(pid), kith_kernel::procstart::Probe::Gone)
             && (how == Some(Rel::Died) || kith_kernel::procstart::orphan_group(pid, started).is_none())
     };
-    let until = std::time::Instant::now() + DIED_WITHIN;
+    let began = std::time::Instant::now();
+    let until = began + DIED_WITHIN;
+    #[cfg(test)]
+    let mut shots = vec![100u128, 300, 1000];
     while !gone() && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(25));
+        #[cfg(test)]
+        if how == Some(Rel::Replaced { stop: true }) && shots.first().is_some_and(|t| began.elapsed().as_millis() >= *t)
+        {
+            ggdiag(pid, started, &format!("still there at {} ms", shots.remove(0)));
+        }
     }
     let done = gone();
     #[cfg(test)]
-    if !done && how == Some(Rel::Replaced { stop: true }) {
-        ggdiag(pid, started, "at give-up");
-        std::thread::sleep(Duration::from_secs(1));
-        ggdiag(pid, started, "1 s later");
-        std::thread::sleep(Duration::from_secs(5));
-        ggdiag(pid, started, "6 s later");
+    if how == Some(Rel::Replaced { stop: true }) {
+        crate::terminal::core_writer::gglog(&format!(
+            "leader {pid}: gone={done} after {} ms",
+            began.elapsed().as_millis()
+        ));
+        if !done {
+            ggdiag(pid, started, "at give-up");
+            std::thread::sleep(Duration::from_secs(1));
+            ggdiag(pid, started, "1 s later");
+        }
     }
     done
 }
 
-/// TEMPORARY diagnostics: what is in the group when `gone_for` gives up.
+/// TEMPORARY diagnostics: what is in the group.
 #[cfg(test)]
 fn ggdiag(pid: u32, started: &str, when: &str) {
-    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat=,comm=,args="]).output();
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat=,wchan=,args="]).output();
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let rows: Vec<Vec<&str>> =
-        text.lines().map(|l| l.split_whitespace().collect()).filter(|r: &Vec<&str>| r.len() > 4).collect();
-    eprintln!(
-        "GGDIAG {when}: leader {pid} probe {:?} orphan_group {:?}",
+        text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|r| r.len() > 5).collect();
+    crate::terminal::core_writer::gglog(&format!(
+        "{when}: leader {pid} probe {:?} orphan_group {:?}",
         kith_kernel::procstart::probe(pid),
         kith_kernel::procstart::orphan_group(pid, started)
-    );
+    ));
     let want = pid.to_string();
     for r in rows.iter().filter(|r| r[0] == want || r[2] == want) {
-        let parent = rows.iter().find(|p| p[0] == r[1]).map(|p| p[4..].join(" "));
-        eprintln!("GGDIAG {when}: pid ppid pgid stat comm args = {} | parent {parent:?}", r.join(" "));
+        let mut chain = Vec::new();
+        let mut parent = r[1];
+        while let Some(p) = rows.iter().find(|p| p[0] == parent)
+            && chain.len() < 6
+        {
+            chain.push(format!("{} {}", p[0], p[5]));
+            parent = p[1];
+        }
+        crate::terminal::core_writer::gglog(&format!(
+            "{when}: pid ppid pgid stat wchan args = {} | ancestors {chain:?}",
+            r.join(" ")
+        ));
     }
 }
 
