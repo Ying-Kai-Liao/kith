@@ -74,3 +74,6 @@ impl Hub {
         Ok(self.store.bots()?.iter().filter(|b| b.rev > since).map(|b| self.bot_json(b)).collect())
     }
 }
+
+#[cfg(test)]
+mod tests;
