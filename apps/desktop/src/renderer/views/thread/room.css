@@ -151,6 +151,16 @@
   background: var(--hover);
   white-space: pre-wrap;
 }
+.room-person {
+  padding-top: 4px;
+}
+.room-person .bubble {
+  font-size: 14px;
+}
+.room-person time {
+  color: var(--secondary);
+  font-size: 12px;
+}
 .room-group {
   display: flex;
   gap: 8px;

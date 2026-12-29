@@ -45,6 +45,8 @@ import { canUnsend, isOwnMessage, isUnsent, UNSENT_TEXT } from '@shared/room-uns
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
 import { targetsOf } from './task-target'
 import { classifyPrompt, prompterWords } from './others-run'
+import { personName, personPost, viewerOf, type PersonNames } from './person-post'
+import { PersonMessage, usePersonNames } from './PersonMessage'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -90,6 +92,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
   const reply = quote && !chat?.botGuest ? () => { quotesOf(store).set(entry.botId, quote); targetsOf(store).set(entry.botId, taskOf(entry)) } : undefined
   const guestSender = botGuestSender(chat, entry)
   const botPost = entry.kind === 'user' ? botPostOf(chat, entry, guestSender?.name) : null
+  const person = entry.kind === 'user' && !botPost ? personPost(entry, viewerOf(store, entry.botId)) : null
   switch (entry.kind) {
     case 'user':
       if (isUnsent(entry)) return <UnsentRow entry={entry} />
@@ -113,13 +116,34 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
           </VStack>
         )
       }
+      // Another person's message is a whole message on the left: never one line, never on the viewer's side.
+      if (person) {
+        return (
+          <PersonMessage
+            entry={entry}
+            person={person.person}
+            head={groupStart}
+            className={groupStart ? 'chat-row group-start' : 'chat-row'}
+            reactions={reactionPick(store, entry)}
+            items={() => [
+              ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
+              ...(entry.data.text ? [{ title: 'Copy', icon: 'square.on.square', action: () => window.kith.app.copy(entry.data.text!) }] : []),
+            ]}
+          >
+            <HeldSendLine entry={entry} mark />
+            <ReactionsRow entry={entry} />
+            <FollowUpChips entry={entry} />
+            {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
+          </PersonMessage>
+        )
+      }
       // A held message keeps its own row: one line has no room for why it wasn't sent or for Retry.
       if (prompt && !heldSend(entry)) return <PromptRow entry={entry} />
       // Started by a schedule, manager, agent or person (a task's first message, a topic, a group): theirs, on the left, named.
       if (classifyPrompt(entry).by === 'other') {
         return (
           <VStack align="flex-start" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
-            <span className="bot-name">{prompterName(store, entry)}</span>
+            <PrompterName entry={entry} />
             <GuestBotBubble entry={entry} reply={reply} />
             <HeldSendLine entry={entry} mark />
             <ReactionsRow entry={entry} />
@@ -332,19 +356,26 @@ export function TimeSeparator({ date }: { date: number }) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-/** Who sent a prompt that is not Kai's, in words (an agent by its name, a schedule by its job, the others by what they are). */
-function prompterName(store: BotStore, entry: Entry): string {
+/** Who sent a prompt that is not Kai's, in words (an agent or person by name, a schedule by its job, the others by what they are). */
+function prompterName(store: BotStore, entry: Entry, names: PersonNames): string {
   const c = classifyPrompt(entry)
   if (c.by !== 'other') return 'A guest'
-  return prompterWords(c.who, c.who.kind === 'agent' && c.who.name ? store.bots.get(c.who.name)?.name : undefined)
+  const { kind, name } = c.who
+  return prompterWords(c.who, kind === 'agent' && name ? store.bots.get(name)?.name : kind === 'person' ? personName(name ?? '', undefined, names) : undefined)
+}
+
+function PrompterName({ entry }: { entry: Entry }) {
+  const store = useStore()
+  return <span className="bot-name">{prompterName(store, entry, usePersonNames(entry.botId))}</span>
 }
 
 /** What someone else sent, inside an open run: who in bold and what they said, on one line. */
 function PromptRow({ entry }: { entry: Entry }) {
   const store = useStore()
+  const names = usePersonNames(entry.botId)
   return (
     <div className="prompt-row" title={fullDate.format(entry.createdAt)}>
-      <b>{prompterName(store, entry)}</b>
+      <b>{prompterName(store, entry, names)}</b>
       <span>{plainFirstLine(entry.data.text) || 'Sent a message'}</span>
     </div>
   )

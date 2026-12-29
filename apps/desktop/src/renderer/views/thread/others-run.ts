@@ -30,12 +30,12 @@ export function promptedBy(e: Entry): 'mine' | 'other' | 'unknown' {
   return classifyPrompt(e).by
 }
 
-/** Who started a message that is not Kai's, in words: an agent by its name (`agentName`), a schedule by its job. */
-export function prompterWords(who: Prompter, agentName?: string): string {
-  if (who.kind === 'agent') return agentName || 'Another agent'
+/** Who started a message that is not Kai's, in words: an agent or a person by the name looked up (`known`; `who.name` is their id), a schedule by its job. */
+export function prompterWords(who: Prompter, known?: string): string {
+  if (who.kind === 'agent') return known || 'Another agent'
   if (who.kind === 'schedule') return who.name || 'A schedule'
   if (who.kind === 'manager') return 'A flow manager'
-  return who.name || 'A guest'
+  return known || 'A guest'
 }
 
 /** The words of a wake notice (host `cards/resume.rs`, its "[kith wake <run>] " head already stripped). */

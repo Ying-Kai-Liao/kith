@@ -4,6 +4,7 @@ import { foldTopics } from '../../../shared/topics.ts'
 import type { Topic } from '../../../shared/topics.ts'
 import { groupExchanges, type BotExchange } from './bot-exchange.ts'
 import { classifyPrompt, isWake } from './others-run.ts'
+import { OWNER_VIEW, personPost, type Viewer } from './person-post.ts'
 
 export type ChatItem =
   | { id: string; kind: 'separator'; date: number }
@@ -38,7 +39,7 @@ export function flatEntries(entries: Entry[]): Entry[] {
  * Chat-visible entries plus time separators (gaps > 1 h) and author grouping. A bot's messages arrive
  * whole (Grok Bot's `send_message`); what it writes along the way, its tool calls included, never shows. Runs of bot exchanges with one peer become one item.
  */
-export function buildChat(entries: Entry[], endings: Conversation[] = [], fold = true, group = false, titleOf: (topicId: string) => string | undefined = () => undefined): ChatItem[] {
+export function buildChat(entries: Entry[], endings: Conversation[] = [], fold = true, group = false, titleOf: (topicId: string) => string | undefined = () => undefined, viewer: Viewer = OWNER_VIEW): ChatItem[] {
   const out: ChatItem[] = []
   let lastDate: number | null = null
   let lastAuthor: string | null = null
@@ -59,7 +60,7 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
       const newest = members.reduce((m, x) => Math.max(m, x.createdAt), e.createdAt)
       if (lastDate === null || e.createdAt - lastDate > 3_600_000) out.push({ id: `sep-${e.id}`, kind: 'separator', date: e.createdAt })
       out.push({ id: `topicline-${stableId(e)}`, kind: 'topicDivider', topic: e.data.topic!, room: false })
-      out.push({ id: `topic-${stableId(e)}`, kind: 'topic', topic: e.data.topic!, root: e, entries: members, inner: buildChat(members, [], false).filter((i) => i.kind !== 'separator') })
+      out.push({ id: `topic-${stableId(e)}`, kind: 'topic', topic: e.data.topic!, root: e, entries: members, inner: buildChat(members, [], false, false, undefined, viewer).filter((i) => i.kind !== 'separator') })
       lastAuthor = null
       lastDate = newest
       continue
@@ -85,7 +86,8 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
     }
     // In a group each bot is its own author.
     const prompted = e.kind === 'user' ? classifyPrompt(e) : null
-    const author = e.kind === 'user' ? (e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
+    const post = personPost(e, viewer)
+    const author = e.kind === 'user' ? (post ? `person:${post.person ?? ''}` : e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
     out.push({ id, kind: 'entry', entry: e, groupStart: author !== lastAuthor })
     lastAuthor = author === 'user' || e.kind === 'agent' || e.kind === 'user' ? author : null
     lastDate = at
