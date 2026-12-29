@@ -299,13 +299,12 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
     let deny = format!("deny=Read(/{}/private/*.txt)", house.canonicalize().unwrap().display());
     k.auth(&["member", "house", "sam", "preset=guest", &deny]);
 
-    // The kernel makes no temporary folder under a long machine path, so this Mac's folder is a link to a short one.
+    // With `KITH_STATE` given, the state folder is this Mac's folder too. The kernel makes no temporary folder under a long
+    // path there, so it is a link to a short one.
     let short = PathBuf::from(format!("/tmp/k{}", &uuid::Uuid::new_v4().simple().to_string()[..3]));
     std::fs::create_dir_all(&short).unwrap();
-    let config = k.dir.join("user/.config");
-    std::fs::create_dir_all(&config).unwrap();
-    let _ = std::fs::remove_dir_all(config.join("kith"));
-    std::os::unix::fs::symlink(&short, config.join("kith")).unwrap();
+    let _ = std::fs::remove_dir_all(k.dir.join("state"));
+    std::os::unix::fs::symlink(&short, k.dir.join("state")).unwrap();
     TEST_ENV.lock().unwrap().push(("KITH_SERVE_HOME", PathBuf::from("~/serve-data")));
 
     let write = |path: PathBuf| {
@@ -318,13 +317,14 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
         write(house.join("files/people/kim/x.png")),
         write(house.join("files/owner.txt")),
         write(house.join("private/a.txt")),
-        write(short.join("env")),
+        write(k.dir.join("state/secrets/env")),
         write(k.dir.join("user/serve-data/token")),
     ];
     let draft = write(house.join("draft.txt"));
+    let machine = short.canonicalize().unwrap();
     let secrets = crate::cards::resource::Roots {
-        kith: vec![k.dir.join("state").canonicalize().unwrap(), short.canonicalize().unwrap()],
-        whole: vec![k.dir.join("user/serve-data").canonicalize().unwrap()],
+        whole: vec![k.dir.join("user/serve-data").canonicalize().unwrap(), machine.join("secrets")],
+        kith: vec![machine],
         ..Default::default()
     };
 
