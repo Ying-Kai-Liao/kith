@@ -10,8 +10,16 @@ sessions = {}
 def send(value):
     print(json.dumps(value), flush=True)
 
+def say(params, text):
+    send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':params['sessionId'],'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':text}}}})
+
 def prompt(message):
     params = message['params']
+    # A room gives its only agent another turn after its reply. Pass it, as an agent with nothing new to answer does:
+    # otherwise every turn sends the files again until the room's turn budget is spent.
+    if 'No new messages in the room since your last turn.' in params['prompt'][0]['text']:
+        say(params, '(pass)')
+        return {'stopReason':'end_turn'}
     session = sessions[params['sessionId']]
     tool = session['_meta']['claudeCode']['options']['mcpServers']['kith-files']
     with subprocess.Popen([tool['command'], *tool['args']], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=os.environ.copy()) as mcp:
@@ -40,7 +48,7 @@ def prompt(message):
         Path(session['cwd'], 'file-results.json').write_text(json.dumps(results))
         mcp.stdin.close()
     if 'files-only' not in text:
-        send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':params['sessionId'],'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'The files are ready.'}}}})
+        say(params, 'The files are ready.')
     return {'stopReason':'end_turn'}
 
 for line in sys.stdin:

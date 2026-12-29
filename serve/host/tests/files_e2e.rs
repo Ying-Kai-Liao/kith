@@ -277,24 +277,35 @@ async fn a_group_turn_publishes_in_the_room_and_a_routines_run_publishes_nothing
     let results_path = cwd.join("file-results.json");
     let group = host.call("createBot", json!({"name":"Group", "kind":"group", "members":[bot]})).await;
     host.call("send", json!({"botId":group["bot"]["id"],"text":"share-files"})).await;
+    // The count is final only once the room's conversation is over: until then another turn could post more, and a
+    // count seen in passing can be gone before the next look.
+    let mut history = Value::Null;
     let waited = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let history = host.call("history", json!({"botId":group["bot"]["id"]})).await;
-            let files: Vec<_> =
-                history["entries"].as_array().unwrap().iter().filter(|e| e["data"]["files"].is_array()).collect();
-            if files.len() == 4 {
-                let file = files[0];
-                host.call("readFile", json!({"entryId":file["id"],"fileId":file["data"]["files"][0]["id"],"offset":0}))
-                    .await;
+            history = host.call("history", json!({"botId":group["bot"]["id"]})).await;
+            if !history["conversation"].is_null() && history["conversation"]["state"] != "open" {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await;
-    waited.unwrap();
-    host.call("stop", json!({"botId":group["bot"]["id"]})).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let files: Vec<_> =
+        history["entries"].as_array().unwrap().iter().filter(|e| e["data"]["files"].is_array()).collect();
+    let seen = || {
+        format!(
+            "{} file entries; history: {history}; the agent's send_file results: {}{}",
+            files.len(),
+            std::fs::read_to_string(&results_path).unwrap_or_default(),
+            common::host_log_tail(&host.home)
+        )
+    };
+    assert!(waited.is_ok(), "the room never finished: {}", seen());
+    // Ended by the pass, not by a spent budget.
+    assert_eq!(history["conversation"]["endedWhy"], "quiet", "{}", seen());
+    assert_eq!(files.len(), 4, "{}", seen());
+    host.call("readFile", json!({"entryId":files[0]["id"],"fileId":files[0]["data"]["files"][0]["id"],"offset":0}))
+        .await;
     let _ = std::fs::remove_file(&results_path);
     let routine = host
         .call(
