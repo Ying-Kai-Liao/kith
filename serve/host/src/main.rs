@@ -386,6 +386,9 @@ enum McpServer {
         bot: String,
         #[arg(long, default_value_t = service::DEFAULT_PORT)]
         port: u16,
+        /// Offer `send_file` alone: a run for a room with other people.
+        #[arg(long)]
+        send_only: bool,
     },
     /// One connected Composio app, for an agent that was given `composio-<toolkit>`.
     Composio {
@@ -2129,7 +2132,9 @@ async fn main() -> Result<()> {
             println!("Token rotated. Restart the host so local helpers pick it up.");
             Ok(())
         }
-        Sub::Mcp { server: McpServer::Files { bot, port } } => mcp::serve(bot, port, mcp::Server::Files).await,
+        Sub::Mcp { server: McpServer::Files { bot, port, send_only } } => {
+            mcp::serve(bot, port, mcp::Server::Files { send_only }).await
+        }
         Sub::Mcp { server: McpServer::Local { connector, port } } => mcp::serve_local(connector, port).await,
         Sub::Mcp { server: McpServer::Composio { connector, port } } => mcp::serve_composio(connector, port).await,
         Sub::Mcp { server: McpServer::Remote { connector, header_env, header_env_optional, port } } => {

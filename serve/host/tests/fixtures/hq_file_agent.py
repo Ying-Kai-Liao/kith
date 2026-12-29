@@ -17,8 +17,11 @@ def prompt(params):
     session = sessions[params["sessionId"]]
     servers = session["_meta"]["claudeCode"]["options"]["mcpServers"]
     tool = servers["kith-files"]
+    # `send-path` in the folder names another file than `pic.png`.
+    named = Path(session["cwd"], "send-path")
+    path = named.read_text() if named.exists() else "pic.png"
     with subprocess.Popen([tool["command"], *tool["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True, env=os.environ.copy()) as mcp:
+                          stderr=subprocess.DEVNULL, text=True, env={**os.environ, **tool.get("env", {})}) as mcp:
         n = 0
 
         def request(method, arguments):
@@ -30,7 +33,7 @@ def prompt(params):
 
         request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
         names = [t["name"] for t in request("tools/list", {})["tools"]]
-        sent = request("tools/call", {"name": "send_file", "arguments": {"path": "pic.png"}})
+        sent = request("tools/call", {"name": "send_file", "arguments": {"path": path}})
         Path(session["cwd"], "file-results.json").write_text(json.dumps({"tools": names, "sent": sent}))
         mcp.stdin.close()
     send({"method": "session/update", "params": {"sessionId": params["sessionId"], "update": {

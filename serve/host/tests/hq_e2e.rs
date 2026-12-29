@@ -945,6 +945,65 @@ async fn an_hq_agent_shares_an_image_with_the_tool_it_is_given() {
     assert_eq!(shared["data"]["files"][0]["name"], "pic.png");
 }
 
+/// The group turn's `send_file`: in a room of the owner's alone, and in one with a person, whose run is offered nothing
+/// else. An html file from a room makes no Feed page.
+#[tokio::test]
+async fn an_agent_in_a_group_room_sends_a_file_alone_and_with_a_person_in_it() {
+    let home = std::env::temp_dir().join(format!("kith-hq-e2e-{}", uuid::Uuid::new_v4()));
+    let auth = home.join("auth.json").to_string_lossy().into_owned();
+    let s = start_in("hq_file_agent.py", home, &[("KITH_AUTH", &auth), ("STUB_AUTH_ALLOW", "ann")]).await;
+    let house_bot = s.house().await;
+    let house = house_bot["id"].as_str().unwrap().to_owned();
+    let name = house_bot["name"].as_str().unwrap().to_owned();
+    s.host.call("updateBot", json!({"id": house, "tasks": false})).await;
+    let group = s.host.call("createBot", json!({"name": "Room", "kind": "group", "members": [house]})).await;
+    let group = group["bot"]["id"].as_str().unwrap().to_owned();
+    std::fs::write(s.home.join("page.html"), b"<p>hi</p>").unwrap();
+    std::fs::write(s.home.join("send-path"), "page.html").unwrap();
+    let send = |text: String| {
+        let nonce = uuid::Uuid::new_v4().to_string();
+        s.host.call("send", json!({"botId": group, "text": text, "budget": 1, "clientNonce": nonce}))
+    };
+    let files = |e: &Value| e["data"]["files"].is_array();
+    let results = |s: &Setup| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(s.home.join("file-results.json")).unwrap()).unwrap()
+    };
+    let file_messages = |n: usize| {
+        let (s, group) = (&s, group.clone());
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let found = entries(s, &group, files).await;
+                // The results are written after the message is saved.
+                if found.len() >= n && s.home.join("file-results.json").exists() {
+                    return found;
+                }
+                assert!(Instant::now() < deadline, "no file message {n}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    };
+
+    send("send the page".to_owned()).await;
+    let first = file_messages(1).await;
+    settled(&s).await;
+    assert_eq!(first[0]["data"]["files"][0]["name"], "page.html");
+    assert_eq!(first[0]["data"]["author"], house);
+    assert_eq!(results(&s)["tools"], json!(["send_file", "call_person", "request_secret"]), "the owner's run");
+    std::fs::remove_file(s.home.join("file-results.json")).unwrap();
+
+    stay(&s, &group, "ann", 1, None);
+    send(format!("@{name} send it again")).await;
+    file_messages(2).await;
+    settled(&s).await;
+    let got = results(&s);
+    assert_eq!(got["tools"], json!(["send_file"]), "a room person's run: {got}");
+    assert!(got["sent"]["isError"].is_null(), "{got}");
+    let db = rusqlite::Connection::open(s.host.home.join("serve.db")).unwrap();
+    let pages: i64 = db.query_row("SELECT count(*) FROM posts WHERE source_chat = ?1", [&group], |r| r.get(0)).unwrap();
+    assert_eq!(pages, 0, "no Feed post for a room's html");
+}
+
 /// The history's entries of `kind` that `pick` keeps.
 async fn entries(s: &Setup, bot: &str, pick: impl Fn(&Value) -> bool) -> Vec<Value> {
     let history = s.host.call("history", json!({"botId": bot})).await;

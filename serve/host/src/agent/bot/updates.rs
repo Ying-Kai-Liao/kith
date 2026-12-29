@@ -309,8 +309,8 @@ impl Actor {
     ///   command goes outside, so every command ask on a box connection is refused, and so is any other ask but an edit
     ///   (`BOX_CARD_KINDS`): an ask the box doesn't recognise is refused, not carded. Edits and MCP calls keep their card.
     /// - A tool of Kith's own servers that the host put on this connection, which it already scoped, is allowed once with
-    ///   no card, box or not: `kith-files` (an owner launch's, `Launch::with_files_server` replaces any of the agent's by
-    ///   that name) and `kithpermit` only when the lane has the host's (`conn_permit`; `with_permit_entry` drops any
+    ///   no card, box or not: `kith-files` (the host's, `Launch::with_files_server` replaces any of the agent's by
+    ///   that name; a room person's has `send_file` alone) and `kithpermit` only when the lane has the host's (`conn_permit`; `with_permit_entry` drops any
     ///   other by that name). codex-acp marks such an ask `_meta.is_mcp_tool_approval` and the call's `rawInput.server`
     ///   names the server; a granted connector's server is none of these, so it keeps its card.
     fn pre_card(&self, params: &Value) -> Gate {

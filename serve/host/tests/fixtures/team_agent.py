@@ -57,13 +57,17 @@ def prompt(request):
         reply = "reply: group" if last.startswith("User:") else "(pass)"
         if "MENTIONB" in last:
             reply = "@b over to you"
+        # A turn that only sends a file writes nothing.
+        if "SILENT" in text:
+            reply = ""
         # A chatty room never runs dry: every reply carries the marker the next speaker answers.
         if "CHATTY" in room:
             reply = "CHATTY ok"
         # Two chunks, apart: the streamed entry is rewritten before it's final.
-        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply[:3]}})
-        time.sleep(0.4)
-        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply[3:]}})
+        if reply:
+            update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply[:3]}})
+            time.sleep(0.4)
+            update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply[3:]}})
         send({"id": request["id"], "result": {"stopReason": "end_turn"}})
         return
     if cancel.is_set():

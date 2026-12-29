@@ -675,7 +675,7 @@ impl Actor {
         "Could not start routine.".into()
     }
 
-    pub(super) fn complete_group(&mut self, result: Result<Option<String>>) {
+    pub(super) fn complete_group(&mut self, result: Result<Option<crate::chat::group::GroupReply>>) {
         if let Some(turn) = self.active_group.take() {
             let _ = turn.reply.send(result);
         }

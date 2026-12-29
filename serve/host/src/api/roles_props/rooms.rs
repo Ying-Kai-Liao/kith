@@ -298,15 +298,21 @@ impl<'a> World<'a> {
                 let at = self.gens[k % self.gens.len()];
                 let text = self.text();
                 let kind = if user { EntryKind::User } else { EntryKind::Agent };
-                let data = json!({"text": text, "author": "bot", "final": true});
+                let mut data = json!({"text": text, "author": "bot", "final": true});
+                if !user {
+                    data["files"] = stored_file(&room);
+                }
                 let e = self.r.hub.store.insert_entry_from_gen(&Lane::main(&room), kind, 1, &data, 1, at).unwrap();
                 self.keep(e, Some(at));
             }
             Op::Unstamped(user) => {
                 let text = self.text();
                 let kind = if user { EntryKind::User } else { EntryKind::Agent };
-                let e =
-                    self.r.hub.add_entry(&Lane::main(&room), kind, 1, &json!({"text": text, "final": true})).unwrap();
+                let mut data = json!({"text": text, "final": true});
+                if !user {
+                    data["files"] = stored_file(&room);
+                }
+                let e = self.r.hub.add_entry(&Lane::main(&room), kind, 1, &data).unwrap();
                 self.keep(e, None);
             }
             Op::Queue(i) => {
@@ -445,6 +451,18 @@ impl<'a> World<'a> {
             }
             let notices = v_history_notices(&self.person(i, "history", json!({"botId": self.room})).await);
             self.check_pointers(i, notices.as_ref())?;
+            // A line's file opens by the same rule as the line.
+            for l in self.lines.iter().filter(|l| l.entry.data["files"].is_array()) {
+                let b = json!({"entryId": l.entry.id, "fileId": l.entry.data["files"][0]["id"], "offset": 0});
+                let opened = self.person(i, "readFile", b).await.is_ok();
+                let want = self.model[i].seat().is_some_and(|s| l.origin.is_some_and(|g| s <= g));
+                if opened != want {
+                    return Err(fail(format!(
+                        "file of {:?} to {who}: opened {opened}, model {want}",
+                        l.entry.data["text"]
+                    )));
+                }
+            }
             // Every line as a live event, and as a thread reply's lane is the same table, the same rule.
             for l in &self.lines {
                 let ev = json!({"type": "entry", "rev": l.entry.rev, "entry": l.entry});
@@ -477,6 +495,15 @@ impl<'a> World<'a> {
         }
         Ok(())
     }
+}
+
+/// One file in the room's folder, as an agent's line lists it.
+fn stored_file(room: &str) -> Value {
+    let id = uuid::Uuid::new_v4().to_string();
+    let folder = crate::chat::files::root(room);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(&id), b"x").unwrap();
+    json!([{"id": id, "name": "a.txt", "size": 1, "sha256": "x"}])
 }
 
 /// The ids of the notices (the pointers) in a person's history, oldest first; `None` when it was refused.

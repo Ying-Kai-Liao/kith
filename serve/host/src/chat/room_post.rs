@@ -17,6 +17,9 @@
 //! attached to a message they are shown right now, by the same rule as the message. A message's attachments are shown
 //! as `{id, name, size}`, never a path.
 //!
+//! An agent's files (`send_file`) are the `files` of its own message, kept in the room's folder. A person opens one
+//! (`read_file`) only when that message is shown to them right now and lists it; they are shown `{id, name, size, sha256}`.
+//!
 //! Posting is one step with the check (`Hub::commit_room_post`). A new post opens a conversation (`group::start`), which
 //! runs the room-person turns of the agents it @-mentions (`room_turn`).
 
@@ -96,8 +99,20 @@ fn shown_attachments(files: &Value) -> Value {
     Value::Array(kept)
 }
 
+/// The files of an agent's message as a person is shown them: what the apps need to open one, never a path.
+fn shown_files(files: &Value) -> Value {
+    let kept: Vec<Value> = files
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["id"].is_string())
+        .map(|f| json!({"id": f["id"], "name": f["name"], "size": f["size"], "sha256": f["sha256"]}))
+        .collect();
+    Value::Array(kept)
+}
+
 /// An entry's `data` cut to what a person is shown.
-fn shown_data(data: &Value, viewer: &str) -> Value {
+fn shown_data(kind: &str, data: &Value, viewer: &str) -> Value {
     let mut out = Map::new();
     for key in SEEN_DATA {
         // A message id the sender chose is the sender's alone to see.
@@ -112,6 +127,12 @@ fn shown_data(data: &Value, viewer: &str) -> Value {
         data.get("attachments").map(shown_attachments).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
     {
         out.insert("attachments".to_owned(), files);
+    }
+    if kind == "agent"
+        && data["final"] == true
+        && let Some(files) = data.get("files").map(shown_files).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
+    {
+        out.insert("files".to_owned(), files);
     }
     Value::Object(out)
 }
@@ -131,7 +152,8 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
     if let Some(o) = out.as_object_mut() {
         o.remove("topicId");
     }
-    out["data"] = if pointer { room_pointer::person_copy(&e["data"], viewer) } else { shown_data(&e["data"], viewer) };
+    out["data"] =
+        if pointer { room_pointer::person_copy(&e["data"], viewer) } else { shown_data(kind, &e["data"], viewer) };
     Some(out)
 }
 
@@ -146,7 +168,7 @@ fn shown_entries(viewer: &str, entries: &[Entry]) -> Vec<Value> {
             v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
                 room_pointer::person_copy(&e.data, viewer)
             } else {
-                shown_data(&e.data, viewer)
+                shown_data(&e.kind, &e.data, viewer)
             };
             v
         })
@@ -409,6 +431,21 @@ pub async fn read_upload(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     Ok(json!({"data": base64::engine::general_purpose::STANDARD.encode(data), "size": size}))
 }
 
+/// A chunk of a file an agent sent in a room, for `person`: listed by a message of its own that they are shown now
+/// ([`seen_by`]). A page post's files are not listed, so they stay the owner's. Every refusal is in the words of a message
+/// that isn't there.
+pub async fn read_file(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
+    let refused = || anyhow::Error::from(NotAllowed(crate::api::roles::NOT_YOUR_CHAT.to_owned()));
+    let entry = hub.store.entry(b["entryId"].as_str().unwrap_or_default()).ok_or_else(refused)?;
+    let seat = live_seat(&hub.store, person, &entry.bot_id).await.ok_or_else(refused)?;
+    let shown = entry.kind == "agent"
+        && entry.data["final"] == true
+        && seen_by(seat.joined, &entry.kind, hub.store.origin_gen(&entry.id));
+    let meta = entry.data["files"].as_array().and_then(|files| files.iter().find(|f| f["id"] == b["fileId"]));
+    let Some(meta) = meta.filter(|_| shown && is_room(&hub.store, &entry.bot_id)) else { return Err(refused()) };
+    crate::api::files::chunk(&entry.bot_id, meta.clone(), b).await
+}
+
 /// `person` reacts to a message they are shown. The check and the reaction are one step under the membership lock,
 /// so a removal can't fall between them.
 pub async fn react(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
@@ -516,6 +553,7 @@ mod tests {
     fn only_the_listed_fields_of_a_message_are_shown() {
         let data = json!({"text": "hi", "attachments": [{"path": "/x"}], "thread": {"summary": "s"}, "hiddenFrom": ["a"],
             "author": "bot1", "final": true, "status": "sent"});
-        assert_eq!(shown_data(&data, "sam"), json!({"text": "hi", "author": "bot1", "final": true, "status": "sent"}));
+        let shown = json!({"text": "hi", "author": "bot1", "final": true, "status": "sent"});
+        assert_eq!(shown_data("agent", &data, "sam"), shown);
     }
 }
