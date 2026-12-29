@@ -352,7 +352,7 @@ struct Composer: View {
                     }.font(.footnote.weight(.medium)).padding(.horizontal, 16)
                 }
                 if let quote, let replied = model.replyQuotes[botId] {
-                    ReplyQuoteCard(quote: quote, name: model.replyName(of: replied), mine: replied.kind == "user") {
+                    ReplyQuoteCard(quote: quote, name: model.replyName(of: replied), mine: replied.kind == "user" && model.speakerName(of: replied) == nil) {
                         model.replyQuotes[botId] = nil
                     }
                     .padding(.horizontal, 10)

@@ -48,7 +48,7 @@ struct RoomView: View {
     }
 
     private var names: RoomNames {
-        RoomNames(agent: { model.authorName($0) }, prompters: model.promptNames)
+        RoomNames(agent: { model.authorName($0) }, prompters: model.promptNames, person: { model.postingPerson(of: $0) })
     }
 
     var body: some View {
@@ -90,8 +90,11 @@ struct RoomView: View {
                 })
             }
         }
+        var previous: RoomRow?
         for row in rows {
-            out.append(ConversationRow(row.id) { rowView(row) })
+            let before = previous
+            out.append(ConversationRow(row.id) { rowView(row, after: before) })
+            previous = row
         }
         let focus = model.focusEntry.flatMap { $0.chat == topicId ? $0.entry : nil }.flatMap { entry in rows.first { $0.holds(entry: entry) }?.id }
         return ConversationList(rows: out, following: $following, keepPlace: opened.count, focus: focus, focused: {
@@ -117,14 +120,14 @@ struct RoomView: View {
         .accessibilityHint("Shows earlier messages")
     }
 
-    @ViewBuilder private func rowView(_ row: RoomRow) -> some View {
+    @ViewBuilder private func rowView(_ row: RoomRow, after previous: RoomRow?) -> some View {
         switch row {
         case .day(let date):
             TimeSeparator(date: date, dayOnly: true)
         case .prompt(_, let who, let text, _):
             PromptLine(who: who, text: text, lines: nil).padding(.top, 12)
         case .user(let entry):
-            ChatRow(entry: entry, groupStart: true, chat: model.bots[entry.botId])
+            ChatRow(entry: entry, groupStart: RoomFlow.groupStart(entry, after: previous, invitee: model.myRooms[entry.botId] != nil), chat: model.bots[entry.botId])
         case .card(let entry):
             ChatRow(entry: entry, groupStart: false, chat: model.bots[entry.botId]).padding(.top, 8)
         case .agent(let run):

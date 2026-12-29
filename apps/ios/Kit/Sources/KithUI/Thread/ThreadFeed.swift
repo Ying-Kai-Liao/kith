@@ -64,11 +64,24 @@ enum ThreadFeed {
     // MARK: rooms
 
     /// Who wrote an entry, for grouping a run of messages under one name: an outside bot's post is its own author,
-    /// not the owner's (the host stores it as a user entry).
-    static func authorKey(_ e: Entry) -> String {
+    /// not the owner's (the host stores it as a user entry), and so is each person's in a room.
+    /// `invitee`: the reader is a person in somebody else's room, where the nonce marks their own message (pending or
+    /// confirmed) and an entry with neither nonce nor sender is the owner's. The owner's chats never read either.
+    static func authorKey(_ e: Entry, invitee: Bool = false) -> String {
+        if invitee, e.kind == "user", !e.isRoomBotPost {
+            if e.data.clientNonce != nil { return "user" }
+            if e.data.sender == nil { return "person:owner" }
+        }
         if e.isRoomBotPost { return "bot:\(e.data.roomBot?.botId ?? "")" }
+        if e.kind == "user", let person = e.data.sender?.personKey { return "person:\(person)" }
         if e.promptSource() == .others { return "prompt:\(e.resolvedPrompter()?.name ?? e.resolvedPrompter()?.kind ?? "")" }
         return e.kind == "user" ? "user" : e.kind == "agent" ? "agent:\(e.data.author ?? "")" : e.kind
+    }
+
+    /// What the next entry is grouped against; nil when `e` shows no name the next one could sit under.
+    static func groupKey(_ e: Entry, invitee: Bool = false) -> String? {
+        guard e.kind == "user" || e.kind == "agent", !RoomUnsend.isUnsent(e) else { return nil }
+        return authorKey(e, invitee: invitee)
     }
 
     /// Where each ended run's closing line goes: after the last reply of that run that was not late (a late reply
@@ -111,7 +124,7 @@ enum ThreadFeed {
     }
 
     /// Chat-visible replies. Tool calls, thinking and plans never show.
-    static func replies(_ entries: [Entry], separators: Bool = false) -> [Reply] {
+    static func replies(_ entries: [Entry], separators: Bool = false, invitee: Bool = false) -> [Reply] {
         var lastDate: Date?
         var out: [Reply] = []
         var lastAuthor: String?
@@ -125,9 +138,9 @@ enum ThreadFeed {
                 }
                 lastDate = e.date
             }
-            let author = authorKey(e)
+            let author = authorKey(e, invitee: invitee)
             out.append(.entry(e, groupStart: author != lastAuthor))
-            lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
+            lastAuthor = groupKey(e, invitee: invitee)
         }
         return out
     }

@@ -216,15 +216,6 @@ public struct ThreadView: View {
         }
     }
 
-    /// The bot or person a prompter's name (an id) stands for, when this app knows it.
-    func promptName(_ prompter: EntryPrompter) -> String? {
-        guard let id = prompter.name, !id.isEmpty else { return nil }
-        switch prompter.kind {
-        case "agent": return model.bots[id] == nil ? nil : model.authorName(id)
-        default: return nil
-        }
-    }
-
     /// The folded topic: its card, and when opened the entries it holds as ordinary chat rows.
     func topicRow(_ group: TopicGroup) -> some View {
         let open = isOpen(group)
@@ -241,7 +232,7 @@ public struct ThreadView: View {
 
     /// The folded entries as ordinary chat rows (no time separators: the room's own flow carries them).
     private func openRows(_ group: TopicGroup) -> [ChatItem] {
-        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false).filter {
+        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false, invitee: model.myRooms[botId] != nil).filter {
             if case .separator = $0.kind { return false }
             return true
         }
@@ -450,7 +441,8 @@ struct ChatItem: Identifiable {
     /// `groupingExchanges` builds the main chat, which is flat: every thread's replies are
     /// interleaved with the chat's own messages by time (the host keeps its task and thread model; this is only how
     /// it is shown). Pass all of the chat's entries, threads included.
-    static func build(_ allEntries: [Entry], groupingExchanges: Bool = false, foldingTopics: Bool = true) -> [ChatItem] {
+    static func build(_ allEntries: [Entry], groupingExchanges: Bool = false, foldingTopics: Bool = true,
+                      invitee: Bool = false) -> [ChatItem] {
         // A wake-up is not part of the conversation: nothing shows it.
         let allEntries = allEntries.contains(where: WakeUp.isWake) ? allEntries.filter { !WakeUp.isWake($0) } : allEntries
         // A topic's entries leave the flat view; its card stands where the topic starts.
@@ -487,9 +479,9 @@ struct ChatItem: Identifiable {
                 lastAuthor = nil
             case .entry(let e):
                 // In a group each bot is its own author.
-                let author = ThreadFeed.authorKey(e)
+                let author = ThreadFeed.authorKey(e, invitee: invitee)
                 out.append(ChatItem(id: id, kind: .entry(e, groupStart: author != lastAuthor)))
-                lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
+                lastAuthor = ThreadFeed.groupKey(e, invitee: invitee)
             }
         }
         return out
@@ -654,7 +646,8 @@ extension ThreadView {
         // Only the owner's own 1:1 chat is the clean one: a group, a guest chat and a member's view never carry who
         // prompted, or what the host files in a room.
         let ownerChat = model.isOwner && bot.map { !$0.isGroup && $0.botGuest == nil } == true
-        var items = ChatItem.build(ownerChat ? MainChat.visible(model.allEntries(botId)) : model.allEntries(botId), groupingExchanges: true)
+        var items = ChatItem.build(ownerChat ? MainChat.visible(model.allEntries(botId)) : model.allEntries(botId), groupingExchanges: true,
+                                   invitee: model.myRooms[botId] != nil)
         if ownerChat {
             items = TopicDivider.insert(into: TopicDivider.insert(into: items), titles: { model.work.items[$0]?.title })
         }

@@ -273,6 +273,8 @@ public struct EntryRoutine: Codable, Hashable, Sendable {
 
 public struct EntrySender: Codable, Hashable, Sendable {
     public var botId: String?
+    /// The person who posted into a group room (host `room_post.rs`); nil on a bot's post and from an older host.
+    public var person: String?
     public var name: String?
     /// The person speaking through the bot, when it says.
     public var speaker: String?
