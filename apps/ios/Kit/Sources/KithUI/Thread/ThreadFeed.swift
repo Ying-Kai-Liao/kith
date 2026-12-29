@@ -64,11 +64,20 @@ enum ThreadFeed {
     // MARK: rooms
 
     /// Who wrote an entry, for grouping a run of messages under one name: an outside bot's post is its own author,
-    /// not the owner's (the host stores it as a user entry).
+    /// not the owner's (the host stores it as a user entry), and so is each person's in a room.
     static func authorKey(_ e: Entry) -> String {
         if e.isRoomBotPost { return "bot:\(e.data.roomBot?.botId ?? "")" }
+        if e.kind == "user", let person = e.data.sender?.personKey { return "person:\(person)" }
         if e.promptSource() == .others { return "prompt:\(e.resolvedPrompter()?.name ?? e.resolvedPrompter()?.kind ?? "")" }
-        return e.kind == "user" ? "user" : e.kind == "agent" ? "agent:\(e.data.author ?? "")" : e.kind
+        // No nonce and no sender: in an invited person's room that is the owner, never the reader's own message.
+        if e.kind == "user" { return e.data.clientNonce == nil ? "user:unsigned" : "user" }
+        return e.kind == "agent" ? "agent:\(e.data.author ?? "")" : e.kind
+    }
+
+    /// What the next entry is grouped against; nil when `e` shows no name the next one could sit under.
+    static func groupKey(_ e: Entry) -> String? {
+        guard e.kind == "user" || e.kind == "agent", !RoomUnsend.isUnsent(e) else { return nil }
+        return authorKey(e)
     }
 
     /// Where each ended run's closing line goes: after the last reply of that run that was not late (a late reply
@@ -127,7 +136,7 @@ enum ThreadFeed {
             }
             let author = authorKey(e)
             out.append(.entry(e, groupStart: author != lastAuthor))
-            lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
+            lastAuthor = groupKey(e)
         }
         return out
     }

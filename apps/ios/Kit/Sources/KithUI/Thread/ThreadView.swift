@@ -216,15 +216,6 @@ public struct ThreadView: View {
         }
     }
 
-    /// The bot or person a prompter's name (an id) stands for, when this app knows it.
-    func promptName(_ prompter: EntryPrompter) -> String? {
-        guard let id = prompter.name, !id.isEmpty else { return nil }
-        switch prompter.kind {
-        case "agent": return model.bots[id] == nil ? nil : model.authorName(id)
-        default: return nil
-        }
-    }
-
     /// The folded topic: its card, and when opened the entries it holds as ordinary chat rows.
     func topicRow(_ group: TopicGroup) -> some View {
         let open = isOpen(group)
@@ -489,7 +480,7 @@ struct ChatItem: Identifiable {
                 // In a group each bot is its own author.
                 let author = ThreadFeed.authorKey(e)
                 out.append(ChatItem(id: id, kind: .entry(e, groupStart: author != lastAuthor)))
-                lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
+                lastAuthor = ThreadFeed.groupKey(e)
             }
         }
         return out

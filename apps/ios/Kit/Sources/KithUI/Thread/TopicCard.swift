@@ -117,7 +117,7 @@ struct TopicCard: View {
     /// "designer: Safe enough at 0.85." The owner's own words carry "You".
     private func latest(_ summary: TopicSummary) -> String {
         guard let e = summary.latest else { return summary.latestLine }
-        let name = TopicLatest.name(e, prompters: model.promptNames) ?? agent(of: e)?.name ?? "Agent"
+        let name = TopicLatest.name(e, prompters: model.promptNames, speaker: model.speakerName(of: e)) ?? agent(of: e)?.name ?? "Agent"
         return "\(name): \(summary.latestLine)"
     }
 }
