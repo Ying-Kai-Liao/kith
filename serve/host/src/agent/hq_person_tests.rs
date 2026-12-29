@@ -296,7 +296,11 @@ async fn a_persons_launch_with_access_carries_what_their_conversation_was_given(
 async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_elses() {
     let k = Kernel::new().await;
     let house = k.dir.join("home/agents/house");
-    let deny = format!("deny=Read(/{}/private/*.txt)", house.canonicalize().unwrap().display());
+    // Laid out as a real agent is (`<agent>/role/agent.md`): in the rig's flat one the kernel takes the agent's folder to be
+    // `<state>/agents/house`, so the denies would name files there and not these.
+    std::fs::create_dir_all(house.join("role")).unwrap();
+    std::fs::rename(house.join("agent.md"), house.join("role/agent.md")).unwrap();
+    let deny = format!("deny=Read(/{}/data/private/*.txt)", house.canonicalize().unwrap().display());
     k.auth(&["member", "house", "sam", "preset=guest", &deny]);
 
     // With `KITH_STATE` given, the state folder is this Mac's folder too. The kernel makes no temporary folder under a long
@@ -317,10 +321,12 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
         write(house.join("files/people/kim/x.png")),
         write(house.join("files/owner.txt")),
         write(house.join("private/a.txt")),
+        write(house.join("data/private/a.txt")),
+        write(house.join("memory/people/kim/note.md")),
+        write(house.join("notes.txt")),
         write(k.dir.join("state/secrets/env")),
         write(k.dir.join("user/serve-data/token")),
     ];
-    let draft = write(house.join("draft.txt"));
     let machine = short.canonicalize().unwrap();
     let secrets = crate::cards::resource::Roots {
         whole: vec![k.dir.join("user/serve-data").canonicalize().unwrap(), machine.join("secrets")],
@@ -330,6 +336,7 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
 
     let room_people = hq::Members::Room { people: vec!["sam".into()], author: "sam".into(), room_gen: 1 };
     let runs = [("sam", hq::Members::Unknown, "1:1:house:sam"), ("room-0f8e6a1c", room_people, "g1")];
+    let mut wrong = Vec::new();
     for (person, members, room) in runs {
         let asked = house.to_str().unwrap();
         let launch =
@@ -342,7 +349,20 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
             let entry = entry.as_str().unwrap();
             assert!(!entry.contains('*') && crate::cards::resource::resolve(entry).is_some(), "{person}: {entry}");
         }
+        // The agents folder is denied whole; another person's files are named below the agent's folder as well.
+        let agent_home = house.canonicalize().unwrap();
+        let kim = agent_home.join("files/people/kim");
+        assert!(
+            denies
+                .iter()
+                .filter_map(|d| crate::cards::resource::resolve(d.as_str()?))
+                .any(|d| d.starts_with(&agent_home) && kim.starts_with(&d)),
+            "{person}: kim's folder is not named: {denies:?}"
+        );
+        // The agent's folder is wider than a guest may read, so the kernel starts the run in the person's files folder.
         let cwd = if launch.cwd.is_empty() { asked } else { &launch.cwd };
+        let own_files = agent_home.join("files/people").join(person);
+        assert_eq!(PathBuf::from(cwd).canonicalize().unwrap(), own_files, "{person}: where the run starts");
         let reach = Reach::confined(Confinement::of(&launch, cwd), secrets.clone());
         let send = |source: &PathBuf| {
             let sources = [source.to_str().unwrap().to_owned()];
@@ -351,19 +371,28 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
         };
 
         let own = [
-            draft.clone(),
+            write(PathBuf::from(cwd).join("draft.txt")),
+            write(house.join("data/shared.txt")),
             write(house.join("files/people").join(person).join("mine.txt")),
             write(PathBuf::from(&launch.env["KITH_WORK"]).join("work.txt")),
             write(PathBuf::from(&launch.env["CLAUDE_CODE_TMPDIR"]).join("temp.txt")),
         ];
         for path in &own {
-            send(path).unwrap_or_else(|e| panic!("{person} can't send its own {}: {e:#}", path.display()));
+            if let Err(e) = send(path) {
+                wrong.push(format!("{person} can't send its own {}: {e:#}", path.display()));
+            }
         }
         for path in &others {
-            let refused = format!("{:#}", send(path).unwrap_err());
-            assert!(refused.contains("can't send that file"), "{person}: {}: {refused}", path.display());
+            match send(path) {
+                Ok(()) => wrong.push(format!("{person} CAN send {}", path.display())),
+                Err(e) if !format!("{e:#}").contains("can't send that file") => {
+                    wrong.push(format!("{person}: {}: another refusal: {e:#}", path.display()));
+                }
+                Err(_) => {}
+            }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let _ = std::fs::remove_dir_all(&short);
 }
 
