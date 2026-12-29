@@ -10,6 +10,7 @@ import { useStore } from '../../store/context'
 import { useModel } from '../../lib/observable'
 import { peopleFor } from '../../store/people-store'
 import { roomPeopleFor } from '../../store/room-people-store'
+import { answeredBy } from './person-post'
 import { useRoomFacts } from './room-facts'
 import './room-people.css'
 
@@ -54,8 +55,7 @@ export function UnansweredLine({ entry }: { entry: Entry }) {
   const store = useStore()
   const list = store.allEntries(entry.botId)
   const at = list.findIndex((e) => e.id === entry.id)
-  // The message it answers is the newest of the viewer's own above it (the host names none).
-  const own = list.slice(0, Math.max(at, 0)).reverse().find((e) => e.kind === 'user' && !e.data.sender && !e.data.hiddenFrom?.length && e.data.status !== 'cancelled')
+  const own = answeredBy(list.slice(0, Math.max(at, 0)), store.myRooms.has(entry.botId))
   const agent = store.bots.get(entry.data.author ?? '')
   return (
     <HStack gap={8} className="room-unanswered chat-row">

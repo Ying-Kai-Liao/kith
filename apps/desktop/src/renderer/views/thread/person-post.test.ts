@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
 import { buildChat } from './flat-chat.ts'
-import { personName, personPost, type PersonNames, type Viewer } from './person-post.ts'
+import { answeredBy, personName, personPost, type PersonNames, type Viewer } from './person-post.ts'
 
 const entry = (id: string, at: number, data: Entry['data']): Entry =>
   ({ id, seq: at, botId: 'g', threadId: null, rev: 1, kind: 'user', turn: 1, data, createdAt: at * 1000, updatedAt: 0 })
@@ -64,4 +64,11 @@ test('one person\'s run shows its head once; two people and the owner never shar
   ]
   assert.deepEqual(heads(seen, MEMBER), [true, true, true, true, true])
   assert.deepEqual(heads([entry('a', 1, { text: 'one' }), entry('b', 2, { text: 'two' })], MEMBER), [true, false])
+})
+
+test('"Send again" takes the viewer\'s own last line, not one that came after from someone else', () => {
+  const above = [entry('a', 1, { text: 'mine', clientNonce: 'n' }), entry('b', 2, { text: 'from the owner' }), entry('c', 3, robin)]
+  assert.equal(answeredBy(above, true)?.id, 'a')
+  assert.equal(answeredBy(above, false)?.id, 'b')
+  assert.equal(answeredBy([entry('s', 1, { text: 'run', prompter: { kind: 'schedule', name: 'nightly' } })], false), undefined)
 })

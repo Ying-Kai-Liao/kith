@@ -29,6 +29,11 @@ export function personPost(e: Entry, viewer: Viewer): PersonPost | null {
   return viewer.member && classifyPrompt(e).by !== 'other' ? { person: null } : null
 }
 
+/** The message an unanswered line answers: the newest of the viewer's own above it (the host names none). */
+export function answeredBy(above: Entry[], member: boolean): Entry | undefined {
+  return [...above].reverse().find((e) => e.kind === 'user' && isOwnMessage(e, member) && !e.data.hiddenFrom?.length && e.data.status !== 'cancelled')
+}
+
 export interface PersonNames {
   /** The name the store has for a person, if any. */
   known: (person: string) => string | undefined
