@@ -37,8 +37,7 @@ struct HomeFeedStack: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // The box's + and call, staged the way Crew's dock stages them.
     @State private var files: [OutgoingFile] = []
-    @State private var pickingPhotos = false
-    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var photoPicker = PhotoPickerPresenter()
     @State private var pickingFiles = false
     @State private var pickingCamera = false
     @State private var picking: AgentPick?
@@ -136,7 +135,7 @@ struct HomeFeedStack: View {
                 withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { files.removeAll { $0.id == file.id } }
             }),
             onCall: { call(store) },
-            onPhotos: { pickingPhotos = true },
+            onPhotos: { photoPicker.open() },
             onCamera: { if CameraPicker.isAvailable { pickingCamera = true } else { accounts.lastError = "This device has no camera." } },
             onFiles: { pickingFiles = true },
             onSent: { chat in
@@ -168,7 +167,7 @@ struct HomeFeedStack: View {
 
     private var feedSheets: FeedSheets {
         FeedSheets(
-            picking: $picking, calling: $calling, pickingPhotos: $pickingPhotos, photoItems: $photoItems,
+            picking: $picking, calling: $calling, photoPicker: photoPicker,
             pickingFiles: $pickingFiles, pickingCamera: $pickingCamera,
             choices: {
                 guard let store = feedStore else { return [] }
@@ -199,8 +198,7 @@ private struct FeedSheets: ViewModifier {
     @Environment(AccountStore.self) private var accounts
     @Binding var picking: AgentPick?
     @Binding var calling: BotListView.CallTarget?
-    @Binding var pickingPhotos: Bool
-    @Binding var photoItems: [PhotosPickerItem]
+    let photoPicker: PhotoPickerPresenter
     @Binding var pickingFiles: Bool
     @Binding var pickingCamera: Bool
     let choices: () -> [PickAgentSheet.Choice]
@@ -214,12 +212,7 @@ private struct FeedSheets: ViewModifier {
             .fullScreenCover(item: $calling) { target in
                 HomeCallCover(store: target.store, botId: target.botId) { calling = nil }
             }
-            .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .images)
-            .onChange(of: photoItems) { _, items in
-                guard !items.isEmpty else { return }
-                photoItems = []
-                addPhotos(items)
-            }
+            .attachmentPhotoPicker(photoPicker, onPick: addPhotos)
             // Only one file importer may be presented in the stack: while a chat is pushed, its composer's must be it.
             .background {
                 if accounts.selection == nil {

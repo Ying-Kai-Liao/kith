@@ -61,8 +61,7 @@ struct BotListView: View {
     // The dock.
     @State private var query = DemoScreens.query
     @State private var files: [OutgoingFile] = []
-    @State private var pickingPhotos = false
-    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var photoPicker = PhotoPickerPresenter()
     @State private var pickingFiles = false
     @State private var pickingCamera = false
     @State private var picking: AgentPick?
@@ -309,7 +308,7 @@ struct BotListView: View {
             editing: $editing, editingGroup: $editingGroup, confirmDelete: $confirmDelete, newChat: $newChat,
             botSheet: $botSheet, sharingAgent: $sharingAgent, personTarget: $personTarget, crewPeople: crewPeople,
             crewShown: tab == .crew, allStores: allStores, query: $query, files: $files, picking: $picking, calling: $calling,
-            pickingPhotos: $pickingPhotos, photoItems: $photoItems, pickingFiles: $pickingFiles, pickingCamera: $pickingCamera,
+            photoPicker: photoPicker, pickingFiles: $pickingFiles, pickingCamera: $pickingCamera,
             pickChoices: pickChoices(for:), addPhotos: addPhotos, addFiles: addFiles, addCamera: { append(HomeAttachments.photos([$0])) }))
     }
 
@@ -865,7 +864,7 @@ struct BotListView: View {
                  },
                  onMic: { dictation.toggle(current: query) { query = $0 } },
                  onCall: { call() },
-                 onPhotos: { pickingPhotos = true },
+                 onPhotos: { photoPicker.open() },
                  onCamera: { if CameraPicker.isAvailable { pickingCamera = true } else { accounts.lastError = "This device has no camera." } },
                  onFiles: { pickingFiles = true },
                  sendStyle: opens ? .open : .word, micListening: dictation.listening,
@@ -996,8 +995,7 @@ private struct HomeSheets: ViewModifier {
     @Binding var files: [OutgoingFile]
     @Binding var picking: AgentPick?
     @Binding var calling: BotListView.CallTarget?
-    @Binding var pickingPhotos: Bool
-    @Binding var photoItems: [PhotosPickerItem]
+    let photoPicker: PhotoPickerPresenter
     @Binding var pickingFiles: Bool
     @Binding var pickingCamera: Bool
     let pickChoices: (AgentPick) -> [PickAgentSheet.Choice]
@@ -1057,12 +1055,7 @@ private struct HomeSheets: ViewModifier {
                     if let item { accounts.store(for: item.ref.computerId)?.delete(item.bot) }
                 }]
             }
-            .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .images)
-            .onChange(of: photoItems) { _, items in
-                guard !items.isEmpty else { return }
-                photoItems = []
-                addPhotos(items)
-            }
+            .attachmentPhotoPicker(photoPicker, onPick: addPhotos)
             // SwiftUI presents only one file importer in the stack: while a chat is pushed over Crew, its composer's
             // must be the only one, or + → Files there does nothing.
             .background {

@@ -35,9 +35,9 @@ struct Composer: View {
     /// Files going out with the next message.
     @State private var files: [OutgoingFile] = []
     @State private var pickingFiles = false
-    @State private var pickingPhotos = false
+    @State private var photoPicker = PhotoPickerPresenter()
     @State private var pickingCamera = false
-    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var paste = PasteAvailability()
     @FocusState private var focused: Bool
     @State private var dictation = Dictation()
     /// The box when dictation started; the words heard go after it.
@@ -211,7 +211,7 @@ struct Composer: View {
                      dictation.stop()
                      onCall?()
                  },
-                 onPhotos: { pickingPhotos = true },
+                 onPhotos: { photoPicker.open() },
                  onCamera: {
                      if ChatCameraPicker.isAvailable { pickingCamera = true } else { model.lastError = "This device has no camera." }
                  },
@@ -241,16 +241,12 @@ struct Composer: View {
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { add(urls) }
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+        .attachmentPhotoPicker(photoPicker) { items in Task { await addPhotos(items) } }
+        .tracksPaste(paste)
         // Replying to a message puts the cursor in the box.
         .onChange(of: model.replyQuotes[botId]?.id) { _, id in if id != nil { focused = true } }
         // A task's Reply or a take-over picks where the message goes: the cursor follows, as on the Mac.
         .onChange(of: model.taskTargets[botId]) { _, target in if target != nil { focused = true } }
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
-            photoItems = []
-            Task { await addPhotos(items) }
-        }
         .fullScreenCover(isPresented: $pickingCamera) {
             ChatCameraPicker { data in append(HomeAttachments.photos([data])) }.ignoresSafeArea()
         }
@@ -333,7 +329,7 @@ struct Composer: View {
     private var extraActions: [ChatDockAction] {
         guard canAttach else { return [] }
         var items: [ChatDockAction] = []
-        if UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs {
+        if paste.available {
             items.append(ChatDockAction("Paste", systemImage: "doc.on.clipboard") { pasteFiles() })
         }
         return items
