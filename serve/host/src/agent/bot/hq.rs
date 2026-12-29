@@ -829,7 +829,7 @@ impl Actor {
             // room as it is by now).
             let room_files = match person.as_deref() {
                 Some(p) if self.memory_room().is_none() => hq::chat_files(&self.hub.store, &self.cfg.id, p),
-                Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref()),
+                Some(_) => hq::room_files(&self.hub.store, self.turn_basis.as_ref(), &self.cfg.id),
                 None => Vec::new(),
             };
             match hq::launch(

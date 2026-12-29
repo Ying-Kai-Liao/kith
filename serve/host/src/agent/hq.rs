@@ -1149,12 +1149,12 @@ pub struct RoomFiles {
 /// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
 /// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
 /// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
-/// them. Nothing without a room-level basis.
-pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
+/// them. Nothing without a room-level basis. `agent` is the bot that runs: files only on messages held from it stay closed.
+pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>, agent: &str) -> RoomFiles {
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return RoomFiles::default() };
-    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
+    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen, agent))
 }
 
 /// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
@@ -1195,8 +1195,8 @@ fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
 }
 
 /// The folders the launch names ([`split_room_files`]).
-pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
-    split_room_files(store, basis).open
+pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>, agent: &str) -> Vec<PathBuf> {
+    split_room_files(store, basis, agent).open
 }
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in

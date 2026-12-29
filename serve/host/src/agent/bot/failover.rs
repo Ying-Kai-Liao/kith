@@ -163,7 +163,10 @@ impl Actor {
         let lines = entries(&readable);
         // Files named as the room's prompt names them: one the person was not given a path to stays without it.
         let too_old: std::collections::HashSet<std::path::PathBuf> =
-            crate::agent::hq::split_room_files(&self.hub.store, Some(basis)).too_old.into_iter().collect();
+            crate::agent::hq::split_room_files(&self.hub.store, Some(basis), &self.cfg.id)
+                .too_old
+                .into_iter()
+                .collect();
         Some(self.quote(&lines, |e| {
             acp::truncate(&crate::chat::group::line(&self.hub, &room, e, &self.cfg, &too_old), PREFACE_QUOTE)
         }))

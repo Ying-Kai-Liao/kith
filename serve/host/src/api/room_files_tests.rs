@@ -185,7 +185,7 @@ async fn leaving_or_a_revoke_closes_uploads_and_files_at_once() {
 /// The upload folders a launch names for a room turn of Sam's room whose newest join is `floor` and whose gen is `upto`.
 fn launch_folders(r: &Rig, room: &str, floor: i64, upto: i64) -> Vec<std::path::PathBuf> {
     let basis = RoomBasis { room: room.to_owned(), people: vec!["sam".into()], room_gen: upto, join_gen: floor, floor };
-    hq::room_files(&r.hub.store, Some(&basis))
+    hq::room_files(&r.hub.store, Some(&basis), "house")
 }
 
 /// A message of the owner's in `room`, stamped `origin`, with the attachments `ids`.
@@ -249,11 +249,20 @@ async fn a_launch_names_no_link_at_most_the_newest_folders_and_nothing_without_a
     let want: Vec<_> = ids.iter().rev().take(hq::ROOM_FILES_MAX).map(|id| root(&r, &room).join(id)).collect();
     assert_eq!(named, want);
 
-    assert!(hq::room_files(&r.hub.store, None).is_empty(), "no basis");
+    assert!(hq::room_files(&r.hub.store, None, "house").is_empty(), "no basis");
     let owner_level = RoomBasis::of(&room, vec![], joined, &[]);
-    assert!(hq::room_files(&r.hub.store, Some(&owner_level)).is_empty(), "nobody in the room");
+    assert!(hq::room_files(&r.hub.store, Some(&owner_level), "house").is_empty(), "nobody in the room");
     // The basis the turn itself reads.
-    assert_eq!(hq::room_files(&r.hub.store, Some(&RoomBasis::read(&r.hub.store, &room))), want);
+    let basis = RoomBasis::read(&r.hub.store, &room);
+    assert_eq!(hq::room_files(&r.hub.store, Some(&basis), "house"), want);
+
+    // The oldest file's message is held from `coder`: it is not named to it as too old either.
+    let lines = r.hub.store.messages_after(&Lane::main(&room), 0, 1000).unwrap();
+    let mut oldest = lines.into_iter().find(|e| e.data["attachments"][0]["id"] == ids[0].as_str()).unwrap();
+    oldest.data["heldFor"] = json!(["coder"]);
+    r.hub.set_entry(&oldest.id, &oldest.data);
+    assert_eq!(hq::split_room_files(&r.hub.store, Some(&basis), "coder").too_old, [] as [std::path::PathBuf; 0]);
+    assert_eq!(hq::split_room_files(&r.hub.store, Some(&basis), "house").too_old, vec![root(&r, &room).join(&ids[0])]);
 }
 
 /// A message in `lane` with the attachments `ids` and no gen, as a 1:1's entries are.
