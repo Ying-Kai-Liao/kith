@@ -100,7 +100,11 @@ private func who(_ e: Entry, invitee: Bool = false, known: String? = nil) -> Pos
 }
 
 @MainActor @Test func aQuoteNamesThePersonOrTheBotThatWroteIt() {
-    let store = BotStore()
+    let suite = "PersonPostTests.\(UUID().uuidString)"
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let store = BotStore(computer: Computer(id: UUID().uuidString, name: "Mac", signKey: "test"),
+                         storage: SharedStore.Context(accountID: UUID().uuidString, suite: suite)) { FakeRemote(.connecting) }
+    defer { store.retire() }
     #expect(store.replyName(of: entry(sender: robin, prompter: asked)) == "Robin Park")
     #expect(store.replyName(of: entry(sender: #"{"botId":"bg1","name":"Grok"}"#)) == "Grok")
     #expect(store.replyName(of: entry(nonce: "n1")) == "You")
