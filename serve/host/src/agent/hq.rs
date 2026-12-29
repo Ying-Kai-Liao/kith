@@ -977,7 +977,7 @@ async fn launch_text(
 ///
 /// `engine`: the engine, model and effort a quick chat's thread was started with; None for every other launch.
 ///
-/// `room_files`: the upload folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
+/// `room_files`: the file folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
 /// chat ([`chat_files`]); empty for every other run.
 ///
 /// `room_projects`: [`room_projects`] for a group room with people, so the kernel loads a project's own files (codebase
@@ -1015,7 +1015,7 @@ pub async fn launch(
     if let Some(projects) = room_projects {
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
-    // The upload folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
+    // The file folders a boxed run (a person's) may read in its room: the kernel opens just these, never for writing
     // (core/kernel launch settings, `room_files_dirs` and `chat_files_dirs`).
     let own_chat = room == room_of(agent, person, None);
     if !room_files.is_empty() {
@@ -1120,16 +1120,17 @@ pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
 /// The projects every person of [`MEMBERS_ENV`] has, shared with them or through a group they are in
 /// ([`room_projects`]); the kernel loads a project's start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";
-/// The upload folders (`data/bots/<room>/uploads/<id>`, one a line) a boxed run in that group room may read; the kernel takes each
-/// only when it is a folder at that place for the room named in `KITH_ROOM`.
+/// The file folders (`data/bots/<room>/uploads/<id>`, what was attached, and `data/bots/<room>/files/<id>`, what an agent
+/// sent; one a line) a boxed run in that group room may read; the kernel takes each only when it is a folder at such a place
+/// for the room named in `KITH_ROOM`.
 pub const ROOM_FILES_ENV: &str = "KITH_ROOM_FILES";
 
 /// The same for the files attached in a person's own 1:1 chat; the kernel takes them only while `KITH_ROOM` is that
 /// person's 1:1 with the run's agent.
 pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
 
-/// Most upload folders one launch names, the newest first. There is a limit because every folder is written out on command
-/// lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
+/// Most file folders one launch names, uploads and agent files together, the newest first. There is a limit because every
+/// folder is written out on command lines, and macOS refuses a process whose arguments and environment pass 1,048,576 bytes (`getconf ARG_MAX`). The longest
 /// is the one Claude Code starts for each Bash command, `sandbox-exec -p <profile>`: an estimate, made with its open-source
 /// `sandbox-runtime` 0.0.81 and not Claude Code itself, puts a folder at 625 to 770 bytes of profile (a path of 110 bytes),
 /// and sandbox-exec refused the profile between 1,000 and 1,200 folders (850 to 1,000 KB). 500 is about 400 KB, which leaves
@@ -1138,7 +1139,7 @@ pub const CHAT_FILES_ENV: &str = "KITH_CHAT_FILES";
 /// to open (`chat::group::too_old_note`).
 pub const ROOM_FILES_MAX: usize = 500;
 
-/// The upload folders of a room or a 1:1 chat a run may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
+/// The file folders of a room or a 1:1 chat a run may read, split at [`ROOM_FILES_MAX`]: `open` are named to the launch,
 /// `too_old` are left out, and the prompt says so. Both newest first.
 #[derive(Default)]
 pub struct RoomFiles {
@@ -1146,15 +1147,17 @@ pub struct RoomFiles {
     pub too_old: Vec<PathBuf>,
 }
 
-/// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
-/// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
+/// The file folders a person's run at `basis` may read: those of the files attached to, or sent in, lines of its room that
+/// every person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
 /// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
 /// them. Nothing without a room-level basis. `agent` is the bot that runs: files only on messages held from it stay closed.
 pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>, agent: &str) -> RoomFiles {
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return RoomFiles::default() };
-    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen, agent))
+    let (uploaded, sent) = (crate::chat::uploads::root(&row.config), crate::chat::files::root(&row.config.id));
+    let files = store.attached_files(&basis.room, basis.floor, basis.room_gen, agent);
+    split_dirs(files.into_iter().map(|(id, by_agent)| (if by_agent { &sent } else { &uploaded }, id)))
 }
 
 /// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
@@ -1180,14 +1183,18 @@ pub fn chat_files(store: &crate::store::Store, bot: &str, person: &str) -> Vec<P
     split_chat_files(store, bot, person).open
 }
 
-/// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`]. Only real folders (no
-/// links) named by a UUID count for either half; never the upload folder itself.
+/// The folders of the uploads `ids` (newest first) of the chat `cfg`, split at [`ROOM_FILES_MAX`].
 fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
     let root = crate::chat::uploads::root(cfg);
-    let mut open: Vec<PathBuf> = ids
-        .into_iter()
-        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
-        .map(|id| root.join(id))
+    split_dirs(ids.into_iter().map(|id| (&root, id)))
+}
+
+/// Each `<root>/<id>` (newest first), split at [`ROOM_FILES_MAX`]. Only real folders (no links) named by a UUID count for
+/// either half; never the root itself, nor a file an agent sent that is kept flat.
+fn split_dirs<'a>(files: impl Iterator<Item = (&'a PathBuf, String)>) -> RoomFiles {
+    let mut open: Vec<PathBuf> = files
+        .filter(|(_, id)| uuid::Uuid::parse_str(id).is_ok())
+        .map(|(root, id)| root.join(id))
         .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
         .collect();
     let too_old = open.split_off(open.len().min(ROOM_FILES_MAX));

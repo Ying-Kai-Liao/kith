@@ -253,20 +253,23 @@ fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>
     }
 }
 
-/// `item` as an upload folder, `<holder>/uploads/<uuid>`: an existing folder that is not itself a link and whose real path has
-/// that shape too. Its real path and the real holder, else None. Who may name which holder is the caller's rule.
-fn upload_folder(item: &str) -> Option<(PathBuf, PathBuf)> {
+/// `item` as a chat's file folder, `<holder>/<kind>/<uuid>` with `<kind>` one of `kinds`: an existing folder that is not itself
+/// a link and whose real path has that shape too. Its real path and the real holder, else None. Who may name which holder and
+/// which kinds is the caller's rule.
+fn upload_folder(item: &str, kinds: &[&str]) -> Option<(PathBuf, PathBuf)> {
     // Without a trailing `/` or `.`, which would follow a link before it is looked at.
     let given: PathBuf = Path::new(item).components().collect();
     if !given.is_absolute() || !fs::symlink_metadata(&given).is_ok_and(|m| m.is_dir()) {
         return None;
     }
     let real = realpath(&given);
-    let uploads = real.parent()?;
-    if !is_uuid(real.file_name()?.to_str()?) || uploads.file_name()? != "uploads" {
+    let kind = real.parent()?;
+    if !is_uuid(real.file_name()?.to_str()?)
+        || !kinds.iter().any(|k| kind.file_name() == Some(k.as_ref()))
+    {
         return None;
     }
-    let holder = uploads.parent()?.to_path_buf();
+    let holder = kind.parent()?.to_path_buf();
     Some((real, holder))
 }
 
@@ -279,10 +282,11 @@ fn is_uuid(name: &str) -> bool {
         })
 }
 
-/// The upload folders of the group room a boxed run is in: each line of `KITH_ROOM_FILES` that is an upload folder at
-/// `bots/<room>/uploads/<uuid>` for the room `KITH_ROOM` names (the host's word about which files the turn's people may see,
-/// held to that shape so it can't name any other folder). A line that isn't opens nothing, so neither does the upload folder
-/// itself. Never another room's folder, nor `bots` itself.
+/// The file folders of the group room a boxed run is in: each line of `KITH_ROOM_FILES` that is a folder at
+/// `bots/<room>/uploads/<uuid>` (attached) or `bots/<room>/files/<uuid>` (sent by an agent) for the room `KITH_ROOM` names
+/// (the host's word about which files the turn's people may see, held to those shapes so it can't name any other folder). A
+/// line that isn't opens nothing, so neither does `uploads` or `files` itself, nor a file kept flat in `files`. Never another
+/// room's folder, nor `bots` itself.
 fn room_files_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let room = env("KITH_ROOM").unwrap_or_default();
     if room.is_empty() || room.contains(['/', '\\']) || room.starts_with('.') {
@@ -290,7 +294,8 @@ fn room_files_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     }
     let named =
         |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
-    named_uploads(&env("KITH_ROOM_FILES").unwrap_or_default(), |holder| {
+    let listed = env("KITH_ROOM_FILES").unwrap_or_default();
+    named_uploads(&listed, &["uploads", "files"], |holder| {
         named(Some(holder), &room)
     })
 }
@@ -302,15 +307,17 @@ fn chat_files_dirs(agent: &str, person: &str, env: &dyn Fn(&str) -> Option<Strin
     if person.is_empty() || env("KITH_ROOM") != Some(format!("1:1:{agent}:{person}")) {
         return vec![];
     }
-    named_uploads(&env("KITH_CHAT_FILES").unwrap_or_default(), |_| true)
+    let listed = env("KITH_CHAT_FILES").unwrap_or_default();
+    named_uploads(&listed, &["uploads"], |_| true)
 }
 
-/// Each line of `listed` that is an upload folder at `bots/<holder>/uploads/<uuid>` with a holder `takes` accepts.
-fn named_uploads(listed: &str, takes: impl Fn(&Path) -> bool) -> Vec<String> {
+/// Each line of `listed` that is a folder at `bots/<holder>/<kind>/<uuid>` with a kind of `kinds` and a holder `takes`
+/// accepts.
+fn named_uploads(listed: &str, kinds: &[&str], takes: impl Fn(&Path) -> bool) -> Vec<String> {
     dedup(
         listed
             .lines()
-            .filter_map(upload_folder)
+            .filter_map(|item| upload_folder(item, kinds))
             .filter(|(_, holder)| {
                 holder
                     .parent()

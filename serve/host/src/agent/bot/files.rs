@@ -79,6 +79,8 @@ impl Actor {
         let epoch = self.files.epoch;
         // A room's files are the room's: deleting an agent removes its folder, while its messages stay.
         let root = files::root(self.active_group.as_ref().map_or(&self.cfg.id, |g| &g.lane.chat));
+        // The room's other agents open theirs from a folder of its own (`files::Layout`).
+        let layout = if self.active_group.is_some() { files::Layout::Folder } else { files::Layout::Flat };
         // Relative paths are the agent's own: it works in the launch's folder (a project-pinned place), not the bot's.
         let cwd = PathBuf::from(self.conn_started_as.as_ref().map_or(self.cfg.cwd.as_str(), |s| s.1.as_str()));
         let folders: Vec<PathBuf> =
@@ -94,7 +96,7 @@ impl Actor {
                     Some(confinement) => files::Reach::confined(confinement, secrets),
                     None => files::Reach::new(folders, secrets),
                 };
-                files::snapshot_all(&root, &cwd, &sources, name.as_deref(), &reach, &flag)
+                files::snapshot_all(layout, &root, &cwd, &sources, name.as_deref(), &reach, &flag)
             })
             .await;
             let result = result.map_err(anyhow::Error::from).and_then(std::convert::identity);
