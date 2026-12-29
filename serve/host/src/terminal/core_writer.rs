@@ -1068,11 +1068,17 @@ impl CoreWriter {
 
     /// A process that outlived the kill its session was replaced with (`Rel::Replaced { stop: true }`): the claim is stopped,
     /// which cancels the turn, and the kill is left to the core. No release, and no report naming the process: the lock stays
-    /// with it until it is gone.
+    /// with it until it is gone. The stop's reason is not [`CoreWriter::abandon`]'s, so a log tells the two apart (the core
+    /// only records it; a stop it did not take is sent again as an abandon's).
     pub fn leave_to_core(&self, run: &Running) -> Finished {
+        tracing::warn!(
+            pid = run.pid,
+            claim = run.claim,
+            "core writer: the process outlived the kill; leaving it to the core"
+        );
         strays::forget_turn(run.turn);
-        match self.stop_abandoned(run.claim) {
-            Ok(()) => Finished::Reported,
+        match self.data("hostclaim.stop", &json!({"claimId": run.claim, "reason": "outlived the kill"})) {
+            Ok(_) => Finished::Reported,
             Err(why) => Finished::ReportLost(why),
         }
     }

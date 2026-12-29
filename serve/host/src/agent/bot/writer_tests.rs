@@ -284,9 +284,10 @@ impl Rig {
         while !ok(self) {
             assert!(
                 Instant::now() < by,
-                "timed out waiting for {what}; the core was asked: {:?}; the bot said: {:?}",
-                self.w().log,
-                self.texts("a", "notice").into_iter().chain(self.texts("a", "agent")).collect::<Vec<_>>()
+                "timed out waiting for {what}; the core was asked: {}; the bot said: {:?}; in threads: {:?}",
+                self.core_asked(),
+                self.texts("a", "notice").into_iter().chain(self.texts("a", "agent")).collect::<Vec<_>>(),
+                self.thread_texts("a")
             );
             let live = |c: &str| {
                 self.w()
@@ -300,6 +301,22 @@ impl Rig {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// The calls the core was asked, and why it was asked each stop: the reason tells which path gave a claim up. One
+    /// lock for both, since a second one inside the panic's arguments would hang.
+    fn core_asked(&self) -> String {
+        let w = self.w();
+        let stops: Vec<&serde_json::Value> =
+            w.asked.iter().filter(|(m, _)| m == "hostclaim.stop").map(|(_, p)| &p["reason"]).collect();
+        format!("{:?}; its stops said: {stops:?}", w.log)
+    }
+
+    /// Every line under `bot`'s main-chat messages: a line said in a thread is in neither of [`Self::texts`].
+    fn thread_texts(&self, bot: &str) -> Vec<String> {
+        let roots = self.hub.store.history(bot, i64::MAX, 100).unwrap();
+        let lines = roots.iter().flat_map(|root| self.hub.store.thread(bot, &root.id, 100).unwrap());
+        lines.filter_map(|e| e.data["text"].as_str().map(str::to_owned)).collect()
     }
 
     /// A claim of someone else on `conv`: a terminal's (`external`) or another host instance's turn.
@@ -1741,6 +1758,8 @@ actor_test! {
         assert!(group_runs(group), "the case under test");
         assert!(a_lock_is_held(&rig), "the lock was not given back");
         assert_eq!(state, "ending", "the kill is the core's");
+        let outlived = |(m, p): &(String, serde_json::Value)| m == "hostclaim.stop" && p["reason"] == "outlived the kill";
+        assert!(rig.w().asked.iter().any(outlived), "{:?}", rig.w().log);
         assert!(!rig.w().reports.iter().any(|(kind, body)| kind == "exit" && body["pid"] == pid), "{:?}", rig.w().reports);
         assert_eq!(rig.turn_state(501), "cancelled");
         assert!(!rig.noticed("a", "Stopped."), "{:?}", rig.texts("a", "notice"));
@@ -1755,6 +1774,35 @@ actor_test! {
         rig.until("the next turn", |r| r.replied("a", "again")).await;
         assert_eq!(rig.chat_session("a").as_deref(), Some("sess-a-1"), "judged again, and replaced");
     }
+}
+
+/// A guest whose old process outlives the kill reads that the agent could not start, none of the reason, and the next
+/// message runs once the process has gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_whose_old_process_does_not_stop_is_told_the_agent_could_not_start() {
+    use crate::terminal::warm_stub::SPARED;
+    let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
+    let root = a_thread_to_reload(&rig).await;
+    let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
+    let group = i32::try_from(rig.w().claims.last().unwrap().pid.unwrap()).unwrap();
+    flag(&rig, "linger");
+    SPARED.lock().unwrap().push(rig.locks.clone());
+    moves_under_the_claim(&rig, &root, turns_wider(&rig, "", ""));
+    rig.send_thread("a", &root, "go on").await;
+    rig.until("the line", |r| thread_says(r, &root, "Couldn't start the agent.")).await;
+    assert!(group_runs(group), "the case under test");
+    assert!(!thread_says(&rig, &root, "did not stop"), "the reason is the owner's");
+    assert!(a_lock_is_held(&rig), "the lock was not given back");
+    assert_eq!(sessions_made(&rig), made, "no new session");
+    assert_eq!(prompts(&rig).len(), asked_before, "never prompted");
+
+    SPARED.lock().unwrap().retain(|d| *d != rig.locks);
+    for file in ["a/linger", "a/wider-load", "a/wider-new"] {
+        std::fs::remove_file(rig.dir.join(file)).unwrap();
+    }
+    rig.until("the process gone", |_| !group_runs(group)).await;
+    rig.send_thread("a", &root, "and now").await;
+    rig.until("the next turn", |r| r.replied_in("a", &root, "and now")).await;
 }
 
 actor_test! {
