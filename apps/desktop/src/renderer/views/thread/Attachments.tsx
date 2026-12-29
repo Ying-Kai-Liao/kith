@@ -31,11 +31,11 @@ export function byteCount(bytes: number) {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
 
-/** Files sent with a message: images as pictures (click for full size), other files as cards. */
-export function AttachmentList({ attachments, botId }: { attachments: Attachment[]; botId: string }) {
+/** Files sent with a message: images as pictures (click for full size), other files as cards. `leading`: on the left, under another person's message. */
+export function AttachmentList({ attachments, botId, leading = false }: { attachments: Attachment[]; botId: string; leading?: boolean }) {
   const [viewing, setViewing] = useState<Attachment | null>(null)
   return (
-    <VStack align="flex-end" gap={4}>
+    <VStack align={leading ? 'flex-start' : 'flex-end'} gap={4}>
       {attachments.map((file) =>
         isImageName(file.name) ? (
           <button key={file.id} className="attachment-image-button" aria-label={file.name} onClick={() => setViewing(file)}>

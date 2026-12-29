@@ -6,8 +6,11 @@ import { useStore } from '../../store/context'
 import { liveVersion, mergeRoom } from '../../store/topic-rooms'
 import type { BotStore } from '../../store/bot-store'
 import { relativeTime } from './chat-items'
+import { AttachmentList } from './Attachments'
 import { MarkdownText } from './Markdown'
 import { prompterWords } from './others-run'
+import { personName, viewerOf } from './person-post'
+import { PersonMessage, usePersonNames } from './PersonMessage'
 import { buildRoom, roomAgents, ROOM_PAGE, sendFrom, type RoomMessage, type RoomRow } from './room-model'
 import './room.css'
 
@@ -36,12 +39,16 @@ function Message({ m }: { m: RoomMessage }) {
 /** What someone else asked, in the v52 `mline`: the asker in bold, then the text on one line (a click opens it whole). */
 function PromptLine({ store, row }: { store: BotStore; row: Extract<RoomRow, { kind: 'prompt' }> }) {
   const [open, setOpen] = useState(false)
-  const who = row.who.kind === 'bot' ? name(store, row.who.name) : row.who.kind === 'agent' ? name(store, row.who.name ?? '') : prompterWords(row.who)
+  const names = usePersonNames(row.botId ?? '')
+  const who = row.who.kind === 'bot' ? name(store, row.who.name) : row.who.kind === 'agent' ? name(store, row.who.name ?? '') : prompterWords(row.who, row.who.kind === 'person' ? personName(row.who.name ?? '', undefined, names) : undefined)
   return (
-    <button className={open ? 'room-mline open press' : 'room-mline press'} onClick={() => setOpen((o) => !o)}>
-      <b>{who}</b>
-      <span>{row.text.replace(/\s+/g, ' ')}</span>
-    </button>
+    <>
+      <button className={open ? 'room-mline open press' : 'room-mline press'} onClick={() => setOpen((o) => !o)}>
+        <b>{who}</b>
+        <span>{row.text.replace(/\s+/g, ' ')}</span>
+      </button>
+      {row.attachments ? <AttachmentList attachments={row.attachments} botId={row.botId!} leading /> : null}
+    </>
   )
 }
 
@@ -54,7 +61,14 @@ function RoomRowView({ store, row, more }: { store: BotStore; row: RoomRow; more
     case 'prompt':
       return <PromptLine store={store} row={row} />
     case 'kai':
-      return <div className="room-kai"><span>{row.text}</span></div>
+      return (
+        <>
+          {row.text ? <div className="room-kai"><span>{row.text}</span></div> : null}
+          {row.attachments ? <AttachmentList attachments={row.attachments} botId={row.botId!} /> : null}
+        </>
+      )
+    case 'person':
+      return <PersonMessage entry={row.entry} person={row.person} head={row.head} className="room-person" after={<time>{relativeTime.time(row.at)}</time>} />
     case 'group':
       return (
         <div className="room-group">
@@ -174,7 +188,8 @@ export function RoomView({ botId, topicId, back }: { botId: string; topicId: str
   const chats = new Set([botId, ...fetched.map((e) => e.botId)])
   const live = [...chats].flatMap((id) => store.allEntries(id).filter((e) => e.topicId === topicId))
   const entries = useMemo(() => mergeRoom(fetched, live), [fetched, liveVersion(live), rooms.version]) // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => buildRoom(entries, limit), [entries, limit])
+  const viewer = viewerOf(store, botId)
+  const rows = useMemo(() => buildRoom(entries, limit, viewer), [entries, limit, viewer.member, viewer.owner]) // eslint-disable-line react-hooks/exhaustive-deps
   const inRoom = useMemo(() => roomAgents(entries), [entries])
   const topic = rooms.topic(topicId)
   const scroller = useRef<HTMLDivElement>(null)
