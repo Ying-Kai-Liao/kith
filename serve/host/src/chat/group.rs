@@ -1187,7 +1187,7 @@ pub(crate) fn member_prompt(
     let seen = hub.store.last_spoke(lane, &me.id);
     // The folders the launch leaves out for being too old (`hq::split_room_files`); none at owner level.
     let too_old: HashSet<PathBuf> =
-        crate::agent::hq::split_room_files(&hub.store, Some(basis)).too_old.into_iter().collect();
+        crate::agent::hq::split_room_files(&hub.store, Some(basis), &me.id).too_old.into_iter().collect();
     let mut lines: Vec<String> = vec![];
     let mut header = format!("[Group chat: \"{}\" - with {peer_names}]", group.name);
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
