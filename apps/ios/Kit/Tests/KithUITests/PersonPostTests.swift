@@ -60,10 +60,16 @@ private func who(_ e: Entry, invitee: Bool = false, known: String? = nil) -> Pos
     let list = [entry(1, sender: robin), entry(2, sender: robin), entry(3, sender: sam),
                 // The invited person's view: the owner's (no sender), then her own confirmed and pending ones.
                 entry(4), entry(5), entry(6, sender: #"{"person":"jasmine"}"#, nonce: "a"), entry(7, nonce: "b"), entry(8)]
-    let starts = ThreadFeed.replies(list).compactMap { if case let .entry(_, start) = $0 { start } else { nil } }
-    #expect(starts == [true, false, true, true, false, true, true, true])
-    let chat = ChatItem.build(list).compactMap { if case let .entry(_, start) = $0.kind { start } else { nil } }
+    let starts = ThreadFeed.replies(list, invitee: true).compactMap { if case let .entry(_, start) = $0 { start } else { nil } }
+    #expect(starts == [true, false, true, true, false, true, false, true])
+    let chat = ChatItem.build(list, invitee: true).compactMap { if case let .entry(_, start) = $0.kind { start } else { nil } }
     #expect(chat == starts)
+}
+
+@Test func theOwnersAppAndTerminalMessagesStayOneRun() {
+    let starts = ThreadFeed.replies([entry(1, nonce: "a"), entry(2), entry(3, nonce: "b")])
+        .compactMap { if case let .entry(_, start) = $0 { start } else { nil } }
+    #expect(starts == [true, false, false])
 }
 
 @Test func theNameIsShownAgainAfterAnUnsentLine() {
