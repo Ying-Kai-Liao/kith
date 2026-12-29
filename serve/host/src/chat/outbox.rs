@@ -1,4 +1,4 @@
-//! The kith-files MCP server's `send_file`: how an agent shares files with the user in its chat.
+//! The kith-files MCP server's `send_file`: how an agent shares files with the user in its chat, a thread or a group room.
 
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -7,12 +7,24 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// An hq agent's: what it writes already reaches the user as its reply, so only files need a tool.
-pub const FILES_INSTRUCTIONS: &str = "Use send_file(path, name?) to give the user an image or any other regular file (up to 100 MiB) in this chat or thread: \
+macro_rules! send_file_instructions {
+    () => {
+        "Use send_file(path, name?) to give the user an image or any other regular file (up to 100 MiB) in this chat, thread or room: \
 images show inline, other files as a download card. To share several images or files at once, pass them together in one call with send_file(paths) (up to 10): they show as one group. A local path in your reply is not a download. \
-Also use it on a call: the user sees the file in the chat, nothing is read aloud. A successful call is final; don't repeat it. \
+In a group room, everyone who sees the message can open the file. A successful call is final; don't repeat it."
+    };
+}
+
+/// An hq agent's: what it writes already reaches the user as its reply, so only files need a tool.
+pub const FILES_INSTRUCTIONS: &str = concat!(
+    send_file_instructions!(),
+    " On a call, send_file works too: the user sees the file in the chat, nothing is read aloud. \
 Use call_person(reason) only for something that truly needs the user's voice now: it rings their open Kith app, and the answer says ringing, busy, rate-limited or not-allowed. Don't call again to chase it. \
-Use request_secret(service, purpose) when you need a service's key: the user gets a private card, you never see the key, and you are told its name once it is saved. Ask once, then end your turn.";
+Use request_secret(service, purpose) when you need a service's key: the user gets a private card, you never see the key, and you are told its name once it is saved. Ask once, then end your turn."
+);
+
+/// The server of a turn in a room with other people: it has `send_file` alone.
+pub const SEND_ONLY_INSTRUCTIONS: &str = send_file_instructions!();
 
 /// How long a `send_file` call may take: up to ten copies. The kith-files server's chatCall timeout for it (mcp.rs) must stay above.
 pub const SEND_FILE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -20,7 +32,7 @@ pub const SEND_FILE_TIMEOUT: Duration = Duration::from_secs(120);
 pub fn tools() -> Value {
     json!([{
         "name": "send_file",
-        "description": "Share regular files with the user in your own chat or thread. Any file type, including empty files, up to 100 MiB each. The host saves an immutable copy. Paths are absolute or relative to your working directory. Give one file as path, or several as paths (up to 10) in one call: they show as one group, and if any fails nothing is sent. A successful response means the file message was published; do not repeat it.",
+        "description": "Share regular files with the user in this chat, thread or group room. Any file type, including empty files, up to 100 MiB each. The host saves an immutable copy. Paths are absolute or relative to your working directory. Give one file as path, or several as paths (up to 10) in one call: they show as one group, and if any fails nothing is sent. A successful response means the file message was published; do not repeat it.",
         "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 10, "description": "Several files to share together, instead of path."}, "name": {"type": "string", "description": "Optional display filename, without folders. Only with path."}}},
         "annotations": {"readOnlyHint": false, "idempotentHint": false},
     }])

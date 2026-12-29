@@ -1,4 +1,5 @@
 use super::*;
+use crate::cards::resource::Roots;
 
 struct Temp(PathBuf);
 impl Temp {
@@ -192,4 +193,115 @@ fn send_file_reaches_only_the_runs_folders_and_never_a_secret() {
     assert_eq!(sent[0].meta.name, "out.png");
     let render = kith.join("agents/coder/files/render.png").to_string_lossy().into_owned();
     assert_eq!(share(&render).unwrap()[0].meta.name, "render.png");
+}
+
+/// A confined run's folders: a guest's launch adds the whole people folder and denies the others' files in it.
+#[cfg(unix)]
+struct Box_ {
+    temp: Temp,
+    base: PathBuf,
+    work: PathBuf,
+    confinement: Confinement,
+}
+
+#[cfg(unix)]
+impl Box_ {
+    fn new() -> Self {
+        let temp = Temp::new();
+        let base = temp.0.canonicalize().unwrap();
+        for file in [
+            "work/sub/out.png",
+            "people/sam.md",
+            "people/kim.md",
+            "agents/house/files/people/sam/draw.png",
+            "agents/house/files/owner.png",
+            "outside/sub/out.png",
+            "kith/secrets/auth.json",
+        ] {
+            std::fs::create_dir_all(base.join(file).parent().unwrap()).unwrap();
+            std::fs::write(base.join(file), file).unwrap();
+        }
+        let work = base.join("work");
+        let roots = [work.clone(), base.join("people"), base.join("agents/house/files/people/sam"), base.join("kith")];
+        let denies = vec![PathBuf::from("/"), base.join("people/kim.md"), base.join("agents")];
+        let confinement = Confinement::new(roots, Some(denies));
+        Self { temp, base, work, confinement }
+    }
+
+    fn reach(&self) -> Reach {
+        Reach::confined(self.confinement.clone(), Roots::new(vec![self.base.join("kith")]))
+    }
+
+    /// The refusal of `source`, without the part that names what was asked.
+    fn refusal(&self, reach: &Reach, source: &str) -> Option<String> {
+        let root = self.temp.0.join("snapshots");
+        let result = snapshot(&root, &self.work, source, None, Some(reach), &AtomicBool::new(false));
+        result.err().map(|e| format!("{e:#}"))
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_confined_run_sends_only_what_its_launch_could_read_and_is_refused_in_one_wording() {
+    let b = Box_::new();
+    let reach = b.reach();
+    let at = |p: &str| b.base.join(p).to_string_lossy().into_owned();
+    assert_eq!(b.refusal(&reach, "sub/out.png"), None);
+    assert_eq!(b.refusal(&reach, &at("people/sam.md")), None);
+    assert_eq!(b.refusal(&reach, &at("agents/house/files/people/sam/draw.png")), None, "a root deeper than a deny");
+    let refused: Vec<String> = [
+        at("people/kim.md"),
+        at("agents/house/files/owner.png"),
+        at("outside/sub/out.png"),
+        at("outside/nothing-here"),
+        at("work/nothing-here"),
+        at("kith/secrets/auth.json"),
+        "/etc/hosts".to_owned(),
+    ]
+    .iter()
+    .map(|source| b.refusal(&reach, source).unwrap_or_else(|| panic!("{source} was shared")))
+    .collect();
+    assert!(refused.iter().all(|r| r == &refused[0]), "{refused:?}");
+    assert!(refused[0].contains("copy it into your files folder"), "{}", refused[0]);
+    // A tie is a deny, and a launch that printed no list opens nothing.
+    let roots = Roots::default();
+    for confinement in [
+        Confinement::new([b.work.clone()], Some(vec![b.work.clone()])),
+        Confinement::new([b.work.clone()], None),
+        Confinement::default(),
+    ] {
+        let reach = Reach::confined(confinement, roots.clone());
+        assert_eq!(b.refusal(&reach, "sub/out.png").as_ref(), Some(&refused[0]));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_after_the_check_is_caught_on_the_open_file() {
+    use std::os::unix::fs::symlink;
+    let b = Box_::new();
+    let confined = b.reach();
+    let owner = Reach::new([b.work.clone()], Roots::new(vec![b.base.join("kith")]));
+    let found = confined.locate(&b.work.join("sub/out.png")).unwrap();
+    assert!(confined.open(&found).is_ok());
+    std::fs::rename(b.work.join("sub"), b.work.join("old")).unwrap();
+    symlink(b.base.join("outside/sub"), b.work.join("sub")).unwrap();
+    assert!(confined.open(&found).is_err(), "outside now");
+    // The owner is held to the secrets list here, and to nothing new.
+    assert!(owner.open(&found).is_ok());
+    std::fs::remove_file(b.work.join("sub")).unwrap();
+    symlink(b.base.join("kith/secrets"), b.work.join("sub")).unwrap();
+    std::fs::write(b.base.join("kith/secrets/out.png"), "key").unwrap();
+    assert!(format!("{:#}", owner.open(&found).unwrap_err()).contains("secrets list"));
+    assert!(confined.open(&found).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_confined_run_is_told_to_copy_a_hard_link_and_the_owner_sends_it() {
+    let b = Box_::new();
+    std::fs::hard_link(b.base.join("people/kim.md"), b.work.join("mine.md")).unwrap();
+    let why = b.refusal(&b.reach(), "mine.md").expect("refused");
+    assert!(why.contains("hard link") && why.contains("copy it into your files folder"), "{why}");
+    assert_eq!(b.refusal(&Reach::new([b.work.clone()], Roots::default()), "mine.md"), None);
 }

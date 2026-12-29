@@ -109,6 +109,11 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
         "catchUp" => crate::chat::catch_up::call(hub, None, &b).await?,
         "chatCall" => {
             let (bot, name) = (str_arg(&b, "botId")?, str_arg(&b, "name")?);
+            // A turn in a room with other people sends files and nothing else (`Launch::with_files_server`): told by
+            // the actor that runs it, never by what the call asks for.
+            if name != "send_file" && crate::agent::bot::person_of(actor_arg(&b, bot)).is_some() {
+                bail!("only send_file works in a room with other people");
+            }
             if name == "call_person" {
                 let reason = b["arguments"]["reason"].as_str().unwrap_or_default();
                 crate::calls::ring_and_wait(hub, bot, reason, None, false).await?

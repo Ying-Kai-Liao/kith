@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'ea7f80596d740dbdde9c235b28d4e1aff9088bee9bc6100434121d1896b1236d'
+export const CONTRACT_SHA256 = 'e42101df8ac7870caf480d217e042499e721cc113fb3c99303e70bd4a228da8c'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 

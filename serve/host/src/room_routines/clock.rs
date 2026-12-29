@@ -137,7 +137,7 @@ pub(super) fn compose(
     agent: &BotConfig,
     r: &RoomRoutineRow,
     run: &RoomRunRow,
-) -> Result<(GroupTurn, tokio::sync::oneshot::Receiver<Result<Option<String>>>)> {
+) -> Result<(GroupTurn, tokio::sync::oneshot::Receiver<Result<Option<group::GroupReply>>>)> {
     let _members = membership_lock();
     let (basis, stays) = (RoomBasis::read_held(&hub.store, &room.id), hub.store.room_stays(&room.id));
     let members = group::members(hub, room);

@@ -249,7 +249,7 @@ async fn rejected(path: &std::path::Path) {
             {
                 assert!(
                     results.as_array().unwrap().iter().all(|result| result["isError"] == true
-                        && result["content"][0]["text"].as_str().unwrap().contains("own chat and threads")),
+                        && result["content"][0]["text"].as_str().unwrap().contains("routine's run")),
                     "{results}"
                 );
                 break;
@@ -266,14 +266,33 @@ async fn rejected(path: &std::path::Path) {
     ignore = "the host execs the kernel stand-in tests/fixtures/kernel_agents.py directly and Windows cannot exec a .py (os error 193); returns with retire-python P1-12 (one run path, no Python kernel)"
 )]
 #[tokio::test]
-async fn groups_routines_and_delegated_turns_cannot_publish_files() {
+async fn a_group_turn_publishes_in_the_room_and_a_routines_run_publishes_nothing() {
     let host = Host::start().await;
     let bot = host.agent("recipient", "file_agent.py").await;
     let bot = bot.as_str();
-    let results_path = host.dir("recipient").join("file-results.json");
+    let cwd = host.dir("recipient");
+    for name in ["binary.dat", ".hidden", "empty", "report.pdf"] {
+        std::fs::write(cwd.join(name), [7]).unwrap();
+    }
+    let results_path = cwd.join("file-results.json");
     let group = host.call("createBot", json!({"name":"Group", "kind":"group", "members":[bot]})).await;
     host.call("send", json!({"botId":group["bot"]["id"],"text":"share-files"})).await;
-    rejected(&results_path).await;
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let history = host.call("history", json!({"botId":group["bot"]["id"]})).await;
+            let files: Vec<_> =
+                history["entries"].as_array().unwrap().iter().filter(|e| e["data"]["files"].is_array()).collect();
+            if files.len() == 4 {
+                let file = files[0];
+                host.call("readFile", json!({"entryId":file["id"],"fileId":file["data"]["files"][0]["id"],"offset":0}))
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    waited.unwrap();
     host.call("stop", json!({"botId":group["bot"]["id"]})).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = std::fs::remove_file(&results_path);

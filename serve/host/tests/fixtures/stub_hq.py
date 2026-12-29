@@ -457,6 +457,9 @@ elif args[:2] == ["house", "--launch-json"]:
     grants = os.path.join(home, "grants.json")
     if os.environ.get("KITH_PERSON") and os.path.exists(grants):
         settings["sandbox"] = {"filesystem": {"allowRead": json.load(open(grants, encoding="utf-8"))["read"]}}
+    # A room person's run is boxed: the real kernel always lists what it may not read, and `send_file` needs the list.
+    if (os.environ.get("KITH_PERSON") or "").startswith("room-"):
+        settings["sandbox"] = {"filesystem": {"denyRead": ["/"]}}
     print(json.dumps({
         "version": 1, "agent": "house", "agent_version": "v1", "harness": harness, "cwd": home,
         "backup": backup, "provider": harness, "account": account, "account_id": account_id,

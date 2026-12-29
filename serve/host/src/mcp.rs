@@ -1,4 +1,4 @@
-//! Built-in stdio MCP servers: `files` shares files and rings the user; `local` and `remote` front a connector.
+//! Built-in stdio MCP servers: `files` shares files and (not in a room with other people) rings the user; `local` and `remote` front a connector.
 //! Calls go through authenticated loopback HTTP to the running host: the one [`crate::service::reach`] names. A run
 //! from another Kith home has none, so no token is read and nothing is opened, and the reason is what the server says.
 
@@ -13,7 +13,8 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 #[derive(Clone, Copy)]
 pub enum Server {
-    Files,
+    /// `send_only`: the run is for a room with other people, so it gets `send_file` and nothing that reaches the owner.
+    Files { send_only: bool },
     /// One Composio app (`composio-<toolkit>`): `search_tools`, `get_tool`, `execute`, all on that app.
     Composio,
 }
@@ -48,13 +49,18 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
     });
     let (name, instructions, available_tools) = match server {
         // An hq agent's chat: its words already reach the user as its reply, so it gets only the way to share files.
-        Server::Files => {
+        Server::Files { send_only } => {
             let tools = crate::chat::outbox::tools();
             let mut files: Vec<Value> =
                 tools.as_array().into_iter().flatten().filter(|t| t["name"] == "send_file").cloned().collect();
-            files.push(crate::calls::tool());
-            files.push(crate::cards::secret::tool());
-            ("kith-files", crate::chat::outbox::FILES_INSTRUCTIONS, Value::Array(files))
+            let instructions = if send_only {
+                crate::chat::outbox::SEND_ONLY_INSTRUCTIONS
+            } else {
+                files.push(crate::calls::tool());
+                files.push(crate::cards::secret::tool());
+                crate::chat::outbox::FILES_INSTRUCTIONS
+            };
+            ("kith-files", instructions, Value::Array(files))
         }
         Server::Composio => ("kith-composio", crate::market::composio::INSTRUCTIONS, crate::market::composio::tools()),
     };
@@ -76,14 +82,8 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
                 })),
                 "ping" => Ok(json!({})),
                 "tools/list" => Ok(json!({"tools": available_tools})),
-                "tools/call"
-                    if matches!(server, Server::Files)
-                        && !["send_file", "call_person", crate::cards::secret::TOOL]
-                            .contains(&params["name"].as_str().unwrap_or_default()) =>
-                {
-                    Ok(
-                        json!({"content": [{"type": "text", "text": "unknown tool: only send_file, call_person and request_secret"}], "isError": true}),
-                    )
+                "tools/call" if refused(server, params["name"].as_str().unwrap_or_default()).is_some() => {
+                    Ok(tool_error(refused(server, params["name"].as_str().unwrap_or_default()).unwrap_or_default()))
                 }
                 "tools/call" => Ok(match &*host {
                     Ok(host) => call(host, &bot, params, server).await,
@@ -99,6 +99,19 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
     }
     // The agent is gone: replies still pending have no one to read them.
     Ok(())
+}
+
+/// Why the files server doesn't pass `tool` on, when it doesn't.
+fn refused(server: Server, tool: &str) -> Option<&'static str> {
+    let offered = match server {
+        Server::Files { send_only: true } => tool == "send_file",
+        Server::Files { send_only: false } => ["send_file", "call_person", crate::cards::secret::TOOL].contains(&tool),
+        Server::Composio => true,
+    };
+    (!offered).then_some(match server {
+        Server::Files { send_only: true } => "unknown tool: only send_file",
+        _ => "unknown tool: only send_file, call_person and request_secret",
+    })
 }
 
 /// The host a server of this run calls.
@@ -128,7 +141,7 @@ async fn call(host: &Host, actor: &str, params: &Value, server: Server) -> Value
     });
     let (method, timeout) = match server {
         Server::Composio => unreachable!("answered above"),
-        Server::Files => (
+        Server::Files { .. } => (
             "chatCall",
             Duration::from_secs(if params["name"] == "send_file" {
                 crate::chat::outbox::SEND_FILE_TIMEOUT.as_secs() + 10
@@ -745,6 +758,18 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Server, refused};
+
+    #[test]
+    fn a_send_only_files_server_passes_send_file_alone() {
+        let scoped = Server::Files { send_only: true };
+        assert_eq!(refused(scoped, "send_file"), None);
+        for tool in ["call_person", "request_secret", "other"] {
+            assert!(refused(scoped, tool).is_some(), "{tool}");
+        }
+        assert_eq!(refused(Server::Files { send_only: false }, "call_person"), None);
+    }
+
     use super::*;
 
     #[test]

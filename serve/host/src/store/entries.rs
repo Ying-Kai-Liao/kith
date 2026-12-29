@@ -732,12 +732,14 @@ impl Store {
         logged("last rev of bot guest", n).unwrap_or(0)
     }
 
-    /// The `seq` of `bot`'s last reply in `lane` (0 if it hasn't spoken there).
+    /// The `seq` of `bot`'s last reply in `lane` (0 if it hasn't spoken there). A file it sent is no reply: a turn cut off
+    /// after one is still shown the person's message.
     pub fn last_spoke(&self, lane: &Lane, bot: &str) -> i64 {
         let c = self.db.locked();
         let n = c.query_row(
             "SELECT COALESCE(MAX(seq), 0) FROM entries WHERE bot_id = ?1 AND thread_id IS ?2 AND kind = 'agent'
-               AND json_extract(data, '$.final') = 1 AND json_extract(data, '$.author') = ?3",
+               AND json_extract(data, '$.final') = 1 AND json_extract(data, '$.author') = ?3
+               AND json_type(data, '$.files') IS NULL",
             params![lane.chat, lane.thread, bot],
             |r| r.get(0),
         );

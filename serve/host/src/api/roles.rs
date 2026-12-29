@@ -190,6 +190,9 @@ pub fn grant_roots(person: &str, agent: &str) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// What `readFile` says for a message the caller may not know of.
+pub const NOT_YOUR_CHAT: &str = "That chat isn't yours.";
+
 /// The person's chat `bot`, when it is theirs and its agent is still granted to them.
 pub async fn own_bot(hub: &Hub, person: &str, bot: &str) -> Result<()> {
     let row = hub
@@ -214,7 +217,7 @@ fn owned_bot_chat_agent(hub: &Hub, person: &str, chat: &str) -> Option<String> {
 
 /// The group room a member call names, for the methods a person may use in one (`history`, `thread`, `send`, `upload`,
 /// `readUpload` and `catchUp`, their own `stop`, `unsend` and `markRead`, each scoped to what is theirs by `chat/room_post.rs`;
-/// and `react` through its entry). Not `newSession`: it resets the room for everyone, so it is the owner's alone there. `None`
+/// and `react` and `readFile` through their entry). Not `newSession`: it resets the room for everyone, so it is the owner's alone there. `None`
 /// for every other call and every other chat. A file a person sends or opens in a room goes by the room rules too
 /// (`chat/room_post.rs`), never `own_bot`'s.
 pub fn room_named(hub: &Hub, method: &str, b: &Value) -> Option<String> {
@@ -222,7 +225,7 @@ pub fn room_named(hub: &Hub, method: &str, b: &Value) -> Option<String> {
         "history" | "thread" | "send" | "upload" | "readUpload" | "catchUp" | "stop" | "unsend" | "markRead" => {
             b["botId"].as_str()?.to_owned()
         }
-        "react" => hub.store.entry(b["entryId"].as_str()?)?.bot_id,
+        "react" | "readFile" => hub.store.entry(b["entryId"].as_str()?)?.bot_id,
         _ => return None,
     };
     crate::chat::room_post::is_room(&hub.store, &id).then_some(id)
@@ -251,13 +254,23 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
     if method == "newSession" && crate::chat::room_post::is_room(&hub.store, b["botId"].as_str().unwrap_or_default()) {
         return Err(denied("Only the owner can start a new session in a room."));
     }
+    // Ahead of the room rules: a key or account card is the owner's wherever it is.
+    if method == "readFile" {
+        let id = b["entryId"].as_str().unwrap_or_default();
+        if hub.store.entry(id).is_some_and(|e| secret_card(&e.data))
+            || hub.store.card_by_entry(id).is_some_and(|c| c.tool == crate::cards::secret::TOOL)
+        {
+            return Err(denied(NOT_YOUR_CHAT));
+        }
+    }
     // A call on a group room is the room's rules, never `own_bot`'s (a room has no person): an open stay and every agent
     // of the room granted now. The handlers check again at the moment they read or write (chat/room_post.rs).
     if let Some(room) = room_named(hub, method, b) {
         return if crate::chat::room_people::room_member_may(&hub.store, person, &room).await {
             Ok(())
         } else {
-            Err(denied("You aren't in that room."))
+            // A file is refused in the words of a message that isn't there.
+            Err(denied(if method == "readFile" { NOT_YOUR_CHAT } else { "You aren't in that room." }))
         };
     }
     match method {
@@ -316,12 +329,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         // exist, one of another chat and a secret card answer in the same words, so none of them shows it is there.
         "readFile" => {
             let id = b["entryId"].as_str().unwrap_or_default();
-            let entry = hub.store.entry(id).ok_or_else(|| denied("That chat isn't yours."))?;
-            if secret_card(&entry.data)
-                || hub.store.card_by_entry(id).is_some_and(|c| c.tool == crate::cards::secret::TOOL)
-            {
-                return Err(denied("That chat isn't yours."));
-            }
+            let entry = hub.store.entry(id).ok_or_else(|| denied(NOT_YOUR_CHAT))?;
             own_bot(hub, person, &entry.bot_id).await?;
             // Only what a finished reply lists. A page post's own page and picture are not listed there: they stay the
             // owner's (api/files.rs).

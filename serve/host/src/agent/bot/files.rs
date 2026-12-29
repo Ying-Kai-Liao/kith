@@ -77,16 +77,23 @@ impl Actor {
         self.files.pending.push(cancelled.clone());
         self.files.labels.push((cancelled.clone(), label));
         let epoch = self.files.epoch;
-        let root = files::root(&self.cfg.id);
+        // A room's files are the room's: deleting an agent removes its folder, while its messages stay.
+        let root = files::root(self.active_group.as_ref().map_or(&self.cfg.id, |g| &g.lane.chat));
         // Relative paths are the agent's own: it works in the launch's folder (a project-pinned place), not the bot's.
         let cwd = PathBuf::from(self.conn_started_as.as_ref().map_or(self.cfg.cwd.as_str(), |s| s.1.as_str()));
         let folders: Vec<PathBuf> =
             std::iter::once(cwd.clone()).chain(self.conn_dirs.iter().map(PathBuf::from)).collect();
+        // A room person's run that can't say what it may read may read nothing.
+        let confined = self.conn_confined.clone().or_else(|| self.is_room_actor().then(Default::default));
         let tx = self.files.tx.clone();
         tokio::spawn(async move {
             let flag = cancelled.clone();
             let result = tokio::task::spawn_blocking(move || {
-                let reach = files::Reach::new(folders, crate::cards::resource::roots());
+                let secrets = crate::cards::resource::roots();
+                let reach = match confined {
+                    Some(confinement) => files::Reach::confined(confinement, secrets),
+                    None => files::Reach::new(folders, secrets),
+                };
                 files::snapshot_all(&root, &cwd, &sources, name.as_deref(), &reach, &flag)
             })
             .await;
@@ -105,10 +112,10 @@ impl Actor {
 
     fn can_send_file(&self) -> Result<i64> {
         ensure!(!self.stop_requested, "turn is stopping");
-        ensure!(
-            self.active_group.is_none() && self.active_routine.is_none(),
-            "send_file is only available in the bot's own chat and threads"
-        );
+        ensure!(self.active_routine.is_none(), "send_file isn't available in a routine's run");
+        if let Some(group) = &self.active_group {
+            ensure!(self.hub.store.bot(&group.lane.chat)?.is_some_and(|room| !room.deleted), "the room was deleted");
+        }
         self.turn.ok_or_else(|| anyhow!("no turn is running"))
     }
 
@@ -141,22 +148,29 @@ impl Actor {
             };
             let metas: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
             self.close_seg();
-            let entry = self
-                .add(EntryKind::Agent, turn, json!({"text": text, "final": true, "files": metas}))
-                .ok_or_else(|| anyhow!("couldn't save the file message"))?;
+            // In a room: no `epoch` (it wakes nobody), no `late` and no `routine` (it is not the turn's answer).
+            let mut data = json!({"text": text, "final": true, "files": metas});
+            if let Some(conversation) = self.active_group.as_ref().and_then(|g| g.conversation.as_deref()) {
+                data["conversation"] = conversation.into();
+            }
+            let entry =
+                self.add(EntryKind::Agent, turn, data).ok_or_else(|| anyhow!("couldn't save the file message"))?;
             let entry_id = entry.id.clone();
             self.last_agent = Some(entry.id);
             // Only now, with the entry saved, do the copies become permanent.
             snapshots.iter_mut().for_each(Snapshot::commit);
-            let shared: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
-            crate::feed::host::page_posts(
-                &self.hub,
-                &self.cfg.id,
-                self.cfg.person.as_deref(),
-                None,
-                &entry_id,
-                &shared,
-            );
+            // Not from a room: the Feed is the owner's, about their own chats.
+            if self.active_group.is_none() {
+                let shared: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
+                crate::feed::host::page_posts(
+                    &self.hub,
+                    &self.cfg.id,
+                    self.cfg.person.as_deref(),
+                    None,
+                    &entry_id,
+                    &shared,
+                );
+            }
             self.files.summary = Some(text);
             self.set_activity("Working…");
             Ok(())

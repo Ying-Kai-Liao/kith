@@ -6,10 +6,12 @@
 
 use super::hq::{self, Refused};
 use crate::channels::hq::TEST_ENV;
+use crate::chat::files::{Confinement, Reach, snapshot_all};
 use crate::remote::account::ONE_AT_A_TIME;
 use crate::runauth::{PeerInfo, RunGrant, RunIdentity, TokenScope, TokenTable};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -286,6 +288,112 @@ async fn a_persons_launch_with_access_carries_what_their_conversation_was_given(
     assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
     assert!(!owner.settings.as_ref().unwrap().to_string().contains(&docs));
     let _ = std::fs::remove_file(&sock);
+}
+
+/// What `send_file` may read, from the deny list the kernel really prints: the run's own files get through and nobody
+/// else's do, for a person's run and a room person's.
+#[tokio::test]
+async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_elses() {
+    let k = Kernel::new().await;
+    let house = k.dir.join("home/agents/house");
+    // Laid out as a real agent is (`<agent>/role/agent.md`): in the rig's flat one the kernel takes the agent's folder to be
+    // `<state>/agents/house`, so the denies would name files there and not these.
+    std::fs::create_dir_all(house.join("role")).unwrap();
+    std::fs::rename(house.join("agent.md"), house.join("role/agent.md")).unwrap();
+    let deny = format!("deny=Read(/{}/data/private/*.txt)", house.canonicalize().unwrap().display());
+    k.auth(&["member", "house", "sam", "preset=guest", &deny]);
+
+    // With `KITH_STATE` given, the state folder is this Mac's folder too. The kernel makes no temporary folder under a long
+    // path there, so it is a link to a short one.
+    let short = PathBuf::from(format!("/tmp/k{}", &uuid::Uuid::new_v4().simple().to_string()[..3]));
+    std::fs::create_dir_all(&short).unwrap();
+    let _ = std::fs::remove_dir_all(k.dir.join("state"));
+    std::os::unix::fs::symlink(&short, k.dir.join("state")).unwrap();
+    TEST_ENV.lock().unwrap().push(("KITH_SERVE_HOME", PathBuf::from("~/serve-data")));
+
+    let write = |path: PathBuf| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        path
+    };
+    let others = [
+        write(k.dir.join("state/people/kim.md")),
+        write(house.join("files/people/kim/x.png")),
+        write(house.join("files/owner.txt")),
+        write(house.join("private/a.txt")),
+        write(house.join("data/private/a.txt")),
+        write(house.join("memory/people/kim/note.md")),
+        write(house.join("notes.txt")),
+        write(k.dir.join("state/secrets/env")),
+        write(k.dir.join("user/serve-data/token")),
+    ];
+    let machine = short.canonicalize().unwrap();
+    let secrets = crate::cards::resource::Roots {
+        whole: vec![k.dir.join("user/serve-data").canonicalize().unwrap(), machine.join("secrets")],
+        kith: vec![machine],
+        ..Default::default()
+    };
+
+    let room_people = hq::Members::Room { people: vec!["sam".into()], author: "sam".into(), room_gen: 1 };
+    let runs = [("sam", hq::Members::Unknown, "1:1:house:sam"), ("room-0f8e6a1c", room_people, "g1")];
+    let mut wrong = Vec::new();
+    for (person, members, room) in runs {
+        let asked = house.to_str().unwrap();
+        let launch =
+            hq::launch(&k.kith, "house", asked, None, None, Some(person), room, &members, None, &[], None, None)
+                .await
+                .unwrap();
+        let denies = launch.settings.as_ref().unwrap()["sandbox"]["filesystem"]["denyRead"].as_array().unwrap();
+        assert!(denies.len() > 1, "{person}: more than the whole disk: {denies:?}");
+        for entry in denies {
+            let entry = entry.as_str().unwrap();
+            assert!(!entry.contains('*') && crate::cards::resource::resolve(entry).is_some(), "{person}: {entry}");
+        }
+        // The agents folder is denied whole; another person's files are named below the agent's folder as well.
+        let agent_home = house.canonicalize().unwrap();
+        let kim = agent_home.join("files/people/kim");
+        assert!(
+            denies
+                .iter()
+                .filter_map(|d| crate::cards::resource::resolve(d.as_str()?))
+                .any(|d| d.starts_with(&agent_home) && kim.starts_with(&d)),
+            "{person}: kim's folder is not named: {denies:?}"
+        );
+        // The agent's folder is wider than a guest may read, so the kernel starts the run in the person's files folder.
+        let cwd = if launch.cwd.is_empty() { asked } else { &launch.cwd };
+        let own_files = agent_home.join("files/people").join(person);
+        assert_eq!(PathBuf::from(cwd).canonicalize().unwrap(), own_files, "{person}: where the run starts");
+        let reach = Reach::confined(Confinement::of(&launch, cwd), secrets.clone());
+        let send = |source: &PathBuf| {
+            let sources = [source.to_str().unwrap().to_owned()];
+            let root = k.dir.join("snapshots");
+            snapshot_all(&root, cwd.as_ref(), &sources, None, &reach, &AtomicBool::new(false)).map(drop)
+        };
+
+        let own = [
+            write(PathBuf::from(cwd).join("draft.txt")),
+            write(house.join("data/shared.txt")),
+            write(house.join("files/people").join(person).join("mine.txt")),
+            write(PathBuf::from(&launch.env["KITH_WORK"]).join("work.txt")),
+            write(PathBuf::from(&launch.env["CLAUDE_CODE_TMPDIR"]).join("temp.txt")),
+        ];
+        for path in &own {
+            if let Err(e) = send(path) {
+                wrong.push(format!("{person} can't send its own {}: {e:#}", path.display()));
+            }
+        }
+        for path in &others {
+            match send(path) {
+                Ok(()) => wrong.push(format!("{person} CAN send {}", path.display())),
+                Err(e) if !format!("{e:#}").contains("can't send that file") => {
+                    wrong.push(format!("{person}: {}: another refusal: {e:#}", path.display()));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&short);
 }
 
 #[tokio::test]

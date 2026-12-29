@@ -1282,7 +1282,7 @@
       "result": "UploadChunk"
     },
     "readFile": {
-      "doc": "A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
+      "doc": "A file an agent sent in a message of their own chat, or of a group room they are shown that message in, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.",
       "who": ["member"],
       "params": { "entryId": "string", "fileId": "string", "offset": "int" },
       "result": "UploadChunk"

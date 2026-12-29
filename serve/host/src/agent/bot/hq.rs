@@ -855,12 +855,15 @@ impl Actor {
                     if picked_folder_wins(target.explicit, person.as_deref(), launch.codex_box().is_some()) {
                         launch.cwd.clone_from(&target.cwd);
                     }
-                    // Not for an invited person: send_file copies any path the Mac user can read, and the kernel
-                    // confines that person's run to folders this tool doesn't check.
-                    if person.is_none()
+                    // Not in an invited person's own 1:1: what they are sent leaves with `kith-send` (`run_outbox`). A
+                    // room person's run has no outbox, so it gets `send_file` alone; what it may read is held to the
+                    // launch's sandbox (`chat::files::Confinement`).
+                    let send_only = person.as_deref().map(crate::chat::room_turn::is_room_person);
+                    if send_only != Some(false)
                         && let Ok(exe) = std::env::current_exe()
                     {
-                        launch.with_files_server(&exe.to_string_lossy(), self.hub.port, &self.rt);
+                        let exe = exe.to_string_lossy();
+                        launch.with_files_server(&exe, self.hub.port, &self.rt, send_only.is_some());
                     }
                     break (launch, backup, reservation);
                 }
@@ -977,6 +980,9 @@ impl Actor {
         if self.conn.is_none() {
             self.conn_started_as = Some(started_as);
             self.conn_dirs.clone_from(&launch.add_dirs);
+            // Read now, before the process can put a link under any of them.
+            self.conn_confined =
+                launch.confined.then(|| crate::chat::files::Confinement::of(&launch, launch.cwd(&self.cfg)));
             self.conn_serving.clone_from(&self.serving);
             self.conn_account.clone_from(&launch.account_id);
             self.conn_room = self.run_room();
