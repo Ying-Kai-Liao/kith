@@ -284,9 +284,10 @@ impl Rig {
         while !ok(self) {
             assert!(
                 Instant::now() < by,
-                "timed out waiting for {what}; the core was asked: {:?}; the bot said: {:?}",
+                "timed out waiting for {what}; the core was asked: {:?}; the bot said: {:?}; in threads: {:?}",
                 self.w().log,
-                self.texts("a", "notice").into_iter().chain(self.texts("a", "agent")).collect::<Vec<_>>()
+                self.texts("a", "notice").into_iter().chain(self.texts("a", "agent")).collect::<Vec<_>>(),
+                self.thread_texts("a")
             );
             let live = |c: &str| {
                 self.w()
@@ -300,6 +301,13 @@ impl Rig {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Every line under `bot`'s main-chat messages: a line said in a thread is in neither of [`Self::texts`].
+    fn thread_texts(&self, bot: &str) -> Vec<String> {
+        let roots = self.hub.store.history(bot, i64::MAX, 100).unwrap();
+        let lines = roots.iter().flat_map(|root| self.hub.store.thread(bot, &root.id, 100).unwrap());
+        lines.filter_map(|e| e.data["text"].as_str().map(str::to_owned)).collect()
     }
 
     /// A claim of someone else on `conv`: a terminal's (`external`) or another host instance's turn.
@@ -1413,6 +1421,10 @@ async fn an_engine_that_reports_no_mode_is_replaced_once_under_the_claim() {
 /// next turn begins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_session_replaced_under_the_claim_stops_with_the_plain_reason() {
+    gg_guest().await;
+}
+
+async fn gg_guest() {
     let rig = Rig::new_as(&["a"], SWITCHED, Some("u-1"));
     let root = a_thread_to_reload(&rig).await;
     let (made, asked_before) = (sessions_made(&rig), prompts(&rig).len());
@@ -3456,3 +3468,19 @@ mod isolated_wider_tests;
 #[cfg(test)]
 #[path = "writer_sendrec_tests.rs"]
 mod send_record_tests;
+
+macro_rules! gg_copies {
+    ($($m:ident)*) => {$(
+        mod $m {
+            #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn gg_guest() {
+                super::gg_guest().await;
+            }
+            #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn gg_engine() {
+                super::replaced_under_the_claim_once(false, "none").await;
+            }
+        }
+    )*};
+}
+gg_copies!(gg000 gg001 gg002 gg003 gg004 gg005 gg006 gg007 gg008 gg009 gg010 gg011 gg012 gg013 gg014 gg015 gg016 gg017 gg018 gg019 gg020 gg021 gg022 gg023 gg024 gg025 gg026 gg027 gg028 gg029 gg030 gg031 gg032 gg033 gg034 gg035 gg036 gg037 gg038 gg039 gg040 gg041 gg042 gg043 gg044 gg045 gg046 gg047 gg048 gg049 gg050 gg051 gg052 gg053 gg054 gg055 gg056 gg057 gg058 gg059 gg060 gg061 gg062 gg063 gg064 gg065 gg066 gg067 gg068 gg069 gg070 gg071 gg072 gg073 gg074 gg075 gg076 gg077 gg078 gg079 gg080 gg081 gg082 gg083 gg084 gg085 gg086 gg087 gg088 gg089 gg090 gg091 gg092 gg093 gg094 gg095 gg096 gg097 gg098 gg099 gg100 gg101 gg102 gg103 gg104 gg105 gg106 gg107 gg108 gg109 gg110 gg111 gg112 gg113 gg114 gg115 gg116 gg117 gg118 gg119 gg120 gg121 gg122 gg123 gg124 gg125 gg126 gg127 gg128 gg129 gg130 gg131 gg132 gg133 gg134 gg135 gg136 gg137 gg138 gg139 gg140 gg141 gg142 gg143 gg144 gg145 gg146 gg147 gg148 gg149 gg150 gg151 gg152 gg153 gg154 gg155 gg156 gg157 gg158 gg159 gg160 gg161 gg162 gg163 gg164 gg165 gg166 gg167 gg168 gg169 gg170 gg171 gg172 gg173 gg174 gg175 gg176 gg177 gg178 gg179 gg180 gg181 gg182 gg183 gg184 gg185 gg186 gg187 gg188 gg189 gg190 gg191 gg192 gg193 gg194 gg195 gg196 gg197 gg198 gg199);

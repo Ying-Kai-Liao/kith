@@ -114,7 +114,35 @@ pub(super) fn gone_for(how: Option<Rel>, pid: u32, started: &str) -> bool {
     while !gone() && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(25));
     }
-    gone()
+    let done = gone();
+    #[cfg(test)]
+    if !done && how == Some(Rel::Replaced { stop: true }) {
+        ggdiag(pid, started, "at give-up");
+        std::thread::sleep(Duration::from_secs(1));
+        ggdiag(pid, started, "1 s later");
+        std::thread::sleep(Duration::from_secs(5));
+        ggdiag(pid, started, "6 s later");
+    }
+    done
+}
+
+/// TEMPORARY diagnostics: what is in the group when `gone_for` gives up.
+#[cfg(test)]
+fn ggdiag(pid: u32, started: &str, when: &str) {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat=,comm=,args="]).output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let rows: Vec<Vec<&str>> =
+        text.lines().map(|l| l.split_whitespace().collect()).filter(|r: &Vec<&str>| r.len() > 4).collect();
+    eprintln!(
+        "GGDIAG {when}: leader {pid} probe {:?} orphan_group {:?}",
+        kith_kernel::procstart::probe(pid),
+        kith_kernel::procstart::orphan_group(pid, started)
+    );
+    let want = pid.to_string();
+    for r in rows.iter().filter(|r| r[0] == want || r[2] == want) {
+        let parent = rows.iter().find(|p| p[0] == r[1]).map(|p| p[4..].join(" "));
+        eprintln!("GGDIAG {when}: pid ppid pgid stat comm args = {} | parent {parent:?}", r.join(" "));
+    }
 }
 
 /// `exit` puts the turn back in the core's queue, and nothing in the host runs a requeued core turn: an end that reports it cancels the
