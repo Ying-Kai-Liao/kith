@@ -70,6 +70,43 @@ final class AttachingTests: XCTestCase {
         XCTAssertGreaterThan(reader, 0)
     }
 
+    /// A child as Composer is: made again each time its parent's body runs.
+    private struct Box: View {
+        let count: Count
+        @StateObject private var parts = ComposerParts()
+        var body: some View {
+            count.owner += 1
+            return Text(parts.paste.available ? "paste" : "box")
+        }
+    }
+
+    private struct Parent: View {
+        let count: Count
+        let presenter: PhotoPickerPresenter
+        var body: some View {
+            VStack {
+                Text(presenter.isPresented ? "open" : "closed")
+                Box(count: count)
+            }
+        }
+    }
+
+    /// The picker opening runs the chat's body; the box under it must not follow.
+    func testAParentRunningAgainDoesNotRebuildTheBoxHoldingItsParts() async throws {
+        let count = Count()
+        let presenter = PhotoPickerPresenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = UIHostingController(rootView: Parent(count: count, presenter: presenter))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await settle()
+        let before = count.owner
+        XCTAssertGreaterThan(before, 0)
+        presenter.open()
+        try await settle()
+        XCTAssertEqual(count.owner, before)
+    }
+
     func testOpeningTwiceNotifiesOnce() {
         let presenter = PhotoPickerPresenter()
         presenter.open()

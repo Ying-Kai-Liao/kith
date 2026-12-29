@@ -3,6 +3,14 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Never publishes: each part is `@Observable`, so a body follows only what it reads.
+@MainActor
+final class ComposerParts: ObservableObject {
+    let photoPicker = PhotoPickerPresenter()
+    let paste = PasteAvailability()
+    let dictation = Dictation()
+}
+
 /// The message box under a chat or a thread: send, or stop while the bot (or the
 /// group) is working there. In a group, typing `@` suggests its bots; with one bot, a
 /// leading `/` lists its commands.
@@ -35,11 +43,14 @@ struct Composer: View {
     /// Files going out with the next message.
     @State private var files: [OutgoingFile] = []
     @State private var pickingFiles = false
-    @State private var photoPicker = PhotoPickerPresenter()
     @State private var pickingCamera = false
-    @State private var paste = PasteAvailability()
+    /// The box's reference-type state, made once per box. An object made in a `@State` default is new on every init, which
+    /// makes SwiftUI see a changed Composer and run its body each time the chat's body runs, as it does when a picker opens.
+    @StateObject private var parts = ComposerParts()
+    private var photoPicker: PhotoPickerPresenter { parts.photoPicker }
+    private var paste: PasteAvailability { parts.paste }
+    private var dictation: Dictation { parts.dictation }
     @FocusState private var focused: Bool
-    @State private var dictation = Dictation()
     /// The box when dictation started; the words heard go after it.
     @State private var dictatedAfter = ""
 
