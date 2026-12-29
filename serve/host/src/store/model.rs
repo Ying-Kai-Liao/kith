@@ -407,8 +407,19 @@ pub fn is_person_message(e: &Entry) -> bool {
 pub struct LastMessage {
     pub text: String,
     pub at: i64,
-    /// The bot that wrote it; `None` when the user did.
+    /// The bot that wrote it; `None` for every `user` entry, whoever sent it (`registerActivity` reads that as "still
+    /// waiting for an answer").
     pub author: Option<String>,
+    /// Who sent a `user` entry that is not the owner's; `None` for theirs, and for entries from before senders were kept.
+    pub sender: Option<Sender>,
+    /// Its author took it back: it has no text or files left.
+    pub unsent: bool,
+}
+
+/// The `data.sender` of a message: a person let into a room, or an outside bot.
+pub enum Sender {
+    Person { id: String, name: String },
+    Bot { id: String, name: String },
 }
 
 pub struct BotRow {

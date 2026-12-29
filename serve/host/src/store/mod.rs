@@ -69,7 +69,7 @@ pub use invite_made::InviteMade;
 pub use left::{LeftAgent, PeopleLeft};
 #[cfg(test)]
 pub use model::{AgentName, Permission};
-pub use model::{BotConfig, BotKind, BotRow, Entry, EntryKind, Lane, ReadScope, is_person_message, lane_key};
+pub use model::{BotConfig, BotKind, BotRow, Entry, EntryKind, Lane, ReadScope, Sender, is_person_message, lane_key};
 pub use model::{native_ids, native_refusal};
 pub use pc_agents::{ASK as PC_ASK, PcAgent, PcRun, WORK as PC_WORK};
 pub use peers::{PeerIn, PeerOut};

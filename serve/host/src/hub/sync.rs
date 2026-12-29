@@ -1,7 +1,7 @@
 //! Bot snapshots shared by full, incremental and live synchronization.
 
 use super::Hub;
-use crate::store::{BotRow, Lane, ReadScope};
+use crate::store::{BotRow, Lane, ReadScope, Sender};
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -47,7 +47,12 @@ impl Hub {
             // A group names who spoke.
             Some(author) if cfg.is_group() => format!("{}: {}", self.bot_name(author), l.text),
             Some(_) => l.text.clone(),
-            None => format!("You: {}", l.text),
+            None => match l.sender.as_ref().filter(|_| cfg.is_group()) {
+                // Apps read a bare "You:" as an unsent message; under another name it has to be said here.
+                Some(from) if l.unsent => format!("{}: Message unsent", self.sender_name(from)),
+                Some(from) => format!("{}: {}", self.sender_name(from), l.text),
+                None => format!("You: {}", l.text),
+            },
         });
         v["lastMessage"] = preview.map(|p| crate::agent::acp::truncate(&p, 280)).into();
         // The newest thread summary this bot's row may show (an app picks it over `lastMessage` when `rowShowsSummary`).
@@ -69,8 +74,25 @@ impl Hub {
         v
     }
 
+    /// What a group's row calls someone else who wrote there: the name on the message, then (a person) the one the host
+    /// knows, then a plain word. Never an id.
+    fn sender_name(&self, from: &Sender) -> String {
+        let named = |name: &str, id: &str| !name.is_empty() && name != id;
+        match from {
+            Sender::Bot { id, name } if named(name, id) => name.clone(),
+            Sender::Bot { .. } => "Bot".into(),
+            Sender::Person { id, name } if named(name, id) => name.clone(),
+            Sender::Person { id, .. } => {
+                self.store.person(id).map(|p| p.name).filter(|n| named(n, id)).unwrap_or_else(|| "A guest".into())
+            }
+        }
+    }
+
     /// Full refreshes retain cached client state, so they need deletion records too.
     pub fn bots_json(&self, since: i64) -> Result<Vec<Value>> {
         Ok(self.store.bots()?.iter().filter(|b| b.rev > since).map(|b| self.bot_json(b)).collect())
     }
 }
+
+#[cfg(test)]
+mod tests;
