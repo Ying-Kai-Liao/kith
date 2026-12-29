@@ -1,6 +1,6 @@
 //! The `bots` table: roster rows, sessions, read marks and unread counts.
 
-use super::model::{BotConfig, BotRow, EntryKind, LastMessage, ReadScope};
+use super::model::{BotConfig, BotRow, EntryKind, LastMessage, ReadScope, Sender};
 use super::{Store, logged, next_rev};
 use crate::LockExt;
 use anyhow::Result;
@@ -238,7 +238,7 @@ impl Store {
     }
 
     /// Newest chat-visible line in the main chat or a task's thread for the roster preview, with its
-    /// author (`None` for the user; a group reply names the bot that wrote it).
+    /// author (a group reply names the bot that wrote it) or, for a `user` entry that is not the owner's, its sender.
     pub fn last_message(&self, id: &str) -> Option<LastMessage> {
         let c = self.db.locked();
         let row = c.query_row(
@@ -266,7 +266,15 @@ impl Store {
                 }
                 let author =
                     (kind != EntryKind::User.as_str()).then(|| data["author"].as_str().unwrap_or(id).to_owned());
-                Ok(LastMessage { text, at, author })
+                let from = &data["sender"];
+                let name = from["name"].as_str().unwrap_or_default().to_owned();
+                let sender = match (from["botId"].as_str(), from["person"].as_str()) {
+                    (Some(id), _) => Some(Sender::Bot { id: id.to_owned(), name }),
+                    (None, Some(id)) => Some(Sender::Person { id: id.to_owned(), name }),
+                    (None, None) => None,
+                };
+                let unsent = data["status"] == "unsent";
+                Ok(LastMessage { text, at, author, sender, unsent })
             },
         );
         logged("last message", row.optional()).flatten()

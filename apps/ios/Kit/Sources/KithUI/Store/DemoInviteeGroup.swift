@@ -57,6 +57,12 @@ extension AccountStore {
              entry("user", ago: 2, data: ["text": "", "status": "unsent"]),
              hers("Sorry, wrong group. Ignore the last two.", ago: 0)]
         }
+        // `invitee-group`: a third person's message with a picture.
+        func guest() -> Entry? {
+            entry("user", ago: 0, data: ["text": "@video here is the booth.\nCan the cut open on it?", "status": "sent",
+                                         "sender": ["person": "guest-1a2b3c", "name": "Robin Park"],
+                                         "attachments": [store.demoPicture()]])
+        }
         let subtitles: [String: Any] = [
             "title": "Subtitles in Chinese only, or Chinese and English?",
             "options": [["optionId": "zh", "name": "中文", "kind": "allow_once"], ["optionId": "both", "name": "中文 + English", "kind": "allow_once"]],
@@ -69,7 +75,7 @@ extension AccountStore {
             pointer("coder", on: "owner", ago: 3),
             hers("@coder can the PDF carry our logo on the cover?", ago: 1),
             pointer("coder", on: "owner", ago: 1, reason: "hold"),
-        ] + (DemoScreens.name == "invitee-group-asked" ? asked() : []) + (DemoScreens.name == "invitee-group-unsent" ? unsent() : [])
+        ] + (DemoScreens.name == "invitee-group" ? [guest()] : []) + (DemoScreens.name == "invitee-group-asked" ? asked() : []) + (DemoScreens.name == "invitee-group-unsent" ? unsent() : [])
         store.entries[id] = list.compactMap { $0 }
         store.historyComplete.insert(id)
         store.setComposerDraft("", for: id)

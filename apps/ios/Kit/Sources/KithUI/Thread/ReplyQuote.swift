@@ -74,6 +74,7 @@ extension BotStore {
     /// Who wrote a message, for a quote: "You" for one's own.
     func replyName(of entry: Entry) -> String {
         if entry.kind == "user" {
+            if let name = speakerName(of: entry) { return name }
             guard entry.promptSource(thread: nil) == .others else { return "You" }
             return promptNames.label(entry.resolvedPrompter(thread: nil))
         }

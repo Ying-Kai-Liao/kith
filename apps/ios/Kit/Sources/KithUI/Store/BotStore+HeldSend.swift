@@ -3,7 +3,7 @@ import KithKit
 /// Messages the host holds (`data.send`): it lost them before the agent surely had them. Only a person's tap sends one
 /// again, through the host's `retrySend`: never `send`, the offline mailbox or a local row.
 extension BotStore {
-    /// An invited person retries their own message only, and sees `clientNonce` on their own alone (see `MemberOtherLine`).
+    /// An invited person retries their own message only, and sees `clientNonce` on their own alone (see `Entry.postingPerson`).
     func mayRetrySend(_ entry: Entry) -> Bool {
         entry.data.send != nil && (isOwner || entry.data.clientNonce != nil)
     }

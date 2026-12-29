@@ -148,6 +148,7 @@ modes=(
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"
   "demo-asks-invite|-kithDemoScreens asks-invite"
+  "demo-invitee-group|-kithDemoScreens invitee-group"
   "demo-invitee-group-add|-kithDemoScreens invitee-group-add"
   "demo-invitee-group-invite|-kithDemoScreens invitee-group-invite"
   "demo-invitee-group-asked|-kithDemoScreens invitee-group-asked"
