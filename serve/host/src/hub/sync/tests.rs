@@ -69,9 +69,10 @@ async fn a_group_row_never_shows_an_id() {
     let r = rows();
     for name in ["", "guest-1a2b3c"] {
         assert_eq!(r.user("g", from_person("hi", name)), "A guest: hi");
+    }
+    for name in ["", "bg-77"] {
         assert_eq!(r.user("g", json!({"text": "hi", "sender": {"botId": "bg-77", "name": name}})), "Bot: hi");
     }
-    assert_eq!(r.user("g", json!({"text": "hi", "sender": {"botId": "bg-77", "name": "bg-77"}})), "Bot: hi");
     r.hub.store.put_person("guest-1a2b3c", "Robin Park").unwrap();
     for name in ["", "guest-1a2b3c"] {
         assert_eq!(r.user("g", from_person("hi", name)), "Robin Park: hi");
