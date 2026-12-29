@@ -1149,12 +1149,12 @@ pub struct RoomFiles {
 /// The upload folders a person's run at `basis` may read: those of the files attached to lines of its room that every
 /// person of the basis is shown (`RoomBasis::may_read` at room level) and that are no newer than the turn's gen, so what
 /// came before someone's stay, what was never posted and what a later joiner brought stay closed, as `readUpload` keeps
-/// them. Nothing without a room-level basis.
-pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> RoomFiles {
+/// them. Nothing without a room-level basis. `agent` is the bot that runs: files only on messages held from it stay closed.
+pub fn split_room_files(store: &crate::store::Store, basis: Option<&RoomBasis>, agent: &str) -> RoomFiles {
     let Some(basis) = basis.filter(|b| b.level() == Level::Room) else { return RoomFiles::default() };
     let row = store.bot(&basis.room).ok().flatten().filter(|r| !r.deleted && r.config.is_group());
     let Some(row) = row else { return RoomFiles::default() };
-    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen))
+    upload_dirs(&row.config, store.attached_uploads(&basis.room, basis.floor, basis.room_gen, agent))
 }
 
 /// The upload folders `person`'s run in their own 1:1 chat `bot` may read: those of the files attached to a message of
@@ -1195,8 +1195,8 @@ fn upload_dirs(cfg: &BotConfig, ids: Vec<String>) -> RoomFiles {
 }
 
 /// The folders the launch names ([`split_room_files`]).
-pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>) -> Vec<PathBuf> {
-    split_room_files(store, basis).open
+pub fn room_files(store: &crate::store::Store, basis: Option<&RoomBasis>, agent: &str) -> Vec<PathBuf> {
+    split_room_files(store, basis, agent).open
 }
 
 /// The projects every person in the room has, each one's own shares plus the project of a group room they are seated in
@@ -1470,22 +1470,28 @@ impl Launch {
     /// Adds the host's `kith-files` server (`send_file`) to the agent's own: an hq agent's launch carries none of the
     /// host's tools, so without this it had no way to give the user an image or a file in an app chat. Named so it
     /// can't replace a server of the agent's; `rt` is the actor key, so a file lands in the place the call came from.
+    /// `send_only` is a room person's run: `send_file` alone, listed and allowed (the host refuses the rest too).
     ///
     /// The entry's env names this host (`KITH_SERVE_DIR` its data folder, `KITH_SERVE_PORT` its port): the run's Kith
     /// folders may not be the account's, and an engine may give a server only what is listed. ONLY here, never in the
     /// run's own environment: a scratch home started from inside the run would count as told and reach this host.
-    pub fn with_files_server(&mut self, exe: &str, port: u16, rt: &str) {
+    pub fn with_files_server(&mut self, exe: &str, port: u16, rt: &str, send_only: bool) {
         if !self.mcp_servers.is_object() {
             self.mcp_servers = json!({});
         }
         let data = crate::service::data_dir();
         let data = std::path::absolute(&data).unwrap_or(data);
+        let port_arg = port.to_string();
+        let mut args = vec!["mcp", "files", "--bot", rt, "--port", &port_arg];
+        if send_only {
+            args.push("--send-only");
+        }
         self.mcp_servers[FILES_SERVER] = json!({
             "command": exe,
-            "args": ["mcp", "files", "--bot", rt, "--port", port.to_string()],
+            "args": args,
             "env": {"KITH_SERVE_DIR": data.to_string_lossy(), "KITH_SERVE_PORT": port.to_string()},
         });
-        let allow = format!("mcp__{FILES_SERVER}");
+        let allow = if send_only { format!("mcp__{FILES_SERVER}__send_file") } else { format!("mcp__{FILES_SERVER}") };
         if !self.allowed_tools.contains(&allow) {
             self.allowed_tools.push(allow);
         }
@@ -1744,7 +1750,7 @@ mod tests {
     #[test]
     fn the_files_server_alone_is_told_where_the_host_is() {
         let mut told = launch();
-        told.with_files_server("/k/kith", 7, "rt");
+        told.with_files_server("/k/kith", 7, "rt", false);
         let env = &told.mcp_servers[FILES_SERVER]["env"];
         assert_eq!(env["KITH_SERVE_DIR"], std::path::absolute(crate::service::data_dir()).unwrap().to_str().unwrap());
         assert_eq!(env["KITH_SERVE_PORT"], "7");
@@ -1755,6 +1761,50 @@ mod tests {
         let mut untold = told.clone();
         untold.mcp_servers[FILES_SERVER]["env"] = json!({});
         assert_eq!(told.profile_digest(), untold.profile_digest());
+    }
+
+    #[test]
+    fn a_room_persons_files_server_has_and_allows_send_file_alone() {
+        let mut scoped = launch();
+        scoped.with_files_server("/k/kith", 7, "b|room#room-r-2", true);
+        let args = &scoped.mcp_servers[FILES_SERVER]["args"];
+        assert_eq!(args.as_array().unwrap().last().unwrap(), "--send-only");
+        let allowed: Vec<_> = scoped.allowed_tools.iter().filter(|t| t.starts_with("mcp__kith-files")).collect();
+        assert_eq!(allowed, ["mcp__kith-files__send_file"], "never the whole server");
+    }
+
+    /// What a confined run may send comes from the launch itself: its folders, minus the sandbox's `denyRead`.
+    #[cfg(unix)]
+    #[test]
+    fn a_confined_launch_reaches_its_folders_minus_its_deny_read() {
+        let root = std::env::temp_dir().join(format!("kith-confined-{}", uuid::Uuid::new_v4()));
+        for dir in ["work", "added", "added/hidden", "tmp"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("f.txt"), "x").unwrap();
+        }
+        let at = |p: &str| root.join(p).to_str().unwrap().to_owned();
+        let printed = |denies: Value| {
+            printed_launch(json!({"add_dirs": [at("added")], "env": {"CLAUDE_CODE_TMPDIR": at("tmp")},
+                "settings": {"sandbox": {"filesystem": {"denyRead": denies}}}}))
+        };
+        let sends = |launch: &Launch, source: &str| {
+            let confinement = crate::chat::files::Confinement::of(launch, &at("work"));
+            let reach = crate::chat::files::Reach::confined(confinement, crate::cards::resource::Roots::default());
+            let cancelled = std::sync::atomic::AtomicBool::new(false);
+            let (kept, cwd) = (root.join("kept"), root.join("work"));
+            crate::chat::files::snapshot(&kept, &cwd, &at(source), None, Some(&reach), &cancelled).is_ok()
+        };
+        let launch = printed(json!(["/", at("added/hidden")]));
+        for (source, open) in
+            [("work/f.txt", true), ("added/f.txt", true), ("tmp/f.txt", true), ("added/hidden/f.txt", false)]
+        {
+            assert_eq!(sends(&launch, source), open, "{source}");
+        }
+        // No list, or one with an entry that can't be read as a path: nothing.
+        for unknown in [printed_launch(json!({})), printed(json!(["relative/path"]))] {
+            assert!(!sends(&unknown, "work/f.txt"));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Codex refuses a writable root with a symlink in it, so an ACP engine's extra folders reach it resolved, each once.

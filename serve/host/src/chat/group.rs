@@ -74,10 +74,17 @@ pub struct GroupTurn {
     /// cap (the owner's is none).
     pub author: String,
     /// The reply the room sees, or `None` for a pass.
-    pub reply: oneshot::Sender<Result<Option<String>>>,
+    pub reply: oneshot::Sender<Result<Option<GroupReply>>>,
     /// The group routine run this turn is (`room_routines`): the actor starts it only through that run's compare-and-set,
     /// stamps its answer with it and settles the run at the end. `None` for every other turn.
     pub routine: Option<Box<crate::room_routines::Start>>,
+}
+
+/// What a member's turn answered with.
+pub struct GroupReply {
+    pub text: String,
+    /// The turn wrote no reply and `text` names the files it sent: it spoke, but nothing in it @-mentions anyone.
+    pub files_only: bool,
 }
 
 /// The budget a `send` asks for: its `budget`, else [`DEFAULT_BUDGET`], at least 1 and at most [`MAX_BUDGET`].
@@ -594,11 +601,11 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             crate::agent::bot::room_turn_done(&hub.store, &conv.id, &member.id);
             !crate::agent::bot::room_may_rerun(step)
         };
-        let text = if written {
+        let said = if written {
             cut_off_notice(hub, &lane, &conv.id, &member.name);
             None
         } else if let Some(guest) = guest_member(hub, &member.id) {
-            bot_turn(hub, conv, &group, &guest).await?
+            bot_turn(hub, conv, &group, &guest).await?.map(|text| GroupReply { text, files_only: false })
         } else if member.is_native() {
             // C5: the host no longer runs a host-native bot. It passes, and the room is told why; the rest of the
             // turn goes on.
@@ -632,7 +639,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             } else {
                 // A failed, cancelled or overdue member turn counts as a pass; its error shows in the room.
                 match tokio::time::timeout(ASK_TIMEOUT, answer).await {
-                    Ok(Ok(Ok(Some(text)))) => Some(text),
+                    Ok(Ok(Ok(Some(reply)))) => Some(reply),
                     _ => None,
                 }
             }
@@ -646,7 +653,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         if !current(&hub.store, &lane, conv.epoch) {
             return Ok(());
         }
-        if let Some(text) = text {
+        if let Some(GroupReply { text, files_only }) = said {
             conv.queue.spoke += 1;
             // Agents the reply @-mentions are woken after everyone already queued.
             let latest = latest_message_seq(hub, &lane);
@@ -658,7 +665,8 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                 .is_some_and(|g| member.hq_agent.as_deref() == Some(g.lead.as_str()));
             let woken: Vec<String> = members
                 .iter()
-                .filter(|_| !leads_here)
+                // A file's name is not a mention (`@bob.pdf`).
+                .filter(|_| !leads_here && !files_only)
                 .filter(|m| m.id != member.id && !conv.queue.waiting.contains(&m.id))
                 .filter(|m| handles(&m.name).iter().any(|h| mentions(&text, h)))
                 .filter(|m| sees(hub, &group_id, &m.id, latest))
@@ -1178,7 +1186,7 @@ pub(crate) fn member_prompt(
     }
     out.push(format!(
         "You have your full toolkit here. Do the work first, then answer: your final reply of this turn is \
-         the one message the room sees. Keep it short and conversational. @-mention another participant only \
+         the one written message the room sees, and a file you send with send_file shows there too. Keep it short and conversational. @-mention another participant only \
          when you need them to act. If you have nothing new worth adding, reply exactly \"{PASS}\". Never \
          reveal private one-on-one context."
     ));
@@ -1187,7 +1195,7 @@ pub(crate) fn member_prompt(
     let seen = hub.store.last_spoke(lane, &me.id);
     // The folders the launch leaves out for being too old (`hq::split_room_files`); none at owner level.
     let too_old: HashSet<PathBuf> =
-        crate::agent::hq::split_room_files(&hub.store, Some(basis)).too_old.into_iter().collect();
+        crate::agent::hq::split_room_files(&hub.store, Some(basis), &me.id).too_old.into_iter().collect();
     let mut lines: Vec<String> = vec![];
     let mut header = format!("[Group chat: \"{}\" - with {peer_names}]", group.name);
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
@@ -1711,6 +1719,89 @@ mod tests {
             .await
             .expect("the conversation closes")
         }
+    }
+
+    impl Room {
+        /// `a`, at work in a turn that waits for its `release` file, sends `names` to the room with `send_file`.
+        async fn a_sends_files_mid_turn(&self, names: &[&str]) {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while std::fs::read_to_string(self.dir.join("a/prompts.jsonl")).is_err() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("a starts");
+            let paths = names
+                .iter()
+                .map(|name| {
+                    let path = self.dir.join("a").join(name);
+                    std::fs::write(&path, "pdf").unwrap();
+                    path.to_string_lossy().into_owned()
+                })
+                .collect();
+            let (reply, sent) = oneshot::channel();
+            let actor = crate::agent::bot::actor_key("a", &Lane::main(&self.group));
+            let cancelled = Arc::default();
+            self.hub.send_to_actor(&actor, Cmd::SendFile { paths, name: None, cancelled, reply }).unwrap();
+            sent.await.unwrap().unwrap();
+            std::fs::write(self.dir.join("a/release"), "").unwrap();
+        }
+    }
+
+    /// The file message is the agent's, in the room, and is no turn's answer: it wakes nobody, `@b.pdf` mentions nobody,
+    /// the turn that wrote no words still counts and is pushed, and the next turn is still shown the person's message.
+    #[tokio::test]
+    async fn a_file_sent_in_a_room_mentions_nobody_and_a_turn_of_files_alone_still_pushes() {
+        let room = Room::new();
+        let main = Lane::main(&room.group);
+        room.send("@a BLOCK SILENT draw it", None).await;
+        room.a_sends_files_mid_turn(&["@b.pdf", "@all.pdf"]).await;
+        let conv = room.closed().await;
+        room.settle().await;
+
+        let entries = room.hub.store.messages_after(&main, 0, 100).unwrap();
+        let file = entries.iter().find(|e| e.data["files"].is_array()).expect("the file message");
+        assert_eq!((file.data["author"].as_str(), file.data["final"].as_bool()), (Some("a"), Some(true)));
+        assert_eq!(file.data["conversation"], conv.id.as_str());
+        for absent in ["epoch", "late", "routine"] {
+            assert!(file.data.get(absent).is_none(), "{absent}: {}", file.data);
+        }
+        assert!(room.hub.store.origin_gen(&file.id).is_some(), "stamped with the turn's gen");
+        assert!(!room.dir.join("b/prompts.jsonl").exists(), "nobody is woken by a file's name");
+        let body = format!("\n{}", file.data["text"].as_str().unwrap());
+        let pushed = push::SENT.lock().unwrap().iter().any(|sent| sent.ends_with(&body));
+        assert!(pushed, "a turn of files alone is pushed");
+        assert_eq!(room.hub.store.last_spoke(&main, "a"), 0, "a file is no reply: the message is shown again");
+        room.shutdown().await;
+    }
+
+    /// A group routine's run that only sends a file has no answer: the file is not stamped or taken as one.
+    #[tokio::test]
+    async fn a_routines_file_is_not_taken_as_the_runs_answer() {
+        let room = Room::new();
+        let agent = room.hub.store.bot("a").unwrap().unwrap().config.hq_agent.unwrap();
+        let call = |method: &'static str, b: Value| {
+            let hub = room.hub.clone();
+            async move { crate::api::dispatch(&hub, &Caller::Local, method, b).await.unwrap() }
+        };
+        call("setRoomRole", json!({"room": room.group, "role": "Writer", "agent": agent})).await;
+        let saved = call(
+            "roomRoutineSave",
+            json!({"room": room.group, "role": "writer", "name": "Draw", "task": "BLOCK SILENT draw",
+                   "schedule": {"cron": "0 9 * * *"}}),
+        )
+        .await;
+        let id = saved["routine"]["id"].as_str().unwrap().to_owned();
+        call("roomRoutine", json!({"room": room.group, "id": id, "op": "run"})).await;
+        room.a_sends_files_mid_turn(&["plan.pdf"]).await;
+        room.settle().await;
+
+        let entries = room.hub.store.messages_after(&Lane::main(&room.group), 0, 100).unwrap();
+        let file = entries.iter().find(|e| e.data["files"].is_array()).expect("the file message");
+        assert!(file.data.get("routine").is_none(), "{}", file.data);
+        let answered = entries.iter().any(|e| e.data["routine"].is_object());
+        assert!(!answered, "no line claims to be the run's answer");
+        room.shutdown().await;
     }
 
     #[tokio::test]

@@ -7,8 +7,11 @@
 use super::devices::Caller;
 use super::dispatch;
 use super::rig::Rig;
-use crate::chat::room_hold;
+use crate::agent::hq;
 use crate::chat::room_people::FLAG;
+use crate::chat::room_turn::RoomBasis;
+use crate::chat::uploads::{self, Uploader};
+use crate::chat::{group, room_hold};
 use crate::remote::members::{self, Listed};
 use crate::store::{BotConfig, Entry, EntryKind, Lane};
 use serde_json::{Value, json};
@@ -143,6 +146,70 @@ async fn not_now_closes_the_hold_once_and_the_room_is_told() {
     let n = said(&r, &room, "@coder again");
     room_hold::hold(&r.hub, &room, &coder, "sam", &[n], rgen).await;
     assert_eq!(holds(&r).len(), 1);
+}
+
+/// A new upload folder in `room`.
+fn put(room: &BotConfig) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    uploads::append(&uploads::root(room), &id, "a.txt", 0, b"x", true, Uploader::Owner).unwrap();
+    id
+}
+
+/// A message of Sam's, stamped `rgen`, with the attachments `ids`.
+fn attached(r: &Rig, room: &BotConfig, ids: &[&str], rgen: i64) -> String {
+    let files: Vec<Value> = ids.iter().map(|id| json!({"id": id, "name": "a.txt", "size": 1})).collect();
+    let data = json!({"text": "@coder see this", "attachments": files, "sender": {"person": "sam"}});
+    r.hub.store.insert_entry_from_gen(&Lane::main(&room.id), EntryKind::User, 5, &data, 5, rgen).unwrap().id
+}
+
+/// The upload folders (by id, sorted) a room turn of `agent` is launched with.
+fn given(r: &Rig, room: &BotConfig, agent: &str) -> Vec<String> {
+    let basis = RoomBasis::read(&r.hub.store, &room.id);
+    let mut ids: Vec<String> = hq::room_files(&r.hub.store, Some(&basis), agent)
+        .iter()
+        .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn sorted(ids: &[&String]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+    ids.sort();
+    ids
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_held_messages_files_open_for_the_agent_only_once_the_owner_allows() {
+    let (r, room, coder, rgen) = rig().await;
+    // The other agent of the room.
+    let house = room.members.iter().find(|m| **m != coder.id).unwrap().clone();
+    let (only_held, again, both) = (put(&room), put(&room), put(&room));
+    attached(&r, &room, &[&both], rgen);
+    let (a, b) = (attached(&r, &room, &[&only_held, &both], rgen), attached(&r, &room, &[&again], rgen));
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&a), rgen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&b), rgen).await;
+
+    assert_eq!(given(&r, &room, &coder.id), sorted(&[&both]), "also on a line it may read");
+    assert_eq!(given(&r, &room, &house), sorted(&[&only_held, &again, &both]), "not held from the other agent");
+    // Held from the agent, not from the person who is in the room.
+    assert!(r.hub.store.seen_attachment(&room.id, &only_held, rgen));
+
+    // What the owner's Allow runs: the marks are off before the turn is sent.
+    assert!(group::run_held(&r.hub, &room.id, &coder.id, "sam", &["sam".into()], rgen, &[a, b]).unwrap());
+    assert_eq!(given(&r, &room, &coder.id), sorted(&[&only_held, &again, &both]));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_held_messages_files_stay_closed_after_not_now() {
+    let (r, room, coder, rgen) = rig().await;
+    let file = put(&room);
+    let m = attached(&r, &room, &[&file], rgen);
+    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], rgen).await;
+    call(&r, "respondPermission", json!({"entryId": holds(&r)[0].id, "optionId": "notnow"})).await.unwrap();
+    assert_eq!(given(&r, &room, &coder.id), [] as [String; 0]);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

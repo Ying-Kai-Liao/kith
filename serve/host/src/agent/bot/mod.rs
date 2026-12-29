@@ -259,6 +259,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         exit_tail: None,
         conn_started_as: None,
         conn_dirs: Vec::new(),
+        conn_confined: None,
         serving: None,
         conn_serving: None,
         conn_account: None,
@@ -500,6 +501,8 @@ struct Actor {
     conn_started_as: Option<(Vec<(String, String)>, String)>,
     /// hq bots: the folders the agent process's launch added beside its working folder (`send_file` reads only there).
     conn_dirs: Vec<String>,
+    /// What a confined process may read (`send_file`); None for the owner's.
+    conn_confined: Option<crate::chat::files::Confinement>,
     /// hq bots with backup accounts (see `failover`): the chain entry whose login answers this actor's turns now
     /// (`None`: the agent's own), and the entry the live process was started for.
     serving: Option<String>,

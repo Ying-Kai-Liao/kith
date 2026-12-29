@@ -199,8 +199,10 @@ impl Store {
 
     /// The uploads (lowercase ids, newest first, each once) attached to a message of `room` that was stamped from
     /// `floor` to `upto`: what every person of a turn whose newest join is `floor` and whose gen is `upto` is shown (the
-    /// kinds of `chat::room_post::SEEN_KINDS`; an unstamped line is shown to none).
-    pub fn attached_uploads(&self, room: &str, floor: i64, upto: i64) -> Vec<String> {
+    /// kinds of `chat::room_post::SEEN_KINDS`; an unstamped line is shown to none). A message held for the agent bot
+    /// `agent` (`heldFor`, `chat::room_hold`) does not count: what its prompt hides, its launch does not open. A file
+    /// also attached to a line it may read stays in.
+    pub fn attached_uploads(&self, room: &str, floor: i64, upto: i64, agent: &str) -> Vec<String> {
         let c = self.db.locked();
         let read = || -> rusqlite::Result<Vec<String>> {
             let mut st = c.prepare(
@@ -208,9 +210,10 @@ impl Store {
                  FROM entries, json_each(json_extract(entries.data, '$.attachments')) a
                  WHERE entries.bot_id = ?1 AND entries.kind IN ('user', 'agent')
                    AND entries.origin_gen >= ?2 AND entries.origin_gen <= ?3
+                   AND NOT EXISTS (SELECT 1 FROM json_each(json_extract(entries.data, '$.heldFor')) h WHERE h.value = ?4)
                  ORDER BY entries.seq DESC",
             )?;
-            let rows = st.query_map(params![room, floor, upto], |r| r.get::<_, Option<String>>(0))?;
+            let rows = st.query_map(params![room, floor, upto, agent], |r| r.get::<_, Option<String>>(0))?;
             let mut seen = std::collections::HashSet::new();
             Ok(rows.filter_map(|r| r.ok().flatten()).filter(|id| seen.insert(id.clone())).collect())
         };
@@ -729,12 +732,14 @@ impl Store {
         logged("last rev of bot guest", n).unwrap_or(0)
     }
 
-    /// The `seq` of `bot`'s last reply in `lane` (0 if it hasn't spoken there).
+    /// The `seq` of `bot`'s last reply in `lane` (0 if it hasn't spoken there). A file it sent is no reply: a turn cut off
+    /// after one is still shown the person's message.
     pub fn last_spoke(&self, lane: &Lane, bot: &str) -> i64 {
         let c = self.db.locked();
         let n = c.query_row(
             "SELECT COALESCE(MAX(seq), 0) FROM entries WHERE bot_id = ?1 AND thread_id IS ?2 AND kind = 'agent'
-               AND json_extract(data, '$.final') = 1 AND json_extract(data, '$.author') = ?3",
+               AND json_extract(data, '$.final') = 1 AND json_extract(data, '$.author') = ?3
+               AND json_type(data, '$.files') IS NULL",
             params![lane.chat, lane.thread, bot],
             |r| r.get(0),
         );

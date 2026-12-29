@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "ea7f80596d740dbdde9c235b28d4e1aff9088bee9bc6100434121d1896b1236d";
+pub const CONTRACT_SHA256: &str = "e42101df8ac7870caf480d217e042499e721cc113fb3c99303e70bd4a228da8c";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -3751,7 +3751,7 @@ pub mod method {
     pub const UPLOAD: &str = "upload";
     /// A sent file, back in chunks (chat previews on other devices).
     pub const READ_UPLOAD: &str = "readUpload";
-    /// A file an agent sent in a message of their own chat, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.
+    /// A file an agent sent in a message of their own chat, or of a group room they are shown that message in, back one chunk at a time from offset. Only a file that message lists, judged by the message's chat.
     pub const READ_FILE: &str = "readFile";
     /// What the reader missed in a group room: a short summary, for them alone, of the main-chat messages after seq `after` (the last one their device showed). A member's covers only what they may read now (their open stay, user and agent messages), never the owner's whole room. Nothing is stored or posted. Refused with 'Over your usage limit.' when their budget or cap is spent.
     pub const CATCH_UP: &str = "catchUp";
