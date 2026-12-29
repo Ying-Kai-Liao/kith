@@ -1658,6 +1658,13 @@ fn upload(t: &Tree, folder_of: &str, id: &str) -> String {
     real(t, &rel)
 }
 
+/// A file's folder under `data/bots/<folder_of>/<kind>`, with a file in it.
+fn upload_in(t: &Tree, folder_of: &str, kind: &str, id: &str) -> String {
+    let rel = format!("data/bots/{folder_of}/{kind}/{id}");
+    t.put(&format!("{rel}/art.png"), "art");
+    real(t, &rel)
+}
+
 /// The launch is in `room` and the host names `folders` for it.
 fn name_files(t: &mut Tree, room: &str, folders: &[String]) {
     t.env = vec![
@@ -1802,6 +1809,36 @@ fn a_boxed_run_in_a_room_reads_the_named_files_and_no_mode_writes_them() {
 }
 
 #[test]
+fn a_boxed_run_in_a_room_reads_the_named_agent_files_and_no_mode_writes_them() {
+    let mut t = Tree::new();
+    let dirs = [
+        upload_in(&t, "r1", "files", UPLOAD),
+        upload_in(&t, "r1", "uploads", UPLOAD_2),
+    ];
+    let other = upload_in(&t, "r1", "files", "2a2b3c4d-0000-4000-8000-000000000003");
+    name_files(&mut t, "r1", &dirs);
+    let parents = [
+        real(&t, "data/bots/r1/files"),
+        real(&t, "data/bots/r1/uploads"),
+    ];
+    for mode in ["default", "acceptEdits"] {
+        let s = sandbox(&t, mode);
+        let deny = strs(&s["permissions"]["deny"]);
+        let deny_write = strs(&s["sandbox"]["filesystem"]["denyWrite"]);
+        for dir in &dirs {
+            assert_eq!(read_write(&s, dir), (true, false), "{mode} {dir}");
+            assert!(deny.contains(&format!("Edit(/{dir}/**)")), "{mode} {dir}");
+        }
+        for parent in &parents {
+            assert_eq!(read_write(&s, parent), (false, false), "{mode} {parent}");
+            assert!(deny_write.contains(parent), "{mode} {deny_write:?}");
+            assert!(deny.contains(&format!("Edit(/{parent}/**)")), "{mode}");
+        }
+        assert_eq!(read_write(&s, &other), (false, false), "{mode}");
+    }
+}
+
+#[test]
 fn a_boxed_run_opens_nothing_that_is_not_an_upload_folder_of_its_own_room() {
     let mut t = Tree::new();
     let good = upload(&t, "r1", UPLOAD);
@@ -1814,7 +1851,16 @@ fn a_boxed_run_opens_nothing_that_is_not_an_upload_folder_of_its_own_room() {
     std::os::unix::fs::symlink(&good, &linked_near).unwrap();
     t.put("data/bots/r1/uploads/not-an-id/a.txt", "a");
     t.put(&format!("data/rooms/r1/uploads/{UPLOAD}/a.txt"), "a");
-    t.put(&format!("data/bots/r1/files/{UPLOAD}/a.txt"), "a");
+    let sent = upload_in(&t, "r1", "files", UPLOAD);
+    let sent_elsewhere = upload_in(&t, "r2", "files", UPLOAD);
+    let files = real(&t, "data/bots/r1/files");
+    // A file kept flat (an own chat's, a page, one sent before files had folders), and a link to another room's folder.
+    let flat = format!("{files}/6a2b3c4d-0000-4000-8000-000000000007");
+    fs::write(&flat, "page").unwrap();
+    let linked_sent = format!("{files}/7a2b3c4d-0000-4000-8000-000000000008");
+    std::os::unix::fs::symlink(&sent_elsewhere, &linked_sent).unwrap();
+    t.put("data/bots/r1/files/not-an-id/a.txt", "a");
+    t.put(&format!("data/bots/r1/shots/{UPLOAD}/a.txt"), "a");
     let bad = [
         // What an older host sends.
         uploads.clone(),
@@ -1825,13 +1871,19 @@ fn a_boxed_run_opens_nothing_that_is_not_an_upload_folder_of_its_own_room() {
         format!("{linked_near}/."),
         real(&t, "data/bots/r1/uploads/not-an-id"),
         real(&t, &format!("data/rooms/r1/uploads/{UPLOAD}")),
-        real(&t, &format!("data/bots/r1/files/{UPLOAD}")),
+        files.clone(),
+        flat.clone(),
+        sent_elsewhere.clone(),
+        linked_sent.clone(),
+        format!("{linked_sent}/"),
+        real(&t, "data/bots/r1/files/not-an-id"),
+        real(&t, &format!("data/bots/r1/shots/{UPLOAD}")),
         format!("{uploads}/5a2b3c4d-0000-4000-8000-000000000006"),
     ];
     for item in &bad {
         name_files(&mut t, "r1", std::slice::from_ref(item));
         let s = sandbox(&t, "acceptEdits");
-        for dir in [item, &uploads, &elsewhere, &good] {
+        for dir in [item, &uploads, &elsewhere, &good, &files, &sent] {
             assert_eq!(read_write(&s, dir), (false, false), "{item}: {dir}");
         }
     }
@@ -1860,7 +1912,10 @@ fn the_most_folders_a_launch_names_fit_a_command_line() {
     let mut t = Tree::new();
     // The host's `ROOM_FILES_MAX`, which its comment gives the reason for.
     let dirs: Vec<String> = (0..500)
-        .map(|n| upload(&t, "r1", &format!("00000000-0000-4000-8000-{n:012}")))
+        .map(|n| {
+            let kind = if n % 2 == 0 { "uploads" } else { "files" };
+            upload_in(&t, "r1", kind, &format!("00000000-0000-4000-8000-{n:012}"))
+        })
         .collect();
     name_files(&mut t, "r1", &dirs);
     let out = t.settings(&t.guest("sam", "acceptEdits"), "").unwrap();

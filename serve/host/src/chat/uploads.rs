@@ -247,7 +247,7 @@ pub fn read(root: &Path, upload: &str, offset: u64, len: usize) -> Result<(Vec<u
 /// Opens `dir/name` for reading, `dir` being a folder directly in `root`, following no link in any of the three: each is
 /// opened relative to the one before it, so a link swapped in after [`resolve`] looked is refused too.
 #[cfg(unix)]
-fn open_file(root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
+pub(crate) fn open_file(root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let root = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(root)?;
     let dir = open_at(&root, dir.file_name().unwrap_or_default(), libc::O_DIRECTORY)?;
@@ -274,7 +274,7 @@ fn open_at(dir: &File, name: &OsStr, flags: libc::c_int) -> std::io::Result<File
 /// Windows has no `openat`: the file is opened itself if it is a link and refused on the open handle, as `append` does.
 /// The folders are as [`resolve`] checked them.
 #[cfg(windows)]
-fn open_file(_root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
+pub(crate) fn open_file(_root: &Path, dir: &Path, name: &OsStr) -> std::io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt as _;
     let file = std::fs::OpenOptions::new()
         .read(true)

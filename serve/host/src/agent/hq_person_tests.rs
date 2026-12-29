@@ -6,7 +6,7 @@
 
 use super::hq::{self, Refused};
 use crate::channels::hq::TEST_ENV;
-use crate::chat::files::{Confinement, Reach, snapshot_all};
+use crate::chat::files::{Confinement, Layout, Reach, snapshot_all};
 use crate::remote::account::ONE_AT_A_TIME;
 use crate::runauth::{PeerInfo, RunGrant, RunIdentity, TokenScope, TokenTable};
 use serde_json::Value;
@@ -164,6 +164,59 @@ async fn a_file_named_for_a_persons_own_chat_opens_in_their_run_and_changes_its_
     assert!(!opens(&without) && opens(&with));
     assert_eq!(without.profile_digest(), again.profile_digest());
     assert_ne!(without.profile_digest(), with.profile_digest());
+}
+
+/// A file another agent sent in a room: the real kernel opens its folder to a room turn and nothing beside it, and the
+/// run cannot send that copy on with `send_file`, which refuses the host's data folder.
+#[tokio::test]
+async fn a_room_run_opens_an_agents_file_it_is_named_and_cannot_send_it_on() {
+    let k = Kernel::new().await;
+    // Laid out as a real agent is (see the test of what a confined run may send).
+    let house = k.dir.join("home/agents/house");
+    std::fs::create_dir_all(house.join("role")).unwrap();
+    std::fs::rename(house.join("agent.md"), house.join("role/agent.md")).unwrap();
+    k.auth(&["member", "house", "sam", "preset=guest"]);
+    let file = |id: &str| {
+        let dir = k.dir.join("data/bots/g1/files").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("art.png"), "drawn").unwrap();
+        dir.canonicalize().unwrap()
+    };
+    let (named, beside) = (file("0f8e6a1c-2b3d-4c5e-8f90-a1b2c3d4e5f6"), file("1a2b3c4d-0000-4000-8000-000000000002"));
+    let members = hq::Members::Room { people: vec!["sam".into()], author: "sam".into(), room_gen: 1 };
+    let asked = house.to_str().unwrap();
+    let files = [named.clone()];
+    let launch = hq::launch(
+        &k.kith,
+        "house",
+        asked,
+        None,
+        None,
+        Some("room-0f8e6a1c"),
+        "g1",
+        &members,
+        None,
+        &files,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let fs = &launch.settings.as_ref().unwrap()["sandbox"]["filesystem"];
+    let listed =
+        |key: &str, dir: &std::path::Path| fs[key].as_array().unwrap().iter().any(|p| p.as_str() == dir.to_str());
+    assert!(listed("allowRead", &named), "{} is not readable: {fs}", named.display());
+    assert!(!listed("allowRead", &beside), "{} is readable: {fs}", beside.display());
+    assert!(!listed("allowWrite", &named), "{} is writable: {fs}", named.display());
+
+    let cwd = if launch.cwd.is_empty() { asked } else { &launch.cwd };
+    let secrets =
+        crate::cards::resource::Roots { whole: vec![k.dir.join("data").canonicalize().unwrap()], ..Default::default() };
+    let reach = Reach::confined(Confinement::of(&launch, cwd), secrets);
+    let sources = [named.join("art.png").to_str().unwrap().to_owned()];
+    let root = k.dir.join("snapshots");
+    let sent = snapshot_all(Layout::Folder, &root, cwd.as_ref(), &sources, None, &reach, &AtomicBool::new(false));
+    assert!(sent.is_err(), "sam's run sent {} on", named.display());
 }
 
 #[tokio::test]
@@ -367,7 +420,7 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
         let send = |source: &PathBuf| {
             let sources = [source.to_str().unwrap().to_owned()];
             let root = k.dir.join("snapshots");
-            snapshot_all(&root, cwd.as_ref(), &sources, None, &reach, &AtomicBool::new(false)).map(drop)
+            snapshot_all(Layout::Flat, &root, cwd.as_ref(), &sources, None, &reach, &AtomicBool::new(false)).map(drop)
         };
 
         let own = [

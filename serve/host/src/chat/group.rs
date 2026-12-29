@@ -1235,7 +1235,8 @@ pub(crate) fn too_old_note() -> &'static str {
      \"that file is too old to open here\"."
 }
 
-/// One entry as a member reads it. A file in a `too_old` folder is named without its path.
+/// One entry as a member reads it. A file in a `too_old` folder is named without its path, and so is an agent's file that
+/// no run is given to read. The paths go after the [`LINE_CHARS`] cut.
 pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     // An unsent message (its content is gone from the row) is told as such: a turn that has not read it yet never will.
@@ -1266,7 +1267,36 @@ pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_
     }
     let author = e.data["author"].as_str().unwrap_or_default();
     let text = crate::agent::acp::truncate(text, LINE_CHARS);
-    if author == me.id { format!("{} (you): {text}", me.name) } else { format!("{}: {text}", hub.bot_name(author)) }
+    let files = sent_files(group, e, too_old);
+    if author == me.id {
+        format!("{} (you): {text}{files}", me.name)
+    } else {
+        format!("{}: {text}{files}", hub.bot_name(author))
+    }
+}
+
+/// The files of a finished agent message (`send_file`), its own agent's too, as [`line`] names them.
+fn sent_files(group: &BotConfig, e: &Entry, too_old: &HashSet<PathBuf>) -> String {
+    use crate::chat::files;
+    if e.kind != EntryKind::Agent.as_str() || e.data["final"] != true {
+        return String::new();
+    }
+    let root = files::root(&group.id);
+    let named: Vec<PathBuf> = e.data["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|meta| serde_json::from_value::<files::SharedFile>(meta.clone()).ok())
+        .map(|meta| {
+            let note = |why: &str| PathBuf::from(format!("{}: {why}", files::stored_name(&meta.name)));
+            if files::path(&root, &meta.id).is_ok_and(|dir| too_old.contains(&dir)) {
+                note("too old to open here")
+            } else {
+                files::folder_file(&root, &meta).unwrap_or_else(|| note("can't be opened here"))
+            }
+        })
+        .collect();
+    if named.is_empty() { String::new() } else { crate::chat::uploads::prompt_suffix(&named) }
 }
 
 /// A member's final text is a pass (the room doesn't see it).
@@ -1409,6 +1439,79 @@ mod tests {
         let (prompt, _) = prompt_with_files(&room, 9, crate::agent::hq::ROOM_FILES_MAX);
         assert!(!prompt.contains("old.txt"), "{prompt}");
         assert!(!prompt.contains("too old"), "{prompt}");
+        room.shutdown().await;
+    }
+
+    /// `author`'s file message in `lane`, stamped 10, as `send_file` leaves it: the entry and the files' paths. A `flat`
+    /// one is kept as before files had folders.
+    fn file_message(room: &Room, lane: &Lane, author: &str, names: &[&str], flat: bool) -> (Entry, Vec<String>) {
+        let base = crate::chat::files::root(&lane.chat);
+        let (mut metas, mut paths) = (vec![], vec![]);
+        for name in names {
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = if flat { base.join(&id) } else { base.join(&id).join(name) };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x").unwrap();
+            metas.push(json!({"id": id, "name": name, "size": 1, "sha256": "x"}));
+            paths.push(path.display().to_string());
+        }
+        let text = format!("{} {}", names.join(", "), "long ".repeat(LINE_CHARS));
+        let data = json!({"text": text, "final": true, "author": author, "files": metas});
+        let entry = room.hub.store.insert_entry_from_gen(lane, EntryKind::Agent, 1, &data, 1, 10).unwrap();
+        (entry, paths)
+    }
+
+    /// The prompt of `me`'s turn in `lane`, in a room with a person whose newest join is 10.
+    fn prompt_of(room: &Room, lane: &Lane, me: usize) -> String {
+        let hub = &room.hub;
+        let group = hub.store.bot(&room.group).unwrap().unwrap().config;
+        let basis =
+            RoomBasis { room: room.group.clone(), people: vec!["sam".into()], room_gen: 10, join_gen: 10, floor: 10 };
+        let members = members(hub, &group);
+        member_prompt(hub, &group, &members, &members[me], lane, &basis, &[]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_agents_file_line_names_each_path_for_its_sender_and_for_an_agent_mentioned_later() {
+        let room = Room::new();
+        let main = Lane::main(&room.group);
+        let (_, paths) = file_message(&room, &main, "a", &["art.png", "notes.pdf"], false);
+        let (_, old) = file_message(&room, &main, "a", &["before.png"], true);
+        let ask = json!({"text": "@b make it warmer"});
+        room.hub.store.insert_entry_from_gen(&main, EntryKind::User, 2, &ask, 2, 10).unwrap();
+        for me in [0, 1] {
+            let prompt = prompt_of(&room, &main, me);
+            for path in &paths {
+                assert!(prompt.contains(&format!("- {path}")), "{me}: {prompt}");
+            }
+            assert!(prompt.contains("- before.png: can't be opened here"), "{me}: {prompt}");
+            assert!(!prompt.contains(&old[0]), "{me}: {prompt}");
+        }
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_thread_on_a_file_message_names_its_path() {
+        let room = Room::new();
+        let (entry, paths) = file_message(&room, &Lane::main(&room.group), "a", &["art.png"], false);
+        let thread = Lane { chat: room.group.clone(), thread: Some(entry.id) };
+        let prompt = prompt_of(&room, &thread, 1);
+        assert!(prompt.contains("(thread started on) "), "{prompt}");
+        assert!(prompt.contains(&format!("- {}", paths[0])), "{prompt}");
+        room.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_agent_file_past_the_limit_is_named_as_too_old() {
+        let room = Room::new();
+        let main = Lane::main(&room.group);
+        let (_, old) = file_message(&room, &main, "a", &["old.png"], false);
+        let newer = vec!["new.png"; crate::agent::hq::ROOM_FILES_MAX];
+        file_message(&room, &main, "a", &newer, false);
+        let prompt = prompt_of(&room, &main, 1);
+        assert!(prompt.contains("- old.png: too old to open here"), "{prompt}");
+        assert!(!prompt.contains(&old[0]), "{prompt}");
+        assert!(prompt.contains("say \"that file is too old to open here\""), "{prompt}");
         room.shutdown().await;
     }
 

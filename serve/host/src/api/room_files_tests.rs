@@ -462,6 +462,101 @@ async fn a_room_file_still_opens_after_the_agent_that_sent_it_is_deleted() {
     assert_eq!(read_file(&r, &phone, &entry.id, &id).await.unwrap(), b"drawn");
 }
 
+/// `agent`'s file message in a lane of a room as `send_file` leaves it there, each file in a folder of its own, stamped
+/// `origin` (never when `None`): the entry and the folders, in the order listed.
+fn sent(
+    r: &Rig,
+    lane: &Lane,
+    agent: &str,
+    origin: Option<i64>,
+    last: bool,
+    count: usize,
+) -> (Entry, Vec<std::path::PathBuf>) {
+    let root = crate::chat::files::root(&lane.chat);
+    let (mut metas, mut folders) = (vec![], vec![]);
+    for _ in 0..count {
+        let id = uuid::Uuid::new_v4().to_string();
+        std::fs::create_dir_all(root.join(&id)).unwrap();
+        std::fs::write(root.join(&id).join("art.png"), b"drawn").unwrap();
+        metas.push(json!({"id": id, "name": "art.png", "size": 5, "sha256": "abc"}));
+        folders.push(root.join(id));
+    }
+    let data = json!({"text": "art.png (5 bytes)", "author": agent, "final": last, "files": metas});
+    let entry = match origin {
+        Some(origin) => r.hub.store.insert_entry_from_gen(lane, EntryKind::Agent, 1, &data, 1, origin).unwrap(),
+        None => r.hub.add_entry(lane, EntryKind::Agent, 1, &data).unwrap(),
+    };
+    (entry, folders)
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_launch_names_the_agent_files_every_person_of_the_turn_may_read_and_no_other() {
+    let (r, room, phone, joined) = rig().await;
+    let house = r.owner_bot("house");
+    let main = Lane::main(&room);
+    let thread = Lane { chat: room.clone(), thread: Some("root".into()) };
+    let floor = joined + 1;
+    let upto = floor + 1;
+
+    let (first, one) = sent(&r, &main, &house, Some(floor), true, 1);
+    let uploaded = put(&r, &room);
+    owner_message(&r, &room, &[&uploaded], floor);
+    let (_, threaded) = sent(&r, &thread, &house, Some(upto), true, 1);
+    let (_, older) = sent(&r, &main, &house, Some(floor - 1), true, 1);
+    let (_, later) = sent(&r, &main, &house, Some(upto + 1), true, 1);
+    let (_, unstamped) = sent(&r, &main, &house, None, true, 1);
+    let (_, open_ended) = sent(&r, &main, &house, Some(floor), false, 1);
+    let other = room_of(&r, "Other");
+    let (_, elsewhere) = sent(&r, &Lane::main(&other), &house, Some(floor), true, 1);
+    // In the room's folder and on no message's list (a page post's file, say), and a flat one that is listed.
+    let loose = crate::chat::files::root(&room).join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&loose).unwrap();
+    agent_file(&r, &room, &house, Some(floor), true);
+
+    let want = vec![threaded[0].clone(), root(&r, &room).join(&uploaded), one[0].clone()];
+    let named = launch_folders(&r, &room, floor, upto);
+    assert_eq!(named, want, "newest first");
+    for closed in [&older[0], &later[0], &unstamped[0], &open_ended[0], &elsewhere[0], &loose] {
+        assert!(!named.contains(closed), "{}", closed.display());
+    }
+
+    // The sender is gone: the file is the room's.
+    r.hub.delete_bot(&house).unwrap();
+    assert_eq!(launch_folders(&r, &room, floor, upto), want);
+    assert_eq!(
+        read_file(&r, &Caller::Local, &first.id, first.data["files"][0]["id"].as_str().unwrap()).await.unwrap(),
+        b"drawn"
+    );
+    drop(phone);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn uploads_and_agent_files_share_one_limit_and_a_held_agent_file_stays_closed() {
+    let (r, room, _, joined) = rig().await;
+    let main = Lane::main(&room);
+    let house = r.owner_bot("house");
+    let uploaded = put(&r, &room);
+    owner_message(&r, &room, &[&uploaded], joined);
+    let (held, kept) = sent(&r, &main, &house, Some(joined), true, 1);
+    let mut newer = vec![];
+    for _ in 0..hq::ROOM_FILES_MAX / 10 {
+        newer.extend(sent(&r, &main, &house, Some(joined), true, 10).1);
+    }
+    let basis = RoomBasis::read(&r.hub.store, &room);
+    let split = hq::split_room_files(&r.hub.store, Some(&basis), "house");
+    assert_eq!(split.open.len(), hq::ROOM_FILES_MAX);
+    assert!(newer.iter().all(|f| split.open.contains(f)));
+    assert_eq!(split.too_old, vec![kept[0].clone(), root(&r, &room).join(&uploaded)], "newest first");
+
+    let mut held = held;
+    held.data["heldFor"] = json!(["coder"]);
+    r.hub.set_entry(&held.id, &held.data);
+    let split = hq::split_room_files(&r.hub.store, Some(&basis), "coder");
+    assert_eq!(split.too_old, vec![root(&r, &room).join(&uploaded)], "held from coder: not even named as too old");
+}
+
 /// A room person's run has the key of a room actor; whatever its tool server asks for, only files pass.
 #[tokio::test]
 async fn a_room_actor_is_refused_the_call_and_the_key_request() {

@@ -284,15 +284,27 @@ async fn with_two_agents_the_backup_is_told_who_said_what_and_nothing_from_befor
     let room = s.room().await;
     let other = s.other_agent("Other");
     s.say(&room, "before-join one").await;
-    s.reply_of(&room, &other, "other-before-join", 0, &json!({}));
+    // A file of each reply, kept as `send_file` leaves a room's: `(its listing, its path)`.
+    let file = |name: &str| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = s.host.home.join("bots").join(&room).join("files").join(&id).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        (json!({"files": [{"id": id, "name": name, "size": 1, "sha256": "x"}]}), path.display().to_string())
+    };
+    let ((early, early_path), (late, late_path)) = (file("early.png"), file("late.png"));
+    s.reply_of(&room, &other, "other-before-join", 0, &early);
     s.join(&room, "ann", 1_000_000);
     s.say(&room, &format!("@{} after-join zero", s.name)).await;
-    s.reply_of(&room, &other, "other-after-join", 1_000_000, &json!({}));
+    s.reply_of(&room, &other, "other-after-join", 1_000_000, &late);
     s.limit("primary", Some(limited(3600)));
 
     s.say(&room, &format!("@{} after-join two", s.name)).await;
 
-    let told = preface(&s.prompts("claude:work")[0]);
+    let prompt = s.prompts("claude:work")[0].clone();
+    assert!(prompt.contains(&late_path), "{prompt}");
+    assert!(!prompt.contains(&early_path) && !prompt.contains("early.png"), "{prompt}");
+    let told = preface(&prompt);
     assert!(!told.contains("before-join"), "{told}");
     assert!(told.contains("Other: other-after-join"), "another agent's reply is under its own name: {told}");
     assert!(told.contains("house (you): answered by primary"), "{told}");

@@ -197,27 +197,36 @@ impl Store {
         logged("seen attachment", hit.optional()).flatten().is_some()
     }
 
-    /// The uploads (lowercase ids, newest first, each once) attached to a message of `room` that was stamped from
-    /// `floor` to `upto`: what every person of a turn whose newest join is `floor` and whose gen is `upto` is shown (the
-    /// kinds of `chat::room_post::SEEN_KINDS`; an unstamped line is shown to none). A message held for the agent bot
-    /// `agent` (`heldFor`, `chat::room_hold`) does not count: what its prompt hides, its launch does not open. A file
-    /// also attached to a line it may read stays in.
-    pub fn attached_uploads(&self, room: &str, floor: i64, upto: i64, agent: &str) -> Vec<String> {
+    /// The files of `room`'s messages stamped from `floor` to `upto`: what every person of a turn whose newest join is
+    /// `floor` and whose gen is `upto` is shown (the kinds of `chat::room_post::SEEN_KINDS`; an unstamped line is shown to
+    /// none). Lowercase ids, newest first, each once, with whether an agent sent it: an upload attached to a message, or a
+    /// file of a finished agent message (`data.files`, `send_file`). A message held for the agent bot `agent` (`heldFor`,
+    /// `chat::room_hold`) does not count: what its prompt hides, its launch does not open. A file also on a line it may
+    /// read stays in.
+    pub fn attached_files(&self, room: &str, floor: i64, upto: i64, agent: &str) -> Vec<(String, bool)> {
+        const SHOWN: &str = "entries.bot_id = ?1 AND entries.origin_gen >= ?2 AND entries.origin_gen <= ?3
+             AND NOT EXISTS (SELECT 1 FROM json_each(json_extract(entries.data, '$.heldFor')) h WHERE h.value = ?4)";
         let c = self.db.locked();
-        let read = || -> rusqlite::Result<Vec<String>> {
-            let mut st = c.prepare(
-                "SELECT lower(json_extract(a.value, '$.id'))
+        let read = || -> rusqlite::Result<Vec<(String, bool)>> {
+            let mut st = c.prepare(&format!(
+                "SELECT lower(json_extract(a.value, '$.id')), 0, entries.seq AS seq
                  FROM entries, json_each(json_extract(entries.data, '$.attachments')) a
-                 WHERE entries.bot_id = ?1 AND entries.kind IN ('user', 'agent')
-                   AND entries.origin_gen >= ?2 AND entries.origin_gen <= ?3
-                   AND NOT EXISTS (SELECT 1 FROM json_each(json_extract(entries.data, '$.heldFor')) h WHERE h.value = ?4)
-                 ORDER BY entries.seq DESC",
-            )?;
-            let rows = st.query_map(params![room, floor, upto, agent], |r| r.get::<_, Option<String>>(0))?;
+                 WHERE {SHOWN} AND entries.kind IN ('user', 'agent')
+                 UNION ALL
+                 SELECT lower(json_extract(f.value, '$.id')), 1, entries.seq
+                 FROM entries, json_each(json_extract(entries.data, '$.files')) f
+                 WHERE {SHOWN} AND entries.kind = 'agent' AND json_type(entries.data, '$.final') = 'true'
+                 ORDER BY seq DESC"
+            ))?;
+            let rows = st.query_map(params![room, floor, upto, agent], |r| {
+                let id: Option<String> = r.get(0)?;
+                let sent: bool = r.get(1)?;
+                Ok(id.map(|id| (id, sent)))
+            })?;
             let mut seen = std::collections::HashSet::new();
-            Ok(rows.filter_map(|r| r.ok().flatten()).filter(|id| seen.insert(id.clone())).collect())
+            Ok(rows.filter_map(|r| r.ok().flatten()).filter(|file| seen.insert(file.clone())).collect())
         };
-        logged("attached uploads", read()).unwrap_or_default()
+        logged("attached files", read()).unwrap_or_default()
     }
 
     /// The uploads (lowercase ids, newest first, each once) attached to a `user` message of the 1:1 chat `chat`, its

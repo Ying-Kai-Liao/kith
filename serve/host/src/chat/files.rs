@@ -1,4 +1,8 @@
 //! Immutable snapshots explicitly published by a bot, independent of its workspace.
+//!
+//! Kept as `bots/<chat>/files/<id>`, except a file sent in a group room ([`Layout::Folder`]):
+//! `bots/<room>/files/<id>/<stored name>`, a folder of its own that a confined run of the room can be given to read
+//! (core/kernel launch settings, `room_files_dirs`), with the file under a name its tools know the kind of.
 use crate::chat::uploads::MAX_FILE;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -25,7 +29,18 @@ pub struct SharedFile {
 pub struct Snapshot {
     pub meta: SharedFile,
     path: PathBuf,
+    /// The file's own folder ([`Layout::Folder`]), once it is made.
+    folder: Option<PathBuf>,
     committed: bool,
+}
+
+/// Where in the files root a snapshot is kept.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// `<id>`: a chat's own sends, the run outbox, the Feed's pages and pictures. No run is given one to read.
+    Flat,
+    /// `<id>/<stored name>` ([`stored_name`]): a file sent in a group room.
+    Folder,
 }
 
 impl Snapshot {
@@ -38,6 +53,9 @@ impl Drop for Snapshot {
     fn drop(&mut self) {
         if !self.committed {
             let _ = std::fs::remove_file(&self.path);
+            if let Some(folder) = &self.folder {
+                let _ = std::fs::remove_dir(folder);
+            }
         }
     }
 }
@@ -46,7 +64,7 @@ pub fn root(bot: &str) -> PathBuf {
     crate::service::data_dir().join("bots").join(bot).join("files")
 }
 
-fn path(root: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn path(root: &Path, id: &str) -> Result<PathBuf> {
     let id = uuid::Uuid::parse_str(id).context("invalid file id")?;
     Ok(root.join(id.to_string()))
 }
@@ -59,6 +77,22 @@ pub fn name(value: &str) -> Result<String> {
         "invalid file name"
     );
     Ok(value.to_owned())
+}
+
+/// The name a [`Layout::Folder`] file is stored under: the display name, so that what it ends in says what it is, but
+/// never a hidden file, and never one that breaks or reorders the prompt line naming its path.
+pub fn stored_name(display: &str) -> String {
+    let odd = |c| matches!(c, '\u{2028}' | '\u{2029}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    display.chars().enumerate().map(|(i, c)| if odd(c) || (i == 0 && c == '.') { '_' } else { c }).collect()
+}
+
+/// Where `meta`'s bytes are in `root`: in its own folder when there is one, else flat.
+pub(crate) fn stored_path(root: &Path, meta: &SharedFile) -> Result<PathBuf> {
+    let at = path(root, &meta.id)?;
+    if std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+        return Ok(at.join(stored_name(&name(&meta.name)?)));
+    }
+    Ok(at)
 }
 
 /// Also how the owner's project files are read (`api::project_files`).
@@ -82,8 +116,20 @@ pub(crate) fn open_regular(path: &Path) -> Result<File> {
 }
 
 /// Blocking, bounded-memory copy. Call on a blocking worker, never the bot actor. `reach`: where an agent's own
-/// `send_file` may read; `None` for the host's own folders (the run outbox).
+/// `send_file` may read; `None` for the host's own folders (the run outbox). Kept [`Layout::Flat`].
 pub fn snapshot(
+    root: &Path,
+    cwd: &Path,
+    source: &str,
+    display: Option<&str>,
+    reach: Option<&Reach>,
+    cancelled: &AtomicBool,
+) -> Result<Snapshot> {
+    snapshot_in(Layout::Flat, root, cwd, source, display, reach, cancelled)
+}
+
+fn snapshot_in(
+    layout: Layout,
     root: &Path,
     cwd: &Path,
     source: &str,
@@ -113,6 +159,7 @@ pub fn snapshot(
     let mut owned = Snapshot {
         meta: SharedFile { id, name: display, size: 0, sha256: String::new() },
         path: partial.clone(),
+        folder: None,
         committed: false,
     };
     let mut output = OpenOptions::new().write(true).create_new(true).open(&partial)?;
@@ -126,8 +173,17 @@ pub fn snapshot(
     output.sync_all()?;
     drop(output);
     ensure!(!cancelled.load(Ordering::Acquire), "file sharing cancelled");
-    std::fs::rename(&partial, &final_path)?;
-    owned.path = final_path;
+    let kept = match layout {
+        Layout::Flat => final_path,
+        Layout::Folder => {
+            std::fs::create_dir(&final_path).context("creating the shared file folder")?;
+            let kept = final_path.join(stored_name(&owned.meta.name));
+            owned.folder = Some(final_path);
+            kept
+        }
+    };
+    std::fs::rename(&partial, &kept)?;
+    owned.path = kept;
     owned.meta.sha256 = digest;
     Ok(owned)
 }
@@ -138,6 +194,7 @@ pub const MAX_BATCH: usize = 10;
 /// Snapshots `sources` in order, all or nothing: the first failure names its path, and the copies already made
 /// are dropped uncommitted (so removed). `display` renames a single source only.
 pub fn snapshot_all(
+    layout: Layout,
     root: &Path,
     cwd: &Path,
     sources: &[String],
@@ -148,7 +205,7 @@ pub fn snapshot_all(
     let mut saved = Vec::with_capacity(sources.len());
     for source in sources {
         saved.push(
-            snapshot(root, cwd, source, display, Some(reach), cancelled)
+            snapshot_in(layout, root, cwd, source, display, Some(reach), cancelled)
                 .with_context(|| format!("sharing {source}"))?,
         );
     }
@@ -189,9 +246,29 @@ pub fn digest_hex(bytes: &[u8]) -> String {
 
 pub fn read(root: &Path, meta: &SharedFile, offset: u64) -> Result<Vec<u8>> {
     ensure!(meta.size <= MAX_FILE && offset <= meta.size, "invalid file offset or size");
-    let mut file = open_regular(&path(root, &meta.id)?)?;
-    ensure!(file.metadata()?.len() == meta.size, "shared file is missing or damaged");
+    let mut file = open_stored(root, meta)?;
+    let found = file.metadata()?;
+    ensure!(found.is_file() && found.len() == meta.size, "shared file is missing or damaged");
     chunk(&mut file, meta.size, offset)
+}
+
+/// Opens `meta`'s bytes, following no link: in the folder form, at none of the three steps ([`stored_path`]).
+fn open_stored(root: &Path, meta: &SharedFile) -> Result<File> {
+    let at = stored_path(root, meta)?;
+    match (at.parent(), at.file_name()) {
+        (Some(folder), Some(file)) if folder != root => {
+            crate::chat::uploads::open_file(root, folder, file).context("opening the file")
+        }
+        _ => open_regular(&at),
+    }
+}
+
+/// The path a room run is told for the file `meta` of the files root `root`; `None` for one it is never given to read:
+/// a flat file, or one that is no longer there.
+pub(crate) fn folder_file(root: &Path, meta: &SharedFile) -> Option<PathBuf> {
+    let at = stored_path(root, meta).ok()?;
+    let inside = at.parent().is_some_and(|folder| folder != root);
+    (inside && std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file())).then_some(at)
 }
 
 /// The chunk of an open file of `size` bytes that starts at `offset`, which must not be past its end.
