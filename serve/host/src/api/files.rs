@@ -65,7 +65,8 @@ pub(crate) async fn chunk(chat: &str, meta: Value, body: &Value) -> Result<Value
 
 /// Whether the stored copy is missing, or is a file of another size than the one sent.
 fn lost(root: &Path, meta: &SharedFile) -> bool {
-    match std::fs::symlink_metadata(root.join(&meta.id)) {
+    let Ok(at) = files::stored_path(root, meta) else { return false };
+    match std::fs::symlink_metadata(at) {
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         Ok(found) => found.is_file() && found.len() != meta.size,
     }

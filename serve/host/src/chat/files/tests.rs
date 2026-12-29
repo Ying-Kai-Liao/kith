@@ -122,6 +122,7 @@ fn snapshot_all_keeps_order_and_a_bad_path_leaves_nothing() {
     let paths = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let cancelled = AtomicBool::new(false);
     let saved = snapshot_all(
+        Layout::Flat,
         &root,
         &temp.0,
         &paths(&["c", "a", "b", "a"]),
@@ -134,6 +135,7 @@ fn snapshot_all_keeps_order_and_a_bad_path_leaves_nothing() {
     assert_eq!(names, ["c", "a", "b", "a"]);
     drop(saved);
     let error = snapshot_all(
+        Layout::Flat,
         &root,
         &temp.0,
         &paths(&["a", "missing", "b"]),
@@ -174,7 +176,9 @@ fn send_file_reaches_only_the_runs_folders_and_never_a_secret() {
     // An owner run: its working folder, and the Kith folder its launch adds (which holds the agent's files folder).
     let reach = Reach::new([work.clone(), kith.clone()], Roots::new(vec![kith.clone()]));
     let root = base.join("snapshots");
-    let share = |source: &str| snapshot_all(&root, &work, &[source.to_owned()], None, &reach, &AtomicBool::new(false));
+    let share = |source: &str| {
+        snapshot_all(Layout::Flat, &root, &work, &[source.to_owned()], None, &reach, &AtomicBool::new(false))
+    };
     let refused = |source: &str, why: &str| {
         let error = format!("{:#}", share(source).err().unwrap_or_else(|| panic!("{source} was shared")));
         assert!(error.contains(why), "{source}: {error}");
@@ -304,4 +308,95 @@ fn a_confined_run_is_told_to_copy_a_hard_link_and_the_owner_sends_it() {
     let why = b.refusal(&b.reach(), "mine.md").expect("refused");
     assert!(why.contains("hard link") && why.contains("copy it into your files folder"), "{why}");
     assert_eq!(b.refusal(&Reach::new([b.work.clone()], Roots::default()), "mine.md"), None);
+}
+
+#[test]
+fn a_room_file_is_kept_in_a_folder_of_its_own_under_its_name() {
+    let temp = Temp::new();
+    let root = temp.0.join("snapshots");
+    std::fs::write(temp.0.join("art.png"), "drawn").unwrap();
+    let reach = Reach::new([temp.0.clone()], Roots::default());
+    let cancelled = AtomicBool::new(false);
+    let sources = ["art.png".to_owned()];
+    let send = |display: Option<&str>| {
+        let mut saved =
+            snapshot_all(Layout::Folder, &root, &temp.0, &sources, display, &reach, &cancelled).unwrap().remove(0);
+        saved.commit();
+        saved.meta.clone()
+    };
+    let (first, again) = (send(None), send(None));
+    assert_ne!(first.id, again.id, "the same name twice is two files");
+    let at = root.join(&first.id).join("art.png");
+    assert_eq!(std::fs::read(&at).unwrap(), b"drawn");
+    assert_eq!(folder_file(&root, &first), Some(at.clone()));
+    assert_eq!(read(&root, &first, 0).unwrap(), b"drawn");
+    // Hidden, and able to reorder or break the line that names it: stored otherwise, listed as sent.
+    for (display, stored) in [(".env", "_env"), ("a\u{202e}gnp.exe", "a_gnp.exe"), ("a\u{2028}b\u{2066}c", "a_b_c")] {
+        let meta = send(Some(display));
+        assert_eq!(meta.name, display);
+        assert_eq!(folder_file(&root, &meta), Some(root.join(&meta.id).join(stored)), "{display:?}");
+        assert_eq!(read(&root, &meta, 0).unwrap(), b"drawn");
+    }
+    // A flat file still opens for people, and is no file to name to a run.
+    let flat = snapshot(&root, &temp.0, "art.png", None, None, &cancelled).map(|mut s| {
+        s.commit();
+        s.meta.clone()
+    });
+    let flat = flat.unwrap();
+    assert_eq!(read(&root, &flat, 0).unwrap(), b"drawn");
+    assert_eq!(folder_file(&root, &flat), None);
+    std::fs::remove_file(&at).unwrap();
+    assert_eq!(folder_file(&root, &first), None, "gone");
+    assert!(read(&root, &first, 0).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_room_file_is_not_read_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let temp = Temp::new();
+    let root = temp.0.join("snapshots");
+    std::fs::write(temp.0.join("art.png"), "drawn").unwrap();
+    let reach = Reach::new([temp.0.clone()], Roots::default());
+    let saved =
+        snapshot_all(Layout::Folder, &root, &temp.0, &["art.png".to_owned()], None, &reach, &AtomicBool::new(false))
+            .unwrap();
+    let meta = saved[0].meta.clone();
+    let folder = root.join(&meta.id);
+    // The file, then the folder, swapped for a link to a copy of the same size.
+    let other = temp.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("art.png"), "other").unwrap();
+    std::fs::remove_file(folder.join("art.png")).unwrap();
+    symlink(other.join("art.png"), folder.join("art.png")).unwrap();
+    assert!(read(&root, &meta, 0).is_err());
+    assert_eq!(folder_file(&root, &meta), None);
+    std::fs::remove_dir_all(&folder).unwrap();
+    symlink(&other, &folder).unwrap();
+    assert!(read(&root, &meta, 0).is_err());
+    assert_eq!(folder_file(&root, &meta), None);
+}
+
+#[test]
+fn a_room_send_that_fails_leaves_no_folder_behind() {
+    let temp = Temp::new();
+    let root = temp.0.join("snapshots");
+    std::fs::write(temp.0.join("a"), "a").unwrap();
+    let reach = Reach::new([temp.0.clone()], Roots::default());
+    let send = |sources: &[&str], cancelled: bool| {
+        let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();
+        let cancelled = AtomicBool::new(cancelled);
+        snapshot_all(Layout::Folder, &root, &temp.0, &sources, None, &reach, &cancelled)
+    };
+    assert!(send(&["a", "missing"], false).is_err());
+    assert!(send(&["a"], true).is_err());
+    drop(send(&["a", "a"], false).unwrap());
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    // Between making the folder and the rename into it.
+    let (partial, folder) = (root.join("x.partial"), root.join("x"));
+    std::fs::write(&partial, "a").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let meta = SharedFile { id: "x".into(), name: "a".into(), size: 1, sha256: String::new() };
+    drop(Snapshot { meta, path: partial, folder: Some(folder), committed: false });
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
 }
