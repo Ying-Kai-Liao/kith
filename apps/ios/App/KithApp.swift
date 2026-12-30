@@ -416,7 +416,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: chat)
                     }
                 case "reply-person-sent", "reply-person-composer": app.accounts.selection = PersonChatRoute.ref("ben")
-                case "people-added-line", "people-added-chat":
+                case "people-added-line", "people-added-line-nameless", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "you-voice", "you-voice-live":

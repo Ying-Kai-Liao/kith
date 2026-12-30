@@ -1,7 +1,8 @@
 import KithKit
 import SwiftUI
 
-/// The code owner's banner (people-share board, step 4): "<name> added you · You can message each other now", with Message.
+/// The code owner's banner (people-share board, step 4): "<name> added you · You can message each other now", with Message;
+/// "New chat" in place of the first part when the person has no name.
 /// It drops in over the top of whatever is up, including the Add people sheet on My code, and leaves by itself.
 public struct PeopleAddedBanner: View {
     let chats: PersonChatStore?
@@ -18,7 +19,7 @@ public struct PeopleAddedBanner: View {
                 HStack(spacing: 10) {
                     SkyPatch(id: banner.contactId, size: 36)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(banner.name) added you").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Palette.ink)
+                        Text(PersonChatWords.bannerTitle(banner.name)).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Palette.ink)
                         Text("You can message each other now").font(.system(size: 12.5)).foregroundStyle(Palette.muted)
                     }
                     Spacer(minLength: 0)

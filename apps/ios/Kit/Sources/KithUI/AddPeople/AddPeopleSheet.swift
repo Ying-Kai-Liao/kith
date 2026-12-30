@@ -107,7 +107,7 @@ public struct AddPeopleLinkCard: View {
                 SkyPatch(id: person.userId, size: 64)
                 Text(person.display).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).padding(.bottom, 8)
                 Button { Task { await model.confirm() } } label: {
-                    Text("Add \(person.display)").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    Text("Add \(PersonName.mention(person.display))").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .buttonStyle(.ink)
                 Button("Cancel") { model.dismissResult() }.buttonStyle(.plain).foregroundStyle(Palette.muted).frame(height: 36)

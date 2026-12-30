@@ -384,7 +384,7 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     cloud.sendAnswers = [PcSent(status: .recipientsChanged, directory: directory), PcSent(status: .ok)]
     await store.announceAdded(contact(), via: .scan, myName: nil)
     #expect(cloud.sent.count == 2)
-    #expect(cloud.sent.first?.ct.hasSuffix("A guest added you") == true)
+    #expect(cloud.sent.first?.ct.hasSuffix("You were added as a contact") == true)
 }
 
 // MARK: sharing is by ownership, not role

@@ -61,3 +61,12 @@ import Testing
     #expect(SharedStore.Context(accountID: account, suite: suite).nameAskSkipped)
     #expect(!SharedStore.Context(accountID: account + "b", suite: suite).nameAskSkipped)
 }
+
+@Test func aStandInReadsAsThisPersonInsideASentence() {
+    for none in ["", "A guest", "No name yet"] {
+        #expect(PersonName.mention(none) == "this person")
+        #expect(PersonName.sentence(none) == "This person")
+    }
+    #expect(PersonName.sentence("this person") == "This person")
+    #expect(PersonName.mention("Ines") == "Ines" && PersonName.sentence("The owner") == "The owner")
+}

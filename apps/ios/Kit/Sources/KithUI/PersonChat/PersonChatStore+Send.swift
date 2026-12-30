@@ -121,7 +121,7 @@ extension PersonChatStore {
                 return false
             }
         } catch {
-            self.error = "Couldn't remove \(name). Check your connection and try again."
+            self.error = "Couldn't remove \(PersonName.mention(name)). Check your connection and try again."
             return false
         }
     }
@@ -145,7 +145,7 @@ extension PersonChatStore {
                 return false
             }
         } catch {
-            self.error = "Couldn't add \(name) back. Check your connection and try again."
+            self.error = "Couldn't add \(PersonName.mention(name)) back. Check your connection and try again."
             return false
         }
     }

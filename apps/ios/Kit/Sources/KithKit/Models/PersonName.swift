@@ -6,6 +6,17 @@ import Foundation
 /// a host from before that, which sends ids as names, and lines cached from one.
 public enum PersonName {
     public static let nobody = "A guest"
+    /// A contact with no name, as a title or a label. Never inside a sentence: `mention` and `sentence` are for that.
+    public static let noName = "No name yet"
+
+    /// False for the two stand-ins and for nothing at all: none of them is what somebody is called.
+    public static func isName(_ name: String) -> Bool { !name.isEmpty && name != nobody && name != noName }
+
+    /// `name` inside a sentence, a button or a confirm: "Remove this person from Trip?".
+    public static func mention(_ name: String) -> String { isName(name) ? name : "this person" }
+
+    /// `name` at the start of a sentence: "This person removed you". A real name is left as it is.
+    public static func sentence(_ name: String) -> String { isName(name) && name != "this person" ? name : "This person" }
 
     /// `text` trimmed, or nil when it is no name: blank, anything with "@", an id the host makes (`guest-1a2b3c`, `p_...`)
     /// or `id` itself.

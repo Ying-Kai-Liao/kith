@@ -177,30 +177,30 @@ public enum GuestRoutineWords {
     public static let line = "Checks and reminders count toward your usage"
     public static let failedOn = "Couldn't turn this on. Try again."
 
-    public static func title(_ person: String) -> String { "Routines for \(person)" }
+    public static func title(_ person: String) -> String { "Routines for \(PersonName.mention(person))" }
 
     public static func stopped(_ kept: Int, person: String) -> String {
         kept == 1
-            ? "\(OwnAccountWords.possessive(person)) routine is stopped. It goes on when you turn this on."
-            : "\(OwnAccountWords.possessive(person)) \(kept) routines are stopped. They go on when you turn this on." // pronoun-ok: the routines, not a person
+            ? "\(OwnAccountWords.possessive(PersonName.sentence(person))) routine is stopped. It goes on when you turn this on."
+            : "\(OwnAccountWords.possessive(PersonName.sentence(person))) \(kept) routines are stopped. They go on when you turn this on." // pronoun-ok: the routines, not a person
     }
 
     public static func failedOff(_ person: String) -> String {
-        "Couldn't turn this off. \(OwnAccountWords.possessive(person)) routines are still on. Try again."
+        "Couldn't turn this off. \(OwnAccountWords.possessive(PersonName.sentence(person))) routines are still on. Try again."
     }
 
     public static func unreached(_ computer: String) -> String { "Couldn't reach \(computer). This may not have changed." }
 
-    public static func stopTitle(person: String, agent: String) -> String { "Stop sharing \(agent) with \(person)?" }
+    public static func stopTitle(person: String, agent: String) -> String { "Stop sharing \(agent) with \(PersonName.mention(person))?" }
 
     public static func stopMessage(_ question: GuestRoutinesModel.StopQuestion, person: String, agent: String) -> String {
         switch question {
         case .kept(1):
-            "\(OwnAccountWords.possessive(person)) routine with \(agent) ends for good. Sharing again doesn't bring it back."
+            "\(OwnAccountWords.possessive(PersonName.sentence(person))) routine with \(agent) ends for good. Sharing again doesn't bring it back."
         case let .kept(n):
-            "\(OwnAccountWords.possessive(person)) \(n) routines with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
+            "\(OwnAccountWords.possessive(PersonName.sentence(person))) \(n) routines with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
         case .unknown:
-            "Any routines \(person) has with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
+            "Any routines \(PersonName.mention(person)) has with \(agent) end for good. Sharing again doesn't bring them back." // pronoun-ok: the routines, not a person
         }
     }
 
@@ -212,7 +212,7 @@ public enum GuestRoutineWords {
                                   accounts: (@MainActor () async -> Bool)?) async -> String? {
         let routinesOn = await routines?() ?? true
         let accountsOn = await accounts?() ?? true
-        let theirs = "\(OwnAccountWords.possessive(person)) accounts"
+        let theirs = "\(OwnAccountWords.possessive(PersonName.mention(person))) accounts"
         let failed: String
         switch (routinesOn, accountsOn) {
         case (true, true): return nil
@@ -220,6 +220,6 @@ public enum GuestRoutineWords {
         case (true, false): failed = "\(theirs) didn't turn on. Turn the switch on"
         case (false, false): failed = "routines and \(theirs) didn't turn on. Turn the switches on"
         }
-        return "Shared \(agent) with \(person), but \(failed) to try again."
+        return "Shared \(agent) with \(PersonName.mention(person)), but \(failed) to try again."
     }
 }

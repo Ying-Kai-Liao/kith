@@ -94,7 +94,7 @@ public struct ShareCardView: View {
     }
 
     private var receipt: String {
-        if let openedAt = card.openedAt { return "\(otherName) opened it · \(PersonChatTime.rowLabel(for: openedAt))" }
+        if let openedAt = card.openedAt { return "\(PersonName.sentence(otherName)) opened it · \(PersonChatTime.rowLabel(for: openedAt))" }
         return "Sent"
     }
 
@@ -104,7 +104,7 @@ public struct ShareCardView: View {
         HStack(alignment: .bottom, spacing: 6) {
             PersonFace(name: ownerName, id: ownerName, size: 28)
             VStack(alignment: .leading, spacing: 10) {
-                Text("\(ownerName) shared \(names) with you").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                Text("\(PersonName.sentence(ownerName)) shared \(names) with you").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(agents, id: \.agent) { agent in agentRow(agent) }
                 if card.showsAccountRemovedLine {
@@ -135,7 +135,7 @@ public struct ShareCardView: View {
                         if !stopped { ShareLevelTag(level: agent.level) }
                     }
                     if stopped {
-                        Text("\(ownerName) stopped sharing \(agent.name)").kithText(.secondary).foregroundStyle(Palette.muted)
+                        Text("\(PersonName.sentence(ownerName)) stopped sharing \(agent.name)").kithText(.secondary).foregroundStyle(Palette.muted)
                     } else {
                         if let line = agent.line, !line.isEmpty {
                             Text(line).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
@@ -200,10 +200,10 @@ public struct ShareOutboxCardView: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             .frame(maxWidth: 290, alignment: .trailing)
             if row.removedByYou {
-                Text("Not sent · You removed \(name)").kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
+                Text("Not sent · \(PersonChatWords.youRemoved(name))").kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
                 if let addBack {
                     Button(action: addBack) {
-                        Text("Add \(name) back").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                        Text(PersonChatWords.addBack(name)).kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
                             .padding(.horizontal, 12).frame(minHeight: 32)
                             .background(Palette.panel, in: Capsule())
                     }
