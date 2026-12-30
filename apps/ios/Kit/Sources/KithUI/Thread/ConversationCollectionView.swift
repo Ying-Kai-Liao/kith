@@ -8,6 +8,11 @@ class ConversationCollectionView: UICollectionView {
     private var displayLink: CADisplayLink?
     private var lastFrame: TimeInterval?
     private var motion = ConversationScrollMotion()
+    /// Told after a layout too: messages arriving under a reader who scrolled up move the end away without a scroll.
+    var laidOut: (() -> Void)?
+
+    /// More than a screen above the newest message: when the jump arrow shows.
+    var farFromEnd: Bool { endOffset - contentOffset.y > bounds.height }
 
     var endOffset: CGFloat {
         max(contentSize.height + adjustedContentInset.bottom - bounds.height, -adjustedContentInset.top)
@@ -16,6 +21,7 @@ class ConversationCollectionView: UICollectionView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if following { pinToEnd() }
+        laidOut?()
     }
 
     override func didMoveToWindow() {

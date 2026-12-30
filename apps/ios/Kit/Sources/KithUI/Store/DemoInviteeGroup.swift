@@ -84,8 +84,8 @@ extension AccountStore {
 }
 
 extension BotStore {
-    /// `-kithDemoArrive` over `invitee-group`: the reader goes up to the first message, Kai and Robin write, and then the
-    /// reader sends. A simulator check cannot swipe or have somebody else write.
+    /// `-kithDemoArrive` over `invitee-group`: the reader goes up to the first message, Kai and Robin write, the reader
+    /// sends, and Kai answers. A simulator check cannot swipe or have somebody else write.
     func demoArrivals(chat: String) async {
         try? await Task.sleep(for: .seconds(4))
         if let first = entries[chat]?.first { jump(chat: chat, entry: first.id) }
@@ -93,15 +93,29 @@ extension BotStore {
             ["text": "Shipping the report at five."],
             ["text": "I can bring the booth photos.", "sender": ["person": "guest-1a2b3c", "name": "Robin Park"]],
         ]
-        for (n, data) in others.enumerated() {
-            try? await Task.sleep(for: .seconds(5))
+        var seq = 100
+        func arrive(_ data: [String: Any]) {
             let now = Int64(Date.now.timeIntervalSince1970 * 1000)
-            let json: [String: Any] = ["id": "arrive\(n)", "seq": 100 + n, "botId": chat, "rev": 100 + n, "kind": "user", "turn": 100 + n,
+            let json: [String: Any] = ["id": "arrive\(seq)", "seq": seq, "botId": chat, "rev": seq, "kind": "user", "turn": seq,
                                        "data": data, "createdAt": now, "updatedAt": now]
+            seq += 1
             if let entry = (try? JSONSerialization.data(withJSONObject: json)).flatMap({ try? JSONDecoder().decode(Entry.self, from: $0) }) { upsert(entry) }
+        }
+        for data in others {
+            try? await Task.sleep(for: .seconds(5))
+            arrive(data)
+        }
+        // A burst that puts the end more than a screen below, where the jump button shows. A row not yet drawn counts
+        // at the list's estimate, so it takes several.
+        for text in ["The stand is by door B.", "Badges are at the desk.", "Parking is round the back.", "Doors open at nine.",
+                     "The film loops all day.", "Bring the spare cable."] {
+            arrive(["text": text])
         }
         try? await Task.sleep(for: .seconds(8))
         send("Thanks, both. See you at five.", to: chat)
+        // The reader is back at the end now: the next one has to be followed.
+        try? await Task.sleep(for: .seconds(6))
+        arrive(["text": "Five it is."])
     }
 }
 #endif

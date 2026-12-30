@@ -117,6 +117,25 @@ func bottomPinningPreservesNativeOverscrollDuringInteraction(_ phase: String) {
     #expect(view.followingAfterScroll(from: end - 80))
 }
 
+@MainActor @Test func messagesArrivingUnderAScrolledUpReaderPutThemFarFromTheEndWithoutAScroll() {
+    let view = ConversationCollectionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600),
+                                          collectionViewLayout: ShortConversationLayout())
+    view.following = false
+    view.layoutIfNeeded()
+    var far: [Bool] = []
+    view.laidOut = { [unowned view] in far.append(view.farFromEnd) }
+    view.contentSize.height = 900
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+    // Half a screen below: no arrow yet.
+    #expect(far.last == false)
+    view.contentSize.height = 1_800
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+    #expect(far.last == true)
+    #expect(view.contentOffset.y == 0)
+}
+
 @MainActor @Test func pullingDownPastTheTopKeepsFollowing() {
     let view = ConversationCollectionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600),
                                           collectionViewLayout: ShortConversationLayout())
