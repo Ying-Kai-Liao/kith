@@ -66,6 +66,9 @@ fn key_people(store: &Store, held_rows: &Value, rows: &mut [Value]) {
         let Some(id) = row["personId"].as_str() else { continue };
         let ids = crate::remote::core_revokes::held_in_rows(held_rows, id).ids;
         row["key"] = store.person_key(&ids).into();
+        if let Some(sky) = crate::chat::sky::of(store, &ids) {
+            row["sky"] = sky.into();
+        }
         if row["revoked"] == true || ids.iter().any(|i| store.is_suspended(i)) {
             continue;
         }

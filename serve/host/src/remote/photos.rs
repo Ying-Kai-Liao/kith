@@ -58,18 +58,13 @@ fn apply(hub: &Hub, listed: Option<&[Listed]>, owner: Option<&Owner>, held: bool
         }
     }
     let Some(listed) = listed else { return changed };
-    // By person: one held under two memberships takes the first that names a photo, the same on every pull.
+    // By person: one held under two memberships takes the first by id, so photo and `sky` come from one account.
     let mut listed: Vec<&Listed> = listed.iter().collect();
     listed.sort_by(|a, b| a.membership_id.cmp(&b.membership_id));
     let mut named: BTreeMap<String, Option<Option<&str>>> = BTreeMap::new();
     for m in listed {
         let Some(person) = hub.store.person_of_membership(&m.membership_id) else { continue };
-        let entry = named.entry(person).or_default();
-        if !matches!(entry, Some(Some(_)))
-            && let Some(photo) = &m.photo
-        {
-            *entry = Some(photo.as_deref());
-        }
+        named.entry(person).or_insert_with(|| m.photo.as_ref().map(Option::as_deref));
     }
     // A paused person is as good as unlisted: the clean-up below takes what is held of them.
     named.retain(|person, _| !hub.store.is_suspended(person));

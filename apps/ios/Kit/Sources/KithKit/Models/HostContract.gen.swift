@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "a237feaac3c68b25796b3d5b3d555b739c712d90d6f88d2cebc4301fdd9c6ddc"
+    public static let sha256 = "7c12928db44e2edeeb2aee52432e656e9a058fc3d1110c041262c747aa072701"
 }
 
 extension HostContract {
@@ -1588,7 +1588,7 @@ extension HostContract {
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1599,8 +1599,9 @@ extension HostContract {
         public var members: [MyRoomMember]?
         public var welcome: Welcome?
         public var unread: Int64?
+        public var photos: Bool?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil, photos: Bool? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
@@ -1610,6 +1611,7 @@ extension HostContract {
             self.members = members
             self.welcome = welcome
             self.unread = unread
+            self.photos = photos
         }
     }
 

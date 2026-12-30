@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'a237feaac3c68b25796b3d5b3d555b739c712d90d6f88d2cebc4301fdd9c6ddc'
+export const CONTRACT_SHA256 = '7c12928db44e2edeeb2aee52432e656e9a058fc3d1110c041262c747aa072701'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -786,7 +786,7 @@ export interface MyRoomMember {
   sky?: number | null
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). */
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. */
 export interface MyRoom {
   id: string
   name: string
@@ -797,6 +797,7 @@ export interface MyRoom {
   members?: MyRoomMember[] | null
   welcome?: Welcome | null
   unread?: number | null
+  photos?: boolean | null
 }
 
 /** The group rooms a person is in right now. */
@@ -3037,7 +3038,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomPhoto: { fields: { type: 'string', data: 'string' } },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?', avatar: 'AgentAvatar?' }, mayOmit: ['addedBy', 'avatar'] },
     MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?', photo: 'string?', sky: 'int?' }, mayOmit: ['key', 'photo', 'sky'] },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread'] },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?', photos: 'bool?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread', 'photos'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
     RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },
