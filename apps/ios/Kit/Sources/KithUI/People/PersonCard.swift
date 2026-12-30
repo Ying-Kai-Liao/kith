@@ -17,7 +17,7 @@ struct PersonFaceButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(face.name.isEmpty ? "You" : face.name)
-        .accessibilityHint("Shows their profile")
+        .accessibilityHint("Opens the profile")
         .kithSheet(isPresented: $card) { PersonCardSheet(face: face, room: room).environment(model) }
     }
 }

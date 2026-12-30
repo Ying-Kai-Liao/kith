@@ -58,7 +58,7 @@ extension AccountStore {
         }
         store.entries[id] = [
             entry("user", ago: 30, data: ["text": "Menu goes to print on Friday.", "status": "sent"]),
-            entry("user", ago: 29, data: ["text": "Can everyone check their section?", "status": "sent"]),
+            entry("user", ago: 29, data: ["text": "Can everyone check one section?", "status": "sent"]),
             from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Drinks are done. The cider price changed.", ago: 12),
             from("user_ines", "林美", "甜点的照片明天给你。", ago: 11),
             entry("user", ago: 10, data: ["text": "I'll take the starters.", "clientNonce": "mine", "status": "sent"]),
