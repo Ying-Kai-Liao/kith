@@ -134,6 +134,7 @@ private struct ConversationCollection: UIViewRepresentable {
             view.keyboardDismissMode = .interactive
             view.allowsSelection = false
             view.delegate = self
+            view.laidOut = { [weak self] in self?.reportDistance() }
             if #available(iOS 26, *) { view.topEdgeEffect.style = .soft }
             // Tapping the conversation puts the keyboard away; the rows still get the tap.
             let tap = UITapGestureRecognizer(target: view, action: #selector(UIView.endEditing(_:)))
@@ -355,6 +356,13 @@ private struct ConversationCollection: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.parent?.following = follow }
         }
 
+        private func reportDistance() {
+            guard let view else { return }
+            let far = view.farFromEnd
+            // Not during SwiftUI's update of this view.
+            if far != parent?.farFromEnd { DispatchQueue.main.async { [weak self] in self?.parent?.farFromEnd = far } }
+        }
+
         // MARK: scrolling
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -367,8 +375,7 @@ private struct ConversationCollection: UIViewRepresentable {
             let y = scrollView.contentOffset.y
             defer { lastOffset = y }
             trackPull(scrollView)
-            let far = view.endOffset - y > scrollView.bounds.height
-            if far != parent?.farFromEnd { DispatchQueue.main.async { [weak self] in self?.parent?.farFromEnd = far } }
+            reportDistance()
             // Only the reader's own scrolling changes following; layout never does.
             guard scrollView.isTracking || scrollView.isDecelerating else { return }
             setFollowing(view.followingAfterScroll(from: lastOffset))
