@@ -2,7 +2,7 @@
 // account, capped per request, without overwriting what is there. Clerk is mocked; no real network.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { call, clerkToken, env, type Json } from "./helpers";
+import { call, clerkToken, env, newHost, type Json, type TestHost } from "./helpers";
 import * as ref from "./ref";
 import { PROFILE_FETCH_CAP } from "../src/profile";
 
@@ -69,6 +69,19 @@ async function befriend(me: string, other: string) {
     .bind(`ct_${ref.b64url(ref.random(8))}`, lo, hi, me)
     .run();
 }
+/** A membership of `host`'s computer, as an accepted invite leaves it. */
+async function join(host: TestHost, userId: string) {
+  const invite = `inv_${ref.b64url(ref.random(8))}`;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO invites(invite_id, computer_id, token_hash, expires_at, created_at) VALUES (?, ?, 'h', 1, 1)").bind(invite, host.cid),
+    env.DB.prepare("INSERT INTO memberships(membership_id, computer_id, user_id, invite_id, created_at) VALUES (?, ?, ?, ?, 1)")
+      .bind(`mem_${ref.b64url(ref.random(8))}`, host.cid, userId, invite),
+  ]);
+}
+const members = async (host: TestHost) => (await call("GET", "/v1/host/state", { key: host.sign })).body.memberships as Json[];
+/** As if the last check was over a day ago. */
+const age = (userId: string) =>
+  env.DB.prepare("UPDATE accounts SET profile_checked_at = profile_checked_at - 90000000 WHERE user_id = ?").bind(userId).run();
 const list = (u: { token: string; key: ref.SignKey }) => call("GET", "/v1/contacts", { token: u.token, key: u.key });
 
 describe("profile fill from Clerk", () => {
@@ -189,5 +202,18 @@ describe("profile fill from Clerk", () => {
     await call("POST", "/v1/devices", { token, key, body: { name: "phone", platform: "ios" } });
     await new Promise((r) => setTimeout(r, 100));
     expect(asked).not.toContain(userId);
+  });
+});
+
+describe("a name stays current", () => {
+  it("reaches hostState when Clerk gets one after the first check found none", async () => {
+    const host = await newHost();
+    // Their own first request asks Clerk, which has no name yet.
+    const them = (await bare("them", { first_name: null, last_name: null, username: null, email_addresses: [] })).userId;
+    await vi.waitFor(async () => expect((await account(them))!.checked).not.toBeNull());
+    await join(host, them);
+    clerk.set(them, clerkUser("Jasmine", "Lee", "jas@example.com"));
+    await age(them);
+    await vi.waitFor(async () => expect((await members(host))[0].name).toBe("Jasmine Lee"));
   });
 });
