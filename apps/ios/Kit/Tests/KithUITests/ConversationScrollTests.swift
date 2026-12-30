@@ -117,6 +117,54 @@ func bottomPinningPreservesNativeOverscrollDuringInteraction(_ phase: String) {
     #expect(view.followingAfterScroll(from: end - 80))
 }
 
+@MainActor @Test func messagesArrivingUnderAScrolledUpReaderPutThemFarFromTheEndWithoutAScroll() {
+    let view = ConversationCollectionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600),
+                                          collectionViewLayout: ShortConversationLayout())
+    view.following = false
+    view.layoutIfNeeded()
+    var far: [Bool] = []
+    view.laidOut = { [unowned view] in far.append(view.farFromEnd) }
+    view.contentSize.height = 900
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+    // Half a screen below: no arrow yet.
+    #expect(far.last == false)
+    view.contentSize.height = 1_800
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+    #expect(far.last == true)
+    #expect(view.contentOffset.y == 0)
+}
+
+@MainActor @Test func aSecondLayoutInTheSameTurnLeavesNoOutdatedDistance() async {
+    let view = ConversationCollectionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600),
+                                          collectionViewLayout: ShortConversationLayout())
+    view.following = false
+    view.layoutIfNeeded()
+    var shown = false
+    var writes: [Bool] = []
+    func report() {
+        view.reportDistance(shown: { shown }, write: { shown = $0; writes.append($0) })
+    }
+    func nextTurn() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+    // Far by the estimated heights, near by the measured ones, before anything queued has run.
+    view.contentSize.height = 1_800
+    report()
+    view.contentSize.height = 900
+    report()
+    await nextTurn()
+    #expect(!shown)
+    #expect(writes.isEmpty)
+    // A distance that holds is written once.
+    view.contentSize.height = 1_800
+    report()
+    report()
+    await nextTurn()
+    #expect(writes == [true])
+}
+
 @MainActor @Test func pullingDownPastTheTopKeepsFollowing() {
     let view = ConversationCollectionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600),
                                           collectionViewLayout: ShortConversationLayout())
