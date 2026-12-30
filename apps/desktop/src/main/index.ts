@@ -139,7 +139,7 @@ function openPairing() {
   void pairing.loadURL(rendererURL('pairing'))
 }
 
-/** The chat window in front of other apps (an incoming call was accepted or rings with no panel). */
+/** The chat window in front of other apps (an incoming call was accepted or rings with no panel, or the update notification was clicked). */
 function raiseChat() {
   openChat()
   if (process.platform === 'darwin') app.focus({ steal: true })
@@ -334,7 +334,7 @@ if (!app.requestSingleInstanceLock()) {
     // Calls use the microphone (realtime voice); nothing else asks for permissions.
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission === 'media' || permission === 'clipboard-sanitized-write'))
     account.register(() => BrowserWindow.getAllWindows())
-    updates.register(() => BrowserWindow.getAllWindows())
+    updates.register(() => BrowserWindow.getAllWindows(), raiseChat)
     menu()
     host.on('change', () => {
       const s = snapshot()

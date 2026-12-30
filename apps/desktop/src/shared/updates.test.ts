@@ -345,3 +345,130 @@ test('manual installation crosses the native quit boundary after stopping the ho
   assert.equal(closed, true)
   assert.equal(f.calls.install, 1)
 })
+
+const notified = (f: ReturnType<typeof updaterFixture>) =>
+  f.notifications.map((n) => [n.options.title, n.options.body, n.options.actions[0]?.text, n.shown])
+
+const ready = ['Kith 0.1.1 is ready', 'Restart Kith to finish updating.', 'Restart', true]
+const offered = ['Kith 0.1.1 is available', 'Kith restarts to install it.', 'Update', true]
+
+test('a scheduled update downloading by itself notifies once it is ready, not when found', async () => {
+  const f = updaterFixture()
+  await f.tick(30_000)
+  await f.emit('update-available', release)
+  assert.deepEqual(notified(f), [])
+  await f.emit('update-downloaded', release)
+  assert.deepEqual(notified(f), [ready])
+  assert.equal(f.preferences.get('updatesNotifiedVersion'), release.version)
+  assert.equal(f.calls.prepare + f.calls.install, 0)
+})
+
+test('with automatic download off a scheduled update notifies when found', async () => {
+  const f = updaterFixture({ prefs: { updatesAutoDownload: false } })
+  await f.tick(30_000)
+  await f.emit('update-available', release)
+  assert.deepEqual(notified(f), [offered])
+  assert.equal(f.calls.download, 0)
+  f.updates.setAutoDownload(true)
+  await f.emit('update-available', release)
+  await f.emit('update-downloaded', release)
+  assert.deepEqual(notified(f), [offered], 'the same version is not announced twice')
+})
+
+test('turning automatic download off mid-download still notifies once it is ready', async () => {
+  const f = updaterFixture()
+  await f.emit('update-available', release)
+  f.updates.setAutoDownload(false)
+  await f.emit('update-downloaded', release)
+  assert.deepEqual(notified(f), [ready])
+})
+
+test('a version is announced once across launches, and a newer one again', async () => {
+  const first = updaterFixture()
+  await first.emit('update-downloaded', release)
+  const second = updaterFixture({ prefs: Object.fromEntries(first.preferences) })
+  await second.emit('update-downloaded', release)
+  assert.deepEqual(notified(second), [])
+  await second.emit('update-downloaded', { version: '0.1.2' })
+  assert.equal(second.notifications[0]?.options.title, 'Kith 0.1.2 is ready')
+  assert.equal(second.preferences.get('updatesNotifiedVersion'), '0.1.2')
+})
+
+for (const autoDownload of [true, false]) {
+  test(`a check the person started is silent (automatic download ${autoDownload ? 'on' : 'off'})`, async () => {
+    const f = updaterFixture({ prefs: { updatesAutoDownload: autoDownload } })
+    f.updates.check()
+    await f.emit('update-available', release)
+    if (autoDownload) await f.emit('update-downloaded', release)
+    assert.deepEqual(notified(f), [])
+    assert.equal(f.preferences.has('updatesNotifiedVersion'), false)
+  })
+}
+
+test('the Update badge clicked during a scheduled download installs without notifying', async () => {
+  const f = updaterFixture()
+  await f.emit('update-available', release)
+  f.ipc.emit('updates:install')
+  await f.emit('update-downloaded', release)
+  assert.equal(f.calls.install, 1)
+  assert.deepEqual(notified(f), [])
+  assert.equal(f.preferences.has('updatesNotifiedVersion'), false)
+})
+
+test('clicking the notification body only brings the app forward', async () => {
+  const f = updaterFixture()
+  await f.emit('update-downloaded', release)
+  f.notifications[0]!.emit('click')
+  await settle()
+  assert.equal(f.calls.openApp, 1)
+  assert.equal(f.calls.prepare + f.calls.install, 0)
+})
+
+test('the Restart button installs the staged release and closes the notification', async () => {
+  const f = updaterFixture()
+  await f.emit('update-downloaded', release)
+  f.notifications[0]!.emit('action')
+  f.notifications[0]!.emit('action')
+  await settle()
+  assert.equal(f.calls.prepare, 1)
+  assert.equal(f.calls.install, 1)
+  assert.equal(f.notifications[0]!.closed, true)
+  assert.equal(f.preferences.get('updateRelaunchInFront'), true)
+})
+
+test('the Update button downloads the release, then restarts into it', async () => {
+  const f = updaterFixture({ prefs: { updatesAutoDownload: false } })
+  await f.emit('update-available', release)
+  f.notifications[0]!.emit('action')
+  await f.emit('update-available', release)
+  assert.equal(f.calls.download, 1)
+  await f.emit('update-downloaded', release)
+  assert.equal(f.calls.install, 1)
+  assert.equal(f.notifications.length, 1)
+  assert.equal(f.notifications[0]!.closed, true)
+})
+
+test('an idle install closes a notification still showing', async () => {
+  const f = updaterFixture()
+  await f.emit('update-downloaded', release)
+  await f.tick(30_000)
+  assert.equal(f.calls.install, 1)
+  assert.equal(f.notifications[0]!.closed, true)
+})
+
+test('without notification support nothing is shown or remembered', async () => {
+  const f = updaterFixture()
+  f.behavior.notifications = false
+  await f.emit('update-downloaded', release)
+  assert.equal(f.notifications.length, 0)
+  assert.equal(f.preferences.has('updatesNotifiedVersion'), false)
+})
+
+test('a notification that fails to show does not stop the idle install', async () => {
+  const f = updaterFixture()
+  f.behavior.showNotification = () => { throw new Error('no notifications') }
+  await f.emit('update-downloaded', release)
+  assert.equal(f.preferences.has('updatesNotifiedVersion'), false)
+  await f.tick(30_000)
+  assert.equal(f.calls.install, 1)
+})
