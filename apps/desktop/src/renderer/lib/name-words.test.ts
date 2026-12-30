@@ -19,6 +19,6 @@ test('the invite says whether photos work; no preview, no word and false all mea
   assert.equal(invitePlace(preview({})).photos, false)
   assert.equal(invitePlace(preview({ photos: false })).photos, false)
   assert.deepEqual(invitePlace(null), { owner: null, room: null, photos: false })
-  assert.deepEqual(roomPlace({ name: 'Studio', ownerName: 'Rowan', ...{ photos: true } }), { owner: 'Rowan', room: 'Studio', photos: true })
+  assert.deepEqual(roomPlace({ name: 'Studio', ownerName: 'Rowan', photos: true }), { owner: 'Rowan', room: 'Studio', photos: true })
   assert.deepEqual(roomPlace(undefined), { owner: null, room: null, photos: false })
 })
