@@ -171,9 +171,15 @@ Host-signed (`Kith-Sig`, like the other `/v1/host/*` routes; each writes an `aud
 - `POST /v1/host/people/revoke` `{userId}`: the owner revoked a person (an account, never the owner's own). Ends the account's
   memberships and grants on every computer the owner has, refuses its invites to any of them until undone, and tells each of
   them to pull. Repeating it is a no-op. `POST /v1/host/people/unrevoke` `{userId}` undoes it and tells them again.
-- `GET /v1/host/state` adds `memberships: [{membershipId, userId, inviteId, email}]` (active only), `userId` on each grant (the
+- `GET /v1/host/state` adds `memberships: [{membershipId, userId, inviteId, email, name}]` (active only), `userId` on each grant (the
   account owning the device) and on each access request, and `revoked: [userId]` (the accounts this computer's owner revoked);
   the Mac sets each one's revoked state in its own kith-auth.
+
+Names (`src/profile.ts`): Clerk's session token carries none by default, so the cloud reads each account's name from the
+Backend API, again when a `user.updated` webhook arrives or the last answer is a day old (after a host state pull, a few
+per pull), at most once a minute on a nameless account's own requests, and once before an invite accept by one. The newest non-empty name wins; an email address is
+never a name. No name never refuses anything, and a changed name sends no `cloud.changed`: the Mac's next pull has it.
+Deleting the account clears its name and email.
 
 Account (Clerk):
 

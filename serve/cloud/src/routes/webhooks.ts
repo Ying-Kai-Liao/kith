@@ -1,8 +1,9 @@
 // Clerk webhooks: a deleted user takes their account, devices, grants and computers with them; a banned or locked
-// member loses their access.
+// member loses their access; a changed user has their profile read again.
 
 import { Webhook } from "svix";
 import type { Env } from "../index";
+import { fillProfiles, markProfileDue } from "../profile";
 import { ApiError, audit, dropRecipients, notify, ownsComputers, revokeGrants, revokeMemberAccess, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
 
@@ -29,8 +30,14 @@ export async function clerkWebhook(c: Ctx): Promise<Responses["clerkWebhook"]> {
   const userId = event?.data?.id;
   if (typeof userId === "string") {
     if (event?.type === "user.deleted") await deleteAccount(c.env, userId, c.now);
-    else if (event?.type === "user.updated" && (event.data?.banned === true || event.data?.locked === true))
-      await banAccount(c.env, userId, event.data.banned === true ? "accountBanned" : "accountLocked", c.now);
+    else if (event?.type === "user.updated") {
+      if (event.data?.banned === true || event.data?.locked === true)
+        await banAccount(c.env, userId, event.data.banned === true ? "accountBanned" : "accountLocked", c.now);
+      // The payload's own name is not used: events can arrive out of order, so Clerk is asked what it is now. No
+      // notify(): a host takes a new name with its next pull, and `cloud.changed` would hold guests' runs for it.
+      await markProfileDue(c.env, userId);
+      c.exec.waitUntil(fillProfiles(c.env, c.now, [userId]));
+    }
     // session.revoked is ignored on purpose: devices carry their own keys and no Clerk session id, so one signed-out
     // session cannot be tied to a device, and revoking the whole account for it would be wrong.
   }
@@ -77,7 +84,7 @@ async function deleteAccount(env: Env, userId: string, now: number): Promise<voi
     ...stmts,
     env.DB.prepare(
       `INSERT INTO accounts(user_id, status, created_at, deleted_at) VALUES (?1, 'deleted', ?2, ?2)
-       ON CONFLICT(user_id) DO UPDATE SET status = 'deleted', deleted_at = ?2`,
+       ON CONFLICT(user_id) DO UPDATE SET status = 'deleted', deleted_at = ?2, name = NULL, email = NULL`,
     ).bind(userId, now),
     // Everyone's memberships and unused invites on the computers they leave.
     env.DB.prepare(`UPDATE memberships SET revoked_at = ?1 WHERE revoked_at IS NULL AND ${mine}`).bind(now, userId),

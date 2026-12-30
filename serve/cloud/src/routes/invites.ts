@@ -299,7 +299,9 @@ export async function revokedOf(c: Ctx, ownerUserId: string | null): Promise<str
  * the link's token.
  */
 export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Responses["acceptInvite"]> {
-  const u = await user(c);
+  // A member who joins nameless shows as nobody to the group, so this one request waits for Clerk. Before the checks
+  // below, so they see the state after the wait; with Clerk down the accept goes on without a name.
+  const u = await user(c, { waitForName: true });
   const b = body(c);
   const token = optStr(b, "token", 200);
   if (token === null) throw new ApiError("badRequest", "Give the invite token");

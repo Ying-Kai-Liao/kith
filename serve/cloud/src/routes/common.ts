@@ -13,7 +13,7 @@ import {
 } from "../auth";
 import { ERROR_STATUS, type AccessState, type CloudComputer, type ComputerAccess, type ComputerRole, type ErrorCode } from "../contract.gen";
 import type { Env } from "../index";
-import { fillProfiles } from "../profile";
+import { cleanName, fillProfiles, PROFILE_NAMELESS_TTL_MS, PROFILE_TTL_MS, profileDue } from "../profile";
 
 const MAX_BODY = 64 * 1024;
 
@@ -93,19 +93,33 @@ interface User {
   azp: string | null;
 }
 
-export async function user(c: Ctx): Promise<User> {
+/** The caller's account. `waitForName`: an account with no name waits for one read from Clerk before this returns. */
+export async function user(c: Ctx, opts: { waitForName?: boolean } = {}): Promise<User> {
   const clerk = await verifyClerk(c.req, c.env);
   if (!clerk) throw new ApiError("unauthenticated");
+  // A token's name replaces the stored one only until Clerk has answered for the account: after that a token may be
+  // older than what was read. A deleted account is never written again.
   const row = await c.env.DB.prepare(
     `INSERT INTO accounts(user_id, email, name, created_at) VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT(user_id) DO UPDATE SET email = COALESCE(excluded.email, accounts.email), name = COALESCE(excluded.name, accounts.name)
+     ON CONFLICT(user_id) DO UPDATE SET email = COALESCE(excluded.email, accounts.email),
+       name = CASE WHEN accounts.profile_checked_at IS NULL THEN COALESCE(excluded.name, accounts.name) ELSE COALESCE(accounts.name, excluded.name) END
+     WHERE accounts.status != 'deleted'
      RETURNING status, email, name, created_at, profile_checked_at`,
   )
-    .bind(clerk.userId, clerk.email, clerk.name, c.now)
+    .bind(clerk.userId, clerk.email, cleanName(clerk.name), c.now)
     .first<{ status: string; email: string | null; name: string | null; created_at: number; profile_checked_at: number | null }>();
   if (!row || row.status === "deleted") throw new ApiError("accountDeleted");
-  // The token carries neither by default: ask Clerk once, after the answer (this request doesn't wait for it).
-  if ((row.name === null || row.email === null) && row.profile_checked_at === null) c.exec.waitUntil(fillProfiles(c.env, c.now, [clerk.userId]));
+  if (opts.waitForName && row.name === null) {
+    const read = (await fillProfiles(c.env, c.now, [clerk.userId], { now: true })).get(clerk.userId);
+    if (read) Object.assign(row, read);
+    // The account may have been deleted while Clerk was answering.
+    else if (!(await c.env.DB.prepare("SELECT 1 FROM accounts WHERE user_id = ? AND status = 'active'").bind(clerk.userId).first()))
+      throw new ApiError("accountDeleted");
+  } else if (row.name === null || row.email === null) {
+    // The token carries neither by default: ask Clerk after the answer (this request doesn't wait for it).
+    const maxAge = row.name === null ? PROFILE_NAMELESS_TTL_MS : PROFILE_TTL_MS;
+    if (profileDue(row.profile_checked_at, c.now, maxAge)) c.exec.waitUntil(fillProfiles(c.env, c.now, [clerk.userId], { maxAge }));
+  }
   return { userId: clerk.userId, email: row.email, name: row.name, createdAt: row.created_at, sid: clerk.sid, azp: clerk.azp };
 }
 
