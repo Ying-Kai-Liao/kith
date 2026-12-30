@@ -1376,7 +1376,12 @@ fn events_reach_only_the_person_they_are_about() {
                     // (5) A person's event is about their own chat, of an agent the host still lists for them.
                     prop_assert!(["bot", "entry", "botUpdated"].contains(&ty), "{ty} reached {p}");
                     if ty == "botUpdated" {
-                        prop_assert_eq!(v["bot"]["ownerPerson"].as_str(), Some(p), "a bot's update reached a stranger");
+                        let key = w.hub.store.person_key(&[p.to_owned()]);
+                        prop_assert_eq!(
+                            v["bot"]["ownerPerson"].as_str(),
+                            Some(&*key),
+                            "a bot's update reached a stranger"
+                        );
                     } else {
                         let row = row.ok_or_else(|| fail("event about an unknown chat reached a person"))?;
                         let i = PEOPLE.iter().position(|x| *x == p).unwrap();
@@ -1516,7 +1521,8 @@ fn what_a_person_is_shown_has_no_paths_folders_or_error_text() {
                     .is_none_or(|o| o.keys().all(|k| ["name", "description", "avatar"].contains(&k.as_str())))
             );
             // shape_bot and hello_for.
-            let b = roles::shape_bot(json!({"type": "bot", "bot": with_secrets(bot, &["cwd", "command", "folder"])}));
+            let sent = json!({"type": "bot", "bot": with_secrets(bot, &["cwd", "command", "folder"])});
+            let b = roles::shape_bot(&w.hub.store, sent);
             for k in ["cwd", "command", "folder"] {
                 prop_assert!(b["bot"].get(k).is_none(), "{k} left in {b}");
             }

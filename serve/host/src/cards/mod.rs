@@ -17,6 +17,7 @@ pub mod connect;
 pub mod edge;
 pub mod history;
 pub mod intent;
+pub mod person_copy;
 pub mod resource;
 pub mod resume;
 pub mod room_secret;
@@ -329,7 +330,9 @@ async fn request_card(
     // Listening comes first: an answer that lands the moment the card is shown must find this call.
     let (_waiting, rx) = Waiting::new(&card.id);
     let extra = match auto {
-        Some(a) => Some(autoallow::extras(&who.agent, &a.reason, Some(&a.checked), &a.claude_session)),
+        Some(a) => {
+            Some(autoallow::extras(&who.agent, &a.reason, Some(&a.checked), &a.claude_session)).map(|e| [e.clone(), e])
+        }
         None => edge_extras(hub, who, &card).await,
     };
     let Some(card) = show(hub, who, &card, extra, None) else {
@@ -395,7 +398,7 @@ async fn approver_label(hub: &Hub, card: &Card) -> String {
 
 /// What the owner's card for an edge ask of an invitee's run adds (see `edge`): none for a `kith ask` run's card, whose
 /// grants would land on the helper's row, not the caller's.
-pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Option<edge::Extra> {
+pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Option<[edge::Extra; 2]> {
     // A room person has no job or standing grant to offer: its card keeps the three buttons it was made with (access).
     if card.approver != "owner"
         || who.person.is_empty()
@@ -406,7 +409,55 @@ pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Op
     }
     let e = edge::of(&card.tool, &serde_json::from_str(&card.input).unwrap_or(Value::Null), &card.resource)?;
     let name = names::name_of(&hub.store, &who.person, View::Owner);
-    Some(edge::extras(&who.person, &name, &who.agent, &e, card.tool != access::TOOL).await)
+    let theirs = person_copy::name(&hub.store, &who.person);
+    Some(edge::extras(&who.person, [&name, &theirs], &who.agent, &e, card.tool != access::TOOL).await)
+}
+
+/// What a card's words are written from, apart from the name they use for the person.
+struct Asked<'a> {
+    hub: &'a Hub,
+    card: &'a Card,
+    agent: &'a str,
+    escape: bool,
+    /// The call itself.
+    title: String,
+}
+
+impl Asked<'_> {
+    /// The card's title, detail and options, naming the person `name`.
+    fn words(&self, name: &str, extra: Option<&edge::Extra>) -> (String, String, Value) {
+        let (hub, card) = (self.hub, self.card);
+        let (title, mut detail, mut options) = if self.escape && crate::chat::room_turn::is_room_person(&card.person) {
+            let (room, names) = access::room_facts(hub, card);
+            access::room_view(card, &room, &names)
+        } else if self.escape {
+            access::entry_view(card, name, access::task_title(hub, card).as_deref())
+        } else {
+            let (yes, no) = match extra {
+                Some((_, _, kept)) if kept["kind"] == "auto" => ("Allow once".into(), "Deny"),
+                Some((_, _, kept)) => (edge::once_label(kept, name, self.agent), "No"),
+                None => ("Allow once".into(), "Deny"),
+            };
+            let mut options = vec![
+                json!({"optionId": "allow", "name": yes, "kind": "allow_once"}),
+                json!({"optionId": "deny", "name": no, "kind": "reject_once"}),
+            ];
+            // A door starts only on its job, ticked: a yes to this one run would be refused at its start.
+            if card.tool == edge::DOOR_TOOL {
+                options.remove(0);
+            }
+            (self.title.clone(), crate::agent::acp::truncate(&card.shown, 6000), Value::Array(options))
+        };
+        if let Some((text, more, _)) = extra {
+            if !text.is_empty() {
+                detail = format!("{detail}\n\n{text}");
+            }
+            if let Some(all) = options.as_array_mut() {
+                edge::insert(all, more.clone());
+            }
+        }
+        (title, detail, options)
+    }
 }
 
 /// Makes the card live and puts its Permission entry where the approver sees it (a repeat reuses the entry it has).
@@ -414,7 +465,7 @@ fn show(
     hub: &Arc<Hub>,
     who: &RunIdentity,
     card: &Card,
-    extra: Option<edge::Extra>,
+    extra: Option<[edge::Extra; 2]>,
     waiting_line: Option<String>,
 ) -> Option<Card> {
     if let Some(entry_id) = &card.entry_id
@@ -433,37 +484,13 @@ fn show(
     let titled =
         input_of_card["command"].as_str().filter(|_| tool_kind(&card.tool) == "execute").unwrap_or(&card.shown);
     let (title, kind) = (title_of(&card.tool, titled), tool_kind(&card.tool));
-    let (title, mut detail, mut options) = if escape && crate::chat::room_turn::is_room_person(&card.person) {
-        let (room, names) = access::room_facts(hub, card);
-        access::room_view(card, &room, &names)
-    } else if escape {
-        let name = names::name_of(&hub.store, &card.person, View::Owner);
-        access::entry_view(card, &name, access::task_title(hub, card).as_deref())
-    } else {
-        let (yes, no) = match &extra {
-            Some((_, _, kept)) if kept["kind"] == "auto" => ("Allow once".into(), "Deny"),
-            Some((_, _, kept)) => (edge::once_label(kept, &person_name, &who.agent), "No"),
-            None => ("Allow once".into(), "Deny"),
-        };
-        let mut options = vec![
-            json!({"optionId": "allow", "name": yes, "kind": "allow_once"}),
-            json!({"optionId": "deny", "name": no, "kind": "reject_once"}),
-        ];
-        // A door starts only on its job, ticked: a yes to this one run would be refused at its start.
-        if card.tool == edge::DOOR_TOOL {
-            options.remove(0);
-        }
-        (title, crate::agent::acp::truncate(&card.shown, 6000), Value::Array(options))
+    let (owners, theirs) = match extra {
+        Some([owners, theirs]) => (Some(owners), Some(theirs)),
+        None => (None, None),
     };
-    let kept = extra.map(|(text, more, kept)| {
-        if !text.is_empty() {
-            detail = format!("{detail}\n\n{text}");
-        }
-        if let Some(all) = options.as_array_mut() {
-            edge::insert(all, more);
-        }
-        kept
-    });
+    let asked = Asked { hub, card, agent: &who.agent, escape, title };
+    let (title, detail, options) = asked.words(&person_name, owners.as_ref());
+    let kept = owners.map(|(_, _, kept)| kept);
     let command = (kind == "execute").then(|| card.shown.clone());
     let mut data = json!({
         "title": title,
@@ -512,6 +539,16 @@ fn show(
         data["person"] = who.person.as_str().into();
         data["personName"] = room_title.unwrap_or(person_name).into();
     }
+    // The same card in words the person may read (`person_copy`); no person is shown a room's.
+    if !who.person.is_empty() && !crate::chat::room_turn::is_room_person(&who.person) {
+        let name = person_copy::name(&hub.store, &who.person);
+        let (title, detail, options) = asked.words(&name, theirs.as_ref());
+        let mut said = json!({"personName": name, "title": title, "detail": detail, "options": options});
+        if escape {
+            said["barTitle"] = access::bar_title(card, &name).into();
+        }
+        data[person_copy::FIELD] = said;
+    }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);
     let entry = hub.add_entry(&lane, EntryKind::Permission, turn, &data)?;
@@ -526,11 +563,17 @@ fn show(
 fn tell_approver(hub: &Hub, chat: &crate::store::BotConfig, card: &Card, data: &Value, heading: String, title: &str) {
     let mut target = chat.clone();
     target.person.clone_from(&card.answerable_by);
+    // A person who is asked reads the person's copy, on their lock screen too.
+    let mut said = data.clone();
+    if card.answerable_by.is_some() {
+        person_copy::shown(&hub.store, card.entry_id.as_deref().unwrap_or_default(), &mut said);
+    }
     let heading = if !card.person.is_empty() && card.answerable_by.as_deref() != Some(card.person.as_str()) {
-        format!("{} needs your OK", data["personName"].as_str().unwrap_or_default())
+        format!("{} needs your OK", said["personName"].as_str().unwrap_or_default())
     } else {
         heading
     };
+    let title = if card.answerable_by.is_some() { said["title"].as_str().unwrap_or(title) } else { title };
     crate::remote::push::notify(
         hub,
         &target,

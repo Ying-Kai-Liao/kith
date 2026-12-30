@@ -898,10 +898,11 @@ async fn bot_method(
     }
 }
 
-/// The owner's name as the bot's owner is known to people: their name, or the computer owner's from kith-auth.
-async fn owner_label(hub: &Hub, bot: &BotGuest) -> String {
+/// What the bot's owner is called in `view` (the bot reads the Room's, the computer's owner their own): their name, or
+/// the computer owner's from kith-auth.
+async fn owner_label(hub: &Hub, bot: &BotGuest, view: View) -> String {
     if let Some(p) = bot.owner_person.as_deref() {
-        return names::name_of(&hub.store, p, View::Owner);
+        return names::name_of(&hub.store, p, view);
     }
     match bot.agents.first() {
         Some(agent) => roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into()),
@@ -915,7 +916,7 @@ async fn status(hub: &Hub, bot: &BotGuest, active: bool) -> Result<Value> {
     let agents = if active { roles::granted_agents(hub, &bot.person_id).await } else { vec![] };
     Ok(json!({
         "botId": bot.bot_id, "name": bot.name, "state": bot.state.as_str(),
-        "owner": {"name": owner_label(hub, bot).await}, "agents": agents,
+        "owner": {"name": owner_label(hub, bot, View::Room).await}, "agents": agents,
         "limits": limits_of(bot),
         "version": env!("CARGO_PKG_VERSION"), "minClient": MIN_CLIENT,
     }))
@@ -971,17 +972,17 @@ async fn prove(hub: &Arc<Hub>, caller: &Caller, bot: &BotGuest, b: &Value) -> Re
         (BotState::Pending, "")
     };
     hub.store.set_bot_proven(&bot.bot_id, state, by, now_ms())?;
-    let label = owner_label(hub, bot).await;
     hub.store.audit_add(&bot.person_id, &key, "bot.prove", Some(&bot.bot_id), true);
     if state == BotState::Pending {
         // To the computer's owner only: a DecisionCard with Allow, Deny and "Always allow <owner>'s bots".
         let _ = hub.events.send(json!({"type": "botRequest", "bot": {
             "botId": bot.bot_id, "name": bot.name, "provider": bot.provider, "ownerPerson": bot.owner_person,
-            "ownerName": label, "agents": bot.agents, "createdAt": bot.created_at,
+            "ownerName": owner_label(hub, bot, View::Owner).await, "agents": bot.agents, "createdAt": bot.created_at,
         }}));
     }
     emit_updated(hub, &bot.bot_id);
-    Ok(json!({"state": state.as_str(), "botId": bot.bot_id, "owner": label, "agents": bot.agents}))
+    let owner = owner_label(hub, bot, View::Room).await;
+    Ok(json!({"state": state.as_str(), "botId": bot.bot_id, "owner": owner, "agents": bot.agents}))
 }
 
 /// The ask the bot already sent with this nonce: the same answer, nothing sent twice.
@@ -1185,7 +1186,8 @@ async fn ask(hub: &Arc<Hub>, caller: &Caller, bot: &BotGuest, b: &Value) -> Resu
             chat_with(hub, &bot.person_id, &agent).await?["id"].as_str().context("a chat without an id")?.to_owned()
         }
     };
-    let owner = owner_label(hub, bot).await;
+    // Written with the owner's name for them: anyone else reads it renamed (`cards::person_copy`).
+    let owner = owner_label(hub, bot, View::Owner).await;
     let (conv, first) = match known {
         Some(c) => (c, false),
         None => (open_conversation(hub, bot, &chat, &agent, external, &owner)?, true),
@@ -1471,7 +1473,7 @@ async fn room_read(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
     // Only what was said after it joined; an older cursor is lifted to that, not refused.
     let rows = hub.store.chat_entries_since(room, since, limit, hub.store.room_bot_floor(room, &bot.bot_id))?;
     let waits_on = match &bot.owner_person {
-        Some(p) => names::name_of(&hub.store, p, View::Owner),
+        Some(p) => names::name_of(&hub.store, p, View::Room),
         None => "the owner".to_owned(),
     };
     let entries: Vec<Value> =
@@ -1480,7 +1482,7 @@ async fn room_read(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
     let newest = hub.store.newest_conversation(&Lane::main(room));
     // The secrets waiting for this bot here, so a bot that is only woken by a webhook still learns of them (no value).
     let waiting = crate::cards::room_secret::pending_for_bot(hub, room, &bot.bot_id);
-    let from = if waiting.is_empty() { String::new() } else { owner_label(hub, bot).await };
+    let from = if waiting.is_empty() { String::new() } else { owner_label(hub, bot, View::Room).await };
     let secrets: Vec<Value> = waiting.iter().map(|s| crate::cards::room_secret::bot_view(s, &from)).collect();
     Ok(json!({
         "room": room, "conversation": newest.as_ref().map(|c| c.id.clone()), "epoch": newest.as_ref().map(|c| c.epoch),
@@ -1546,7 +1548,7 @@ async fn secret_fetch(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
         return Err(gone());
     }
     let from = if row.sender_kind == "owner" {
-        owner_label(hub, bot).await
+        owner_label(hub, bot, View::Room).await
     } else {
         hub.store.bot(&row.sender).ok().flatten().map_or_else(|| "a member".to_owned(), |r| r.config.name)
     };
@@ -1564,7 +1566,7 @@ fn open_conversation(
     owner: &str,
 ) -> Result<BotConversation> {
     let id = format!("cv_{}", crypto::b64(&crypto::random::<12>()));
-    let label = format!("from {} · {owner}'s {}", provider_label(&bot.provider), bot.name);
+    let label = origin_label(&bot.provider, owner, &bot.name);
     // The thread's origin keys live in the root's `thread` summary, where the terminal threads keep theirs and where a
     // recount of the summary carries them over (`terminal::carry_over`).
     let root = json!({
@@ -1593,6 +1595,11 @@ fn open_conversation(
     };
     hub.store.put_bot_conversation(&conv)?;
     Ok(conv)
+}
+
+/// The tag of a thread a bot started.
+pub(crate) fn origin_label(provider: &str, owner: &str, bot: &str) -> String {
+    format!("from {} · {owner}'s {bot}", provider_label(provider))
 }
 
 /// The root's `thread` summary of a conversation.
@@ -1658,7 +1665,7 @@ async fn thread(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
         0
     };
     let waits_on = match &bot.owner_person {
-        Some(p) => names::name_of(&hub.store, p, View::Owner),
+        Some(p) => names::name_of(&hub.store, p, View::Room),
         None => "the owner".to_owned(),
     };
     let shape = |e: &Entry| roles::bot_entry(&json!(e), &conv.conversation_id, &waits_on);
@@ -1688,13 +1695,19 @@ async fn thread(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
 /// `botConversations {limit?}`: its own conversations, newest first.
 fn conversations(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
     let limit = b["limit"].as_i64().unwrap_or(50).clamp(1, 200);
+    // The bot reads its owner's name as everyone does; the stored tag has the computer owner's name for them.
+    let label = bot
+        .owner_person
+        .as_deref()
+        .map(|p| origin_label(&bot.provider, &names::name_of(&hub.store, p, View::Room), &bot.name));
     let list: Vec<Value> = hub
         .store
         .bot_conversations_of(&bot.bot_id, limit)?
         .iter()
         .map(|c| {
             json!({"conversation": c.conversation_id, "agent": c.agent, "ref": c.external_ref,
-                   "originLabel": c.origin_label, "lastAt": c.last_at, "state": conv_state(hub, c).0})
+                   "originLabel": label.as_ref().unwrap_or(&c.origin_label), "lastAt": c.last_at,
+                   "state": conv_state(hub, c).0})
         })
         .collect();
     Ok(json!({"conversations": list}))

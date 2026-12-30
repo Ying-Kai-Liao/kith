@@ -112,7 +112,7 @@ fn replace_word(text: &str, old: &str, new: &str) -> String {
     out
 }
 
-fn rename_in(value: &mut Value, old: &str, new: &str) {
+pub(crate) fn rename_in(value: &mut Value, old: &str, new: &str) {
     if !old.is_empty()
         && old != new
         && let Some(text) = value.as_str()
@@ -133,8 +133,12 @@ pub fn proposer(store: &Store, data: &Value) -> Option<String> {
 }
 
 /// The owner's copy of an entry's `data`, each name of a room's person as it is now: who wrote a line, a join or a
-/// leave, a room's invitation or hold card and its pointer. Never stored.
+/// leave, a room's invitation or hold card and its pointer. Never stored. The words a card keeps for the person
+/// (`cards::person_copy`) are not the owner's to be sent.
 pub fn for_owner(store: &Store, data: &mut Value) {
+    if let Some(card) = data.as_object_mut() {
+        card.remove(crate::cards::person_copy::FIELD);
+    }
     if data["sender"]["botId"].is_null()
         && let Some(person) = data["sender"]["person"].as_str().map(str::to_owned)
     {

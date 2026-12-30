@@ -254,7 +254,8 @@ async fn app_card(r: &Rig, chat: &str, host: &str) -> (Card, Value) {
         json!({"optionId": "allow", "name": "Allow", "kind": "allow_once"}),
         json!({"optionId": "reject", "name": "Reject", "kind": "reject_once"}),
     ];
-    let (_, kept) = edge::for_acp("sam", "Sam", "house", &tool, &call["rawInput"], &mut options).await.unwrap();
+    let (_, kept, _) =
+        edge::for_acp("sam", ["Sam", "Sam"], "house", &tool, &call["rawInput"], &mut options).await.unwrap();
     let data = json!({"status": "pending", "options": options, "edge": kept});
     let entry = r.hub.add_entry(&Lane::main(chat), EntryKind::Permission, 1, &data).unwrap();
     let new = NewCard {

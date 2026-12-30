@@ -1396,7 +1396,7 @@ async fn start_chat(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value>
     if !roles::may_use(&person, agent).await {
         return Err(NotAllowed(format!("You don't have access to {agent}.")).into());
     }
-    let mut answer = roles::shape_bot(json!({"bot": chat_with(hub, &person, agent).await?}));
+    let mut answer = roles::shape_bot(&hub.store, json!({"bot": chat_with(hub, &person, agent).await?}));
     super::welcome::attach_chat(hub, &person, agent, &mut answer).await;
     Ok(answer)
 }

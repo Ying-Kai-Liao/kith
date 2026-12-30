@@ -76,7 +76,7 @@ async fn asks(hub: &Hub, person: &str, held: &Held) -> Result<Vec<Value>> {
         if !roles::names_to_answer(&hub.store, person, &v) {
             continue;
         }
-        roles::hide_foreign_summary(person, &mut v);
+        roles::hide_foreign_summary(&hub.store, person, &mut v);
         roles::mark_can_answer(&hub.store, Some(person), &mut v);
         out.push(v);
     }

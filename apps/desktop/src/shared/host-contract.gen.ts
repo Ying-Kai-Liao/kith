@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '83a57783ef099d4c2e53d45772860b72913fbeab08712158e7982b052a688a78'
+export const CONTRACT_SHA256 = '8ce1452f17f2b587f25f0065563fbd297fa0781f7784f2e94630147e58e5f216'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -277,7 +277,7 @@ export interface WorkingLane {
   thread?: string | null
 }
 
-/** The outside bot behind a bot guest's chat. */
+/** The outside bot behind a bot guest's chat. ownerPerson is absent or null for the computer owner's own bot. The computer's owner gets the person's id and the name the owner is shown for them; anyone else gets the person's key (RoomPersonName.key) and account name, else "A guest". */
 export interface BotGuestRef {
   botId: string
   name: string
@@ -286,7 +286,7 @@ export interface BotGuestRef {
   ownerName?: string | null
 }
 
-/** A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. */
+/** A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id. */
 export interface Bot {
   id: string
   kind: BotKind
@@ -549,7 +549,7 @@ export interface BotLimits {
   wakeProfile?: string | null
 }
 
-/** A bot guest. personId and conversations are the computer owner's. */
+/** A bot guest. personId and conversations are the computer owner's. ownerPerson and ownerName are as in BotGuestRef. */
 export interface BotGuest {
   botId: string
   name: string

@@ -235,7 +235,7 @@
       "fields": { "chat": "string", "thread": "string?" }
     },
     "BotGuestRef": {
-      "doc": "The outside bot behind a bot guest's chat.",
+      "doc": "The outside bot behind a bot guest's chat. ownerPerson is absent or null for the computer owner's own bot. The computer's owner gets the person's id and the name the owner is shown for them; anyone else gets the person's key (RoomPersonName.key) and account name, else \"A guest\".",
       "fields": {
         "botId": "string",
         "name": "string",
@@ -245,7 +245,7 @@
       }
     },
     "Bot": {
-      "doc": "A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, \"unsupported\" and null so an older app hides its switch, and ignores a fastMode it is sent.",
+      "doc": "A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, \"unsupported\" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id.",
       "fields": {
         "id": "string",
         "kind": "BotKind",
@@ -462,7 +462,7 @@
       "mayOmit": ["turnTimeoutS", "wakeProfile"]
     },
     "BotGuest": {
-      "doc": "A bot guest. personId and conversations are the computer owner's.",
+      "doc": "A bot guest. personId and conversations are the computer owner's. ownerPerson and ownerName are as in BotGuestRef.",
       "fields": {
         "botId": "string",
         "name": "string",

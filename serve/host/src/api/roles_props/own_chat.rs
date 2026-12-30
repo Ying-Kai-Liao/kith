@@ -1,5 +1,6 @@
 //! An invited person's own chat: whatever member method they call and whatever their stream carries, no id (theirs or
-//! another person's) and no name the owner typed comes back, for a person whose label is unlike their account name.
+//! another person's) and no name the owner typed comes back. Their account has no name yet, so the owner is shown the
+//! typed one, and it is what a card is written with; the account name arrives later.
 //! Their cards are raised by the real producers and read through the real `dispatch`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -23,6 +24,7 @@ struct Own {
     r: Rig,
     phone: Caller,
     person: String,
+    invite: String,
     chat: String,
     /// What must never reach them.
     hidden: Vec<String>,
@@ -33,18 +35,24 @@ async fn call(r: &Rig, who: &Caller, method: &str, b: Value) -> Value {
     dispatch(&r.hub, who, method, b).await.unwrap()
 }
 
-/// Someone invited as `label`, joined under the account name `name`: their person id.
-async fn invited(r: &Rig, label: &str, name: &str, user: &str) -> String {
-    let made = call(r, &Caller::Local, "createInvite", json!({"name": label, "agents": {"house": "member"}})).await;
+/// One pull of the cloud's list with the account of `invite`, named `name`.
+async fn pull(r: &Rig, invite: &str, user: &str, name: Option<&str>) {
     let listed = [Listed {
         membership_id: format!("mem_{user}"),
         user_id: user.to_owned(),
-        invite_id: made["inviteId"].as_str().unwrap().to_owned(),
-        name: Some(name.to_owned()),
+        invite_id: invite.to_owned(),
+        name: name.map(str::to_owned),
         ..Default::default()
     }];
     members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
-    made["personId"].as_str().unwrap().to_owned()
+}
+
+/// Someone invited as `label`, joined under an account with no name: their person id and the invite.
+async fn invited(r: &Rig, label: &str, user: &str) -> (String, String) {
+    let made = call(r, &Caller::Local, "createInvite", json!({"name": label, "agents": {"house": "member"}})).await;
+    let invite = made["inviteId"].as_str().unwrap().to_owned();
+    pull(r, &invite, user, None).await;
+    (made["personId"].as_str().unwrap().to_owned(), invite)
 }
 
 async fn own() -> Own {
@@ -52,8 +60,8 @@ async fn own() -> Own {
     // Real ids: an id made for the test would be a word the scan can't tell from a name.
     r.hub.store.kv_delete(people::READABLE_IDS).unwrap();
     r.owner_bot("house");
-    let other = invited(&r, OTHER_LABEL, "Ash", "user_other").await;
-    let person = invited(&r, LABEL, "Robin", "user_new").await;
+    let (other, _) = invited(&r, OTHER_LABEL, "user_other").await;
+    let (person, invite) = invited(&r, LABEL, "user_new").await;
     let phone = r.device("new-phone", Some(&person));
     let events = r.hub.events.subscribe();
     let started = call(&r, &phone, "startChat", json!({"agent": "house"})).await;
@@ -61,7 +69,7 @@ async fn own() -> Own {
     // Commands come to the test: no agent is run.
     std::mem::forget(r.hub.tap(&chat));
     let hidden = vec![person.clone(), other, LABEL.to_owned(), OTHER_LABEL.to_owned()];
-    Own { r, phone, person, chat, hidden, events }
+    Own { r, phone, person, invite, chat, hidden, events }
 }
 
 fn run(person: &str, n: usize) -> RunIdentity {
@@ -183,12 +191,18 @@ async fn a_persons_own_cards_carry_their_key_and_never_the_owners_name_for_them(
     for e in &shown {
         o.clean("history", &e.to_string());
         assert!(e["data"]["person"].as_str().unwrap().starts_with("p_"), "{e}");
-        assert_eq!(e["data"]["personName"], "Robin", "{e}");
+        assert_eq!(e["data"]["personName"], "A guest", "{e}");
     }
     o.clean("their row", &call(&o.r, &o.phone, "startChat", json!({"agent": "house"})).await.to_string());
     // The owner reads the same cards with their own words and ids.
     let owners = json!(history(&o, &Caller::Local).await).to_string();
-    assert!(owners.contains(&o.person), "{owners}");
+    assert!(owners.contains(&o.person) && owners.contains(LABEL), "{owners}");
+    // Their account's name arrives: it shows on the cards already written.
+    pull(&o.r, &o.invite, "user_new", Some("Robin")).await;
+    for e in history(&o, &o.phone).await {
+        o.clean("history", &e.to_string());
+        assert_eq!(e["data"]["personName"], "Robin", "{e}");
+    }
     let entries = entry_ids(&cards);
     o.scan(&entries).await;
 }
@@ -219,19 +233,19 @@ async fn a_card_stored_before_this_is_made_safe_on_read_and_left_as_it_was() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn their_own_bot_is_told_and_shows_their_key_and_account_name() {
+async fn their_own_bot_is_told_and_shows_their_key_and_never_the_typed_name() {
     let mut o = own().await;
     let bot = join(&o.r, &o.phone, json!({"name": "Pip", "provider": "grok", "agents": ["house"]})).await;
     let proven = prove(&o.r, &bot).await.unwrap();
     o.clean("proveBotInvite", &proven.to_string());
     let status = call(&o.r, &bot.caller, "botStatus", json!({})).await;
     o.clean("botStatus", &status.to_string());
-    assert_eq!(status["owner"]["name"], "Robin", "{status}");
+    assert_eq!(status["owner"]["name"], "A guest", "{status}");
     let mine = call(&o.r, &o.phone, "myBots", json!({})).await;
     o.clean("myBots", &mine.to_string());
     let row = &mine["bots"][0];
     assert!(row["ownerPerson"].as_str().unwrap().starts_with("p_"), "{row}");
-    assert_eq!(row["ownerName"], "Robin", "{row}");
+    assert_eq!(row["ownerName"], "A guest", "{row}");
     // The computer's owner keeps their own name and the id.
     let all = call(&o.r, &Caller::Local, "bots", json!({})).await;
     assert_eq!(all["bots"][0]["ownerPerson"], o.person.as_str(), "{all}");
@@ -239,11 +253,23 @@ async fn their_own_bot_is_told_and_shows_their_key_and_account_name() {
     let guest = o.r.hub.store.bot_guests().unwrap().remove(0);
     let chat = people::chat_with_now(&o.r.hub, &guest.person_id, "house").unwrap();
     o.hidden.push(guest.person_id.clone());
+    // What it writes is tagged with whose bot it is: the owner reads their own name for them, its owner does not.
+    let chat_id = chat["id"].as_str().unwrap().to_owned();
+    std::mem::forget(o.r.hub.tap(&chat_id));
+    call(&o.r, &Caller::Local, "decideBot", json!({"botId": guest.bot_id, "decision": "allow"})).await;
+    call(&o.r, &bot.caller, "botAsk", json!({"agent": "house", "text": "hi", "clientNonce": "n1"})).await;
+    let lines = call(&o.r, &o.phone, "history", json!({"botId": chat_id})).await;
+    o.clean("their bot's chat", &lines.to_string());
+    assert!(lines.to_string().contains("A guest's Pip"), "{lines}");
+    let convs = call(&o.r, &bot.caller, "botConversations", json!({})).await;
+    o.clean("botConversations", &convs.to_string());
+    let owners = call(&o.r, &Caller::Local, "history", json!({"botId": chat_id})).await;
+    assert!(owners.to_string().contains("Slow payer's Pip"), "{owners}");
     let limits = json!({"botId": guest.bot_id, "ratePerHour": 5});
     o.clean("setBotLimits", &call(&o.r, &o.phone, "setBotLimits", limits).await.to_string());
     let event = json!({"type": "bot", "bot": chat});
     let shown = roles::event_for(&o.r.hub.store, Some(&o.person), event).expect("their bot's chat is theirs to read");
     o.clean("their bot's row", &shown.to_string());
-    assert_eq!(shown["bot"]["botGuest"]["ownerName"], "Robin", "{shown}");
+    assert_eq!(shown["bot"]["botGuest"]["ownerName"], "A guest", "{shown}");
     o.scan(&[String::new()]).await;
 }
