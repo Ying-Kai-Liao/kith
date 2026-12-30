@@ -5,11 +5,16 @@
 //! hold a secret it could read out. So these runs write only the agent's own folder except `role/` (whose
 //! `skills/learned` stays free, Kai's rule), the registered project folders, and tmp; they never write `role/` (the
 //! `.git` in it too), `~/.kith`, the installed kernel, the package store or another agent, and cannot read the files
-//! that hold secrets. Claude's runs keep their `add_dirs` and are not here. uv in the box uses folders under the agent's
-//! own `files/.uv`, and `HuggingFace` tools its `files/.hf` (`CodexBox::own_env`), never the owner's.
+//! that hold secrets, nor any Kith folder that holds a credential or a saved login: the serve folders (but for what a run
+//! needs of them, `SERVE_READS`), `serve-main`, `browsers`, `accounts`, `bridge`, `secrets`, `core`, `backups` and the
+//! dated copies made of them. A glob deny beats a nested allow, so no glob here may match a serve folder itself. A
+//! process keeps the box it started with: a change here applies at an agent's next start. Claude's runs keep their
+//! `add_dirs` and are not here. uv in the box uses folders under the agent's own `files/.uv`, and `HuggingFace` tools its
+//! `files/.hf` (`CodexBox::own_env`), never the owner's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::guard::SECRET_DIRS;
 use crate::engines::CodexBox;
 use crate::paths::{Paths, realpath};
 
@@ -27,6 +32,37 @@ fn declares_steps(caps_file: &Path) -> bool {
     })
 }
 
+/// Of `SECRET_DIRS`, what the box leaves readable: they (and `memory.db`) hold memory, not logins.
+const MEMORY_DIRS: [&str; 2] = ["index", "room-ledger"];
+/// Unreadable under the machine folder besides `SECRET_DIRS`: an older host's data folder, the accounts' logins, backups.
+const ALSO_DENIED: [&str; 3] = ["serve-main", "accounts", "backups"];
+/// Dated copies under the machine folder. Globs, so one made while a run is going is refused too; a folder's must end in
+/// `/**`, or the files inside stay readable.
+const DENIED_COPIES: [&str; 6] = [
+    "db-backup-*/**",
+    "serve-backup-*/**",
+    "launchd-backup-*/**",
+    "plugin-config-backup-*/**",
+    "rename-backup-*/**",
+    "settings.json.bak*",
+];
+/// What a boxed run reads of a serve folder: chat attachments, workspaces and bot memory (`bots`, whole, so every chat's
+/// attachments: the box does not know its chat), marketplace skills, Kith's Node, downloaded adapters, the sync hold
+/// (`access::rules::bridge_held` answers "not held" when it cannot read it) and the host program, which is the `kith` of
+/// `kith-memory check` where the host is the only one installed. Everything else there is the host's: tokens, identity,
+/// `serve.db` and its copies.
+const SERVE_READS: [&str; 6] = [
+    "bots",
+    "skills",
+    "node",
+    "agents",
+    "cloud-sync.json",
+    "bin/kith-serve",
+];
+/// What a command reads of a named codex account's `CODEX_HOME` (`accounts/codex/<name>`): codex lists these skills to
+/// the model, which opens them from inside the box. The login beside them stays refused.
+const ACCOUNT_READS: [&str; 2] = ["skills", "plugins"];
+
 /// What the box is made of.
 pub struct Roots<'a> {
     pub paths: &'a Paths,
@@ -39,6 +75,10 @@ pub struct Roots<'a> {
     pub user_home: &'a Path,
     /// Where the run was started.
     pub cwd: &'a str,
+    /// The data folders the run's environment names a host by (`KITH_SERVE_DIR`, `KITH_SERVE_HOME`), as given.
+    pub serve_dirs: &'a [String],
+    /// `KITH_SERVE_DB`, as given.
+    pub serve_db: Option<&'a str>,
 }
 
 /// The run's folders, the folder it starts in, and the box.
@@ -55,6 +95,30 @@ fn s(p: &Path) -> String {
 
 fn under(path: &str, root: &str) -> bool {
     path == root || path.strip_prefix(root).is_some_and(|r| r.starts_with('/'))
+}
+
+/// A folder or file the environment names, `~` expanded. A relative one is relative to the host's folder, which the
+/// launch does not know.
+fn named(given: &str, user_home: &Path) -> Option<PathBuf> {
+    let path = match given.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            user_home.join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(given),
+    };
+    path.is_absolute().then_some(path)
+}
+
+/// `path` as a glob's literal part.
+fn glob_literal(path: &str) -> String {
+    path.chars().fold(String::new(), |mut out, c| {
+        if "*?[]{}".contains(c) {
+            out.extend(['[', c, ']']);
+        } else {
+            out.push(c);
+        }
+        out
+    })
 }
 
 fn push(v: &mut Vec<String>, x: String) {
@@ -104,6 +168,31 @@ pub fn build(r: &Roots<'_>) -> Built {
     let hf = realpath(&r.user_home.join(".cache/huggingface"));
     push(&mut read, s(&hf));
 
+    // The host's data folders: the machine folder's, the account's default and any the environment names.
+    let serve: Vec<PathBuf> = [p.machine.join("serve"), r.user_home.join(".kith/serve")]
+        .into_iter()
+        .chain(r.serve_dirs.iter().filter_map(|d| named(d, r.user_home)))
+        .map(|d| realpath(&d))
+        .collect();
+    for d in &serve {
+        for x in SERVE_READS {
+            push(&mut read, s(&realpath(&d.join(x))));
+        }
+    }
+    let accounts = std::fs::read_dir(p.machine.join("accounts/codex"));
+    let mut accounts: Vec<PathBuf> = accounts
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|a| a.is_dir())
+        .collect();
+    accounts.sort();
+    for a in accounts {
+        for x in ACCOUNT_READS {
+            push(&mut read, s(&realpath(&a.join(x))));
+        }
+    }
+
     // Files that hold secrets: the Hermes keys, ssh and git/cloud/`HuggingFace` logins, codex's own token, the login Keychain's files
     // (`security find-generic-password` reads them itself, and the network profile's proxy leaves it a way to the keychain
     // daemon: probed, codex 0.172), and what kith keeps for the core. `ps` of another process is refused by the sandbox.
@@ -120,10 +209,28 @@ pub fn build(r: &Roots<'_>) -> Built {
         hf.join("stored_tokens"),
         uh.join("Library/Keychains"),
         p.secrets.clone(),
-        p.machine.join("backups"),
-        p.machine.join("core"),
     ] {
         push(&mut deny, s(&realpath(&d)));
+    }
+    for d in SECRET_DIRS
+        .iter()
+        .filter(|d| !MEMORY_DIRS.contains(d))
+        .chain(&ALSO_DENIED)
+    {
+        push(&mut deny, s(&realpath(&p.machine.join(d))));
+    }
+    for d in &serve {
+        push(&mut deny, s(d));
+    }
+    if let Some(db) = r.serve_db.and_then(|d| named(d, r.user_home)) {
+        let db = s(&realpath(&db));
+        for x in ["", "-wal", "-shm", "-journal"] {
+            push(&mut deny, format!("{db}{x}"));
+        }
+    }
+    let machine = glob_literal(&s(&realpath(&p.machine)));
+    for g in DENIED_COPIES {
+        push(&mut deny, format!("{machine}/{g}"));
     }
     Built {
         dirs,
@@ -138,7 +245,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn home(name: &str) -> std::path::PathBuf {
+    fn home(name: &str) -> PathBuf {
         let h = fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("kith-codex-box-{name}-{}", std::process::id()));
@@ -162,6 +269,8 @@ mod tests {
                 project_dirs: &[],
                 user_home: &h,
                 cwd: &agent,
+                serve_dirs: &[],
+                serve_db: None,
             })
         };
         let check = |cache: &Path| {
@@ -201,6 +310,8 @@ mod tests {
                 project_dirs: &[],
                 user_home: &h,
                 cwd: &agent,
+                serve_dirs: &[],
+                serve_db: None,
             });
             (agent, built)
         };
@@ -249,6 +360,103 @@ mod tests {
             let b = CodexBox { read, deny: vec![] };
             assert!(b.own_env().is_empty() && b.shell_env_flags().is_empty());
         }
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn every_kith_folder_with_a_login_is_refused_and_only_the_named_paths_of_a_serve_folder_read() {
+        // A bracket in the path: the globs must still mean this folder.
+        let h = home("deny[1]");
+        let kith = h.join("kith");
+        let env = |k: &str| (k == "KITH_HOME").then(|| s(&kith));
+        let paths = crate::paths::paths(&h, &h.join("kernel"), &env);
+        let m = s(&realpath(&paths.machine));
+        let agent = s(&h.join("kith/agents/echo"));
+        fs::create_dir_all(format!("{agent}/role")).unwrap();
+        fs::create_dir_all(paths.machine.join("accounts/codex/work")).unwrap();
+        fs::write(paths.machine.join("accounts/codex/work.lock"), "").unwrap();
+        // A sandbox host's folder, reached through a link, and a database kept apart from any.
+        fs::create_dir_all(h.join("disk/sandbox")).unwrap();
+        std::os::unix::fs::symlink(h.join("disk/sandbox"), h.join("linked")).unwrap();
+        let of = |serve_dirs: &[String], serve_db: Option<&str>| {
+            build(&Roots {
+                paths: &paths,
+                home_real: &agent,
+                kernels: ["", ""],
+                project_dirs: &[],
+                user_home: &h,
+                cwd: &agent,
+                serve_dirs,
+                serve_db,
+            })
+            .codex
+        };
+        let b = of(&[], None);
+        let denied = |b: &CodexBox, p: String| assert!(b.deny.contains(&p), "{p} in {:?}", b.deny);
+        for d in [
+            "serve",
+            "serve-main",
+            "browsers",
+            "accounts",
+            "bridge",
+            "secrets",
+            "core",
+            "backups",
+        ] {
+            denied(&b, format!("{m}/{d}"));
+        }
+        let lit = glob_literal(&m);
+        assert!(lit.contains("[[]1[]]"), "{lit}");
+        for g in DENIED_COPIES {
+            denied(&b, format!("{lit}/{g}"));
+            assert!(g.ends_with("/**") || g == "settings.json.bak*", "{g}");
+            assert!(!g.starts_with("serve*"), "{g} would refuse the named reads");
+        }
+        denied(&b, format!("{}/.kith/serve", s(&h)));
+        // Memory, not logins.
+        for d in ["index", "room-ledger", "memory.db"] {
+            assert!(!b.deny.contains(&format!("{m}/{d}")), "{d}");
+        }
+        let readable = |b: &CodexBox, p: String| {
+            assert!(b.read.contains(&p), "{p} in {:?}", b.read);
+            assert!(!b.deny.contains(&p), "{p}");
+        };
+        for serve in [format!("{m}/serve"), format!("{}/.kith/serve", s(&h))] {
+            for x in SERVE_READS {
+                readable(&b, format!("{serve}/{x}"));
+            }
+        }
+        for x in ACCOUNT_READS {
+            readable(&b, format!("{m}/accounts/codex/work/{x}"));
+        }
+        assert!(!b.read.iter().any(|r| r.contains("work.lock")));
+        assert_eq!(b.read[0], format!("{agent}/role"));
+
+        // Unset and equal to the default add nothing; relative names nothing.
+        let default = s(&h.join(".kith/serve"));
+        assert_eq!(of(&["~/.kith/serve".to_owned(), default], None), b);
+        assert_eq!(of(&["serve-data".to_owned()], Some("serve.db")), b);
+        // Elsewhere, through a link: the real folder, with the same named reads; and the database with its journals.
+        let named = of(
+            &[s(&h.join("linked")), "~/moved".to_owned()],
+            Some("~/kept/serve.db"),
+        );
+        for serve in [s(&h.join("disk/sandbox")), s(&h.join("moved"))] {
+            denied(&named, serve.clone());
+            for x in SERVE_READS {
+                readable(&named, format!("{serve}/{x}"));
+            }
+        }
+        assert!(!named.deny.contains(&s(&h.join("linked"))));
+        for x in ["", "-wal", "-shm", "-journal"] {
+            denied(&named, format!("{}/kept/serve.db{x}", s(&h)));
+        }
+        // A run folder under `bots` stays writable in the profile, above the refused serve folder.
+        let ws = format!("{m}/serve/bots/b/workspace");
+        let fs_of = b.profile(std::slice::from_ref(&ws), false)["filesystem"].clone();
+        assert_eq!(fs_of[&ws], "write");
+        assert_eq!(fs_of[format!("{m}/serve/bots")], "read");
+        assert_eq!(fs_of[format!("{m}/serve")], "none");
         let _ = fs::remove_dir_all(&h);
     }
 }

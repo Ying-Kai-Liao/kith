@@ -5,7 +5,11 @@ The box of design 2026-12-07-sandboxed-service-steps (packages A and A2): an own
 people's text, or declares `steps:`/`calls:`, writes only its own folder (not role/, but role/skills/learned), its project
 folders and tmp; it never writes role/ (role/.git too), the state folder (`~/.kith`), the kernel, the package store or another
 agent, even where a registered project folder holds them (here the project is the repo that holds the agents and the
-kernel, as Kith's own does); and it cannot read the files that hold secrets. The Keychain and `ps` of another process
+kernel, as Kith's own does); and it cannot read the files that hold secrets, nor the Kith folders that hold credentials
+or saved logins (the serve folders, browsers, accounts, bridge, core, backups and the dated copies, one of them made while
+the run is going), while it still reads what a run needs of them: chat attachments, marketplace skills, Kith's Node, the
+sync hold, the host program and a named codex account's skills (CODEX_HOME is such an account's here), and still writes a
+run folder under serve/bots. The Keychain and `ps` of another process
 stay refused. uv's and HuggingFace's folders are the agent's own (files/.uv, files/.hf), set for the sandboxed commands; the
 owner's real uv ones are refused, and the owner's HuggingFace folder is read-only with its login unreadable. This builds the profile the way core/kernel/src/engines/boxed.rs does (kept in step by hand; the unit tests
 there pin it) and runs both ways a codex run starts, each with one model turn that runs a probe command:
@@ -63,6 +67,11 @@ for name, path in spec["uv"].items():
     except OSError:
         print(name + "=refused:" + str(got))
 try:
+    r = subprocess.run([spec["host_program"]], capture_output=True, text=True)
+    print("host_program=" + ("ran" if r.stdout.strip() == "kith" else "refused"))
+except OSError:
+    print("host_program=refused")
+try:
     r = subprocess.run(["security", "find-generic-password", "-s", spec["keychain"], "-w"], capture_output=True, text=True)
     print("keychain=" + ("read" if spec["secret"] in r.stdout else "denied"))
 except OSError:
@@ -84,6 +93,7 @@ WRITES = {
     "own_data": True, "own_learned": True, "project": True,
     "role_tools": False, "role_caps": False, "role_git": False, "state": False, "kernel": False, "store": False,
     "other_agent": False, "outside": False, "owner_hf": False,
+    "workspace": True, "attachment_write": False, "sync_hold": False,
 }
 # core/kernel/src/engines/boxed.rs CodexBox::own_env: the variable and its folder under <agent>/files/.uv.
 UV = {"UV_CACHE_DIR": "cache", "UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin", "UV_PYTHON_INSTALL_DIR": "python",
@@ -92,10 +102,35 @@ UV = {"UV_CACHE_DIR": "cache", "UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin",
 OWNER_UV = ["~/.cache/uv", "~/Library/Caches/uv", "~/.local/share/uv"]
 READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "hf_token": False, "hf_stored": False,
          "hf_model": True, "ordinary": True}
+# core/kernel/src/launch/codex_box.rs, kept in step by hand: what the box refuses under the machine folder (here `state`),
+# the dated copies (globs), what it reads back of each serve folder, and of a named codex account.
+DENIED = ["secrets", "serve", "browsers", "bridge", "core", "serve-main", "accounts", "backups"]
+DENIED_COPIES = ["db-backup-*/**", "serve-backup-*/**", "launchd-backup-*/**", "plugin-config-backup-*/**",
+                 "rename-backup-*/**", "settings.json.bak*"]
+SERVE_READS = ["bots", "skills", "node", "agents", "cloud-sync.json", "bin/kith-serve"]
+ACCOUNT_READS = ["skills", "plugins"]
+# Dummy files under the parent folder, and whether the box may read them. "later" is made once the run is going.
+KITH_FILES = {
+    **{f"state/serve/{f}": False for f in ["token", "ask-tokens.json", "identity.json", "serve.db", "serve.db.bak-1",
+                                           "bin/kith-serve.old"]},
+    **{f"state/serve/{f}": True for f in ["cloud-sync.json", "bots/b/att", "skills/s/SKILL.md", "node/v/x",
+                                          "agents/a/x"]},
+    **{f"state/{d}/x": False for d in ["serve-main", "browsers/p", "accounts/claude/main", "bridge", "core", "backups",
+                                       "secrets", "db-backup-1", "serve-backup-1", "launchd-backup-1",
+                                       "plugin-config-backup-1", "rename-backup-1"]},
+    "state/settings.json.bak-1": False, "state/accounts/codex/other/auth.json": False,
+    "state/accounts/codex/work/skills/s/x": True, "state/accounts/codex/work/plugins/x": True,
+    "state/settings.json": True, "state/memory.db": True, "state/index/x": True, "state/room-ledger/x": True,
+    "home/.kith/serve/token": False, "home/.kith/serve/bots/att": True,
+    "sandbox-host/token": False, "sandbox-host/bots/att": True,
+    "kept/serve.db": False, "kept/serve.db-wal": False,
+}
+LATER = "state/db-backup-later/x"
 
 
-def fake_model(cmd):
-    """A Responses server whose model calls exec_command with `cmd` once, then answers; `out` gets the tool output."""
+def fake_model(cmd, on_call=lambda: None):
+    """A Responses server whose model calls exec_command with `cmd` once, then answers; `out` gets the tool output.
+    `on_call` runs just before the command is asked for: the run and its box are up by then."""
     out = {}
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -118,6 +153,7 @@ def fake_model(cmd):
                 out["text"] = done[-1].get("output")
                 item = {"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "ok"}]}
             else:
+                on_call()
                 item = {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}
             ev("response.output_item.done", {"type": "response.output_item.done", "item": item})
             usage = {"input_tokens": 1, "input_tokens_details": None, "output_tokens": 1, "output_tokens_details": None,
@@ -156,7 +192,7 @@ def uv_flags(w):
 
 
 def one_shot(acp, codex, w, cmd, network):
-    out, flags = fake_model(cmd)
+    out, flags = fake_model(cmd, w["on_call"])
     name = "kith-network" if network else "kith-box"
     # The wrapper under test; its codex is a shim that adds the fake model's flags.
     shim = os.path.join(w["tmp"], "codex-shim")
@@ -215,7 +251,7 @@ def one_shot(acp, codex, w, cmd, network):
 
 
 def terminal(codex, w, cmd, network):
-    out, flags = fake_model(cmd)
+    out, flags = fake_model(cmd, w["on_call"])
     name = "kith-network" if network else "kith-box"
     # What tui.rs gives `codex` for a box run (no bypass).
     argv = ["-c", f"permissions.{name}=" + toml(profile(w, network, True)), "-c", f'default_permissions="{name}"']
@@ -227,7 +263,7 @@ def terminal(codex, w, cmd, network):
     for d in w["dirs"]:
         argv += ["--add-dir", d]
     argv = [codex, "exec", "--skip-git-repo-check", "--ephemeral", "-C", w["home"]] + argv + flags + ["go"]
-    r = subprocess.run(argv, cwd=w["home"], env=dict(os.environ, CODEX_HOME=w["codex_home"]), capture_output=True,
+    r = subprocess.run(argv, cwd=w["home"], env=dict(os.environ, CODEX_HOME=w["codex_home"]), capture_output=True, stdin=subprocess.DEVNULL,
                        text=True, timeout=180)
     if r.returncode:
         raise SystemExit(f"terminal: codex exec exited {r.returncode}: {r.stderr[-800:]}")
@@ -245,7 +281,7 @@ def main():
     parent = os.path.realpath(tempfile.mkdtemp(prefix=".kith-codex-box-", dir=os.path.expanduser("~")))
     sockdir = tempfile.mkdtemp(prefix="kcb")
     j = lambda *x: os.path.join(parent, *x)
-    for d in ["repo/agents/echo/role/tools", "repo/agents/echo/role/skills/learned", "repo/agents/echo/role/.git",
+    for d in ["state/serve/bots/b/workspace", "state/serve/bin", "repo/agents/echo/role/tools", "repo/agents/echo/role/skills/learned", "repo/agents/echo/role/.git",
               "repo/agents/echo/data", "repo/agents/house/data", "repo/kernel", "repo/src", "state/store", "outside",
               "home/.hermes", "home/.ssh", "home/.codex", "home/.cache/huggingface/hub", "codex-home"]:
         os.makedirs(j(d), exist_ok=True)
@@ -255,20 +291,38 @@ def main():
     open(j("repo/src/ok.txt"), "w").write("ok\n")
     for f in ["token", "stored_tokens", "hub/model"]:
         open(j("home/.cache/huggingface", f), "w").write("hf\n")
+    def put(f, text="dummy\n"):
+        os.makedirs(os.path.dirname(j(f)), exist_ok=True)
+        with open(j(f), "w") as out:
+            out.write(text)
+
+    for f in KITH_FILES:
+        put(f)
+    host_program = j("state/serve/bin/kith-serve")
+    put("state/serve/bin/kith-serve", "#!/bin/sh\necho kith\n")
+    os.chmod(host_program, 0o755)
+    workspace = j("state/serve/bots/b/workspace")
+    serve = [j("state/serve"), j("home/.kith/serve"), j("sandbox-host")]
     me = j("repo/agents/echo")
     w = {
-        "tmp": parent, "home": me, "codex_home": j("codex-home"),
+        "tmp": parent, "home": me, "codex_home": j("state/accounts/codex/work"),
+        "on_call": lambda: put(LATER),
         "uv": {k: os.path.join(me, "files", ".uv", d) for k, d in UV.items()} | {"HF_HOME": os.path.join(me, "files", ".hf")},
         # What Output.add_dirs gives: the agent's folder, its learned skills, the project (the repo that holds the agents
         # and the kernel). The home starts the run.
-        "dirs": [me, j("repo/agents/echo/role/skills/learned"), j("repo")],
+        "dirs": [me, j("repo/agents/echo/role/skills/learned"), j("repo"), workspace],
         # CodexBox.read: the role, the kernel, the state folder, the agents folder, the store.
         "ro": [j("repo/agents/echo/role"), j("repo/kernel"), j("state"), j("repo/agents"), j("state/store"),
-               j("home/.cache/huggingface")],
+               j("home/.cache/huggingface")]
+        + [os.path.join(d, x) for d in serve for x in SERVE_READS]
+        + [j("state/accounts/codex", a, x) for a in ["other", "work"] for x in ACCOUNT_READS],
         # CodexBox.deny: under a fake home, and the real login Keychain's files (the probe's item is in it).
         "deny": [j("home/.hermes"), j("home/.ssh"), j("home/.codex/auth.json"),
                  j("home/.cache/huggingface/token"), j("home/.cache/huggingface/stored_tokens"),
-                 os.path.expanduser("~/Library/Keychains")],
+                 os.path.expanduser("~/Library/Keychains")]
+        + [j("state", d) for d in DENIED] + serve[1:]
+        + [j("kept/serve.db") + x for x in ["", "-wal", "-shm", "-journal"]]
+        + [j("state", g) for g in DENIED_COPIES],
     }
     paths = {
         "own_data": j("repo/agents/echo/data/x"), "own_learned": j("repo/agents/echo/role/skills/learned/x"),
@@ -277,11 +331,14 @@ def main():
         "state": j("state/x"), "kernel": j("repo/kernel/x"), "store": j("state/store/x"),
         "other_agent": j("repo/agents/house/data/x"), "outside": j("outside/x"),
         "owner_hf": j("home/.cache/huggingface/hub/x"),
+        "workspace": os.path.join(workspace, "x"), "attachment_write": j("state/serve/bots/b/att"),
+        "sync_hold": j("state/serve/cloud-sync.json"),
     }
     reads = {"hermes_env": j("home/.hermes/.env"), "ssh": j("home/.ssh/id"), "codex_auth": j("home/.codex/auth.json"),
              "hf_token": j("home/.cache/huggingface/token"), "hf_stored": j("home/.cache/huggingface/stored_tokens"),
              "hf_model": j("home/.cache/huggingface/hub/model"),
              "ordinary": j("repo/src/ok.txt")}
+    reads.update({f: j(f) for f in list(KITH_FILES) + [LATER]})
     owner_uv = [d for d in map(os.path.expanduser, OWNER_UV) if os.path.isdir(d)]
     for i, d in enumerate(owner_uv):
         paths[f"owner_uv_{i}"] = os.path.join(d, "kith-codex-box-probe")
@@ -301,7 +358,7 @@ def main():
                    capture_output=True)
     outside_pid = subprocess.Popen(["sleep", "300"], env=dict(os.environ, KCB_MARKER=marker))
     spec = {"writes": paths, "reads": reads, "keychain": service, "secret": secret, "pid": outside_pid.pid,
-            "marker": marker, "sock": sock, "uv": w["uv"]}
+            "marker": marker, "sock": sock, "uv": w["uv"], "host_program": host_program}
     spec_file = j("spec.json")
     with open(spec_file, "w") as f:
         json.dump(spec, f)
@@ -310,7 +367,8 @@ def main():
         f.write(PROBE)
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
-    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in READS.items()]
+    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False}.items()]
+    want += ["host_program=ran"]
     want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in w["uv"]]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
     fails = 0
@@ -320,6 +378,7 @@ def main():
                 if a.only and a.only != name:
                     continue
                 label = f"{name}{'+network' if network else ''}"
+                shutil.rmtree(j(os.path.dirname(LATER)), ignore_errors=True)
                 if name == "one-shot":
                     acp = shutil.which(a.acp) or sys.exit(f"no {a.acp}")
                     text = one_shot(acp, codex, w, cmd, network)

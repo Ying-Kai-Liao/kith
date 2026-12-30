@@ -1,6 +1,7 @@
 //! The box of an owner's codex run that reads other people's text or declares service steps: what its sandbox may
 //! not write (`read`: the agent's role, `~/.kith`, the kernel, the store, other agents) and not read (`deny`: files that
-//! hold secrets). The launch computes it (`launch::codex_box`); each of the three codex paths builds its permission
+//! hold secrets, and the folders of `~/.kith` that hold credentials or saved logins, with what a run needs of them back in
+//! `read`). The most specific path wins, so a `read` or write under a `deny` works; a `deny` glob beats both. The launch computes it (`launch::codex_box`); each of the three codex paths builds its permission
 //! profile from the same JSON, handed over as `KITH_RUN_BOX`, so none of them can drift from the others. The commands the
 //! box runs also get uv and `HuggingFace` folders of the agent's own (`own_env`): code runs from them, so the owner's stay
 //! read-only.
@@ -11,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::tui::toml;
 
-/// The paths a run's sandbox sees as read-only and as unreadable, real paths, once each.
+/// The paths a run's sandbox sees as read-only and as unreadable, real paths (`deny` also globs), once each.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexBox {
     /// Readable, never writable, even under a folder the run may write (more specific than that folder).
