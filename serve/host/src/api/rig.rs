@@ -62,6 +62,8 @@ impl Rig {
         hub.store.kv_set("test_cloud_url", &base).unwrap();
         // The resume half runs on its own tasks; the tests that count owed resumes switch it on themselves.
         hub.store.kv_set("cards.resume", "off").unwrap();
+        // Cases name people by readable ids; a case about ids deletes this to get the real ones.
+        hub.store.kv_set(crate::api::people::READABLE_IDS, "1").unwrap();
         cloud::update_status(&hub, |s| s.owner = Some(Owner { user_id: "user_owner".into(), email: None }));
         // As on a live relay connection whose pull was applied: bot asks don't wait for a sync.
         hub.cloud_synced.store(true, std::sync::atomic::Ordering::Release);

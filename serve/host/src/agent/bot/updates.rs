@@ -4,6 +4,7 @@ use super::{Actor, NoticeStyle, Seg, SegKind};
 use crate::access::{self, Ask, Request};
 use crate::agent::acp::{self, Incoming};
 use crate::cards::autoallow;
+use crate::chat::names::{self, View};
 use crate::chat::tasks::TaskState;
 use crate::hub::BotStatus;
 use crate::remote::push::{self, AlertKind};
@@ -417,8 +418,7 @@ impl Actor {
         if let (Some((person, agent)), None) = (&whose, &answerable_by)
             && !self.is_room_actor()
         {
-            let who = self.hub.store.person(person).map(|p| p.name).filter(|n| !n.is_empty());
-            let who = who.unwrap_or_else(|| person.clone());
+            let who = names::name_of(&self.hub.store, person, View::Owner);
             kept = crate::cards::edge::for_acp(person, &who, agent, &tool_name, raw, &mut options).await;
         }
         // An owner's run: Claude's "don't ask again" becomes a Kith rule, or goes when nothing safe can be derived.
@@ -473,17 +473,16 @@ impl Actor {
         // Who the run waits for when it isn't the asker: the owner, or a bot's owner person.
         let mut waiting_for = None;
         if let Some((person, agent)) = &whose {
-            let name = self.hub.store.person(person).map(|p| p.name).filter(|n| !n.is_empty());
+            let name = names::name_of(&self.hub.store, person, View::Owner);
             data["cwd"] = Value::Null;
             data["approver"] = if answerable_by.is_some() { "member" } else { "owner" }.into();
             data["person"] = person.as_str().into();
-            data["personName"] = name.unwrap_or_else(|| person.clone()).into();
+            data["personName"] = name.into();
             data["agent"] = agent.as_str().into();
             waiting_for = match &answerable_by {
                 Some(p) if p == person => None,
-                Some(p) => Some(
-                    self.hub.store.person(p).map(|o| o.name).filter(|n| !n.is_empty()).unwrap_or_else(|| p.clone()),
-                ),
+                // Told to the asker, another person.
+                Some(p) => Some(names::name_of(&self.hub.store, p, View::Room)),
                 None => Some(crate::api::roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into())),
             };
         }

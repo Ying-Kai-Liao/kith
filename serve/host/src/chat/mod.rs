@@ -8,6 +8,7 @@ pub mod group;
 pub mod handoff;
 pub mod invite_rooms;
 pub mod memory;
+pub mod names;
 pub mod naming;
 pub mod outbox;
 pub mod prompt;

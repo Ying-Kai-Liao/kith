@@ -96,6 +96,7 @@ fn asks(hub: &Hub) -> Result<Value> {
         .map(|e| {
             let mut v = json!(e);
             crate::api::roles::mark_can_answer(&hub.store, None, &mut v);
+            crate::chat::names::for_owner(&hub.store, &mut v["data"]);
             if crate::chat::room_post::is_room(&hub.store, &e.bot_id) {
                 crate::chat::room_post::mark_hidden_event(&hub.store, &e.bot_id, &mut v);
             }

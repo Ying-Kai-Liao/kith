@@ -1,6 +1,7 @@
 //! Bot snapshots shared by full, incremental and live synchronization.
 
 use super::Hub;
+use crate::chat::names::{self, View};
 use crate::store::{BotRow, Lane, ReadScope, Sender};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -65,7 +66,7 @@ impl Hub {
         v["lastAt"] = last.map_or(cfg.created_at, |l| l.at).into();
         // The chat of a bot guest: the apps tag it and show it read-only. Absent for every other row.
         if let Some(g) = cfg.person.as_deref().and_then(|p| self.store.bot_guest_of_person(p)) {
-            let owner_name = g.owner_person.as_deref().and_then(|p| self.store.person(p)).map(|p| p.name);
+            let owner_name = g.owner_person.as_deref().map(|p| names::name_of(&self.store, p, View::Owner));
             v["botGuest"] = json!({
                 "botId": g.bot_id, "name": g.name, "provider": g.provider,
                 "ownerPerson": g.owner_person, "ownerName": owner_name,
@@ -74,17 +75,14 @@ impl Hub {
         v
     }
 
-    /// What a group's row calls someone else who wrote there: the name on the message, then (a person) the one the host
-    /// knows, then a plain word. Never an id.
+    /// What a group's row calls someone else who wrote there: a bot by the name on the message, a person by `names` (the
+    /// row is the owner's). Never an id.
     fn sender_name(&self, from: &Sender) -> String {
         let named = |name: &str, id: &str| !name.is_empty() && name != id;
         match from {
             Sender::Bot { id, name } if named(name, id) => name.clone(),
             Sender::Bot { .. } => "Bot".into(),
-            Sender::Person { id, name } if named(name, id) => name.clone(),
-            Sender::Person { id, .. } => {
-                self.store.person(id).map(|p| p.name).filter(|n| named(n, id)).unwrap_or_else(|| "A guest".into())
-            }
+            Sender::Person { id, name } => names::shown_name(&self.store, std::slice::from_ref(id), name, View::Owner),
         }
     }
 

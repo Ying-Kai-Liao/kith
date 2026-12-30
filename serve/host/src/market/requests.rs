@@ -89,8 +89,7 @@ pub fn invite_agent_sign_in(
             let text = if crate::chat::room_turn::is_room_person(person) {
                 "A group room is waiting for you to sign in.".into()
             } else {
-                let who = hub.store.person(person).map(|p| p.name).filter(|n| !n.is_empty());
-                let who = who.unwrap_or_else(|| person.to_owned());
+                let who = crate::chat::names::name_of(&hub.store, person, crate::chat::names::View::Owner);
                 format!("{who} is waiting. Their message goes out again once you sign in.")
             };
             (Some(chat.clone()), Lane::main(&chat.id), text)
