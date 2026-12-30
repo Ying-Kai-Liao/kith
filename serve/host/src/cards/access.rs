@@ -479,7 +479,7 @@ pub fn room_facts(hub: &Hub, card: &Card) -> (String, Vec<String>) {
         .unwrap_or_else(|| "this room".to_owned());
     let names = people_of_card(&input)
         .iter()
-        .map(|id| hub.store.person(id).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "someone".into()))
+        .map(|id| crate::chat::names::name_of(&hub.store, id, crate::chat::names::View::Owner))
         .collect();
     (title, names)
 }

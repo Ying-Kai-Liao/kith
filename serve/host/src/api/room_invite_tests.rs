@@ -79,7 +79,7 @@ async fn one_card_in_the_room_and_the_feed_and_a_repeat_joins_it() {
     let d = &pointers[0]["data"];
     assert_eq!(
         (d["waitingOn"].as_str(), d["invitee"].as_str(), d["proposer"].as_str()),
-        (Some("owner"), Some("Ben"), Some("Sam"))
+        (Some("owner"), Some("Ben"), Some("A guest"))
     );
     assert!(d.get("card").is_none(), "no buttons for her: {d}");
     assert!(d.get("reason").is_none() && d["kind"] == "roomInvite", "a proposal says kind, not reason: {d}");

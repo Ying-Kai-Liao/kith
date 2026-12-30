@@ -129,7 +129,9 @@ async fn a_post_is_stamped_with_the_gen_at_its_append_and_a_repeat_writes_one_li
     assert_eq!(first["entry"]["id"], again["entry"]["id"], "a repeat of the nonce is the same line");
     let id = first["entry"]["id"].as_str().unwrap();
     assert_eq!(r.hub.store.origin_gen(id), Some(joined), "the room's gen at the append");
-    assert_eq!(first["entry"]["data"]["sender"], json!({"person": "sam", "name": "Sam"}));
+    // The sender as the room has them: their key, never their id or the owner's name for them.
+    let key = r.hub.store.person_key(&["sam".to_owned()]);
+    assert_eq!(first["entry"]["data"]["sender"], json!({"person": key, "name": "A guest"}));
     // Who prompted is the owner's to see: the person's own copy has none, the owner's says `person`.
     assert!(first["entry"]["data"]["prompter"].is_null(), "{first}");
     let stored = r.hub.store.entry(first["entry"]["id"].as_str().unwrap()).unwrap();
