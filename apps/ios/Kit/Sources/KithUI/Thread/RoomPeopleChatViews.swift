@@ -7,7 +7,8 @@ struct PersonLine: View {
     @Environment(BotStore.self) private var model
 
     var body: some View {
-        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId)))
+        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId)),
+                                              known: model.knownPersonName)
         VStack(spacing: 4) {
             HStack(spacing: 10) {
                 Rectangle().fill(Palette.border).frame(height: 1)

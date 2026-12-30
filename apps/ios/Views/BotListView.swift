@@ -469,7 +469,7 @@ struct BotListView: View {
 
     /// The owner of a computer this account was invited to, as the shared agents' rows name them.
     private func ownerName(_ store: BotStore) -> String {
-        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.flatMap(PersonChatNames.known) : nil
         return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
     }
 

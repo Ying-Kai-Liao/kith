@@ -26,7 +26,7 @@ private func decodeBot(_ extra: String) throws -> Bot {
 @Test func theTagNamesTheProviderAndWhoseBotItIs() {
     #expect(BotGuestInfo(botId: "b", name: "Rex", provider: "grok", ownerPerson: "sam", ownerName: "Sam").tag == "from Grok · Sam's Rex")
     #expect(BotGuestInfo(botId: "b", name: "Rex", provider: "grok").tag == "from Grok · Your Rex")
-    #expect(BotGuestInfo(botId: "b", name: "Rex", provider: "other", ownerPerson: "sam").tag == "from Other · Someone's Rex")
+    #expect(BotGuestInfo(botId: "b", name: "Rex", provider: "other", ownerPerson: "sam").tag == "from Other · A guest's Rex")
 }
 
 @Test func theReadOnlyLineSaysWhoAsks() {

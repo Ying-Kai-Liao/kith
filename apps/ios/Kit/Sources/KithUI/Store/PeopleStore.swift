@@ -13,6 +13,14 @@ public protocol PeopleHost: Sendable {
     func unrevokePerson(_ personId: String) async throws
     func audit(since: Date?, personId: String?) async throws -> [AuditRow]
     func projectList() async throws -> [HQProject]
+    func setPersonName(_ personId: String, _ name: String) async throws
+    func canSetPersonName() async -> Bool
+}
+
+/// A host that says nothing about names can't set one.
+extension PeopleHost {
+    public func setPersonName(_ personId: String, _ name: String) async throws { throw HostError.http(404, "unknown method") }
+    public func canSetPersonName() async -> Bool { false }
 }
 
 extension HostClient: PeopleHost {
@@ -30,6 +38,8 @@ public final class PeopleStore {
     /// The computer's host doesn't know invites (older than #95): the People screens stay away.
     public private(set) var unsupported = false
     public private(set) var loaded = false
+    /// The computer knows `setPersonName`: the person page offers it.
+    public private(set) var canSetName = false
     /// A write is in flight: Create and the edit buttons wait, so a double tap makes one invite.
     public private(set) var busy = false
     public var error: String?
@@ -78,6 +88,15 @@ public final class PeopleStore {
         guard projects.isEmpty, let host = host() else { return }
         // Only a convenience for the edit screen; a computer without projects just shows none.
         projects = (try? await host.projectList()) ?? []
+    }
+
+    public func checkCanSetName() async {
+        guard let host = host() else { return }
+        canSetName = await host.canSetPersonName()
+    }
+
+    public func setName(_ personId: String, _ name: String) async {
+        await write { try await $0.setPersonName(personId, name) }
     }
 
     public func loadAudit(personId: String? = nil) async {

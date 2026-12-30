@@ -65,7 +65,8 @@ struct ShareAgentSheet: View {
             let host = service.store.people.first { $0.personId == holder.person.id }
             return contacts.first { contact in
                 if let user = host?.userId, !user.isEmpty { return contact.other.userId == user }
-                return PersonChatNames.display(contact).lowercased() == holder.person.name.lowercased()
+                let name = PersonChatNames.display(contact)
+                return name != PersonChatNames.placeholder && name.lowercased() == holder.person.name.lowercased()
             }?.contactId
         })
     }
@@ -105,7 +106,8 @@ struct ShareAgentSheet: View {
     private func hostPerson(_ contact: Contact) -> HostPerson? {
         let people = service.store.people
         if let hit = people.first(where: { !($0.userId ?? "").isEmpty && $0.userId == contact.other.userId }) { return hit }
-        return people.first { $0.name.lowercased() == PersonChatNames.display(contact).lowercased() }
+        let name = PersonChatNames.display(contact)
+        return name == PersonChatNames.placeholder ? nil : people.first { $0.name.lowercased() == name.lowercased() }
     }
 
     private func holds(_ contact: Contact) -> HostPerson? { has(contact) ? hostPerson(contact) : nil }

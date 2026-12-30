@@ -108,6 +108,13 @@ public enum SharedStore {
             nonmutating set { write(newValue, "myCode") }
         }
 
+        /// This person skipped "What's your name?" on this device. Not one of `names`: signing out keeps it, so signing back
+        /// in does not ask again.
+        public var nameAskSkipped: Bool {
+            get { defaults.bool(forKey: key("nameAskSkipped")) }
+            nonmutating set { defaults.set(newValue, forKey: key("nameAskSkipped")) }
+        }
+
         /// The most recently active computer; the Usage widget shows only this one.
         public var lastComputerId: ComputerID? {
             get { defaults.string(forKey: key("lastComputerId")) }

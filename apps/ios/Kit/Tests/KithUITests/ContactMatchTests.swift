@@ -33,10 +33,20 @@ private func contact(_ id: String, user: String, name: String? = nil, role: Cont
     #expect(PersonChatMatch.contact(for: n1, in: contacts) == nil && PersonChatMatch.contact(for: n2, in: contacts) == nil)
 }
 
-@Test func aPersonWithoutAnAccountFallsBackToTheNameButNeverToSomeone() {
+@Test func aPersonWithoutAnAccountFallsBackToTheNameButNeverToTheFallback() {
     let contacts = [contact("c1", user: "user_j", name: "Jasmine"), contact("c2", user: "user_x")]
     #expect(PersonChatMatch.contact(for: HostPerson(personId: "j", name: "jasmine"), in: contacts)?.contactId == "c1")
-    #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "Someone"), in: contacts) == nil)
+    #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "A guest"), in: contacts) == nil)
+}
+
+@Test func aDeletedAccountReadsAsOneAndAnAddressIsNeverAName() {
+    var gone = contact("c1", user: "user_g", live: false)
+    gone.endedBy = .system
+    #expect(PersonChatNames.display(gone) == "Deleted account")
+    #expect(PersonChatNames.display(contact("c2", user: "user_x", name: "ada@example.com")) == "A guest")
+    // A computer that knows no name of its own never hides the contact's.
+    let nameless = HostPerson(personId: "guest-1a2b3c", name: "A guest")
+    #expect(PersonChatNames.display(contact("c3", user: "user_r", name: "Robin Park"), person: nameless) == "Robin Park")
 }
 
 private func seen(_ at: Int64) -> [HostPersonDevice] {
@@ -101,4 +111,14 @@ private func seen(_ at: Int64) -> [HostPersonDevice] {
     store.connection = .computerOffline(lastSeen: nil)
     let line = CrewRows.status(bot, store: store)
     #expect(line != "Editing" && !line.contains("Needs your approval") && !line.contains("Working"))
+}
+
+@MainActor @Test func aContactWithOnlyAnEmailHasNoName() {
+    let other = ContactPerson(userId: "user_r", name: nil, email: "robin.park@example.com")
+    let owner = Contact(contactId: "c", other: other, role: .invitee, epoch: 1, base: 0, live: true)
+    #expect(PersonChatNames.display(owner) == "A guest")
+    // The one who invited: nil, so the computer's fallback wins and never "A guest".
+    #expect(PersonChatNames.known(owner) == nil)
+    #expect(InviteeCrew.owner(roomOwner: nil, inviter: PersonChatNames.known(owner), computerName: "Studio Mac") == "Studio Mac")
+    #expect(InviteeCrew.ownerName(roomOwner: nil, inviter: PersonChatNames.known(owner)) == nil)
 }

@@ -17,7 +17,7 @@ extension PersonChatStore {
         let msgId = newMsgId()
         let share = HostContract.ShareSystemEvent(event: .contactAdded, ofUser: sealer.userId, via: via.rawValue)
         // The fallback text is what an app that doesn't know the event shows.
-        let text = myName.map { "\($0) added you" } ?? "Someone added you"
+        let text = "\(PersonName.shown(myName)) added you"
         var epoch = contact.epoch
         var directory = contact.directory
         for _ in 0..<3 {

@@ -54,6 +54,35 @@ final class AccountSession {
         let parts = [clerk?.user?.firstName, clerk?.user?.lastName].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
+    /// The name the account has of its own, by the cloud's rule (`PersonName.account`); nil when it has none.
+    var ownName: String? { PersonName.account(first: clerk?.user?.firstName, last: clerk?.user?.lastName, username: clerk?.user?.username) }
+    /// Ask for a name: a signed-in account that Clerk has none for. Never decided from a computer's list, which hears of a
+    /// new name later.
+    var needsName: Bool { isSignedIn && clerk?.user != nil && ownName == nil }
+    /// A picture the person set or their provider gave; nil when Clerk only draws its default.
+    var ownPhotoURL: URL? { clerk?.user?.hasImage == true ? avatarURL : nil }
+
+    /// Reads the account again: another device may have named it since this one restored it.
+    /// False when it could not be read, so what is held may be old.
+    @discardableResult func refreshUser() async -> Bool {
+        guard let user = clerk?.user else { return false }
+        do { _ = try await user.reload() } catch { return false }
+        return true
+    }
+
+    /// Saves a typed name in Clerk. False when it did not stick.
+    func setName(_ name: String) async -> Bool {
+        guard let user = clerk?.user, isSignedIn else { return false }
+        let parts = PersonName.split(name)
+        do {
+            _ = try await user.update(.init(firstName: parts.first, lastName: parts.last))
+        } catch {
+            return false
+        }
+        _ = try? await user.reload()
+        return true
+    }
+
     var avatarURL: URL? {
         guard let image = clerk?.user?.imageUrl, let url = URL(string: image), url.scheme == "https" else { return nil }
         return url

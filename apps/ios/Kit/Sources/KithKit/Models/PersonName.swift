@@ -1,0 +1,52 @@
+import Foundation
+
+/// The one rule for what a person is called, wherever the app names one. Look the sender up first (`myRooms`' members by
+/// `key` for an invited person, `people` by `personId` for the owner), then the name the line or card carries, then
+/// "A guest". Never an id, never anything with "@". The host decides the name itself (`chat/names.rs`); this also covers
+/// a host from before that, which sends ids as names, and lines cached from one.
+public enum PersonName {
+    public static let nobody = "A guest"
+
+    /// `text` trimmed, or nil when it is no name: blank, anything with "@", an id the host makes (`guest-1a2b3c`, `p_...`)
+    /// or `id` itself.
+    public static func usable(_ text: String?, id: String? = nil) -> String? {
+        guard let name = text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, name != id, !name.contains("@"),
+              name.range(of: "^(guest-[0-9a-f]+|p_[A-Za-z0-9_-]+)$", options: .regularExpression) == nil else { return nil }
+        return name
+    }
+
+    /// `looked` is the name found for the sender, `sent` the one that came with the line.
+    public static func shown(_ looked: String?, sent: String? = nil, id: String? = nil) -> String {
+        usable(looked, id: id) ?? usable(sent, id: id) ?? nobody
+    }
+
+    /// The name an account has of its own, by the cloud's rule: first and last name, else the username. Nil: ask for one.
+    public static func account(first: String?, last: String?, username: String?) -> String? {
+        let full = [first, last].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !full.isEmpty { return full.joined(separator: " ") }
+        return username.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    }
+
+    /// One typed name as the account's two fields: split at the first space. A name with no space (a Chinese one, say)
+    /// goes whole into the first name.
+    public static func split(_ name: String) -> (first: String, last: String?) {
+        let parts = name.split(maxSplits: 1, whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : nil)
+    }
+}
+
+/// The words of "What's your name?" (designer group-people, screen 6).
+public enum NameStepWords {
+    public static let title = "What\u{2019}s your name?"
+    public static let field = "First and last name"
+    public static let failed = "Couldn't save your name. Check your connection and try again."
+
+    public static func subtitle(owner: String?, room: String?) -> String {
+        let who = owner ?? "The owner"
+        return room.map { "\(who) and the others in \($0) see it next to your messages." } ?? "\(who) sees it next to your messages."
+    }
+
+    public static func join(room: String?) -> String { room.map { "Join \($0)" } ?? "Join" }
+
+    public static func email(owner: String?) -> String { "\(owner ?? "The owner") also sees your email. Nobody else here does." }
+}
