@@ -546,6 +546,9 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }
+        if hub.cloud.photos_work() {
+            room["photos"] = true.into();
+        }
         let members =
             super::room_members::listed(hub, &row.config.id, &held, owner.as_ref().and_then(Option::as_deref)).await;
         room["members"] = json!(members);
