@@ -93,7 +93,8 @@ struct RoomView: View {
         var previous: RoomRow?
         for row in rows {
             let before = previous
-            out.append(ConversationRow(row.id) { rowView(row, after: before) })
+            let mine = if case let .user(entry) = row { model.isOwnMessage(entry) } else { false }
+            out.append(ConversationRow(row.id, isOwnMessage: mine) { rowView(row, after: before) })
             previous = row
         }
         let focus = model.focusEntry.flatMap { $0.chat == topicId ? $0.entry : nil }.flatMap { entry in rows.first { $0.holds(entry: entry) }?.id }

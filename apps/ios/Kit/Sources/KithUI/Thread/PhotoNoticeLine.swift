@@ -134,7 +134,7 @@ extension ThreadView {
     }
 
     func photoNoticeRow() -> ConversationRow {
-        ConversationRow("photo-notice", isAside: true) {
+        ConversationRow("photo-notice", trails: true, isAside: true) {
             PhotoNoticeLine(room: botId, seen: { countPhotoNotice() }, change: profilePhoto == nil ? nil : {
                 // Pressing it is reading it, however soon.
                 countPhotoNotice()

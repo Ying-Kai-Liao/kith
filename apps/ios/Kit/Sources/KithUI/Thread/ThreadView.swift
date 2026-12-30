@@ -538,13 +538,6 @@ struct ChatItem: Identifiable {
         return ChatItem(id: id, kind: .entry(entry, groupStart: true))
     }
 
-    var isUserMessage: Bool {
-        switch kind {
-        case let .entry(entry, _): entry.kind == "user" && !entry.isRoomBotPost
-        default: false
-        }
-    }
-
 }
 
 /// The start of an empty group chat: who's in it and how the room works.
@@ -626,6 +619,9 @@ extension ThreadView {
                     try? await Task.sleep(for: .seconds(4))
                     _ = pinched(scale)
                 }
+            }
+            .task {
+                if ProcessInfo.processInfo.arguments.contains("-kithDemoArrive") { await model.demoArrivals(chat: botId) }
             }
             #endif
             .onChange(of: model.pendingThread, initial: true) { _, pending in
@@ -710,10 +706,11 @@ extension ThreadView {
             if index == notice { rows.append(photoNoticeRow()) }
             // Under the line a message says again who sent it.
             let shown = index == notice ? item.startingRun : item
-            rows.append(ConversationRow(item.id, isUserMessage: item.isUserMessage) { row(shown) })
+            let mine = if case let .entry(e, _) = item.kind { model.isOwnMessage(e) } else { false }
+            rows.append(ConversationRow(item.id, isOwnMessage: mine) { row(shown) })
             for run in ends[item.id] ?? [] {
                 guard let line = run.endLine else { continue }
-                rows.append(ConversationRow("end-\(run.conversation)") {
+                rows.append(ConversationRow("end-\(run.conversation)", trails: true) {
                     RoomEndLineView(line: line, more: run.conversation == newest ? {
                         model.send(RoomEndLine.moreText, to: botId, budget: RoomEndLine.moreTurns)
                     } : nil)
@@ -725,12 +722,12 @@ extension ThreadView {
             let key = CatchUpLogic.key(room: botId, stay: model.myRooms[botId]?.stay)
             let offer = CatchUpLogic.offer(entries: model.allEntries(botId), point: catchUp.point(forKey: key), ceiling: catchUp.ceiling, canLoadOlder: moreOnComputer)
             if offer != nil || ![.idle, .dropped].contains(catchUp.phase) {
-                rows.append(ConversationRow("catch-up") { CatchUpLine(botId: botId, offer: offer, session: catchUp) })
+                rows.append(ConversationRow("catch-up", trails: true) { CatchUpLine(botId: botId, offer: offer, session: catchUp) })
             }
         }
         if let room = model.myRooms[botId], let asked = MemberRoomLogic.askedLine(entries: model.chat(botId), agents: MemberRoomLogic.agentNames(room)),
            !(model.chat(botId).last.map(MemberGroupLogic.isPointer) ?? false) {
-            rows.append(ConversationRow("asked") { AskedLine(text: asked) })
+            rows.append(ConversationRow("asked", trails: true) { AskedLine(text: asked) })
         }
         // After the lines about the newest message.
         if notice == items.count { rows.append(photoNoticeRow()) }
@@ -739,7 +736,7 @@ extension ThreadView {
         // A task's work shows on the live line over the box (with its Stop), not in the transcript.
         if let bot, let lane = workingLane, !(bot.isGroup && model.roomConversations.open(chat: botId, lane: nil) != nil),
            lane.thread == nil {
-            rows.append(ConversationRow("working") {
+            rows.append(ConversationRow("working", trails: true) {
                 WorkingIndicator(bot: bot, thinking: model.currentThinking(botId, thread: lane.thread))
                     .padding(.top, 6)
             })

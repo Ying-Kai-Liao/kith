@@ -5,18 +5,26 @@ import UIKit
 /// One row of a conversation: a message, a separator, the working indicator…
 struct ConversationRow {
     let id: String
-    /// The reader's own new message: the list goes back down to it.
-    var isUserMessage = false
-    /// Not part of the conversation (the photo line): it comes and goes without animation, and is never taken for the
-    /// newest row.
+    /// The reader's own message (`BotStore.isOwnMessage`): a new one brings the list back down to it.
+    var isOwnMessage = false
+    /// A line that hangs under a message (working, catch up, a stop line, the photo line): it never counts as the newest one.
+    var trails = false
+    /// The photo line: it comes and goes without animation.
     var isAside = false
     let content: AnyView
 
-    init(_ id: String, isUserMessage: Bool = false, isAside: Bool = false, @ViewBuilder content: () -> some View) {
+    init(_ id: String, isOwnMessage: Bool = false, trails: Bool = false, isAside: Bool = false, @ViewBuilder content: () -> some View) {
         self.id = id
-        self.isUserMessage = isUserMessage
+        self.isOwnMessage = isOwnMessage
+        self.trails = trails
         self.isAside = isAside
         self.content = AnyView(content())
+    }
+
+    /// Whether this update brings a reader who scrolled up back down: the newest message is their own and was not in the
+    /// list before (`had`). Anyone else's stays below, and an own one that is newest again (a line under it went) is old.
+    static func bringsDown(_ rows: [ConversationRow], had: Set<String>) -> Bool {
+        rows.last { !$0.trails }.map { $0.isOwnMessage && !had.contains($0.id) } ?? false
     }
 }
 
@@ -168,8 +176,9 @@ private struct ConversationCollection: UIViewRepresentable {
 
             // Reserve the offset before any snapshot or inset update can lay out the list.
             // Otherwise enabling following pins it to the end before the animation starts.
-            let newest = rows.last { !$0.isAside }
-            let sent = lastId != nil && (newest.map { $0.id != lastId && $0.isUserMessage } ?? false)
+            let old = dataSource.snapshot().itemIdentifiers
+            // A jump to a message (`focus`) still on its way wins: a room's first load ends on rows that are all new.
+            let sent = lastId != nil && parent.focus == nil && ConversationRow.bringsDown(rows, had: Set(old))
             let jump = pending == nil && parent.following && !view.following
             if jump || sent { view.prepareToScrollToEnd(animated: !reduceMotion) }
             if let pending {
@@ -187,7 +196,6 @@ private struct ConversationCollection: UIViewRepresentable {
             }
 
             let ids = rows.map(\.id)
-            let old = dataSource.snapshot().itemIdentifiers
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
@@ -195,7 +203,7 @@ private struct ConversationCollection: UIViewRepresentable {
             let kept = Set(old)
             snapshot.reconfigureItems(ids.filter(kept.contains))
             let first = lastId == nil
-            lastId = newest?.id
+            lastId = rows.last?.id
             // Only an aside came or went: no motion for it.
             let aside = Set(rows.filter(\.isAside).map(\.id))
             let changed = asides.union(aside)

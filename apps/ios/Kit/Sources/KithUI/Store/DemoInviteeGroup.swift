@@ -82,4 +82,26 @@ extension AccountStore {
         if DemoScreens.isGroupPeople { seedGroupPeopleMember(store, now: now) }
     }
 }
+
+extension BotStore {
+    /// `-kithDemoArrive` over `invitee-group`: the reader goes up to the first message, Kai and Robin write, and then the
+    /// reader sends. A simulator check cannot swipe or have somebody else write.
+    func demoArrivals(chat: String) async {
+        try? await Task.sleep(for: .seconds(4))
+        if let first = entries[chat]?.first { jump(chat: chat, entry: first.id) }
+        let others: [[String: Any]] = [
+            ["text": "Shipping the report at five."],
+            ["text": "I can bring the booth photos.", "sender": ["person": "guest-1a2b3c", "name": "Robin Park"]],
+        ]
+        for (n, data) in others.enumerated() {
+            try? await Task.sleep(for: .seconds(5))
+            let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+            let json: [String: Any] = ["id": "arrive\(n)", "seq": 100 + n, "botId": chat, "rev": 100 + n, "kind": "user", "turn": 100 + n,
+                                       "data": data, "createdAt": now, "updatedAt": now]
+            if let entry = (try? JSONSerialization.data(withJSONObject: json)).flatMap({ try? JSONDecoder().decode(Entry.self, from: $0) }) { upsert(entry) }
+        }
+        try? await Task.sleep(for: .seconds(8))
+        send("Thanks, both. See you at five.", to: chat)
+    }
+}
 #endif
