@@ -499,7 +499,7 @@ mod tests {
         assert!(cards.iter().all(|c| c.bot_id == owner.id), "never in the person's chat");
         let request = |id: &str| cards.iter().find(|c| c.data["connectionRequest"]["botId"] == id).unwrap();
         assert_eq!(request(&sam.id).data["connectionRequest"]["entryIds"], json!([first, second]));
-        assert_eq!(request(&sam.id).data["text"], "sam is waiting. Their message goes out again once you sign in.");
+        assert_eq!(request(&sam.id).data["text"], "A guest is waiting. Their message goes out again once you sign in.");
         let title = format!("Sign in to {name}");
         let pushes = crate::remote::push::SENT.locked().iter().filter(|p| p.starts_with(&title)).count();
         assert_eq!(pushes, 2, "one push for each wait, none for a message that joins");
