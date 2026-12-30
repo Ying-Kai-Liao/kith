@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee";
+pub const CONTRACT_SHA256: &str = "6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -440,6 +440,11 @@ impl Decision {
     }
 }
 
+/// A field that was sent, null included.
+fn sent<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 /// An answer with nothing in it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct EmptyAnswer {}
@@ -673,13 +678,16 @@ pub struct HostRegistered {
     pub owned: bool,
 }
 
-/// The account a computer belongs to.
+/// The account a computer belongs to. photo as in Membership.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub user_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "sent")]
+    #[allow(clippy::option_option, reason = "null and absent differ")]
+    pub photo: Option<Option<String>>,
 }
 
 /// An active grant on this computer. userId is the account that owns the device (absent from an older cloud: the owner's).
@@ -719,7 +727,7 @@ pub struct HostAccessRequest {
     pub expires_at: i64,
 }
 
-/// An invited account's active membership of this computer.
+/// An invited account's active membership of this computer. photo is the hash of the account's profile photo (GET v1/host/photos/{hash}), null when it has none, and absent from a cloud that predates photos: then the host leaves what it has alone.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Membership {
@@ -730,6 +738,17 @@ pub struct Membership {
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "sent")]
+    #[allow(clippy::option_option, reason = "null and absent differ")]
+    pub photo: Option<Option<String>>,
+}
+
+/// A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url, at most 100 KB.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilePhoto {
+    pub r#type: String,
+    pub data: String,
 }
 
 /// A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it.
@@ -1274,6 +1293,9 @@ pub mod path {
     }
     pub const HOST_REGISTER: &str = "/v1/host/register";
     pub const HOST_STATE: &str = "/v1/host/state";
+    pub fn host_photo(hash: &str) -> String {
+        format!("/v1/host/photos/{hash}")
+    }
     pub const HOST_SCREEN_ICE: &str = "/v1/host/screen-ice";
     pub fn host_nonce(request_id: &str) -> String {
         format!("/v1/host/access-requests/{request_id}/nonce")
@@ -1547,6 +1569,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "HostGrant" => serde_json::from_value::<HostGrant>(value).map(drop),
         "HostAccessRequest" => serde_json::from_value::<HostAccessRequest>(value).map(drop),
         "Membership" => serde_json::from_value::<Membership>(value).map(drop),
+        "ProfilePhoto" => serde_json::from_value::<ProfilePhoto>(value).map(drop),
         "HostLeft" => serde_json::from_value::<HostLeft>(value).map(drop),
         "LeaveComputer" => serde_json::from_value::<LeaveComputer>(value).map(drop),
         "LeftAck" => serde_json::from_value::<LeftAck>(value).map(drop),

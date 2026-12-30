@@ -58,6 +58,10 @@ from strings to `T`, and `"json"` for a value the contract leaves open (an entry
 consumer must accept the field being absent or null. The producer still sends the key, with `null` when there is no
 value, unless the type lists the field in `mayOmit`.
 
+A type's `nullOrAbsent` names optional fields where null and absent say different things (`Membership.photo`: none, or
+a cloud that doesn't know of it). Rust keeps both, as `Some(None)` and `None`; TypeScript already does, and Swift
+reads both as `nil`.
+
 An enum is `{ "values": [...], "unknown": "<one of values>" | "unknown" }`, plus an optional `names` for a value a
 language can't use as a name (Swift's `none`) or wouldn't spell that way (`macmini` is `macMini`).
 

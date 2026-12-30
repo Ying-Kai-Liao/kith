@@ -159,6 +159,7 @@ function validate() {
       } else if (!PRIMS.has(of) && !C.enums[of] && !C.types[of] && !C.unions[of]) fail(`${name}.${f}: unknown type ${of}`);
     }
     for (const f of t.mayOmit ?? []) if (!parse(t.fields[f] ?? "x").opt) fail(`${name}.${f}: mayOmit needs an optional field`);
+    for (const f of t.nullOrAbsent ?? []) if (!parse(t.fields[f] ?? "x").opt) fail(`${name}.${f}: nullOrAbsent needs an optional field`);
   }
   for (const [name, r] of Object.entries(C.routes)) {
     for (const k of ["request", "response"]) if (r[k] && !C.types[r[k]]) fail(`route ${name}: unknown ${k} ${r[k]}`);
@@ -692,6 +693,14 @@ function rust() {
     const t = list ? `Vec<${base}>` : map ? `BTreeMap<String, ${base}>` : base;
     return opt ? `Option<${t}>` : t;
   };
+  if (Object.values(C.types).some((t) => t.nullOrAbsent?.length))
+    L.push(
+      "/// A field that was sent, null included.",
+      "fn sent<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {",
+      "    T::deserialize(d).map(Some)",
+      "}",
+      "",
+    );
   for (const [name, t] of Object.entries(C.types)) {
     if (t.doc) L.push(`/// ${t.doc}`);
     const fields = Object.entries(t.fields);
@@ -705,8 +714,13 @@ function rust() {
     }
     L.push(`pub struct ${name} {`);
     for (const [f, spec] of fields) {
-      if (parse(spec).opt) L.push('    #[serde(default, skip_serializing_if = "Option::is_none")]');
-      L.push(`    pub ${rsId(snake(f))}: ${rsType(spec)},`);
+      // `nullOrAbsent`: null says something an absent field doesn't, so both are kept (`Some(None)` and `None`).
+      const both = t.nullOrAbsent?.includes(f);
+      if (both) {
+        L.push('    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "sent")]');
+        L.push('    #[allow(clippy::option_option, reason = "null and absent differ")]');
+      } else if (parse(spec).opt) L.push('    #[serde(default, skip_serializing_if = "Option::is_none")]');
+      L.push(`    pub ${rsId(snake(f))}: ${both ? `Option<${rsType(spec)}>` : rsType(spec)},`);
     }
     L.push("}", "");
   }

@@ -86,6 +86,7 @@ const handlers: Handlers = {
   cancelAccessRequest: api.cancelAccessRequest,
   hostRegister: api.hostRegister,
   hostState: api.hostState,
+  hostPhoto: api.hostPhoto,
   hostScreenIce: api.hostScreenIce,
   hostNonce: api.hostNonce,
   hostDecision: api.hostDecision,

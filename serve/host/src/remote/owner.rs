@@ -71,7 +71,7 @@ pub fn check(store: &Store, cloud: Option<&Owner>, known: Option<&str>) -> Resul
                 pin(store, None)?;
                 return Ok(Check::Trusted(None));
             }
-            (Some(_), Some(uid)) => pin(store, Some(&Owner { user_id: uid.to_owned(), email: None }))?,
+            (Some(_), Some(uid)) => pin(store, Some(&Owner { user_id: uid.to_owned(), email: None, photo: None }))?,
             (Some(_), None) => {
                 write(store, cloud)?;
                 store.kv_set(SOURCE, "cloud")?;
@@ -86,7 +86,7 @@ pub fn check(store: &Store, cloud: Option<&Owner>, known: Option<&str>) -> Resul
         return Ok(Check::Held { pinned, cloud: cloud.cloned() });
     }
     if pinned.as_ref() != cloud {
-        // The same account with a new email: the pin follows, and keeps where it came from.
+        // The same account with a new email or photo: the pin follows, and keeps where it came from.
         write(store, cloud)?;
     }
     Ok(Check::Trusted(cloud.cloned()))
@@ -153,7 +153,7 @@ mod tests {
     }
 
     fn owner(id: &str) -> Owner {
-        Owner { user_id: id.into(), email: None }
+        Owner { user_id: id.into(), email: None, photo: None }
     }
 
     fn pinned(store: &Store) -> Option<Owner> {
@@ -166,7 +166,7 @@ mod tests {
         assert_eq!(check(&s, Some(&owner("user_kai")), None).unwrap(), Check::Trusted(Some(owner("user_kai"))));
         assert_eq!(pinned(&s), Some(owner("user_kai")));
         assert!(from_cloud(&s), "set from the cloud");
-        let mailed = Owner { user_id: "user_kai".into(), email: Some("k@example.com".into()) };
+        let mailed = Owner { user_id: "user_kai".into(), email: Some("k@example.com".into()), photo: None };
         check(&s, Some(&mailed), None).unwrap();
         assert!(from_cloud(&s), "a new email doesn't make it confirmed");
         let mallory = check(&s, Some(&owner("user_mallory")), None).unwrap();
@@ -254,7 +254,7 @@ mod tests {
     fn the_same_owner_is_trusted_and_its_email_follows() {
         let s = store();
         pin(&s, Some(&owner("user_kai"))).unwrap();
-        let mailed = Owner { user_id: "user_kai".into(), email: Some("k@example.com".into()) };
+        let mailed = Owner { user_id: "user_kai".into(), email: Some("k@example.com".into()), photo: None };
         assert_eq!(check(&s, Some(&mailed), None).unwrap(), Check::Trusted(Some(mailed.clone())));
         assert_eq!(pinned(&s), Some(mailed));
     }
