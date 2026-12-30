@@ -37,10 +37,15 @@ export class NamePrompt extends Observable {
     })
   }
 
-  /** Saves to Clerk first; only then does a waiting join go on. Resolves to a sentence on failure. */
-  async save(name: string): Promise<string | null> {
+  /**
+   * Saves to Clerk first; only then does a waiting join go on. Resolves to a sentence on failure. `saidPhoto`: the step
+   * said "name and photo", so a save leaves the chat's photo line nothing to tell. Skip doesn't: they may not have read it.
+   */
+  async save(name: string, saidPhoto = false): Promise<string | null> {
+    const userId = account.user?.userId
     const failure = await account.setName(name)
     if (failure) return failure
+    if (saidPhoto && userId) this.tellPhoto(userId)
     // Any signed-in call makes the cloud read a nameless account again, so others see the name sooner.
     void window.kith.cloud.request('GET', paths.me(), undefined, false).catch(() => {})
     const waiting = this.join

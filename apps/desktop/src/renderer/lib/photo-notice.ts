@@ -53,7 +53,7 @@ const claimed = new Set<string>()
  * One holder of `name` at a time, across the windows and tabs of this device; closing a window lets go. Resolves to the
  * release, or null while someone else holds it.
  */
-export function claim(name: string, locks: Locks | undefined = globalThis.navigator?.locks): Promise<(() => void) | null> {
+export function claim(name: string, locks: Locks | null | undefined = globalThis.navigator?.locks): Promise<(() => void) | null> {
   if (!locks) {
     if (claimed.has(name)) return Promise.resolve(null)
     claimed.add(name)

@@ -1,6 +1,8 @@
 // Dev-only: a group with people and their photos (`/group.html`; `?nophotos` for drawn faces only; `?member` for Ines,
 // who was invited, `?member&pair` for a group of the two of them, and `?member&old` for her on a host that sends no agent pictures). The real app on the demo's fake
 // host, with an invented group and pictures drawn here. Not part of the app build.
+// The viewer has a photo, so the one-time "your groups now see your photo" line shows once per account: `dev.forget()` in
+// the console brings it back after a reload, `dev.say()` adds a later message, and Change photo really changes it.
 import '../demo/bridge'
 import { normalizeBot, type Entry } from '@shared/models'
 import { FakeHost } from '../demo/fake-host'
@@ -53,7 +55,9 @@ const guests = [
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Host = any
 let seeded = false
+let live: Host = null
 function seed(host: Host) {
+  live = host
   if (seeded) return
   seeded = true
   const now = Date.now()
@@ -118,6 +122,34 @@ FakeHost.prototype.call = async function (this: Host, method: string, body: Reco
 }
 
 const signedIn = window.kith.account.state.bind(window.kith.account)
-window.kith.account.state = async () => ({ ...(await signedIn()), user: { userId: member ? 'user-ines' : 'user-rowan', email: null, avatarURL: null, photos: [], name: member ? 'Ines Duarte' : 'Rowan Pike', hasImage: false } })
+const dataURL = (bytes: Uint8Array, type = 'image/png') => `data:${type};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))}`
+const mine = photos[member ? 'p_ines' : 'owner']
+let avatarURL = mine ? dataURL(mine) : null
+const signedInState = async () => ({ ...(await signedIn()), user: { userId: member ? 'user-ines' : 'user-rowan', email: null, avatarURL, photos: [], name: member ? 'Ines Duarte' : 'Rowan Pike', hasImage: !!avatarURL } })
+window.kith.account.state = signedInState
+const listeners = new Set<(s: Awaited<ReturnType<typeof signedInState>>) => void>()
+window.kith.account.onChange = (listen) => {
+  listeners.add(listen)
+  return () => void listeners.delete(listen)
+}
+window.kith.account.setProfileImage = async (source) => {
+  avatarURL = source.kind === 'url' ? source.url : dataURL(new Uint8Array(source.bytes), source.type)
+  const state = await signedInState()
+  for (const listen of listeners) listen(state)
+  return null
+}
+
+let later = 0
+Object.assign(window, {
+  dev: {
+    say(text = 'Printed. I’ll bring them on Saturday.') {
+      const data = { text, status: 'sent', sender: { person: member ? 'p_callum' : 'callum', name: 'Callum Bright' } }
+      live!.add({ botId: 'spring', threadId: null, kind: 'user', data }, `later-${++later}`)
+    },
+    forget() {
+      for (const key of Object.keys(localStorage)) if (key.startsWith('kith.photoTold.')) localStorage.removeItem(key)
+    },
+  },
+})
 window.kith.debugOpen = 'Spring menu'
 void import('../main')

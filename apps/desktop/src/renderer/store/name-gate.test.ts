@@ -16,9 +16,11 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const stored = new Map<string, string>()
 /** What the next re-read of the account finds; null is a read that failed. */
 let fresh: { name: string | null } | null = null
+/** What saving the name answers: null is saved. */
+let nameFailure: string | null = null
 Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) },
-  window: { kith: { relay: {}, account: { refresh: async () => fresh } } },
+  window: { kith: { relay: {}, cloud: { request: async () => ({}) }, account: { refresh: async () => fresh, setName: async () => nameFailure } } },
 })
 
 const { account } = await import('./account')
@@ -59,4 +61,29 @@ test('a join reads the account again, and asks unless a name is found', async ()
     else await join
     assert.equal(asked, asks)
   }
+})
+
+test('a save of the step that said "name and photo" records the account as told, across restarts and for it alone', async () => {
+  account.user = nameless('user-cy')
+  assert.equal(await new NamePrompt().save('Cy', true), null)
+  assert.equal(new NamePrompt().wasToldPhoto('user-cy'), true)
+  assert.equal(new NamePrompt().wasToldPhoto('user-di'), false)
+})
+
+test('a skip, a step that said only the name, and a failed save tell nobody about the photo', async () => {
+  account.user = nameless('user-ed')
+  const prompt = new NamePrompt()
+  prompt.skip('user-ed')
+  await prompt.save('Ed')
+  nameFailure = "Couldn't save."
+  assert.equal(await prompt.save('Ed', true), "Couldn't save.")
+  nameFailure = null
+  assert.equal(new NamePrompt().wasToldPhoto('user-ed'), false)
+})
+
+test('what another window told is seen by one already open', () => {
+  const open = new NamePrompt()
+  assert.equal(open.wasToldPhoto('user-fi'), false)
+  new NamePrompt().tellPhoto('user-fi')
+  assert.equal(open.wasToldPhoto('user-fi'), true)
 })
