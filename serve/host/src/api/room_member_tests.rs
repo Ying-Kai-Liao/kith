@@ -427,7 +427,7 @@ async fn my_rooms_names_the_granted_agents_by_id_and_shows_nothing_else_of_a_bot
     assert_eq!(shown["agents"], json!(["Housekeeper"]));
     for key in shown.as_object().unwrap().keys() {
         assert!(
-            ["agentList", "agents", "id", "members", "name", "ownerName", "stay", "unread", "welcome"]
+            ["agentList", "agents", "id", "members", "name", "ownerName", "photos", "stay", "unread", "welcome"]
                 .contains(&key.as_str()),
             "unexpected field {key}"
         );

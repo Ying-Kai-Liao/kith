@@ -94,7 +94,7 @@ pub async fn build(
         note: note.map(str::to_owned),
         expires_at,
         items,
-        photos: None,
+        photos: hub.cloud.photos_work().then_some(true),
     }
 }
 
@@ -202,6 +202,12 @@ mod tests {
         assert!(!got.items.is_empty() && got.items.len() < 60);
         assert_eq!(got.items[0].name, "agent-0");
         assert_eq!(got.note.as_deref(), Some(&*"n".repeat(MAX_NOTE)), "the note outlives the items");
+        // The photos flag is part of what has to fit, and is not what gives way.
+        let content = InvitePreviewContent { photos: Some(true), ..content };
+        let s = seal_with("tok", "inv_1", "cmp", &NONCE, &content).unwrap();
+        assert!(STANDARD.decode(&s.ct).unwrap().len() <= MAX_CT);
+        let got: InvitePreviewContent = serde_json::from_slice(&open("tok", "inv_1", "cmp", &s).unwrap()).unwrap();
+        assert_eq!((got.photos, got.v), (Some(true), 1));
     }
 
     #[test]

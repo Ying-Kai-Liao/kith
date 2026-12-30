@@ -230,6 +230,8 @@ pub struct Cloud {
     pulling: tokio::sync::Mutex<()>,
     /// One photo fetch at a time, so two pulls never fetch a hash twice. Never held by the pull itself.
     pub(super) photos: tokio::sync::Mutex<()>,
+    /// Whether the last pull applied came from a cloud that knows photos, so an app may offer one. Memory only.
+    photos_work: AtomicBool,
     /// Held across every load-change-store of the deny queue: the pull's end step and `deny_or_queue` (which does not
     /// hold `pulling`) both write it.
     deny_queue: Mutex<()>,
@@ -245,6 +247,7 @@ impl Default for Cloud {
             pairings: super::peers::Pairings::default(),
             pulling: tokio::sync::Mutex::new(()),
             photos: tokio::sync::Mutex::new(()),
+            photos_work: AtomicBool::new(false),
             deny_queue: Mutex::new(()),
             config: watch::Sender::new(0),
         }
@@ -252,6 +255,11 @@ impl Default for Cloud {
 }
 
 impl Cloud {
+    /// `false` means not known: an older cloud, or no pull yet.
+    pub fn photos_work(&self) -> bool {
+        self.photos_work.load(Ordering::Relaxed)
+    }
+
     pub fn status(&self) -> CloudStatus {
         self.status.locked().clone()
     }
@@ -532,6 +540,15 @@ fn screen_relay_reason(e: &anyhow::Error) -> String {
 
 // MARK: state (§4.3)
 
+/// Whether this pull shows a cloud that knows photos: the field is there for the owner or a member (`null` counts).
+/// `None` when it names neither, which says nothing. Read from the answer itself, never from what is stored: while an
+/// owner change is held, the stored owner may carry a photo from an earlier cloud.
+fn says_photos(state: &HostState) -> Option<bool> {
+    let members = state.memberships.as_deref().unwrap_or_default();
+    (state.owner.is_some() || !members.is_empty())
+        .then(|| state.owner.as_ref().is_some_and(|o| o.photo.is_some()) || members.iter().any(|m| m.photo.is_some()))
+}
+
 /// `GET /v1/host/state` and apply it: renew or remove account devices, answer access requests. While the cloud names
 /// another owner than the pinned one, only what removes access is applied.
 pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
@@ -539,6 +556,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     // memberships, botDevices and revoked are None from a cloud that predates them: what this host knows stays.
     let state: HostState = serde_json::from_value(call(hub, base, Method::GET, path::HOST_STATE, None).await?)
         .context("reading the cloud state")?;
+    let photos_work = says_photos(&state);
     let bin = super::account::bin().await;
     let known = if super::owner::unpinned(&hub.store) {
         // The kith-auth the account handle is written through (`account::sync`), so a test never reads the Mac's own.
@@ -600,6 +618,9 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         s.owner_change = change;
         s.owner_from_cloud = super::owner::from_cloud(&hub.store);
     });
+    if let Some(works) = photos_work {
+        hub.cloud.photos_work.store(works, Ordering::Relaxed);
+    }
     // The state is applied; the bytes are fetched on a task of their own, which nothing here waits for.
     super::photos::after_pull(hub, base, state.memberships.as_deref(), photo_owner.as_ref(), held);
     if !held {
