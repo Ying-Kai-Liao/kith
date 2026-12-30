@@ -156,3 +156,30 @@ private func seen(_ at: Int64) -> [HostPersonDevice] {
     }
     #expect(PersonChatWords.contactAddedText(myName: "Ben") == "Ben added you")
 }
+
+@Test func aGroupsConfirmsSayThisPersonForANamelessOrAMissingOne() {
+    for none in [nil, "A guest", "No name yet"] {
+        #expect(RoomPeopleLogic.removeTitle(none, group: "Trip") == "Remove this person from Trip?")
+        #expect(RoomPeopleLogic.removeMessage(none, group: "Trip")
+            == "This person stops seeing Trip now. If you add this person again, this person sees only what's said from then on.")
+        #expect(RoomPeopleLogic.cancelInviteTitle(none) == "Cancel this person's invite?")
+        #expect(RoomPeopleLogic.cancelInviteMessage(none, group: "Trip") == "The link stops working. This person won't join Trip.")
+    }
+    #expect(RoomPeopleLogic.removeTitle("Ines", group: "Trip") == "Remove Ines from Trip?")
+    #expect(RoomPeopleLogic.cancelInviteTitle("Ines") == "Cancel Ines's invite?")
+}
+
+@Test func theSharingWordsNeverPutAPlaceholderInASentence() {
+    let nameless = "No name yet"
+    let lines = [
+        ShareWords.levelMeaning(.ask, owner: nameless), ShareWords.levelMeaning(.work, owner: nameless),
+        OwnAccountWords.switchTitle(nameless), OwnAccountWords.privacy(person: nameless, agent: "coder", computer: "Mac"),
+        OwnAccountWords.turnOffTitle(person: nameless, agent: "coder"), OwnAccountWords.turnOffMessage(person: nameless, agent: "coder", service: "Drive"),
+        OwnAccountWords.chose(service: "Drive", person: nameless, agent: "coder"), OwnAccountWords.removedLine(owner: nameless, service: "Drive"),
+        GuestRoutineWords.title(nameless), GuestRoutineWords.stopped(2, person: nameless), GuestRoutineWords.failedOff(nameless),
+        GuestRoutineWords.stopTitle(person: nameless, agent: "coder"), GuestRoutineWords.stopMessage(.unknown, person: nameless, agent: "coder"),
+    ]
+    for line in lines { #expect(!line.contains(nameless) && line.lowercased().contains("this person"), "\(line)") }
+    #expect(GuestRoutineWords.stopped(1, person: nameless) == "This person's routine is stopped. It goes on when you turn this on.")
+    #expect(GuestRoutineWords.title("Ben") == "Routines for Ben")
+}

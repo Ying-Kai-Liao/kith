@@ -150,7 +150,8 @@ public enum ShareWords {
 
     /// The same, said to the other person about the owner: "Asks Kai before changing anything."
     public static func levelMeaning(_ level: HostContract.ShareLevel, owner: String) -> String {
-        level == .work ? "Does the work asked for, on \(owner)'s Mac." : "Answers questions. Asks \(owner) before changing anything."
+        let who = PersonName.mention(owner)
+        return level == .work ? "Does the work asked for, on \(who)'s Mac." : "Answers questions. Asks \(who) before changing anything."
     }
 
     /// "Signed in as ben@icloud.com", or the Apple relay's words; nil when the contact answer carried no address.

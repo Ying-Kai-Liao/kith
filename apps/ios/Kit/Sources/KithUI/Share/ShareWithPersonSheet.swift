@@ -80,7 +80,7 @@ public struct ShareWithPersonSheet: View {
         VStack(spacing: 0) {
             ModalHeader {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Share with \(name)")
+                    Text("Share with \(PersonName.mention(name))")
                     if let signedIn { Text(signedIn).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1) }
                 }
             }
@@ -101,9 +101,9 @@ public struct ShareWithPersonSheet: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if removed {
-                    Text("You removed \(name)").kithText(.body).foregroundStyle(Palette.secondary)
+                    Text(PersonChatWords.youRemoved(name)).kithText(.body).foregroundStyle(Palette.secondary)
                     Button(action: addBack) {
-                        Text("Add \(name) back").frame(maxWidth: .infinity, minHeight: 28)
+                        Text(PersonChatWords.addBack(name)).frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .buttonStyle(.primary)
                     .disabled(working)

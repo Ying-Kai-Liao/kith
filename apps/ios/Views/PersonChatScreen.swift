@@ -172,7 +172,7 @@ struct ContactSheet: View {
                             PageRow(title: device.label, subtitle: device.added) { TileIcon(systemName: device.icon) }
                         }
                     }
-                    PageFooter("Messages are encrypted to each of these. If you don't recognise one, ask \(name).")
+                    PageFooter("Messages are encrypted to each of these. If you don't recognise one, ask \(PersonName.mention(name)).")
                 }
                 .padding(.top, 28)
             }
@@ -230,7 +230,7 @@ final class ShareOpenModel {
         defer { running.remove(card.card) }
         notes[card.card] = nil
         guard let computerId = card.computerId else {
-            notes[card.card] = "Couldn't open it. Ask \(ownerName) to share it again."
+            notes[card.card] = "Couldn't open it. Ask \(PersonName.mention(ownerName)) to share it again."
             return
         }
         if accounts.computers.contains(where: { $0.id == computerId }) {
@@ -239,7 +239,7 @@ final class ShareOpenModel {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         guard let invite = card.invite(now: now) else {
             // A new phone, or an invite that ran out: the Mac sends the card again with a fresh one.
-            notes[card.card] = "Asking \(ownerName)'s Mac…"
+            notes[card.card] = "Asking \(PersonName.mention(ownerName))'s Mac…"
             _ = await chats.askReopen(card.card, in: contactId)
             return
         }
