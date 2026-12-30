@@ -465,7 +465,7 @@ Windows are routed by `?window=` in `apps/desktop/src/renderer/main.tsx`: `chat`
 
 | ID | Screen / feature | Code | What it does today | New home | Verdict |
 |---|---|---|---|---|---|
-| D-204 | App updater | `M/updates.ts` `Updates` | electron-updater from GitHub releases, daily check (30 s after launch + hourly timer), download, installs on quit or when idle (background, 10 min system idle, no bot working); disabled for dev builds and unpublished feed; stops host before install, relaunches in front. | n/a (invisible) | keep |
+| D-204 | App updater | `M/updates.ts` `Updates` | electron-updater from GitHub releases, daily check (30 s after launch + hourly timer), download, installs on quit or when idle (background, 10 min system idle, no bot working); one system notification per version for an update the person didn't start (Restart / Update button); disabled for dev builds and unpublished feed; stops host before install, relaunches in front. | n/a (invisible) | keep |
 | D-205 | Host controller | `M/host-controller.ts` `HostController` | Starts/installs/restarts/uninstalls the `kith serve` host, log path, state (running/starting/notInstalled/missingBinary/failed) that drives tray + HostStateView. | n/a (invisible) | keep |
 | D-206 | Account / cloud IPC | `M/account.ts`, `M/cloud.ts` | Sign-in sessions (Apple/Google/GitHub) and cloud relay claim/approval used by Settings. | n/a (invisible) | keep |
 | D-207 | Kith Screen agent | `M/screen.ts` | Registers the macOS launchd helper (SMAppService) for remote screen; "requires approval" surfaces in tray and Computer access. | n/a (invisible) | keep |
