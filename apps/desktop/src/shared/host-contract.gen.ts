@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '763a543ca23a9af564325de35cac2d38be04351a323f0000963a178df8b1bb3b'
+export const CONTRACT_SHA256 = 'a237feaac3c68b25796b3d5b3d555b739c712d90d6f88d2cebc4301fdd9c6ddc'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -768,20 +768,22 @@ export interface RoomPhoto {
   data: string
 }
 
-/** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot. */
+/** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. avatar is how to draw the agent's picture, the same three fields agentCard answers; a host from before it leaves it out. Nothing else of the bot. */
 export interface MyRoomAgent {
   id: string
   name: string
   addedBy?: string | null
+  avatar?: AgentAvatar | null
 }
 
-/** One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. No id, contact, grant or agent of theirs. Someone set aside is not listed. */
+/** One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. sky is the colour of their drawn picture, 0 to 7, the same on every screen, the owner's entry included; a person's message as a member is shown it carries the same number as sender.sky, so someone who has left is still drawn. It is absent when this computer knows no account for them or is from before it: then draw from key, as for a value outside 0 to 7. No id, account, contact, grant or agent of theirs. Someone set aside is not listed. */
 export interface MyRoomMember {
   name: string
   owner: boolean
   you: boolean
   key?: string | null
   photo?: string | null
+  sky?: number | null
 }
 
 /** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). */
@@ -1365,7 +1367,7 @@ export interface PersonDevice {
   connected: boolean
 }
 
-/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. */
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. sky is the colour of their drawn picture, 0 to 7, the same on every screen (MyRoomMember.sky); absent when this computer knows no account for them. */
 export interface ListedPerson {
   personId: string
   name: string
@@ -1385,6 +1387,7 @@ export interface ListedPerson {
   typedName?: string | null
   key?: string | null
   photo?: string | null
+  sky?: number | null
 }
 
 /** One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it. */
@@ -1394,10 +1397,11 @@ export interface PersonLimit {
   month?: string | null
 }
 
-/** The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos. */
+/** The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos. ownerSky is the colour of the owner's drawn picture, 0 to 7, as members see it (MyRoomMember.sky); absent when no owner account is pinned here. */
 export interface ListedPeople {
   people: ListedPerson[]
   ownerPhoto?: string | null
+  ownerSky?: number | null
 }
 
 /** One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now. */
@@ -3031,8 +3035,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WelcomeItem: { fields: { kind: 'WelcomeKind', id: 'string', name: 'string', level: 'WelcomeLevel', line: 'string' } },
     Welcome: { fields: { ownerName: 'string?', items: '[WelcomeItem]', starters: '[string]' }, mayOmit: ['ownerName'] },
     RoomPhoto: { fields: { type: 'string', data: 'string' } },
-    MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
-    MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?', photo: 'string?' }, mayOmit: ['key', 'photo'] },
+    MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?', avatar: 'AgentAvatar?' }, mayOmit: ['addedBy', 'avatar'] },
+    MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?', photo: 'string?', sky: 'int?' }, mayOmit: ['key', 'photo', 'sky'] },
     MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
@@ -3101,9 +3105,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatReadThrough: { fields: { readThrough: 'int' } },
     PersonContact: { fields: { userId: 'string', contactId: 'string', live: 'bool', epoch: 'int', pgen: 'int', paused: 'bool', removed: 'bool' } },
     PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
-    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?', typedName: 'string?', key: 'string?', photo: 'string?' }, mayOmit: ['contact', 'typedName', 'key', 'photo'] },
+    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?', typedName: 'string?', key: 'string?', photo: 'string?', sky: 'int?' }, mayOmit: ['contact', 'typedName', 'key', 'photo', 'sky'] },
     PersonLimit: { fields: { budget: 'json', spent: 'json', month: 'string?' }, mayOmit: ['month'] },
-    ListedPeople: { fields: { people: '[ListedPerson]', ownerPhoto: 'string?' }, mayOmit: ['ownerPhoto'] },
+    ListedPeople: { fields: { people: '[ListedPerson]', ownerPhoto: 'string?', ownerSky: 'int?' }, mayOmit: ['ownerPhoto', 'ownerSky'] },
     OwnAccount: { fields: { connector: 'string', name: 'string', state: 'OwnAccountState', email: 'string?', usedBy: '[string]' }, mayOmit: ['email'] },
     OwnAccountAgent: { fields: { agent: 'string', allowed: 'bool' } },
     MyAccounts: { fields: { accounts: '[OwnAccount]', agents: '[OwnAccountAgent]' } },
