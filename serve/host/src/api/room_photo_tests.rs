@@ -217,6 +217,65 @@ async fn one_person_has_one_drawn_picture_in_members_people_and_their_messages_e
     assert!(!line.to_string().contains("user_ines"), "{line}");
 }
 
+/// The `photos` flag as a seated member reads it and as a new invite's sealed preview carries it, which must agree.
+async fn flag(r: &Rig, member: &Caller) -> bool {
+    let room = call(r, member, "myRooms", json!({})).await["rooms"][0].clone();
+    assert!(room.get("photos").is_none_or(|v| v == true), "left out unless true: {room}");
+    assert_eq!(room.get("photos").is_some(), previewed(r).await, "{room}");
+    room.get("photos").is_some()
+}
+
+/// Whether the preview of a new invite, opened with its link's token, says photos work.
+async fn previewed(r: &Rig) -> bool {
+    let made = call(r, &Caller::Local, "createInvite", json!({"agents": {"house": "member"}})).await;
+    let id = made["inviteId"].as_str().unwrap();
+    let token = made["appLink"].as_str().unwrap().rsplit("&t=").next().unwrap();
+    let posts = r.fake.posts.lock().unwrap().clone();
+    let (_, body) = posts.iter().rev().find(|(p, _)| p == "/v1/host/invites").unwrap();
+    let sealed = serde_json::from_value(body["preview"].clone()).unwrap();
+    let plain = super::invite_preview::open(token, id, &r.hub.identity.computer_id(), &sealed).unwrap();
+    let got: Value = serde_json::from_slice(&plain).unwrap();
+    assert!(got.get("photos").is_none_or(|v| v == true) && got["v"] == 1, "{got}");
+    got.get("photos").is_some()
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_apps_are_told_photos_work_only_while_the_last_pull_carried_them() {
+    let (r, mut c, _room, sam) = seated().await;
+    assert!(flag(&r, &sam).await);
+    let silent = |c: &mut Cloud| {
+        c.owner = json!({"userId": "user_owner"});
+        for m in c.members.values_mut() {
+            m.as_object_mut().unwrap().remove("photo");
+        }
+    };
+    silent(&mut c);
+    c.pull(&r).await;
+    assert!(!flag(&r, &sam).await, "an older cloud");
+    c.owner["photo"] = Value::Null;
+    c.pull(&r).await;
+    assert!(flag(&r, &sam).await, "no photo is still a cloud that knows of them");
+    silent(&mut c);
+    c.pull(&r).await;
+    assert!(!flag(&r, &sam).await);
+    // A held owner change: the answer's own field counts, never the stored owner's photo.
+    c.owner = json!({"userId": "user_owner", "photo": hash("kai")});
+    c.pull(&r).await;
+    c.owner = json!({"userId": "user_other"});
+    c.pull(&r).await;
+    assert!(r.hub.cloud.status().owner.unwrap().photo.is_some(), "the stored owner still carries one");
+    assert!(!flag(&r, &sam).await);
+    c.owner["photo"] = Value::Null;
+    c.pull(&r).await;
+    assert!(flag(&r, &sam).await);
+    // Nobody listed and no owner says nothing either way.
+    c.owner = Value::Null;
+    c.members.clear();
+    c.pull(&r).await;
+    assert!(previewed(&r).await);
+}
+
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn nobody_without_a_seat_sees_a_face_and_no_refusal_says_why() {
