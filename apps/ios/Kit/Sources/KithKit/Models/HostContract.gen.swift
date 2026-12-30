@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "e42101df8ac7870caf480d217e042499e721cc113fb3c99303e70bd4a228da8c"
+    public static let sha256 = "83a57783ef099d4c2e53d45772860b72913fbeab08712158e7982b052a688a78"
 }
 
 extension HostContract {
@@ -1468,6 +1468,17 @@ extension HostContract {
         }
     }
 
+    /// A person and the name the owner is shown for them now (their account's name, which a typed one never replaces).
+    public struct PersonName: Codable, Hashable, Sendable {
+        public var person: String
+        public var name: String
+
+        public init(person: String, name: String) {
+            self.person = person
+            self.name = name
+        }
+    }
+
     /// What making an invite answers: its id and links, when it lapses, and the person it is for.
     public struct CreatedInvite: Codable, Hashable, Sendable {
         public var inviteId: String
@@ -1545,16 +1556,18 @@ extension HostContract {
         }
     }
 
-    /// One person who sits in a room as another in it is told of them: a display name, whether it is the owner, whether it is the reader herself. No id, contact, grant or agent of theirs. Someone set aside is not listed.
+    /// One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. No id, contact, grant or agent of theirs. Someone set aside is not listed.
     public struct MyRoomMember: Codable, Hashable, Sendable {
         public var name: String
         public var owner: Bool
         public var you: Bool
+        public var key: String?
 
-        public init(name: String, owner: Bool, you: Bool) {
+        public init(name: String, owner: Bool, you: Bool, key: String? = nil) {
             self.name = name
             self.owner = owner
             self.you = you
+            self.key = key
         }
     }
 
@@ -2655,7 +2668,7 @@ extension HostContract {
         }
     }
 
-    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise).
     public struct ListedPerson: Codable, Hashable, Sendable {
         public var personId: String
         public var name: String
@@ -2672,8 +2685,9 @@ extension HostContract {
         public var revoked: Bool
         public var undoNote: String?
         public var contact: PersonContact?
+        public var typedName: String?
 
-        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil) {
+        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil, typedName: String? = nil) {
             self.personId = personId
             self.name = name
             self.agents = agents
@@ -2689,6 +2703,7 @@ extension HostContract {
             self.revoked = revoked
             self.undoNote = undoNote
             self.contact = contact
+            self.typedName = typedName
         }
     }
 
@@ -3682,6 +3697,17 @@ extension HostContract {
         }
     }
 
+    /// What `setPersonName` takes.
+    public struct SetPersonNameParams: Codable, Hashable, Sendable {
+        public var person: String
+        public var name: String
+
+        public init(person: String, name: String) {
+            self.person = person
+            self.name = name
+        }
+    }
+
     /// What `addRoomPerson` takes.
     public struct AddRoomPersonParams: Codable, Hashable, Sendable {
         public var room: String
@@ -4315,6 +4341,7 @@ extension HostContract {
         case peerStop
         case peerTo
         case createInvite
+        case setPersonName
         case addRoomPerson
         case removeRoomPerson
         case roomPeople
@@ -4373,7 +4400,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .projectFiles, .projectFileRead, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .setPersonName, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .projectFiles, .projectFileRead, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .retrySend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
@@ -4453,6 +4480,7 @@ extension HostContract {
         case "HostHealth": _ = try d.decode(HostHealth.self, from: data)
         case "AgentRule": _ = try d.decode(AgentRule.self, from: data)
         case "AgentRules": _ = try d.decode(AgentRules.self, from: data)
+        case "PersonName": _ = try d.decode(PersonName.self, from: data)
         case "CreatedInvite": _ = try d.decode(CreatedInvite.self, from: data)
         case "RoomPersonChange": _ = try d.decode(RoomPersonChange.self, from: data)
         case "WelcomeItem": _ = try d.decode(WelcomeItem.self, from: data)
@@ -4609,6 +4637,7 @@ extension HostContract {
         case "PeerStopParams": _ = try d.decode(PeerStopParams.self, from: data)
         case "PeerToParams": _ = try d.decode(PeerToParams.self, from: data)
         case "CreateInviteParams": _ = try d.decode(CreateInviteParams.self, from: data)
+        case "SetPersonNameParams": _ = try d.decode(SetPersonNameParams.self, from: data)
         case "AddRoomPersonParams": _ = try d.decode(AddRoomPersonParams.self, from: data)
         case "RemoveRoomPersonParams": _ = try d.decode(RemoveRoomPersonParams.self, from: data)
         case "RoomPeopleParams": _ = try d.decode(RoomPeopleParams.self, from: data)

@@ -20,13 +20,14 @@
 //! - her revoke, her removal or her leaving closes her open cards ([`drop_person`], [`drop_left`]). An invite already made is
 //!   the owner's to revoke from his invites; closing the card never touches it.
 
+use super::names::{self, View};
 use super::room_access;
 use super::room_people::{self, live_seat_held, room_agents};
 use crate::api::roles::may_use;
 use crate::hub::Hub;
 use crate::remote::core_revokes::held;
 use crate::remote::push::{self, AlertKind};
-use crate::store::{Entry, EntryKind, Lane};
+use crate::store::{Entry, EntryKind, Lane, Store};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -49,9 +50,37 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// The person the owner already knows by this name, if any.
-fn known(hub: &Hub, name: &str) -> Option<String> {
-    hub.store.people().ok()?.into_iter().find(|p| same_name(&p.name, name)).map(|p| p.person_id)
+/// Who the owner calls a name.
+#[derive(Debug, PartialEq, Eq)]
+enum Known {
+    Nobody,
+    One(String),
+    /// Nobody is seated by a name two people go by.
+    Many,
+}
+
+impl Known {
+    fn one(self) -> Option<String> {
+        match self {
+            Self::One(person) => Some(person),
+            Self::Nobody | Self::Many => None,
+        }
+    }
+}
+
+/// The people the owner gave this name. Keyed on the owner's own label only, never an account name: an account names
+/// itself, and what matches here is seated.
+fn named(store: &Store, name: &str) -> Known {
+    let mut found = store
+        .people()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| same_name(&p.name, name) && store.bot_guest_of_person(&p.person_id).is_none());
+    match (found.next(), found.next()) {
+        (None, _) => Known::Nobody,
+        (Some(p), None) => Known::One(p.person_id),
+        _ => Known::Many,
+    }
 }
 
 /// The proposals still waiting for the owner.
@@ -167,14 +196,16 @@ pub async fn propose(hub: &Arc<Hub>, person: &str, room: &str, name: &str, conta
     let Some(row) = hub.store.bot(room)?.filter(|r| !r.deleted) else {
         return Err(refused("You aren't in that room."));
     };
-    let proposer_name = hub.store.person(&seat.under).map_or_else(|| person.to_owned(), |p| p.name);
+    // The card is the owner's; the pointer is a line of the room.
+    let proposer_name = names::name_of(&hub.store, &seat.under, View::Owner);
+    let room_name_of = names::name_of(&hub.store, &seat.under, View::Room);
     let data = card(
         room,
         &row.config.name,
         &seat.under,
         name,
         contact,
-        known(hub, name).as_deref(),
+        named(&hub.store, name).one().as_deref(),
         &given,
         &display_names(hub, room, &given),
         hub.store.room_gen(room),
@@ -186,10 +217,10 @@ pub async fn propose(hub: &Arc<Hub>, person: &str, room: &str, name: &str, conta
     let owner = hub.owner_name(&given[0]).await;
     let mut pointer = super::room_pointer::data_waiting(&entry.id, name, "owner", owner.as_deref(), &Value::Null);
     pointer["kind"] = "roomInvite".into();
-    pointer["proposer"] = proposer_name.clone().into();
+    pointer["proposer"] = room_name_of.clone().into();
     pointer["invitee"] = name.into();
     pointer["text"] =
-        format!("{proposer_name} wants to invite {name} · waiting on {}", owner.as_deref().unwrap_or("the owner"))
+        format!("{room_name_of} wants to invite {name} · waiting on {}", owner.as_deref().unwrap_or("the owner"))
             .into();
     hub.add_entry_from(
         &Lane::main(room),
@@ -290,7 +321,12 @@ async fn allow(
     if agents.is_empty() {
         return Ok(ask_again(hub, e, "They have no agent of this room to share any more."));
     }
-    let known_now = known(hub, name);
+    let known_now = match named(&hub.store, name) {
+        Known::Many => {
+            return Ok(ask_again(hub, e, "More than one of your people goes by that name: add them from People."));
+        }
+        found => found.one(),
+    };
     if known_now.as_deref() != a["known"].as_str() {
         return Ok(ask_again(hub, e, "Who this name means changed: ask again."));
     }
@@ -412,5 +448,16 @@ mod tests {
     fn names_are_the_same_whatever_their_case_and_spaces() {
         assert!(same_name(" Ben ", "ben"));
         assert!(!same_name("Ben", "Benny"));
+    }
+
+    #[test]
+    fn a_name_two_people_go_by_matches_neither_and_an_account_name_matches_nobody() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        store.put_person("guest-000001", "Ben").unwrap();
+        store.set_account_name("guest-000001", "Robin").unwrap();
+        assert_eq!(named(&store, "ben"), Known::One("guest-000001".to_owned()));
+        assert_eq!(named(&store, "Robin"), Known::Nobody);
+        store.put_person("guest-000002", "Ben").unwrap();
+        assert_eq!(named(&store, "Ben"), Known::Many);
     }
 }

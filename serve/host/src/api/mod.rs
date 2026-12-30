@@ -163,6 +163,8 @@ mod room_member;
 mod room_member_controls_tests;
 #[cfg(test)]
 mod room_member_tests;
+#[cfg(test)]
+mod room_names_tests;
 mod room_people;
 #[cfg(test)]
 mod room_people_tests;

@@ -11,6 +11,7 @@ use super::people::{AUTH_WRITES, auth_bin, chat_with, hex};
 use super::{roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
+use crate::chat::names::{self, View};
 use crate::hub::Hub;
 use crate::remote::{account, botsync, cloud, crypto};
 use crate::store::{BotConversation, BotGuest, BotInvite, BotState, Entry, EntryKind, Lane, now_ms};
@@ -458,7 +459,7 @@ fn valid_profile(p: &str) -> bool {
 
 /// A bot as the apps get it. `full` (the computer's owner) adds its person id and conversations.
 fn view(hub: &Hub, g: &BotGuest, full: bool) -> Value {
-    let owner_name = g.owner_person.as_deref().and_then(|p| hub.store.person(p)).map(|p| p.name);
+    let owner_name = g.owner_person.as_deref().map(|p| names::name_of(&hub.store, p, View::Owner));
     let connected = g.device_key.as_deref().is_some_and(|k| hub.connected.locked().contains_key(k));
     let mut v = json!({
         "botId": g.bot_id, "name": g.name, "provider": g.provider, "state": g.state.as_str(),
@@ -900,7 +901,7 @@ async fn bot_method(
 /// The owner's name as the bot's owner is known to people: their name, or the computer owner's from kith-auth.
 async fn owner_label(hub: &Hub, bot: &BotGuest) -> String {
     if let Some(p) = bot.owner_person.as_deref() {
-        return hub.store.person(p).map_or_else(|| p.to_owned(), |p| p.name);
+        return names::name_of(&hub.store, p, View::Owner);
     }
     match bot.agents.first() {
         Some(agent) => roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into()),
@@ -1470,7 +1471,7 @@ async fn room_read(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
     // Only what was said after it joined; an older cursor is lifted to that, not refused.
     let rows = hub.store.chat_entries_since(room, since, limit, hub.store.room_bot_floor(room, &bot.bot_id))?;
     let waits_on = match &bot.owner_person {
-        Some(p) => hub.store.person(p).map_or_else(|| "the owner".to_owned(), |p| p.name),
+        Some(p) => names::name_of(&hub.store, p, View::Owner),
         None => "the owner".to_owned(),
     };
     let entries: Vec<Value> =
@@ -1657,7 +1658,7 @@ async fn thread(hub: &Hub, bot: &BotGuest, b: &Value) -> Result<Value> {
         0
     };
     let waits_on = match &bot.owner_person {
-        Some(p) => hub.store.person(p).map_or_else(|| "the owner".to_owned(), |p| p.name),
+        Some(p) => names::name_of(&hub.store, p, View::Owner),
         None => "the owner".to_owned(),
     };
     let shape = |e: &Entry| roles::bot_entry(&json!(e), &conv.conversation_id, &waits_on);

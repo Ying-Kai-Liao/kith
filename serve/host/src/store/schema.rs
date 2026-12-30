@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 40;
+pub(super) const SCHEMA: i64 = 41;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -55,6 +55,7 @@ pub(super) const SCHEMA: i64 = 40;
 /// cancelling it, or its expiring, unused takes exactly that back. An invite from before has no row and takes nothing back.
 /// 40: group routines (`room_routines`, `room_routine_runs`, designs/2026-12-23-group-routines): a room's scheduled task for one
 /// of its roles, and each slot it fired. Here, never in an agent's jobs.json, so no older reader can run one as the owner.
+/// 41: a person's account name (`people.account_name`) and the key people in a room know them by (`person_keys`).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -118,7 +119,8 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_37(c)?;
     migrate_38(c)?;
     migrate_39(c)?;
-    migrate_40(c)
+    migrate_40(c)?;
+    migrate_41(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -141,6 +143,17 @@ fn migrate_40(c: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS room_routine_runs_state ON room_routine_runs(state);
          INSERT INTO kv(k, v) VALUES('schema', '40') ON CONFLICT(k) DO UPDATE SET v = '40';
          COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 41: names (see [`migrate`] and `chat::names`).
+fn migrate_41(c: &Connection) -> Result<()> {
+    add_column(c, "people", "account_name", "TEXT")?;
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS person_keys(person_id TEXT PRIMARY KEY, key TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS person_keys_key ON person_keys(key);
+         INSERT INTO kv(k, v) VALUES('schema', '41') ON CONFLICT(k) DO UPDATE SET v = '41';",
     )?;
     Ok(())
 }

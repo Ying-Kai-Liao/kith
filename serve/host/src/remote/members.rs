@@ -5,6 +5,7 @@
 
 use super::account;
 use crate::LockExt;
+use crate::chat::names;
 use crate::hub::Hub;
 use crate::store::{Membership, Store, now_ms};
 use anyhow::{Context, Result};
@@ -156,18 +157,12 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
             created_at: now_ms(),
         })?;
         tracing::info!(person = invite.person_id, "an invited account joined");
-        // The person is of the start of the contact they joined in (a fresh start forgets them whole, C2), and a person
-        // made with no name takes the account's.
+        apply_account_name(hub, &invite.person_id, m.name.as_deref());
+        // The person is of the start of the contact they joined in (a fresh start forgets them whole, C2).
         if let Some(c) = hub.store.contact_of_user(&m.user_id)
             && let Err(e) = hub.store.set_person_binding(&invite.person_id, &m.user_id, c.base)
         {
             tracing::warn!(error = format!("{e:#}"), "couldn't bind a person to its contact's start");
-        }
-        if let Some(name) = m.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
-            && hub.store.person(&invite.person_id).is_some_and(|p| p.name == p.person_id)
-            && let Err(e) = hub.store.set_person_name(&invite.person_id, name)
-        {
-            tracing::warn!(error = format!("{e:#}"), "couldn't name a joined person");
         }
         if bound.for_user.is_none() {
             // Someone new: the first account to show the link got in, and the owner learns it here (6.4).
@@ -176,12 +171,34 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
             }
         }
     }
+    // Every listed member on every pull, not only a new one: an account is often named after it joined.
+    let mut renamed = false;
+    for m in listed {
+        if let Some(person) = hub.store.person_of_membership(&m.membership_id) {
+            renamed |= apply_account_name(hub, &person, m.name.as_deref());
+        }
+    }
+    if renamed {
+        // Names are read at each read, so the apps only have to read again; no entry's rev moves. No stream is fine.
+        let _ = hub.events.send(json!({"type": "resync"}));
+    }
     for gone in known.iter().filter(|k| !listed.iter().any(|m| m.membership_id == k.membership_id)) {
         tracing::info!(person = gone.person_id, "membership gone from the cloud; removing the person's devices");
         hub.store.remove_membership(&gone.membership_id)?;
         end_access(hub, bin, &gone.person_id).await?;
     }
     Ok(())
+}
+
+/// Keeps the account name the cloud lists for `person`, in this host's own table alone (never the core or kith-auth,
+/// which hold the owner's name for them). A blank one (or an older cloud that sends none) never erases it, and a failed
+/// write is only logged: a name must not fail the pull. Whether it changed.
+fn apply_account_name(hub: &Hub, person: &str, listed: Option<&str>) -> bool {
+    let Some(name) = listed.and_then(names::clean) else { return false };
+    hub.store.set_account_name(person, &name).unwrap_or_else(|e| {
+        tracing::warn!(error = format!("{e:#}"), person, "couldn't keep a person's account name");
+        false
+    })
 }
 
 /// Ends a person's access once a membership of theirs is gone (and already removed from the store). With no membership
