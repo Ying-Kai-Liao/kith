@@ -5,7 +5,7 @@ import { loadMainModule, settle } from './main-module.ts'
 
 interface UpdatesInstance extends EventEmitter {
   state: UpdateState
-  register(windows: () => unknown[]): void
+  register(windows: () => unknown[], openApp: () => void): void
   check(): void
   setAutoCheck(on: boolean): void
   setAutoDownload(on: boolean): void
@@ -15,7 +15,7 @@ type ShipIt = { request: boolean; job: 'none' | 'idle' | 'running' }
 
 export function updaterFixture(options: { packaged?: boolean; prefs?: Record<string, unknown>; shipIt?: ShipIt; feed?: string | null } = {}) {
   const removed: string[] = []
-  const calls = { check: 0, download: 0, install: 0, prepare: 0, resume: 0, quit: 0 }
+  const calls = { check: 0, download: 0, install: 0, prepare: 0, resume: 0, quit: 0, openApp: 0 }
   // macOS's installer job: whether its update request exists, and its launchd state.
   const shipIt = { ...(options.shipIt ?? { request: true, job: 'idle' }), removed: 0 }
   const launchctl = (_bin: string, args: string[], done: (error: Error | null, stdout: string) => void) => {
@@ -39,6 +39,21 @@ export function updaterFixture(options: { packaged?: boolean; prefs?: Record<str
     focused: false,
     idleSeconds: 600,
     hostIdle: true,
+    notifications: true,
+    showNotification: () => {},
+  }
+  // Every notification the app created, newest last.
+  const notifications: FakeNotification[] = []
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return behavior.notifications }
+    shown = false
+    closed = false
+    constructor(readonly options: { title: string; body: string; actions: { type: string; text: string }[] }) {
+      super()
+      notifications.push(this)
+    }
+    show() { behavior.showNotification(); this.shown = true }
+    close() { this.closed = true }
   }
   const app = Object.assign(new EventEmitter(), {
     isPackaged: options.packaged ?? true,
@@ -72,7 +87,7 @@ export function updaterFixture(options: { packaged?: boolean; prefs?: Record<str
     'node:fs': { rmSync: (dir: string) => { removed.push(dir) }, existsSync: (file: string) => shipIt.request && file === '/Users/me/Library/Caches/com.yingkailiao.kith.ShipIt/ShipItState.plist' },
     'node:os': { homedir: () => '/Users/me' },
     'node:path': path,
-    electron: { app, ipcMain: ipc, shell: { openPath: async (target: string) => { opened.push(target); return '' } }, BrowserWindow: { getFocusedWindow: () => behavior.focused }, powerMonitor: { getSystemIdleTime: () => behavior.idleSeconds } },
+    electron: { app, ipcMain: ipc, Notification: FakeNotification, shell: { openPath: async (target: string) => { opened.push(target); return '' } }, BrowserWindow: { getFocusedWindow: () => behavior.focused }, powerMonitor: { getSystemIdleTime: () => behavior.idleSeconds } },
     'electron-updater': { autoUpdater: updater },
     '../shared/update-feed': { UPDATE_FEED: options.feed === undefined ? 'https://example.test/kith' : options.feed },
     './environment': { identity: { appId: 'com.yingkailiao.kith' } },
@@ -84,7 +99,7 @@ export function updaterFixture(options: { packaged?: boolean; prefs?: Record<str
   })
   const updates = new Updates(host)
   const sent: { window: number; channel: string; state: UpdateState }[] = []
-  updates.register(() => [0, 1].map((window) => ({ webContents: { send: (channel: string, state: UpdateState) => sent.push({ window, channel, state: { ...state } }) } })))
+  updates.register(() => [0, 1].map((window) => ({ webContents: { send: (channel: string, state: UpdateState) => sent.push({ window, channel, state: { ...state } }) } })), () => { calls.openApp++ })
   const emit = async (event: string, value?: unknown) => { updater.emit(event, value); await settle() }
   const tick = async (ms: number) => {
     for (const [id, entry] of [...timers]) {
@@ -92,5 +107,5 @@ export function updaterFixture(options: { packaged?: boolean; prefs?: Record<str
     }
     await settle()
   }
-  return { removed, updates, app, ipc, handlers, updater, calls, opened, behavior, preferences, sent, timers, shipIt, emit, tick, advance: (ms: number) => { now += ms } }
+  return { notifications, removed, updates, app, ipc, handlers, updater, calls, opened, behavior, preferences, sent, timers, shipIt, emit, tick, advance: (ms: number) => { now += ms } }
 }
