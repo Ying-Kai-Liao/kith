@@ -94,7 +94,7 @@ public enum FeedAskCards {
             let options = (entry.data.options ?? []).enumerated().map { index, option in
                 DecisionOption(id: option.optionId, title: RoomInviteLogic.buttonTitle(option, name: name), role: index == 0 ? .primary : .normal)
             }
-            return FeedQuestion(agent: entry.data.personName ?? "Someone", group: bot?.isGroup == true ? bot?.name : nil,
+            return FeedQuestion(agent: PersonName.shown(entry.data.personName, id: entry.data.person?.id), group: bot?.isGroup == true ? bot?.name : nil,
                                 title: RoomInviteLogic.title(entry), options: options, detail: RoomInviteLogic.detail(entry))
         }
         guard isQuestion(entry) else { return nil }
@@ -143,7 +143,7 @@ public enum FeedAskCards {
     /// alone for the owner's own.
     static func heading(for entry: Entry, bot: Bot?) -> String {
         guard let bot else { return GuestPrompt(entry).who }
-        let person = [entry.data.personName, entry.data.person?.id].compactMap { $0 }.first { !$0.isEmpty }
+        let person = entry.askerName
         return person.map { "\($0) · \(bot.name)" } ?? bot.name
     }
 

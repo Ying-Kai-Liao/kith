@@ -68,8 +68,8 @@ public struct PersonChatAgentSheet: View {
                 }
                 CardSection {
                     Button { confirmShare = true } label: {
-                        SheetRow(icon: "person.badge.plus", title: "Share \(agentName) with \(contactName)",
-                                 detail: shared == nil ? "It joins \(contactName)'s Crew" : "In \(contactName)'s Crew already")
+                        SheetRow(icon: "person.badge.plus", title: "Share \(agentName) with \(PersonName.mention(contactName))",
+                                 detail: shared == nil ? "It joins \(PersonName.mention(contactName))'s Crew" : "In \(PersonName.mention(contactName))'s Crew already")
                     }
                     .buttonStyle(.plain)
                     .disabled(shared != nil)
@@ -96,13 +96,13 @@ public struct PersonChatAgentSheet: View {
             ModalHeader {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(agentName) in this chat")
-                    Text("You and \(contactName)").font(.footnote).foregroundStyle(Palette.muted)
+                    Text("You and \(PersonName.mention(contactName))").font(.footnote).foregroundStyle(Palette.muted)
                 }
             }
         }
-        .kithDialog("Share \(agentName) with \(contactName)?", isPresented: $confirmShare,
-                    message: "\(agentName) joins \(contactName)'s Crew at \(ShareWords.level(sharedLevel == .work ? .work : .ask)), "
-                        + "so \(contactName) can use it outside this chat.") {
+        .kithDialog("Share \(agentName) with \(PersonName.mention(contactName))?", isPresented: $confirmShare,
+                    message: "\(agentName) joins \(PersonName.mention(contactName))'s Crew at \(ShareWords.level(sharedLevel == .work ? .work : .ask)), "
+                        + "so \(PersonName.mention(contactName)) can use it outside this chat.") {
             [DialogAction("Share") { share() }]
         }
         .kithDialog("Remove \(agentName) from this chat?", isPresented: $confirmRemove,
@@ -153,11 +153,12 @@ public struct KaiAgentSheet: View {
 
     /// The sheet for an agent met in a person chat with its owner.
     public static func personChat(agent: String, agentName: String, ownerName: String, ask: @escaping () -> Void) -> KaiAgentSheet {
-        KaiAgentSheet(agent: agent, agentName: agentName, ownerName: ownerName, lines: [
-            Line("Where you see it", "Your chat with \(ownerName): \(ownerName) brought it in"),
+        let owner = PersonName.mention(ownerName), first = PersonName.sentence(ownerName)
+        return KaiAgentSheet(agent: agent, agentName: agentName, ownerName: ownerName, lines: [
+            Line("Where you see it", "Your chat with \(owner): \(owner) brought it in"),
             Line("What it sees", "Only this chat. Nothing of yours outside it"),
-            Line("What you can do", "Read what it says here. \(ownerName) brings it in"),
-        ], askTitle: "Ask \(ownerName) to share \(agentName) with you",
+            Line("What you can do", "Read what it says here. \(first) brings it in"),
+        ], askTitle: "Ask \(owner) to share \(agentName) with you",
         footer: "It isn't in your Crew and has no page for you, because it isn't yours.", ask: ask)
     }
 
@@ -177,7 +178,7 @@ public struct KaiAgentSheet: View {
                 PersonChatAgentFace(agent: agent, name: agentName, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(agentName).font(.title3.weight(.semibold))
-                    Text("\(ownerName)'s agent").kithText(.secondary).foregroundStyle(Palette.muted)
+                    Text("\(PersonName.sentence(ownerName))'s agent").kithText(.secondary).foregroundStyle(Palette.muted)
                 }
                 Spacer()
             }

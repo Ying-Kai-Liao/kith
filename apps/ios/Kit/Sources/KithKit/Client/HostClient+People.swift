@@ -50,6 +50,24 @@ public extension HostClient {
         let _: Empty = try await call("setPersonAccess", Body(personId: personId, agents: agents, projects: projects), timeout: 60)
     }
 
+    /// The name the owner is shown for a person, until the person has one of their own.
+    func setPersonName(_ personId: String, _ name: String) async throws {
+        let _: HostContract.PersonName = try await call(.setPersonName, HostContract.SetPersonNameParams(person: personId, name: name))
+    }
+
+    /// Whether this computer knows `setPersonName`. Asked with nothing to set, so it changes nothing: a host that has it
+    /// refuses for the missing person, an older one for the method.
+    func canSetPersonName() async -> Bool {
+        do {
+            let _: Empty = try await call(.setPersonName)
+            return true
+        } catch HostError.http(let status, let message) {
+            return !InviteProof.isUnknownMethod(HostError.http(status, message))
+        } catch {
+            return false
+        }
+    }
+
     /// Ends the person's access. Their chats and memory stay on the computer.
     func revokePerson(_ personId: String) async throws {
         let _: Empty = try await call("revokePerson", ["personId": personId], timeout: 60)

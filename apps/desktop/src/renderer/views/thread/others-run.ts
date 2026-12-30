@@ -1,4 +1,5 @@
 import type { Entry } from '../../../shared/models.ts'
+import { UNNAMED_PERSON } from '../../../shared/person-name.ts'
 
 /** Someone other than Kai who prompted a user message; `name` is the job (schedule), the agent's id or the person. */
 export interface Prompter {
@@ -35,7 +36,7 @@ export function prompterWords(who: Prompter, known?: string): string {
   if (who.kind === 'agent') return known || 'Another agent'
   if (who.kind === 'schedule') return who.name || 'A schedule'
   if (who.kind === 'manager') return 'A flow manager'
-  return known || 'A guest'
+  return known || UNNAMED_PERSON
 }
 
 /** The words of a wake notice (host `cards/resume.rs`, its "[kith wake <run>] " head already stripped). */

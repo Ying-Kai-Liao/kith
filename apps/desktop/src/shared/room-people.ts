@@ -2,6 +2,7 @@
 // picker's groups, the hidden-message marker and the invite sheet's room switches. Pure; no host calls here.
 import type { MyRoom, RoomPerson } from './host-contract.gen.ts'
 import type { PendingInvite, Person, Role } from './people.ts'
+import { calledName, OWNER_LABEL, ownerName, sentenceName, shownName, UNNAMED_PERSON } from './person-name.ts'
 
 /** A room's agent: the Kith agent behind one of its member bots (`id` is the agent name roles are keyed by). */
 export interface RoomAgent {
@@ -126,7 +127,7 @@ export function invitedRows(invites: readonly PendingInvite[], people: readonly 
     if (!part || part.done || rows.has(invite.personId)) continue
     const person = people.find((p) => p.personId === invite.personId)
     const state = invite.revokedAt || (!invite.usedAt && invite.expiresAt <= now) ? 'ranOut' : invite.usedAt ? 'accepted' : 'waiting'
-    rows.set(invite.personId, { invite, person, name: person?.name ?? invite.personId, state, missing: person ? missingFor(person, agents) : [] })
+    rows.set(invite.personId, { invite, person, name: shownName(person?.name), state, missing: person ? missingFor(person, agents) : [] })
   }
   return [...rows.values()]
 }
@@ -251,9 +252,10 @@ export function hiddenMarkerHelp(names: readonly string[], agent: string | null)
 }
 
 /** The join divider's words, and the muted second line on the room's first join. */
-export function joinLines(entry: RoomEntryFacts, firstJoin: boolean): string[] {
+export function joinLines(entry: RoomEntryFacts, firstJoin: boolean, nameOf: (id: string, sent: string | undefined) => string = (_id, sent) => shownName(sent)): string[] {
   const person = entry.data.person
-  const name = (person && typeof person === 'object' ? person.name : null) ?? 'Someone'
+  const facts = person && typeof person === 'object' ? person : null
+  const name = facts?.id ? nameOf(facts.id, facts.name) : facts ? shownName(facts.name) : UNNAMED_PERSON
   if (entry.data.notice === 'personLeft') return [`${name} left`]
   return firstJoin ? [`${name} joined · sees from here`, "Agents now answer only when @'d."] : [`${name} joined · sees from here`]
 }
@@ -271,11 +273,10 @@ export function waitingAgent(entry: RoomEntryFacts & { data: { agent?: string } 
 }
 
 /** Ben's start-of-history lines and what the room shows him: true when no older page is left to load. */
-/** What a person calls the owner when the host (before `ownerName`) did not send a name. */
-export const OWNER_LABEL = 'the owner'
+export { OWNER_LABEL }
 
 /** The owner's name from a room of `myRooms`; "the owner" when the host sent none. */
-export const ownerNameOf = (room: Pick<MyRoom, 'ownerName'> | undefined | null): string => room?.ownerName?.trim() || OWNER_LABEL
+export const ownerNameOf = (room: Pick<MyRoom, 'ownerName'> | undefined | null): string => ownerName(room?.ownerName) ?? OWNER_LABEL
 
 /** An agent's name from the person's rooms, by the bot id a reply carries as its author; undefined when no room names it. */
 export function roomAgentName(rooms: Iterable<Pick<MyRoom, 'agentList'>>, id: string): string | undefined {
@@ -306,4 +307,20 @@ export function askedLine(entries: readonly { kind: string; seq: number; data: {
     return asked.length ? `Asked ${join(asked)}` : null
   }
   return null
+}
+
+// ---- the owner's confirms in a group ----
+
+/** Remove from the group. A person with no name, or one the list no longer has, is "this person". */
+export function removeConfirm(name: string | undefined, group: string): { title: string; message: string } {
+  const called = calledName(name ?? UNNAMED_PERSON)
+  return {
+    title: `Remove ${called} from ${group}?`,
+    message: `${sentenceName(called)} stops seeing ${group} now. If you add ${called} again, ${called} sees only what's said after that.`,
+  }
+}
+
+export function cancelInviteConfirm(name: string | undefined, group: string): { title: string; message: string } {
+  const called = calledName(name ?? UNNAMED_PERSON)
+  return { title: `Cancel ${called}'s invite?`, message: `The link stops working. ${sentenceName(called)} won't join ${group}.` }
 }

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
 import type { ShareCard } from '../../shared/people-share.ts'
 import type { StoredMessage } from './person-chat-history.ts'
-import { threadEntries } from './person-chat-view.ts'
+import { threadEntries, personRow } from './person-chat-view.ts'
 import { ShareOpener, type OpenDeps } from './share-open.ts'
 
 const card = (over: Partial<ShareCard> = {}): ShareCard => ({
@@ -96,4 +96,19 @@ test('a chat that did not open tells the owner nothing', async () => {
   await opener.open(card(), 'Kai')
   assert.equal(opener.state('sc_1').kind, 'failed')
   assert.deepEqual(log, [])
+})
+
+test('the home row and the thread use this app\'s own line for an add, not a stored text that names nobody', () => {
+  const add = (text: string, mine = false): StoredMessage => ({ ...msg('a', 10, { event: 'contactAdded', ofUser: 'user_kai', via: 'link' }, { userId: 'user_kai', computerId: null }), text, mine })
+  const nobody: Contact = { ...contact, other: { ...contact.other, name: null } }
+  for (const old of ['A guest added you', 'Someone added you', 'You were added as a contact']) {
+    assert.equal(personRow(nobody, [add(old)], 0).line, 'You were added as a contact · From your link', old)
+    // The name arrived since: the old line carries it.
+    assert.equal(personRow(contact, [add(old)], 0).line, 'Kai added you · From your link', old)
+    assert.equal(personRow(contact, [add(old, true)], 0).line, 'You added Kai · now', old)
+    assert.equal(personRow(nobody, [add(old, true)], 0).line, 'You added this person · now', old)
+    assert.ok(threadEntries([add(old)], nobody, 100, 'user_me').some((e) => e.kind === 'system' && e.text === 'You were added as a contact · From your link'), old)
+  }
+  // With a name in the text and on the contact the row reads as it did.
+  assert.equal(personRow(contact, [add('Kai added you')], 0).line, 'Kai added you')
 })

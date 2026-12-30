@@ -1,4 +1,5 @@
 import type { LinkCode, MyRoom } from '@shared/host-contract.gen'
+import { peopleFor } from './people-store'
 import type { HostClient } from '../client/host-client'
 import type { QuickEngine } from '@shared/quick-chat'
 import {
@@ -896,6 +897,29 @@ export class BotStore extends BotSync {
       this.lastError = error instanceof Error ? error.message : String(error)
       this.changed()
     }
+  }
+
+  protected override knownPerson(person: string) {
+    return peopleFor(this).people.find((p) => p.personId === person)?.name
+  }
+
+  /** Names again: the owner's People list, and the history of each chat on screen. */
+  protected override onResync() {
+    const people = peopleFor(this)
+    if (this.isOwner && people.supported !== false) void people.load()
+    const client = this.client
+    if (!client) return
+    const views = [...this.readingViews.values()]
+    for (const id of new Set([this.selection, ...views.map((v) => v.botId)])) {
+      if (!id) continue
+      // Only rows already held are renamed by this; a refusal (a room that closed) is the room list's to say.
+      void client.history(id, Number.MAX_SAFE_INTEGER, 100).then((entries) => {
+        if (this.closedRooms.has(id)) return
+        for (const e of entries) if (this.allEntries(id).some((held) => held.id === e.id)) this.upsert(e)
+        this.changed()
+      }).catch(() => {})
+    }
+    for (const view of views) if (view.thread) void this.loadThread(view.botId, view.thread)
   }
 
   /**

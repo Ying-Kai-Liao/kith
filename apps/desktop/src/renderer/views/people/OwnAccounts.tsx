@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { accountsPrivacyLine, accountsChoseLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
+import type { Contact } from '@shared/cloud-contract.gen'
+import { calledName, listedPersonName, sentenceName } from '@shared/person-name'
 import drive from '../../assets/google-drive.svg'
 import { Switch } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
@@ -51,7 +53,7 @@ const added = (at: number | null) => (at ? `Added ${new Date(at).toLocaleDateStr
  * One share on its own page: what the person can do, the accounts switch with a row per service they chose (never an
  * email), and Stop sharing. It replaces the Can ask / Can work / Stop sharing menu.
  */
-export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, routines: givenRoutines, onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; routines?: GuestRoutinesModel; onBack: () => void }) {
+export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, routines: givenRoutines, contacts = [], onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; routines?: GuestRoutinesModel; contacts?: readonly Contact[]; onBack: () => void }) {
   const people = peopleFor(store)
   useModel(people)
   const own = useGuestAccounts(store, agent)
@@ -74,9 +76,11 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
     void accounts.set(agent, person.personId, next)
   }
   const services = share?.services ?? []
+  const name = listedPersonName(person, contacts)
+  const called = calledName(name)
   const stopSharing = () => { void people.removeAgent(person, agent); onBack() }
   const askToStop = async () => {
-    const body = await routines.beforeStop(agent, agentName, person.personId, person.name)
+    const body = await routines.beforeStop(agent, agentName, person.personId, called)
     if (body === null) stopSharing()
     else if (body !== undefined) setStopping(body)
   }
@@ -86,7 +90,7 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
       <VStack gap={14} className="people-body">
         <div className="people-head">
           <SkyPatch id={person.userId ?? person.personId} size={64} />
-          <Text weight="semibold">{person.name}</Text>
+          <Text weight="semibold">{name}</Text>
           <Text size="footnote" tone="secondary">{[agentName, added(person.createdAt)].filter(Boolean).join(' · ')}</Text>
         </div>
         <VStack gap={2}>
@@ -97,22 +101,22 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
               <Tick on={role === 'member' ? held === 'member' : held !== 'member'} />
             </button>
           ))}
-          <PageRoutines model={routines} agent={agent} person={person.personId} name={person.name} computer={store.hostName} />
+          <PageRoutines model={routines} agent={agent} person={person.personId} name={called} computer={store.hostName} />
         </VStack>
         {accounts.supported && person.userId ? (
           <VStack gap={2}>
-            <Text size="caption" tone="secondary">{`${person.name}'s accounts`}</Text>
-            <OwnAccountsSwitch userId={person.userId} name={person.name} on={on} disabled={accounts.busy} onChange={switchTo} />
+            <Text size="caption" tone="secondary">{`${sentenceName(called)}'s accounts`}</Text>
+            <OwnAccountsSwitch userId={person.userId} name={called} on={on} disabled={accounts.busy} onChange={switchTo} />
             {on ? services.map((s) => (
               <div key={s} className="people-row">
                 {s === 'composio-googledrive' ? <img src={drive} alt="" width={28} height={28} style={{ borderRadius: 7 }} /> : <Icon name="link" size={20} color="var(--secondary)" />}
                 <span className="people-row-text">
                   <span className="people-row-name">{serviceLabel(s)}</span>
-                  <span className="people-row-sub">{accountsChoseLine(person.name, agentName)}</span>
+                  <span className="people-row-sub">{accountsChoseLine(called, agentName)}</span>
                 </span>
               </div>
             )) : null}
-            {on ? <OwnAccountsFoot name={person.name} agent={agentName} computer={store.hostName} /> : null}
+            {on ? <OwnAccountsFoot name={called} agent={agentName} computer={store.hostName} /> : null}
             {accounts.error ? <Text size="footnote" tone="danger">{accounts.error}</Text> : null}
           </VStack>
         ) : null}
@@ -121,14 +125,14 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
       </VStack>
       <Dialog
         open={asking}
-        title={turnOffTitle(agentName, person.name)}
-        message={turnOffBody(agentName, person.name, services.map(serviceLabel).join(', ') || 'accounts')}
+        title={turnOffTitle(agentName, called)}
+        message={turnOffBody(agentName, called, services.map(serviceLabel).join(', ') || 'accounts')}
         actions={[{ title: 'Turn off', destructive: true, action: () => void accounts.set(agent, person.personId, false) }]}
         onClose={() => setAsking(false)}
       />
       <Dialog
         open={stopping !== null}
-        title={`Stop sharing ${agentName} with ${person.name}?`}
+        title={`Stop sharing ${agentName} with ${called}?`}
         message={stopping}
         actions={[{ title: 'Stop sharing', destructive: true, action: stopSharing }]}
         onClose={() => setStopping(null)}

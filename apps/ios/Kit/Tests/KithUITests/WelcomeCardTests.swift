@@ -25,6 +25,7 @@ import Testing
 @Test func headerNamesWhatWasShared() {
     func item(_ name: String) -> HostContract.WelcomeItem { .init(kind: .agent, id: name, name: name, level: .ask, line: "") }
     #expect(WelcomeLogic.header(owner: "Kai", items: [item("Ada")]) == "Kai shared Ada with you")
+    #expect(WelcomeLogic.header(owner: nil, items: [item("Ada")]) == "The owner shared Ada with you")
     #expect(WelcomeLogic.header(owner: "Kai", items: [item("Ada"), item("Remy"), item("Crew")]) == "Kai shared Ada, Remy and Crew with you")
 }
 

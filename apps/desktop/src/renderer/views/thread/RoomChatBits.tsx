@@ -8,16 +8,18 @@ import { HStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { useModel } from '../../lib/observable'
-import { peopleFor } from '../../store/people-store'
 import { roomPeopleFor } from '../../store/room-people-store'
 import { answeredBy } from './person-post'
 import { useRoomFacts } from './room-facts'
+import { personName } from '@shared/person-name'
+import { usePersonNames } from './PersonMessage'
 import './room-people.css'
 
 /** "Ben joined · sees from here" (the first join adds the rule-6 line), "Ben left": quiet dividers in the time-separator style. */
 export function PersonLine({ entry }: { entry: Entry }) {
   const store = useStore()
-  const lines = joinLines(entry, isFirstJoin(store.allEntries(entry.botId), entry))
+  const names = usePersonNames(entry.botId)
+  const lines = joinLines(entry, isFirstJoin(store.allEntries(entry.botId), entry), (id, sent) => personName(id, sent, names))
   return (
     <>
       <HStack gap={10} className="chat-notice-divider">
@@ -34,9 +36,9 @@ export function PersonLine({ entry }: { entry: Entry }) {
 export function HiddenMarker({ entry }: { entry: Entry }) {
   const store = useStore()
   const stays = useModel(roomPeopleFor(store, entry.botId)).stays
-  const people = useModel(peopleFor(store)).people
+  const people = usePersonNames(entry.botId)
   const [help, setHelp] = useState(false)
-  const names = hiddenFromNames(entry, stays, (id) => people.find((p) => p.personId === id)?.name ?? 'Someone')
+  const names = hiddenFromNames(entry, stays, (id) => personName(id, undefined, people))
   if (!names.length) return null
   const agent = entry.kind === 'agent' ? store.authorName(entry.data.author ?? null) : null
   return (

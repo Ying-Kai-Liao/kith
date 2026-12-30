@@ -3,7 +3,7 @@ import Foundation
 /// The person behind another person's message in a group room. The host stores such a message as a user entry, so it has
 /// to be told apart from one's own words and from a prompt.
 public struct PostingPerson: Equatable, Sendable {
-    /// Their person id, for their face. Never shown.
+    /// Their person id, or the key the host gives members in its place; for their face. Never shown.
     public var id: String
     public var name: String
 
@@ -17,14 +17,9 @@ public extension EntrySender {
     /// The id of the person who posted; nil for an outside bot.
     var personKey: String? { botId?.isEmpty == false ? nil : person ?? name }
 
-    /// What a person is called: the name the message carries, else the one the room's people list has for them. The host
-    /// falls back to the person id as the name, and an id is never shown.
+    /// What a person is called (`PersonName`): the one `known` finds for them, else the one the message carries.
     func calledName(known: (String) -> String?) -> String {
-        func usable(_ text: String?) -> String? {
-            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text != person else { return nil }
-            return text
-        }
-        return usable(name) ?? person.flatMap { usable(known($0)) } ?? "A guest"
+        PersonName.shown(person.flatMap(known), sent: name, id: person)
     }
 }
 

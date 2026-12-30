@@ -130,6 +130,7 @@ public struct ThreadView: View {
                 await model.refreshRoomPeople(botId)
                 await model.loadRoom(botId)
             }
+            .onChange(of: model.nameChanges) { Task { await model.rereadHistory(botId) } }
             .kithSheet(isPresented: $roomInfo) {
                 if model.myRooms[botId] != nil { MemberRoomInfoView(roomId: botId) } else { RoomInfoView(groupId: botId) }
             }

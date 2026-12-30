@@ -157,3 +157,8 @@ test('shared, but a switch did not take', () => {
   assert.equal(sharedSwitchNote('Ben', false, true), "Couldn't turn on Ben's accounts. Try again from Ben's page.")
   assert.equal(sharedSwitchNote('Wes', true, true), "Couldn't turn on routines or Wes' accounts.")
 })
+
+test('a person with no name is "This person" where the sentence starts with them', () => {
+  assert.equal(stopBody('designer', 'this person', 2), "This person's 2 routines with designer end for good. Sharing again doesn't bring them back.")
+  assert.equal(stoppedLine('this person', share({ kept: 1 })), "This person's routine is stopped. It goes on when you turn this on.")
+})

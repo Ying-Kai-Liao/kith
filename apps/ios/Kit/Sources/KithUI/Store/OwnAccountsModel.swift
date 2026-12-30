@@ -542,17 +542,18 @@ public enum OwnAccountWords {
 
     public static func possessive(_ name: String) -> String { InviteeCrew.possessive(name) }
 
-    public static func switchTitle(_ person: String) -> String { "Can use \(possessive(person)) accounts" }
+    public static func switchTitle(_ person: String) -> String { "Can use \(possessive(PersonName.mention(person))) accounts" }
     public static let switchSubtitle = "Like Google Drive, read only"
 
     /// Under the switch while it is on.
     public static func privacy(person: String, agent: String, computer: String) -> String {
-        "\(person) signs in on \(possessive(person)) own device, read only. The sign-in is kept in your Composio account; what \(agent) reads for \(person) is saved on \(computer). \(agent) uses it in \(possessive(person)) chats only."
+        let who = PersonName.mention(person), theirs = possessive(who)
+        return "\(PersonName.sentence(person)) signs in on \(theirs) own device, read only. The sign-in is kept in your Composio account; what \(agent) reads for \(who) is saved on \(computer). \(agent) uses it in \(theirs) chats only."
     }
 
-    public static func turnOffTitle(person: String, agent: String) -> String { "Stop \(agent) using \(possessive(person)) accounts?" }
+    public static func turnOffTitle(person: String, agent: String) -> String { "Stop \(agent) using \(possessive(PersonName.mention(person))) accounts?" }
     public static func turnOffMessage(person: String, agent: String, service: String) -> String {
-        "\(agent) stops reading \(possessive(person)) \(service) now. \(person) stays connected and sees it's off."
+        "\(agent) stops reading \(possessive(PersonName.mention(person))) \(service) now. \(PersonName.sentence(person)) stays connected and sees it's off."
     }
 
     /// "Added 6 Dec" from a time in milliseconds.
@@ -563,7 +564,7 @@ public enum OwnAccountWords {
         return "Added \(f.string(from: Date(timeIntervalSince1970: Double(atMs) / 1000)))"
     }
 
-    public static func chose(service: String, person: String, agent: String) -> String { "\(service) · \(person) chose it for \(agent)" }
+    public static func chose(service: String, person: String, agent: String) -> String { "\(service) · \(PersonName.sentence(person)) chose it for \(agent)" }
 
     public static func agentFooter(agent: String) -> String { "\(agent) uses these only in your chats with it." }
     public static func ownerDecides(owner: String) -> String { "\(owner) decides which agents can use your accounts." }
@@ -602,7 +603,7 @@ public enum OwnAccountWords {
 
     /// The chat line when the owner stops sharing, and the leave sheet.
     public static func removedLine(owner: String, service: String) -> String {
-        "Any \(service) sign-in connected for \(possessive(owner)) agents was deleted."
+        "Any \(service) sign-in connected for \(possessive(PersonName.mention(owner))) agents was deleted."
     }
     public static func leaveTitle(owner: String) -> String { "Leave \(possessive(owner)) agents?" }
     public static func leaveMessage(agents: [String], owner: String, service: String) -> String {

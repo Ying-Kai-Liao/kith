@@ -19,7 +19,7 @@ struct AccessRequestsSection: View {
     @State private var answerError: String?
 
     private func requester(_ request: MemberAccessRequest) -> String {
-        request.personId.flatMap(name) ?? request.email ?? "Someone you invited"
+        request.personId.flatMap(name) ?? request.email ?? PersonName.nobody
     }
 
     /// Approving lets a new device in, so it asks for Face ID (or the passcode) first; Deny doesn't.

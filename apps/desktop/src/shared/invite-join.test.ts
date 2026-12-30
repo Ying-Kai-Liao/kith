@@ -73,6 +73,19 @@ test('a cancelled sign-in fails without calling the cloud', async () => {
   assert.equal(f.sent.accept.length, 0)
 })
 
+test('a nameless account is asked before the invite is accepted', async () => {
+  const f = fake({ ensureName: async (asking) => { asking(); f.log.push('named') } })
+  assert.equal((await f.run()).step, 'done')
+  assert.deepEqual(f.steps.map((s) => s.step).slice(0, 2), ['naming', 'joining'])
+  assert.deepEqual(f.log, ['named', 'ask'])
+})
+
+test('backing out of the name never accepts the invite', async () => {
+  const f = fake({ ensureName: async () => { throw new Error('Your name is needed to join.') } })
+  assert.equal((await f.run()).step, 'failed')
+  assert.equal(f.sent.accept.length, 0)
+})
+
 for (const [status, message] of [
   [403, 'This is your own computer'],
   [404, 'This invite doesn\'t exist'],

@@ -49,7 +49,7 @@ test('guest prompts: pending, for the owner, from bots outside the roster', () =
     ['other', [card('c4', 'other', { status: 'pending', approver: 'owner', person: 'lee', agent: 'video', title: 'ls', options: opts }, 2)]],
   ])
   const list = guestPrompts(entries, new Map([['mine', 1]]), true)
-  assert.deepEqual(list.map((p) => [p.entryId, p.personName, p.agent, p.options.length]), [['c4', 'lee', 'video', 1], ['c1', 'Mia', 'house', 1]])
+  assert.deepEqual(list.map((p) => [p.entryId, p.personName, p.agent, p.options.length]), [['c4', 'A guest', 'video', 1], ['c1', 'Mia', 'house', 1]])
   // Answered elsewhere: the entry updates and drops out.
   entries.get('guestbot')![0] = card('c1', 'guestbot', { status: 'answered', approver: 'owner', personName: 'Mia' }, 5)
   assert.deepEqual(guestPrompts(entries, new Map([['mine', 1]]), true).map((p) => p.entryId), ['c4'])

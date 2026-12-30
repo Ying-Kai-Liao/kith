@@ -1,5 +1,6 @@
 import type { Entry } from './models.ts'
 import { decodeAgentRole, type AgentRole } from './host-contract.gen.ts'
+import { personName } from './person-name.ts'
 
 /** What this account is on one Mac. Per agent it is member or guest (the owner's kith-auth preset); the Mac shows the best of them. */
 export type MacRole = 'owner' | 'member' | 'guest'
@@ -59,12 +60,19 @@ export interface GuestPrompt {
   entry: Entry
 }
 
+/** Who a card's run is for, in words; '' for the owner's own run, which names nobody. */
+function cardPerson(d: Entry['data'], known: (person: string) => string | undefined): string {
+  const id = typeof d.person === 'string' ? d.person : ''
+  if (!id && !d.personName) return ''
+  return personName(id, d.personName, { known, owner: '' })
+}
+
 /**
  * The pending cards in this account's event stream from outside its own roster (other people's chats, an agent's card
  * lane) that wait for it: on the owner's Mac those for the owner, elsewhere those the host says it may answer
  * (`canAnswer`). They are read from the entries as they are, so one answered anywhere, or whose approver changed, drops out.
  */
-export function guestPrompts(entries: ReadonlyMap<string, Entry[]>, ownBots: { has(id: string): boolean }, isOwner: boolean): GuestPrompt[] {
+export function guestPrompts(entries: ReadonlyMap<string, Entry[]>, ownBots: { has(id: string): boolean }, isOwner: boolean, known: (person: string) => string | undefined = () => undefined): GuestPrompt[] {
   const out: GuestPrompt[] = []
   for (const [botId, list] of entries) {
     if (ownBots.has(botId)) continue
@@ -75,7 +83,7 @@ export function guestPrompts(entries: ReadonlyMap<string, Entry[]>, ownBots: { h
       out.push({
         entryId: e.id,
         botId,
-        personName: d.personName || (typeof d.person === 'string' ? d.person : '') || '',
+        personName: cardPerson(d, known),
         agent: d.agent ?? '',
         title: d.title ?? 'Use a tool',
         options: d.options ?? [],

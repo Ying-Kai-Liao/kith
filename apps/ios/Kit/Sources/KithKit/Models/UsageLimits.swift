@@ -224,7 +224,7 @@ public struct LimitCardModel: Equatable, Sendable {
         // The card says who may answer it; the waiting line stands in only for a host that doesn't (`isOwner` is wrong
         // until the computer answers, so it can't decide this on its own).
         if l.isPerson || l.isBots, d.canAnswer == false || (d.canAnswer == nil && waiting != nil) {
-            let name = botChat ? d.personName ?? personName ?? "Someone" : nil
+            let name = botChat ? PersonName.shown(d.personName, sent: personName, id: l.person) : nil
             guest = true
             heading = l.isBots ? "Monthly cap" : "Monthly limit"
             title = Spend.guestLimit(entry, name: name)
@@ -248,7 +248,7 @@ public struct LimitCardModel: Equatable, Sendable {
             left = "\(l.month), all agents, at API prices"
             footer = nil
         } else if l.isPerson {
-            let name = personName ?? d.personName ?? l.person ?? "Someone"
+            let name = PersonName.shown(personName, sent: d.personName, id: l.person)
             heading = l.isPersonAll ? "\(name) · monthly limit" : "\(name) · limit on \(l.agent)"
             title = d.title ?? "\(name) reached the monthly limit."
             left = "\(l.month) at API prices"
@@ -423,7 +423,7 @@ public enum Spend {
         if l.isBots, entry.data.canAnswer == false { return "The bots reached the \(money(l.limit)) cap for \(l.month)." }
         if l.isBots { return "Your bots reached their \(money(l.limit)) for \(l.month)." } // pronoun-ok: about bots, agents or things
         if !l.isPerson { return "\(l.agent) used its \(money(l.limit)) for \(l.month). One run is waiting." }
-        return "\(entry.data.personName ?? l.person ?? "Someone") reached the \(money(l.limit)) limit for \(l.month)."
+        return "\(PersonName.shown(entry.data.personName, id: l.person)) reached the \(money(l.limit)) limit for \(l.month)."
     }
 
     /// The answered card's one line.

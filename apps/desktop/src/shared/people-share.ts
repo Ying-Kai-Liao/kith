@@ -1,4 +1,5 @@
 import { ShareEventValues, type ShareEvent, type ShareEventAgent, type ShareLevel, type ShareSystemEvent } from './host-contract.gen.ts'
+import { calledName, ownerName, sentenceName } from './person-name.ts'
 
 /**
  * Add people and share an agent (design 2026-12-06-people-share): the words, link parsing, what a person-chat `system`
@@ -51,12 +52,25 @@ export function readContactLink(text: string, schemes: readonly string[] = ['kit
 /** The words under a code's QR and on the link a person sends. */
 export const scanLine = (name: string | null) => (name ? `Scan to add ${name} on Kith` : 'Scan to add me on Kith')
 
+/** The words for being added by someone with no name: no word for them at all. */
+const ADDED_AS_CONTACT = 'You were added as a contact'
+const nameless = (name: string) => calledName(name) === 'this person'
+
 /** The line in the other person's chat after an add: where the code came from. `via` is the adder's say-so. */
-export const addedYouLine = (name: string, via: string | null | undefined) => `${name} added you · ${via === 'scan' ? 'From your code' : 'From your link'}`
-export const youAddedLine = (name: string) => `You added ${name} · now`
+export const addedYouLine = (name: string, via: string | null | undefined) =>
+  `${nameless(name) ? ADDED_AS_CONTACT : `${name} added you`} · ${via === 'scan' ? 'From your code' : 'From your link'}`
+export const youAddedLine = (name: string) => `You added ${calledName(name)} · now`
+/** The line after a chat that was ended is open again. */
+export const addedBackLine = (name: string, byMe: boolean) =>
+  byMe ? `You added ${calledName(name)} back` : nameless(name) ? 'You were added back' : `${name} added you back`
 
 /** The fallback text of the sealed contactAdded message, for an app that doesn't know the event. */
-export const contactAddedText = (myName: string | null) => (myName ? `${myName} added you` : 'Someone added you')
+export const contactAddedText = (myName: string | null) => {
+  const said = ownerName(myName)
+  return said ? `${said} added you` : ADDED_AS_CONTACT
+}
+/** A stored fallback text that named nobody: this one's, or an older app's. It is never shown where the event is known. */
+export const namelessAddedText = (text: string) => text === ADDED_AS_CONTACT || text === 'A guest added you' || text === 'Someone added you'
 
 // ---- the sealed `system` slot ----
 
@@ -316,10 +330,10 @@ export const accountsSwitchTitle = (name: string) => `Can use ${name}'s accounts
 export const ACCOUNTS_SWITCH_SUB = 'Like Google Drive, read only'
 /** The privacy line under the switch, shown while it is on. Names no email: the owner never sees one. */
 export const accountsPrivacyLine = (name: string, agent: string, computer: string) =>
-  `${name} signs in on ${name}'s own device, read only. The sign-in is kept in your Composio account; what ${agent} reads for ${name} is saved on ${computer}. ${agent} uses it in ${name}'s chats only.`
-export const accountsChoseLine = (name: string, agent: string) => `${name} chose it for ${agent}`
+  `${sentenceName(name)} signs in on ${name}'s own device, read only. The sign-in is kept in your Composio account; what ${agent} reads for ${name} is saved on ${computer}. ${agent} uses it in ${name}'s chats only.`
+export const accountsChoseLine = (name: string, agent: string) => `${sentenceName(name)} chose it for ${agent}`
 export const turnOffTitle = (agent: string, name: string) => `Stop ${agent} using ${name}'s accounts?`
-export const turnOffBody = (agent: string, name: string, service: string) => `${agent} stops reading ${name}'s ${service} now. ${name} stays connected and sees it's off.`
+export const turnOffBody = (agent: string, name: string, service: string) => `${agent} stops reading ${name}'s ${service} now. ${sentenceName(name)} stays connected and sees it's off.`
 /** The agent row's second line on a person, when the switch is on for that share. */
 export const agentRowLine = (level: string, name: string, accountsOn: boolean) => (accountsOn ? `${level} · ${name}'s accounts` : level)
 

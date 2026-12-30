@@ -57,6 +57,21 @@ public struct InvitedRow: Hashable, Sendable, Identifiable {
 }
 
 public enum RoomPeopleLogic {
+    /// The two confirms of a group's People section. `name` is what the row shows, nil when there is none; "A guest"
+    /// reads as "this person" here, where it would pass for a name.
+    public static func removeTitle(_ name: String?, group: String) -> String { "Remove \(PersonName.mention(name ?? "")) from \(group)?" }
+
+    public static func removeMessage(_ name: String?, group: String) -> String {
+        let who = PersonName.mention(name ?? "")
+        return "\(PersonName.sentence(name ?? "")) stops seeing \(group) now. If you add \(who) again, \(who) sees only what's said from then on."
+    }
+
+    public static func cancelInviteTitle(_ name: String?) -> String { "Cancel \(PersonName.mention(name ?? ""))'s invite?" }
+
+    public static func cancelInviteMessage(_ name: String?, group: String) -> String {
+        "The link stops working. \(PersonName.sentence(name ?? "")) won't join \(group)."
+    }
+
     /// Splits a room's member ids into its Kith agents and whatever is outside (an id with no agent behind it, a bot guest).
     public static func parts(members: [String], find: (String) -> Bot?, outsideName: (String) -> String) -> (agents: [RoomAgent], outside: [String]) {
         var agents: [RoomAgent] = []
@@ -210,8 +225,9 @@ public enum RoomPeopleLogic {
     }
 
     /// The join divider's words, and the muted second line on the room's first join.
-    public static func joinLines(_ entry: Entry, firstJoin: Bool) -> [String] {
-        let name = entry.data.person?.name ?? "Someone"
+    public static func joinLines(_ entry: Entry, firstJoin: Bool, known: (String) -> String? = { _ in nil }) -> [String] {
+        let person = entry.data.person
+        let name = PersonName.shown(person?.id.flatMap(known), sent: person?.name, id: person?.id)
         if entry.data.notice == "personLeft" { return ["\(name) left"] }
         return firstJoin ? ["\(name) joined · sees from here", "Agents now answer only when @'d."] : ["\(name) joined · sees from here"]
     }
@@ -273,8 +289,7 @@ public enum MemberRoomLogic {
 
     /// The owner's name from a room of `myRooms`; "the owner" when the host sent none.
     public static func ownerName(_ room: HostContract.MyRoom?) -> String {
-        let name = room?.ownerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? ownerLabel : name
+        PersonName.usable(room?.ownerName) ?? ownerLabel
     }
 
     /// The Leave confirmation, shared by the room info page and the ••• menu.

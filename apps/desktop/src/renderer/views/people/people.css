@@ -346,3 +346,20 @@
   width: auto;
   flex: none;
 }
+
+/* Change name (the owner's own label for a person). */
+.people-name {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.people-name-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}

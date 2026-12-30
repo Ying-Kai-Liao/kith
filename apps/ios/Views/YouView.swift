@@ -74,7 +74,7 @@ struct YouView: View {
     private var sharers: [YouSharer] {
         let members = memberStores
         let inviter = members.count == 1 && chats?.ready == true
-            ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+            ? chats?.contacts.first { $0.role == .invitee }.flatMap(PersonChatNames.known) : nil
         return members.map { store in
             let names = store.roster.filter { !$0.isGroup }.map(\.name)
             // Never the computer's name: "Studio Mac's keys and browsers" is not a person.

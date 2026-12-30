@@ -8,7 +8,7 @@ enum WelcomeLogic {
     static func header(owner: String?, items: [HostContract.WelcomeItem]) -> String {
         let names = items.map(\.name)
         let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] : (names.first ?? "agents")
-        return "\(owner ?? "Someone") shared \(list) with you"
+        return "\(PersonName.usable(owner) ?? "The owner") shared \(list) with you"
     }
 
     static func tag(_ level: HostContract.WelcomeLevel) -> String { level == .work ? "Can work" : "Can ask" }
@@ -43,7 +43,7 @@ struct WelcomeCard: View {
     let isRoom: Bool
     let open: (HostContract.WelcomeItem) -> Void
 
-    private var owner: String? { welcome.ownerName }
+    private var owner: String? { PersonName.usable(welcome.ownerName) }
     private var agents: [HostContract.WelcomeItem] { welcome.items.filter { $0.kind == .agent } }
 
     var body: some View {
