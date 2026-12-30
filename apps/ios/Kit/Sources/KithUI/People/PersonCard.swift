@@ -12,7 +12,7 @@ struct PersonFaceButton: View {
     var body: some View {
         let reach = min(0, (size - 44) / 2)
         Button { card = true } label: {
-            PersonFace(name: face.name, id: face.seed, size: size, picture: model.picture(face, in: room))
+            PersonFace(name: face.name, id: face.seed, size: size, picture: model.picture(face, in: room), sky: face.sky)
                 .contentShape(Circle().inset(by: reach))
         }
         .buttonStyle(.plain)
@@ -30,10 +30,10 @@ struct PersonCardSheet: View {
 
     var body: some View {
         // The photo or role may change while the card is open.
-        let now = model.face(face.id, name: face.name, in: room)
+        let now = model.face(face.id, name: face.name, in: room, sky: face.sky)
         ScrollView {
             VStack(spacing: 6) {
-                PersonFace(name: now.name, id: now.seed, size: 132, picture: model.picture(now, in: room))
+                PersonFace(name: now.name, id: now.seed, size: 132, picture: model.picture(now, in: room), sky: now.sky)
                     .padding(.bottom, 8)
                 Text(now.name.isEmpty ? "You" : MemberRoomLogic.capitalized(now.name))
                     .font(KithFonts.inter(22, semibold: true, relativeTo: .title2))

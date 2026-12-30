@@ -1,7 +1,8 @@
 import Foundation
 
-/// The drawn face of someone with no photo (designer group-people): a sky picked by the person's key, with the first
-/// letter of their name. The Mac and web app use the same formula, so a person looks the same on every screen.
+/// The drawn face of someone with no photo (designer group-people): a piece of sky with the first letter of their name.
+/// The computer names the sky (`sky`, from their account id) so a person looks the same to everyone; without one it is
+/// picked from a seed by the same formula on every app: their account id outside a group, their key inside one.
 public enum PersonSky {
     /// The owner has no key: every app seeds them with this word.
     public static let ownerSeed = "owner"
@@ -15,7 +16,11 @@ public enum PersonSky {
         seed.utf8.reduce(0x811C_9DC5) { ($0 ^ UInt32($1)) &* 0x0100_0193 }
     }
 
-    public static func index(_ seed: String) -> Int { Int(hash(seed) % count) }
+    /// The computer's `sky` when it sent one that exists, else from the seed.
+    public static func index(_ seed: String, sky: Int? = nil) -> Int {
+        if let sky, (0..<Int(count)).contains(sky) { return sky }
+        return Int(hash(seed) % count)
+    }
 
     /// The first character of the name; nil for a stand-in ("A guest", "No name yet"), whose initial is nobody's.
     public static func letter(_ name: String) -> String? {

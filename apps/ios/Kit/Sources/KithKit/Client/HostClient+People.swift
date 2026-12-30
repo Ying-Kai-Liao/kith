@@ -7,10 +7,11 @@ public protocol InviteHost: Sendable {
 
 /// Inviting people to a computer (serve/host/src/api/people.rs). The owner-only methods answer an invited
 /// person's device with a refusal, and an older host with "unknown method" (`HostError.http(404, …)`).
-/// `people`'s answer: the invited people, and the hash of the owner's own photo (nil from a host before photos).
+/// `people`'s answer: the invited people, and the owner's own photo hash and sky (nil from a host before photos).
 public struct ListedHostPeople: Decodable, Sendable {
     public var people: [HostPerson]
     public var ownerPhoto: String?
+    public var ownerSky: Int?
 }
 
 public extension HostClient {

@@ -125,7 +125,7 @@ struct Composer: View {
         if fresh { return "Start a new chat with " + name + "…" }
         if thread != nil { return "Reply…" }
         if let tag = memberTag { return "Tell \(tag.name)…" }
-        if model.myRooms[botId] != nil { return "Message, or @ an agent" }
+        if model.myRooms[botId] != nil || (bot?.isGroup == true && model.hasPeople(botId)) { return "Message, or @ an agent" }
         if bot?.isGroup == true { return "Message everyone · @ to ask one bot" }
         if followUp { return "Queue a message for \(name)" }
         return "Tell \(name)…"

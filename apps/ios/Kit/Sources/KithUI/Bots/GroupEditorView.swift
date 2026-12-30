@@ -173,11 +173,11 @@ public struct GroupEditorView: View {
                     .foregroundStyle(Palette.secondary)
                     .padding(.bottom, 4)
                 personRow("You", trailing: "Owner") {
-                    PersonFace(name: "", id: PersonSky.ownerSeed, size: 32, picture: model.picture(model.ownFace(in: group.id, name: ""), in: group.id))
+                    PersonFace(name: "", id: PersonSky.ownerSeed, size: 32, picture: model.picture(model.ownFace(in: group.id, name: ""), in: group.id), sky: model.ownerSky)
                 }
                 ForEach(members) { person in
                     personRow(person.name, trailing: person.seenLine) {
-                        PersonFace(name: person.name, id: person.seed, size: 32, picture: model.picture(model.face(person.personId, name: person.name, in: group.id), in: group.id))
+                        PersonFace(name: person.name, id: person.seed, size: 32, picture: model.picture(model.face(person.personId, name: person.name, in: group.id), in: group.id), sky: person.sky)
                     }
                 }
                 ForEach(invited) { item in

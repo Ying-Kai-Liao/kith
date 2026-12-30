@@ -237,7 +237,7 @@ public enum RoomPeopleLogic {
     public static func joinLines(_ entry: Entry, firstJoin: Bool, known: (String) -> String? = { _ in nil }) -> [String] {
         let name = noticeName(entry, known: known)
         if entry.data.notice == "personLeft" { return ["\(name) left"] }
-        return firstJoin ? ["\(name) joined · sees from here", "Agents now answer only when @'d."] : ["\(name) joined · sees from here"]
+        return firstJoin ? ["\(name) joined · sees messages from here", "Agents now answer only when @'d."] : ["\(name) joined · sees messages from here"]
     }
 
     public static func isFirstJoin(_ entry: Entry, in entries: [Entry]) -> Bool {

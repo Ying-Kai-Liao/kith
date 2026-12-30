@@ -7,7 +7,6 @@ import SwiftUI
 /// shares the agent.
 struct ShareAgentSheet: View {
     let store: BotStore
-    @Environment(AccountStore.self) private var accounts: AccountStore?
     let agent: String
     let name: String
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
@@ -188,7 +187,7 @@ struct ShareAgentSheet: View {
     }
 
     /// What seeds the face of someone in the computer's list.
-    private func seed(_ personId: String) -> String { store.roomPeopleList.first { $0.personId == personId }?.seed ?? personId }
+    private func seed(_ personId: String) -> String { store.roomPeopleList.first { $0.personId == personId }?.accountSeed ?? personId }
 
     private func sharePage(_ person: SharingPerson) -> some View {
         let share = holders.first { $0.person.id == person.id }?.share
@@ -271,7 +270,7 @@ struct ShareAgentSheet: View {
             guest.error = nil
         } label: {
             VStack(spacing: 4) {
-                PersonFace(name: who, id: accounts?.drawnSeed(userId: contact.other.userId, else: id) ?? contact.other.userId, size: 52)
+                PersonFace(name: who, id: contact.other.userId, size: 52)
                     .overlay(Circle().strokeBorder(Palette.ink, lineWidth: on ? 2.5 : 0).padding(-3))
                     .overlay(alignment: .bottomTrailing) {
                         if on {

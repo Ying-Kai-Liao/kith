@@ -73,14 +73,17 @@ struct MemberRoomInfoView: View {
                     people
                     Text("AGENTS").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
                     VStack(spacing: 0) {
-                        ForEach(room.map(MemberRoomLogic.agentNames) ?? [], id: \.self) { agent in
-                            HStack {
-                                Text(agent).kithText(.agentName).foregroundStyle(Palette.ink)
+                        ForEach(model.groupAgents(roomId)) { agent in
+                            let look = model.agentLook(agent.id, in: roomId)
+                            HStack(spacing: 14) {
+                                PersonChatAgentFace(agent: agent.id, name: agent.name, size: 32, source: look.source, color: look.color)
+                                    .accessibilityHidden(true)
+                                Text(agent.name).kithText(.agentName).foregroundStyle(Palette.ink)
                                 Spacer()
                                 Text("Answers when @'d").kithText(.secondary).foregroundStyle(Palette.muted)
                             }
                             .padding(.horizontal, 14).frame(minHeight: 56)
-                            if agent != room.map(MemberRoomLogic.agentNames)?.last { Divider().padding(.leading, 14) }
+                            if agent.id != model.groupAgents(roomId).last?.id { Divider().padding(.leading, 14) }
                         }
                     }
                     .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))

@@ -315,6 +315,7 @@ extension BotStore {
         roomStays = [:]
         roomPeopleList = []
         ownerPhoto = nil
+        ownerSky = nil
         photos.wipe()
         bots = [:]
         entries.transform { $0.filter { $0.id.hasPrefix("local-") } }

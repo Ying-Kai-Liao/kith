@@ -18,7 +18,7 @@ struct PersonMessageRow: View {
     var body: some View {
         let parts = ReplyQuote.split(entry.data.text ?? "")
         let hasText = !(entry.data.text ?? "").isEmpty
-        let face = model.face(person.id, name: person.name, in: entry.botId)
+        let face = model.face(person.id, name: person.name, in: entry.botId, sky: person.sky)
         HStack(alignment: .top, spacing: 8) {
             // Later messages of a run keep the face's column empty.
             if groupStart {

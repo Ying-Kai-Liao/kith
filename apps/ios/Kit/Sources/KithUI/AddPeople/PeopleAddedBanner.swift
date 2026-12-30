@@ -17,7 +17,7 @@ public struct PeopleAddedBanner: View {
         ZStack {
             if let banner = chats?.addedBanner {
                 HStack(spacing: 10) {
-                    SkyPatch(id: banner.contactId, size: 36)
+                    PersonFace(name: banner.name, id: chats?.contact(banner.contactId)?.other.userId ?? banner.contactId, size: 36)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(PersonChatWords.bannerTitle(banner.name)).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Palette.ink)
                         Text("You can message each other now").font(.system(size: 12.5)).foregroundStyle(Palette.muted)

@@ -601,7 +601,7 @@ private struct YouGlance: View {
         if !people.isEmpty {
             HStack(spacing: -8) {
                 ForEach(recent.prefix(3)) { person in
-                    PersonFace(name: person.name, id: person.seed, size: 32)
+                    PersonFace(name: person.name, id: person.accountSeed, size: 32, sky: person.sky)
                         .padding(2)
                         .background(Circle().fill(Palette.background))
                 }

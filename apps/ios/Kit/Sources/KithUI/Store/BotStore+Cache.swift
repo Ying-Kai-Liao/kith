@@ -18,6 +18,7 @@ extension BotStore {
         /// The owner's people and who is in which group, for faces and their names offline. Nil for an invited person and in an older cache.
         var people: [HostPerson]?
         var ownerPhoto: String?
+        var ownerSky: Int?
         var stays: [String: [RoomStay]]?
     }
 
@@ -89,6 +90,7 @@ extension BotStore {
         if roomPeopleList.isEmpty {
             roomPeopleList = loaded.cache.people ?? []
             ownerPhoto = loaded.cache.ownerPhoto
+            ownerSky = loaded.cache.ownerSky
         }
         roomStays = (loaded.cache.stays ?? [:]).merging(roomStays) { _, live in live }
         var merged = loaded.entries
@@ -179,6 +181,6 @@ extension BotStore {
         }
         // Queued ahead of this snapshot's write, after any file write it depends on.
         sweepUnsentFiles(keeping: kept)
-        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted(), people: isOwner && !roomPeopleList.isEmpty ? roomPeopleList : nil, ownerPhoto: isOwner ? ownerPhoto : nil, stays: isOwner && !roomStays.isEmpty ? roomStays : nil)
+        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted(), people: isOwner && !roomPeopleList.isEmpty ? roomPeopleList : nil, ownerPhoto: isOwner ? ownerPhoto : nil, ownerSky: isOwner ? ownerSky : nil, stays: isOwner && !roomStays.isEmpty ? roomStays : nil)
     }
 }

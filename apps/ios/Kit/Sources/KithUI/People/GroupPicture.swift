@@ -32,7 +32,7 @@ struct GroupPicture: View {
     @ViewBuilder private func tile(_ tile: GroupTile, size: CGFloat) -> some View {
         switch tile {
         case let .person(face, picture):
-            PersonFace(name: face.name, id: face.seed, size: size, picture: picture)
+            PersonFace(name: face.name, id: face.seed, size: size, picture: picture, sky: face.sky)
         case let .agent(face):
             BotAvatar(portrait: face.portrait, color: face.color, id: face.id, size: size * 0.8, state: .idle, showsBadge: false)
                 .frame(width: size, height: size)
@@ -47,8 +47,12 @@ extension BotStore {
     func groupTiles(_ group: Bot) -> [GroupTile]? {
         let people = groupFaces(group.id)
         guard !people.isEmpty else { return nil }
-        let tiles = people.map { GroupTile.person($0, picture($0, in: group.id)) }
-            + members(of: group).map { GroupTile.agent(CrewFace(bot: $0)) }
+        // An invited person has no bots for the owner's agents: the room lists them.
+        let agents = myRooms[group.id] == nil ? members(of: group).map(CrewFace.init(bot:)) : groupAgents(group.id).map { agent in
+            let look = agentLook(agent.id, in: group.id)
+            return CrewFace(portrait: CrewAvatar.asset(source: look.source, id: agent.id, name: agent.name, isGroup: false), color: look.color, id: agent.id)
+        }
+        let tiles = people.map { GroupTile.person($0, picture($0, in: group.id)) } + agents.map { GroupTile.agent($0) }
         return Array(tiles.prefix(2))
     }
 }

@@ -280,6 +280,8 @@ public struct EntrySender: Codable, Hashable, Sendable {
     public var speaker: String?
     /// `grok`, `other` or one this version doesn't know; picks the bot's face. Nil from an older host.
     public var provider: String?
+    /// The sky of their drawn face (see `PersonSky`), so someone who has left is still drawn. Nil from an older host.
+    public var sky: Int?
 }
 
 /// What an edge card's options grant: a host (`domains`) or a helper (`helpers`), and the job it is part of when the

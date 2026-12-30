@@ -28,7 +28,6 @@ public struct PersonChatView: View {
     @State private var flashing: String?
     @State private var flashOn = false
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(AccountStore.self) private var accounts: AccountStore?
 
     /// An agent whose face or name was tapped.
     private struct AgentTarget: Identifiable {
@@ -53,7 +52,7 @@ public struct PersonChatView: View {
     }
 
     private var contact: Contact? { store.contact(contactId) }
-    private var faceSeed: String { accounts?.drawnSeed(userId: contact?.other.userId, else: contactId) ?? contact?.other.userId ?? contactId }
+    private var faceSeed: String { contact?.other.userId ?? contactId }
     private var name: String { contact.map(PersonChatNames.display) ?? "" }
     private var items: [PersonChatItem] { store.items(contactId) }
     /// This account owns agents to share and @: the gate for every share entry, whoever added whom.

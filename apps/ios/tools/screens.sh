@@ -173,6 +173,7 @@ modes=(
   "demo-invitee-group-people|-kithDemoScreens invitee-group-people"
   "demo-invitee-group-people-info|-kithDemoScreens invitee-group-people-info"
   "demo-invitee-group-people-card|-kithDemoScreens invitee-group-people-card"
+  "demo-invitee-group-people-list|-kithDemoScreens invitee-group-people-list"
   "demo-asks-key|-kithDemoScreens asks-key"
   "demo-asks-chat|-kithDemoScreens asks-chat"
   "demo-task-owner|-kithDemoScreens task-owner"

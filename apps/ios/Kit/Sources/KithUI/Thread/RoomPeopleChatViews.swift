@@ -1,7 +1,7 @@
 import KithKit
 import SwiftUI
 
-/// "Ben joined · sees from here" (the first join adds the rule line), "Ben left": a quiet centred line with their face.
+/// "Ben joined · sees messages from here" (the first join adds the rule line), "Ben left": a quiet centred line with their face.
 struct PersonLine: View {
     let entry: Entry
     @Environment(BotStore.self) private var model

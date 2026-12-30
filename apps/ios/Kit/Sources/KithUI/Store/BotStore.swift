@@ -175,6 +175,7 @@ public final class BotStore {
     public internal(set) var roomPeopleList: [HostPerson] = []
     /// The hash of the owner's own photo, from `people` (the owner's app only).
     var ownerPhoto: String?
+    var ownerSky: Int?
     @ObservationIgnored var facePhotos: PersonPhotos?
     /// Counts `resync`s: the open chat reads its lines again on each, for names that changed (`rereadHistory`).
     public internal(set) var nameChanges = 0

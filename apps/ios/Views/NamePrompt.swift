@@ -60,7 +60,7 @@ struct NamePrompt: ViewModifier {
         let room = app.accounts.memberComputers.compactMap { app.accounts.store(for: $0)?.myRooms.values.first }.first
         let owner = PersonName.usable(room?.ownerName)
         return NameStepView(subtitle: NameStepWords.subtitle(owner: owner, room: room?.name), button: "Save",
-                            footer: NameStepWords.email(owner: owner), photo: account.ownPhotoURL,
+                            footer: NameStepWords.email(owner: owner), photo: account.ownPhotoURL, seed: account.userID ?? "you",
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }

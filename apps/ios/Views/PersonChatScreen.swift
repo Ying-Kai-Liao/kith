@@ -138,9 +138,6 @@ struct PersonChatScreen: View {
 /// The side that owns no agents, looking at the one that does: who, and which devices their messages are sealed to.
 struct ContactSheet: View {
     let contact: Contact
-    @Environment(AccountStore.self) private var accounts: AccountStore?
-
-    private var seed: String { accounts?.drawnSeed(userId: contact.other.userId, else: contact.contactId) ?? contact.other.userId }
 
     private var devices: [(label: String, icon: String, added: String)] {
         let theirs = contact.directory?.devices.filter { $0.userId == contact.other.userId } ?? []
@@ -163,7 +160,7 @@ struct ContactSheet: View {
     var body: some View {
         let name = PersonChatNames.display(contact)
         InnerPage(name, root: true, thing: true) {
-            PersonFace(name: name, id: seed, size: 64)
+            PersonFace(name: name, id: contact.other.userId, size: 64)
         } context: {
             EmptyView()
         } content: {

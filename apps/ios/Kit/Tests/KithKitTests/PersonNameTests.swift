@@ -45,8 +45,10 @@ import Testing
 }
 
 @Test func theNameStepSaysWhoSeesTheName() {
-    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu") == "Rowan and the others in Spring menu see your name and photo next to your messages.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu") == "Everyone in Spring menu sees your name and photo.")
     #expect(NameStepWords.email(owner: "Rowan") == "Rowan also sees your email. Nobody else here does.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: nil) == "Rowan sees your name and photo.")
+    #expect(NameStepWords.subtitle(owner: nil, room: nil) == "The people you chat with see your name and photo.")
     #expect(NameStepWords.join(room: nil) == "Join")
 }
 

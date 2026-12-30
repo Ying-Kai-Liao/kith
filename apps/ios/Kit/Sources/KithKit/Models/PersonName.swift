@@ -61,9 +61,10 @@ public enum NameStepWords {
     public static let field = "First and last name"
     public static let failed = "Couldn't save your name. Check your connection and try again."
 
+    /// Who will see the name and photo: the group when it is known, else its owner, else whoever is chatted with.
     public static func subtitle(owner: String?, room: String?) -> String {
-        let who = owner ?? "The owner"
-        return room.map { "\(who) and the others in \($0) see your name and photo next to your messages." } ?? "\(who) sees your name and photo next to your messages."
+        if let room { return "Everyone in \(room) sees your name and photo." }
+        return owner.map { "\($0) sees your name and photo." } ?? "The people you chat with see your name and photo."
     }
 
     public static func join(room: String?) -> String { room.map { "Join \($0)" } ?? "Join" }

@@ -234,9 +234,8 @@ struct InviteSeesLine: View {
     private var line: String {
         let who = owner ?? "The person who invited you"
         // A group shows your name and photo to everyone in it; your email stays between you and who invited you.
-        return items.contains { $0.kind == .room }
-            ? "The group sees your name and photo. \(who) also sees your email. Kith never sees your password."
-            : "\(who) sees your name and email. Kith never sees your password."
+        guard let room = items.first(where: { $0.kind == .room })?.name else { return "\(who) sees your name and email. Kith never sees your password." }
+        return "Everyone in \(room) sees your name and photo. \(owner ?? "The owner") also sees your email. Kith never sees your password."
     }
 
     var body: some View {

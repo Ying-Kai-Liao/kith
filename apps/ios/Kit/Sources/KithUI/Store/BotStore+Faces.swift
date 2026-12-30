@@ -20,10 +20,12 @@ extension BotStore {
         myRooms[room] != nil || (roomStays[room] ?? []).contains { $0.leftGen == nil }
     }
 
-    /// A person in a group room. `id` is what the line says: `owner`, a key (an invited person's app) or a person id (the owner's).
-    func face(_ id: String, name: String, in room: String) -> RoomFace {
-        if let mine = myRooms[room] { return RoomFaces.member(mine, id: id, name: name) }
-        return RoomFaces.owner(id: id, name: name, people: roomPeopleList, stays: roomStays[room] ?? [], ownerPhoto: ownerPhoto)
+    /// A person in a group room. `id` is what the line says: `owner`, a key (an invited person's app) or a person id (the
+    /// owner's). `sky` is the one sent with their message.
+    func face(_ id: String, name: String, in room: String, sky: Int? = nil) -> RoomFace {
+        if let mine = myRooms[room] { return RoomFaces.member(mine, id: id, name: name, sent: sky) }
+        return RoomFaces.owner(id: id, name: name, people: roomPeopleList, stays: roomStays[room] ?? [], ownerPhoto: ownerPhoto,
+                               ownerSky: ownerSky, sent: sky)
     }
 
     /// The group's people without yourself: the ones its picture and header show.
@@ -59,16 +61,17 @@ extension BotStore {
     func setPeople(_ list: ListedHostPeople) {
         roomPeopleList = list.people
         ownerPhoto = list.ownerPhoto
+        ownerSky = list.ownerSky
         photos.keep(only: RoomFaces.hashes(people: list.people, ownerPhoto: list.ownerPhoto))
         scheduleSave()
     }
 }
 
-extension AccountStore {
-    /// What seeds the face of someone in a one-to-one chat: their key when a computer of yours lists them, else their
-    /// account id, else (no contact yet) the chat's own id.
-    public func drawnSeed(userId: String?, else id: String) -> String {
-        guard let userId else { return id }
-        return stores.values.lazy.compactMap { store in store.roomPeopleList.first { $0.userId == userId }?.key }.first ?? userId
+extension BotStore {
+    /// How an invited person's app draws one of her room's agents: what the computer says it looks like, else her own bot's
+    /// look, else the picture picked from its name.
+    func agentLook(_ agent: String, in room: String) -> (source: String?, color: String) {
+        if let avatar = myRooms[room]?.agentList?.first(where: { $0.id == agent })?.avatar { return (avatar.source, avatar.color) }
+        return (bots[agent]?.avatarSource, bots[agent]?.avatarColor ?? "")
     }
 }

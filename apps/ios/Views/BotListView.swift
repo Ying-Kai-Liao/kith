@@ -494,7 +494,7 @@ struct BotListView: View {
 
     /// What seeds the face of a chat's person.
     private func seed(_ chat: PersonChatRow) -> String {
-        accounts.drawnSeed(userId: chats?.contacts.first { $0.contactId == chat.contactId }?.other.userId, else: chat.contactId)
+        chats?.contacts.first { $0.contactId == chat.contactId }?.other.userId ?? chat.contactId
     }
 
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {

@@ -60,7 +60,7 @@ struct RoomPeopleSection: View {
                             if showEarlier {
                                 ForEach(gone) { person in
                                     PageRow(title: person.name, subtitle: "", trailing: .pill("Add back") { openAdd(PersonPreset(personId: person.personId)) }) {
-                                        PersonFace(name: person.name, id: person.seed, size: 46)
+                                        PersonFace(name: person.name, id: person.seed, size: 46, sky: person.sky)
                                     }
                                 }
                             }
@@ -235,7 +235,7 @@ struct AddPersonSheet: View {
             : !r.accepted ? "Hasn't accepted the invite yet · sees \(group.name) once \(r.person.name) does" : "Has \(RoomPeopleLogic.joined(agents.map(\.name)))"
         return Button { pick = pick == r.id ? nil : r.id } label: {
             HStack(spacing: 14) {
-                PersonFace(name: r.person.name, id: r.person.seed, size: 40)
+                PersonFace(name: r.person.name, id: r.person.seed, size: 40, sky: r.person.sky)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.person.name).kithText(.topBar).foregroundStyle(Palette.ink).lineLimit(1)
                     Text(detail).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)

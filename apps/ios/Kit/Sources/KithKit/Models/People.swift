@@ -87,12 +87,16 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     public var key: String?
     /// The hash of their profile photo (`roomPhoto`). Nil when the computer holds none it would give.
     public var photo: String?
+    /// Which sky their drawn face is, 0 to 7, the same for everyone. Nil from a host that doesn't know their account.
+    public var sky: Int?
     public var id: String { personId }
-    /// What seeds their drawn face.
+    /// What seeds their drawn face in a group when the host names no sky.
     public var seed: String { key ?? userId ?? personId }
+    /// The same outside a group: their account id.
+    public var accountSeed: String { userId ?? seed }
 
     public init(personId: String, name: String, agents: [String: InviteRole] = [:], everyoneAgents: [String: InviteRole] = [:], projects: [String] = [], groupProjects: [HostGroupProject] = [],
-                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil, typedName: String? = nil, key: String? = nil, photo: String? = nil) {
+                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil, typedName: String? = nil, key: String? = nil, photo: String? = nil, sky: Int? = nil) {
         self.personId = personId
         self.name = name
         self.agents = agents
@@ -108,9 +112,10 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         self.typedName = typedName
         self.key = key
         self.photo = photo
+        self.sky = sky
     }
 
-    private enum CodingKeys: String, CodingKey { case typedName, personId, name, agents, everyoneAgents, projects, groupProjects, joined, openInvites, devices, autoBots, revoked, userId, key, photo }
+    private enum CodingKeys: String, CodingKey { case typedName, personId, name, agents, everyoneAgents, projects, groupProjects, joined, openInvites, devices, autoBots, revoked, userId, key, photo, sky }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -130,6 +135,7 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         userId = try c.decodeIfPresent(String.self, forKey: .userId)
         key = try c.decodeIfPresent(String.self, forKey: .key)
         photo = try c.decodeIfPresent(String.self, forKey: .photo)
+        sky = try c.decodeIfPresent(Int.self, forKey: .sky)
     }
 
     /// The most recent time any of their devices was seen.

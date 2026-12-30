@@ -15,6 +15,28 @@ import UniformTypeIdentifiers
     }
 }
 
+/// Outside a group the seed is the account id; the computer names the same skies.
+@Test func theSkyOfAnAccountIsTheSameEverywhere() {
+    for (id, sky) in [("user_owner", 2), ("user_ines", 0), ("user_sam", 6), ("user_ann", 6), ("user_callum", 1)] {
+        #expect(PersonSky.index(id) == sky)
+    }
+    #expect(PersonSky.index("user_sam", sky: 3) == 3)
+    for outside in [-1, 8] { #expect(PersonSky.index("user_sam", sky: outside) == 6) }
+}
+
+@Test func theNamedSkyComesFirstAndTheSentOneOutlivesTheMember() {
+    var listed = room
+    listed.members?[1].sky = 5
+    listed.members?[0].sky = 2
+    #expect(RoomFaces.member(listed, id: "p_1", name: "Ines", sent: 7).sky == 5)
+    #expect(RoomFaces.member(listed, id: "owner", name: "Rowan").sky == 2)
+    #expect(RoomFaces.member(listed, id: "p_9", name: "Old", sent: 7).sky == 7)
+    let people = [HostPerson(personId: "ines", name: "Ines", sky: 4)]
+    #expect(RoomFaces.owner(id: "ines", name: "Ines", people: people, stays: [], ownerPhoto: nil, sent: 1).sky == 4)
+    #expect(RoomFaces.owner(id: "gone", name: "Old", people: people, stays: [], ownerPhoto: nil, sent: 1).sky == 1)
+    #expect(RoomFaces.owner(id: "owner", name: "Rowan", people: people, stays: [], ownerPhoto: nil, ownerSky: 3).sky == 3)
+}
+
 @Test func theLetterIsOfARealNameOnly() {
     #expect(PersonSky.letter("ines") == "I")
     #expect(PersonSky.letter("林美") == "林")

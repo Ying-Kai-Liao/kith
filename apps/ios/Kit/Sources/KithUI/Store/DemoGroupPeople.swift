@@ -4,7 +4,7 @@ import UIKit
 
 /// The `*-group-people*` and `room-people*` demos: a group whose people have photos, one without, and a Chinese name
 /// (designer group-people). Everyone is invented and every picture is drawn here.
-/// `invitee-group-people` (`-info`, `-card`) is an invited person's app; `room-people` (`-info`, `-list`) the owner's.
+/// `invitee-group-people` (`-info`, `-card`, `-list`) is an invited person's app; `room-people` (`-info`, `-list`) the owner's.
 extension DemoScreens {
     static var isGroupPeople: Bool { name?.hasPrefix("invitee-group-people") == true || name?.hasPrefix("room-people") == true }
 }

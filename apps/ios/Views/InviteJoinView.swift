@@ -207,7 +207,7 @@ struct InviteJoinView: View {
         let room = model.preview.preview?.items.first { $0.kind == .room }?.name
         let inviter = owner == "the owner" ? nil : owner
         return NameStepView(subtitle: NameStepWords.subtitle(owner: inviter, room: room), button: NameStepWords.join(room: room),
-                            footer: NameStepWords.email(owner: inviter), photo: account.ownPhotoURL,
+                            footer: NameStepWords.email(owner: inviter), photo: account.ownPhotoURL, seed: account.userID ?? "you",
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }
