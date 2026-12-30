@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "83a57783ef099d4c2e53d45772860b72913fbeab08712158e7982b052a688a78"
+    public static let sha256 = "8cfc9b13af536ecc84dc74c615b9de2900143e23c837a8bbdc5999e07a3672b2"
 }
 
 extension HostContract {
@@ -1543,6 +1543,17 @@ extension HostContract {
         }
     }
 
+    /// A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url without padding, at most 100 KB. The bytes may carry an EXIF block with only the orientation: draw it honouring that tag.
+    public struct RoomPhoto: Codable, Hashable, Sendable {
+        public var type: String
+        public var data: String
+
+        public init(type: String, data: String) {
+            self.type = type
+            self.data = data
+        }
+    }
+
     /// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
     public struct MyRoomAgent: Codable, Hashable, Sendable {
         public var id: String
@@ -1556,18 +1567,20 @@ extension HostContract {
         }
     }
 
-    /// One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. No id, contact, grant or agent of theirs. Someone set aside is not listed.
+    /// One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. No id, contact, grant or agent of theirs. Someone set aside is not listed.
     public struct MyRoomMember: Codable, Hashable, Sendable {
         public var name: String
         public var owner: Bool
         public var you: Bool
         public var key: String?
+        public var photo: String?
 
-        public init(name: String, owner: Bool, you: Bool, key: String? = nil) {
+        public init(name: String, owner: Bool, you: Bool, key: String? = nil, photo: String? = nil) {
             self.name = name
             self.owner = owner
             self.you = you
             self.key = key
+            self.photo = photo
         }
     }
 
@@ -2668,7 +2681,7 @@ extension HostContract {
         }
     }
 
-    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise).
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key and photo are present together when this computer holds a profile photo of theirs and they are not revoked: photo is its hash, and roomPhoto with a room they sit in and this key gives the bytes.
     public struct ListedPerson: Codable, Hashable, Sendable {
         public var personId: String
         public var name: String
@@ -2686,8 +2699,10 @@ extension HostContract {
         public var undoNote: String?
         public var contact: PersonContact?
         public var typedName: String?
+        public var key: String?
+        public var photo: String?
 
-        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil, typedName: String? = nil) {
+        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil, typedName: String? = nil, key: String? = nil, photo: String? = nil) {
             self.personId = personId
             self.name = name
             self.agents = agents
@@ -2704,6 +2719,8 @@ extension HostContract {
             self.undoNote = undoNote
             self.contact = contact
             self.typedName = typedName
+            self.key = key
+            self.photo = photo
         }
     }
 
@@ -3760,6 +3777,17 @@ extension HostContract {
         }
     }
 
+    /// What `roomPhoto` takes.
+    public struct RoomPhotoParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var key: String?
+
+        public init(room: String, key: String? = nil) {
+            self.room = room
+            self.key = key
+        }
+    }
+
     /// What `leaveRoom` takes.
     public struct LeaveRoomParams: Codable, Hashable, Sendable {
         public var room: String
@@ -4348,6 +4376,7 @@ extension HostContract {
         case hostHealth
         case agentRules
         case myRooms
+        case roomPhoto
         case leaveRoom
         case addRoomAgent
         case removeRoomAgent
@@ -4403,7 +4432,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .setPersonName, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .connectStart, .connectFields, .connectCheck, .projectPage, .projectFiles, .projectFileRead, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts, .guestRoutines, .setGuestRoutines, .setRoomRole, .roomRoles, .roomRoutines, .roomRoutineSave, .roomRoutine, .roomRoutineRuns]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .retrySend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .retrySend, .markRead, .stop, .registerDevice, .unregisterDevice, .upload, .readUpload, .readFile, .catchUp, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .roomPhoto, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -4485,6 +4514,7 @@ extension HostContract {
         case "RoomPersonChange": _ = try d.decode(RoomPersonChange.self, from: data)
         case "WelcomeItem": _ = try d.decode(WelcomeItem.self, from: data)
         case "Welcome": _ = try d.decode(Welcome.self, from: data)
+        case "RoomPhoto": _ = try d.decode(RoomPhoto.self, from: data)
         case "MyRoomAgent": _ = try d.decode(MyRoomAgent.self, from: data)
         case "MyRoomMember": _ = try d.decode(MyRoomMember.self, from: data)
         case "MyRoom": _ = try d.decode(MyRoom.self, from: data)
@@ -4644,6 +4674,7 @@ extension HostContract {
         case "HostHealthParams": _ = try d.decode(HostHealthParams.self, from: data)
         case "AgentRulesParams": _ = try d.decode(AgentRulesParams.self, from: data)
         case "MyRoomsParams": _ = try d.decode(MyRoomsParams.self, from: data)
+        case "RoomPhotoParams": _ = try d.decode(RoomPhotoParams.self, from: data)
         case "LeaveRoomParams": _ = try d.decode(LeaveRoomParams.self, from: data)
         case "AddRoomAgentParams": _ = try d.decode(AddRoomAgentParams.self, from: data)
         case "RemoveRoomAgentParams": _ = try d.decode(RemoveRoomAgentParams.self, from: data)

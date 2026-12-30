@@ -113,6 +113,8 @@ impl Store {
             [person],
         )?;
         c.execute("DELETE FROM invite_made WHERE person_id = ?1", [person])?;
+        // Both callers are a removal; a revoke keeps the photo for its undo.
+        c.execute("DELETE FROM person_photos WHERE person = ?1", [person])?;
         for table in ["suspended_devices", "suspended_memberships", "suspended_invites"] {
             c.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }

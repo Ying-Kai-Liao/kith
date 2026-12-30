@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '83a57783ef099d4c2e53d45772860b72913fbeab08712158e7982b052a688a78'
+export const CONTRACT_SHA256 = '8cfc9b13af536ecc84dc74c615b9de2900143e23c837a8bbdc5999e07a3672b2'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -762,6 +762,12 @@ export interface Welcome {
   starters: string[]
 }
 
+/** A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url without padding, at most 100 KB. The bytes may carry an EXIF block with only the orientation: draw it honouring that tag. */
+export interface RoomPhoto {
+  type: string
+  data: string
+}
+
 /** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot. */
 export interface MyRoomAgent {
   id: string
@@ -769,12 +775,13 @@ export interface MyRoomAgent {
   addedBy?: string | null
 }
 
-/** One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. No id, contact, grant or agent of theirs. Someone set aside is not listed. */
+/** One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. No id, contact, grant or agent of theirs. Someone set aside is not listed. */
 export interface MyRoomMember {
   name: string
   owner: boolean
   you: boolean
   key?: string | null
+  photo?: string | null
 }
 
 /** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). */
@@ -1358,7 +1365,7 @@ export interface PersonDevice {
   connected: boolean
 }
 
-/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). */
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key and photo are present together when this computer holds a profile photo of theirs and they are not revoked: photo is its hash, and roomPhoto with a room they sit in and this key gives the bytes. */
 export interface ListedPerson {
   personId: string
   name: string
@@ -1376,6 +1383,8 @@ export interface ListedPerson {
   undoNote?: string | null
   contact?: PersonContact | null
   typedName?: string | null
+  key?: string | null
+  photo?: string | null
 }
 
 /** One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it. */
@@ -1944,6 +1953,12 @@ export interface AgentRulesParams {
 /** What `myRooms` takes. */
 export type MyRoomsParams = Record<string, never>
 
+/** What `roomPhoto` takes. */
+export interface RoomPhotoParams {
+  room: string
+  key?: string | null
+}
+
 /** What `leaveRoom` takes. */
 export interface LeaveRoomParams {
   room: string
@@ -2290,6 +2305,7 @@ export interface Types {
   RoomPersonChange: RoomPersonChange
   WelcomeItem: WelcomeItem
   Welcome: Welcome
+  RoomPhoto: RoomPhoto
   MyRoomAgent: MyRoomAgent
   MyRoomMember: MyRoomMember
   MyRoom: MyRoom
@@ -2449,6 +2465,7 @@ export interface Types {
   HostHealthParams: HostHealthParams
   AgentRulesParams: AgentRulesParams
   MyRoomsParams: MyRoomsParams
+  RoomPhotoParams: RoomPhotoParams
   LeaveRoomParams: LeaveRoomParams
   AddRoomAgentParams: AddRoomAgentParams
   RemoveRoomAgentParams: RemoveRoomAgentParams
@@ -2588,6 +2605,7 @@ export const METHODS = {
   hostHealth: { who: ['owner'], params: 'HostHealthParams', result: 'HostHealth' },
   agentRules: { who: ['owner'], params: 'AgentRulesParams', result: 'AgentRules' },
   myRooms: { who: ['member'], params: 'MyRoomsParams', result: 'MyRooms' },
+  roomPhoto: { who: ['member'], params: 'RoomPhotoParams', result: 'RoomPhoto' },
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
   addRoomAgent: { who: ['member'], params: 'AddRoomAgentParams', result: 'RoomAgentChange' },
   removeRoomAgent: { who: ['member'], params: 'RemoveRoomAgentParams', result: 'RoomAgentChange' },
@@ -2708,6 +2726,7 @@ export interface Params {
   hostHealth: HostHealthParams
   agentRules: AgentRulesParams
   myRooms: MyRoomsParams
+  roomPhoto: RoomPhotoParams
   leaveRoom: LeaveRoomParams
   addRoomAgent: AddRoomAgentParams
   removeRoomAgent: RemoveRoomAgentParams
@@ -2827,6 +2846,7 @@ export interface Results {
   hostHealth: HostHealth
   agentRules: AgentRules
   myRooms: MyRooms
+  roomPhoto: RoomPhoto
   leaveRoom: RoomLeft
   addRoomAgent: RoomAgentChange
   removeRoomAgent: RoomAgentChange
@@ -2882,7 +2902,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'setPersonName', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'projectFiles', 'projectFileRead', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'guestRoutines', 'setGuestRoutines', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'retrySend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'retrySend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'roomPhoto', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -3009,8 +3029,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomPersonChange: { fields: { gen: 'int', changed: 'bool' } },
     WelcomeItem: { fields: { kind: 'WelcomeKind', id: 'string', name: 'string', level: 'WelcomeLevel', line: 'string' } },
     Welcome: { fields: { ownerName: 'string?', items: '[WelcomeItem]', starters: '[string]' }, mayOmit: ['ownerName'] },
+    RoomPhoto: { fields: { type: 'string', data: 'string' } },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
-    MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?' }, mayOmit: ['key'] },
+    MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?', photo: 'string?' }, mayOmit: ['key', 'photo'] },
     MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
@@ -3079,7 +3100,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatReadThrough: { fields: { readThrough: 'int' } },
     PersonContact: { fields: { userId: 'string', contactId: 'string', live: 'bool', epoch: 'int', pgen: 'int', paused: 'bool', removed: 'bool' } },
     PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
-    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?', typedName: 'string?' }, mayOmit: ['contact', 'typedName'] },
+    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?', typedName: 'string?', key: 'string?', photo: 'string?' }, mayOmit: ['contact', 'typedName', 'key', 'photo'] },
     PersonLimit: { fields: { budget: 'json', spent: 'json', month: 'string?' }, mayOmit: ['month'] },
     ListedPeople: { fields: { people: '[ListedPerson]' } },
     OwnAccount: { fields: { connector: 'string', name: 'string', state: 'OwnAccountState', email: 'string?', usedBy: '[string]' }, mayOmit: ['email'] },
@@ -3168,6 +3189,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostHealthParams: { fields: {} },
     AgentRulesParams: { fields: { agent: 'string' } },
     MyRoomsParams: { fields: {} },
+    RoomPhotoParams: { fields: { room: 'string', key: 'string?' } },
     LeaveRoomParams: { fields: { room: 'string' } },
     AddRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
     RemoveRoomAgentParams: { fields: { room: 'string', agent: 'string' } },

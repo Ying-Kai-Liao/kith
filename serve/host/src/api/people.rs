@@ -600,7 +600,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             group_projects.insert(a.id.clone(), groups);
         }
     }
-    let rows: Vec<Value> = auth
+    let mut rows: Vec<Value> = auth
         .iter()
         .filter(|a| !a.owner && a.bot_of.is_empty())
         .map(|a| {
@@ -641,6 +641,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             })
         })
         .collect();
+    crate::chat::room_photo::add_to_people(hub, &mut rows).await;
     Ok(json!({"people": rows}))
 }
 
