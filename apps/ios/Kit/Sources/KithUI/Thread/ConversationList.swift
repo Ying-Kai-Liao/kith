@@ -370,10 +370,8 @@ private struct ConversationCollection: UIViewRepresentable {
         }
 
         private func reportDistance() {
-            guard let view else { return }
-            let far = view.farFromEnd
-            // Not during SwiftUI's update of this view.
-            if far != parent?.farFromEnd { DispatchQueue.main.async { [weak self] in self?.parent?.farFromEnd = far } }
+            view?.reportDistance(shown: { [weak self] in self?.parent?.farFromEnd },
+                                 write: { [weak self] in self?.parent?.farFromEnd = $0 })
         }
 
         // MARK: scrolling
