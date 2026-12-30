@@ -37,13 +37,14 @@ private func contact(_ id: String, user: String, name: String? = nil, role: Cont
     let contacts = [contact("c1", user: "user_j", name: "Jasmine"), contact("c2", user: "user_x")]
     #expect(PersonChatMatch.contact(for: HostPerson(personId: "j", name: "jasmine"), in: contacts)?.contactId == "c1")
     #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "A guest"), in: contacts) == nil)
+    #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "No name yet"), in: contacts) == nil)
 }
 
 @Test func aDeletedAccountReadsAsOneAndAnAddressIsNeverAName() {
     var gone = contact("c1", user: "user_g", live: false)
     gone.endedBy = .system
     #expect(PersonChatNames.display(gone) == "Deleted account")
-    #expect(PersonChatNames.display(contact("c2", user: "user_x", name: "ada@example.com")) == "A guest")
+    #expect(PersonChatNames.display(contact("c2", user: "user_x", name: "ada@example.com")) == "No name yet")
     // A computer that knows no name of its own never hides the contact's.
     let nameless = HostPerson(personId: "guest-1a2b3c", name: "A guest")
     #expect(PersonChatNames.display(contact("c3", user: "user_r", name: "Robin Park"), person: nameless) == "Robin Park")
@@ -116,9 +117,42 @@ private func seen(_ at: Int64) -> [HostPersonDevice] {
 @MainActor @Test func aContactWithOnlyAnEmailHasNoName() {
     let other = ContactPerson(userId: "user_r", name: nil, email: "robin.park@example.com")
     let owner = Contact(contactId: "c", other: other, role: .invitee, epoch: 1, base: 0, live: true)
-    #expect(PersonChatNames.display(owner) == "A guest")
+    #expect(PersonChatNames.display(owner) == "No name yet")
     // The one who invited: nil, so the computer's fallback wins and never "A guest".
     #expect(PersonChatNames.known(owner) == nil)
     #expect(InviteeCrew.owner(roomOwner: nil, inviter: PersonChatNames.known(owner), computerName: "Studio Mac") == "Studio Mac")
     #expect(InviteeCrew.ownerName(roomOwner: nil, inviter: PersonChatNames.known(owner)) == nil)
+}
+
+@Test func aPlaceholderIsNeverAContactsName() {
+    let nameless = contact("c", user: "user_x")
+    for stand in ["A guest", "No name yet"] {
+        #expect(PersonChatNames.display(nameless, person: HostPerson(personId: "p", name: stand)) == "No name yet")
+        #expect(PersonChatNames.known(contact("c", user: "user_x", name: stand)) == nil)
+    }
+}
+
+@Test func aNamelessPersonReadsAsNoNameYetOnlyAsATitle() {
+    let nameless = "No name yet"
+    #expect(PersonChatWords.addedYou(nameless, via: "link") == "You were added as a contact · From your link")
+    #expect(PersonChatWords.addedYou(nameless, via: "scan") == "You were added as a contact · From your code")
+    #expect(PersonChatWords.addedYou("Ben", via: "link") == "Ben added you · From your link")
+    #expect(PersonChatWords.addedYouBack(nameless) == "You were added back")
+    #expect(PersonChatWords.addedYouBack("Ben") == "Ben added you back")
+    #expect(PersonChatWords.bannerTitle(nameless) == "New chat")
+    #expect(PersonChatWords.bannerTitle("Ben") == "Ben added you")
+    #expect(PersonChatWords.youAdded(nameless, when: "now") == "You added this person · now")
+    #expect(PersonChatWords.youAddedBack(nameless) == "You added this person back")
+    #expect(PersonChatWords.youRemoved(nameless) == "You removed this person")
+    #expect(PersonChatWords.removedYou(nameless) == "This person removed you")
+    #expect(PersonChatWords.copyStays(nameless) == "This person's copy stays with this person.")
+    #expect(PersonChatWords.message(nameless) == "Message this person")
+    #expect(PersonChatWords.youRemoved("Ben") == "You removed Ben")
+}
+
+@Test func theFallbackTextNamesNobodyItCannot() {
+    for none in [nil, "A guest", "No name yet", "ada@example.com"] {
+        #expect(PersonChatWords.contactAddedText(myName: none) == "You were added as a contact")
+    }
+    #expect(PersonChatWords.contactAddedText(myName: "Ben") == "Ben added you")
 }

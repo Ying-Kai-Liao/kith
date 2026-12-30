@@ -65,6 +65,7 @@ private func person(_ id: String, lastAt: Int64 = 0) -> CrewOrderItem {
     #expect(PersonInitial.letter(name: "  sam", id: "x") == "S")
     #expect(PersonInitial.letter(name: "", id: "maya") == "M")
     #expect(PersonInitial.letter(name: " ", id: "") == "?")
+    #expect(PersonInitial.letter(name: "No name yet", id: "maya") == "")
 }
 
 @Test func aCodeContactWithNoHostPersonIsListedUnderPeople() {

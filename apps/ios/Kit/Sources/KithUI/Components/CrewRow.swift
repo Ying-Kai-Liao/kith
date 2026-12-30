@@ -121,8 +121,10 @@ public struct CrewRow: View {
 }
 
 public enum PersonInitial {
-    /// First letter of the name, else of the id; "?" when both are empty.
+    /// First letter of the name, else of the id; "?" when both are empty. None for `PersonName.noName`: a plain face,
+    /// never the "N" of "No name yet".
     public static func letter(name: String, id: String) -> String {
+        if name == PersonName.noName { return "" }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         return (trimmed.isEmpty ? id : trimmed).first.map { String($0).uppercased() } ?? "?"
     }
