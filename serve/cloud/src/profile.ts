@@ -1,11 +1,40 @@
-// Fills accounts.name / accounts.email from Clerk's Backend API when the session token didn't carry them (Clerk's
-// default token has neither). Server-side only, at most once per account (profile_checked_at), capped per request.
-// Nothing here logs a name or an email, and nothing here throws: no secret key or a Clerk error leaves the names null.
+// Keeps accounts.name / accounts.email filled from Clerk's Backend API, since Clerk's default session token has
+// neither. Server-side only, capped per request. An account is read when it has never been, when its last answer is a day
+// old (a minute for a nameless account's own requests, common.ts), or when a user.updated webhook says it changed.
+// Clerk's newest non-empty name replaces the stored one (a blank one never erases it); an email is only ever filled in.
+// accounts.profile_checked_at: NULL never answered (only then may a token's name replace the stored one, common.ts),
+// 0 due again, NO_USER Clerk has no such user (not asked again unless a webhook names it).
+// Nothing here logs a name or an email, and nothing here throws: no secret key or a Clerk error changes nothing.
 
 import type { Env } from "./index";
 
 /** Clerk dev allows 100 Backend API requests per 10 s and web devices share that budget: keep each list small. */
 export const PROFILE_FETCH_CAP = 5;
+export const PROFILE_TTL_MS = 86_400_000;
+/** A nameless person may have just set their name in the app: their own requests ask again this soon. */
+export const PROFILE_NAMELESS_TTL_MS = 60_000;
+/**
+ * How long a read in flight keeps others off the account, well over the fetch's timeout. A failed read leaves its claim,
+ * so Clerk is not asked about one account more than once a minute while it fails.
+ */
+const CLAIM_MS = 60_000;
+const NO_USER = Number.MAX_SAFE_INTEGER;
+const NAME_MAX = 100;
+
+export const profileDue = (checkedAt: number | null, now: number, maxAge = PROFILE_TTL_MS): boolean =>
+  checkedAt === null || checkedAt <= now - maxAge;
+
+/**
+ * A name as others may see it: one line, trimmed, at most 100 characters, no control or text-direction characters.
+ * Null when nothing visible is left, or when it holds an "@": an email address is never used as a name.
+ */
+export function cleanName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const line = v.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "").trim();
+  if (/[@\uFE6B\uFF20]/.test(line)) return null;
+  const cut = Array.from(line).slice(0, NAME_MAX).join("").trim();
+  return /[^\s\p{Default_Ignorable_Code_Point}]/u.test(cut) ? cut : null;
+}
 
 export interface Profile {
   name: string | null;
@@ -23,10 +52,10 @@ interface ClerkUserBody {
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() && v.trim().length <= max ? v.trim() : null);
 
 function profileOf(b: ClerkUserBody): Profile {
-  const full = [text(b.first_name, 100), text(b.last_name, 100)].filter(Boolean).join(" ");
+  const full = [b.first_name, b.last_name].filter((p) => typeof p === "string").join(" ");
   const emails = Array.isArray(b.email_addresses) ? (b.email_addresses as { id?: unknown; email_address?: unknown }[]) : [];
   const primary = emails.find((e) => e && e.id === b.primary_email_address_id);
-  return { name: text(full, 100) ?? text(b.username, 100), email: text(primary?.email_address, 320) };
+  return { name: cleanName(full) ?? cleanName(b.username), email: text(primary?.email_address, 320) };
 }
 
 /** A profile, "none" (Clerk has no such user: final), or null (couldn't ask: try again another time). */
@@ -46,31 +75,36 @@ async function fetchProfile(env: Env, userId: string): Promise<Profile | "none" 
 }
 
 /**
- * Asks Clerk for up to PROFILE_FETCH_CAP of these accounts (active, never checked, name or email missing), stores what it
- * says without overwriting a non-null value, and marks them checked. Returns what each answered account now has.
+ * Asks Clerk for up to PROFILE_FETCH_CAP of these accounts (active and due, with no read in flight) and stores what it
+ * says. Returns what each answered account now has. Due means the last answer is `maxAge` old. `now: true` asks even when
+ * the account isn't due or another read is in flight: for a caller that waits for the answer.
  */
-export async function fillProfiles(env: Env, now: number, userIds: string[]): Promise<Map<string, Profile>> {
+export async function fillProfiles(env: Env, now: number, userIds: string[], opts: { now?: boolean; maxAge?: number } = {}): Promise<Map<string, Profile>> {
   const out = new Map<string, Profile>();
   if (!env.CLERK_SECRET_KEY) return out;
   try {
     let asked = 0;
     for (const id of new Set(userIds)) {
       if (asked >= PROFILE_FETCH_CAP) break;
-      const due = await env.DB.prepare(
-        "SELECT 1 AS due FROM accounts WHERE user_id = ? AND status = 'active' AND profile_checked_at IS NULL AND (name IS NULL OR email IS NULL)",
+      // Claimed in one statement, so two requests at once don't both ask.
+      const claim = await env.DB.prepare(
+        `UPDATE accounts SET profile_claimed_at = ?2 WHERE user_id = ?1 AND status = 'active'
+           AND (?3 OR ((profile_checked_at IS NULL OR profile_checked_at <= ?4) AND (profile_claimed_at IS NULL OR profile_claimed_at <= ?5)))
+         RETURNING profile_gen AS gen`,
       )
-        .bind(id)
-        .first();
-      if (!due) continue;
+        .bind(id, now, opts.now ? 1 : 0, now - (opts.maxAge ?? PROFILE_TTL_MS), now - CLAIM_MS)
+        .first<{ gen: number }>();
+      if (!claim) continue;
       asked++;
       const p = await fetchProfile(env, id);
       if (!p) continue;
       const got = p === "none" ? { name: null, email: null } : p;
+      // Not for an account deleted or changed (profile_gen) while Clerk was answering.
       const row = await env.DB.prepare(
-        `UPDATE accounts SET name = COALESCE(name, ?2), email = COALESCE(email, ?3), profile_checked_at = ?4
-         WHERE user_id = ?1 AND status = 'active' RETURNING name, email`,
+        `UPDATE accounts SET name = COALESCE(?2, name), email = COALESCE(email, ?3), profile_checked_at = ?4, profile_claimed_at = NULL
+         WHERE user_id = ?1 AND status = 'active' AND profile_gen = ?5 RETURNING name, email`,
       )
-        .bind(id, got.name, got.email, now)
+        .bind(id, got.name, got.email, p === "none" ? NO_USER : now, claim.gen)
         .first<Profile>();
       if (row) out.set(id, row);
     }
@@ -78,4 +112,33 @@ export async function fillProfiles(env: Env, now: number, userIds: string[]): Pr
     // A database hiccup must not fail the request that only wanted names.
   }
   return out;
+}
+
+/** Clerk says this user changed: due again, and a read already in flight may hold the old answer. */
+export async function markProfileDue(env: Env, userId: string): Promise<void> {
+  await env.DB.prepare(
+    "UPDATE accounts SET profile_checked_at = 0, profile_claimed_at = NULL, profile_gen = profile_gen + 1 WHERE user_id = ? AND status = 'active'",
+  )
+    .bind(userId)
+    .run();
+}
+
+/** The people a computer's host state names (its members, its owner's contacts) who are due, longest unread first. */
+export async function refreshHostProfiles(env: Env, now: number, computerId: string, ownerUserId: string | null): Promise<void> {
+  if (!env.CLERK_SECRET_KEY) return;
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT user_id FROM accounts WHERE status = 'active' AND (profile_checked_at IS NULL OR profile_checked_at <= ?3)
+         AND (profile_claimed_at IS NULL OR profile_claimed_at <= ?4)
+         AND user_id IN (
+           SELECT user_id FROM memberships WHERE computer_id = ?1 AND revoked_at IS NULL
+           UNION SELECT CASE WHEN user_lo = ?2 THEN user_hi ELSE user_lo END FROM contacts WHERE live = 1 AND (user_lo = ?2 OR user_hi = ?2))
+       ORDER BY profile_checked_at LIMIT ?5`,
+    )
+      .bind(computerId, ownerUserId, now - PROFILE_TTL_MS, now - CLAIM_MS, PROFILE_FETCH_CAP)
+      .all<{ user_id: string }>();
+    await fillProfiles(env, now, results.map((r) => r.user_id));
+  } catch {
+    // As above: names are never worth an error.
+  }
 }

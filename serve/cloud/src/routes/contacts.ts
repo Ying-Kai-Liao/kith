@@ -10,7 +10,7 @@
 import { b64url, concat, fromB64url, randomId, sha256, utf8, verifyEd25519 } from "../auth";
 import { ApiError, body, device, host, notify, str, user, type Ctx } from "./common";
 import type { Env } from "../index";
-import { fillProfiles } from "../profile";
+import { fillProfiles, profileDue } from "../profile";
 import { pushPersonChat, type PushTarget } from "../push";
 import type {
   Contact,
@@ -144,11 +144,11 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
   )
     .bind(userId, onlyId ?? null)
     .all<ContactRow & { other_name: string | null; other_email: string | null; other_checked: number | null; has_row: number; is_muted: number }>();
-  // Names the sign-in token never carried: ask Clerk for a few of them now (once each), the rest on later lists.
+  // Names the sign-in token never carried: ask Clerk for a few of them now, the rest on later lists.
   const filled = await fillProfiles(
     c.env,
     c.now,
-    results.filter((k) => (k.other_name === null || k.other_email === null) && k.other_checked === null).map((k) => other(k, userId)),
+    results.filter((k) => (k.other_name === null || k.other_email === null) && profileDue(k.other_checked, c.now)).map((k) => other(k, userId)),
   );
   const contacts: Contact[] = [];
   for (const k of results) {
@@ -160,7 +160,7 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
       contactId: k.contact_id,
       other: {
         userId: other(k, userId),
-        name: k.other_name ?? filled.get(other(k, userId))?.name ?? null,
+        name: filled.get(other(k, userId))?.name ?? k.other_name,
         email: showEmail ? (k.other_email ?? filled.get(other(k, userId))?.email ?? null) : null,
       },
       role: k.inviter_user_id === userId ? "inviter" : "invitee",
