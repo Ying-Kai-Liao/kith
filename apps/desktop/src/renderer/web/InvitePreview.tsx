@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import type { InviteLink } from '@shared/invite'
 import type { InvitePreviewResult } from '@shared/invite-preview'
+import { OWNER_LABEL, ownerName } from '@shared/person-name'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { GET_APP_URL, invitePageLink, itemTag, loadPreview, previewView, trustLine } from './invite-preview-logic'
@@ -49,7 +50,7 @@ export function InvitePreviewCard({ link, appLink, onContinue }: { link: InviteL
         </div>
       ) : view.kind === 'ready' ? (
         <>
-          <h1 className="web-title">{view.preview.ownerName} invited you</h1>
+          <h1 className="web-title">{ownerName(view.preview.ownerName) ?? 'The owner'} invited you</h1>
           {view.preview.note ? <p className="web-preview-note">{view.preview.note}</p> : null}
           <ul className="web-preview-items">
             {view.preview.items.map((item, n) => (
@@ -62,7 +63,7 @@ export function InvitePreviewCard({ link, appLink, onContinue }: { link: InviteL
               </li>
             ))}
           </ul>
-          <p className="web-fine">{trustLine(view.preview.ownerName)}</p>
+          <p className="web-fine">{trustLine(ownerName(view.preview.ownerName) ?? OWNER_LABEL)}</p>
         </>
       ) : (
         <>

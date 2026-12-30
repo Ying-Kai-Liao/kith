@@ -13,6 +13,7 @@ import { spaced } from '../../store/mac-list'
 
 const progress: Record<JoinStep, string> = {
   signingIn: 'Sign in to join',
+  naming: 'Your name',
   joining: 'Joining…',
   asking: 'Asking the Mac for access…',
   connecting: 'Connecting to the Mac…',

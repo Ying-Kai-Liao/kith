@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { contactName } from '@shared/person-name'
 import { ownersOwn } from '@shared/bot-guests'
 import type { Contact } from '@shared/cloud-contract.gen'
 import type { Person } from '@shared/people'
@@ -24,8 +25,6 @@ export function holdsLine(person: Person | null, agentName: (id: string) => stri
   const held = person ? Object.keys(person.agents) : []
   return held.length === 0 ? 'Chat kept, nothing shared' : `Has ${held.map(agentName).join(', ')}`
 }
-
-const nameOfContact = (c: Contact) => c.other.name?.trim() || c.other.email?.split('@')[0] || 'Contact'
 
 export interface PeopleRow {
   key: string
@@ -94,8 +93,8 @@ export function AccountShareSlot() {
       return { key: p.personId, name: p.name, userId: p.userId ?? null, line: p.revoked ? 'Removed' : holdsLine(p, agentName), onOpen: () => setOpen({ person: p, userId: p.userId ?? null, email: contact?.other.email ?? null }) }
     }),
     ...liveContacts.filter((c) => !byUser(c.other.userId)).map((c) => ({
-      key: c.contactId, name: nameOfContact(c), userId: c.other.userId, line: holdsLine(null, agentName),
-      onOpen: () => setSharing({ userId: c.other.userId, name: nameOfContact(c), email: c.other.email ?? null }),
+      key: c.contactId, name: contactName(c), userId: c.other.userId, line: holdsLine(null, agentName),
+      onOpen: () => setSharing({ userId: c.other.userId, name: contactName(c), email: c.other.email ?? null }),
     })),
   ]
   return (

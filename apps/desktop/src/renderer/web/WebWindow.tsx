@@ -19,6 +19,7 @@ import type { Unsupported } from './detect'
 import { InvitePreviewCard, useInvitePreview } from './InvitePreview'
 import { pickDoneTarget } from './invite-preview-logic'
 import { emptyAccountText, noticeFor } from './notice'
+import { NameDialogs } from '../views/account/NameDialogs'
 import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatViews'
 import { ShareOpener } from './share-open'
 import { webSession } from './session'
@@ -77,7 +78,12 @@ function Gate() {
   const [loaded, setLoaded] = useState(false)
   useEffect(() => void webSession.ready().then(() => window.kith.account.state()).then(() => setLoaded(true)), [])
   if (!loaded || !acct.isReady) return <Splash />
-  return acct.isSignedIn ? <MemberApp /> : <SignIn />
+  return acct.isSignedIn ? (
+    <>
+      <MemberApp />
+      <NameDialogs />
+    </>
+  ) : <SignIn />
 }
 
 // ---- signed out ----
@@ -122,6 +128,7 @@ function SignIn() {
 
 const progress: Record<JoinStep, string> = {
   signingIn: 'Signing in…',
+  naming: 'Your name',
   joining: 'Joining…',
   asking: 'Asking the computer for access…',
   connecting: 'Connecting…',

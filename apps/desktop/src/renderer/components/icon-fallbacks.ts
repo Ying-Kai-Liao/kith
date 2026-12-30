@@ -130,6 +130,7 @@ const map: Record<string, IconNode> = {
   network: L.Network,
   paintpalette: L.Palette,
   pencil: L.Pencil,
+  camera: L.Camera,
   person: L.User,
   'person.2': L.Users,
   'person.crop.circle': L.CircleUser,

@@ -3,7 +3,7 @@ import { inviteProof, type InviteLink } from './invite.ts'
 
 /** The invitee's side of a link, as steps the app can show. Every dependency is injected so the order is testable. */
 
-export type JoinStep = 'signingIn' | 'joining' | 'asking' | 'connecting' | 'proving' | 'done' | 'waiting' | 'failed'
+export type JoinStep = 'signingIn' | 'naming' | 'joining' | 'asking' | 'connecting' | 'proving' | 'done' | 'waiting' | 'failed'
 
 export interface JoinState {
   step: JoinStep
@@ -30,6 +30,11 @@ export interface JoinDeps {
   signedIn(): boolean
   /** Resolves once the account is signed in (the person picks Apple, Google or GitHub on the sheet). */
   waitForSignIn(): Promise<void>
+  /**
+   * Holds the join until the account has a name of its own: calls `asking` when the person has to be asked, and resolves
+   * once it is saved. Rejects when they back out. Only the app does this; the cloud never refuses for a missing name.
+   */
+  ensureName?(asking: () => void): Promise<void>
   /** POST /v1/invites/<id>/accept with `{token: h1}`. Throws `CloudFailureLike`. */
   accept(inviteId: string, h1: string): Promise<InviteAccepted>
   /** POST /v1/computers/<c>/access-requests; asking again for the same Mac must be harmless. `onCode` gets each request's six digits. */
@@ -74,8 +79,14 @@ export async function runJoin(link: InviteLink, deps: JoinDeps, report: (s: Join
     }
   }
 
-  report(state('joining', link.computerId))
   const computerId = link.computerId
+  try {
+    await deps.ensureName?.(() => report(state('naming', computerId)))
+  } catch (e) {
+    return end(failed(messageOf(e, 'Your name is needed to join.'), computerId))
+  }
+
+  report(state('joining', computerId))
   try {
     // Only h1 leaves for the cloud; the token itself stays here and goes to the Mac.
     const joined = await deps.accept(link.inviteId, await inviteProof(link.token))

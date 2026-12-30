@@ -1,5 +1,6 @@
 import { isUnsupportedHost } from '@shared/kith-info'
 import { agentsWithout } from '@shared/agent-share'
+import { shownName } from '@shared/person-name'
 import type { PersonCap } from '@shared/usage-limits'
 import type { AuditRow, CreatedInvite, PendingInvite, Person, Role } from '@shared/people'
 import type { HostClient } from '../client/host-client'
@@ -84,6 +85,13 @@ export class PeopleModel extends Observable {
     return done !== null
   }
 
+  /** Changes the name the owner sees for a person; the host's `resync` re-reads the rest. False when it failed (`error`). */
+  async rename(personId: string, name: string) {
+    if ((await this.run((c) => c.setPersonName(personId, name))) === null) return false
+    await this.load()
+    return true
+  }
+
   /** Takes one agent away from a person; they stay, with whatever else they hold. Host warnings land in `notice`. */
   async removeAgent(person: Person, agent: string) {
     const done = await this.run((c) => c.setPersonAccess(person.personId, agentsWithout(person, agent)))
@@ -94,7 +102,7 @@ export class PeopleModel extends Observable {
   }
 
   async removePerson(personId: string) {
-    const name = this.people.find((p) => p.personId === personId)?.name ?? personId
+    const name = shownName(this.people.find((p) => p.personId === personId)?.name)
     if ((await this.run((c) => c.revokePerson(personId))) === null) return
     this.removed = { personId, name }
     await this.load()

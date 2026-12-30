@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { calledName, sentenceName } from '@shared/person-name'
 import { BUDGET_PRESETS, money, personCapUsed, type PersonCap } from '@shared/usage-limits'
 import { Icon } from '../../components/Icon'
 import { ModalHeader, SheetPage } from '../../components/Overlay'
@@ -40,7 +41,7 @@ export function PersonLimitPage({ store, personId, name, cap, onBack }: { store:
   )
   return (
     <SheetPage>
-      <ModalHeader title="Monthly limit" subtitle={`${name}, across all agents`} />
+      <ModalHeader title="Monthly limit" subtitle={`${sentenceName(calledName(name))}, across all agents`} />
       <VStack gap={12} className="people-body">
         <div className="sp-presets" role="group" aria-label="Monthly limit">
           {preset(null, 'No limit')}

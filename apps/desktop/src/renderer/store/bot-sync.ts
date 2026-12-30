@@ -39,7 +39,7 @@ export class BotSync extends BotMirror {
   /** The `since` the current events connection asked for, and the per-bot floors snapshotted at its `hello`. */
   private requestedSince = 0
   private floors = new Map<string, number>()
-  private readingViews = new Map<string, { botId: string; thread: string | null }>()
+  protected readingViews = new Map<string, { botId: string; thread: string | null }>()
 
   // MARK: lifecycle
 
@@ -175,6 +175,12 @@ export class BotSync extends BotMirror {
   /** An invited person's rooms; `BotStore` reads them. */
   async refreshMyRooms(): Promise<void> {}
 
+  /**
+   * What a `resync` changes that no entry's rev says: a person's name is read at each read, never stored on a line.
+   * The restarted events already re-read an invited person's rooms; `BotStore` reads the rest.
+   */
+  protected onResync(): void {}
+
   /** Resubscribes from the current `rev` on the same link. */
   private restartEvents() {
     if (!this.client) return
@@ -262,6 +268,7 @@ export class BotSync extends BotMirror {
         break
       case 'resync':
         this.restartEvents()
+        this.onResync()
         break
       case 'undecodable':
         // Never skip past data we couldn't read: rewind once and fetch everything again.
