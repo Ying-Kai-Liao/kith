@@ -1,5 +1,6 @@
 //! Agent → client: `session/update`s, permission requests and streamed text mapped onto entries.
 
+use super::box_notice::{self, pick_by_kind};
 use super::{Actor, NoticeStyle, Seg, SegKind};
 use crate::access::{self, Ask, Request};
 use crate::agent::acp::{self, Incoming};
@@ -16,9 +17,6 @@ fn engine_tool_name(tool: &Value) -> Option<&str> {
     tool["_meta"]["claudeCode"]["toolName"].as_str().filter(|n| !n.is_empty())
 }
 
-/// Said in the chat when a box refuses a command that asked to leave the agent's folders.
-const BOX_NOTICE: &str = "This agent's sandbox keeps commands inside its own folders, so a command that asked to run outside them was refused.";
-
 /// The asks a box connection may still put on a card: an edit, which stays inside the agent's folders or is the owner's
 /// to judge. Every other kind (a command, codex's extra-permissions ask, one this list doesn't know) is an escape.
 const BOX_CARD_KINDS: [&str; 1] = ["edit"];
@@ -28,7 +26,7 @@ enum Gate {
     Card,
     /// Answered allow-once, no card.
     Allow,
-    /// Answered reject, no card: a box connection's command wanted out of the sandbox.
+    /// Answered reject, no card: a box connection's ask wanted out of the sandbox, or isn't known to stay in it.
     Escape,
 }
 
@@ -305,7 +303,7 @@ impl Actor {
     ///   ask is an escape. The profile's mode runs commands that stay inside without asking, so a command that asks
     ///   (codex-acp's `execute` kind, or its "Additional sandbox permissions" ask) wants to leave the sandbox, and a yes
     ///   would run it where it can read the key files. It is answered with the reject option, makes no card, and the chat
-    ///   hears once per turn that the box keeps commands inside the agent's folders. codex-acp's ask doesn't say how far a
+    ///   hears what was refused, each different refusal once per turn (`box_notice`). codex-acp's ask doesn't say how far a
     ///   command goes outside, so every command ask on a box connection is refused, and so is any other ask but an edit
     ///   (`BOX_CARD_KINDS`): an ask the box doesn't recognise is refused, not carded. Edits and MCP calls keep their card.
     /// - A tool of Kith's own servers that the host put on this connection, which it already scoped, is allowed once with
@@ -320,13 +318,30 @@ impl Actor {
         let tool = &params["toolCall"];
         let id = tool["toolCallId"].as_str().unwrap_or_default();
         let server = tool["rawInput"]["server"].as_str().or_else(|| self.mcp_calls.get(id).map(String::as_str));
-        let kind = tool["kind"].as_str().map(str::to_owned).or_else(|| {
-            let entry = self.hub.store.entry(self.tools.get(id)?)?;
-            entry.data["toolKind"].as_str().map(str::to_owned)
-        });
+        let kind = self.ask_kind(tool);
         let permit = [crate::agent::hq::FILES_SERVER, crate::agent::hq::PERMIT_SERVER];
         let own = if self.conn_permit.is_some() { &permit[..] } else { &permit[..1] };
         gate(self.conn_box, params, kind.as_deref(), server, own)
+    }
+
+    /// The kind of the call an ask is about: the ask's own, else the one its tool row has.
+    fn ask_kind(&self, tool: &Value) -> Option<String> {
+        tool["kind"].as_str().map(str::to_owned).or_else(|| {
+            let id = tool["toolCallId"].as_str().unwrap_or_default();
+            let entry = self.hub.store.entry(self.tools.get(id)?)?;
+            entry.data["toolKind"].as_str().map(str::to_owned)
+        })
+    }
+
+    /// Tells the chat what a box refused.
+    fn say_box_refusal(&mut self, params: &Value) {
+        let tool = &params["toolCall"];
+        let server = tool["toolCallId"].as_str().and_then(|id| self.mcp_calls.get(id)).map(String::as_str);
+        let text = box_notice::notice(params, self.ask_kind(tool).as_deref(), server, self.turn.is_some());
+        let latest = if self.turn.is_some() { 0 } else { self.hub.store.max_turn(&self.home.chat) };
+        if self.box_noted.first((self.turn, latest), &text) {
+            self.notice(&text, NoticeStyle::Info);
+        }
     }
 
     fn note_mcp_call(&mut self, tool_id: &str, server: &str) {
@@ -338,8 +353,7 @@ impl Actor {
 
     /// Answers an ask with its first option of `kind` (or cancelled when it offers none), without a card.
     async fn answer_by_kind(&self, rpc_id: Value, params: &Value, kind: &str) {
-        let pick = params["options"].as_array().and_then(|all| all.iter().find(|o| o["kind"] == kind));
-        let outcome = match pick {
+        let outcome = match pick_by_kind(params, kind) {
             Some(o) => json!({"outcome": {"outcome": "selected", "optionId": o["optionId"]}}),
             None => json!({"outcome": {"outcome": "cancelled"}}),
         };
@@ -355,10 +369,7 @@ impl Actor {
             Gate::Card => {}
             Gate::Allow => return self.answer_by_kind(rpc_id, &params, "allow_once").await,
             Gate::Escape => {
-                if self.box_noted != self.turn {
-                    self.box_noted = self.turn;
-                    self.notice(BOX_NOTICE, NoticeStyle::Info);
-                }
+                self.say_box_refusal(&params);
                 return self.answer_by_kind(rpc_id, &params, "reject_once").await;
             }
         }
