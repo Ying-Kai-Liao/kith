@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe"
+    public static let sha256 = "23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -906,7 +906,7 @@ public struct InviteSealed: Codable, Hashable, Sendable {
     }
 }
 
-/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
+/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. photos is set by the computer that made the invite, and is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.
 public struct InvitePreviewContent: Codable, Hashable, Sendable {
     public var v: Int64
     public var ownerName: String
@@ -914,14 +914,16 @@ public struct InvitePreviewContent: Codable, Hashable, Sendable {
     public var note: String?
     public var expiresAt: Int64
     public var items: [InvitePreviewLine]
+    public var photos: Bool?
 
-    public init(v: Int64, ownerName: String, computerName: String, note: String? = nil, expiresAt: Int64, items: [InvitePreviewLine]) {
+    public init(v: Int64, ownerName: String, computerName: String, note: String? = nil, expiresAt: Int64, items: [InvitePreviewLine], photos: Bool? = nil) {
         self.v = v
         self.ownerName = ownerName
         self.computerName = computerName
         self.note = note
         self.expiresAt = expiresAt
         self.items = items
+        self.photos = photos
     }
 }
 

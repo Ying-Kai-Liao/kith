@@ -94,6 +94,7 @@ pub async fn build(
         note: note.map(str::to_owned),
         expires_at,
         items,
+        photos: None,
     }
 }
 

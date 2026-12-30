@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe'
+export const CONTRACT_SHA256 = '23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -464,7 +464,7 @@ export interface InviteSealed {
   ct: string
 }
 
-/** The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. */
+/** The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. photos is set by the computer that made the invite, and is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. */
 export interface InvitePreviewContent {
   v: number
   ownerName: string
@@ -472,6 +472,7 @@ export interface InvitePreviewContent {
   note?: string | null
   expiresAt: number
   items: InvitePreviewLine[]
+  photos?: boolean | null
 }
 
 /** One thing the person is invited to: its name and a one-line description of what it does for them. */
@@ -1152,7 +1153,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Decided: { fields: { status: 'AccessState', grantId: 'string?' }, mayOmit: ['grantId'] },
     CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?', addrHash: 'string?', forUser: 'string?', madeBase: 'int?' } },
     InviteSealed: { fields: { nonce: 'string', ct: 'string' } },
-    InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]' } },
+    InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]', photos: 'bool?' }, mayOmit: ['photos'] },
     InvitePreviewLine: { fields: { kind: 'InvitePreviewKind', name: 'string', level: 'InvitePreviewLevel?', line: 'string' } },
     InvitePreviewAnswer: { fields: { state: 'InviteState', preview: 'InviteSealed?' } },
     PersonRevoke: { fields: { userId: 'string', epoch: 'int?', mode: 'PersonRevokeMode?', pgen: 'int?' } },
