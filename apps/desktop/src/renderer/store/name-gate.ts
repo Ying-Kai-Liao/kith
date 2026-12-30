@@ -1,5 +1,5 @@
 // "What's your name?": a join waits here until the account has a name of its own, and someone who joined without one is
-// offered the same dialog once per session. The dialog itself is views/account/NameDialogs.
+// offered the same dialog until they skip it. The dialog itself is views/account/NameDialogs.
 import { paths } from '@shared/cloud-contract.gen'
 import type { InviteLink } from '@shared/invite'
 import { Observable } from '../lib/observable'
@@ -10,7 +10,22 @@ const SKIPPED = 'kith.nameSkipped.'
 export class NamePrompt extends Observable {
   /** The join that waits for a name, if one does. */
   join: { link: InviteLink; done: () => void; stop: (e: Error) => void } | null = null
+  /** The account that was just read from Clerk and has no name: only for it is the later dialog shown. */
+  nameless: string | null = null
   private skipped = new Set<string>()
+
+  /**
+   * Reads the account again before the later dialog: a name added on another device ends the question, and isn't
+   * overwritten from an old state. A read that fails leaves the dialog closed this time.
+   */
+  async check(userId: string) {
+    this.nameless = null
+    this.changed()
+    const fresh = await account.refresh()
+    if (!fresh || fresh.name || account.user?.userId !== userId) return
+    this.nameless = userId
+    this.changed()
+  }
 
   ask(link: InviteLink): Promise<void> {
     this.cancel()
@@ -41,11 +56,11 @@ export class NamePrompt extends Observable {
     waiting.stop(new Error('Your name is needed to join.'))
   }
 
-  /** Kept for this window's session only, so it is asked again the next time the app opens. */
+  /** Remembered per account on this device, across restarts. */
   skip(userId: string) {
     this.skipped.add(userId)
     try {
-      sessionStorage.setItem(SKIPPED + userId, '1')
+      localStorage.setItem(SKIPPED + userId, '1')
     } catch {}
     this.changed()
   }
@@ -53,7 +68,7 @@ export class NamePrompt extends Observable {
   isSkipped(userId: string) {
     if (this.skipped.has(userId)) return true
     try {
-      return sessionStorage.getItem(SKIPPED + userId) === '1'
+      return localStorage.getItem(SKIPPED + userId) === '1'
     } catch {
       return false
     }

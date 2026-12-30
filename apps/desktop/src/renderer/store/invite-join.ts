@@ -28,6 +28,8 @@ export function appJoinDeps(link: InviteLink, waitForSignIn: () => Promise<void>
     ...deps,
     async ensureName(asking) {
       if (account.user?.name) return
+      // Read again: a name added on another device ends the question. A read that fails still asks.
+      if ((await account.refresh())?.name) return
       // Closed while still signing in: no dialog for a join nobody is waiting on.
       if (cancelled()) throw new Error('Joining was cancelled.')
       asking()

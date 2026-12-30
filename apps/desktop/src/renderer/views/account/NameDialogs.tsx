@@ -53,13 +53,17 @@ export function NameDialogs() {
   const joinedWithout = !!user && !user.name && !prompt.isSkipped(user.userId) && join.link === null && macs.computers.some((c) => c.role === 'member')
   const room = [...app.stores.values()].flatMap((s) => [...s.myRooms.values()])[0]
   const skip = () => user && namePrompt.skip(user.userId)
+  const candidate = joinedWithout ? user.userId : null
+  useEffect(() => {
+    if (candidate) void namePrompt.check(candidate)
+  }, [candidate])
 
   return (
     <>
       <Sheet className="name-sheet" open={!!waiting && !!user} onClose={() => inviteJoin.dismiss()} width={380}>
         <NameForm place={place} action={place.room ? `Join ${place.room}` : 'Join'} />
       </Sheet>
-      <Sheet className="name-sheet" open={!waiting && joinedWithout} onClose={skip} width={380}>
+      <Sheet className="name-sheet" open={!waiting && joinedWithout && prompt.nameless === user?.userId} onClose={skip} width={380}>
         <NameForm place={{ owner: ownerName(room?.ownerName), room: room?.name ?? null }} action="Save" onSkip={skip} />
       </Sheet>
     </>

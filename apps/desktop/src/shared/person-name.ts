@@ -68,3 +68,8 @@ export function lookupPerson(rooms: Iterable<Pick<MyRoom, 'members'>>, people: r
 
 /** A home row's last line from a host before names may start with the sender's id. */
 export const withoutLeadingId = (line: string): string => line.replace(/^guest-[0-9a-f]{4,}(?=:| joined\b| left\b)/, UNNAMED_PERSON)
+
+/** In a button, row or question about them, a person with no name is "this person": "Remove A guest" reads wrong. */
+export const calledName = (name: string) => (name === UNNAMED_PERSON ? 'this person' : name)
+/** `calledName` where it starts a sentence. A real name is left as it is written. */
+export const sentenceName = (name: string) => (name === 'this person' ? 'This person' : name)

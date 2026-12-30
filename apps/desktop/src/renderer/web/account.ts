@@ -112,6 +112,19 @@ export class WebAccount {
     }
   }
 
+  /** `user.reload`, the browser's side of the Mac's `refresh`. */
+  async refresh(): Promise<{ name: string | null } | null> {
+    const user = this.d.clerk.user
+    if (!user?.reload) return null
+    try {
+      await user.reload()
+    } catch {
+      return null
+    }
+    this.apply()
+    return this.state.user ? { name: this.state.user.name ?? null } : null
+  }
+
   /** `user.update`, the browser's side of the Mac's `setName`. Resolves to a sentence on failure. */
   async setName(name: string): Promise<string | null> {
     const problem = nameProblem(name)

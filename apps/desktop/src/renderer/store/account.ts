@@ -76,6 +76,11 @@ export class AccountSession extends Observable {
     return window.kith.account.setProfileImage(source)
   }
 
+  /** Reads the account from Clerk again; null when it couldn't be read. */
+  refresh() {
+    return window.kith.account.refresh()
+  }
+
   /** Resolves to a sentence to show when the name couldn't be saved, else null. */
   setName(name: string) {
     return window.kith.account.setName(name)

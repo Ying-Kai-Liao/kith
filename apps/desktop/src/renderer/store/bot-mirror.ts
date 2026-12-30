@@ -168,12 +168,12 @@ export class BotMirror extends Observable {
     return this.role === 'owner'
   }
 
-  /** Cards from outside the roster waiting for this account (guests' for the owner, a card lane's for its approver); not bots, so no unread and no fake bots. */
   /** The current name of a person a card is about; `BotStore` has the People list. */
   protected knownPerson(_person: string): string | undefined {
     return undefined
   }
 
+  /** Cards from outside the roster waiting for this account (guests' for the owner, a card lane's for its approver); not bots, so no unread and no fake bots. */
   get guestPrompts(): GuestPrompt[] {
     return guestPrompts(this.entries, this.bots, this.isOwner, (id) => this.knownPerson(id))
   }

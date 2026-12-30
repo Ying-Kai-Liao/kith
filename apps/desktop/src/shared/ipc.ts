@@ -220,6 +220,8 @@ export interface KithBridge {
     switchTo(sessionId: string): Promise<void>
     /** Sets the Clerk profile image from bytes or an https URL. Resolves to a sentence to show when it failed, else null; the new image arrives through onChange. */
     setProfileImage(source: ProfileImageSource): Promise<string | null>
+    /** Reads the account from Clerk again and returns its name now, or null when it couldn't be read. */
+    refresh(): Promise<{ name: string | null } | null>
     /** Saves the account's own name to Clerk. Resolves to a sentence on failure. */
     setName(name: string): Promise<string | null>
     /** The signed-in session's JWT for the Kith cloud. */

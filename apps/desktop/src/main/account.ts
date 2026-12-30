@@ -114,6 +114,7 @@ export class AccountService extends EventEmitter {
     ipcMain.handle('account:signOut', () => this.signOut())
     ipcMain.handle('account:switchTo', fromRenderer((_e, sessionId: unknown) => (typeof sessionId === 'string' ? this.switchTo(sessionId) : undefined)))
     ipcMain.handle('account:setProfileImage', fromRenderer((_e, source: ProfileImageSource) => this.setProfileImage(source)))
+    ipcMain.handle('account:refresh', fromRenderer(() => this.refresh()))
     ipcMain.handle('account:setName', fromRenderer((_e, name: unknown) => this.setName(name)))
     ipcMain.handle('account:token', fromRenderer(() => this.sessionToken()))
     this.on('change', () => {
@@ -238,6 +239,18 @@ export class AccountService extends EventEmitter {
     } catch (error) {
       return error instanceof ClerkError && error.status > 0 ? error.message : "Couldn't change your photo. Check your connection and try again."
     }
+  }
+
+  /** Reads the account from Clerk again; null when it can't, so the caller knows what it holds may be old. */
+  async refresh(): Promise<{ name: string | null } | null> {
+    if (!this.activeSession) return null
+    try {
+      await this.refreshClient()
+    } catch {
+      return null
+    }
+    const user = this.state.user
+    return user ? { name: user.name ?? null } : null
   }
 
   /** Saves the person's own name (PATCH /v1/me), then reloads the client so the state carries it. Resolves to a sentence on failure. */

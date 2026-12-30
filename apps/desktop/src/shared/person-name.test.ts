@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { guestPrompts } from './mac-role.ts'
 import type { Entry } from './models.ts'
 import { parsePeople } from './people.ts'
-import { contactName, lookupPerson, personName, readableName, withoutLeadingId, type PersonNames } from './person-name.ts'
+import { contactName, lookupPerson, calledName, personName, readableName, sentenceName, withoutLeadingId, type PersonNames } from './person-name.ts'
+import { accountsChoseLine } from './people-share.ts'
 import { botRowLine } from './room-join.ts'
 import { invitedRows, joinLines, ownerNameOf } from './room-people.ts'
 
@@ -67,4 +68,12 @@ test('the People list never shows an id, and says whether the typed name can be 
   assert.equal(old!.typedName, undefined)
   assert.equal(fresh!.typedName, 'Neighbour')
   assert.equal(same!.typedName, null)
+})
+
+test('a button or question says "this person" for someone with no name, capitalised where it starts a sentence', () => {
+  assert.equal(calledName('A guest'), 'this person')
+  assert.equal(calledName('Ines'), 'Ines')
+  assert.equal(sentenceName(calledName('A guest')), 'This person')
+  assert.equal(sentenceName('ines'), 'ines')
+  assert.equal(accountsChoseLine(calledName('A guest'), 'Scout'), 'This person chose it for Scout')
 })

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { ShareLevel } from '@shared/host-contract.gen'
 import { addBackLabel, levelMeaning, removedLine, signedInLine } from '@shared/people-share'
+import { calledName } from '@shared/person-name'
 import { ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
 import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -55,6 +56,7 @@ export function SharePanel({ store, userId, name, email, preset = [], firstShare
 }) {
   const model = useMemo(() => given ?? new ShareModel(deps ?? shareDepsFor(store), userId, preset), [store, userId, deps, given]) // eslint-disable-line react-hooks/exhaustive-deps
   useModel(model)
+  const called = calledName(name)
   const agents = useMemo(() => {
     const seen = new Map<string, { id: string; name: string; line: string }>()
     for (const bot of store.roster) if (bot.hqAgent && !seen.has(bot.hqAgent)) seen.set(bot.hqAgent, { id: bot.hqAgent, name: bot.name, line: bot.description })
@@ -64,7 +66,7 @@ export function SharePanel({ store, userId, name, email, preset = [], firstShare
   const label = picked.length === 1 ? `Share ${picked[0]!.name}` : picked.length > 1 ? `Share ${picked.length} agents` : 'Share'
   return (
     <SheetPage>
-      <ModalHeader title={`Share with ${name}`} subtitle={(firstShare ? signedInLine(email) : null) ?? undefined} />
+      <ModalHeader title={`Share with ${called}`} subtitle={(firstShare ? signedInLine(email) : null) ?? undefined} />
       <VStack gap={12} className="people-body">
         {agents.length === 0 ? <Text size="callout" tone="secondary">No agents on this computer yet.</Text> : (
           <VStack gap={2}>
@@ -80,10 +82,10 @@ export function SharePanel({ store, userId, name, email, preset = [], firstShare
             ))}
           </VStack>
         )}
-        <LevelLine level={model.level} meaning={levelMeaning(model.level, name)} onChange={(l: ShareLevel) => model.setLevel(l)} disabled={model.busy} />
-        <ShareNote share={model} name={name} />
+        <LevelLine level={model.level} meaning={levelMeaning(model.level, called)} onChange={(l: ShareLevel) => model.setLevel(l)} disabled={model.busy} />
+        <ShareNote share={model} name={called} />
         <div className="people-foot">
-          <ShareFoot share={model} name={name} label={label} onDone={onDone} />
+          <ShareFoot share={model} name={called} label={label} onDone={onDone} />
         </div>
       </VStack>
     </SheetPage>

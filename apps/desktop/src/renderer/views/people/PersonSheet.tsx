@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NAME_MAX } from '@shared/account-name'
-import { UNNAMED_PERSON } from '@shared/person-name'
+import { calledName, sentenceName, UNNAMED_PERSON } from '@shared/person-name'
 import { agentRowLine, levelName, signedInLine } from '@shared/people-share'
 import { groupProjectRows, type Person, type Role } from '@shared/people'
 import { personCapLine } from '@shared/usage-limits'
@@ -46,6 +46,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   const accounts = useGuestAccounts(store)
   useEffect(() => void people.loadLimit(opened.personId), [people, opened.personId])
   const cap = people.limits[opened.personId] ?? null
+  const called = calledName(person.name)
   const agentName = (id: string) => store.roster.find((b) => b.hqAgent === id)?.name ?? id
 
   if (view === 'share' && userId) {
@@ -86,7 +87,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
         </div>
         {gone ? (
           <VStack gap={8}>
-            <Text size="callout" tone="secondary" role="status">{`${person.name} was removed.`}</Text>
+            <Text size="callout" tone="secondary" role="status">{`${sentenceName(called)} was removed.`}</Text>
             <InkButton onClick={() => void people.restorePerson(person.personId)} disabled={people.busy}>Undo</InkButton>
           </VStack>
         ) : (
@@ -99,7 +100,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
                 <button key={agent} className="people-row" onClick={() => setAgentPage(agent)}>
                   <AgentFace agent={agent} size={28} />
                   <span className="people-row-text"><span className="people-row-name">{agentName(agent)}</span></span>
-                  <span className="people-row-level">{agentRowLine(roleLevel(held), person.name, accounts.on(agent, person.personId))}</span>
+                  <span className="people-row-level">{agentRowLine(roleLevel(held), called, accounts.on(agent, person.personId))}</span>
                   <Icon name="chevron.right" size={12} color="var(--secondary)" />
                 </button>
               ))}
@@ -122,14 +123,14 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
         {people.error ? <Text size="footnote" tone="danger">{people.error}</Text> : null}
         <HStack>
           <Spacer />
-          {gone ? <TextButton onClick={onDone}>Done</TextButton> : <TextButton destructive onClick={() => setRemoving(true)}>{`Remove ${person.name}`}</TextButton>}
+          {gone ? <TextButton onClick={onDone}>Done</TextButton> : <TextButton destructive onClick={() => setRemoving(true)}>{`Remove ${called}`}</TextButton>}
           <Spacer />
         </HStack>
       </VStack>
       <Dialog
         open={removing}
-        title={`Remove ${person.name}?`}
-        message={`${person.name} stops using your agents and signs out of this computer. Memory and chats stay on this Mac. You can undo this.`}
+        title={`Remove ${called}?`}
+        message={`${sentenceName(called)} stops using your agents and signs out of this computer. Memory and chats stay on this Mac. You can undo this.`}
         actions={[{ title: 'Remove', destructive: true, action: () => void people.removePerson(person.personId) }]}
         onClose={() => setRemoving(false)}
       />
