@@ -28,6 +28,9 @@ struct KithApp: App {
                 .environment(app.accounts)
                 .environment(app.account)
                 .environment(\.agentShareSheet, AgentShareSheet { store, agent, name in AnyView(ShareAgentSheet(store: store, agent: agent, name: name)) })
+                .environment(\.profilePhotoChange, app.account.isSignedIn || DemoScreens.active ? ProfilePhotoChange(
+                    photo: { [account = app.account] in account.ownPhotoURL },
+                    picker: { [account = app.account] in AnyView(ProfileImagePicker().environment(account)) }) : nil)
                 .tint(Palette.accent)
                 .appTextSize()
                 .appAppearance()
@@ -369,7 +372,7 @@ private struct DebugHooks: ViewModifier {
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
                      "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people",
-                     "room-people", "room-people-info", "room-people-reply":
+                     "room-people", "room-people-info", "room-people-reply", "room-people-notice", "room-people-notice-after":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
@@ -429,7 +432,8 @@ private struct DebugHooks: ViewModifier {
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent",
-                     "invitee-group-people", "invitee-group-people-info", "invitee-group-people-card":
+                     "invitee-group-people", "invitee-group-people-info", "invitee-group-people-card",
+                     "invitee-group-people-notice", "invitee-group-people-notice-after":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }

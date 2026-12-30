@@ -65,9 +65,12 @@ public enum NameStepWords {
     /// `photos` is true only when the cloud and the computer both keep them: no photo is promised before that.
     /// Photos show only in groups, so without a group there is none to mention.
     public static func subtitle(owner: String?, room: String?, photos: Bool) -> String {
-        if let room { return "Everyone in \(room) sees \(photos ? "your name and photo" : "your name")." }
+        if let room { return "Everyone in \(room) sees \(saysPhoto(room: room, photos: photos) ? "your name and photo" : "your name")." }
         return owner.map { "\($0) sees your name." } ?? "The people you chat with see your name."
     }
+
+    /// Whether that line promises a photo: saving under it counts as told (`SharedStore.Context.photoTold`).
+    public static func saysPhoto(room: String?, photos: Bool) -> Bool { room != nil && photos }
 
     public static func join(room: String?) -> String { room.map { "Join \($0)" } ?? "Join" }
 

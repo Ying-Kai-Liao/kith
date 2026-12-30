@@ -15,6 +15,7 @@ extension BotStore {
                 // What the last stream sent goes in before the hello (which may rewind) and before `rev` is read.
                 flushEvents()
                 upToDate = false
+                forgetLiveLists()
                 try await proveInviteIfNeeded(client)
                 try await refreshHello(client)
                 guard !Task.isCancelled, !retired else { return }
@@ -318,6 +319,7 @@ extension BotStore {
         roomPeopleList = []
         ownerPhoto = nil
         ownerSky = nil
+        forgetLiveLists()
         photos.wipe()
         bots = [:]
         entries.transform { $0.filter { $0.id.hasPrefix("local-") } }

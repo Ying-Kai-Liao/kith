@@ -45,6 +45,10 @@ public struct ThreadView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     /// The group room's "Catch me up" line: its read point and what it wrote, until the room is left.
     @State var catchUp = CatchUpSession()
+    /// The group's "Everyone in your groups now sees your photo" line, until the chat is left.
+    @State var photoNotice = PhotoNoticeSession()
+    @State var changingPhoto = false
+    @Environment(\.profilePhotoChange) var profilePhoto
 
     var bot: Bot? { model.bots[botId] }
 
@@ -130,6 +134,10 @@ public struct ThreadView: View {
                 await model.refreshRoomPeople(botId)
                 await model.loadRoom(botId)
             }
+            .onChange(of: model.photoHere(botId), initial: true) { updatePhotoNotice() }
+            .onChange(of: botId) { updatePhotoNotice() }
+            // Not on the line's row, which may go while the picker is up.
+            .kithSheet(isPresented: $changingPhoto) { profilePhoto?.picker() }
             .onChange(of: model.nameChanges) { Task { await model.rereadHistory(botId) } }
             .kithSheet(isPresented: $roomInfo) {
                 if model.myRooms[botId] != nil { MemberRoomInfoView(roomId: botId) } else { RoomInfoView(groupId: botId) }
@@ -524,6 +532,12 @@ struct ChatItem: Identifiable {
         }
     }
 
+    /// The same row, opening its author's run.
+    var startingRun: ChatItem {
+        guard case let .entry(entry, _) = kind else { return self }
+        return ChatItem(id: id, kind: .entry(entry, groupStart: true))
+    }
+
     var isUserMessage: Bool {
         switch kind {
         case let .entry(entry, _): entry.kind == "user" && !entry.isRoomBotPost
@@ -690,8 +704,13 @@ extension ThreadView {
         let ends = ThreadFeed.endLines(items, conversations: bot?.isGroup == true ? model.roomConversations.ended(chat: botId, lane: nil) : [])
         // Only the newest run offers more turns, and only while no run is open.
         let newest = model.roomConversations.open(chat: botId, lane: nil) == nil ? model.roomConversations.latest(chat: botId, lane: nil)?.conversation : nil
-        for item in items {
-            rows.append(ConversationRow(item.id, isUserMessage: item.isUserMessage) { row(item) })
+        // Under the newest message until it has been read, then where it was.
+        let notice = photoNoticeIndex(in: items)
+        for (index, item) in items.enumerated() {
+            if index == notice { rows.append(photoNoticeRow()) }
+            // Under the line a message says again who sent it.
+            let shown = index == notice ? item.startingRun : item
+            rows.append(ConversationRow(item.id, isUserMessage: item.isUserMessage) { row(shown) })
             for run in ends[item.id] ?? [] {
                 guard let line = run.endLine else { continue }
                 rows.append(ConversationRow("end-\(run.conversation)") {
@@ -713,6 +732,8 @@ extension ThreadView {
            !(model.chat(botId).last.map(MemberGroupLogic.isPointer) ?? false) {
             rows.append(ConversationRow("asked") { AskedLine(text: asked) })
         }
+        // After the lines about the newest message.
+        if notice == items.count { rows.append(photoNoticeRow()) }
         // Offline, "working" is only what the computer last said; don't show it as live. In a group the live line above
         // the box says who is working, so the chat shows it once.
         // A task's work shows on the live line over the box (with its Stop), not in the transcript.

@@ -65,6 +65,10 @@ struct NamePrompt: ViewModifier {
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }
+                                // The line under the title said the group sees the photo.
+                                if NameStepWords.saysPhoto(room: room?.name, photos: photos), let askedID {
+                                    SharedStore.Context(accountID: askedID).photoTold = true
+                                }
                                 asking = false
                                 // Any signed-in call makes the cloud read the new name soon.
                                 Task { _ = try? await app.cloud?.computers() }

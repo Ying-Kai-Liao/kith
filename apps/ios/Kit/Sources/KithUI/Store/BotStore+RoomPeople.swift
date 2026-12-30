@@ -10,9 +10,11 @@ extension BotStore {
             let r = try await client.roomPeople(room: room)
             roomPeopleEnabled[room] = r.enabled
             roomStays[room] = r.people
+            liveStays.insert(room)
             if r.enabled { setPeople(try await client.listedPeople()) }
         } catch {
             roomPeopleEnabled[room] = false
+            liveStays.remove(room)
         }
     }
 
@@ -21,6 +23,7 @@ extension BotStore {
         guard isOwner, let client, let r = try? await client.roomPeople(room: room) else { return }
         roomPeopleEnabled[room] = r.enabled
         roomStays[room] = r.people
+        liveStays.insert(room)
     }
 
     /// The owner's own message put back in the box, not sent ("Send again").

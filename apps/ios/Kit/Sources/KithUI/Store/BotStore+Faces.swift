@@ -59,8 +59,26 @@ extension BotStore {
         scheduleSave()
     }
 
+    /// The link dropped or the stream starts over: what is held is old until it is read again.
+    func forgetLiveLists() {
+        // Demos seed their own answers and have no link.
+        guard !DemoScreens.active else { return }
+        (liveRooms, livePeople, liveStays) = (false, false, [])
+    }
+
+    /// Whether this group shows the reader's own photo (`PhotoNotice`).
+    func photoHere(_ room: String) -> PhotoNotice.Here {
+        guard myRooms[room] != nil || bots[room]?.isGroup == true else { return .no }
+        if let mine = myRooms[room] { return PhotoNotice.member(mine, live: liveRooms) }
+        // An invited person's group without its room, or an owner not yet heard from.
+        guard isOwner else { return .unknown }
+        return PhotoNotice.owner(photo: ownerPhoto, enabled: roomPeopleEnabled[room] == true, stays: roomStays[room] ?? [],
+                                 live: livePeople && liveStays.contains(room))
+    }
+
     /// The owner's people as the computer lists them now; a photo no row names any more leaves the phone.
     func setPeople(_ list: ListedHostPeople) {
+        livePeople = true
         roomPeopleList = list.people
         ownerPhoto = list.ownerPhoto
         ownerSky = list.ownerSky

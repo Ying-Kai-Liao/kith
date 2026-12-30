@@ -82,6 +82,7 @@ extension BotStore {
 
     private func stopTransport() {
         upToDate = false
+        forgetLiveLists()
         streamTask?.cancel()
         streamTask = nil
         eventsTask?.cancel()
@@ -201,6 +202,7 @@ extension BotStore {
 
     private func stopEvents() {
         upToDate = false
+        forgetLiveLists()
         eventsTask?.cancel()
         eventsTask = nil
         setHostRoute(nil)

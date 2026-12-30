@@ -4,8 +4,9 @@ import UIKit
 
 /// The `*-group-people*` and `room-people*` demos: a group whose people have photos, one without, and a Chinese name
 /// (designer group-people). Everyone is invented and every picture is drawn here.
-/// `invitee-group-people` (`-info`, `-card`, `-list`) is an invited person's app; `room-people` (`-info`, `-list`, `-reply`) the
-/// owner's.
+/// `invitee-group-people` (`-info`, `-card`, `-list`, `-notice`, `-notice-after`) is an invited person's app; `room-people`
+/// (`-info`, `-list`, `-reply`, `-notice`, `-notice-after`) the owner's. The `-notice` ones have live lists, so the line
+/// about your photo shows; `-after` has a message arrive once it has counted.
 extension DemoScreens {
     static var isGroupPeople: Bool { name?.hasPrefix("invitee-group-people") == true || name?.hasPrefix("room-people") == true }
 }
@@ -68,6 +69,18 @@ extension AccountStore {
         ].compactMap { $0 }
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
+        showPhotoNotice(store, room: id) { from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Printed. The copies come on Saturday.", ago: -1) }
+    }
+
+    @MainActor
+    private static func showPhotoNotice(_ store: BotStore, room: String, later: @escaping () -> Entry?) {
+        guard DemoScreens.name?.contains("-notice") == true else { return }
+        (store.liveRooms, store.livePeople, store.liveStays) = (true, true, [room])
+        guard DemoScreens.name?.hasSuffix("-after") == true else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if let entry = later() { store.entries[room]?.append(entry) }
+        }
     }
 
     /// The owner's group: Ines (with a photo) and Callum (without) are in it.
@@ -127,6 +140,7 @@ extension AccountStore {
         }
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
+        showPhotoNotice(store, room: id) { from("callum", "Callum Reid", "Printed. The copies come on Saturday.", ago: -1) }
     }
 }
 #endif

@@ -213,6 +213,10 @@ struct InviteJoinView: View {
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }
+                                // The line under the title said the group sees the photo.
+                                if NameStepWords.saysPhoto(room: room, photos: photos), let id = account.userID {
+                                    SharedStore.Context(accountID: id).photoTold = true
+                                }
                                 model.nameSaved()
                                 return true
                             })

@@ -176,6 +176,11 @@ public final class BotStore {
     /// The hash of the owner's own photo, from `people` (the owner's app only).
     var ownerPhoto: String?
     var ownerSky: Int?
+    /// Which of the lists above, and `myRooms`, have answered in this connection, not from the mirror or the last one:
+    /// `PhotoNotice` starts only on those.
+    var liveRooms = false
+    var livePeople = false
+    var liveStays: Set<String> = []
     @ObservationIgnored var facePhotos: PersonPhotos?
     /// Counts `resync`s: the open chat reads its lines again on each, for names that changed (`rereadHistory`).
     public internal(set) var nameChanges = 0
