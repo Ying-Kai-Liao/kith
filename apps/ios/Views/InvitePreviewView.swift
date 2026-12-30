@@ -92,7 +92,7 @@ struct InvitePreviewView: View {
             } else {
                 InviteSignInError(message: demoError ?? account.errorMessage)
                 SignInButtons()
-                InviteSeesLine(owner: inviter, items: model.preview?.items ?? [])
+                InviteSeesLine(owner: inviter, items: model.preview?.items ?? [], photos: model.preview?.photos == true)
             }
         }
     }
@@ -116,7 +116,7 @@ struct InvitePreviewView: View {
             } else {
                 InviteSignIn(others: $others, showsApple: showsApple, error: demoError ?? account.errorMessage)
             }
-            InviteSeesLine(owner: owner, items: model.preview?.items ?? [])
+            InviteSeesLine(owner: owner, items: model.preview?.items ?? [], photos: model.preview?.photos == true)
         }
     }
 
@@ -230,12 +230,13 @@ struct InviteSignInError: View {
 struct InviteSeesLine: View {
     let owner: String?
     var items: [InvitePreviewItem] = []
+    var photos = false
 
     private var line: String {
         let who = owner ?? "The person who invited you"
-        // A group shows your name and photo to everyone in it; your email stays between you and who invited you.
+        // A group shows your name to everyone in it; your email stays between you and who invited you.
         guard let room = items.first(where: { $0.kind == .room })?.name else { return "\(who) sees your name and email. Kith never sees your password." }
-        return "Everyone in \(room) sees your name and photo. \(owner ?? "The owner") also sees your email. Kith never sees your password."
+        return "\(NameStepWords.subtitle(owner: owner, room: room, photos: photos)) \(owner ?? "The owner") also sees your email. Kith never sees your password."
     }
 
     var body: some View {
@@ -270,6 +271,7 @@ struct InviteUsedText: View {
 /// The cloud refused the join: another account used this invite. Not an error to retry, only another account to try.
 struct InviteOtherAccountView: View {
     let items: [InvitePreviewItem]
+    var photos = false
     /// Nil when the invite's preview didn't say.
     let inviter: String?
     let email: String?
@@ -302,7 +304,7 @@ struct InviteOtherAccountView: View {
                 if choosing {
                     InviteSignInError(message: error)
                     SignInButtons()
-                    InviteSeesLine(owner: inviter, items: items)
+                    InviteSeesLine(owner: inviter, items: items, photos: photos)
                 } else {
                     if canAdd {
                         InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }

@@ -161,6 +161,7 @@ modes=(
   "demo-invitee-name|-kithDemoScreens invitee-name"
   "demo-invitee-name-filled|-kithDemoScreens invitee-name-filled"
   "demo-invitee-name-skip|-kithDemoScreens invitee-name-skip"
+  "demo-invitee-name-no-photos|-kithDemoScreens invitee-name-no-photos"
   "demo-invitee-wait|-kithDemoScreens invitee-wait"
   "demo-invitee-used|-kithDemoScreens invitee-used"
   "demo-invitee-used-in|-kithDemoScreens invitee-used-in"

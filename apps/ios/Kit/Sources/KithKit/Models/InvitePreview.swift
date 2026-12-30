@@ -9,13 +9,16 @@ public struct InvitePreview: Codable, Equatable, Sendable {
     public var items: [InvitePreviewItem]
     /// When the invite stops working, if the preview says.
     public var expiresAt: Date?
+    /// The cloud and the computer both keep profile photos; nil or false offers none.
+    public var photos: Bool?
 
-    public init(inviterName: String, computerName: String, note: String? = nil, items: [InvitePreviewItem], expiresAt: Date? = nil) {
+    public init(inviterName: String, computerName: String, note: String? = nil, items: [InvitePreviewItem], expiresAt: Date? = nil, photos: Bool? = nil) {
         self.inviterName = inviterName
         self.computerName = computerName
         self.note = note
         self.items = items
         self.expiresAt = expiresAt
+        self.photos = photos
     }
 
     /// What a live invite from a Mac that sent no preview shows: "You're invited", nothing invented.

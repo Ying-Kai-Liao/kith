@@ -389,7 +389,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "invitee-invite", "invitee-wait", "invitee-used", "invitee-used-in", "invitee-used-other", "invitee-signin-error",
-                     "invitee-name", "invitee-name-filled", "invitee-name-skip":
+                     "invitee-name", "invitee-name-filled", "invitee-name-skip", "invitee-name-no-photos":
                     inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
