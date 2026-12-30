@@ -15,6 +15,10 @@ extension BotStore {
         var member: Bool?
         /// Chats wiped because their agent was taken away, to be fetched from rev 0 once granted again. Nil when none and in an older cache.
         var wiped: [String]?
+        /// The owner's people and who is in which group, for faces and their names offline. Nil for an invited person and in an older cache.
+        var people: [HostPerson]?
+        var ownerPhoto: String?
+        var stays: [String: [RoomStay]]?
     }
 
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
@@ -82,6 +86,11 @@ extension BotStore {
         wipedChats.formUnion(loaded.cache.wiped ?? [])
         bots = loaded.bots.merging(bots) { _, live in live }
         myRooms = loaded.rooms.merging(myRooms) { _, live in live }
+        if roomPeopleList.isEmpty {
+            roomPeopleList = loaded.cache.people ?? []
+            ownerPhoto = loaded.cache.ownerPhoto
+        }
+        roomStays = (loaded.cache.stays ?? [:]).merging(roomStays) { _, live in live }
         var merged = loaded.entries
         for (chat, live) in entries.all {
             guard !live.isEmpty else { continue }
@@ -170,6 +179,6 @@ extension BotStore {
         }
         // Queued ahead of this snapshot's write, after any file write it depends on.
         sweepUnsentFiles(keeping: kept)
-        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted())
+        return Cache(stamp: "\(Self.appBuild)/\(hello?.version ?? "")\(Self.cacheSchema)", hostId: hostId, rev: rev, bots: Array(bots.values), rooms: Array(myRooms.values), entries: kept, member: isOwner ? nil : true, wiped: wipedChats.isEmpty ? nil : wipedChats.sorted(), people: isOwner && !roomPeopleList.isEmpty ? roomPeopleList : nil, ownerPhoto: isOwner ? ownerPhoto : nil, stays: isOwner && !roomStays.isEmpty ? roomStays : nil)
     }
 }

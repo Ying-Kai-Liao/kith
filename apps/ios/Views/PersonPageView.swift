@@ -74,7 +74,7 @@ struct PersonPageView: View {
 
     private var main: some View {
         var inner = InnerPage(displayName, root: back == nil, back: back, thing: true) {
-            PersonFace(name: displayName, id: contact?.contactId ?? personId, size: 64, faded: contact?.live == false)
+            PersonFace(name: displayName, id: person?.key ?? contact?.other.userId ?? person?.seed ?? personId, size: 64, faded: contact?.live == false)
         } context: {
             VStack(alignment: .leading, spacing: 2) {
                 if let line = ShareWords.signedIn(email: contact?.other.email) { PageContextLine(line) }
@@ -121,7 +121,7 @@ struct PersonPageView: View {
             }
             .navigationDestination(item: $page) { agent in
                 if let person {
-                    GuestSharePage(personName: displayName, personId: contact?.contactId ?? personId, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
+                    GuestSharePage(personName: displayName, personId: person.key ?? contact?.other.userId ?? person.seed, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
                                    level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest, routines: routines,
                                    backLabel: displayName, setLevel: { setRole($0.role, of: agent) },
                                    stop: { setRole(nil, of: agent); page = nil }, back: { page = nil })

@@ -78,7 +78,7 @@ public struct CrewPerson: Identifiable, Equatable, Sendable {
         let status = suspended ? "Removed" : names.isEmpty ? "No agents yet" : "Uses " + listed
         // The dimmed row and "Removed" already say it; a removed person sorts last.
         let trailing: String? = nil
-        return CrewRowModel(id: id, shape: .person(personId: person.personId, name: person.name), name: person.name, trailing: trailing, status: status,
+        return CrewRowModel(id: id, shape: .person(personId: person.seed, name: person.name), name: person.name, trailing: trailing, status: status,
                             dimmed: suspended)
     }
 

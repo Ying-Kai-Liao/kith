@@ -10,6 +10,7 @@ extension BotStore {
         setActive(false)
         retired = true
         fileDownloads.retire()
+        facePhotos?.close()
         for call in calls { call.end() }
         saveTask?.cancel()
         flushTask?.cancel()

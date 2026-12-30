@@ -62,7 +62,7 @@ struct ChatRow: View {
             // Another person in the room: a message like anyone's, not a line about one.
             if let person = model.postingPerson(of: entry) {
                 PersonMessageRow(entry: entry, person: person, groupStart: groupStart, reply: reply, makeTopic: topicAction, origin: quoteOrigin)
-                    .padding(.top, groupStart ? 12 : 4)
+                    .padding(.top, groupStart ? 16 : 4)
             }
         case "user" where entry.promptSource(thread: promptThread) == .others:
             // Someone or something else asked: not the owner's bubble. Who started it leads the line.
@@ -72,7 +72,13 @@ struct ChatRow: View {
             }
                 .padding(.top, groupStart ? 12 : 4)
         case "user":
+            // Among other people, your own run says when it began, as theirs do.
+            let among = chat?.isGroup == true && model.hasPeople(entry.botId)
             VStack(alignment: .trailing, spacing: 4) {
+                if among, groupStart {
+                    Text(entry.date, style: .time)
+                        .font(KithFonts.inter(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
+                }
                 // The fold counts what was typed, not the quote above it.
                 UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction, origin: quoteOrigin,
                            fold: gistMode ? OwnGist.folded(ReplyQuote.split(entry.data.text ?? "").body) : nil, opened: gistOpened, toggleFold: toggleGist)
@@ -81,7 +87,7 @@ struct ChatRow: View {
                 if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
             }
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
-            .padding(.top, groupStart ? 12 : 4)
+            .padding(.top, groupStart ? (among ? 16 : 12) : 4)
         case "agent" where RoomInviteLogic.isOutcomeLine(entry):
             // The owner's answer to a proposal to let someone in, said by the host: a centred note, not a message.
             GroupNoteLine(lead: RoomInviteLogic.outcomeText(entry)).padding(.top, 8)
@@ -163,7 +169,7 @@ struct ChatRow: View {
                 // A routine's card arrives as a notice from the host, not as the bot's message.
                 ScheduleCard(entry: entry, card: card).padding(.top, 10)
             } else if RoomPeopleLogic.isPersonNotice(entry) {
-                PersonLine(entry: entry).padding(.top, 10)
+                PersonLine(entry: entry).padding(.top, 16)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
                 MemberPointerRow(entry: entry).padding(.top, 8)
             } else if model.isOwner, RoomInviteLogic.isInvitePointer(entry) {

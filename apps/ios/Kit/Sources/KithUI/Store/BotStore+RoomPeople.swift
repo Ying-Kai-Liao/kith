@@ -10,7 +10,7 @@ extension BotStore {
             let r = try await client.roomPeople(room: room)
             roomPeopleEnabled[room] = r.enabled
             roomStays[room] = r.people
-            if r.enabled { roomPeopleList = try await client.people() }
+            if r.enabled { setPeople(try await client.listedPeople()) }
         } catch {
             roomPeopleEnabled[room] = false
         }

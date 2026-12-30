@@ -127,7 +127,7 @@ struct RoomView: View {
         case .prompt(_, let who, let text, _):
             PromptLine(who: who, text: text, lines: nil).padding(.top, 12)
         case .user(let entry):
-            ChatRow(entry: entry, groupStart: RoomFlow.groupStart(entry, after: previous, invitee: model.myRooms[entry.botId] != nil), chat: model.bots[entry.botId])
+            ChatRow(entry: entry, groupStart: RoomFlow.groupStart(entry, after: previous, invitee: model.myRooms[entry.botId] != nil, people: model.hasPeople(entry.botId)), chat: model.bots[entry.botId])
         case .card(let entry):
             ChatRow(entry: entry, groupStart: false, chat: model.bots[entry.botId]).padding(.top, 8)
         case .agent(let run):

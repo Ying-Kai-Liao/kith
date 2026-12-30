@@ -31,7 +31,7 @@ extension View {
     func memberRoomRefresh(_ botId: String) -> some View { modifier(MemberRoomRefresh(botId: botId)) }
 }
 
-/// Room info for a person: the room's agents, whose room it is, and Leave. No people list (their app has no source for it).
+/// Room info for a person: the room's people and agents, whose room it is, and Leave.
 struct MemberRoomInfoView: View {
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismiss
@@ -41,11 +41,36 @@ struct MemberRoomInfoView: View {
     private var room: HostContract.MyRoom? { model.myRooms[roomId] }
     private var name: String { room?.name ?? model.bots[roomId]?.name ?? "Room" }
 
+    /// The group's picture and everyone in it, yourself after the owner. A computer too old to list members shows none.
+    @ViewBuilder private var people: some View {
+        let others = model.groupFaces(roomId)
+        if let room, room.members?.isEmpty == false {
+            VStack(spacing: 8) {
+                if let group = model.bots[roomId], let tiles = model.groupTiles(group) { GroupPicture(tiles: tiles, size: 84) }
+                let agents = MemberRoomLogic.agentNames(room).count
+                Text("\(RoomPeopleLogic.peopleCount(room.members?.count ?? 0)), \(agents) \(agents == 1 ? "agent" : "agents")")
+                    .kithText(.secondary).foregroundStyle(Palette.muted)
+            }
+            .frame(maxWidth: .infinity)
+            Text("PEOPLE").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
+            VStack(spacing: 0) {
+                let owner = others.first { $0.id == PersonSky.ownerSeed }
+                if let owner { PersonMemberRow(face: owner, room: roomId) }
+                if let me = room.members?.first(where: \.you) {
+                    PersonMemberRow(face: model.ownFace(in: roomId, name: PersonName.shown(me.name, id: me.key)), room: roomId, you: true)
+                }
+                ForEach(others.filter { $0.id != PersonSky.ownerSeed }) { PersonMemberRow(face: $0, room: roomId) }
+            }
+            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ModalHeader(name) {}
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    people
                     Text("AGENTS").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
                     VStack(spacing: 0) {
                         ForEach(room.map(MemberRoomLogic.agentNames) ?? [], id: \.self) { agent in

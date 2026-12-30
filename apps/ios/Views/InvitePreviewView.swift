@@ -92,7 +92,7 @@ struct InvitePreviewView: View {
             } else {
                 InviteSignInError(message: demoError ?? account.errorMessage)
                 SignInButtons()
-                InviteSeesLine(owner: inviter)
+                InviteSeesLine(owner: inviter, items: model.preview?.items ?? [])
             }
         }
     }
@@ -100,7 +100,7 @@ struct InvitePreviewView: View {
     /// The owner's note: their face at the bottom left, the bubble's corner next to it squared off.
     private func noteBubble(_ note: String, owner: String?) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if let owner { PersonFace(name: owner, id: owner, size: 24) }
+            if let owner { PersonFace(name: owner, id: "owner", size: 24) }
             Text(note).font(.subheadline).foregroundStyle(Palette.text)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Palette.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 5, bottomTrailingRadius: 18, topTrailingRadius: 18))
@@ -116,7 +116,7 @@ struct InvitePreviewView: View {
             } else {
                 InviteSignIn(others: $others, showsApple: showsApple, error: demoError ?? account.errorMessage)
             }
-            InviteSeesLine(owner: owner)
+            InviteSeesLine(owner: owner, items: model.preview?.items ?? [])
         }
     }
 
@@ -229,9 +229,18 @@ struct InviteSignInError: View {
 
 struct InviteSeesLine: View {
     let owner: String?
+    var items: [InvitePreviewItem] = []
+
+    private var line: String {
+        let who = owner ?? "The person who invited you"
+        // A group shows your name and photo to everyone in it; your email stays between you and who invited you.
+        return items.contains { $0.kind == .room }
+            ? "The group sees your name and photo. \(who) also sees your email. Kith never sees your password."
+            : "\(who) sees your name and email. Kith never sees your password."
+    }
 
     var body: some View {
-        Text("\(owner ?? "The person who invited you") sees your name and email. Kith never sees your password.")
+        Text(line)
             .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
     }
 }
@@ -294,7 +303,7 @@ struct InviteOtherAccountView: View {
                 if choosing {
                     InviteSignInError(message: error)
                     SignInButtons()
-                    InviteSeesLine(owner: inviter)
+                    InviteSeesLine(owner: inviter, items: items)
                 } else {
                     if canAdd {
                         InviteWideButton(title: "Use another account") { withAnimation(Motion.fade) { choosing = true } }

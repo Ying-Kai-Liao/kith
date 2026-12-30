@@ -109,7 +109,10 @@ extension BotStore {
         // Both on every connect, so also after a `resync`: an invited person's rooms and the owner's people carry the
         // names every sender is looked up by.
         Task { [weak self] in await self?.refreshMyRooms() }
-        Task { [weak self] in await self?.readPeopleNames() }
+        Task { [weak self] in
+            await self?.readPeopleNames()
+            await self?.rereadFaces()
+        }
         if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
         noteHostVersion(HostVersion(version: h.version, protocolLevel: h.protocolLevel, minProtocol: h.minProtocol))
         // Before `runEvents` reads `rev`: a chat given back is asked for from the start.
@@ -196,6 +199,8 @@ extension BotStore {
             let before = bots[bot.id]
             bots[bot.id] = bot
             bump(bot.rev)
+            // A group seen for the first time (made now, or on a first connect): its people are read for its picture.
+            if isOwner, bot.isGroup, before == nil, hello != nil { Task { [weak self] in await self?.refreshRoomPeople(bot.id) } }
             // A folder change from another client moves no status: re-read the threads whose folder is shown.
             if before?.status == bot.status, before?.workingThread == bot.workingThread { refreshThreadFolders(bot.id) }
             onBotUpdated?(bot)
@@ -229,6 +234,10 @@ extension BotStore {
             upsert(e)
             bump(e.rev)
             noteVisibleConversations(e.botId, entry: e)
+            // Who is in the group changed: its faces are matched against the stays.
+            if isOwner, known == nil, RoomPeopleLogic.isPersonNotice(e), roomStays[e.botId] != nil {
+                Task { [weak self] in await self?.refreshRoomPeople(e.botId) }
+            }
             if e.kind == "agent" { feed.entryArrived() }
             if isOwner, e.kind == "agent" || e.kind == "permission" { work.entryArrived() }
             if !isOwner, e.kind == "agent" || e.kind == "permission" || e.kind == "user" { memberWork.entryArrived() }
@@ -303,6 +312,10 @@ extension BotStore {
         pendingAcks = []
         composerDrafts = [:]
         persistComposerDrafts()
+        roomStays = [:]
+        roomPeopleList = []
+        ownerPhoto = nil
+        photos.wipe()
         bots = [:]
         entries.transform { $0.filter { $0.id.hasPrefix("local-") } }
         selection = nil

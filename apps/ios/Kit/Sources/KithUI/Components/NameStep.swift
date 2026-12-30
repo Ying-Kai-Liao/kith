@@ -102,7 +102,7 @@ public struct NameStepView: View {
             AsyncImage(url: photo) { $0.resizable().scaledToFill() } placeholder: { Circle().fill(Palette.panel) }
                 .frame(width: 104, height: 104).clipShape(Circle())
         } else if let typed {
-            PersonFace(name: typed, id: typed, size: 104)
+            PersonFace(name: typed, id: "you", size: 104)
         } else {
             Circle().fill(Palette.panel).frame(width: 104, height: 104)
                 .overlay(Circle().strokeBorder(Palette.border, lineWidth: 1))

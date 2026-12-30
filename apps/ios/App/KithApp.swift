@@ -368,11 +368,12 @@ private struct DebugHooks: ViewModifier {
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
-                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people":
+                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people",
+                     "room-people", "room-people-info":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
-                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" {
+                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" || screen == "room-people-info" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
@@ -427,11 +428,12 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-agent": agentScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
-                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent",
+                     "invitee-group-people", "invitee-group-people-info", "invitee-group-people-card":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
-                    if screen == "invitee-group-add" || screen == "invitee-group-invite" {
+                    if screen == "invitee-group-add" || screen == "invitee-group-invite" || screen == "invitee-group-people-info" || screen == "invitee-group-people-card" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }

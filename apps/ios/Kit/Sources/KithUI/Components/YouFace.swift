@@ -4,6 +4,8 @@ import SwiftUI
 public extension EnvironmentValues {
     /// This account's profile photo, handed in by the app target; nil when there is none.
     @Entry var accountPhotoURL: URL? = nil
+    /// This account's own name, handed in the same way; nil when it has none.
+    @Entry var accountName: String? = nil
 }
 
 /// "You" as a face: the account's photo when the app has one, else the sky patch. The sky also stands in while

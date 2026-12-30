@@ -9,7 +9,9 @@ public enum CrewRows {
         let face = CrewFace(bot: bot)
         let shape: CrewRowModel.Shape
         var person: String?
-        if bot.isGroup {
+        if bot.isGroup, let tiles = store.groupTiles(bot) {
+            shape = .people(tiles)
+        } else if bot.isGroup {
             let members = store.members(of: bot).map(CrewFace.init(bot:))
             shape = .group(members.first ?? face, members.dropFirst().first ?? face, personId: bot.id)
         } else if team {

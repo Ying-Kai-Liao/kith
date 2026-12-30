@@ -28,6 +28,7 @@ extension BotStore {
             if let bot = MemberRoomLogic.bot(for: room, lastAt: last?.createdAt, lastMessage: RoomUnsend.preview(last: last) ?? last?.data.text) { bots[room.id] = bot }
         }
         myRooms = Dictionary(uniqueKeysWithValues: rooms.map { ($0.id, $0) })
+        photos.keep(only: RoomFaces.hashes(rooms: rooms))
         scheduleSave()
     }
 

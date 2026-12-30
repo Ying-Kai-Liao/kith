@@ -1,32 +1,6 @@
 import KithKit
 import SwiftUI
 
-/// A person's face: their initial on the neutral disc the Crew rows use. Faded once they are removed.
-public struct PersonFace: View {
-    let name: String
-    let id: String
-    var size: CGFloat = 30
-    var faded = false
-
-    public init(name: String, id: String, size: CGFloat = 30, faded: Bool = false) {
-        self.name = name
-        self.id = id
-        self.size = size
-        self.faded = faded
-    }
-
-    public var body: some View {
-        Text(PersonInitial.letter(name: name, id: id))
-            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-            .foregroundStyle(Palette.ink2)
-            .frame(width: size, height: size)
-            .background(Palette.panel, in: Circle())
-            .overlay(Circle().strokeBorder(Palette.line, lineWidth: 1))
-            .opacity(faded ? 0.5 : 1)
-            .accessibilityHidden(true)
-    }
-}
-
 /// The person-chat box. It shares the chat dock's glass look but not its code: `Composer` is tied to a bot (commands,
 /// calls, attachments), and a person chat has text only, with no + and no mic.
 struct PersonChatComposer: View {

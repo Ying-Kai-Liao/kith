@@ -7,6 +7,7 @@ import SwiftUI
 /// shares the agent.
 struct ShareAgentSheet: View {
     let store: BotStore
+    @Environment(AccountStore.self) private var accounts: AccountStore?
     let agent: String
     let name: String
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
@@ -186,11 +187,14 @@ struct ShareAgentSheet: View {
         return false
     }
 
+    /// What seeds the face of someone in the computer's list.
+    private func seed(_ personId: String) -> String { store.roomPeopleList.first { $0.personId == personId }?.seed ?? personId }
+
     private func sharePage(_ person: SharingPerson) -> some View {
         let share = holders.first { $0.person.id == person.id }?.share
         let contact = contacts.first { hostPerson($0)?.personId == person.id }
         let added = contact.flatMap { chats?.addedAt($0.contactId) }.map { OwnAccountWords.added(atMs: $0) }
-        return GuestSharePage(personName: person.name, personId: person.id, hostPerson: person.id, agent: agent, agentName: name,
+        return GuestSharePage(personName: person.name, personId: seed(person.id), hostPerson: person.id, agent: agent, agentName: name,
                               level: share?.level ?? .chat, added: added, computer: store.hostName,
                               model: guest, routines: routines,
                               backLabel: "Share \(name)", confirming: demoConfirm, stopQuestion: demoStop,
@@ -267,7 +271,7 @@ struct ShareAgentSheet: View {
             guest.error = nil
         } label: {
             VStack(spacing: 4) {
-                PersonFace(name: who, id: id, size: 52)
+                PersonFace(name: who, id: accounts?.drawnSeed(userId: contact.other.userId, else: id) ?? contact.other.userId, size: 52)
                     .overlay(Circle().strokeBorder(Palette.ink, lineWidth: on ? 2.5 : 0).padding(-3))
                     .overlay(alignment: .bottomTrailing) {
                         if on {
@@ -296,8 +300,8 @@ struct ShareAgentSheet: View {
                     if index > 0 { Divider() }
                     Button { if !holder.share.everyone { page = holder.person } } label: {
                         HStack(spacing: 10) {
-                            PersonFace(name: holder.person.name, id: holder.person.id, size: 30)
-                            Text(holder.person.name).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            PersonFace(name: holder.person.name, id: seed(holder.person.id), size: 30)
+                            Text(PersonName.title(holder.person.name)).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                             Spacer()
                             Text(holder.share.level?.title ?? "").kithText(.secondary).foregroundStyle(Palette.secondary)
                             if !holder.share.everyone { Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Palette.muted) }

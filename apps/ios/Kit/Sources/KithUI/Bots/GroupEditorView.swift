@@ -172,9 +172,13 @@ public struct GroupEditorView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.secondary)
                     .padding(.bottom, 4)
-                personRow("You", trailing: "Owner") { SkyPatch(id: "you", size: 32, isYou: true) }
+                personRow("You", trailing: "Owner") {
+                    PersonFace(name: "", id: PersonSky.ownerSeed, size: 32, picture: model.picture(model.ownFace(in: group.id, name: ""), in: group.id))
+                }
                 ForEach(members) { person in
-                    personRow(person.name, trailing: person.seenLine) { PersonFace(name: person.name, id: person.personId, size: 32) }
+                    personRow(person.name, trailing: person.seenLine) {
+                        PersonFace(name: person.name, id: person.seed, size: 32, picture: model.picture(model.face(person.personId, name: person.name, in: group.id), in: group.id))
+                    }
                 }
                 ForEach(invited) { item in
                     personRow(item.name, trailing: item.state == .ranOut ? "Invite ran out" : "Invited") { TileIcon(systemName: "person.badge.plus", size: 32) }

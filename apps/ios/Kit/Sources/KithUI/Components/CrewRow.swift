@@ -25,7 +25,9 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
         case team(CrewFace, personId: String)
         /// A room with several agents: two bots on the diagonal and one sky patch. Named in Inter, never Nunito.
         case group(CrewFace, CrewFace, personId: String)
-        /// A person you share with: their sky patch alone.
+        /// A group with other people in it: their faces first.
+        case people([GroupTile])
+        /// A person you share with: their face alone.
         case person(personId: String, name: String = "")
     }
 
@@ -74,7 +76,12 @@ public struct CrewRow: View {
 
     public init(_ model: CrewRowModel) { self.model = model }
 
-    private var isGroup: Bool { if case .group = model.shape { true } else { false } }
+    private var isGroup: Bool {
+        switch model.shape {
+        case .group, .people: true
+        default: false
+        }
+    }
 
     public var body: some View {
         HStack(spacing: 14) {
@@ -156,13 +163,9 @@ struct CrewRowFace: View {
             }
             .frame(width: box, height: box)
         case .person(let person, let name):
-            // Initials on a neutral disc: never the sky of the profile button.
-            Text(PersonInitial.letter(name: name, id: person))
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.ink2)
-                .frame(width: box, height: box)
-                .background(Palette.panel, in: Circle())
-                .overlay(Circle().strokeBorder(Palette.line, lineWidth: 1))
+            PersonFace(name: name, id: person, size: box)
+        case .people(let tiles):
+            GroupPicture(tiles: tiles, size: box)
         case .group(let a, let b, let person):
             ZStack {
                 bot(a, size: 30).position(x: 15, y: 15)

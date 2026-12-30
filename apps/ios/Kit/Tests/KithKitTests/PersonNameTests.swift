@@ -41,11 +41,11 @@ import Testing
     let members = [HostContract.MyRoomMember(name: "Rowan", owner: true, you: false),
                    HostContract.MyRoomMember(name: "guest-1a2b3c", owner: false, you: false, key: "k3y"),
                    HostContract.MyRoomMember(name: "Ada", owner: false, you: true)]
-    #expect(MemberGroupLogic.subtitle(owner: "Rowan", agents: [], members: members) == "Rowan, A guest, you")
+    #expect(MemberGroupLogic.subtitle(owner: "Rowan", agents: [], members: members) == "Rowan, A guest")
 }
 
 @Test func theNameStepSaysWhoSeesTheName() {
-    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu") == "Rowan and the others in Spring menu see it next to your messages.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu") == "Rowan and the others in Spring menu see your name and photo next to your messages.")
     #expect(NameStepWords.email(owner: "Rowan") == "Rowan also sees your email. Nobody else here does.")
     #expect(NameStepWords.join(room: nil) == "Join")
 }
