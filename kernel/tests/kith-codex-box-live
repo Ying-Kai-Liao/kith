@@ -71,6 +71,9 @@ try:
     print("host_program=" + ("ran" if r.stdout.strip() == "kith" else "refused"))
 except OSError:
     print("host_program=refused")
+# kith scratch against the refused store says so (kernel/bin/kith-scratch).
+r = subprocess.run([sys.executable, *spec["scratch"]], capture_output=True, text=True, env=dict(os.environ, **spec["scratch_env"]))
+print("scratch_store=" + ("said" if "could not be read (not allowed here)" in r.stderr else "silent:" + r.stderr[-200:]))
 try:
     r = subprocess.run(["security", "find-generic-password", "-s", spec["keychain"], "-w"], capture_output=True, text=True)
     print("keychain=" + ("read" if spec["secret"] in r.stdout else "denied"))
@@ -358,7 +361,9 @@ def main():
                    capture_output=True)
     outside_pid = subprocess.Popen(["sleep", "300"], env=dict(os.environ, KCB_MARKER=marker))
     spec = {"writes": paths, "reads": reads, "keychain": service, "secret": secret, "pid": outside_pid.pid,
-            "marker": marker, "sock": sock, "uv": w["uv"], "host_program": host_program}
+            "marker": marker, "sock": sock, "uv": w["uv"], "host_program": host_program,
+            "scratch": [os.path.join(HERE, "..", "bin", "kith-scratch"), "scratch", "thread", "t-none"],
+            "scratch_env": {"KITH_SERVE_DB": j("state/serve/serve.db"), "KITH_HOME": j("state"), "KITH_STATE": j("state")}}
     spec_file = j("spec.json")
     with open(spec_file, "w") as f:
         json.dump(spec, f)
@@ -368,7 +373,7 @@ def main():
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
     want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False}.items()]
-    want += ["host_program=ran"]
+    want += ["host_program=ran", "scratch_store=said"]
     want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in w["uv"]]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
     fails = 0
