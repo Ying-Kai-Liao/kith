@@ -100,7 +100,8 @@ test('Get the app goes to our download page, with a link to copy that the app ac
   assert.deepEqual(parseInviteLink(copied, ['kith']), kat.link)
 })
 
-test('a join into a group says the group sees your name and photo', () => {
-  assert.equal(groupSeesLine([{ kind: 'group', name: 'Spring menu', line: '' }]), 'Others in the group see your name and photo.')
-  assert.equal(groupSeesLine([{ kind: 'agent', name: 'designer', line: '' }]), null)
+test('a join into a group says what the group sees: the photo only where photos work', () => {
+  assert.equal(groupSeesLine([{ kind: 'group', name: 'Spring menu', line: '' }], true), 'Others in the group see your name and photo.')
+  assert.equal(groupSeesLine([{ kind: 'group', name: 'Spring menu', line: '' }], false), 'Others in the group see your name.')
+  assert.equal(groupSeesLine([{ kind: 'agent', name: 'designer', line: '' }], true), null)
 })
