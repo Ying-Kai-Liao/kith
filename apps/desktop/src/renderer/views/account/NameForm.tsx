@@ -30,7 +30,10 @@ export function NameForm({ place, action, onSkip }: { place: NamePlace; action: 
     setBusy(true)
     setError(null)
     try {
-      setError(await namePrompt.save(name.trim()))
+      const failure = await namePrompt.save(name.trim())
+      setError(failure)
+      // The sentence above said "name and photo", so the chat's photo line has nothing left to tell.
+      if (!failure && place.photos && user) namePrompt.tellPhoto(user.userId)
     } catch {
       setError("Couldn't save your name. Check your connection and try again.")
     } finally {

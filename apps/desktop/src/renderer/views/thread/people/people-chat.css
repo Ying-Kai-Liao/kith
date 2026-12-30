@@ -317,3 +317,51 @@
 .title-pill .people-duo-b {
   box-shadow: 0 0 0 1.5px var(--duo-ring, var(--background));
 }
+
+/* The photo line: the join line's look, with one action. 18 above; "Change photo" goes under it where one line won't fit. */
+.photo-notice {
+  container-type: inline-size;
+  padding-top: 18px;
+  font: 400 calc(12px * var(--scale)) / 1.5 'Inter', var(--font);
+  color: var(--secondary);
+  text-align: center;
+}
+.photo-notice p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+}
+.photo-notice-words {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+}
+.photo-notice-words > :first-child {
+  flex: none;
+}
+.photo-notice-change {
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: 600 calc(12px * var(--scale)) / 1.5 'Inter', var(--font);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* One line, joined by a dot, where both fit; `em` here is the line's own size, so it follows the text size. */
+@container (min-width: 33em) {
+  .photo-notice p {
+    flex-direction: row;
+    justify-content: center;
+  }
+  .photo-notice-change::before {
+    content: '·';
+    margin-right: 4px;
+    font-weight: 400;
+    color: var(--secondary);
+  }
+}

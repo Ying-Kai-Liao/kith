@@ -16,6 +16,7 @@ import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { prefs, usePref } from '../../lib/prefs'
 import { useApp, useStore } from '../../store/context'
+import { noticeIndex } from '../../lib/photo-notice'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { viewerOf } from './person-post'
@@ -32,6 +33,7 @@ import type { PersonPreset } from './RoomPeople'
 import { CatchUp } from './CatchUp'
 import { WontAnswerLine } from './RoomChatBits'
 import { PeopleGroupAvatar } from './people/PeopleGroupAvatar'
+import { PhotoNoticeLine, PhotoNoticePicker, usePhotoNotice, type PhotoNotice } from './people/PhotoNotice'
 import { firstName, PeopleChat, useGroupPeople, usePeopleLayout } from './people/people-chat'
 import { AskedLine, MemberStartLines, RoomClosed, useMemberRoom } from './MemberRoom'
 import { Composer } from './Composer'
@@ -102,6 +104,8 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   const [sharing, setSharing] = useState(false)
   const canShare = useCanShareAgent(store, bot)
   const [showSettings, setShowSettings] = useState(false)
+  // Held here, not by the transcript, so a topic's room and back doesn't end it.
+  const photoNotice = usePhotoNotice(botId)
   const [detailsTab, setDetailsTab] = useState<DetailsTab>('details')
   const [compactDetails, setCompactDetails] = useState(false)
   const [calling, setCalling] = useState(false)
@@ -297,7 +301,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
         ) : roomClosed ? (
           <RoomClosed name={store.closedRoomNames.get(botId) ?? 'this room'} back={() => store.setSelection(null)} />
         ) : (
-          <Transcript botId={botId} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
+          <Transcript botId={botId} photoNotice={photoNotice.line} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
         )}
         <div className="composer-dock" ref={dock} hidden={roomClosed || room !== null}>
           <div className="composer-fade" />
@@ -350,6 +354,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
       <Sheet open={addingPerson !== null} onClose={() => setAddingPerson(null)} width={420} height={620}>
         {bot && isGroup(bot) && addingPerson ? <AddPersonSheet group={bot} preset={addingPerson.preset} /> : null}
       </Sheet>
+      <PhotoNoticePicker {...photoNotice.picker} />
       <Sheet open={editingGroup} onClose={() => setEditingGroup(false)} width={420} height={560}>
         <GroupEditorView group={bot} />
       </Sheet>
@@ -396,7 +401,7 @@ const showComputer = () => window.dispatchEvent(new Event(SHOW_COMPUTER_EVENT))
 /** The messages: every loaded message, brought to the newest as it changes while the reader is at the bottom. */
 const PAGE = 40
 
-const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openBotChat }: { botId: string; focusId: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
+const Transcript = memo(function Transcript({ botId, photoNotice, focusId, openRoutine, openBotChat }: { botId: string; photoNotice: PhotoNotice | null; focusId: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
   const store = useStore()
   const bot = store.bots.get(botId) ?? null
   // The turn at work, wherever it runs (the chat, a task, a thread): one indicator at the end.
@@ -530,6 +535,14 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
     return () => observer.disconnect()
   }, [])
 
+  const rows = items.map((item) => (
+    <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
+      <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
+    </div>
+  ))
+  // One key wherever it sits, so messages arriving under it don't redraw it.
+  if (photoNotice) rows.splice(noticeIndex(items, photoNotice.after), 0, <PhotoNoticeLine key="photo-notice" notice={photoNotice} />)
+
   return (
     <PeopleChat.Provider value={peopleChat}>
     <div className={peopleChat ? 'transcript-frame people-chat' : 'transcript-frame'}>
@@ -556,11 +569,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
             </button>
           ) : null}
           {items.length === 0 && bot ? <div className="transcript-intro">{isGroup(bot) ? <GroupIntroCard group={bot} /> : <IntroCard bot={bot} />}</div> : null}
-          {items.map((item) => (
-            <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
-              <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
-            </div>
-          ))}
+          {rows}
           {group ? <CatchUp botId={botId} entries={entries} following={following} canLoadOlder={store.canLoadOlder(botId)} /> : null}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
           {bot && live && !inTask ? (

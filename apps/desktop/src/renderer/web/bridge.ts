@@ -1,6 +1,7 @@
 import './lockdown.ts'
 import { Clerk } from '@clerk/clerk-js/no-rhc'
 import type { AccountState, CallError, HostSnapshot, KithBridge, UpdateState } from '../../shared/ipc.ts'
+import { clearKeepingTold } from '../lib/photo-notice.ts'
 import { isInviteProof } from '../../shared/invite.ts'
 import { isSafeExternalURL } from '../../shared/navigation.ts'
 import { paths, type Requests } from '../../shared/cloud-contract.gen.ts'
@@ -145,7 +146,7 @@ async function signOut() {
         else await keys.clearPending()
         // The mirror cache and drafts are this person's chats in plain text: gone with the sign-out.
         try {
-          localStorage.clear()
+          clearKeepingTold(localStorage)
         } catch {}
       },
       endSession: () => account.endSession(),
