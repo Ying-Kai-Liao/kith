@@ -98,7 +98,7 @@ export const PAGE: SitePage = {
 
 <h2 id="delete">Deleting your account</h2>
 <p>The apps don't have a button for this yet. When an account is deleted in Clerk, the cloud revokes its devices, grants, memberships and invites, releases its computers, and marks the account as deleted.</p>
-<p>Your name, email address and photo are deleted. <strong>The account record (your user ID and dates) is kept.</strong> To have it removed, open an issue or ask the person who runs your Kith.</p>
+<p><strong>The account record (your user ID and dates) is kept.</strong> Once the cloud runs the update that added this, deleting an account also deletes your name, email address and photo. If your account was deleted before that update, your name and email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your Kith.</p>
 
 <h2 id="questions">Questions</h2>
 <p>Open an issue on <a href="${REPO}/issues">GitHub</a>. For anything sensitive, use the private report described on the <a href="/security">security page</a>.</p>

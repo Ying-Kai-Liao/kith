@@ -106,8 +106,10 @@ D1, Durable Objects) and signs you in with [Clerk](https://clerk.com), using Goo
 - releases its computers;
 - marks the account as deleted.
 
-Your name, email address and photo are deleted. **The account record (your user ID and dates) is kept.** To have it
-removed, open an issue or ask the person who runs your Kith.
+**The account record (your user ID and dates) is kept.** Once the cloud runs the update that added this, deleting an
+account also deletes your name, email address and photo. If your account was deleted before that update, your name and
+email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your
+Kith.
 
 ## Push notifications
 

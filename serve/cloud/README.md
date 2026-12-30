@@ -184,7 +184,8 @@ Deleting the account clears its name and email.
 Photos (`src/photo.ts`): the same read keeps one small copy per account of the photo its person uploaded or took over from
 their sign-in provider (never Clerk's generated picture), in D1 `profile_photos`. It is fetched only from
 `https://img.clerk.com` (no redirects, about 160 px, at most 100 KB), must be a JPEG, PNG or still WebP by its bytes, and
-is stored with its metadata removed (`src/image.ts`). Host state names it as `photo` (the sha256 of the stored bytes, hex,
+is stored with its metadata removed but for which way up it
+is; one over 1024 px on a side by its own headers is refused (`src/image.ts`). Host state names it as `photo` (the sha256 of the stored bytes, hex,
 or null) on the owner and each membership, and `GET /v1/host/photos/:hash` (host-signed) answers `{type, data}` (base64url)
 only while that account is the computer's owner or an active member. A failed fetch keeps the stored photo until the next
 read; one we refuse leaves none. A changed photo sends no `cloud.changed`. Deleting the account deletes it.
