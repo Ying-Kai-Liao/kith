@@ -58,7 +58,10 @@ struct PersonPageView: View {
         return person.flatMap { PersonChatMatch.contact(for: $0, in: chats.contacts) }
     }
 
-    private var displayName: String { person?.name ?? contact.map(PersonChatNames.display) ?? "" }
+    private var displayName: String { contact.map { PersonChatNames.display($0, person: person) } ?? person?.name ?? "" }
+
+    /// The person in a button or its confirm, where "A guest" would read as a name: "Remove this person".
+    private var mention: String { displayName == PersonName.nobody ? "this person" : displayName }
 
     var body: some View {
         // A sheet root has no stack of its own; the one-share page pushes inside it.
@@ -76,6 +79,7 @@ struct PersonPageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let line = ShareWords.signedIn(email: contact?.other.email) { PageContextLine(line) }
                 if let contact, let added = addedLine(contact) { PageContextLine(added) }
+                if let typed = person?.typedName { PageContextLine("You typed \(typed)") }
             }
         } content: {
             offlineNote
@@ -89,6 +93,7 @@ struct PersonPageView: View {
                     if !person.agents.isEmpty { limits(person) }
                 }
                 botsSection
+                if let person, people.canSetName { nameRow(person) }
                 if person != nil { activityRow }
                 removeButton
             }
@@ -106,6 +111,7 @@ struct PersonPageView: View {
             // Reload on appear: another device may have changed them.
             .task {
                 await people.load()
+                await people.checkCanSetName()
                 await store.botGuests.refresh()
                 #if DEBUG
                 if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
@@ -143,7 +149,7 @@ struct PersonPageView: View {
     }
 
     private var removeMessage: String {
-        "\(displayName) can't use your agents or message you. Messages already on \(displayName)'s devices stay there. You can undo this."
+        "\(MemberRoomLogic.capitalized(mention)) can't use your agents or message you. Messages already on \(mention)'s devices stay there. You can undo this."
     }
 
     @ViewBuilder private var offlineNote: some View {
@@ -159,6 +165,9 @@ struct PersonPageView: View {
         if let contact, !contact.live {
             let day = contact.endedAt.map { PersonChatTime.dayLabel(for: $0) } ?? ""
             // Only the one who removed can undo, and only while the cloud says it still may.
+            if contact.endedBy == .system {
+                return PageAlert(systemImage: "person.crop.circle.badge.minus", title: PersonChatNames.deleted, detail: PersonChatNames.deletedLine, action: nil)
+            }
             return PageAlert(systemImage: "person.crop.circle.badge.minus", title: day.isEmpty ? "Removed" : "Removed on \(day)", detail: detail,
                              action: contact.mayUndo == true && !working ? PageAlert.Action("Undo") { confirm = .undo } : nil)
         }
@@ -209,6 +218,15 @@ struct PersonPageView: View {
         let ref = PersonChatRoute.ref(contact.contactId)
         if accounts.selection != ref { accounts.selection = ref }
         dismissModal()
+    }
+
+    private func nameRow(_ person: HostPerson) -> some View {
+        PersonNameRow(name: person.name, typed: person.typedName, disabled: disabled) { name in
+            run {
+                await people.setName(person.personId, name)
+                await store.refreshNames()
+            }
+        }
     }
 
     /// What they can use, one row each: tap for Can ask, Can work, their accounts or Stop sharing.
@@ -267,7 +285,7 @@ struct PersonPageView: View {
     private var activityRow: some View {
         PageSection("Activity") {
             PageGrid {
-                PageRow(title: "What \(displayName) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
+                PageRow(title: "What \(mention) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
                     TileIcon(systemName: "list.bullet.rectangle")
                 }
             }
@@ -287,8 +305,8 @@ struct PersonPageView: View {
     private var removeButton: some View {
         // A removal through the cloud doesn't need the Mac; the old host path does.
         let blocked = contact == nil ? disabled : working
-        return PageEndButton("Remove \(displayName)", role: .destructive,
-                             confirm: (title: "Remove \(displayName)?", message: removeMessage, action: "Remove")) {
+        return PageEndButton("Remove \(mention)", role: .destructive,
+                             confirm: (title: "Remove \(mention)?", message: removeMessage, action: "Remove")) {
             run { await remove() }
         }
         .disabled(blocked)

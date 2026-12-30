@@ -3,6 +3,7 @@
  * agentUsage and agentPeople (serve/host/src/limits.rs, from `kith kernel cost`), and the at-limit cards it adds.
  */
 import type { Entry } from './models.ts'
+import { readableName, shownName } from './person-name.ts'
 
 export type Period = 'today' | 'week' | 'month'
 /** What happens when an agent reaches its limit: a card (ask), a line (tell), or its runs wait (hold). */
@@ -317,7 +318,8 @@ export function limitCardModel(entry: Entry, personName?: string, board = false)
   const tone = (id: string, i: number): 'ink' | 'pair' | 'plain' => (id === 'stop' || id === 'leave' ? 'plain' : i === 0 ? 'ink' : 'pair')
   const options = (d.options ?? []).map((o, i) => ({ id: o.optionId, label: o.name, tone: tone(o.optionId, i) }))
   if (l.kind === 'person') {
-    const name = personName || d.personName || l.person || 'Someone'
+    // Never `l.person`: that is an id.
+    const name = readableName(personName) ?? shownName(d.personName)
     return {
       heading: `${name} · limit on ${l.agent}`,
       title: d.title ?? `${name} reached their limit.`,
@@ -376,7 +378,7 @@ export function limitQuestion(entry: Entry): string | null {
   const l = limitOf(entry)
   if (!l) return null
   if (l.kind === 'bots') return `Your bots reached their ${money(l.limit)} for ${l.month}.`
-  return l.kind === 'agent' ? `${l.agent} used its ${money(l.limit)} for ${l.month}. One run is waiting.` : `${entry.data.personName || l.person} reached their ${money(l.limit)} for ${l.month}.`
+  return l.kind === 'agent' ? `${l.agent} used its ${money(l.limit)} for ${l.month}. One run is waiting.` : `${shownName(entry.data.personName)} reached their ${money(l.limit)} for ${l.month}.`
 }
 
 /** The person rows of a shared agent: what they spent this month against their budget. */

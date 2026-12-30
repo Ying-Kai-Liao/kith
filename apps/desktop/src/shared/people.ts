@@ -1,5 +1,7 @@
 /** People the owner invited (host methods `people`, `invites`, `audit`; serve/host/src/api/people.rs). */
 
+import { readableName, shownName } from './person-name.ts'
+
 export type Role = 'member' | 'guest'
 /** What the connected Mac says this account is: from the cloud's computer rows. */
 export type ComputerRole = 'owner' | 'member'
@@ -20,7 +22,10 @@ export interface GroupProject {
 
 export interface Person {
   personId: string
+  /** What the owner is shown: the account's name, else the typed one, else "A guest". */
   name: string
+  /** The name the owner typed, when the account's differs. Absent from a host before names: it can't be changed there. */
+  typedName?: string | null
   /** The account bound to this person, or the contact's account for a person made by a share before the first Open. Absent from a host before shares. */
   userId?: string | null
   /** Agents on the person's own membership rows: the ones Edit access changes. */
@@ -85,7 +90,9 @@ export function parsePeople(raw: unknown): Person[] {
     const r = rec(p)
     return {
       personId: str(r.personId),
-      name: str(r.name) || str(r.personId),
+      name: shownName(r.name),
+      // Only a host that knows `setPersonName` sends the key at all (null when both names agree).
+      ...('typedName' in r ? { typedName: readableName(r.typedName) } : {}),
       userId: str(r.userId) || null,
       agents: roles(r.agents),
       everyoneAgents: roles(r.everyoneAgents),

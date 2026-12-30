@@ -1,4 +1,5 @@
 import type { GuestRoutine, GuestRoutines } from '../../shared/host-contract.gen.ts'
+import { sentenceName } from '../../shared/person-name.ts'
 import { isUnsupportedHost } from '../../shared/kith-info.ts'
 import { Observable } from '../lib/observable.ts'
 import { possessive } from './member-leave.ts'
@@ -16,8 +17,8 @@ export const noReply = (e: unknown) => !(e as { status?: number } | null)?.statu
 export function stoppedLine(name: string, share: GuestRoutine): string | null {
   if (share.on || !share.kept) return null
   return share.kept === 1
-    ? `${possessive(name)} routine is stopped. It goes on when you turn this on.`
-    : `${possessive(name)} ${share.kept} routines are stopped. They go on when you turn this on.`
+    ? `${possessive(sentenceName(name))} routine is stopped. It goes on when you turn this on.`
+    : `${possessive(sentenceName(name))} ${share.kept} routines are stopped. They go on when you turn this on.`
 }
 
 /** What Stop sharing asks, or null to stop without asking. No count is not zero: it asks. */
@@ -25,8 +26,8 @@ export function stopBody(agentName: string, name: string, kept: number | null | 
   if (kept === 0) return null
   if (kept == null) return `Any routines ${name} has with ${agentName} end for good. Sharing again doesn't bring them back.`
   return kept === 1
-    ? `${possessive(name)} routine with ${agentName} ends for good. Sharing again doesn't bring it back.`
-    : `${possessive(name)} ${kept} routines with ${agentName} end for good. Sharing again doesn't bring them back.`
+    ? `${possessive(sentenceName(name))} routine with ${agentName} ends for good. Sharing again doesn't bring it back.`
+    : `${possessive(sentenceName(name))} ${kept} routines with ${agentName} end for good. Sharing again doesn't bring them back.`
 }
 
 /** What follows "Shared with <name>." when a switch didn't take with the share; null when both did. */

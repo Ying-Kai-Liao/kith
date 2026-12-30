@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import type { Entry } from '@shared/models'
+import { lookupPerson, personName, type PersonNames } from '@shared/person-name'
 import { ownerNameOf } from '@shared/room-people'
 import { SkyPatch } from '../../components/kith/BotAvatar'
 import { AnchoredMenu, useContextMenu, type MenuItem, type ReactionPick } from '../../components/Overlay'
@@ -7,22 +8,28 @@ import { HStack, VStack } from '../../components/Stack'
 import { useStoreRef } from '../../store/context'
 import { peopleFor } from '../../store/people-store'
 import { AttachmentList } from './Attachments'
-import { personName, UNNAMED_PERSON, type PersonNames } from './person-post'
 import './person-message.css'
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-/** The names this window has for a room's people. An invited person is told no ids, so they only get the owner's. */
+/** Stores with a read in flight, so a chat of many rows asks the host once. */
+const asking = new WeakSet<object>()
+
+/** The names this window has for a room's people: an invited person's from their rooms' members, the owner's from People. */
 export function usePersonNames(botId: string): PersonNames {
   const store = useStoreRef()
   const model = peopleFor(store)
-  // Every person row asks: re-render when the list is read again, not on the model's busy, limit or audit changes.
+  // Every person row asks: re-render when a list is read again, not on the model's busy, limit or audit changes.
   const people = useSyncExternalStore(model.subscribe, () => model.people)
-  return { known: (id) => people.find((p) => p.personId === id)?.name, owner: ownerNameOf(store.myRooms.get(botId)) }
+  const rooms = useSyncExternalStore(store.subscribe, () => store.myRooms)
+  // The owner's list is what names an old or cached line, so it is read as soon as a person shows.
+  useEffect(() => {
+    if (!store.isOwner || model.supported !== null || asking.has(store)) return
+    asking.add(store)
+    void model.load().finally(() => asking.delete(store))
+  }, [model, store])
+  return { known: (id) => lookupPerson(rooms.values(), people, id), owner: ownerNameOf(store.myRooms.get(botId)) }
 }
-
-/** Stores with a read in flight, so a room of unnamed rows asks the host once. */
-const asking = new WeakSet<object>()
 
 /** Another person's message: face and name, their words in a bubble on the left, then what they sent with it. */
 export function PersonMessage({ entry, person, head, className, after, items, reactions, children }: {
@@ -37,15 +44,8 @@ export function PersonMessage({ entry, person, head, className, after, items, re
   reactions?: ReactionPick
   children?: ReactNode
 }) {
-  const store = useStoreRef()
   const name = personName(person, entry.data.sender?.name, usePersonNames(entry.botId))
   const menu = useContextMenu()
-  // Only the owner can look a person up, and only a message without a usable name needs to.
-  useEffect(() => {
-    if (name !== UNNAMED_PERSON || !store.isOwner || peopleFor(store).supported !== null || asking.has(store)) return
-    asking.add(store)
-    void peopleFor(store).load().finally(() => asking.delete(store))
-  }, [name, store])
   return (
     <VStack align="flex-start" gap={4} className={className}>
       {head ? (

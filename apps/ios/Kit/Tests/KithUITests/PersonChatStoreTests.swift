@@ -82,7 +82,7 @@ private struct FakeSealer: PersonChatSealer {
         // "added:<via>:<ofUser>" is a contactAdded line.
         if item.ct.hasPrefix("added:") {
             let parts = item.ct.split(separator: ":").map(String.init)
-            return PersonChatBody(text: "Someone added you", ts: item.createdAt,
+            return PersonChatBody(text: "A guest added you", ts: item.createdAt,
                                   share: HostContract.ShareSystemEvent(event: .contactAdded, ofUser: parts[2], via: parts[1]))
         }
         return PersonChatBody(text: item.ct, ts: item.createdAt)
@@ -384,7 +384,7 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     cloud.sendAnswers = [PcSent(status: .recipientsChanged, directory: directory), PcSent(status: .ok)]
     await store.announceAdded(contact(), via: .scan, myName: nil)
     #expect(cloud.sent.count == 2)
-    #expect(cloud.sent.first?.ct.hasSuffix("Someone added you") == true)
+    #expect(cloud.sent.first?.ct.hasSuffix("A guest added you") == true)
 }
 
 // MARK: sharing is by ownership, not role

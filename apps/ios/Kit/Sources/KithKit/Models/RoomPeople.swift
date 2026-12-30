@@ -210,8 +210,9 @@ public enum RoomPeopleLogic {
     }
 
     /// The join divider's words, and the muted second line on the room's first join.
-    public static func joinLines(_ entry: Entry, firstJoin: Bool) -> [String] {
-        let name = entry.data.person?.name ?? "Someone"
+    public static func joinLines(_ entry: Entry, firstJoin: Bool, known: (String) -> String? = { _ in nil }) -> [String] {
+        let person = entry.data.person
+        let name = PersonName.shown(person?.id.flatMap(known), sent: person?.name, id: person?.id)
         if entry.data.notice == "personLeft" { return ["\(name) left"] }
         return firstJoin ? ["\(name) joined · sees from here", "Agents now answer only when @'d."] : ["\(name) joined · sees from here"]
     }
@@ -273,8 +274,7 @@ public enum MemberRoomLogic {
 
     /// The owner's name from a room of `myRooms`; "the owner" when the host sent none.
     public static func ownerName(_ room: HostContract.MyRoom?) -> String {
-        let name = room?.ownerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? ownerLabel : name
+        PersonName.usable(room?.ownerName) ?? ownerLabel
     }
 
     /// The Leave confirmation, shared by the room info page and the ••• menu.

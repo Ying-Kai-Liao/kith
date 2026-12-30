@@ -115,7 +115,7 @@ public struct BotDetailView: View {
 
     private func subtitle(_ bot: BotGuest) -> String {
         if viewer == .owner, bot.ownerPerson != nil {
-            return "\(bot.ownerName ?? "Someone")'s \(bot.providerTitle) bot"
+            return "\(PersonName.shown(bot.ownerName, id: bot.ownerPerson))'s \(bot.providerTitle) bot"
         }
         return "\(bot.providerTitle) bot"
     }

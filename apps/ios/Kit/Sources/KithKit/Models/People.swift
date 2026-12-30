@@ -81,10 +81,12 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     public var revoked: Bool
     /// Their cloud account, once joined; links them to their person-chat contact. Nil from an older host or before they join.
     public var userId: String?
+    /// The name the owner typed, when the person's own differs from it (`setPersonName` changes it). Nil from an older host.
+    public var typedName: String?
     public var id: String { personId }
 
     public init(personId: String, name: String, agents: [String: InviteRole] = [:], everyoneAgents: [String: InviteRole] = [:], projects: [String] = [], groupProjects: [HostGroupProject] = [],
-                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil) {
+                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil, typedName: String? = nil) {
         self.personId = personId
         self.name = name
         self.agents = agents
@@ -97,15 +99,17 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         self.autoBots = autoBots
         self.revoked = revoked
         self.userId = userId
+        self.typedName = typedName
     }
 
-    private enum CodingKeys: String, CodingKey { case personId, name, agents, everyoneAgents, projects, groupProjects, joined, openInvites, devices, autoBots, revoked, userId }
+    private enum CodingKeys: String, CodingKey { case typedName, personId, name, agents, everyoneAgents, projects, groupProjects, joined, openInvites, devices, autoBots, revoked, userId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         personId = try c.decode(String.self, forKey: .personId)
-        let name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        self.name = name.isEmpty ? personId : name
+        // An older host answers with an id when nobody typed a name. A name the owner typed may equal a readable id.
+        name = PersonName.shown(try c.decodeIfPresent(String.self, forKey: .name))
+        typedName = PersonName.usable(try c.decodeIfPresent(String.self, forKey: .typedName))
         agents = try c.decodeIfPresent([String: InviteRole].self, forKey: .agents) ?? [:]
         everyoneAgents = try c.decodeIfPresent([String: InviteRole].self, forKey: .everyoneAgents) ?? [:]
         projects = try c.decodeIfPresent([String].self, forKey: .projects) ?? []

@@ -33,21 +33,3 @@ export function personPost(e: Entry, viewer: Viewer): PersonPost | null {
 export function answeredBy(above: Entry[], member: boolean): Entry | undefined {
   return [...above].reverse().find((e) => e.kind === 'user' && isOwnMessage(e, member) && !e.data.hiddenFrom?.length && e.data.status !== 'cancelled')
 }
-
-export interface PersonNames {
-  /** The name the store has for a person, if any. */
-  known: (person: string) => string | undefined
-  owner: string
-}
-
-export const UNNAMED_PERSON = 'A guest'
-
-/** What to call a person, never by their id: the host sends the id as the name when it has none. */
-export function personName(person: string | null, sent: string | undefined, names: PersonNames): string {
-  if (person === null) return names.owner
-  for (const name of [sent, names.known(person)]) {
-    const said = name?.trim()
-    if (said && said !== person) return said
-  }
-  return UNNAMED_PERSON
-}

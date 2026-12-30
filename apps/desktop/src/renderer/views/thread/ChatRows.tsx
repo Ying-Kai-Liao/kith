@@ -45,7 +45,8 @@ import { canUnsend, isOwnMessage, isUnsent, UNSENT_TEXT } from '@shared/room-uns
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
 import { targetsOf } from './task-target'
 import { classifyPrompt, prompterWords } from './others-run'
-import { personName, personPost, viewerOf, type PersonNames } from './person-post'
+import { personName, UNNAMED_PERSON, type PersonNames } from '@shared/person-name'
+import { personPost, viewerOf } from './person-post'
 import { PersonMessage, usePersonNames } from './PersonMessage'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
@@ -359,7 +360,7 @@ const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 /** Who sent a prompt that is not Kai's, in words (an agent or person by name, a schedule by its job, the others by what they are). */
 function prompterName(store: BotStore, entry: Entry, names: PersonNames): string {
   const c = classifyPrompt(entry)
-  if (c.by !== 'other') return 'A guest'
+  if (c.by !== 'other') return UNNAMED_PERSON
   const { kind, name } = c.who
   return prompterWords(c.who, kind === 'agent' && name ? store.bots.get(name)?.name : kind === 'person' ? personName(name ?? '', undefined, names) : undefined)
 }

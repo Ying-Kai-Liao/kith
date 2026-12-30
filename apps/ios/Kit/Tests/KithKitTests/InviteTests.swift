@@ -153,8 +153,8 @@ private func link(_ query: String, scheme: String = "kith") -> URL { URL(string:
     #expect(sam.joined && sam.openInvites == 1)
     #expect(sam.devices.count == 2 && sam.devices[0].connected == true)
     #expect(sam.lastSeen == Date(timeIntervalSince1970: 1_700_000_000))
-    // No name: the id stands in.
-    #expect(people[1].name == "lee" && people[1].lastSeen == nil)
+    // No name: never the id.
+    #expect(people[1].name == "A guest" && people[1].lastSeen == nil)
     // `revoked` is read when the host says it and is false otherwise.
     #expect(!sam.revoked && !people[1].revoked)
     let gone = try JSONDecoder().decode(HostPerson.self, from: Data(#"{"personId":"kay","revoked":true}"#.utf8))

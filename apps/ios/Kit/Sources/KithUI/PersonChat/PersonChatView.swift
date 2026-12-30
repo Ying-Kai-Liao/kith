@@ -97,7 +97,8 @@ public struct PersonChatView: View {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
-                    message: "It's removed from this \(Self.deviceWord). \(OwnAccountWords.possessive(name)) copy stays with \(name).") {
+                    message: "It's removed from this \(Self.deviceWord)."
+                        + (contact?.endedBy == .system ? "" : " \(OwnAccountWords.possessive(name)) copy stays with \(name).")) {
             [DialogAction("Delete", destructive: true) { store.deleteChat(contactId); back() }]
         }
     }
@@ -137,7 +138,8 @@ public struct PersonChatView: View {
     /// The side that owns no agents has no second line; the owner's names what is shared, or says Removed.
     private var headerLine: String? {
         guard let contact else { return nil }
-        if !contact.live { return "Removed" }
+        // A deleted account was not removed by anyone, and the title already says it.
+        if !contact.live { return contact.endedBy == .system ? nil : "Removed" }
         if contact.paused == true { return "Paused · can still message you" }
         return subline
     }
@@ -249,7 +251,7 @@ public struct PersonChatView: View {
             }
         case .contactAdded: systemLine("\(name) added you · \(item.text == "scan" ? "From your code" : "From your link")")
         case .removedByMe: systemLine("You removed \(name)")
-        case .removedByThem: systemLine("\(name) removed you")
+        case .removedByThem: systemLine(contact?.endedBy == .system ? PersonChatNames.deletedLine : "\(name) removed you")
         case .addedBackByMe: systemLine("You added \(name) back")
         case .addedBackByThem: systemLine("\(name) added you back")
         case .newDevice:
@@ -397,7 +399,8 @@ public struct PersonChatView: View {
         case .sent: Text("Sent").kithText(.secondary).foregroundStyle(Palette.muted)
         case .notSentRetry: Text("Not sent · Retry").kithText(.secondary).foregroundStyle(Palette.danger)
         case .notSentRemoved:
-            Text(contact?.endedBy == .me ? "Not sent · \(name) was removed" : "Not sent · \(name) removed you")
+            Text("Not sent · " + (contact?.endedBy == .me ? "\(name) was removed"
+                                 : contact?.endedBy == .system ? PersonChatNames.deletedLine : "\(name) removed you"))
                 .kithText(.secondary).foregroundStyle(Palette.danger)
         }
     }

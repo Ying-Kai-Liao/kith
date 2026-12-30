@@ -123,7 +123,7 @@ struct ScheduleCard: View {
         // The card posts in the 1:1 of the person the job runs as: theirs when it names them, else the owner's.
         let view = ScheduleCardModel(card: card, postedAt: entry.date, live: live,
                                      viewerIsPerson: person != nil ? !model.isOwner : model.isOwner,
-                                     personName: person.map { $0.prefix(1).uppercased() + $0.dropFirst() }, opened: opened)
+                                     personName: person.map { PersonName.shown(model.knownPersonName($0), id: $0) }, opened: opened)
         Group {
             if let fold = view.fold {
                 FoldedRichCard(fold: fold) { opened = true }

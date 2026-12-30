@@ -129,13 +129,15 @@ struct PromptNames {
     var peer: (String) -> String = { $0 }
 
     func label(_ prompter: EntryPrompter?) -> String {
-        guard let prompter else { return "someone" }
+        guard let prompter else { return PersonName.nobody }
         let known = resolve(prompter).flatMap { $0.isEmpty ? nil : $0 }
         switch prompter.kind {
         case "manager": return "a flow manager"
         case "schedule": return known ?? "a schedule"
         case "agent": return known ?? "an agent"
-        default: return known ?? "someone"
+        // A person's `name` is their id when nothing knows them.
+        case "person": return PersonName.shown(known)
+        default: return known ?? PersonName.nobody
         }
     }
 }

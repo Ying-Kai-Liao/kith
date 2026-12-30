@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { contactName, shownName } from '@shared/person-name'
 import { agentInviteEmail, invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
 import type { Contact } from '@shared/cloud-contract.gen'
 import { isGroup, type Bot } from '@shared/models'
@@ -67,8 +68,6 @@ export interface Face {
   note: 'Has it' | 'Removed' | null
 }
 
-const nameOfContact = (c: Contact) => c.other.name?.trim() || c.other.email?.split('@')[0] || 'Contact'
-
 /** Someone new first, then every live contact whoever added whom, then the ones the owner removed. A face says "Has it" or "Removed". */
 export function facesFor(contacts: Contact[], people: Person[], agent: string): Face[] {
   const faces = contacts
@@ -76,7 +75,7 @@ export function facesFor(contacts: Contact[], people: Person[], agent: string): 
     .map((c): Face => {
       const person = people.find((p) => p.userId === c.other.userId)
       const removed = !c.live || person?.revoked === true
-      return { key: c.contactId, userId: c.other.userId, name: nameOfContact(c), email: c.other.email ?? null, note: removed ? 'Removed' : person && agent in person.agents ? 'Has it' : null }
+      return { key: c.contactId, userId: c.other.userId, name: contactName(c), email: c.other.email ?? null, note: removed ? 'Removed' : person && agent in person.agents ? 'Has it' : null }
     })
     .sort((a, b) => Number(a.note === 'Removed') - Number(b.note === 'Removed') || a.name.localeCompare(b.name))
   return [{ key: 'new', userId: null, name: 'Someone new', email: null, note: null }, ...faces]
@@ -173,7 +172,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   const holders = sharedWith(people.people, agent)
   const open = openInvitesFor(people.invites, agent, now)
   const pending = invitesOnly(open, holders)
-  const nameOf = (id: string) => people.people.find((p) => p.personId === id)?.name ?? id
+  const nameOf = (id: string) => shownName(people.people.find((p) => p.personId === id)?.name)
   const faces = useMemo(() => facesFor(contacts, people.people, agent), [contacts, people.people, agent])
   const face = faces.find((f) => f.key === pick) ?? null
 

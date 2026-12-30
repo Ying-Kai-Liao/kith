@@ -78,7 +78,7 @@ public struct BotGuestInfo: Codable, Hashable, Sendable {
 
     /// "from Grok · Sam's Rex", or "from Grok · Your Rex" for the computer's owner's own bot.
     public var tag: String {
-        let whose = ownerPerson == nil ? "Your" : "\(ownerName?.isEmpty == false ? ownerName! : "Someone")'s"
+        let whose = ownerPerson == nil ? "Your" : "\(PersonName.shown(ownerName, id: ownerPerson))'s"
         return "from \(BotGuest.title(provider: provider)) · \(whose) \(name)"
     }
 
@@ -234,7 +234,7 @@ public struct BotGuest: Codable, Hashable, Sendable, Identifiable {
     /// Whose bot it is, for a heading: "Sam's bot", or "Your bot" for the computer's owner's own.
     public var ownerLabel: String {
         guard ownerPerson != nil else { return "Your bot" }
-        return "\(ownerName?.isEmpty == false ? ownerName! : "Someone")'s bot"
+        return "\(PersonName.shown(ownerName, id: ownerPerson))'s bot"
     }
 
     /// The owner's decision card heading: "Sam's bot · Grok".
