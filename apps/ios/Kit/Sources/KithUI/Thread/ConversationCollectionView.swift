@@ -14,6 +14,18 @@ class ConversationCollectionView: UICollectionView {
     /// More than a screen above the newest message: when the jump arrow shows.
     var farFromEnd: Bool { endOffset - contentOffset.y > bounds.height }
 
+    /// Writes `farFromEnd` where it differs from what is `shown`, on the next turn: this is called during SwiftUI's
+    /// update of the list. The distance is read again then, because a second layout in the same turn (estimated heights,
+    /// then measured ones) may have taken it back, and the value captured now would land after it and stay.
+    func reportDistance(shown: @escaping () -> Bool?, write: @escaping (Bool) -> Void) {
+        guard farFromEnd != shown() else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let far = farFromEnd
+            if far != shown() { write(far) }
+        }
+    }
+
     var endOffset: CGFloat {
         max(contentSize.height + adjustedContentInset.bottom - bounds.height, -adjustedContentInset.top)
     }
