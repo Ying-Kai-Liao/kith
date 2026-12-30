@@ -79,19 +79,20 @@ public enum RoomInviteLogic {
     /// room says what the answer was).
     public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = [], me: String? = nil) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
-        let invitee = pointer.data.invitee ?? "someone"
+        let invitee = pointer.data.invitee ?? PersonName.nobody
         let who = pointer.data.ownerName.flatMap { $0.isEmpty ? nil : $0 } ?? owner
+        let shown = PersonName.shown(pointer.data.invitee)
         // `mine` is what she proposed in this launch; her own name in the room (`members`' `you`) tells hers across launches.
         let own = mine.contains(key(invitee)) || (me != nil && pointer.data.proposer == me)
         if pointer.data.state == "closed" {
             // The host's own line ("Kai let Ben in." / "Kai said not now to inviting Ben.") says what the answer was: then the
             // pointer has nothing to add. Without one, only what the data says (not whether it was yes or no).
             if entries.contains(where: { isOutcomeLine($0) && $0.seq > pointer.seq && ($0.data.text ?? "").contains(invitee) }) { return nil }
-            let whose = own ? "your" : "\(pointer.data.proposer ?? "someone")'s"
-            return GroupNote(kind: .answered, lead: "\(who) answered \(whose) invite for \(invitee)", waiting: nil)
+            let whose = own ? "your" : "\(PersonName.shown(pointer.data.proposer))'s"
+            return GroupNote(kind: .answered, lead: "\(who) answered \(whose) invite for \(shown)", waiting: nil)
         }
-        let asker = own ? "You" : (pointer.data.proposer ?? "Someone")
-        return GroupNote(kind: .invite, lead: "\(asker) asked \(who) to let \(invitee) in", waiting: "waiting on \(who)")
+        let asker = own ? "You" : PersonName.shown(pointer.data.proposer)
+        return GroupNote(kind: .invite, lead: "\(asker) asked \(who) to let \(shown) in", waiting: "waiting on \(who)")
     }
 
     /// The line the host adds to the room when the owner answers (`room_invite.rs say`): an agent entry that did not answer,
@@ -112,10 +113,11 @@ public enum RoomInviteLogic {
     /// While the card for the same person still waits in the room the card says it all, so an open pointer has no note then.
     public static func ownerNote(for pointer: Entry, entries: [Entry] = []) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
-        let invitee = pointer.data.invitee ?? "someone"
+        let invitee = pointer.data.invitee ?? PersonName.nobody
         if pointer.data.state != "closed", entries.contains(where: { isCard($0) && $0.data.status == "pending" && key($0.data.roomInvite?.name ?? "") == key(invitee) }) { return nil }
-        if pointer.data.state == "closed" { return GroupNote(kind: .answered, lead: "You answered \u{00B7} invite for \(invitee)", waiting: nil) }
-        return GroupNote(kind: .invite, lead: "\(pointer.data.proposer ?? "Someone") wants to invite \(invitee)", waiting: "waiting on you")
+        let shown = PersonName.shown(pointer.data.invitee)
+        if pointer.data.state == "closed" { return GroupNote(kind: .answered, lead: "You answered \u{00B7} invite for \(shown)", waiting: nil) }
+        return GroupNote(kind: .invite, lead: "\(PersonName.shown(pointer.data.proposer)) wants to invite \(shown)", waiting: "waiting on you")
     }
 
     public static func isCard(_ entry: Entry) -> Bool {
@@ -125,9 +127,9 @@ public enum RoomInviteLogic {
     /// "Jasmine asks you to let Ben in" (designer 12-04); the host's own title when it lacks the names.
     public static func title(_ entry: Entry) -> String {
         guard let name = entry.data.roomInvite?.name, !name.isEmpty, let who = entry.data.personName, !who.isEmpty else {
-            return entry.data.title ?? "Someone asks you to let a person in"
+            return entry.data.title ?? "\(PersonName.nobody) asks you to let a person in"
         }
-        return "\(who) asks you to let \(name) in"
+        return "\(PersonName.shown(who)) asks you to let \(PersonName.shown(name)) in"
     }
 
     /// The card's own words: what the new person gets, as the host wrote them; her contact on a second line when the text
@@ -136,7 +138,7 @@ public enum RoomInviteLogic {
         let text = entry.data.detail ?? ""
         var lines = text.isEmpty ? [] : [text]
         if let contact = entry.data.roomInvite?.contact, !contact.isEmpty, !text.contains(contact) {
-            lines.append("\(contact) (from \(entry.data.personName ?? "someone"))")
+            lines.append("\(contact) (from \(PersonName.shown(entry.data.personName)))")
         }
         return lines.joined(separator: "\n")
     }

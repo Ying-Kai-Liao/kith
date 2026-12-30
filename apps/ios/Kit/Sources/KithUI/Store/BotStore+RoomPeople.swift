@@ -30,8 +30,14 @@ extension BotStore {
         return RoomPeopleLogic.wontAnswerLine(rows, agents: parts.agents)
     }
 
-    /// The name of a person the room's people list knows, nil before it is read.
-    func knownPersonName(_ id: String) -> String? { roomPeopleList.first { $0.personId == id }?.name }
+    /// The name a sender is looked up by: a member of one of my rooms by `key` (an invited person), else the owner's
+    /// people list by `personId`. Nil when neither knows them.
+    func knownPersonName(_ id: String) -> String? {
+        if let member = myRooms.values.lazy.compactMap({ $0.members?.first { $0.key == id } }).first {
+            return PersonName.shown(member.name, id: id)
+        }
+        return roomPeopleList.first { $0.personId == id }?.name
+    }
 
     /// The people with an open stay in the room, by name: the owner's header lists them. Empty until the list is read.
     func roomPeopleNames(_ room: String) -> [String] {
@@ -39,7 +45,7 @@ extension BotStore {
         return (roomStays[room] ?? []).filter { $0.leftGen == nil }.compactMap { knownPersonName($0.person) }
     }
 
-    func personName(_ id: String) -> String { roomPeopleList.first { $0.personId == id }?.name ?? "Someone" }
+    func personName(_ id: String) -> String { PersonName.shown(knownPersonName(id), id: id) }
 }
 
 extension BotStore {

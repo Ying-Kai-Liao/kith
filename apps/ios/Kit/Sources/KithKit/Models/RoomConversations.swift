@@ -198,7 +198,7 @@ extension BotGuest {
     /// Why this bot can't be put in a room; nil when it can. Only the owner's own active bots join (a person's bot
     /// reads what the owner's rooms say, and the host refuses another person's).
     public var roomBlock: String? {
-        if ownerPerson != nil { return "\(ownerName?.isEmpty == false ? ownerName! : "Someone")'s bot · only your own bots join your rooms" }
+        if ownerPerson != nil { return "\(PersonName.shown(ownerName, id: ownerPerson))'s bot · only your own bots join your rooms" }
         switch state {
         case .active: return nil
         case .pending: return "Waiting for you to let it in"

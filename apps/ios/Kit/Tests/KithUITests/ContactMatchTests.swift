@@ -33,10 +33,20 @@ private func contact(_ id: String, user: String, name: String? = nil, role: Cont
     #expect(PersonChatMatch.contact(for: n1, in: contacts) == nil && PersonChatMatch.contact(for: n2, in: contacts) == nil)
 }
 
-@Test func aPersonWithoutAnAccountFallsBackToTheNameButNeverToSomeone() {
+@Test func aPersonWithoutAnAccountFallsBackToTheNameButNeverToTheFallback() {
     let contacts = [contact("c1", user: "user_j", name: "Jasmine"), contact("c2", user: "user_x")]
     #expect(PersonChatMatch.contact(for: HostPerson(personId: "j", name: "jasmine"), in: contacts)?.contactId == "c1")
-    #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "Someone"), in: contacts) == nil)
+    #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "A guest"), in: contacts) == nil)
+}
+
+@Test func aDeletedAccountReadsAsOneAndAnAddressIsNeverAName() {
+    var gone = contact("c1", user: "user_g", live: false)
+    gone.endedBy = .system
+    #expect(PersonChatNames.display(gone) == "Deleted account")
+    #expect(PersonChatNames.display(contact("c2", user: "user_x", name: "ada@example.com")) == "A guest")
+    // A computer that knows no name of its own never hides the contact's.
+    let nameless = HostPerson(personId: "guest-1a2b3c", name: "A guest")
+    #expect(PersonChatNames.display(contact("c3", user: "user_r", name: "Robin Park"), person: nameless) == "Robin Park")
 }
 
 private func seen(_ at: Int64) -> [HostPersonDevice] {

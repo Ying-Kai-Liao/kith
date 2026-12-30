@@ -4,16 +4,20 @@ import Foundation
 /// How people and devices are named in a person chat. Never a pronoun, never a device's own name.
 public enum PersonChatNames {
     /// What a contact is called when no source has a name.
-    public static let placeholder = "Someone"
+    public static let placeholder = PersonName.nobody
+    public static let deleted = "Deleted account"
+    /// What a chat ended by the system says: nobody removed anybody.
+    public static let deletedLine = "This account was deleted"
 
     /// The Mac's name for the person wins over the cloud's, which is often empty.
     public static func display(_ contact: Contact, person: HostPerson?) -> String {
-        if let person, !person.name.trimmingCharacters(in: .whitespaces).isEmpty, person.name != person.personId { return person.name }
+        if let person, let name = PersonName.usable(person.name), name != placeholder { return name }
         return display(contact)
     }
 
     public static func display(_ contact: Contact) -> String {
-        if let name = contact.other.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
+        if let name = PersonName.usable(contact.other.name) { return name }
+        if contact.endedBy == .system { return deleted }
         if let email = contact.other.email, let local = email.split(separator: "@").first, !local.isEmpty { return String(local) }
         return placeholder
     }
@@ -106,7 +110,11 @@ extension PersonChatStore {
         var failed = false
         var at = thread.last?.at ?? 0
         if !contact.live {
-            line = contact.endedBy == .me ? "You removed \(name)" : "\(name) removed you"
+            line = switch contact.endedBy {
+            case .me: "You removed \(name)"
+            case .system: PersonChatNames.deletedLine
+            default: "\(name) removed you"
+            }
             at = contact.endedAt ?? at
         } else if let last {
             at = last.at
@@ -186,7 +194,7 @@ public enum PersonChatMatch {
                 .max { ($0.live ? 1 : 0, $0.epoch) < ($1.live ? 1 : 0, $1.epoch) }
         }
         let name = person.name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased() else { return nil }
+        guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased(), name != PersonChatNames.deleted.lowercased() else { return nil }
         let found = contacts.filter { PersonChatNames.display($0).lowercased() == name }
         return found.count == 1 ? found[0] : nil
     }

@@ -8,7 +8,7 @@ enum WelcomeLogic {
     static func header(owner: String?, items: [HostContract.WelcomeItem]) -> String {
         let names = items.map(\.name)
         let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] : (names.first ?? "agents")
-        return "\(owner ?? "Someone") shared \(list) with you"
+        return "\(PersonName.shown(owner)) shared \(list) with you"
     }
 
     static func tag(_ level: HostContract.WelcomeLevel) -> String { level == .work ? "Can work" : "Can ask" }

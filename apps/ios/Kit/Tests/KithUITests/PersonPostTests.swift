@@ -38,6 +38,12 @@ private func who(_ e: Entry, invitee: Bool = false, known: String? = nil) -> Pos
     }
 }
 
+@Test func theNameLookedUpBeatsTheOneOnAnOldLine() {
+    let old = #"{"person":"k3y","name":"Old typed name"}"#
+    #expect(who(entry(sender: old), known: "Robin Park")?.name == "Robin Park")
+    #expect(who(entry(sender: old))?.name == "Old typed name")
+}
+
 @Test func ownWordsPromptsAndBotsAreNotAPersonsPost() {
     #expect(who(entry(prompter: EntryPrompter(kind: "app"))) == nil)
     // An agent asked from a person chat: no sender, so it keeps its prompt line.
@@ -97,8 +103,21 @@ private func who(_ e: Entry, invitee: Bool = false, known: String? = nil) -> Pos
 @Test func aPersonAskWithNoSenderNeverShowsAnId() {
     let rows = RoomFlow.rows([entry(1, "hi", prompter: asked), entry(2, "Yes.", thread: "e1", kind: "agent")],
                              names: RoomNames(prompters: PromptNames(resolve: { _ in nil })))
-    #expect(rows.contains { if case .prompt(_, "someone", _, _) = $0 { true } else { false } })
+    #expect(rows.contains { if case .prompt(_, "A guest", _, _) = $0 { true } else { false } })
     #expect(rows.compactMap { if case let .agent(run) = $0 { run.to } else { nil } }.isEmpty)
+}
+
+@MainActor @Test func aMemberLooksASenderUpByKeyInTheRoomsMembers() {
+    let suite = "PersonPostTests.\(UUID().uuidString)"
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let store = BotStore(computer: Computer(id: UUID().uuidString, name: "Mac", signKey: "test"),
+                         storage: SharedStore.Context(accountID: UUID().uuidString, suite: suite)) { FakeRemote(.connecting) }
+    defer { store.retire() }
+    let robinNow = HostContract.MyRoomMember(name: "Robin Park", owner: false, you: false, key: "k3y")
+    store.myRooms["room"] = HostContract.MyRoom(id: "room", name: "Spring menu", agents: [], stay: 1, members: [robinNow])
+    #expect(store.postingPerson(of: entry(sender: #"{"person":"k3y","name":"guest-1a2b3c"}"#))?.name == "Robin Park")
+    #expect(store.personName("k3y") == "Robin Park")
+    #expect(store.personName("guest-9f8e7d") == "A guest")
 }
 
 @Test func topicLatestSaysTheSpeakersName() {

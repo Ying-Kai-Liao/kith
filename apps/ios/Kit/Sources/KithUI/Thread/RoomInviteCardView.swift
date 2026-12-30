@@ -17,7 +17,7 @@ struct RoomInviteCardView: View {
             DecisionOption(id: option.optionId, title: RoomInviteLogic.buttonTitle(option, name: d.roomInvite?.name), role: index == 0 ? .primary : .normal)
         }
         VStack(alignment: .leading, spacing: 6) {
-            Text([d.personName, room].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+            Text([d.personName.map { PersonName.shown($0) }, room].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                 .kithText(.label).foregroundStyle(Palette.muted)
             Text(RoomInviteLogic.title(entry)).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)

@@ -58,7 +58,7 @@ struct PersonPageView: View {
         return person.flatMap { PersonChatMatch.contact(for: $0, in: chats.contacts) }
     }
 
-    private var displayName: String { person?.name ?? contact.map(PersonChatNames.display) ?? "" }
+    private var displayName: String { contact.map { PersonChatNames.display($0, person: person) } ?? person?.name ?? "" }
 
     var body: some View {
         // A sheet root has no stack of its own; the one-share page pushes inside it.
@@ -76,6 +76,7 @@ struct PersonPageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let line = ShareWords.signedIn(email: contact?.other.email) { PageContextLine(line) }
                 if let contact, let added = addedLine(contact) { PageContextLine(added) }
+                if let typed = person?.typedName { PageContextLine("You typed \(typed)") }
             }
         } content: {
             offlineNote
@@ -89,6 +90,7 @@ struct PersonPageView: View {
                     if !person.agents.isEmpty { limits(person) }
                 }
                 botsSection
+                if let person, people.canSetName { nameRow(person) }
                 if person != nil { activityRow }
                 removeButton
             }
@@ -106,6 +108,7 @@ struct PersonPageView: View {
             // Reload on appear: another device may have changed them.
             .task {
                 await people.load()
+                await people.checkCanSetName()
                 await store.botGuests.refresh()
                 #if DEBUG
                 if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
@@ -159,6 +162,9 @@ struct PersonPageView: View {
         if let contact, !contact.live {
             let day = contact.endedAt.map { PersonChatTime.dayLabel(for: $0) } ?? ""
             // Only the one who removed can undo, and only while the cloud says it still may.
+            if contact.endedBy == .system {
+                return PageAlert(systemImage: "person.crop.circle.badge.minus", title: PersonChatNames.deleted, detail: PersonChatNames.deletedLine, action: nil)
+            }
             return PageAlert(systemImage: "person.crop.circle.badge.minus", title: day.isEmpty ? "Removed" : "Removed on \(day)", detail: detail,
                              action: contact.mayUndo == true && !working ? PageAlert.Action("Undo") { confirm = .undo } : nil)
         }
@@ -209,6 +215,15 @@ struct PersonPageView: View {
         let ref = PersonChatRoute.ref(contact.contactId)
         if accounts.selection != ref { accounts.selection = ref }
         dismissModal()
+    }
+
+    private func nameRow(_ person: HostPerson) -> some View {
+        PersonNameRow(name: person.name, typed: person.typedName, disabled: disabled) { name in
+            run {
+                await people.setName(person.personId, name)
+                await store.refreshNames()
+            }
+        }
     }
 
     /// What they can use, one row each: tap for Can ask, Can work, their accounts or Stop sharing.

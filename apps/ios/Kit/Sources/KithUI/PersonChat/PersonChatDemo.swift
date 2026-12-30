@@ -195,6 +195,12 @@ extension DemoScreens {
             contacts[0].mayUndo = true
             contacts[0].endedAt = now - 60_000
         }
+        if name == "people-share-deleted" {
+            // The other side deleted the account: the system ended the contact and no name is left.
+            contacts[0] = Contact(contactId: id, other: ContactPerson(userId: id), role: .inviter, epoch: 1, base: 0, live: false)
+            contacts[0].endedBy = .system
+            contacts[0].endedAt = now - 60_000
+        }
         let designer = HostContract.ShareEventAgent(agent: "designer", name: "Designer", level: .ask, line: "Layouts, colours and type")
         var state = PersonChatState()
         state.lastEpoch = 1
@@ -208,6 +214,12 @@ extension DemoScreens {
                                share: ShareCard(card: "sc_demo", ownerSide: true, agents: [designer])),
             ]
             if name == "people-share-opened" { state.items[1].share?.openedAt = now - 120_000 }
+        case "people-share-deleted":
+            state.items = [
+                PersonChatItem(id: "m0", contactId: id, kind: .theirs, text: "See you on Friday.", at: now - 600_000, epoch: 1),
+                PersonChatItem(id: "m1", contactId: id, kind: .mine, text: "I'll bring the menu draft.", at: now - 300_000, epoch: 1, delivery: .sent),
+                PersonChatItem(id: "end-1", contactId: id, kind: .removedByThem, text: PersonChatNames.deleted, at: now - 60_000, epoch: 1),
+            ]
         case "people-share-receiver", "people-share-stopped":
             var card = ShareCard(card: "sc_demo", ownerSide: false, agents: [designer], computerId: "demo", inviteId: "inv_demo", token: "demo_token_1234")
             if name == "people-share-stopped" { card.stoppedAgents = ["designer"] }

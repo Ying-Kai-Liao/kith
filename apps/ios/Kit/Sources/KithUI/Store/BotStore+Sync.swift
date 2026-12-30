@@ -106,7 +106,10 @@ extension BotStore {
         storage.memberLeave[computer.id] = h.memberLeave == true
         // Pending bots come back from the host on every connect, so a card survives a restart.
         Task { [weak self] in await self?.botGuests.refresh() }
+        // Both on every connect, so also after a `resync`: an invited person's rooms and the owner's people carry the
+        // names every sender is looked up by.
         Task { [weak self] in await self?.refreshMyRooms() }
+        Task { [weak self] in await self?.readPeopleNames() }
         if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
         noteHostVersion(HostVersion(version: h.version, protocolLevel: h.protocolLevel, minProtocol: h.minProtocol))
         // Before `runEvents` reads `rev`: a chat given back is asked for from the start.
@@ -259,6 +262,7 @@ extension BotStore {
                 incomingCalls = IncomingCalls.apply(incomingCalls, event)
             }
         case .resync:
+            nameChanges += 1
             if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
             restartEvents()
         case .botRequest, .botUpdated:
