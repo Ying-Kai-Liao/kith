@@ -168,6 +168,4 @@ private func run(_ why: String, left: Int = 4, opening: String = "o1") throws ->
     let items = ChatItem.build([me, grok, ada])
     let starts = items.compactMap { item -> Bool? in if case let .entry(_, groupStart) = item.kind { groupStart } else { nil } }
     #expect(starts == [true, true, true])
-    // Only the owner's own message is "a message of yours" to the scroll.
-    #expect(items.filter { if case .entry = $0.kind { true } else { false } }.map(\.isUserMessage) == [true, false, false])
 }

@@ -5,14 +5,23 @@ import UIKit
 /// One row of a conversation: a message, a separator, the working indicator…
 struct ConversationRow {
     let id: String
-    /// The reader's own new message: the list goes back down to it.
-    var isUserMessage = false
+    /// The reader's own message (`BotStore.isOwnMessage`): a new one brings the list back down to it.
+    var isOwnMessage = false
+    /// A line that hangs under a message (working, catch up, a stop line): it never counts as the newest one.
+    var trails = false
     let content: AnyView
 
-    init(_ id: String, isUserMessage: Bool = false, @ViewBuilder content: () -> some View) {
+    init(_ id: String, isOwnMessage: Bool = false, trails: Bool = false, @ViewBuilder content: () -> some View) {
         self.id = id
-        self.isUserMessage = isUserMessage
+        self.isOwnMessage = isOwnMessage
+        self.trails = trails
         self.content = AnyView(content())
+    }
+
+    /// Whether this update brings a reader who scrolled up back down: the newest message is their own and was not in the
+    /// list before (`had`). Anyone else's stays below, and an own one that is newest again (a line under it went) is old.
+    static func bringsDown(_ rows: [ConversationRow], had: Set<String>) -> Bool {
+        rows.last { !$0.trails }.map { $0.isOwnMessage && !had.contains($0.id) } ?? false
     }
 }
 
@@ -163,7 +172,9 @@ private struct ConversationCollection: UIViewRepresentable {
 
             // Reserve the offset before any snapshot or inset update can lay out the list.
             // Otherwise enabling following pins it to the end before the animation starts.
-            let sent = lastId != nil && (rows.last.map { $0.id != lastId && $0.isUserMessage } ?? false)
+            let old = dataSource.snapshot().itemIdentifiers
+            // A jump to a message (`focus`) still on its way wins: a room's first load ends on rows that are all new.
+            let sent = lastId != nil && parent.focus == nil && ConversationRow.bringsDown(rows, had: Set(old))
             let jump = pending == nil && parent.following && !view.following
             if jump || sent { view.prepareToScrollToEnd(animated: !reduceMotion) }
             if let pending {
@@ -181,7 +192,6 @@ private struct ConversationCollection: UIViewRepresentable {
             }
 
             let ids = rows.map(\.id)
-            let old = dataSource.snapshot().itemIdentifiers
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
             snapshot.appendItems(ids)

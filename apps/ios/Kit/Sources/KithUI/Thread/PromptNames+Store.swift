@@ -18,6 +18,12 @@ extension BotStore {
         entry.postingPerson(invitee: myRooms[entry.botId] != nil, owner: groupOwner(entry.botId), known: knownPersonName)
     }
 
+    /// Whether the reader said this: a user entry that is not an outside bot's, another person's or a prompt (the order
+    /// `ChatRow` draws them by).
+    func isOwnMessage(_ entry: Entry) -> Bool {
+        entry.kind == "user" && !entry.isRoomBotPost && postingPerson(of: entry) == nil && entry.promptSource() != .others
+    }
+
     /// The name a user entry that is not one's own is credited to, when its sender says: an outside bot or another person.
     func speakerName(of entry: Entry) -> String? {
         if entry.isRoomBotPost { return entry.data.roomBot?.name.flatMap { $0.isEmpty ? nil : $0 } ?? "Bot" }
