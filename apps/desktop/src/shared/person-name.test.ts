@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { guestPrompts } from './mac-role.ts'
 import type { Entry } from './models.ts'
 import { parsePeople } from './people.ts'
-import { contactName, lookupPerson, calledName, personName, readableName, sentenceName, withoutLeadingId, type PersonNames } from './person-name.ts'
+import { contactName, listedName, lookupPerson, calledName, personName, readableName, sentenceName, withoutLeadingId, type PersonNames } from './person-name.ts'
 import { accountsChoseLine } from './people-share.ts'
 import { botRowLine } from './room-join.ts'
 import { invitedRows, joinLines, ownerNameOf } from './room-people.ts'
@@ -38,7 +38,9 @@ test('the owner is never a guest, and a contact is never named from an email', (
   assert.equal(personName(null, undefined, { known: () => undefined, owner: ownerNameOf({ ownerName: 'A guest' }) }), 'The owner')
   assert.equal(ownerNameOf({ ownerName: 'Rowan' }), 'Rowan')
   const other = { userId: 'u', name: null, email: 'rowan@example.com' }
-  assert.equal(contactName({ other }), 'A guest')
+  // In a one-to-one chat they may be the owner, so they are never "A guest", whatever the cloud holds.
+  assert.equal(contactName({ other }), 'No name yet')
+  assert.equal(contactName({ other: { name: 'A guest' } }), 'No name yet')
   assert.equal(contactName({ other, endedBy: 'system' }), 'Deleted account')
   assert.equal(contactName({ other: { name: 'Ines' }, endedBy: 'system' }), 'Ines')
 })
@@ -76,4 +78,13 @@ test('a button or question says "this person" for someone with no name, capitali
   assert.equal(sentenceName(calledName('A guest')), 'This person')
   assert.equal(sentenceName('ines'), 'ines')
   assert.equal(accountsChoseLine(calledName('A guest'), 'Scout'), 'This person chose it for Scout')
+})
+
+test('a contact with no name is "No name yet" in a list and "this person" in a sentence', () => {
+  assert.equal(listedName('A guest', { other: {} }), 'No name yet')
+  assert.equal(listedName('A guest', { other: { name: 'Ines' } }), 'Ines')
+  assert.equal(listedName('A guest', null), 'A guest', 'nobody\'s contact: the computer\'s word stands')
+  assert.equal(listedName('Ben', { other: {} }), 'Ben')
+  assert.equal(calledName('No name yet'), 'this person')
+  assert.equal(calledName('Deleted account'), 'Deleted account')
 })

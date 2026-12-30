@@ -4,7 +4,7 @@ import type { PendingInvite, Person } from './people.ts'
 import { parseInvites } from './people.ts'
 import {
   closingRooms, earlier, followAgents, hiddenFromNames, hiddenMarkerText, inTheRoom, invitedRows, inviteJoinsLine, isFirstJoin,
-  joinLines, needsKai, pickerGroups, roomBlock, roomInviteStart, roomParts, waitingAgent, wontAnswer, askedLine, type RoomAgent,
+  joinLines, needsKai, pickerGroups, cancelInviteConfirm, removeConfirm, roomBlock, roomInviteStart, roomParts, waitingAgent, wontAnswer, askedLine, type RoomAgent,
 } from './room-people.ts'
 
 const planner: RoomAgent = { id: 'planner', name: 'planner' }
@@ -168,4 +168,13 @@ test('changing recipients resets access and keeps existing work permissions', ()
   assert.deepEqual(roomInviteStart(studio, held).roles, { coder: 'member', writer: 'member', planner: 'guest' })
   assert.deepEqual(roomInviteStart(undefined, held).roles, held)
   assert.deepEqual(roomInviteStart(undefined), { roles: {}, rooms: [] })
+})
+
+test('Remove and Cancel invite say "this person" for someone with no name or no row, and a name as it is', () => {
+  for (const nobody of ['A guest', undefined]) {
+    assert.deepEqual(removeConfirm(nobody, 'Trip'), { title: 'Remove this person from Trip?', message: "This person stops seeing Trip now. If you add this person again, this person sees only what's said after that." })
+    assert.deepEqual(cancelInviteConfirm(nobody, 'Trip'), { title: "Cancel this person's invite?", message: "The link stops working. This person won't join Trip." })
+  }
+  assert.deepEqual(removeConfirm('ines', 'Trip'), { title: 'Remove ines from Trip?', message: "ines stops seeing Trip now. If you add ines again, ines sees only what's said after that." })
+  assert.deepEqual(cancelInviteConfirm('Ben', 'Trip'), { title: "Cancel Ben's invite?", message: "The link stops working. Ben won't join Trip." })
 })

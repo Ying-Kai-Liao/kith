@@ -7,6 +7,9 @@ import type { MyRoom } from './host-contract.gen.ts'
 /** What a person nobody can name is called; the host's own word. */
 export const UNNAMED_PERSON = 'A guest'
 
+/** The other side of a one-to-one chat with no name: they may be the owner who invited you, so never "A guest". A title or list entry only, never inside a sentence. */
+export const NO_NAME = 'No name yet'
+
 /** Ids a host before names may send where a name belongs: a generated person id, a cloud or account id. */
 const AN_ID = /^(guest-[0-9a-f]{4,}|p_[\w-]+|user_[A-Za-z0-9]{8,})$/
 
@@ -30,10 +33,11 @@ export function ownerName(name: unknown): string | null {
 
 /**
  * The other side of a person chat. Never made from their email: each side of an invite is given the other's address.
- * A contact the cloud ended itself, with no name left, deleted their account.
+ * A contact the cloud ended itself, with no name left, deleted their account. Worked out each time it is shown, so a name
+ * that arrives later is used on old lines too.
  */
 export const contactName = (c: { other: { name?: string | null }; endedBy?: string | null }): string =>
-  readableName(c.other.name) ?? (c.endedBy === 'system' ? 'Deleted account' : UNNAMED_PERSON)
+  ownerName(c.other.name) ?? (c.endedBy === 'system' ? 'Deleted account' : NO_NAME)
 
 export interface PersonNames {
   /** The name this window has for a person now, if any. */
@@ -69,7 +73,13 @@ export function lookupPerson(rooms: Iterable<Pick<MyRoom, 'members'>>, people: r
 /** A home row's last line from a host before names may start with the sender's id. */
 export const withoutLeadingId = (line: string): string => line.replace(/^guest-[0-9a-f]{4,}(?=:| joined\b| left\b)/, UNNAMED_PERSON)
 
+/**
+ * A person list row for someone who may also be a contact: in that list a contact with no name is `contactName`'s words,
+ * not the computer's "A guest".
+ */
+export const listedName = (name: string, contact: Parameters<typeof contactName>[0] | null): string => ownerName(name) ?? (contact ? contactName(contact) : name)
+
 /** In a button, row or question about them, a person with no name is "this person": "Remove A guest" reads wrong. */
-export const calledName = (name: string) => (name === UNNAMED_PERSON ? 'this person' : name)
+export const calledName = (name: string) => (name === UNNAMED_PERSON || name === NO_NAME ? 'this person' : name)
 /** `calledName` where it starts a sentence. A real name is left as it is written. */
 export const sentenceName = (name: string) => (name === 'this person' ? 'This person' : name)
