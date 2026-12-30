@@ -21,6 +21,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod own_chat;
 mod rooms;
 
 const PEOPLE: [&str; 2] = ["p1", "p2"];

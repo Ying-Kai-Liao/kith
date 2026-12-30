@@ -48,7 +48,7 @@ pub(super) struct Joined {
     token: String,
 }
 
-async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
+pub(super) async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
     let made = call(r, owner, "createBotInvite", body).await.unwrap();
     let key = b64(&crypto::random::<32>());
     let invite = made["inviteId"].as_str().unwrap().to_owned();
@@ -84,7 +84,7 @@ async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
     }
 }
 
-async fn prove(r: &Rig, j: &Joined) -> anyhow::Result<Value> {
+pub(super) async fn prove(r: &Rig, j: &Joined) -> anyhow::Result<Value> {
     call(r, &j.caller, "proveBotInvite", json!({"inviteId": j.invite, "token": j.token})).await
 }
 
