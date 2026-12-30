@@ -63,6 +63,28 @@ impl Store {
         key
     }
 
+    /// The account of the person held under `ids`: their live membership's (the first by membership id), else a paused
+    /// one's, else the one they were made for.
+    pub fn account_of(&self, ids: &[String]) -> Option<String> {
+        let c = self.db.locked();
+        for table in ["memberships", "suspended_memberships"] {
+            let sql = format!(
+                "SELECT membership_id, user_id FROM {table} WHERE person_id = ?1 ORDER BY membership_id LIMIT 1"
+            );
+            let first = ids.iter().filter_map(|id| {
+                let row = c.query_row(&sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))).optional();
+                logged("account of", row).flatten()
+            });
+            if let Some((_, user)) = first.min() {
+                return Some(user);
+            }
+        }
+        ids.iter().find_map(|id| {
+            let row = c.query_row("SELECT for_user FROM people WHERE person_id = ?1", [id], |r| r.get(0)).optional();
+            logged("account of", row).flatten().flatten()
+        })
+    }
+
     /// Every id known to be the same person as `person` (itself too, once it has a key).
     pub fn person_aliases(&self, person: &str) -> Vec<String> {
         let c = self.db.locked();

@@ -135,6 +135,7 @@ mod catch_up_tests;
 #[cfg(unix)]
 mod group_project_tests;
 mod member_reads;
+pub(crate) use member_reads::avatar;
 #[cfg(test)]
 mod member_reads_tests;
 mod member_work;

@@ -12,6 +12,7 @@ use crate::chat::room_people::live_seat_held;
 use crate::chat::room_post;
 use crate::hub::Hub;
 use crate::remote::core_revokes::{Held, held};
+use crate::store::BotConfig;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
@@ -88,6 +89,12 @@ fn unknown_agent() -> anyhow::Error {
     NotAllowed("That agent isn't available to you.".to_owned()).into()
 }
 
+/// An agent's picture as an invited person is told of it (`agentCard`, and a room's `agentList`): these three fields
+/// and no other of the bot's.
+pub(crate) fn avatar(c: &BotConfig) -> Value {
+    json!({"source": c.avatar_source, "color": c.avatar_color, "shape": c.avatar_shape})
+}
+
 /// An agent they hold or meet in a room they are in: the owner's agent as a person is told of it. `agent` is its Kith id
 /// (what `hello`'s `grantedAgents` lists) or the bot id a room lists it by (`myRooms` `agentList`).
 async fn agent_card(hub: &Hub, person: &str, agent: &str) -> Result<Value> {
@@ -132,7 +139,7 @@ async fn agent_card(hub: &Hub, person: &str, agent: &str) -> Result<Value> {
     let c = &row.config;
     let mut card = json!({
         "agent": id, "name": c.name,
-        "avatar": {"source": c.avatar_source, "color": c.avatar_color, "shape": c.avatar_shape},
+        "avatar": avatar(c),
         "shared": shared,
         "where": rooms.iter().filter(|(_, _, agents)| agents.iter().any(|a| a == id))
             .map(|(room, name, _)| json!({"kind": "room", "id": room, "name": name})).collect::<Vec<_>>(),
