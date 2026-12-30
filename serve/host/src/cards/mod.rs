@@ -25,6 +25,7 @@ pub mod session;
 mod starter;
 
 use crate::agent::bot::Cmd;
+use crate::chat::names::{self, View};
 use crate::hub::Hub;
 use crate::runauth::{RunIdentity, TokenScope};
 use crate::store::{Answered, Card, CardState, EntryKind, Lane, NewCard, Opened, Store, now_ms};
@@ -389,7 +390,7 @@ async fn approver_label(hub: &Hub, card: &Card) -> String {
     let Some(p) = &card.answerable_by else {
         return approver_name(&card.agent).await;
     };
-    hub.store.person(p).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "the member".into())
+    names::name_of(&hub.store, p, View::Owner)
 }
 
 /// What the owner's card for an edge ask of an invitee's run adds (see `edge`): none for a `kith ask` run's card, whose
@@ -404,8 +405,7 @@ pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Op
         return None;
     }
     let e = edge::of(&card.tool, &serde_json::from_str(&card.input).unwrap_or(Value::Null), &card.resource)?;
-    let name =
-        hub.store.person(&who.person).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| who.person.clone());
+    let name = names::name_of(&hub.store, &who.person, View::Owner);
     Some(edge::extras(&who.person, &name, &who.agent, &e, card.tool != access::TOOL).await)
 }
 
@@ -426,7 +426,7 @@ fn show(
         return hub.store.card_live(&card.id, None, Some(&who.run_id)).ok().flatten();
     }
     let chat = chat_for(hub, &who.person, &who.agent);
-    let person_name = hub.store.person(&who.person).map(|p| p.name).filter(|n| !n.is_empty());
+    let person_name = names::name_of(&hub.store, &who.person, View::Owner);
     let escape = card.tool == access::TOOL;
     // The title is the call, never the agent's description (which `shown` carries when the input has more keys).
     let input_of_card: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
@@ -437,15 +437,12 @@ fn show(
         let (room, names) = access::room_facts(hub, card);
         access::room_view(card, &room, &names)
     } else if escape {
-        let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-        access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()), access::task_title(hub, card).as_deref())
+        let name = names::name_of(&hub.store, &card.person, View::Owner);
+        access::entry_view(card, &name, access::task_title(hub, card).as_deref())
     } else {
         let (yes, no) = match &extra {
             Some((_, _, kept)) if kept["kind"] == "auto" => ("Allow once".into(), "Deny"),
-            Some((_, _, kept)) => {
-                let name = person_name.clone().unwrap_or_else(|| who.person.clone());
-                (edge::once_label(kept, &name, &who.agent), "No")
-            }
+            Some((_, _, kept)) => (edge::once_label(kept, &person_name, &who.agent), "No"),
             None => ("Allow once".into(), "Deny"),
         };
         let mut options = vec![
@@ -507,14 +504,13 @@ fn show(
         data["barTitle"] = if let Some(room) = &room_title {
             access::room_bar_title(card, room)
         } else {
-            let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-            access::bar_title(card, &name.unwrap_or_else(|| card.person.clone()))
+            access::bar_title(card, &names::name_of(&hub.store, &card.person, View::Owner))
         }
         .into();
     }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();
-        data["personName"] = room_title.or(person_name).unwrap_or_else(|| who.person.clone()).into();
+        data["personName"] = room_title.unwrap_or(person_name).into();
     }
     let lane = Lane::main(&chat.id);
     let turn = hub.store.max_turn(&chat.id);

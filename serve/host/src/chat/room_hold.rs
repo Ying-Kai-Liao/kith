@@ -123,7 +123,8 @@ pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, id
     }
     // A key nobody opened a card under for a second is left over from a stop mid-way: it is taken over.
     let _ = hub.store.kv_set(&key, "opening");
-    let name = hub.store.person(person).map_or_else(|| person.to_owned(), |p| p.name);
+    // The owner's card.
+    let name = super::names::name_of(&hub.store, person, super::names::View::Owner);
     let budget = room_access::budget_for(person, &agent).await;
     // The card lives in the room, never in the owner's chat with the agent (that holds only him and the agent); it is also
     // in his feed's asks, like any open card.

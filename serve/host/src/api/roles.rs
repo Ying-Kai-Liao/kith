@@ -581,6 +581,10 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
     if who.is_some() && kind == "entry" && secret_card(&v["entry"]["data"]) {
         return None;
     }
+    // The owner's copy names each person as they are now.
+    if who.is_none() && kind == "entry" {
+        crate::chat::names::for_owner(store, &mut v["entry"]["data"]);
+    }
     // A group room is shown by the room rules alone (chat/room_post.rs), before any rule about the card of a person's
     // own chat: the owner sees everything, a person only the messages from their stay on while they may be there.
     if let Some(room) = room_of_event(store, &kind, &v) {
@@ -740,6 +744,14 @@ pub fn room_entry(store: &Store, bot_id: &str, e: &Value, waits_on: &str) -> Opt
     let conv = store.newest_conversation(&lane);
     let mut shaped = bot_entry(e, conv.as_ref().map_or("", |c| c.id.as_str()), waits_on)?;
     shaped["room"] = chat.into();
+    // An outside bot is another in the room: a person's line carries the name the room has for them.
+    if let Some(person) = e["data"]["sender"]["person"].as_str()
+        && shaped["sender"].is_object()
+    {
+        let stored = e["data"]["sender"]["name"].as_str().unwrap_or_default();
+        shaped["sender"]["name"] =
+            crate::chat::names::shown_name(store, &[person.to_owned()], stored, crate::chat::names::View::Room).into();
+    }
     if let Some(c) = &conv {
         shaped["epoch"] = c.epoch.into();
     }
