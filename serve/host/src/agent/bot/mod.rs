@@ -195,6 +195,32 @@ pub struct BotHandle {
 /// Starts the actor for `home`, one of the places the bot talks. All of a bot's actors share its `tidier`.
 pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedSender<memory::TidyEvent>) -> BotHandle {
     let (tx, rx) = mpsc::unbounded_channel();
+    let mut actor = new_actor(hub, cfg, home, tidier, tx.downgrade());
+    let interrupted = place::interrupted(&actor.hub.store, &actor.rt, &actor.home);
+    // An actor whose place's stored session was dropped starts as one whose session was dropped (see `writer_turn::State::renewed`): New
+    // session while no actor ran there (a retired room actor) emptied only the stored one, and the core still binds the old.
+    actor.writer.renewed = actor.own_session_dropped();
+    let task = tokio::spawn(actor.run(rx, interrupted));
+    BotHandle { tx, task }
+}
+
+/// The app chat's card writer as an actor of `cfg`'s own chat runs it on an ask, with no agent behind it.
+#[cfg(test)]
+pub(crate) async fn ask_permission(hub: Arc<Hub>, cfg: BotConfig, params: Value) {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let home = Lane::main(&cfg.id);
+    let mut actor = new_actor(hub, cfg, home, mpsc::unbounded_channel().0, tx.downgrade());
+    actor.on_permission("ask".into(), params).await;
+}
+
+/// The actor of `home` at rest.
+fn new_actor(
+    hub: Arc<Hub>,
+    cfg: BotConfig,
+    home: Lane,
+    tidier: mpsc::UnboundedSender<memory::TidyEvent>,
+    own_tx: mpsc::WeakUnboundedSender<Cmd>,
+) -> Actor {
     let rt = actor_key_as(&cfg.id, &home, cfg.person.as_deref().filter(|p| crate::chat::room_turn::is_room_person(p)));
     // The session of the actor's own lane: the bot's main one, or a group lane's. A thread's is found by its root.
     let session_id = if rt == cfg.id {
@@ -204,9 +230,8 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
     } else {
         hub.store.kv_get(&lane_key("session", &session_owner(&cfg), &home)).filter(|s| !s.is_empty())
     };
-    let interrupted = place::interrupted(&hub.store, &rt, &home);
     let retire_after = lifecycle::retire_after(&hub.store);
-    let mut actor = Actor {
+    Actor {
         hub,
         cfg,
         conn: None,
@@ -285,17 +310,12 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         tools_changed: false,
         idle_checked: Instant::now(),
         busy_at: Instant::now(),
-        own_tx: tx.downgrade(),
+        own_tx,
         retire_after,
         permit: None,
         admission: None,
         waiting_shown: false,
-    };
-    // An actor whose place's stored session was dropped starts as one whose session was dropped (see `writer_turn::State::renewed`): New
-    // session while no actor ran there (a retired room actor) emptied only the stored one, and the core still binds the old.
-    actor.writer.renewed = actor.own_session_dropped();
-    let task = tokio::spawn(actor.run(rx, interrupted));
-    BotHandle { tx, task }
+    }
 }
 
 /// The working line for a tool call.

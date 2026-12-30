@@ -141,8 +141,8 @@ pub fn acp_tool<'a>(tool: &'a Value, title: &'a str) -> &'a str {
 }
 
 /// What a bot chat's card for an edge the owner is asked about adds: its options go before the No in `options`, and
-/// the line of text, what they keep and the person's own copy of the options come back. `names`: the owner's name for
-/// the person, then theirs. None when the ask is not an edge.
+/// the line of text and what they keep come back, then the person's own line and copy of the options (`person_copy`).
+/// `names`: the owner's name for the person, then theirs. None when the ask is not an edge.
 pub async fn for_acp(
     person: &str,
     names: [&str; 2],
@@ -150,13 +150,13 @@ pub async fn for_acp(
     tool: &str,
     input: &Value,
     options: &mut Vec<Value>,
-) -> Option<(String, Value, Vec<Value>)> {
+) -> Option<((String, Value), (String, Vec<Value>))> {
     let edge = of(tool, input, "")?;
-    let [(text, more, kept), (_, their_more, _)] = extras(person, names, agent, &edge, true).await;
+    let [(text, more, kept), (their_text, their_more, _)] = extras(person, names, agent, &edge, true).await;
     let mut theirs = options.clone();
     insert(options, more);
     insert(&mut theirs, their_more);
-    Some((text, kept, theirs))
+    Some(((text, kept), (their_text, theirs)))
 }
 
 /// The option a bot chat's agent is sent for the answer `chosen` to its card. The host's "always" and job options are

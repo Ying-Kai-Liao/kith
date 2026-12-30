@@ -415,18 +415,18 @@ impl Actor {
         }
         // A host or a helper the owner is asked about can be kept: "Always for <person>", or the job that holds it.
         let mut kept = None;
-        let mut their_options = None;
+        let mut their_copy = None;
         if let (Some((person, agent)), None) = (&whose, &answerable_by)
             && !self.is_room_actor()
         {
             let who = names::name_of(&self.hub.store, person, View::Owner);
             let theirs = crate::cards::person_copy::name(&self.hub.store, person);
             let names = [who.as_str(), theirs.as_str()];
-            if let Some((text, edge, theirs)) =
+            if let Some((ours, theirs)) =
                 crate::cards::edge::for_acp(person, names, agent, &tool_name, raw, &mut options).await
             {
-                kept = Some((text, edge));
-                their_options = Some(theirs);
+                kept = Some(ours);
+                their_copy = Some(theirs);
             }
         }
         // An owner's run: Claude's "don't ask again" becomes a Kith rule, or goes when nothing safe can be derived.
@@ -447,11 +447,15 @@ impl Actor {
         }
         let mut detail = json!({"output": "", "diffs": []});
         merge_tool_content(&mut detail, &tool["content"]);
-        if let Some((text, _)) = &kept
-            && !text.is_empty()
-        {
-            let shown = detail["output"].as_str().unwrap_or_default();
-            detail["output"] = if shown.is_empty() { text.clone() } else { format!("{shown}\n\n{text}") }.into();
+        // The tool's own output, with the card's line under it.
+        let output = detail["output"].as_str().unwrap_or_default().to_owned();
+        let with = |line: &str| match (output.is_empty(), line.is_empty()) {
+            (_, true) => output.clone(),
+            (true, false) => line.to_owned(),
+            (false, false) => format!("{output}\n\n{line}"),
+        };
+        if let Some((text, _)) = &kept {
+            detail["output"] = with(text).into();
         }
         let command = raw["command"].as_str().map(str::to_owned).or_else(|| {
             raw["command"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
@@ -490,7 +494,8 @@ impl Actor {
             // What the person is shown in their own chat (`cards::person_copy`); no person is shown a room's card.
             if !self.is_room_actor() {
                 let mut said = json!({"personName": crate::cards::person_copy::name(&self.hub.store, person)});
-                if let Some(theirs) = &their_options {
+                if let Some((line, theirs)) = &their_copy {
+                    said["detail"] = with(line).into();
                     said["options"] = theirs
                         .iter()
                         .map(|o| json!({"optionId": o["optionId"], "name": o["name"], "kind": o["kind"]}))

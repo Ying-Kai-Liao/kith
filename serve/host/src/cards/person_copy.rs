@@ -28,8 +28,8 @@ pub fn words(card: &Value) -> Value {
     Value::Object(kept.collect())
 }
 
-/// Turns the `data` of the permission entry `entry_id` into the copy for someone who is not the owner.
-pub fn shown(store: &Store, entry_id: &str, data: &mut Value) {
+/// Turns the `data` of the permission entry `entry_id` into the copy for `viewer`, someone who is not the owner.
+pub fn shown(store: &Store, entry_id: &str, viewer: &str, data: &mut Value) {
     let Some(card) = data.as_object_mut() else { return };
     let kept = card.remove(FIELD);
     // A room's cards are named by the room, and no person is shown one.
@@ -45,6 +45,15 @@ pub fn shown(store: &Store, entry_id: &str, data: &mut Value) {
     match kept {
         Some(words) => overlay(data, &words, &now),
         None => neutral(store, entry_id, data),
+    }
+    // The person the card is about is "you" to themselves; a bot's owner or another approver reads their name.
+    if viewer == person {
+        let always = format!("Always for {now}");
+        for option in data.get_mut("options").and_then(Value::as_array_mut).into_iter().flatten() {
+            if option["name"] == always.as_str() {
+                option["name"] = "Always for you".into();
+            }
+        }
     }
     let ids = [person];
     let key = store.person_key(&ids);
@@ -76,6 +85,17 @@ pub fn bot_lines(store: &Store, data: &mut Value) {
     }
     data["thread"]["originLabel"] = label.into();
     data["thread"]["originBot"]["owner"] = store.person_key(&[owner]).into();
+}
+
+/// A Schedule card says whom its job runs as: their key. An app reads only that it names someone.
+pub fn schedule_card(store: &Store, data: &mut Value) {
+    let said = data.pointer_mut("/richCard/snapshot/person");
+    if let Some(person) = said
+        && let Some(id) = person.as_str().filter(|p| !p.is_empty())
+    {
+        let ids = [id.to_owned()];
+        *person = store.person_key(&ids).into();
+    }
 }
 
 /// Lays the person's `words` over `data`, naming them as they are called `now`.

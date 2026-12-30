@@ -455,7 +455,7 @@ pub fn shape(hub: &Hub, person: &str, method: &str, mut v: Value) -> Value {
     // One entry answered (`react`, `editHandoff`, a send) names people as one of the history does. Only that: its shape
     // is the method's own.
     if let Some(e) = v.get_mut("entry").filter(|e| e.is_object()) {
-        person_words(&hub.store, e);
+        person_words(&hub.store, person, e);
         mark_can_answer(&hub.store, Some(person), e);
     }
     v
@@ -476,25 +476,27 @@ pub fn may_see_summary(person: Option<&str>, audience: &str) -> bool {
     person.is_none_or(|p| audience == "shared" || audience.strip_prefix("person:") == Some(p))
 }
 
-/// The entry `e` (as JSON) with a card's words for its person and a bot's owner told by key (`cards::person_copy`).
-fn person_words(store: &Store, e: &mut Value) {
+/// The entry `e` (as JSON) as `viewer`, not the owner, is told of people: a card's words for its person, a bot's owner
+/// and a schedule's person by key (`cards::person_copy`).
+fn person_words(store: &Store, viewer: &str, e: &mut Value) {
     if e["kind"] == "permission"
         && let Some(id) = e["id"].as_str().map(str::to_owned)
         && e["data"].is_object()
     {
-        crate::cards::person_copy::shown(store, &id, &mut e["data"]);
+        crate::cards::person_copy::shown(store, &id, viewer, &mut e["data"]);
     }
     // A room's lines are already a person's copy (`room_post::shown_entry`), keys and all.
     let room = e["botId"].as_str().is_some_and(|chat| crate::chat::room_post::is_room(store, chat));
     if !room && e["data"].is_object() {
         crate::cards::person_copy::bot_lines(store, &mut e["data"]);
+        crate::cards::person_copy::schedule_card(store, &mut e["data"]);
     }
 }
 
 /// Drops the thread summary from the row of entry `e` (an entry as JSON) unless `person` may see it; the audience
 /// itself is never sent to an invited person. It names people as they read them too ([`person_words`]).
 pub(super) fn hide_foreign_summary(store: &Store, person: &str, e: &mut Value) {
-    person_words(store, e);
+    person_words(store, person, e);
     // Who prompted an entry is the owner's to see (`prompter`): every entry an invitee is shown comes through here.
     crate::prompter::strip(e);
     // Work items are the owner's: which one an entry belongs to is not shown to an invitee.

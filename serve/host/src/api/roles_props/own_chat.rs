@@ -193,6 +193,13 @@ async fn a_persons_own_cards_carry_their_key_and_never_the_owners_name_for_them(
         assert!(e["data"]["person"].as_str().unwrap().starts_with("p_"), "{e}");
         assert_eq!(e["data"]["personName"], "A guest", "{e}");
     }
+    // "Always for <person>" is "you" to them; another reader of the card (a bot's owner, an approver) keeps the name.
+    let named = |e: &Value| e["data"]["options"].as_array().unwrap().iter().any(|o| o["name"] == "Always for you");
+    assert!(shown.iter().any(named), "{shown:?}");
+    let id = cards[0].entry_id.as_deref().unwrap();
+    let mut other = o.r.hub.store.entry(id).unwrap().data;
+    crate::cards::person_copy::shown(&o.r.hub.store, id, "someone_else", &mut other);
+    assert!(other["options"].to_string().contains("Always for A guest"), "{other}");
     o.clean("their row", &call(&o.r, &o.phone, "startChat", json!({"agent": "house"})).await.to_string());
     // The owner reads the same cards with their own words and ids.
     let owners = json!(history(&o, &Caller::Local).await).to_string();
@@ -203,8 +210,54 @@ async fn a_persons_own_cards_carry_their_key_and_never_the_owners_name_for_them(
         o.clean("history", &e.to_string());
         assert_eq!(e["data"]["personName"], "Robin", "{e}");
     }
-    let entries = entry_ids(&cards);
+    // A schedule of theirs: its card says whom the job runs as.
+    let op = crate::rich_card::Op { id: "daily-news".into(), op: "added".into() };
+    let jobs = [json!({"source": "kith", "id": "daily-news", "person": o.person, "cron": "0 7 * * *", "task": "news"})];
+    let now = chrono::Local::now().fixed_offset();
+    let data = crate::rich_card::schedule("house", Some(&o.person), &op, &jobs, None, now).unwrap();
+    let schedule = o.r.hub.add_entry(&Lane::main(&o.chat), EntryKind::Agent, 0, &data).unwrap();
+    let mine = history(&o, &o.phone).await;
+    let row = mine.iter().find(|e| e["id"] == schedule.id.as_str()).expect("their schedule card");
+    o.clean("a schedule card", &row.to_string());
+    assert!(row["data"]["richCard"]["snapshot"]["person"].as_str().unwrap().starts_with("p_"), "{row}");
+    assert_eq!(o.r.hub.store.entry(&schedule.id).unwrap().data, data, "not edited");
+    let mut entries = entry_ids(&cards);
+    entries.push(schedule.id.clone());
     o.scan(&entries).await;
+}
+
+/// The app chat's own writer (`on_permission`): a host in a job the person hasn't turned on, so the card has a line
+/// under the call that names them.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_app_chat_card_keeps_the_persons_own_line_and_never_the_typed_name() {
+    let mut o = own().await;
+    let caps = "jobs:\n  - name: make-videos\n    label: Make videos\n    domains: [github.com]\n";
+    std::fs::write(o.r.dir.join("home/agents/house/capabilities.yaml"), caps).unwrap();
+    let cfg = o.r.hub.store.bot(&o.chat).unwrap().unwrap().config;
+    let params = json!({
+        "toolCall": {"toolCallId": "t1", "title": "github.com", "kind": "fetch", "rawInput": {"host": "github.com"}},
+        "options": [
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ],
+    });
+    crate::agent::bot::ask_permission(o.r.hub.clone(), cfg, params).await;
+    let card = o.card(&[]).await;
+    let id = card.entry_id.clone().unwrap();
+    let stored = o.r.hub.store.entry(&id).unwrap();
+    let theirs = &stored.data["forPerson"];
+    o.clean("forPerson", &theirs.to_string());
+    assert_eq!(theirs["detail"], "Part of Make videos, not on for A guest.", "{theirs}");
+    let owners = json!(history(&o, &Caller::Local).await).to_string();
+    assert!(owners.contains(&format!("not on for {LABEL}.")), "{owners}");
+    for e in history(&o, &o.phone).await {
+        o.clean("history", &e.to_string());
+    }
+    let event = json!({"type": "entry", "entry": stored});
+    let shown = roles::event_for(&o.r.hub.store, Some(&o.person), event).expect("their own chat's entry");
+    o.clean("the entry's event", &shown.to_string());
+    o.scan(&[id]).await;
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

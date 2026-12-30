@@ -565,8 +565,8 @@ fn tell_approver(hub: &Hub, chat: &crate::store::BotConfig, card: &Card, data: &
     target.person.clone_from(&card.answerable_by);
     // A person who is asked reads the person's copy, on their lock screen too.
     let mut said = data.clone();
-    if card.answerable_by.is_some() {
-        person_copy::shown(&hub.store, card.entry_id.as_deref().unwrap_or_default(), &mut said);
+    if let Some(approver) = &card.answerable_by {
+        person_copy::shown(&hub.store, card.entry_id.as_deref().unwrap_or_default(), approver, &mut said);
     }
     let heading = if !card.person.is_empty() && card.answerable_by.as_deref() != Some(card.person.as_str()) {
         format!("{} needs your OK", said["personName"].as_str().unwrap_or_default())
