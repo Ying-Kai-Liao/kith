@@ -5,10 +5,11 @@ import { scopedKey } from '@shared/mac-role'
 import { relayJoinDeps } from '@shared/relay-access'
 import { Observable } from '../lib/observable'
 import { account } from './account'
+import { namePrompt } from './name-gate'
 
 /** The real dependencies of a join; `runJoin` takes them so the order can be tested with fakes. */
-export function appJoinDeps(waitForSignIn: () => Promise<void>, cancelled: () => boolean = () => false): JoinDeps {
-  return relayJoinDeps(
+export function appJoinDeps(link: InviteLink, waitForSignIn: () => Promise<void>, cancelled: () => boolean = () => false): JoinDeps {
+  const deps = relayJoinDeps(
     window.kith.relay,
     {
       signedIn: () => account.isSignedIn,
@@ -23,6 +24,18 @@ export function appJoinDeps(waitForSignIn: () => Promise<void>, cancelled: () =>
     // The six digits reach the join's state through runJoin's onCode: in Code mode the owner compares them.
     { cancelled },
   )
+  return {
+    ...deps,
+    async ensureName(asking) {
+      if (account.user?.name) return
+      // Read again: a name added on another device ends the question. A read that fails still asks.
+      if ((await account.refresh())?.name) return
+      // Closed while still signing in: no dialog for a join nobody is waiting on.
+      if (cancelled()) throw new Error('Joining was cancelled.')
+      asking()
+      await namePrompt.ask(link)
+    },
+  }
 }
 
 /** The invite link being joined, and how far it got. */
@@ -53,6 +66,7 @@ export class InviteJoin extends Observable {
       const end = await runJoin(
         link,
         appJoinDeps(
+          link,
           () =>
             new Promise<void>((resolve, reject) => {
               this.cancelSignIn = reject
@@ -83,6 +97,7 @@ export class InviteJoin extends Observable {
     this.closed = true
     this.cancelSignIn?.(new Error('Sign-in was cancelled.'))
     this.cancelSignIn = null
+    namePrompt.cancel()
     this.link = null
     this.state = null
     this.changed()

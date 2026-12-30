@@ -12,6 +12,11 @@ final class InviteJoinModel: Identifiable {
     /// The invite itself. The join runs only after the person signed in: signing in is the accept.
     let preview: InvitePreviewModel
     private(set) var accepted = false
+    /// The account has no name of its own: "What's your name?" comes before the join (`NameStepView`).
+    private(set) var askingName = false
+    @ObservationIgnored private var askingFor: String?
+    /// The account is being read before asking; a second tap on Join waits for it.
+    @ObservationIgnored private var checkingName = false
     /// The account that tapped Join (or signed in from the sheet, which is the same). The join is only ever its own.
     @ObservationIgnored private var acceptedBy: String?
     private(set) var screen: InviteScreen = .joining
@@ -31,10 +36,33 @@ final class InviteJoinModel: Identifiable {
         state = InviteJoinState(.joining, computerId: link.computerId)
     }
 
-    /// Signing in from the sheet (or "Join", when already signed in) is the accept: from here the join runs. Doing it
-    /// twice does nothing more.
+    /// Signing in from the sheet (or "Join", when already signed in) is the accept: from here the join runs, after a
+    /// name when the account has none. Doing it twice does nothing more.
     func accept() {
         wish = InviteJoinWish()
+        guard !checkingName, !askingName else { return }
+        // A name in hand needs no wait; else the account is read again first, as another device may have named it.
+        guard app.account.needsName else { return join() }
+        checkingName = true
+        let asked = app.account.userID
+        Task {
+            await app.account.refreshUser()
+            checkingName = false
+            guard app.account.userID == asked else { return }
+            guard app.account.needsName else { return join() }
+            askingFor = asked
+            askingName = true
+        }
+    }
+
+    /// The typed name is saved in the account: now the invite is accepted.
+    func nameSaved() {
+        guard askingName, app.account.userID == askingFor else { return }
+        askingName = false
+        join()
+    }
+
+    private func join() {
         accepted = true
         acceptedBy = app.account.userID
         start()
@@ -74,6 +102,7 @@ final class InviteJoinModel: Identifiable {
     func reset() {
         cancel()
         accepted = false
+        askingName = false
         acceptedBy = nil
         wish = InviteJoinWish()
         state = InviteJoinState(.joining, computerId: link.computerId)
@@ -83,6 +112,7 @@ final class InviteJoinModel: Identifiable {
     /// Another account signed in while the join ran or waited: back to the invite at once, not at the next try.
     func accountChanged(to id: String?) {
         if accepted, let id, let acceptedBy, id != acceptedBy { reset() }
+        if askingName, id != askingFor { reset() }
     }
 
     func cancel() {
@@ -133,6 +163,8 @@ struct InviteJoinView: View {
     @Environment(AppStore.self) private var app
     @Environment(\.dismissModal) private var dismiss
 
+    @State private var changingPhoto = false
+
     private var state: InviteJoinState { model.state }
     /// The owner's name, never the computer's.
     private var owner: String {
@@ -149,6 +181,8 @@ struct InviteJoinView: View {
                     .onAppear { account.errorMessage = nil }
                     // Switching accounts leaves `isSignedIn` as it was; only the id changes.
                     .onChange(of: account.userID) { _, id in if id != nil { model.reset() } }
+            } else if model.askingName {
+                nameStep
             } else if model.accepted {
                 progressBody
             } else {
@@ -167,6 +201,20 @@ struct InviteJoinView: View {
                 model.accept()
             }
         }
+    }
+
+    private var nameStep: some View {
+        let room = model.preview.preview?.items.first { $0.kind == .room }?.name
+        let inviter = owner == "the owner" ? nil : owner
+        return NameStepView(subtitle: NameStepWords.subtitle(owner: inviter, room: room), button: NameStepWords.join(room: room),
+                            footer: NameStepWords.email(owner: inviter), photo: account.ownPhotoURL,
+                            changePhoto: { changingPhoto = true },
+                            save: { name in
+                                guard await account.setName(name) else { return false }
+                                model.nameSaved()
+                                return true
+                            })
+            .sheet(isPresented: $changingPhoto) { ProfileImagePicker().environment(account) }
     }
 
     private var progressBody: some View {

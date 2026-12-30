@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ShareSystemEvent } from './host-contract.gen.ts'
-import {
-  believed, cardStopped, cardUsable, foldShares, ownerCardLine, readContactLink, readShareEvent, receiverCardLine, removedRefusal, signedInLine,
-  type Sealer, type ShareLine,
-} from './people-share.ts'
+import { believed, cardStopped, cardUsable, foldShares, ownerCardLine, readContactLink, readShareEvent, receiverCardLine, removedRefusal, signedInLine, type Sealer, type ShareLine, addedBackLine, addedYouLine, contactAddedText, youAddedLine } from './people-share.ts'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
 const KAI = 'user_kai'
@@ -164,4 +161,20 @@ test('the signed-in line: the email, or only how it was made for a hidden Apple 
   assert.equal(signedInLine('ben@example.com'), 'Signed in as ben@example.com')
   assert.equal(signedInLine('abc123@privaterelay.appleid.com'), 'Signed in with Apple · email hidden')
   assert.equal(signedInLine(null), null)
+})
+
+test('an add by someone with no name has no word for them, and yours calls them "this person"', () => {
+  assert.equal(addedYouLine('No name yet', 'link'), 'You were added as a contact · From your link')
+  assert.equal(addedYouLine('No name yet', 'scan'), 'You were added as a contact · From your code')
+  assert.equal(addedYouLine('Ben', 'link'), 'Ben added you · From your link')
+  assert.equal(addedBackLine('No name yet', false), 'You were added back')
+  assert.equal(addedBackLine('No name yet', true), 'You added this person back')
+  assert.equal(addedBackLine('Ben', false), 'Ben added you back')
+  assert.equal(youAddedLine('No name yet'), 'You added this person · now')
+  assert.equal(youAddedLine('Ben'), 'You added Ben · now')
+})
+
+test('the fallback text of an add names the sender only when there is a name to say', () => {
+  for (const none of [null, '', 'A guest', 'ben@example.com']) assert.equal(contactAddedText(none), 'You were added as a contact', String(none))
+  assert.equal(contactAddedText('Ben'), 'Ben added you')
 })

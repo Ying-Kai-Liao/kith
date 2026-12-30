@@ -172,6 +172,8 @@ public final class BotStore {
     public internal(set) var roomStays: [String: [RoomStay]] = [:]
     public internal(set) var roomPeopleEnabled: [String: Bool] = [:]
     public internal(set) var roomPeopleList: [HostPerson] = []
+    /// Counts `resync`s: the open chat reads its lines again on each, for names that changed (`rereadHistory`).
+    public internal(set) var nameChanges = 0
     /// An invited person's rooms (`myRooms`): shown as groups, each with the stay its posts must carry. Never persisted.
     public internal(set) var myRooms: [String: HostContract.MyRoom] = [:]
     /// A room that went away under an open view (id to name): it shows the one neutral closed state.

@@ -81,7 +81,7 @@ public enum MemberGroupLogic {
     /// "Kai, you, Coder, Video": the room's people as the host lists them (the owner first, "you" for her own entry), then its
     /// agents. A host before `members` lists none: the owner and her.
     public static func subtitle(owner: String, agents: [GroupAgent], members: [HostContract.MyRoomMember]? = nil) -> String {
-        let people = members.flatMap { $0.isEmpty ? nil : $0.map { $0.you ? "you" : $0.name } } ?? [owner, "you"]
+        let people = members.flatMap { $0.isEmpty ? nil : $0.map { $0.you ? "you" : PersonName.usable($0.name, id: $0.key) ?? ($0.owner ? "The owner" : PersonName.nobody) } } ?? [owner, "you"]
         return (people + agents.map(\.name)).joined(separator: ", ")
     }
 

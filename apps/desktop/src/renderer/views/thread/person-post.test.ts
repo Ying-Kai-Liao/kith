@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
 import { buildChat } from './flat-chat.ts'
-import { answeredBy, personName, personPost, type PersonNames, type Viewer } from './person-post.ts'
+import { answeredBy, personPost, type Viewer } from './person-post.ts'
 
 const entry = (id: string, at: number, data: Entry['data']): Entry =>
   ({ id, seq: at, botId: 'g', threadId: null, rev: 1, kind: 'user', turn: 1, data, createdAt: at * 1000, updatedAt: 0 })
@@ -37,16 +37,6 @@ test('an invited person has only their own on the right; the rest are the owner\
 
 test('outside a room an invited person\'s chat is all theirs', () => {
   assert.equal(personPost(entry('a', 1, robin), { member: false, owner: false }), null)
-})
-
-test('a name is the sent one, else the store\'s, else "A guest"; never the id', () => {
-  const names = (known?: string): PersonNames => ({ known: () => known, owner: 'Sam' })
-  assert.equal(personName('p1', ' Robin Park ', names('Other')), 'Robin Park')
-  assert.equal(personName('p1', '  ', names('Robin')), 'Robin')
-  assert.equal(personName('p1', 'p1', names('Robin')), 'Robin')
-  assert.equal(personName('p1', undefined, names()), 'A guest')
-  assert.equal(personName('p1', 'p1', names('p1')), 'A guest')
-  assert.equal(personName(null, undefined, names()), 'Sam')
 })
 
 test('one person\'s run shows its head once; two people and the owner never share one', () => {

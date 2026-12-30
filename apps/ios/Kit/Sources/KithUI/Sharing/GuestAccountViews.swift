@@ -120,14 +120,14 @@ public struct GuestSharePage: View {
                 }
             }
             if !model.unsupported {
-                PageSection("\(OwnAccountWords.possessive(personName)) accounts") {
+                PageSection("\(OwnAccountWords.possessive(PersonName.sentence(personName))) accounts") {
                     GuestAccountsToggle(personName: personName, agentName: agentName, computer: computer,
                                         isOn: model.isOn(agent: agent, person: hostPerson),
                                         inUse: model.services(agent: agent, person: hostPerson), enabled: !model.busy, confirming: confirming) { on in
                         Task { await model.set(on, agent: agent, person: hostPerson) }
                     }
                     ForEach(model.services(agent: agent, person: hostPerson), id: \.connector) { service in
-                        PageRow(title: service.name, subtitle: "\(personName) chose it for \(agentName)") { OwnServiceLogo(service: service) }
+                        PageRow(title: service.name, subtitle: "\(PersonName.sentence(personName)) chose it for \(agentName)") { OwnServiceLogo(service: service) }
                     }
                     if let error = model.error { PageErrorLine(error) }
                 }

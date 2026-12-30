@@ -1,0 +1,113 @@
+/* "What's your name?" (join, and once later for someone who joined without one). */
+.name-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 30px 30px 24px;
+  text-align: center;
+}
+.name-title {
+  margin: 0;
+  font-size: calc(19px * var(--scale));
+  font-weight: 700;
+}
+.name-sub {
+  max-width: 230px;
+  margin: 6px 0 18px;
+  color: var(--secondary);
+  font-size: var(--text-callout);
+  line-height: 1.45;
+}
+.name-photo {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  padding: 0;
+}
+.name-photo img,
+.name-empty,
+.name-initial {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  overflow: hidden;
+  object-fit: cover;
+}
+.name-empty {
+  background: var(--surface);
+}
+/* The app's letter face (.fd-face-letter); the sky picture comes with photos. */
+.name-initial {
+  background: var(--kith-panel);
+  color: var(--kith-muted);
+  font-size: 36px;
+  font-weight: 600;
+}
+.name-camera {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--panel);
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--background);
+}
+.name-photo-line {
+  margin: 14px 0 18px;
+  color: var(--secondary);
+  font-size: var(--text-callout);
+}
+.name-photo-line strong {
+  color: var(--text);
+}
+.name-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-callout);
+}
+.name-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: var(--text-caption);
+}
+.name-go {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--background);
+  font-size: var(--text-callout);
+  font-weight: 600;
+}
+.name-go:disabled {
+  opacity: 0.35;
+}
+.name-skip {
+  height: 32px;
+  margin-top: 6px;
+  padding: 0 20px;
+  color: var(--secondary);
+  font-size: calc(13px * var(--scale));
+  font-weight: 600;
+}
+.name-fine {
+  margin: 14px 0 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+.name-skip + .name-fine {
+  margin-top: 4px;
+}

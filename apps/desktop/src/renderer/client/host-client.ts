@@ -667,6 +667,11 @@ export class HostClient {
     return parseCreatedInvite(await this.call('createInvite', { agents: { [agent]: 'ask' } }, 60_000))
   }
 
+  /** Changes the name the owner sees for a person (owner only; a host before names has no such method). */
+  setPersonName(person: string, name: string) {
+    return this.callHost('setPersonName', { person, name }, 60_000)
+  }
+
   /** Shares agents with a contact's account (owner only). The same `requestId` is the same share, so a retry sends the card once. */
   shareAgent(params: ShareAgentParams) {
     return this.callHost('shareAgent', params, 60_000)

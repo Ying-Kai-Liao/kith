@@ -210,6 +210,8 @@ const bridge: KithBridge = {
     // The website holds one Clerk session; switching accounts is a desktop and iPhone feature.
     switchTo: async () => {},
     setProfileImage: (source) => account.setProfileImage(source),
+    refresh: () => account.refresh(),
+    setName: (name) => account.setName(name),
     token: () => account.token(),
   },
   speech: { available: false, locales: () => [], start() {}, stop() {}, onEvent: none },

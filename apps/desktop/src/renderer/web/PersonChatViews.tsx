@@ -4,12 +4,13 @@ import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Overlay'
 import { useModel } from '../lib/observable'
 import { levelMeaningFor, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
+import { calledName, NO_NAME, sentenceName } from '../../shared/person-name.ts'
 import { AgentFace } from '../views/people/AgentFace'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
 import {
   COUNTER_FROM, ENCRYPTED_LINE, NO_BOX_LINE, OLDER_LINE, STORAGE_LINE, canRemove, canSend, composerMode, counterText, deleteChatMessage,
-  nameOf, rowTime, threadEntries, type Caption,
+  nameOf, removeChatDialog, rowTime, threadEntries, type Caption,
 } from './person-chat-view.ts'
 
 /** The "People" section (spec 2.3) and the person chat (spec 3-4) of the web client. Copy comes from designer's spec. */
@@ -38,7 +39,8 @@ export function usePersonChatSync(chat: PersonChat | null) {
 
 const Face = ({ name, size = 36 }: { name: string; size?: number }) => (
   <span className="web-face" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
-    {name.slice(0, 1).toUpperCase()}
+    {/* Never the "N" of "No name yet". */}
+    {name === NO_NAME ? null : name.slice(0, 1).toUpperCase()}
   </span>
 )
 
@@ -90,6 +92,7 @@ function CaptionLine({ caption, onRetry }: { caption: Caption; onRetry: () => vo
 /** One share in the chat: the owner's solid card with who opened it, or the receiver's card with Open. Words from the designer's board. */
 export function ShareCardView({ card, mine, name, opener, now }: { card: ShareCard; mine: boolean; name: string; opener: ShareOpener | null; now: number }) {
   useModel(opener)
+  const called = calledName(name)
   const stopped = cardStopped(card)
   const state = opener?.state(card.card) ?? { kind: 'idle' as const }
   const live = card.agents.filter((a) => !a.stopped)
@@ -102,8 +105,8 @@ export function ShareCardView({ card, mine, name, opener, now }: { card: ShareCa
             <p className="web-share-title">{a.name}{a.stopped ? null : <span className="web-share-level">{levelName(a.level)}</span>}</p>
           </div>
         ))}
-        <p className="web-fine">{stopped ? ownerCardLine(card) : `Shared with ${name}`}</p>
-        {card.openedAt !== null && !stopped ? <p className="web-fine">{openedLine(name, rowTime(card.openedAt, now))}</p> : null}
+        <p className="web-fine">{stopped ? ownerCardLine(card) : `Shared with ${called}`}</p>
+        {card.openedAt !== null && !stopped ? <p className="web-fine">{openedLine(sentenceName(called), rowTime(card.openedAt, now))}</p> : null}
       </div>
     )
   }
@@ -112,23 +115,23 @@ export function ShareCardView({ card, mine, name, opener, now }: { card: ShareCa
     <div className={`web-share-card ${stopped ? 'stopped' : ''}`} data-card={card.card} data-screen="share-card-receiver">
       <div className="web-share-head">
         {first ? <AgentFace agent={first.agent} size={36} /> : null}
-        <p className="web-share-title">{receiverCardLine(name, card)}</p>
+        <p className="web-share-title">{receiverCardLine(sentenceName(called), card)}</p>
       </div>
       {live.map((a) => (
         <div key={a.agent} className="web-share-agent">
           {a.line ? <span className="web-fine">{a.line}</span> : null}
           <span className="web-share-levelrow">
             <span className="web-share-level">{levelName(a.level)}</span>
-            <span className="web-fine">{levelMeaningFor(a.level, name)}</span>
+            <span className="web-fine">{levelMeaningFor(a.level, called)}</span>
           </span>
         </div>
       ))}
       {stopped ? null : (
         <div className="web-share-actions">
-          <button className="web-share-open" onClick={() => void opener?.open(card, name)} disabled={!opener || state.kind === 'opening'}>
+          <button className="web-share-open" onClick={() => void opener?.open(card, called)} disabled={!opener || state.kind === 'opening'}>
             {state.kind === 'opening' ? 'Opening…' : `Open ${first?.name ?? ''}`.trim()}
           </button>
-          {state.kind === 'asking' ? <span className="web-fine" role="status">{askingLine(name)}</span> : null}
+          {state.kind === 'asking' ? <span className="web-fine" role="status">{askingLine(called)}</span> : null}
           {state.kind === 'failed' ? <span className="web-error" role="alert">{state.text}</span> : null}
         </div>
       )}
@@ -160,6 +163,8 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
 
   if (!c) return null
   const name = nameOf(c)
+  const called = calledName(name)
+  const remove = removeChatDialog(c)
   const mode = composerMode(c)
   const entries = threadEntries(items, c, Date.now(), chat.me)
   const empty = !entries.some((e) => e.kind === 'message')
@@ -185,7 +190,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
         {empty ? (
           <div className="web-pc-empty">
             <Face name={name} size={64} />
-            <p className="web-pc-empty-title">You and {name} haven&apos;t talked in Kith yet</p>
+            <p className="web-pc-empty-title">You and {called} haven&apos;t talked in Kith yet</p>
             <p className="web-fine">{ENCRYPTED_LINE}</p>
             <p className="web-fine">{STORAGE_LINE}</p>
           </div>
@@ -219,8 +224,8 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
           <textarea
             value={draft}
             rows={1}
-            placeholder={`Message ${name}`}
-            aria-label={`Message ${name}`}
+            placeholder={`Message ${called}`}
+            aria-label={`Message ${called}`}
             onChange={(ev) => setDraft(ev.target.value)}
             onKeyDown={(ev) => {
               // Enter sends, Shift+Enter is a new line (spec 3.3).
@@ -263,14 +268,14 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
       />
       <Dialog
         open={confirm === 'remove'}
-        title={`Remove ${name}?`}
-        message={`${name} can't use your agents or message you. Messages already on ${name}'s devices stay there.`}
+        title={remove.title}
+        message={remove.message}
         actions={[
           {
             title: 'Remove',
             destructive: true,
             action: () =>
-              void chat.end(contactId).then((r) => setError(r === 'ok' ? null : r === 'stale' ? 'Something changed. Try again.' : `Couldn't remove ${name}. Check your connection and try again.`)),
+              void chat.end(contactId).then((r) => setError(r === 'ok' ? null : r === 'stale' ? 'Something changed. Try again.' : remove.failed)),
           },
         ]}
         onClose={() => setConfirm(null)}

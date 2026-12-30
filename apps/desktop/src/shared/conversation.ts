@@ -2,6 +2,7 @@
 // app can draw the live line, the end line and the late label. Everything here tolerates absent fields: a host from
 // before leaves out `conversation`, `lateWhy` and `endedWhy`, and old runs ended without a reason.
 import { decodeRoomConversationEnd, decodeRoomConversationState, decodeRoomSpeakerKind, type RoomConversationEnd, type RoomConversationState, type RoomSpeakerKind } from './host-contract.gen.ts'
+import { shownName } from './person-name.ts'
 
 export const DEFAULT_TURNS = 10
 export const MIN_TURNS = 1
@@ -61,7 +62,7 @@ export function parseConversation(raw: unknown): Conversation | null {
     left: Math.min(budget, Math.max(0, int(r.left) ?? 0)),
     state,
     endedWhy: state === 'open' ? null : why,
-    current: str(speaker.id) ? { id: str(speaker.id), kind: decodeRoomSpeakerKind(speaker.kind), name: str(speaker.name) || 'Someone' } : null,
+    current: str(speaker.id) ? { id: str(speaker.id), kind: decodeRoomSpeakerKind(speaker.kind), name: shownName(speaker.name) } : null,
     waitUntil: int(r.waitUntil),
     opening: str(r.opening) || null,
   }

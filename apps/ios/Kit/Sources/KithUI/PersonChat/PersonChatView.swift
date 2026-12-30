@@ -92,12 +92,12 @@ public struct PersonChatView: View {
         .kithSheet(isPresented: $showShare) {
             ShareWithPersonSheet(store: store, contactId: contactId, agents: store.shareable, host: nil)
         }
-        .kithDialog("Add \(name) back?", isPresented: $confirmUndo,
-                    message: "\(name) gets back the agents and rooms from before, and you can message each other again.") {
+        .kithDialog("\(PersonChatWords.addBack(name))?", isPresented: $confirmUndo, message: PersonChatWords.addBackMessage(name)) {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
-                    message: "It's removed from this \(Self.deviceWord). \(OwnAccountWords.possessive(name)) copy stays with \(name).") {
+                    message: "It's removed from this \(Self.deviceWord)."
+                        + (contact?.endedBy == .system ? "" : " \(PersonChatWords.copyStays(name))")) {
             [DialogAction("Delete", destructive: true) { store.deleteChat(contactId); back() }]
         }
     }
@@ -137,7 +137,8 @@ public struct PersonChatView: View {
     /// The side that owns no agents has no second line; the owner's names what is shared, or says Removed.
     private var headerLine: String? {
         guard let contact else { return nil }
-        if !contact.live { return "Removed" }
+        // A deleted account was not removed by anyone, and the title already says it.
+        if !contact.live { return contact.endedBy == .system ? nil : "Removed" }
         if contact.paused == true { return "Paused · can still message you" }
         return subline
     }
@@ -219,7 +220,7 @@ public struct PersonChatView: View {
     private var empty: some View {
         VStack(spacing: 8) {
             PersonFace(name: name, id: contactId, size: 64)
-            Text("You and \(name) haven't talked in Kith yet").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
+            Text(PersonChatWords.notTalked(name)).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
             Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.") // pronoun-ok: about bots, agents or things
                 .kithText(.secondary).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
@@ -239,7 +240,7 @@ public struct PersonChatView: View {
         case .unreadable:
             systemLine("A message couldn't be read")
         case .addedByMe:
-            systemLine("You added \(name) · \(Date.now.timeIntervalSince1970 * 1000 - Double(item.at) < 3_600_000 ? "now" : PersonChatTime.dayLabel(for: item.at))")
+            systemLine(PersonChatWords.youAdded(name, when: Date.now.timeIntervalSince1970 * 1000 - Double(item.at) < 3_600_000 ? "now" : PersonChatTime.dayLabel(for: item.at)))
         case .shareCard:
             if let card = item.share {
                 ShareCardView(card: card, ownerName: name, otherName: name, at: item.at, note: shareOpening?.note(card.card)) { agent in
@@ -247,14 +248,14 @@ public struct PersonChatView: View {
                 }
                 .padding(.top, 10)
             }
-        case .contactAdded: systemLine("\(name) added you · \(item.text == "scan" ? "From your code" : "From your link")")
-        case .removedByMe: systemLine("You removed \(name)")
-        case .removedByThem: systemLine("\(name) removed you")
-        case .addedBackByMe: systemLine("You added \(name) back")
-        case .addedBackByThem: systemLine("\(name) added you back")
+        case .contactAdded: systemLine(PersonChatWords.addedYou(name, via: item.text))
+        case .removedByMe: systemLine(PersonChatWords.youRemoved(name))
+        case .removedByThem: systemLine(contact?.endedBy == .system ? PersonChatNames.deletedLine : PersonChatWords.removedYou(name))
+        case .addedBackByMe: systemLine(PersonChatWords.youAddedBack(name))
+        case .addedBackByThem: systemLine(PersonChatWords.addedYouBack(name))
         case .newDevice:
             Button(action: openPage) {
-                systemLine(item.computer ? "\(name) added a computer" : "\(name) added a new device: \(item.text)")
+                systemLine(PersonChatWords.newDevice(name, computer: item.computer, platform: item.text))
             }
             .buttonStyle(.plain)
         }
@@ -276,7 +277,7 @@ public struct PersonChatView: View {
                 .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
             } else {
                 Button { open(join.agent, join.name, mine: false) } label: {
-                    systemLine("\(OwnAccountWords.possessive(name)) \(join.name) joined for this question · sees this chat only")
+                    systemLine(PersonChatWords.joined(name, agent: join.name))
                 }
                 .buttonStyle(.plain)
             }
@@ -331,7 +332,7 @@ public struct PersonChatView: View {
                 // "architect · Kai's" for the side that owns no agents, the agent's name for the owner, "Kai" over the owner's own words.
                 if let agent {
                     Button { open(agent.agent, agent.name, mine: item.kind == .mine) } label: {
-                        Text(item.kind == .mine ? agent.name : "\(agent.name) · \(OwnAccountWords.possessive(name))").kithText(.secondary).foregroundStyle(Palette.muted)
+                        Text(item.kind == .mine ? agent.name : "\(agent.name) · \(OwnAccountWords.possessive(PersonName.mention(name)))").kithText(.secondary).foregroundStyle(Palette.muted)
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 34)
@@ -397,7 +398,8 @@ public struct PersonChatView: View {
         case .sent: Text("Sent").kithText(.secondary).foregroundStyle(Palette.muted)
         case .notSentRetry: Text("Not sent · Retry").kithText(.secondary).foregroundStyle(Palette.danger)
         case .notSentRemoved:
-            Text(contact?.endedBy == .me ? "Not sent · \(name) was removed" : "Not sent · \(name) removed you")
+            Text("Not sent · " + (contact?.endedBy == .me ? PersonChatWords.wasRemoved(name)
+                                 : contact?.endedBy == .system ? PersonChatNames.deletedLine : PersonChatWords.removedYou(name)))
                 .kithText(.secondary).foregroundStyle(Palette.danger)
         }
     }
@@ -408,7 +410,7 @@ public struct PersonChatView: View {
     private var shareChip: some View {
         HStack {
             Button { showShare = true } label: {
-                Text("Share an agent with \(name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                Text(PersonChatWords.shareAgent(name)).kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
                     .padding(.horizontal, 14).frame(height: 34)
                     .background(Palette.background, in: Capsule())
                     .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
@@ -426,9 +428,9 @@ public struct PersonChatView: View {
                 if iOwnAgents, !store.hasShared(contactId) {
                     shareChip
                 }
-                PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
+                PersonChatComposer(text: $draft, placeholder: PersonChatWords.message(name), focus: $focused,
                                    agents: store.mentionable,
-                                   shareTitle: iOwnAgents ? "Share an agent with \(name)" : nil, onShare: { showShare = true },
+                                   shareTitle: iOwnAgents ? PersonChatWords.shareAgent(name) : nil, onShare: { showShare = true },
                                    quote: replying.flatMap { item in
                                        ReplyQuote.line(ofText: item.text).map { line in
                                            PersonChatComposer.Quote(name: quoteName(item), line: line, mine: item.kind == .mine && item.author == nil) {
@@ -443,7 +445,7 @@ public struct PersonChatView: View {
                 }
                 .padding(.vertical, 6)
             case .undoBar:
-                PersonChatEndedBar(text: "\(name) can't message you.", button: "Undo") { confirmUndo = true }
+                PersonChatEndedBar(text: PersonChatWords.cantMessageYou(name), button: "Undo") { confirmUndo = true }
             case .readOnlyBar:
                 PersonChatEndedBar(text: "You can still read this chat, but you can't reply.", button: "Delete") { confirmDelete = true }
             case .unavailable:

@@ -583,13 +583,23 @@ extension PeopleStore {
     public static func demo(paused: Bool = false) -> PeopleStore {
         PeopleStore(host: { DemoPeopleHost(paused: paused) })
     }
+
+    /// The `person-name` shots: one person on a host that takes `setPersonName`.
+    @MainActor
+    public static func demoNamed(_ name: String, typed: String?) -> PeopleStore {
+        PeopleStore(host: { DemoPeopleHost(named: HostPerson(personId: "ada-w", name: name, joined: true, typedName: typed)) })
+    }
 }
 
 private struct DemoPeopleHost: PeopleHost {
     /// The person page's paused shot: Sam is suspended.
     var paused = false
+    var named: HostPerson?
+
+    func canSetPersonName() async -> Bool { named != nil }
 
     func people() async throws -> [HostPerson] {
+        if let named { return [named] }
         var people = [HostPerson(personId: "maya", name: "Maya", agents: ["ada": .guest], joined: true),
                       HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member, "remy": .guest], joined: true, revoked: paused),
                       HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]

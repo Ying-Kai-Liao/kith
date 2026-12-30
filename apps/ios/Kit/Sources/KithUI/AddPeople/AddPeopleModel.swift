@@ -23,7 +23,7 @@ public final class AddPeopleModel: Identifiable {
     public struct Person: Equatable, Sendable {
         public var userId: String
         public var name: String?
-        public var display: String { name.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? PersonChatNames.placeholder }
+        public var display: String { PersonName.usable(name).flatMap { PersonName.isName($0) ? $0 : nil } ?? PersonChatNames.placeholder }
     }
 
     public enum Phase: Equatable {

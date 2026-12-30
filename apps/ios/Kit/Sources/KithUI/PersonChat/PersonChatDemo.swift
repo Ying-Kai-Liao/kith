@@ -20,7 +20,7 @@ extension DemoScreens {
 }
 
 extension DemoScreens {
-    public static var isPeopleAdded: Bool { name == "people-added-line" || name == "people-added-chat" || name == "people-added-banner" }
+    public static var isPeopleAdded: Bool { name?.hasPrefix("people-added-") == true }
     public static let peopleAddedContactId = "ben"
 }
 
@@ -54,18 +54,20 @@ private struct DemoDisk: PersonChatDisk {
 
 extension DemoScreens {
     /// The `people-added-line` demo: Kai's chat with Ben, who added Kai from a link ("Ben added you · From your link").
+    /// `people-added-line-nameless` is the same chat before Ben has any name.
     @MainActor
     public static func peopleAddedStore() -> PersonChatStore {
         let id = peopleAddedContactId
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
+        let nameless = name == "people-added-line-nameless"
+        let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: nameless ? nil : "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
         var state = PersonChatState()
         // people-added-chat is the adder's side: Kai just added Ben, nothing said yet.
         state.items = name == "people-added-chat" ? [
             PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "link", at: now - 5_000, epoch: 1),
         ] : [
             PersonChatItem(id: "m1", contactId: id, kind: .contactAdded, text: "link", at: now - 120_000, epoch: 1),
-            PersonChatItem(id: "m2", contactId: id, kind: .theirs, text: "Hey Kai, it's Ben. Saved your code from the link.", at: now - 60_000, epoch: 1),
+            PersonChatItem(id: "m2", contactId: id, kind: .theirs, text: nameless ? "Hey Kai, saved your code from the link." : "Hey Kai, it's Ben. Saved your code from the link.", at: now - 60_000, epoch: 1),
         ]
         state.lastEpoch = 1
         state.lastLive = true
@@ -195,6 +197,12 @@ extension DemoScreens {
             contacts[0].mayUndo = true
             contacts[0].endedAt = now - 60_000
         }
+        if name == "people-share-deleted" {
+            // The other side deleted the account: the system ended the contact and no name is left.
+            contacts[0] = Contact(contactId: id, other: ContactPerson(userId: id), role: .inviter, epoch: 1, base: 0, live: false)
+            contacts[0].endedBy = .system
+            contacts[0].endedAt = now - 60_000
+        }
         let designer = HostContract.ShareEventAgent(agent: "designer", name: "Designer", level: .ask, line: "Layouts, colours and type")
         var state = PersonChatState()
         state.lastEpoch = 1
@@ -208,6 +216,12 @@ extension DemoScreens {
                                share: ShareCard(card: "sc_demo", ownerSide: true, agents: [designer])),
             ]
             if name == "people-share-opened" { state.items[1].share?.openedAt = now - 120_000 }
+        case "people-share-deleted":
+            state.items = [
+                PersonChatItem(id: "m0", contactId: id, kind: .theirs, text: "See you on Friday.", at: now - 600_000, epoch: 1),
+                PersonChatItem(id: "m1", contactId: id, kind: .mine, text: "I'll bring the menu draft.", at: now - 300_000, epoch: 1, delivery: .sent),
+                PersonChatItem(id: "end-1", contactId: id, kind: .removedByThem, text: PersonChatNames.deleted, at: now - 60_000, epoch: 1),
+            ]
         case "people-share-receiver", "people-share-stopped":
             var card = ShareCard(card: "sc_demo", ownerSide: false, agents: [designer], computerId: "demo", inviteId: "inv_demo", token: "demo_token_1234")
             if name == "people-share-stopped" { card.stoppedAgents = ["designer"] }

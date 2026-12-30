@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { calledName, contactName, shownName } from '@shared/person-name'
 import { agentInviteEmail, invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
 import type { Contact } from '@shared/cloud-contract.gen'
 import { isGroup, type Bot } from '@shared/models'
@@ -67,8 +68,6 @@ export interface Face {
   note: 'Has it' | 'Removed' | null
 }
 
-const nameOfContact = (c: Contact) => c.other.name?.trim() || c.other.email?.split('@')[0] || 'Contact'
-
 /** Someone new first, then every live contact whoever added whom, then the ones the owner removed. A face says "Has it" or "Removed". */
 export function facesFor(contacts: Contact[], people: Person[], agent: string): Face[] {
   const faces = contacts
@@ -76,7 +75,7 @@ export function facesFor(contacts: Contact[], people: Person[], agent: string): 
     .map((c): Face => {
       const person = people.find((p) => p.userId === c.other.userId)
       const removed = !c.live || person?.revoked === true
-      return { key: c.contactId, userId: c.other.userId, name: nameOfContact(c), email: c.other.email ?? null, note: removed ? 'Removed' : person && agent in person.agents ? 'Has it' : null }
+      return { key: c.contactId, userId: c.other.userId, name: contactName(c), email: c.other.email ?? null, note: removed ? 'Removed' : person && agent in person.agents ? 'Has it' : null }
     })
     .sort((a, b) => Number(a.note === 'Removed') - Number(b.note === 'Removed') || a.name.localeCompare(b.name))
   return [{ key: 'new', userId: null, name: 'Someone new', email: null, note: null }, ...faces]
@@ -103,18 +102,19 @@ export function FacesRow({ faces, pick, onPick }: { faces: Face[]; pick: string 
 /** The level line and "Share with <name>" for one picked contact; "Add <name> back" takes the button's place after the host's refusal. */
 export function ShareToContact({ share, name, accounts, routines, onShared }: { share: ShareModel; name: string; /** Where the accounts switch's footer names the agent and the computer; without it (or a host that has no switch) no row shows. */ accounts?: { agent: string; computer: string }; /** The routines switch; `person` is who this contact is on the computer, null for nobody yet, undefined until that has been read. */ routines?: { model: GuestRoutinesModel; person: Person | null | undefined }; onShared?: () => void }) {
   useModel(share)
+  const called = calledName(name)
   return (
     <VStack gap={8}>
-      <LevelLine level={share.level} meaning={levelMeaning(share.level, name)} onChange={(l) => share.setLevel(l)} disabled={share.busy} />
-      {accounts && routines ? <ShareRoutines share={share} model={routines.model} person={routines.person} agent={share.agents[0] ?? ''} name={name} computer={accounts.computer} /> : null}
+      <LevelLine level={share.level} meaning={levelMeaning(share.level, called)} onChange={(l) => share.setLevel(l)} disabled={share.busy} />
+      {accounts && routines ? <ShareRoutines share={share} model={routines.model} person={routines.person} agent={share.agents[0] ?? ''} name={called} computer={accounts.computer} /> : null}
       {accounts && share.canOwnAccounts ? (
         <>
-          <OwnAccountsSwitch userId={share.userId} name={name} on={share.ownAccounts} disabled={share.busy || share.switching} onChange={(on) => share.setOwnAccounts(on)} />
-          {share.ownAccounts ? <OwnAccountsFoot name={name} agent={accounts.agent} computer={accounts.computer} /> : null}
+          <OwnAccountsSwitch userId={share.userId} name={called} on={share.ownAccounts} disabled={share.busy || share.switching} onChange={(on) => share.setOwnAccounts(on)} />
+          {share.ownAccounts ? <OwnAccountsFoot name={called} agent={accounts.agent} computer={accounts.computer} /> : null}
         </>
       ) : null}
-      <ShareNote share={share} name={name} />
-      <ShareFoot share={share} name={name} label={`Share with ${name}`} />
+      <ShareNote share={share} name={called} />
+      <ShareFoot share={share} name={called} label={`Share with ${called}`} />
       {share.phase.kind === 'shared' ? <TextButton onClick={() => onShared?.()}>Done</TextButton> : null}
     </VStack>
   )
@@ -173,7 +173,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   const holders = sharedWith(people.people, agent)
   const open = openInvitesFor(people.invites, agent, now)
   const pending = invitesOnly(open, holders)
-  const nameOf = (id: string) => people.people.find((p) => p.personId === id)?.name ?? id
+  const nameOf = (id: string) => shownName(people.people.find((p) => p.personId === id)?.name)
   const faces = useMemo(() => facesFor(contacts, people.people, agent), [contacts, people.people, agent])
   const face = faces.find((f) => f.key === pick) ?? null
 

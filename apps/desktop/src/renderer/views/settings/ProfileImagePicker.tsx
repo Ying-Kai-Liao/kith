@@ -7,6 +7,7 @@ import { Text } from '../../components/Text'
 import { useModel } from '../../lib/observable'
 import { account } from '../../store/account'
 import skyImage from '../../assets/sky/sky-header-day.webp'
+import './profile-image-picker.css'
 
 const SIZE = 512
 

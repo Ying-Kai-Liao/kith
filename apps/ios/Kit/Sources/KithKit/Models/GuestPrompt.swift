@@ -42,8 +42,8 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
     public var chatId: String { entry.botId }
     /// "<personName> · <agent>", or the agent alone for the owner's own run.
     public var who: String {
-        let person = [entry.data.personName, entry.data.person?.id].compactMap { $0 }.first { !$0.isEmpty }
-        guard let agent = entry.data.agent, !agent.isEmpty else { return person ?? "Someone" }
+        let person = entry.askerName
+        guard let agent = entry.data.agent, !agent.isEmpty else { return person ?? PersonName.nobody }
         return person.map { "\($0) · \(agent)" } ?? agent
     }
 
@@ -134,5 +134,13 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
         if let line = entry.data.waitingLine, !line.isEmpty { return line }
         if let activity, activity.hasPrefix("Waiting for ") { return activity }
         return "Waiting for the owner"
+    }
+}
+
+public extension Entry {
+    /// Who a card is about, by `PersonName`; nil when it names no one (the owner's own run).
+    var askerName: String? {
+        guard data.personName?.isEmpty == false || data.person != nil else { return nil }
+        return PersonName.shown(data.personName, sent: data.person?.name, id: data.person?.id)
     }
 }

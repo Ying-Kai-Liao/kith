@@ -76,6 +76,8 @@ private func entry(seq: Int64, kind: String, _ edit: (inout EntryData) -> Void =
     #expect(RoomPeopleLogic.joinLines(join2, firstJoin: false) == ["Ann joined · sees from here"])
     let left = entry(seq: 12, kind: "notice") { $0.notice = "personLeft"; $0.person = EntryPerson(id: "ben", name: "Ben") }
     #expect(RoomPeopleLogic.joinLines(left, firstJoin: false) == ["Ben left"])
+    // The name looked up now beats the one the old line carries.
+    #expect(RoomPeopleLogic.joinLines(left, firstJoin: false, known: { _ in "Ben Okafor" }) == ["Ben Okafor left"])
     let waiting = entry(seq: 13, kind: "notice") { $0.text = "planner is waiting for the owner to answer a card." }
     #expect(RoomPeopleLogic.waitingAgent(waiting) == "planner")
     #expect(RoomPeopleLogic.waitingAgent(entry(seq: 14, kind: "notice") { $0.text = "other" }) == nil)
