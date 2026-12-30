@@ -7,7 +7,7 @@ import { makeBoxSig, seal } from '../../shared/relay-core/pc.ts'
 import type { Kv, Store } from './keystore.ts'
 import { PersonChat, type PersonChatDeps } from './person-chat.ts'
 import { PersonChatHistory, type StoredMessage } from './person-chat-history.ts'
-import { canRemove, composerMode, counterText, failureCaption, nameOf, personRow, systemText, threadEntries } from './person-chat-view.ts'
+import { canRemove, composerMode, counterText, deleteChatMessage, failureCaption, nameOf, personRow, removeChatDialog, systemText, threadEntries } from './person-chat-view.ts'
 
 const subtle = webcrypto.subtle as unknown as SubtleCrypto
 
@@ -158,4 +158,30 @@ test('a failed send says who removed by endedBy, not by role', () => {
   const m = { failure: 'removed' } as StoredMessage
   assert.equal(failureCaption(m, { ...base, endedBy: 'me' }), 'Not sent · Kai was removed')
   assert.equal(failureCaption(m, { ...base, endedBy: 'them', role: 'inviter' }), 'Not sent · Kai removed you')
+})
+
+test('a chat with someone with no name says "No name yet" only as their name, and "this person" inside a line', () => {
+  const base: Contact = { contactId: CONTACT, other: { userId: THEM, name: null }, role: 'invitee', epoch: 1, base: 1, live: true }
+  const ended = (endedBy: 'me' | 'them'): Contact => ({ ...base, live: false, endedBy })
+  const sys = (system: 'removedByMe' | 'removedByThem' | 'addedBack' | 'newDevice' | 'newComputer') => ({ msgId: 's', contactId: CONTACT, system, ts: 1, platform: 'macos' })
+  const m = { failure: 'removed' } as StoredMessage
+  assert.equal(personRow(base, [], 0).name, 'No name yet')
+  const lines = [
+    systemText(sys('removedByMe'), base), systemText(sys('removedByThem'), base), systemText(sys('newDevice'), base), systemText(sys('newComputer'), base),
+    systemText(sys('addedBack'), base), systemText(sys('addedBack'), { ...base, role: 'inviter' }),
+    failureCaption(m, ended('me')), failureCaption(m, ended('them')),
+    (composerMode(ended('me')) as { text: string }).text,
+    personRow(ended('me'), [], 0).line, personRow(ended('them'), [], 0).line,
+    deleteChatMessage(base), ...Object.values(removeChatDialog(base)),
+  ]
+  assert.deepEqual(lines, [
+    'You removed this person', 'This person removed you', 'This person added a new device: Mac', 'This person added a computer: Mac',
+    'You were added back', 'You added this person back',
+    'Not sent · This person was removed', 'Not sent · This person removed you',
+    "This person can't message you.",
+    'You removed this person', 'This person removed you',
+    "It's removed from this browser. This person's copy stays with this person.",
+    'Remove this person?', "This person can't use your agents or message you. Messages already on this person's devices stay there.",
+    "Couldn't remove this person. Check your connection and try again.",
+  ])
 })

@@ -4,14 +4,14 @@ import Foundation
 /// How people and devices are named in a person chat. Never a pronoun, never a device's own name.
 public enum PersonChatNames {
     /// What a contact is called when no source has a name.
-    public static let placeholder = PersonName.nobody
+    public static let placeholder = PersonName.noName
     public static let deleted = "Deleted account"
     /// What a chat ended by the system says: nobody removed anybody.
     public static let deletedLine = "This account was deleted"
 
     /// The Mac's name for the person wins over the cloud's, which is often empty.
     public static func display(_ contact: Contact, person: HostPerson?) -> String {
-        if let person, let name = PersonName.usable(person.name), name != placeholder { return name }
+        if let person, let name = PersonName.usable(person.name), PersonName.isName(name) { return name }
         return display(contact)
     }
 
@@ -22,7 +22,7 @@ public enum PersonChatNames {
 
     /// The contact's own name, nil when there is none: for the one who invited this person, who is never "A guest"
     /// (`InviteeCrew` has the fallback).
-    public static func known(_ contact: Contact) -> String? { PersonName.usable(contact.other.name) }
+    public static func known(_ contact: Contact) -> String? { PersonName.usable(contact.other.name).flatMap { PersonName.isName($0) ? $0 : nil } }
 
     /// The platform as a person says it: "iPhone", "Web browser".
     public static func platform(_ raw: String) -> String {
@@ -36,6 +36,58 @@ public enum PersonChatNames {
         case "linux": "Linux computer"
         default: raw.isEmpty ? "device" : raw.prefix(1).uppercased() + raw.dropFirst()
         }
+    }
+}
+
+/// The lines of a one-to-one chat that say who did what. `name` is what `PersonChatNames.display` gives, worked out when
+/// shown, so a name that arrives later replaces these words on old lines too. With no name the other person may be the
+/// owner who did the inviting, so no line calls them "A guest".
+public enum PersonChatWords {
+    private static func from(_ via: String) -> String { via == "scan" ? "From your code" : "From your link" }
+
+    public static func addedYou(_ name: String, via: String) -> String {
+        (PersonName.isName(name) ? "\(name) added you" : "You were added as a contact") + " · \(from(via))"
+    }
+
+    public static func addedYouBack(_ name: String) -> String {
+        PersonName.isName(name) ? "\(name) added you back" : "You were added back"
+    }
+
+    /// The banner's title: with no name it says what there is now, not who did it.
+    public static func bannerTitle(_ name: String) -> String { PersonName.isName(name) ? "\(name) added you" : "New chat" }
+
+    /// The sealed message's text, which an app that doesn't know the event shows; `myName` is the sender's own.
+    public static func contactAddedText(myName: String?) -> String {
+        let mine = PersonName.shown(myName)
+        return PersonName.isName(mine) ? "\(mine) added you" : "You were added as a contact"
+    }
+
+    public static func youAdded(_ name: String, when: String) -> String { "You added \(PersonName.mention(name)) · \(when)" }
+    public static func youAddedBack(_ name: String) -> String { "You added \(PersonName.mention(name)) back" }
+    public static func youRemoved(_ name: String) -> String { "You removed \(PersonName.mention(name))" }
+    public static func removedYou(_ name: String) -> String { "\(PersonName.sentence(name)) removed you" }
+    public static func wasRemoved(_ name: String) -> String { "\(PersonName.sentence(name)) was removed" }
+    public static func cantMessageYou(_ name: String) -> String { "\(PersonName.sentence(name)) can't message you." }
+
+    public static func newDevice(_ name: String, computer: Bool, platform: String) -> String {
+        "\(PersonName.sentence(name)) added " + (computer ? "a computer" : "a new device: \(platform)")
+    }
+
+    public static func addBack(_ name: String) -> String { "Add \(PersonName.mention(name)) back" }
+    public static func addBackMessage(_ name: String) -> String {
+        "\(PersonName.sentence(name)) gets back the agents and rooms from before, and you can message each other again."
+    }
+
+    public static func copyStays(_ name: String) -> String {
+        "\(InviteeCrew.possessive(PersonName.sentence(name))) copy stays with \(PersonName.mention(name))."
+    }
+
+    public static func notTalked(_ name: String) -> String { "You and \(PersonName.mention(name)) haven't talked in Kith yet" }
+    public static func message(_ name: String) -> String { "Message \(PersonName.mention(name))" }
+    public static func shareAgent(_ name: String) -> String { "Share an agent with \(PersonName.mention(name))" }
+
+    public static func joined(_ name: String, agent: String) -> String {
+        "\(InviteeCrew.possessive(PersonName.sentence(name))) \(agent) joined for this question · sees this chat only"
     }
 }
 
@@ -113,9 +165,9 @@ extension PersonChatStore {
         var at = thread.last?.at ?? 0
         if !contact.live {
             line = switch contact.endedBy {
-            case .me: "You removed \(name)"
+            case .me: PersonChatWords.youRemoved(name)
             case .system: PersonChatNames.deletedLine
-            default: "\(name) removed you"
+            default: PersonChatWords.removedYou(name)
             }
             at = contact.endedAt ?? at
         } else if let last {
@@ -196,7 +248,8 @@ public enum PersonChatMatch {
                 .max { ($0.live ? 1 : 0, $0.epoch) < ($1.live ? 1 : 0, $1.epoch) }
         }
         let name = person.name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased(), name != PersonChatNames.deleted.lowercased() else { return nil }
+        guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased(), name != PersonName.nobody.lowercased(),
+              name != PersonChatNames.deleted.lowercased() else { return nil }
         let found = contacts.filter { PersonChatNames.display($0).lowercased() == name }
         return found.count == 1 ? found[0] : nil
     }

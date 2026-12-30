@@ -75,13 +75,13 @@ struct RoomPeopleSection: View {
             }
             if let error = store.error { PageErrorLine(error) }
         }
-        .kithDialog("Remove \(removing?.name ?? "this person") from \(group.name)?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                    message: "\(removing?.name ?? "This person") stops seeing \(group.name) now. If you add \(removing?.name ?? "the person") again, \(removing?.name ?? "the person") sees only what's said from then on.") {
+        .kithDialog(RoomPeopleLogic.removeTitle(removing?.name, group: group.name), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                    message: RoomPeopleLogic.removeMessage(removing?.name, group: group.name)) {
             let target = removing
             return [DialogAction("Remove", destructive: true) { if let target { Task { _ = await store.remove(target.personId) } } }]
         }
-        .kithDialog("Cancel \(cancelling?.name ?? "the")'s invite?", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
-                    message: "The link stops working. \(cancelling?.name ?? "This person") won't join \(group.name).", cancel: "Keep") {
+        .kithDialog(RoomPeopleLogic.cancelInviteTitle(cancelling?.name), isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
+                    message: RoomPeopleLogic.cancelInviteMessage(cancelling?.name, group: group.name), cancel: "Keep") {
             let target = cancelling
             return [DialogAction("Cancel invite", destructive: true) { if let target { Task { await store.people.revokeInvite(target.invite.inviteId); await store.load() } } }]
         }

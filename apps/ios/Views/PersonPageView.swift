@@ -61,7 +61,7 @@ struct PersonPageView: View {
     private var displayName: String { contact.map { PersonChatNames.display($0, person: person) } ?? person?.name ?? "" }
 
     /// The person in a button or its confirm, where "A guest" would read as a name: "Remove this person".
-    private var mention: String { displayName == PersonName.nobody ? "this person" : displayName }
+    private var mention: String { PersonName.mention(displayName) }
 
     var body: some View {
         // A sheet root has no stack of its own; the one-share page pushes inside it.
@@ -135,8 +135,8 @@ struct PersonPageView: View {
                     ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
                 }
             }
-            .kithDialog("Add \(displayName) back?", isPresented: bound(.undo),
-                        message: "\(displayName) gets back the same agents, and you can message each other again.") {
+            .kithDialog("Add \(mention) back?", isPresented: bound(.undo),
+                        message: "\(PersonName.sentence(displayName)) gets back the same agents, and you can message each other again.") {
                 [DialogAction("Add Back") { run { if let contact { _ = await chats?.undo(contact.contactId) }; await people.load() } }]
             }
     }
@@ -149,19 +149,19 @@ struct PersonPageView: View {
     }
 
     private var removeMessage: String {
-        "\(MemberRoomLogic.capitalized(mention)) can't use your agents or message you. Messages already on \(mention)'s devices stay there. You can undo this."
+        "\(PersonName.sentence(displayName)) can't use your agents or message you. Messages already on \(mention)'s devices stay there. You can undo this."
     }
 
     @ViewBuilder private var offlineNote: some View {
         if store.isOffline {
-            PageEmptyLine("\(store.hostName) is offline. What \(displayName) can use changes when it's back.")
+            PageEmptyLine("\(store.hostName) is offline. What \(mention) can use changes when it's back.")
         }
     }
 
     /// The alert of a removed person: through the cloud (Undo, while the cloud says it still may), or through the Mac
     /// (no cloud chat to undo it from: Add back is the way out). Nil while they are active.
     private var removed: PageAlert? {
-        let detail = "\(displayName) can't use your agents or message you."
+        let detail = "\(PersonName.sentence(displayName)) can't use your agents or message you."
         if let contact, !contact.live {
             let day = contact.endedAt.map { PersonChatTime.dayLabel(for: $0) } ?? ""
             // Only the one who removed can undo, and only while the cloud says it still may.
@@ -173,7 +173,7 @@ struct PersonPageView: View {
         }
         if let person, person.revoked {
             return PageAlert(systemImage: "person.crop.circle.badge.minus", title: "Removed", detail: detail,
-                             action: disabled ? nil : PageAlert.Action("Add \(displayName) back") { run { await people.restore(person.personId) } })
+                             action: disabled ? nil : PageAlert.Action("Add \(mention) back") { run { await people.restore(person.personId) } })
         }
         return nil
     }
@@ -182,7 +182,7 @@ struct PersonPageView: View {
     @ViewBuilder private var botsSection: some View {
         let bots = store.botGuests.bots(of: personId).filter { !$0.state.isEnded }
         if !bots.isEmpty {
-            PageSection("\(displayName)'s bots") {
+            PageSection("\(PersonName.sentence(displayName))'s bots") {
                 ForEach(bots) { bot in
                     BotGuestRow(bot: bot, viewer: .owner, store: store,
                                 open: { botSheet = BotSheetTarget(store: store, kind: .detail($0)) },
@@ -237,7 +237,7 @@ struct PersonPageView: View {
                     let role = person.agents[agent] ?? .guest
                     // "Can work · Ben's accounts" while the switch is on.
                     let line = guest.isOn(agent: agent, person: person.personId)
-                        ? "\(ShareLevel(role: role).title) · \(OwnAccountWords.possessive(displayName)) accounts" : ShareLevel(role: role).title
+                        ? "\(ShareLevel(role: role).title) · \(OwnAccountWords.possessive(mention)) accounts" : ShareLevel(role: role).title
                     PageRow(title: agentName(agent), subtitle: line, trailing: .chevron, open: { page = agent }) {
                         PersonChatAgentFace(agent: agent, name: agentName(agent), size: 46,
                                             source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
@@ -296,7 +296,7 @@ struct PersonPageView: View {
     @ViewBuilder private var notifications: some View {
         if let chats, let contact, contact.live {
             PageGrid {
-                SettingToggleRow("Notifications", subtitle: "New messages in the chat with \(displayName)", icon: "bell",
+                SettingToggleRow("Notifications", subtitle: "New messages in the chat with \(mention)", icon: "bell",
                                  isOn: Binding(get: { contact.muted != true }, set: { on in Task { await chats.setMuted(contact.contactId, !on) } }))
             }
         }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NAME_MAX } from '@shared/account-name'
-import { calledName, sentenceName, UNNAMED_PERSON } from '@shared/person-name'
+import type { Contact } from '@shared/cloud-contract.gen'
+import { calledName, listedPersonName, sentenceName, UNNAMED_PERSON } from '@shared/person-name'
 import { agentRowLine, levelName, signedInLine } from '@shared/people-share'
 import { groupProjectRows, type Person, type Role } from '@shared/people'
 import { personCapLine } from '@shared/usage-limits'
@@ -26,15 +27,15 @@ const roleLevel = (r: Role) => levelName(r === 'member' ? 'work' : 'ask')
  * The person view on the Mac: who they are, what they can use at which level (a tap changes it at once), Share an agent,
  * Activity in the more menu, and Remove with Undo. It replaces the Settings People page; Pause is gone.
  */
-export function PersonSheet({ store, person: opened, userId, email, open, onClose }: { store: BotStore; person: Person; userId: string | null; email?: string | null; open: boolean; onClose: () => void }) {
+export function PersonSheet({ store, person: opened, userId, email, contacts, open, onClose }: { store: BotStore; person: Person; userId: string | null; email?: string | null; contacts?: readonly Contact[]; open: boolean; onClose: () => void }) {
   return (
     <Sheet className="settings-sheet" open={open} onClose={onClose} width={420}>
-      {open ? <PersonSheetBody store={store} opened={opened} userId={userId} email={email} onDone={onClose} /> : null}
+      {open ? <PersonSheetBody store={store} opened={opened} userId={userId} email={email} contacts={contacts} onDone={onClose} /> : null}
     </Sheet>
   )
 }
 
-export function PersonSheetBody({ store, opened, userId, email, onDone }: { store: BotStore; opened: Person; userId: string | null; email?: string | null; onDone: () => void }) {
+export function PersonSheetBody({ store, opened, userId, email, contacts = [], onDone }: { store: BotStore; opened: Person; userId: string | null; email?: string | null; contacts?: readonly Contact[]; onDone: () => void }) {
   const people = peopleFor(store)
   useModel(people)
   // The rows follow the refreshed list, not the person as they were when the sheet opened.
@@ -46,14 +47,15 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   const accounts = useGuestAccounts(store)
   useEffect(() => void people.loadLimit(opened.personId), [people, opened.personId])
   const cap = people.limits[opened.personId] ?? null
-  const called = calledName(person.name)
+  const name = listedPersonName(person, contacts)
+  const called = calledName(name)
   const agentName = (id: string) => store.roster.find((b) => b.hqAgent === id)?.name ?? id
 
   if (view === 'share' && userId) {
-    return <SharePanel store={store} userId={userId} name={person.name} email={email} firstShare={Object.keys(person.agents).length === 0} onDone={() => { setView('person'); void people.load() }} />
+    return <SharePanel store={store} userId={userId} name={name} email={email} firstShare={Object.keys(person.agents).length === 0} onDone={() => { setView('person'); void people.load() }} />
   }
-  if (agentPage) return <ShareAgentPage store={store} personId={person.personId} agent={agentPage} agentName={agentName(agentPage)} accounts={accounts} onBack={() => { setAgentPage(null); void accounts.load() }} />
-  if (view === 'limit' && cap) return <PersonLimitPage store={store} personId={person.personId} name={person.name} cap={cap} onBack={() => setView('person')} />
+  if (agentPage) return <ShareAgentPage store={store} personId={person.personId} agent={agentPage} agentName={agentName(agentPage)} accounts={accounts} contacts={contacts} onBack={() => { setAgentPage(null); void accounts.load() }} />
+  if (view === 'limit' && cap) return <PersonLimitPage store={store} personId={person.personId} name={name} cap={cap} onBack={() => setView('person')} />
   if (view === 'name') return <NameBody store={store} person={person} onBack={() => setView('person')} />
   if (view === 'activity') return <ActivityBody store={store} personId={person.personId} onBack={() => setView('person')} />
 
@@ -64,7 +66,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   return (
     <SheetPage>
       <ModalHeader
-        title={person.name}
+        title={name}
         trailing={
           <DropdownMenu title="More" className="people-more" items={() => [
             // Only a host that knows `setPersonName` sends `typedName` at all.
@@ -79,7 +81,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
         <div className="people-head">
           <SkyPatch id={person.userId ?? person.personId} size={56} />
           <HStack gap={6} align="baseline">
-            <Text weight="semibold">{person.name}</Text>
+            <Text weight="semibold">{name}</Text>
             {person.typedName ? <Text size="footnote" tone="secondary">{person.typedName}</Text> : null}
           </HStack>
           {signedInLine(email) ? <Text size="footnote" tone="secondary">{signedInLine(email)}</Text> : null}

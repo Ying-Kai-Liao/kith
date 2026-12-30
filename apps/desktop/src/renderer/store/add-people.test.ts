@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
-import { AddPeopleModel, type AddPeopleDeps } from './add-people.ts'
+import { AddPeopleModel, displayName, type AddPeopleDeps } from './add-people.ts'
 import { cacheMyCode, cachedMyCode, clearMyCodeCache } from './my-code-cache.ts'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
@@ -159,4 +159,9 @@ test('a code reset completing after an account switch never replaces the new cod
   await reset
   assert.equal(model.mine, null)
   assert.equal(cachedMyCode(user), null)
+})
+
+test('the card of a person with no name says "No name yet", never "A guest"', () => {
+  assert.equal(displayName({ userId: 'u', name: 'Ben' }), 'Ben')
+  for (const name of [null, ' ', 'A guest']) assert.equal(displayName({ userId: 'u', name }), 'No name yet', String(name))
 })

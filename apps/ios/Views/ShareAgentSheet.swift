@@ -227,10 +227,10 @@ struct ShareAgentSheet: View {
             if let contact = contacts.first(where: { $0.contactId == picked }) {
                 VStack(spacing: 8) {
                     if removed(contact) {
-                        Text("You removed \(PersonChatNames.display(contact))").kithText(.body).foregroundStyle(Palette.secondary)
+                        Text(PersonChatWords.youRemoved(PersonChatNames.display(contact))).kithText(.body).foregroundStyle(Palette.secondary)
                     }
                     Button { share(with: contact) } label: {
-                        Text(removed(contact) ? "Add \(PersonChatNames.display(contact)) back" : "Share with \(PersonChatNames.display(contact))")
+                        Text(removed(contact) ? PersonChatWords.addBack(PersonChatNames.display(contact)) : "Share with \(PersonName.mention(PersonChatNames.display(contact)))")
                             .frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .buttonStyle(.primary)

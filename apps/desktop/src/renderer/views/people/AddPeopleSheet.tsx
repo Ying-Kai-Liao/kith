@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { scanLine } from '@shared/people-share'
+import { calledName } from '@shared/person-name'
 import { Button, DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
@@ -140,7 +141,7 @@ function PasteLink({ model, onShare, onDone }: { model: AddPeopleModel; onShare?
           <span className="people-card-face"><SkyPatch id={phase.person.userId} size={44} /></span>
           <Text weight="semibold">{name}</Text>
         </div>
-        <InkButton onClick={() => void model.confirm()}>{`Add ${name}`}</InkButton>
+        <InkButton onClick={() => void model.confirm()}>{`Add ${calledName(name)}`}</InkButton>
         <TextButton onClick={() => model.dismiss()}>Cancel</TextButton>
       </VStack>
     )
@@ -149,8 +150,8 @@ function PasteLink({ model, onShare, onDone }: { model: AddPeopleModel; onShare?
     const name = displayName(phase.person)
     return (
       <VStack gap={14} align="center">
-        <Text weight="semibold">{`You added ${name}`}</Text>
-        {onShare ? <InkButton onClick={() => onShare(phase.person.userId, name)}>{`Share an agent with ${name}`}</InkButton> : null}
+        <Text weight="semibold">{`You added ${calledName(name)}`}</Text>
+        {onShare ? <InkButton onClick={() => onShare(phase.person.userId, name)}>{`Share an agent with ${calledName(name)}`}</InkButton> : null}
         <TextButton onClick={onDone}>Done</TextButton>
       </VStack>
     )
