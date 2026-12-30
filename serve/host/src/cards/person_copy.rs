@@ -31,7 +31,8 @@ pub fn words(card: &Value) -> Value {
 /// Turns the `data` of the permission entry `entry_id` into the copy for `viewer`, someone who is not the owner.
 pub fn shown(store: &Store, entry_id: &str, viewer: &str, data: &mut Value) {
     let Some(card) = data.as_object_mut() else { return };
-    let kept = card.remove(FIELD);
+    // `history` and `thread` answer members from the owner's copy, which has dropped the words: they are read from the row.
+    let kept = card.remove(FIELD).or_else(|| store.entry(entry_id).and_then(|e| e.data.get(FIELD).cloned()));
     // A room's cards are named by the room, and no person is shown one.
     let Some(person) = card
         .get("person")

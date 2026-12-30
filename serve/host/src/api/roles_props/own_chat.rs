@@ -193,6 +193,8 @@ async fn a_persons_own_cards_carry_their_key_and_never_the_owners_name_for_them(
         assert!(e["data"]["person"].as_str().unwrap().starts_with("p_"), "{e}");
         assert_eq!(e["data"]["personName"], "A guest", "{e}");
     }
+    // Their own words, not the neutral ones an older card gets.
+    assert!(shown[0]["data"]["title"].as_str().unwrap().contains("A guest"), "{shown:?}");
     // "Always for <person>" is "you" to them; another reader of the card (a bot's owner, an approver) keeps the name.
     let named = |e: &Value| e["data"]["options"].as_array().unwrap().iter().any(|o| o["name"] == "Always for you");
     assert!(shown.iter().any(named), "{shown:?}");
@@ -210,6 +212,8 @@ async fn a_persons_own_cards_carry_their_key_and_never_the_owners_name_for_them(
         o.clean("history", &e.to_string());
         assert_eq!(e["data"]["personName"], "Robin", "{e}");
     }
+    let renamed = history(&o, &o.phone).await;
+    assert!(renamed[0]["data"]["title"].as_str().unwrap().contains("Robin"), "{renamed:?}");
     // A schedule of theirs: its card says whom the job runs as.
     let op = crate::rich_card::Op { id: "daily-news".into(), op: "added".into() };
     let jobs = [json!({"source": "kith", "id": "daily-news", "person": o.person, "cron": "0 7 * * *", "task": "news"})];
@@ -236,7 +240,8 @@ async fn an_app_chat_card_keeps_the_persons_own_line_and_never_the_typed_name() 
     std::fs::write(o.r.dir.join("home/agents/house/capabilities.yaml"), caps).unwrap();
     let cfg = o.r.hub.store.bot(&o.chat).unwrap().unwrap().config;
     let params = json!({
-        "toolCall": {"toolCallId": "t1", "title": "github.com", "kind": "fetch", "rawInput": {"host": "github.com"}},
+        // A kind that may run code, so the owner is asked (`roles::runs_code`).
+        "toolCall": {"toolCallId": "t1", "title": "github.com", "kind": "other", "rawInput": {"host": "github.com"}},
         "options": [
             {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
             {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
