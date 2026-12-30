@@ -28,6 +28,10 @@ export interface Person {
   typedName?: string | null
   /** The account bound to this person, or the contact's account for a person made by a share before the first Open. Absent from a host before shares. */
   userId?: string | null
+  /** The word the group knows them by; picks their drawn face. Absent from a host before photos. */
+  key?: string | null
+  /** The hash of their profile photo, only when the host holds it. */
+  photo?: string | null
   /** Agents on the person's own membership rows: the ones Edit access changes. */
   agents: Record<string, Role>
   /** Agents everyone holds (the `*` row). Shown, never edited per person, never sent back as theirs. */
@@ -94,6 +98,8 @@ export function parsePeople(raw: unknown): Person[] {
       // Only a host that knows `setPersonName` sends the key at all (null when both names agree).
       ...('typedName' in r ? { typedName: readableName(r.typedName) } : {}),
       userId: str(r.userId) || null,
+      ...(str(r.key) ? { key: str(r.key) } : {}),
+      ...(str(r.photo) ? { photo: str(r.photo) } : {}),
       agents: roles(r.agents),
       everyoneAgents: roles(r.everyoneAgents),
       createdAt: num(r.createdAt),

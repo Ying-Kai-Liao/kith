@@ -5,6 +5,9 @@ import { Button } from '../../components/Controls'
 import { Dialog } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
+import { ownerName } from '@shared/person-name'
+import { useGroupPeople } from './people/people-chat'
+import { PersonRow } from './people/PersonRow'
 import './room-people.css'
 
 const POLL_MS = 8000
@@ -32,17 +35,27 @@ export function useMemberRoom(botId: string) {
   return inRoom
 }
 
-/** Room info for a person: the room's agents, whose room it is, and Leave. No people list (their app has no source for it). */
+/** Room info for a person: the people and agents in the room, whose room it is, and Leave. */
 export function MemberRoomInfo({ room }: { room: Bot }) {
   const store = useStore()
   const info = store.myRooms.get(room.id)
   const [leaving, setLeaving] = useState(false)
+  const { faces, people } = useGroupPeople(room)
   return (
     <div className="room-people" style={{ padding: '0 20px' }}>
-      <Text as="div" size="caption" weight="semibold" tone="secondary" className="details-members-head">AGENTS</Text>
+      {people.length ? <div className="details-members-head"><span className="people-section-title">People</span></div> : null}
+      {people.map((p) => {
+        const ref = faces.face(room.id, p.person)
+        return <PersonRow key={p.person ?? 'owner'} face={{ seed: ref.seed, name: p.name, src: faces.photo(room.id, ref) }} name={p.name} role={p.role} you={p.you} />
+      })}
+      <div className="details-members-head"><span className="people-section-title">Agents</span></div>
       {(info ? roomAgentNames(info) : []).map((name) => (
-        <div key={name} className="member-row">
-          <VStackName name={name} />
+        <div key={name} className="person-row">
+          <span className="group-face-blank" aria-hidden />
+          <span className="person-row-text">
+            <span className="person-row-name agent">{name}</span>
+            <span className="person-row-role">{ownerName(info?.ownerName) ? `${ownerName(info?.ownerName)}'s agent · write @${name}` : `Answers when you write @${name}`}</span>
+          </span>
         </div>
       ))}
       <Text as="div" size="footnote" tone="secondary" className="room-people-footer">
@@ -57,15 +70,6 @@ export function MemberRoomInfo({ room }: { room: Bot }) {
         onClose={() => setLeaving(false)}
       />
     </div>
-  )
-}
-
-function VStackName({ name }: { name: string }) {
-  return (
-    <span className="member-name">
-      {name}
-      <Text as="span" size="compactSecondary" tone="secondary"> · Answers when @'d</Text>
-    </span>
   )
 }
 

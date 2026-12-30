@@ -5,9 +5,14 @@ import type { Person } from '@shared/people'
 import { Dialog } from '../../components/Overlay'
 import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
-import { VStack } from '../../components/Stack'
 import { useStore } from '../../store/context'
 import { useRoomFacts } from './room-facts'
+import { calledName, ownerName, sentenceName } from '@shared/person-name'
+import { HStack } from '../../components/Stack'
+import { useAccount } from '../../store/account'
+import { useGroupFaces } from './people/people-chat'
+import { PersonRow } from './people/PersonRow'
+import { FaceButton } from './people/ProfileCard'
 import './room-people.css'
 
 /** What the Add sheet opens on: a person to give agents to (needs-you row, Invite again) or add. */
@@ -18,6 +23,8 @@ export interface PersonPreset {
   /** Open "Invite someone new" (Invite again opens it with the person picked). */
   invite?: boolean
 }
+
+const INVITED = 'Invited by you'
 
 const hoursAgo = (ms: number) => {
   const h = Math.max(1, Math.round((Date.now() - ms) / 3_600_000))
@@ -46,31 +53,34 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
   const invited = invitedRows(f.people.invites, f.people.people, group.id, f.agents, Date.now())
   const gone = earlier(stays, f.people.people).filter((p) => !invited.some((i) => i.invite.personId === p.personId))
   const busy = f.model.busy
+  const faces = useGroupFaces(store, group)
+  const account = useAccount()
+  // `person` null is the owner.
+  const face = (person: string | null, name: string) => {
+    const ref = faces.face(group.id, person)
+    return { seed: ref.seed, name, src: faces.photo(group.id, ref) }
+  }
 
   const head = (
     <div className="details-members-head">
-      <Text size="caption" weight="semibold" tone="secondary">PEOPLE</Text>
+      <span className="people-section-title">People</span>
       {f.enabled && store.isOwner ? <button className="press details-members-add" onClick={() => openAdd()}>Add</button> : null}
     </div>
   )
-  const you = (
-    <div className="member-row">
-      <span className="room-person-pic"><Icon name="person.crop.circle" size={32} color="var(--secondary)" /></span>
-      <VStack as="span" gap={1} grow>
-        <span className="member-name">You</span>
-        <Text size="compactSecondary" tone="secondary">Owner</Text>
-      </VStack>
-    </div>
-  )
+  const mine = ownerName(account.user?.name) ?? 'You'
+  const you = <PersonRow face={face(null, mine)} name={mine} role="Owner" you />
   if (!f.enabled) return <div className="room-people" id="room-people">{head}{you}</div>
 
   const needsRow = (r: NeedsKaiRow) => {
     const person = f.people.people.find((p) => p.personId === r.personId)!
     return (
       <div key={r.personId} className="room-needs">
-        <Text size="subheadline" weight="semibold" tone="text">{r.name} can't open {group.name}</Text>
+        <HStack gap={7}>
+          <FaceButton face={face(r.personId, r.name)} name={r.name} role={INVITED} size={20} />
+          <Text size="subheadline" weight="semibold" tone="text">{sentenceName(calledName(r.name))} can't open {group.name}</Text>
+        </HStack>
         <Text size="compactSecondary" tone="secondary">
-          {r.kind === 'revoked' ? `${r.name}'s access is revoked. No agent answers here until ${r.name} is removed or restored.` : lackLine(r.missing)}
+          {r.kind === 'revoked' ? `${sentenceName(calledName(r.name))}'s access is revoked. No agent answers here until ${calledName(r.name)} is removed or restored.` : lackLine(r.missing)}
         </Text>
         <div className="room-row-actions">
           {r.kind === 'missing' ? (
@@ -90,9 +100,9 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
   }
 
   const invitedLine = (row: InvitedRow) =>
-    row.state === 'ranOut' ? `${row.name}'s invite ran out`
-    : row.state === 'waiting' ? `Invited · joins when ${row.name} accepts`
-    : row.missing.length ? `Accepted · joins once ${row.name} has ${joinNames(row.missing.map((a) => a.name))}`
+    row.state === 'ranOut' ? `${sentenceName(calledName(row.name))}'s invite ran out`
+    : row.state === 'waiting' ? `Invited · joins when ${calledName(row.name)} accepts`
+    : row.missing.length ? `Accepted · joins once ${calledName(row.name)} has ${joinNames(row.missing.map((a) => a.name))}`
     : 'Accepted · joining…'
 
   return (
@@ -101,22 +111,12 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
       {f.needs.map(needsRow)}
       {you}
       {members.map((person) => (
-        <div key={person.personId} className="member-row removable">
-          <span className="room-person-pic"><Icon name="person.crop.circle" size={32} color="var(--secondary)" /></span>
-          <VStack as="span" gap={1} grow>
-            <span className="member-name">{person.name}</span>
-            {seenLine(person) ? <Text size="compactSecondary" tone="secondary">{seenLine(person)}</Text> : null}
-          </VStack>
-          {store.isOwner ? <button className="press bot-member-remove" disabled={busy} onClick={() => setRemoving(person)}>Remove</button> : null}
-        </div>
+        <PersonRow key={person.personId} face={face(person.personId, person.name)} name={person.name} role={INVITED} title={seenLine(person) ?? undefined}>
+          {store.isOwner ? <button className="press bot-member-remove on-hover" disabled={busy} onClick={() => setRemoving(person)}>Remove</button> : null}
+        </PersonRow>
       ))}
       {invited.map((row) => (
-        <div key={row.invite.inviteId} className="member-row removable">
-          <span className="room-person-pic"><Icon name="person.crop.circle.badge.plus" size={32} color="var(--secondary)" /></span>
-          <VStack as="span" gap={1} grow>
-            <span className="member-name">{row.name}</span>
-            <Text size="compactSecondary" tone="secondary">{invitedLine(row)}</Text>
-          </VStack>
+        <PersonRow key={row.invite.inviteId} face={face(row.invite.personId, row.name)} name={row.name} role={invitedLine(row)}>
           {row.state === 'ranOut' ? (
             <button className="press bot-member-remove" onClick={() => openAdd({ personId: row.invite.personId, invite: true })}>Invite again</button>
           ) : row.state === 'accepted' && row.missing.length ? (
@@ -124,7 +124,7 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
           ) : row.state === 'waiting' ? (
             <button className="press bot-member-remove" onClick={() => setCancelling(row)}>Cancel</button>
           ) : null}
-        </div>
+        </PersonRow>
       ))}
       {gone.length ? (
         <>
@@ -134,11 +134,9 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
           </button>
           {showEarlier
             ? gone.map((person) => (
-                <div key={person.personId} className="member-row removable">
-                  <span className="room-person-pic" />
-                  <span className="member-name">{person.name}</span>
+                <PersonRow key={person.personId} face={face(person.personId, person.name)} name={person.name} role={INVITED}>
                   <button className="press bot-member-remove" disabled={busy} onClick={() => openAdd({ personId: person.personId })}>Add back</button>
-                </div>
+                </PersonRow>
               ))
             : null}
         </>

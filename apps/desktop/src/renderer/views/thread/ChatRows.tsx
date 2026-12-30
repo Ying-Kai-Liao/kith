@@ -48,6 +48,9 @@ import { classifyPrompt, prompterWords } from './others-run'
 import { personName, UNNAMED_PERSON, type PersonNames } from '@shared/person-name'
 import { personPost, viewerOf } from './person-post'
 import { PersonMessage, usePersonNames } from './PersonMessage'
+import { GroupRow } from './people/GroupRow'
+import { usePeopleChat } from './people/people-chat'
+import { PersonText } from './people/PersonText'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -87,6 +90,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
   lateQuote?: string | null
 }) {
   const store = useStore()
+  const peopleChat = usePeopleChat()
   // Reply is a quote above the composer; the host has no reply link.
   const quote = quoteOf(entry.data.text)
   // A reply to a task's message goes in that task.
@@ -153,6 +157,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       }
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
+          {peopleChat && groupStart ? <time className="group-own-time">{relativeTime.time(entry.createdAt)}</time> : null}
           <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
           <FollowUpChips entry={entry} />
@@ -164,18 +169,32 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       const card = richCardOf(entry.data)
       // A late reply always names its author: it sits outside the flow it arrived in.
       const late = lateOf(entry.data)
-      return (
-        <VStack align="flex-start" gap={4} className={groupStart || late ? 'chat-row group-start' : 'chat-row'}>
-          {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+      const body = (
+        <>
           <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
-          <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
+          <VStack gap={4} className={!peopleChat && chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
             <RoutineLine entry={entry} />
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
             <FollowUpChips entry={entry} />
             {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
           </VStack>
+        </>
+      )
+      const className = groupStart || late ? 'chat-row group-start' : 'chat-row'
+      if (peopleChat) {
+        const author = entry.data.author ?? entry.botId
+        return (
+          <GroupRow className={className} agent name={groupStart || late ? store.authorName(author) : null} time={relativeTime.time(entry.createdAt)} after={late ? <LateTag /> : null} face={<AgentFace botId={author} />}>
+            {body}
+          </GroupRow>
+        )
+      }
+      return (
+        <VStack align="flex-start" gap={4} className={className}>
+          {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+          {body}
         </VStack>
       )
     }
@@ -337,6 +356,13 @@ export function AuthorLabel({ botId, children }: { botId?: string | null; childr
   )
 }
 
+/** An agent in the face column, as it is drawn everywhere: no circle. A person's app has no picture of it. */
+function AgentFace({ botId }: { botId: string }) {
+  const store = useStore()
+  const bot = store.bots.get(botId)
+  return bot ? <KithBot face={isGroup(bot) ? 'group' : (avatarImage(bot) ?? 'group')} color={bot.avatarColor} id={bot.id} size={36} animated={false} /> : <span className="group-face-blank" aria-hidden />
+}
+
 /** A message's text with a right-click menu (with quick reactions on top). */
 export function Bubble({ className, items, reactions, children }: { className: string; items: () => MenuItem[]; reactions?: ReactionPick; children: React.ReactNode }) {
   const menu = useContextMenu()
@@ -410,6 +436,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
     if (focused) setMore(true)
   }, [focused])
   const full = usePresence(more, 200)
+  const peopleChat = usePeopleChat()
   const status = entry.data.status
   const held = heldSend(entry)
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
@@ -430,7 +457,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
           {more ? null : <span className="own-gist">{folded.gist}</span>}
           {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
         </>
-      ) : entry.data.text}
+      ) : peopleChat ? <PersonText entry={entry} /> : entry.data.text}
     </Bubble>
   ) : null
   return (

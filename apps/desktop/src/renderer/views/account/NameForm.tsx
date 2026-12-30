@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { nameProblem, NAME_MAX } from '@shared/account-name'
 import { Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
+import { PersonFace } from '../../components/kith/PersonFace'
 import { Sheet } from '../../components/Overlay'
 import { useAccount } from '../../store/account'
 import { namePrompt } from '../../store/name-gate'
@@ -15,8 +16,9 @@ export interface NamePlace {
 }
 
 export function seenByLine({ owner, room }: NamePlace): string {
-  if (owner && room) return `${owner} and the others in ${room} see it next to your messages.`
-  return owner ? `${owner} sees it next to your messages.` : 'People you share a chat with see it next to your messages.'
+  if (owner && room) return `${owner} and the others in ${room} see your name and photo next to your messages.`
+  const who = owner ? `${owner} sees` : 'People you share a chat with see'
+  return `${who} your name and photo next to your messages.`
 }
 
 /** The dialog's body (design "Asked for a name"): the name is what the button waits for, the photo is optional. */
@@ -30,7 +32,6 @@ export function NameForm({ place, action, onSkip }: { place: NamePlace; action: 
   const saving = useRef(false)
   const user = account.user
   const photo = user?.hasImage ? user.avatarURL : null
-  const initial = [...name.trim()][0]?.toUpperCase()
 
   const submit = async () => {
     if (saving.current || !name.trim()) return
@@ -54,8 +55,8 @@ export function NameForm({ place, action, onSkip }: { place: NamePlace; action: 
       <h2 className="name-title">What’s your name?</h2>
       <p className="name-sub">{seenByLine(place)}</p>
       <button type="button" className="name-photo press" aria-label={photo ? 'Change photo' : 'Add a photo'} onClick={() => setPicking(true)}>
-        {photo ? <img src={photo} alt="" /> : initial ? (
-          <span className="name-initial">{initial}</span>
+        {photo || name.trim() ? (
+          <PersonFace seed={user?.userId ?? ''} name={name.trim() || null} src={photo} size={84} />
         ) : <span className="name-empty"><Icon name="person" size={32} color="var(--secondary)" /></span>}
         <span className="name-camera"><Icon name="camera" size={13} /></span>
       </button>

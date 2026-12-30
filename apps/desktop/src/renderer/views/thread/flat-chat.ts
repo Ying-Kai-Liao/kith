@@ -1,5 +1,6 @@
 import { endLine, type Conversation } from '../../../shared/conversation.ts'
 import { isChat, type Entry } from '../../../shared/models.ts'
+import { isUnsent } from '../../../shared/room-unsend.ts'
 import { foldTopics } from '../../../shared/topics.ts'
 import type { Topic } from '../../../shared/topics.ts'
 import { groupExchanges, type BotExchange } from './bot-exchange.ts'
@@ -35,6 +36,12 @@ export function flatEntries(entries: Entry[]): Entry[] {
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt)
 }
 
+/** Whether anyone but the owner has sat in this chat: a person's line, or their join. */
+export const hasPeopleIn = (entries: readonly Entry[]) => entries.some((e) => !!e.data.sender?.person || e.data.notice === 'personJoined')
+
+/** A group with people starts a new run after this long without the same author writing. */
+const RUN_GAP = 5 * 60_000
+
 /**
  * Chat-visible entries plus time separators (gaps > 1 h) and author grouping. A bot's messages arrive
  * whole (Grok Bot's `send_message`); what it writes along the way, its tool calls included, never shows. Runs of bot exchanges with one peer become one item.
@@ -44,6 +51,7 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
   let lastDate: number | null = null
   let lastAuthor: string | null = null
   let lastTopic: string | null = null
+  const peopled = group && (viewer.member || hasPeopleIn(entries))
   // A wake-up never shows, nor does an aside line (a routine's run, an agent-to-agent ask): those are for the topic's room.
   // Live events carry aside lines too, so the filter is here and not only in the host's history.
   let flat = flatEntries(entries).filter((e) => !isWake(e) && !e.aside)
@@ -88,8 +96,9 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
     const prompted = e.kind === 'user' ? classifyPrompt(e) : null
     const post = personPost(e, viewer)
     const author = e.kind === 'user' ? (post ? `person:${post.person ?? ''}` : e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
-    out.push({ id, kind: 'entry', entry: e, groupStart: author !== lastAuthor })
-    lastAuthor = author === 'user' || e.kind === 'agent' || e.kind === 'user' ? author : null
+    out.push({ id, kind: 'entry', entry: e, groupStart: author !== lastAuthor || (peopled && lastDate !== null && at - lastDate > RUN_GAP) })
+    // A message taken back shows no name, so the next one starts its run again.
+    lastAuthor = (e.kind === 'agent' || e.kind === 'user') && !(peopled && isUnsent(e)) ? author : null
     lastDate = at
   }
   return endings.length ? withEndings(out, entries, endings) : out

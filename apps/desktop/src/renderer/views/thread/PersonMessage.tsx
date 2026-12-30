@@ -1,35 +1,20 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Entry } from '@shared/models'
-import { lookupPerson, personName, type PersonNames } from '@shared/person-name'
-import { ownerNameOf } from '@shared/room-people'
-import { SkyPatch } from '../../components/kith/BotAvatar'
+import { personName } from '@shared/person-name'
 import { AnchoredMenu, useContextMenu, type MenuItem, type ReactionPick } from '../../components/Overlay'
-import { HStack, VStack } from '../../components/Stack'
-import { useStoreRef } from '../../store/context'
-import { peopleFor } from '../../store/people-store'
+import { useStore } from '../../store/context'
 import { AttachmentList } from './Attachments'
+import { relativeTime } from './chat-items'
+import { GroupRow } from './people/GroupRow'
+import { useGroupPeople } from './people/people-chat'
+import { PersonText } from './people/PersonText'
+import { FaceButton } from './people/ProfileCard'
+import { usePersonNames } from './people/use-person-names'
 import './person-message.css'
 
+export { usePersonNames }
+
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
-/** Stores with a read in flight, so a chat of many rows asks the host once. */
-const asking = new WeakSet<object>()
-
-/** The names this window has for a room's people: an invited person's from their rooms' members, the owner's from People. */
-export function usePersonNames(botId: string): PersonNames {
-  const store = useStoreRef()
-  const model = peopleFor(store)
-  // Every person row asks: re-render when a list is read again, not on the model's busy, limit or audit changes.
-  const people = useSyncExternalStore(model.subscribe, () => model.people)
-  const rooms = useSyncExternalStore(store.subscribe, () => store.myRooms)
-  // The owner's list is what names an old or cached line, so it is read as soon as a person shows.
-  useEffect(() => {
-    if (!store.isOwner || model.supported !== null || asking.has(store)) return
-    asking.add(store)
-    void model.load().finally(() => asking.delete(store))
-  }, [model, store])
-  return { known: (id) => lookupPerson(rooms.values(), people, id), owner: ownerNameOf(store.myRooms.get(botId)) }
-}
 
 /** Another person's message: face and name, their words in a bubble on the left, then what they sent with it. */
 export function PersonMessage({ entry, person, head, className, after, items, reactions, children }: {
@@ -44,24 +29,27 @@ export function PersonMessage({ entry, person, head, className, after, items, re
   reactions?: ReactionPick
   children?: ReactNode
 }) {
+  const store = useStore()
   const name = personName(person, entry.data.sender?.name, usePersonNames(entry.botId))
+  const { faces, people } = useGroupPeople(store.bots.get(entry.botId))
+  const ref = faces.face(entry.botId, person)
+  const role = people.find((p) => p.person === person)?.role ?? (person === null ? 'Owner' : store.myRooms.has(entry.botId) ? 'Invited' : 'Invited by you')
   const menu = useContextMenu()
   return (
-    <VStack align="flex-start" gap={4} className={className}>
-      {head ? (
-        <HStack gap={8}>
-          <SkyPatch id={person ?? 'owner'} size={24} />
-          <span className="bot-name">{name}</span>
-          {after}
-        </HStack>
-      ) : null}
+    <GroupRow
+      className={className}
+      name={head ? name : null}
+      time={relativeTime.time(entry.createdAt)}
+      after={after}
+      face={head ? <FaceButton face={{ seed: ref.seed, name, src: faces.photo(entry.botId, ref) }} name={name} role={role} size={36} /> : null}
+    >
       <div className="person-message" title={fullDate.format(entry.createdAt)} onContextMenu={items ? menu.onContextMenu : undefined}>
         {/* What a person typed, as typed: no markdown to swallow its line breaks. */}
-        {entry.data.text ? <div className="bubble person selectable">{entry.data.text}</div> : null}
+        {entry.data.text ? <div className="bubble person selectable"><PersonText entry={entry} /></div> : null}
         {entry.data.attachments?.length ? <AttachmentList attachments={entry.data.attachments} botId={entry.botId} leading /> : null}
       </div>
       {items ? <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={items} reactions={reactions} /> : null}
       {children}
-    </VStack>
+    </GroupRow>
   )
 }

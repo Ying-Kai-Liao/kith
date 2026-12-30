@@ -31,6 +31,8 @@ import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
 import { CatchUp } from './CatchUp'
 import { WontAnswerLine } from './RoomChatBits'
+import { PeopleGroupAvatar } from './people/PeopleGroupAvatar'
+import { firstName, PeopleChat, useGroupPeople, usePeopleLayout } from './people/people-chat'
 import { AskedLine, MemberStartLines, RoomClosed, useMemberRoom } from './MemberRoom'
 import { Composer } from './Composer'
 import { EndLine, LiveLine } from './ConversationLine'
@@ -275,13 +277,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           {/* The call bar takes the pill's place; its frosted glass would show the name blurred. */}
           <div className="title-stack">
           <button className={`title-pill kith-glass ${calling ? 'hidden-by-call' : ''}`} inert={calling} onClick={toggleDetails} aria-label={`${bot?.name ?? 'Conversation'}, view details`} title="View conversation details">
-            <HStack as="span" gap={7}>
-              {bot ? isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} /> : <BotAvatar bot={bot} size={26} /> : null}
-              <span className="title-pill-name">{bot?.name ?? ''}</span>
-              <span className="title-pill-chevron">
-                <Icon name="chevron.down" size={10} weight="semibold" color="var(--secondary)" />
-              </span>
-            </HStack>
+            <TitleRow bot={bot} />
             <ChatSubtitle botId={botId} />
           </button>
           {bot && !isGroup(bot) && !guestChat ? (
@@ -415,6 +411,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   // A topic divider reads the topic's title from the owner's Work; the list is read once, again for a topic it doesn't name.
   const topicVersion = store.topicRooms.version
   const viewer = viewerOf(store, botId)
+  const peopleChat = usePeopleLayout(bot, entries)
   const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf, viewer), [entries, botId, endVersion, group, topicVersion, viewer.member, viewer.owner]) // eslint-disable-line react-hooks/exhaustive-deps
   const unnamed = all.some((i) => i.kind === 'topicDivider' && store.topicRooms.titleOf(i.topic.id) === undefined)
   useEffect(() => {
@@ -534,7 +531,8 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   }, [])
 
   return (
-    <div className="transcript-frame">
+    <PeopleChat.Provider value={peopleChat}>
+    <div className={peopleChat ? 'transcript-frame people-chat' : 'transcript-frame'}>
       <div
         className="transcript"
         ref={scroller}
@@ -589,6 +587,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
         </div>
       ) : null}
     </div>
+    </PeopleChat.Provider>
   )
 })
 
@@ -609,6 +608,37 @@ function WorkingNow({ botId }: { botId: string }) {
       {roots.length > 1 ? <span className="working-now-more">{`+${roots.length - 1}`}</span> : null}
       {store.isOwner ? <button className="press task-stop" onClick={() => store.stop(botId, first.id)}>Stop</button> : null}
     </div>
+  )
+}
+
+/** The header pill's picture and name; a group with people also lists the others' first names. */
+function TitleRow({ bot }: { bot: Bot | null }) {
+  const store = useStore()
+  const { others } = useGroupPeople(bot)
+  const chevron = (
+    <span className="title-pill-chevron">
+      <Icon name="chevron.down" size={10} weight="semibold" color="var(--secondary)" />
+    </span>
+  )
+  if (bot && others.length) {
+    const agents = store.myRooms.get(bot.id)?.agents ?? store.members(bot).map((a) => a.name)
+    return (
+      <HStack as="span" gap={8}>
+        <PeopleGroupAvatar bot={bot} size={30} fallback={null} />
+        <span className="title-pill-people">
+          <b>{bot.name}</b>
+          <small>{[...others.map((p) => firstName(p.name)), ...agents].join(', ')}</small>
+        </span>
+        {chevron}
+      </HStack>
+    )
+  }
+  return (
+    <HStack as="span" gap={7}>
+      {bot ? isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} /> : <BotAvatar bot={bot} size={26} /> : null}
+      <span className="title-pill-name">{bot?.name ?? ''}</span>
+      {chevron}
+    </HStack>
   )
 }
 
@@ -646,7 +676,7 @@ function GroupIntroCard({ group }: { group: Bot }) {
   const names = members.map((m) => m.name)
   return (
     <div className="intro-card">
-      <GroupAvatar members={members} size={72} />
+      <PeopleGroupAvatar bot={group} size={72} fallback={<GroupAvatar members={members} size={72} />} />
       <Text as="div" size="title2" weight="semibold" tone="text">{group.name}</Text>
       {group.name !== names.join(', ') ? <Text as="div" size="subheadline" tone="secondary">{names.join(' · ')}</Text> : null}
       {group.description ? <Text as="div" size="subheadline" tone="secondary">{group.description}</Text> : null}

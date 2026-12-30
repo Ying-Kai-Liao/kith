@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { parseInviteLink } from '../../shared/invite.ts'
-import { fetchInvitePreview, GET_APP_URL, invitePageLink, itemTag, loadPreview, pickDoneTarget, previewView, trustLine } from './invite-preview-logic.ts'
+import { fetchInvitePreview, GET_APP_URL, invitePageLink, itemTag, loadPreview, pickDoneTarget, previewView, groupSeesLine, trustLine } from './invite-preview-logic.ts'
 
 test('the done target is the first item matching a bot by name, else null', () => {
   const items = [{ name: 'Finance' }, { name: 'Family' }]
@@ -98,4 +98,9 @@ test('Get the app goes to our download page, with a link to copy that the app ac
   const copied = invitePageLink(kat.link)
   assert.equal(copied, 'https://kithbot.app/i/cmp_9z/inv_00ff#t=tok-AbC_123')
   assert.deepEqual(parseInviteLink(copied, ['kith']), kat.link)
+})
+
+test('a join into a group says the group sees your name and photo', () => {
+  assert.equal(groupSeesLine([{ kind: 'group', name: 'Spring menu', line: '' }]), 'Others in the group see your name and photo.')
+  assert.equal(groupSeesLine([{ kind: 'agent', name: 'designer', line: '' }]), null)
 })

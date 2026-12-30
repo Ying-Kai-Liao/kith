@@ -67,3 +67,8 @@ test('the people list is read defensively', () => {
   assert.ok(isOpenInvite({ inviteId: 'i', personId: 'p', agents: {}, createdAt: 0, expiresAt: 10, usedAt: null, revokedAt: null }, 5))
   assert.ok(!isOpenInvite({ inviteId: 'i', personId: 'p', agents: {}, createdAt: 0, expiresAt: 10, usedAt: 1, revokedAt: null }, 5))
 })
+
+test('a person\'s room key and photo hash are read; a host from before them leaves both out', () => {
+  const [now, old] = parsePeople({ people: [{ personId: 'a', name: 'Ines', key: 'p_1', photo: 'h' }, { personId: 'b', name: 'Cal' }] })
+  assert.deepEqual([now!.key, now!.photo, old!.key, old!.photo], ['p_1', 'h', undefined, undefined])
+})

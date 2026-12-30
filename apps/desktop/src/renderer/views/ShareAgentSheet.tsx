@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { calledName, contactName, shownName } from '@shared/person-name'
+import { calledName, contactName, listedPersonName, shownName } from '@shared/person-name'
 import { agentInviteEmail, invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
 import type { Contact } from '@shared/cloud-contract.gen'
 import { isGroup, type Bot } from '@shared/models'
@@ -123,13 +123,13 @@ export function ShareToContact({ share, name, accounts, routines, onShared }: { 
 const roleLevel = (r: Role) => levelName(r === 'member' ? 'work' : 'ask')
 
 /** "Has <agent>" rows: face, name, level and a chevron; a pending link says it isn't used yet. A tap is the caller's. */
-export function HasRows({ holders, pending, onHolder }: { holders: { person: Person; role: Role }[]; pending: { key: string; name: string; role: Role; onOpen: () => void }[]; onHolder: (person: Person, held: Role) => void }) {
+export function HasRows({ holders, pending, onHolder, contacts = [] }: { contacts?: readonly Contact[]; holders: { person: Person; role: Role }[]; pending: { key: string; name: string; role: Role; onOpen: () => void }[]; onHolder: (person: Person, held: Role) => void }) {
   return (
     <>
       {holders.map(({ person, role: held }) => (
         <button key={person.personId} className="people-row" onClick={() => onHolder(person, held)}>
           <SkyPatch id={person.userId ?? person.personId} size={28} />
-          <span className="people-row-text"><span className="people-row-name">{person.name}</span></span>
+          <span className="people-row-text"><span className="people-row-name">{listedPersonName(person, contacts)}</span></span>
           <span className="people-row-level">{roleLevel(held)}</span>
           <Icon name="chevron.right" size={12} color="var(--secondary)" />
         </button>
@@ -173,7 +173,10 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
   const holders = sharedWith(people.people, agent)
   const open = openInvitesFor(people.invites, agent, now)
   const pending = invitesOnly(open, holders)
-  const nameOf = (id: string) => shownName(people.people.find((p) => p.personId === id)?.name)
+  const nameOf = (id: string) => {
+    const person = people.people.find((p) => p.personId === id)
+    return person ? listedPersonName(person, contacts) : shownName(undefined)
+  }
   const faces = useMemo(() => facesFor(contacts, people.people, agent), [contacts, people.people, agent])
   const face = faces.find((f) => f.key === pick) ?? null
 
@@ -196,7 +199,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
 
   const inviteChoices = (invite: PendingInvite): Choice[] => [{ label: 'Cancel link', destructive: true, action: () => void people.revokeInvite(invite.inviteId) }]
 
-  if (page) return <ShareAgentPage store={store} personId={page} agent={agent} agentName={name} onBack={() => { routines.forget(); setPage(null); void people.load() }} />
+  if (page) return <ShareAgentPage store={store} personId={page} agent={agent} agentName={name} contacts={contacts} onBack={() => { routines.forget(); setPage(null); void people.load() }} />
 
   if (made) {
     return (
@@ -229,6 +232,7 @@ function ShareAgentBody({ store, agent, name }: { store: BotStore; agent: string
           <Text size="caption" tone="secondary">{`Has ${name}`}</Text>
           {holders.length === 0 && pending.length === 0 ? <Text size="callout" tone="secondary">{`No one has ${name} yet.`}</Text> : null}
           <HasRows
+            contacts={contacts}
             holders={holders}
             pending={pending.map((i) => ({ key: i.inviteId, name: nameOf(i.personId), role: i.agents[agent] ?? 'guest', onOpen: () => setChoosing({ title: 'Link not used yet', choices: inviteChoices(i) }) }))}
             onHolder={(person) => setPage(person.personId)}

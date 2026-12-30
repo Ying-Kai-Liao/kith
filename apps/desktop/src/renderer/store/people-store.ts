@@ -15,6 +15,8 @@ export class PeopleModel extends Observable {
   supported: boolean | null = null
   people: Person[] = []
   invites: PendingInvite[] = []
+  /** The hash of the owner's own profile photo; null when the host holds none or is from before photos. */
+  ownerPhoto: string | null = null
   audit: AuditRow[] = []
   error: string | null = null
   /** The last `load` failed (kith-auth unreadable, say): the page shows an error with Retry, not an empty list. */
@@ -52,8 +54,9 @@ export class PeopleModel extends Observable {
     const client = this.store.connection.kind === 'online' ? this.store.client : null
     if (!client) return
     try {
-      const [people, invites] = await Promise.all([client.people(), client.invites()])
+      const [{ people, ownerPhoto }, invites] = await Promise.all([client.listPeople(), client.invites()])
       this.people = people
+      this.ownerPhoto = ownerPhoto
       this.invites = invites
       this.supported = true
       this.error = null

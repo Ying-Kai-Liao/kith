@@ -621,7 +621,12 @@ export class HostClient {
 
   // People an owner invited (serve/host/src/api/people.rs). A host before invites answers "unknown method".
   async people(): Promise<Person[]> {
-    return parsePeople(await this.call('people'))
+    return (await this.listPeople()).people
+  }
+
+  async listPeople(): Promise<{ people: Person[]; ownerPhoto: string | null }> {
+    const raw = await this.call<{ ownerPhoto?: unknown }>('people')
+    return { people: parsePeople(raw), ownerPhoto: typeof raw?.ownerPhoto === 'string' ? raw.ownerPhoto : null }
   }
 
   async invites(): Promise<PendingInvite[]> {

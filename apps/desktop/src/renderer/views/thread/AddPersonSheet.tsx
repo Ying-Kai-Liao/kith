@@ -11,6 +11,8 @@ import { useStore } from '../../store/context'
 import { InviteSheet } from '../settings/InviteSheet'
 import { useRoomFacts } from './room-facts'
 import type { PersonPreset } from './RoomPeople'
+import { calledName, sentenceName } from '@shared/person-name'
+import { PersonFace } from '../../components/kith/PersonFace'
 import './conversation.css'
 import './room-people.css'
 
@@ -36,11 +38,11 @@ export function AddPersonSheet({ group, preset }: { group: Bot; preset: PersonPr
 
   const row = (r: PickerRow) => (
     <button key={r.person.personId} className="press add-room-row" aria-pressed={pickedId === r.person.personId} onClick={() => setPickedId(r.person.personId)}>
-      <Icon name="person.crop.circle" size={32} color="var(--secondary)" />
+      <PersonFace seed={r.person.key ?? r.person.personId} name={r.person.name} size={32} />
       <span className="add-room-name">
         <span>{r.person.name}</span>
         <Text as="span" size="footnote" tone="secondary">
-          {r.missing.length ? `Doesn't have ${joinNames(r.missing.map((a) => a.name))}` : !r.accepted ? `Hasn't accepted the invite yet · sees ${group.name} once ${r.person.name} does` : `Has ${joinNames(f.agents.map((a) => a.name))}`}
+          {r.missing.length ? `Doesn't have ${joinNames(r.missing.map((a) => a.name))}` : !r.accepted ? `Hasn't accepted the invite yet · sees ${group.name} once ${calledName(r.person.name)} does` : `Has ${joinNames(f.agents.map((a) => a.name))}`}
         </Text>
       </span>
       <span className={`add-room-radio ${pickedId === r.person.personId ? 'on' : ''}`} aria-hidden>{pickedId === r.person.personId ? <Icon name="checkmark.circle.fill" size={20} color="var(--kith-ink)" /> : null}</span>
@@ -96,7 +98,7 @@ export function AddPersonSheet({ group, preset }: { group: Bot; preset: PersonPr
           {f.model.error ? <Text as="div" size="footnote" tone="danger">{f.model.error}</Text> : null}
           <div className="add-room-actions">
             <Button onClick={() => void finish(picked, preset?.giveOnly === true && pickedId === preset.personId)} disabled={f.model.busy}>
-              {missing.length ? (preset?.giveOnly && pickedId === preset.personId ? 'Give access' : 'Give access and add') : `Add ${picked.name}`}
+              {missing.length ? (preset?.giveOnly && pickedId === preset.personId ? 'Give access' : 'Give access and add') : `Add ${calledName(picked.name)}`}
             </Button>
             <Button kind="secondary" onClick={dismiss}>Cancel</Button>
           </div>
@@ -107,16 +109,18 @@ export function AddPersonSheet({ group, preset }: { group: Bot; preset: PersonPr
 }
 
 function JoinCard({ person, agents, room }: { person: Person; agents: RoomAgent[]; room: string }) {
+  const called = calledName(person.name)
+  const Called = sentenceName(called)
   return (
     <>
-      <div className="add-room-card-title"><Text size="body" weight="semibold" tone="text">{person.name} joins {room}.</Text></div>
+      <div className="add-room-card-title"><Text size="body" weight="semibold" tone="text">{Called} joins {room}.</Text></div>
       <div className="add-room-fact">
         <Icon name="eye" size={12} color="var(--secondary)" />
-        <Text size="subheadline" tone="text">{person.name} sees what's said from now on, not before.</Text>
+        <Text size="subheadline" tone="text">{Called} sees what's said from now on, not before.</Text>
       </div>
       <div className="add-room-fact">
         <Icon name="at" size={12} color="var(--secondary)" />
-        <Text size="subheadline" tone="text">{joinNames(agents.map((a) => a.name))} answer {person.name} only when {person.name} @'s them. Every card comes to you.</Text>
+        <Text size="subheadline" tone="text">{joinNames(agents.map((a) => a.name))} answer {called} only when {called} @'s them. Every card comes to you.</Text>
       </div>
     </>
   )
@@ -124,9 +128,10 @@ function JoinCard({ person, agents, room }: { person: Person; agents: RoomAgent[
 
 function GrantCard({ person, missing, roles, setRoles, giveOnly }: { person: Person; missing: RoomAgent[]; roles: Record<string, Role>; setRoles: (r: Record<string, Role>) => void; giveOnly: boolean }) {
   const names = joinNames(missing.map((a) => a.name))
+  const called = calledName(person.name)
   return (
     <>
-      <div className="add-room-card-title"><Text size="body" weight="semibold" tone="text">{giveOnly ? `Give ${person.name} ${names}.` : `Give ${person.name} ${names} to add ${person.name}.`}</Text></div>
+      <div className="add-room-card-title"><Text size="body" weight="semibold" tone="text">{giveOnly ? `Give ${called} ${names}.` : `Give ${called} ${names} to add ${called}.`}</Text></div>
       {missing.map((a) => (
         <HStack key={a.id} gap={10} align="center">
           <Text size="body" tone="text">{a.name}</Text>
@@ -134,7 +139,7 @@ function GrantCard({ person, missing, roles, setRoles, giveOnly }: { person: Per
           <SegmentedChoice<Role> selection={roles[a.id] ?? 'guest'} options={[{ id: 'guest', label: 'Guest' }, { id: 'member', label: 'Member' }]} onChange={(r) => setRoles({ ...roles, [a.id]: r })} />
         </HStack>
       ))}
-      <Text as="div" size="footnote" tone="secondary">{person.name} can then use {names} in a 1:1 too.</Text>
+      <Text as="div" size="footnote" tone="secondary">{sentenceName(called)} can then use {names} in a 1:1 too.</Text>
     </>
   )
 }

@@ -268,6 +268,8 @@ export class BotSync extends BotMirror {
         break
       case 'resync':
         this.restartEvents()
+        void this.refreshMyRooms()
+        for (const listener of this.resyncListeners) listener()
         this.onResync()
         break
       case 'undecodable':
