@@ -598,7 +598,7 @@ async fn create_invite_refuses_and_leaves_nothing_half_made() {
     let e = call(&r, &Caller::Local, "createInvite", invite("Kim", json!({"house": "guest"}))).await.unwrap_err();
     assert!(format!("{e:#}").contains("Sign in"), "{e:#}");
     cloud::update_status(&r.hub, |s| {
-        s.owner = Some(cloud::Owner { user_id: "user_owner".into(), email: None, photo: None })
+        s.owner = Some(cloud::Owner { user_id: "user_owner".into(), email: None, photo: None });
     });
     // Bad roles and unknown agents.
     assert!(call(&r, &Caller::Local, "createInvite", invite("Kim", json!({"house": "owner"}))).await.is_err());
