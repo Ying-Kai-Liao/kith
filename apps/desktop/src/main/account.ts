@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fromRenderer } from './ipc-guard'
 import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { appleSignInAvailable, providerName, providerStrategy, resolveAccountConfig, type AccountConfig, type SignInProvider } from '../shared/account-config'
+import { accountName, nameProblem, splitName } from '../shared/account-name'
 import type { AccountState } from '../shared/ipc'
 import { currentSession, heldAccounts, reSignInProvider } from '../shared/held-accounts'
 import { linkedPhotos, profileImageProblem, type ProfileImageSource } from '../shared/profile-image'
@@ -39,6 +40,10 @@ function frontendAPI(key: string) {
 
 interface ClerkUser {
   id: string
+  first_name?: string | null
+  last_name?: string | null
+  username?: string | null
+  has_image?: boolean
   image_url?: string
   primary_email_address_id?: string | null
   email_addresses?: { id: string; email_address: string }[]
@@ -109,6 +114,7 @@ export class AccountService extends EventEmitter {
     ipcMain.handle('account:signOut', () => this.signOut())
     ipcMain.handle('account:switchTo', fromRenderer((_e, sessionId: unknown) => (typeof sessionId === 'string' ? this.switchTo(sessionId) : undefined)))
     ipcMain.handle('account:setProfileImage', fromRenderer((_e, source: ProfileImageSource) => this.setProfileImage(source)))
+    ipcMain.handle('account:setName', fromRenderer((_e, name: unknown) => this.setName(name)))
     ipcMain.handle('account:token', fromRenderer(() => this.sessionToken()))
     this.on('change', () => {
       for (const w of windows()) w.webContents.send('account:change', this.state)
@@ -194,7 +200,7 @@ export class AccountService extends EventEmitter {
     const user = session?.user
     const email = user?.email_addresses?.find((e) => e.id === user.primary_email_address_id)?.email_address ?? user?.email_addresses?.[0]?.email_address ?? null
     const image = user?.image_url && user.image_url.startsWith('https://') ? user.image_url : null
-    this.set({ user: user ? { userId: user.id, email, avatarURL: image, photos: linkedPhotos(user.external_accounts) } : null, accounts: heldAccounts(client?.sessions ?? [], client?.last_active_session_id, Date.now()) })
+    this.set({ user: user ? { userId: user.id, email, avatarURL: image, photos: linkedPhotos(user.external_accounts), name: accountName({ first: user.first_name, last: user.last_name, username: user.username }), hasImage: !!user.has_image } : null, accounts: heldAccounts(client?.sessions ?? [], client?.last_active_session_id, Date.now()) })
   }
 
   /** Sets the profile image (POST /v1/me/profile_image, multipart `file`), then reloads the client so every avatar updates. Resolves to a sentence on failure. */
@@ -231,6 +237,23 @@ export class AccountService extends EventEmitter {
       return null
     } catch (error) {
       return error instanceof ClerkError && error.status > 0 ? error.message : "Couldn't change your photo. Check your connection and try again."
+    }
+  }
+
+  /** Saves the person's own name (PATCH /v1/me), then reloads the client so the state carries it. Resolves to a sentence on failure. */
+  async setName(name: unknown): Promise<string | null> {
+    const problem = nameProblem(name)
+    if (problem) return problem
+    const session = this.activeSession
+    if (!session) return 'Sign in again to save your name.'
+    const { first, last } = splitName(name as string)
+    try {
+      // clerk-js sends a PATCH as a POST with `_method`.
+      await this.request('POST', '/v1/me', { first_name: first, last_name: last }, { _method: 'PATCH', _clerk_session_id: session.id })
+      await this.refreshClient()
+      return null
+    } catch (error) {
+      return error instanceof ClerkError && error.status > 0 ? error.message : "Couldn't save your name. Check your connection and try again."
     }
   }
 

@@ -11,6 +11,8 @@ export interface AccountInfo {
   email: string | null
   avatarURL: string | null
   photos: LinkedPhoto[]
+  name: string | null
+  hasImage: boolean
 }
 
 /**
@@ -72,6 +74,11 @@ export class AccountSession extends Observable {
   /** Resolves to a sentence to show when the image couldn't be set, else null. Every avatar follows through the account state. */
   setProfileImage(source: ProfileImageSource) {
     return window.kith.account.setProfileImage(source)
+  }
+
+  /** Resolves to a sentence to show when the name couldn't be saved, else null. */
+  setName(name: string) {
+    return window.kith.account.setName(name)
   }
 
   sessionToken() {

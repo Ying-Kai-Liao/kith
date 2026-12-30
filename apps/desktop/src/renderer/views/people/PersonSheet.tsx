@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { NAME_MAX } from '@shared/account-name'
+import { UNNAMED_PERSON } from '@shared/person-name'
 import { agentRowLine, levelName, signedInLine } from '@shared/people-share'
 import { groupProjectRows, type Person, type Role } from '@shared/people'
 import { personCapLine } from '@shared/usage-limits'
@@ -38,7 +40,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   // The rows follow the refreshed list, not the person as they were when the sheet opened.
   const person = people.people.find((p) => p.personId === opened.personId) ?? opened
   const [removing, setRemoving] = useState(false)
-  const [view, setView] = useState<'person' | 'share' | 'activity' | 'limit'>('person')
+  const [view, setView] = useState<'person' | 'share' | 'activity' | 'limit' | 'name'>('person')
   // One agent this person has, on its own page.
   const [agentPage, setAgentPage] = useState<string | null>(null)
   const accounts = useGuestAccounts(store)
@@ -51,6 +53,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   }
   if (agentPage) return <ShareAgentPage store={store} personId={person.personId} agent={agentPage} agentName={agentName(agentPage)} accounts={accounts} onBack={() => { setAgentPage(null); void accounts.load() }} />
   if (view === 'limit' && cap) return <PersonLimitPage store={store} personId={person.personId} name={person.name} cap={cap} onBack={() => setView('person')} />
+  if (view === 'name') return <NameBody store={store} person={person} onBack={() => setView('person')} />
   if (view === 'activity') return <ActivityBody store={store} personId={person.personId} onBack={() => setView('person')} />
 
   const removedHere = people.removed?.personId === person.personId
@@ -62,7 +65,11 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
       <ModalHeader
         title={person.name}
         trailing={
-          <DropdownMenu title="More" className="people-more" items={() => [{ title: 'Activity', icon: 'clock', action: () => { setView('activity'); void people.loadAudit(person.personId) } }]}>
+          <DropdownMenu title="More" className="people-more" items={() => [
+            // Only a host that knows `setPersonName` sends `typedName` at all.
+            ...(person.typedName !== undefined && !gone ? [{ title: 'Change name', icon: 'pencil', action: () => setView('name') }] : []),
+            { title: 'Activity', icon: 'clock', action: () => { setView('activity'); void people.loadAudit(person.personId) } },
+          ]}>
             <Icon name="ellipsis" size={16} />
           </DropdownMenu>
         }
@@ -70,7 +77,10 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
       <VStack gap={14} className="people-body">
         <div className="people-head">
           <SkyPatch id={person.userId ?? person.personId} size={56} />
-          <Text weight="semibold">{person.name}</Text>
+          <HStack gap={6} align="baseline">
+            <Text weight="semibold">{person.name}</Text>
+            {person.typedName ? <Text size="footnote" tone="secondary">{person.typedName}</Text> : null}
+          </HStack>
           {signedInLine(email) ? <Text size="footnote" tone="secondary">{signedInLine(email)}</Text> : null}
           {added ? <Text size="footnote" tone="secondary">{added}</Text> : null}
         </div>
@@ -123,6 +133,27 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
         actions={[{ title: 'Remove', destructive: true, action: () => void people.removePerson(person.personId) }]}
         onClose={() => setRemoving(false)}
       />
+    </SheetPage>
+  )
+}
+
+/** The name the owner sees for this person. Their own account's name shows instead once they have one. */
+function NameBody({ store, person, onBack }: { store: BotStore; person: Person; onBack: () => void }) {
+  const people = peopleFor(store)
+  useModel(people)
+  const [name, setName] = useState(person.typedName ?? (person.name === UNNAMED_PERSON ? '' : person.name))
+  const save = async () => {
+    if (name.trim() && (await people.rename(person.personId, name.trim()))) onBack()
+  }
+  return (
+    <SheetPage>
+      <ModalHeader title="Change name" onClose={onBack} closeTitle="Back" />
+      <form className="people-body people-name" onSubmit={(e) => { e.preventDefault(); void save() }}>
+        <input className="people-name-field" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" maxLength={NAME_MAX} autoFocus />
+        <Text size="footnote" tone="secondary">Only you see this name. Once they have a name of their own, that shows, with this one beside it here.</Text>
+        {people.error ? <Text size="footnote" tone="danger">{people.error}</Text> : null}
+        <InkButton onClick={() => void save()} disabled={people.busy || !name.trim()}>Save</InkButton>
+      </form>
     </SheetPage>
   )
 }

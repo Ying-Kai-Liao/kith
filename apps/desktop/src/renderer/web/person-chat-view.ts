@@ -1,4 +1,5 @@
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
+import { contactName } from '../../shared/person-name.ts'
 import { addedYouLine, foldShares, youAddedLine, type ShareCard, type ShareLine } from '../../shared/people-share.ts'
 import { isSystem, type StoredItem, type StoredMessage, type StoredSystem } from './person-chat-history.ts'
 
@@ -17,7 +18,7 @@ export const ENCRYPTED_LINE = "Messages here are encrypted end to end. The cloud
 export const READ_ONLY_LINE = "You can still read this chat, but you can't reply."
 export const deleteChatMessage = (c: Contact) => `It's removed from this browser. ${nameOf(c)}'s copy stays with ${nameOf(c)}.`
 
-export const nameOf = (c: Contact) => c.other.name?.trim() || c.other.email?.split('@')[0] || 'Contact'
+export const nameOf = (c: Contact) => contactName(c)
 
 export const counterText = (length: number): string | null => (length >= COUNTER_FROM ? `${Math.max(0, MAX_CHARS - length)} left` : null)
 export const canSend = (text: string) => text.trim().length > 0 && text.length <= MAX_CHARS
@@ -45,6 +46,7 @@ export function systemText(s: StoredSystem, c: Contact): string {
 
 export function failureCaption(m: StoredMessage, c: Contact): string {
   if (m.failure !== 'removed') return 'Not sent · Retry'
+  if (c.endedBy === 'system') return 'Not sent · This chat has ended'
   return c.endedBy === 'me' ? `Not sent · ${nameOf(c)} was removed` : `Not sent · ${nameOf(c)} removed you`
 }
 

@@ -7,7 +7,7 @@ import { makeBoxSig, seal } from '../../shared/relay-core/pc.ts'
 import type { Kv, Store } from './keystore.ts'
 import { PersonChat, type PersonChatDeps } from './person-chat.ts'
 import { PersonChatHistory, type StoredMessage } from './person-chat-history.ts'
-import { canRemove, composerMode, counterText, failureCaption, threadEntries } from './person-chat-view.ts'
+import { canRemove, composerMode, counterText, failureCaption, nameOf, personRow, systemText, threadEntries } from './person-chat-view.ts'
 
 const subtle = webcrypto.subtle as unknown as SubtleCrypto
 
@@ -143,6 +143,14 @@ test('Remove is offered to either side of a live contact, whoever added whom', (
   assert.equal(canRemove(base), true)
   assert.equal(canRemove({ ...base, role: 'inviter' }), true)
   assert.equal(canRemove({ ...base, live: false }), false)
+})
+
+test('a deleted account reads as one, and nothing says they removed you', () => {
+  const gone: Contact = { contactId: CONTACT, other: { userId: THEM, name: null }, role: 'invitee', epoch: 1, base: 1, live: false, endedBy: 'system' }
+  assert.equal(nameOf(gone), 'Deleted account')
+  assert.equal(failureCaption({ failure: 'removed' } as StoredMessage, gone), 'Not sent · This chat has ended')
+  assert.equal(systemText({ msgId: 's', contactId: gone.contactId, system: 'removedBySystem', ts: 1 }, gone), 'This chat has ended')
+  assert.equal(personRow(gone, [], 0).line, 'Chat ended')
 })
 
 test('a failed send says who removed by endedBy, not by role', () => {

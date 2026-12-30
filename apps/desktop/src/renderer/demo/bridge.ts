@@ -57,6 +57,7 @@ const bridge: KithBridge = {
     signOut: async () => {},
     switchTo: async () => {},
     setProfileImage: async () => 'Changing your photo is unavailable in the demo.',
+    setName: async () => 'Changing your name is unavailable in the demo.',
     token: unavailable,
   },
   speech: { available: false, locales: () => [], start() {}, stop() {}, onEvent: none },

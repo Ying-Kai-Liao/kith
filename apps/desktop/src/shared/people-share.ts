@@ -56,7 +56,7 @@ export const addedYouLine = (name: string, via: string | null | undefined) => `$
 export const youAddedLine = (name: string) => `You added ${name} · now`
 
 /** The fallback text of the sealed contactAdded message, for an app that doesn't know the event. */
-export const contactAddedText = (myName: string | null) => (myName ? `${myName} added you` : 'Someone added you')
+export const contactAddedText = (myName: string | null) => (myName ? `${myName} added you` : 'A guest added you')
 
 // ---- the sealed `system` slot ----
 

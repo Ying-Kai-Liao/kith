@@ -161,7 +161,16 @@ export interface AccountState {
   busy: boolean
   error: string | null
   /** `photos`: the linked sign-in accounts' own photos, for the profile image picker. */
-  user: { userId: string; email: string | null; avatarURL: string | null; photos: LinkedPhoto[] } | null
+  user: {
+    userId: string
+    email: string | null
+    avatarURL: string | null
+    photos: LinkedPhoto[]
+    /** The name the account itself has (first and last, else username); null asks for one. */
+    name: string | null
+    /** Whether the person set a picture: `avatarURL` alone may be Clerk's drawn default. */
+    hasImage: boolean
+  } | null
   cloudURL: string | null
   /** Show Apple sign-in: a main build on the production Clerk instance. */
   appleSignIn: boolean
@@ -211,6 +220,8 @@ export interface KithBridge {
     switchTo(sessionId: string): Promise<void>
     /** Sets the Clerk profile image from bytes or an https URL. Resolves to a sentence to show when it failed, else null; the new image arrives through onChange. */
     setProfileImage(source: ProfileImageSource): Promise<string | null>
+    /** Saves the account's own name to Clerk. Resolves to a sentence on failure. */
+    setName(name: string): Promise<string | null>
     /** The signed-in session's JWT for the Kith cloud. */
     token(): Promise<string>
   }
