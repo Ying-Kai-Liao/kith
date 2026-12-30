@@ -2,6 +2,7 @@
 //! when what they asked can no longer be answered. The decisions are `room_turn::RoomBasis::may_read`; this reads the
 //! entries' gens from the store and applies them.
 
+use super::names::{self, View};
 use super::room_turn::{Level, RoomBasis};
 use crate::hub::Hub;
 use crate::store::{BotConfig, Entry, EntryKind, Lane, Stay};
@@ -49,7 +50,8 @@ pub fn unreadable(
     if !cut {
         return None;
     }
-    let name = |person: &str| hub.store.person(person).map_or_else(|| person.to_owned(), |p| p.name);
+    // A line of the room, so never the owner's own name for them.
+    let name = |person: &str| names::name_of(&hub.store, person, View::Room);
     let who = match basis.level() {
         // Someone came in after the asking: the newest join is the one.
         Level::Room => {

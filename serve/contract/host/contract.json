@@ -570,6 +570,10 @@
       "doc": "An agent's permission rules, as the launcher merges them at launch: role/settings.json allow, ask and deny, then allowed.json (as allow).",
       "fields": { "agent": "string", "rules": "[AgentRule]" }
     },
+    "PersonName": {
+      "doc": "A person and the name the owner is shown for them now (their account's name, which a typed one never replaces).",
+      "fields": { "person": "string", "name": "string" }
+    },
     "CreatedInvite": {
       "doc": "What making an invite answers: its id and links, when it lapses, and the person it is for.",
       "fields": {
@@ -603,8 +607,9 @@
       "mayOmit": ["addedBy"]
     },
     "MyRoomMember": {
-      "doc": "One person who sits in a room as another in it is told of them: a display name, whether it is the owner, whether it is the reader herself. No id, contact, grant or agent of theirs. Someone set aside is not listed.",
-      "fields": { "name": "string", "owner": "bool", "you": "bool" }
+      "doc": "One person who sits in a room as another in it is told of them: a display name (their account's, else \"A guest\"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. No id, contact, grant or agent of theirs. Someone set aside is not listed.",
+      "fields": { "name": "string", "owner": "bool", "you": "bool", "key": "string?" },
+      "mayOmit": ["key"]
     },
     "MyRoom": {
       "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).",
@@ -1002,14 +1007,14 @@
       "fields": { "key": "string", "name": "string", "platform": "string", "lastSeenAt": "int?", "connected": "bool" }
     },
     "ListedPerson": {
-      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.",
+      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else \"A guest\". typedName is the typed one when the account's differs from it (absent or null otherwise).",
       "fields": {
         "personId": "string", "name": "string", "agents": "{string}", "everyoneAgents": "{string}",
         "projects": "[string]", "joined": "bool", "userId": "string?", "membershipId": "string?", "openInvites": "int",
         "devices": "[PersonDevice]", "createdAt": "int?", "autoBots": "bool", "revoked": "bool", "undoNote": "string?",
-        "contact": "PersonContact?"
+        "contact": "PersonContact?", "typedName": "string?"
       },
-      "mayOmit": ["contact"]
+      "mayOmit": ["contact", "typedName"]
     },
     "PersonLimit": {
       "doc": "One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.",
@@ -1568,6 +1573,12 @@
       "who": ["owner"],
       "params": { "agents": "{string}", "name": "string?", "personId": "string?", "rooms": "[string]?", "address": "string?", "note": "string?" },
       "result": "CreatedInvite"
+    },
+    "setPersonName": {
+      "doc": "Changes the name the owner sees for a person (one line, at most 100 characters, no @), until their account has one. Never their id, and nothing anyone else is shown. Refused for the owner, a bot and an unknown id.",
+      "who": ["owner"],
+      "params": { "person": "string", "name": "string" },
+      "result": "PersonName"
     },
     "addRoomPerson": {
       "doc": "Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).",

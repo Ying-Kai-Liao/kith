@@ -30,6 +30,7 @@ pub fn sentence(method: &str) -> &'static str {
     match method {
         "removeConnector" => "Couldn't remove the connector.",
         "setPersonAccess" | "enforcePersonAccess" => "Couldn't change access.",
+        "setPersonName" => "Couldn't change the name.",
         "revokePerson" => "Couldn't remove access.",
         "unrevokePerson" => "Couldn't restore access.",
         "removeGrant" => "Couldn't take that access back.",

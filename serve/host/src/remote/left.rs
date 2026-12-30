@@ -18,6 +18,7 @@
 
 use super::{forget, members};
 use crate::api::people::AUTH_WRITES;
+use crate::chat::names;
 use crate::feed::host::{HostFact, try_host_post};
 use crate::feed::{Fold, fold};
 use crate::hub::Hub;
@@ -27,9 +28,6 @@ use anyhow::{Result, bail};
 use kith_wire::cloud::{HostLeft, LeftAck, path};
 use std::fmt::Write;
 use std::path::Path;
-
-/// What a leaver is called when this Mac no longer knows them (forgotten before the leave arrived).
-const UNKNOWN: &str = "Someone";
 
 /// Applies the cloud's `left` list (None from a cloud that predates it: nothing changes), acks it, and writes the sharer's
 /// Feed line for every membership that has none yet. An error fails the pull: this host stays out of sync rather than
@@ -73,7 +71,7 @@ async fn forget_one(hub: &Hub, bin: &Path, row: &HostLeft) -> Result<()> {
     };
     let (name, agents) = match &found {
         Some(person) => known_of(hub, bin, person).await,
-        None => (UNKNOWN.to_owned(), Vec::new()),
+        None => (names::GUEST.to_owned(), Vec::new()),
     };
     let forgetting = found.as_deref().filter(|_| !later);
     // Marked before the row is kept: if the forget fails or the Mac stops, the mark brings it back on a later pull, since
@@ -96,17 +94,12 @@ async fn forget_one(hub: &Hub, bin: &Path, row: &HostLeft) -> Result<()> {
     Ok(())
 }
 
-/// The name (never an email) and agents of a person as the sharer knew them, read before they are forgotten.
+/// The owner's name for them (never an email) and the agents of a person as the sharer knew them, read before they are forgotten.
 async fn known_of(hub: &Hub, bin: &Path, person: &str) -> (String, Vec<LeftAgent>) {
     let row = hub.store.person(person);
     let auth = members::auth_person(bin, person).await.ok().flatten();
-    let name = [row.as_ref().map(|r| r.name.as_str()), auth.as_ref().map(|a| a.name.as_str())]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|n| !n.is_empty() && !n.contains('@') && *n != person)
-        .unwrap_or(UNKNOWN)
-        .to_owned();
+    let label = auth.as_ref().map_or("", |a| a.name.as_str());
+    let name = names::listed(&hub.store, person, label).0;
     let mut ids: Vec<String> =
         auth.iter().flat_map(|a| a.agents.iter()).filter(|a| a.via == "own").map(|a| a.agent.clone()).collect();
     if ids.is_empty() {

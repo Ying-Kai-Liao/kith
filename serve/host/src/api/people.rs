@@ -10,6 +10,7 @@ use super::invite_undo::{Undo, revoke_invite};
 use super::{invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
+use crate::chat::names;
 use crate::chat::{invite_rooms, room_people};
 use crate::hub::Hub;
 use crate::remote::{account, cloud, crypto};
@@ -39,6 +40,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "revokeInvite" => revoke_invite(hub, str_arg(&b, "inviteId")?).await?,
         "people" => people(hub).await?,
         "setPersonAccess" => set_person_access(hub, &b).await?,
+        "setPersonName" => set_person_name(hub, &b).await?,
         // `kith people grant|revoke` write the core, then ask the host to end what the rows no longer allow.
         "enforcePersonAccess" => {
             let id = str_arg(&b, "personId")?;
@@ -109,7 +111,9 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// A person id from a name: lowercase letters, digits and dashes, starting with a letter (kith-auth's rule).
+/// A person id from a name: lowercase letters, digits and dashes, starting with a letter (kith-auth's rule). Test rigs
+/// alone: a real id is never made from a name ([`new_person_id`]).
+#[cfg(test)]
 pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.trim().to_lowercase().chars() {
@@ -267,6 +271,55 @@ async fn still_live(hub: &Arc<Hub>, invite: &Invite) -> bool {
         && !super::invite_proof::suspended_any(hub, &invite.person_id).await
 }
 
+/// Test rigs keep ids readable (`sam`) so their cases can name people; no host build reads this.
+#[cfg(test)]
+pub(super) const READABLE_IDS: &str = "test.readable_ids";
+
+/// An id for a new person: `guest-<6 hex>`, never made from the name the owner typed, which would carry it to whoever
+/// is shown the id. One no person has or had.
+async fn new_person_id(hub: &Hub, bin: &Path, name: &str) -> String {
+    #[cfg(test)]
+    if !name.is_empty() && hub.store.kv_get(READABLE_IDS).is_some() {
+        let base = slug(name);
+        let (mut id, mut n) = (base.clone(), 1);
+        while retired(bin, &id).await || person_exists(bin, &id).await {
+            n += 1;
+            id = format!("{base}-{n}");
+        }
+        return id;
+    }
+    #[cfg(not(test))]
+    let _ = (hub, name);
+    loop {
+        let id = format!("guest-{}", hex(&crypto::random::<3>()));
+        if !retired(bin, &id).await && !person_exists(bin, &id).await {
+            return id;
+        }
+    }
+}
+
+/// The one person the owner calls `name` who can take another invite: never joined here (live or set aside) and not
+/// revoked. None when there is no such person, or more than one.
+async fn waiting_named(hub: &Hub, bin: &Path, name: &str) -> Result<Option<String>> {
+    let joined = hub.store.membership_people()?;
+    let mut found = Vec::new();
+    for p in hub.store.people()? {
+        let id = p.person_id;
+        if p.name != name || joined.contains(&id) || hub.store.bot_guest_of_person(&id).is_some() {
+            continue;
+        }
+        if retired(bin, &id).await
+            || !person_exists(bin, &id).await
+            || super::invite_proof::suspended_any(hub, &id).await
+            || crate::remote::members::auth_person(bin, &id).await?.is_some_and(|a| a.revoked_at.is_some())
+        {
+            continue;
+        }
+        found.push(id);
+    }
+    Ok(if found.len() == 1 { found.pop() } else { None })
+}
+
 async fn reserve_invite(
     hub: &Arc<Hub>,
     bin: &Path,
@@ -290,34 +343,28 @@ async fn reserve_invite(
             if account::person_of(bin, &Principal::Owner).await? == id {
                 bail!("That is you: the owner doesn't need an invite.");
             }
-            hub.store.put_person(id, id)?;
+            // kith-auth's name for them is the owner's; the id stands where there is none.
+            let auth = crate::remote::members::auth_person(bin, id).await?;
+            let label = auth.map(|a| a.name).filter(|n| !n.is_empty());
+            hub.store.put_person(id, label.as_deref().unwrap_or(id))?;
             id.to_owned()
         }
         (None, Some(name)) if !name.is_empty() => {
-            let base = slug(name);
-            let mut id = base.clone();
-            let mut n = 1;
-            // The same name again is the same person; another person's id, or a removed one's, is never taken over.
-            while retired(bin, &id).await
-                || person_exists(bin, &id).await && hub.store.person(&id).is_none_or(|p| p.name != name)
-            {
-                n += 1;
-                id = format!("{base}-{n}");
-            }
-            if !person_exists(bin, &id).await {
+            // The same name again is the person still waiting to join under it; anyone else by that name is someone new.
+            if let Some(id) = waiting_named(hub, bin, name).await? {
+                id
+            } else {
+                let id = new_person_id(hub, bin, name).await;
                 let arg = format!("name={name}");
                 super::authority::run_auth(bin, &["person", &id, &arg]).await?;
                 undo.person = Some(id.clone());
+                hub.store.put_person(&id, name)?;
+                id
             }
-            hub.store.put_person(&id, name)?;
-            id
         }
-        // No name (Someone new): the person is `guest-<6 hex>`, named from the membership's `name` when it lands.
+        // No name (Someone new): the person is stored under their id, and named by their account's when it lands.
         _ => {
-            let mut id = format!("guest-{}", hex(&crypto::random::<3>()));
-            while retired(bin, &id).await || person_exists(bin, &id).await {
-                id = format!("guest-{}", hex(&crypto::random::<3>()));
-            }
+            let id = new_person_id(hub, bin, "").await;
             super::authority::run_auth(bin, &["person", &id]).await?;
             undo.person = Some(id.clone());
             hub.store.put_person(&id, &id)?;
@@ -574,9 +621,9 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             let roles = |via: &str| -> BTreeMap<&str, &str> {
                 a.agents.iter().filter(|r| r.via == via).map(|r| (r.agent.as_str(), r.role.as_str())).collect()
             };
-            let name = if a.name.is_empty() { host.map_or(a.id.as_str(), |p| p.name.as_str()) } else { &a.name };
+            let (name, typed_name) = names::listed(&hub.store, &a.id, &a.name);
             json!({
-                "personId": a.id, "name": name,
+                "personId": a.id, "name": name, "typedName": typed_name,
                 "agents": roles("own"), "everyoneAgents": roles("everyone"),
                 "projects": host.map(|p| p.projects.clone()).unwrap_or_default(),
                 "groupProjects": group_projects.get(&a.id),
@@ -677,6 +724,44 @@ pub(crate) async fn resync_each(hub: &Hub, ids: &[String]) {
     for id in ids {
         resync_persons(hub, id).await;
     }
+}
+
+/// The owner changes the name they see for a person, in kith-auth first and then here (the People list reads the
+/// first, everything else the second). The id, the account name, handles, grants and invites stay, and nobody else is
+/// shown this name.
+async fn set_person_name(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
+    let id = str_arg(b, "person")?;
+    let name = str_arg(b, "name")?.trim();
+    if names::clean(name).as_deref() != Some(name) {
+        bail!("A name is one line of at most 100 characters, without `@`.");
+    }
+    let bin = auth_bin().await?;
+    let ids = crate::remote::core_revokes::held_under(id).await;
+    let changed = {
+        let _w = AUTH_WRITES.lock().await;
+        // Checked first: `kith-auth person` makes an id it does not know.
+        let person = crate::remote::members::auth_person(&bin, id).await?;
+        let Some(person) = person.filter(|a| !a.owner && a.bot_of.is_empty()) else {
+            bail!("`{id}` isn't someone you invited");
+        };
+        if hub.store.bot_guest_of_person(id).is_some() {
+            bail!("`{id}` isn't someone you invited");
+        }
+        super::authority::run_auth(&bin, &["person", id, &format!("name={name}")]).await?;
+        let mut rows: Vec<PersonRow> = ids.iter().filter_map(|i| hub.store.person(i)).collect();
+        if rows.is_empty() {
+            hub.store.put_person(id, name)?;
+        }
+        for row in &mut rows {
+            hub.store.set_person_name(&row.person_id, name)?;
+        }
+        person.name != name || rows.iter().any(|r| r.name != name)
+    };
+    if changed {
+        // Names are read at each read; no entry's rev moves. No open stream is fine.
+        let _ = hub.events.send(json!({"type": "resync"}));
+    }
+    Ok(json!({"person": id, "name": names::name_of(&hub.store, id, names::View::Owner)}))
 }
 
 async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
