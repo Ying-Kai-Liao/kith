@@ -264,6 +264,7 @@ modes=(
   "demo-people-added-chat|-kithDemoScreens people-added-chat"
   "demo-people-added-banner|-kithDemoScreens people-added-banner"
   "demo-people-added-line|-kithDemoScreens people-added-line"
+  "demo-people-added-line-nameless|-kithDemoScreens people-added-line-nameless"
   "demo-people-share-sheet|-kithDemoScreens people-share-sheet"
   "demo-people-share-removed|-kithDemoScreens people-share-removed"
   "demo-people-share-deleted|-kithDemoScreens people-share-deleted"
