@@ -1,11 +1,12 @@
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
-import { contactName } from '../../shared/person-name.ts'
-import { addedYouLine, foldShares, youAddedLine, type ShareCard, type ShareLine } from '../../shared/people-share.ts'
+import { calledName, contactName, sentenceName } from '../../shared/person-name.ts'
+import { addedBackLine, addedYouLine, believed, foldShares, namelessAddedText, youAddedLine, type ShareCard, type ShareLine } from '../../shared/people-share.ts'
 import { isSystem, type StoredItem, type StoredMessage, type StoredSystem } from './person-chat-history.ts'
 
 /**
  * What the person-chat screens show, as plain data (designer's person-chat-4a spec.md: copy §3-§4, layout §3). No
- * pronouns in any string: the name, "you", or nothing.
+ * pronouns in any string: the name, "you", or nothing. Someone with no name is "No name yet" as a title and "this person"
+ * inside a line.
  */
 
 /** The cloud's ct limit is 64 KiB; 4,000 characters is at most 16 KB of UTF-8 plus the envelope. */
@@ -16,9 +17,17 @@ export const STORAGE_LINE = 'This browser keeps its own copy. Clearing site data
 export const OLDER_LINE = "Messages from before you used Kith in this browser aren't here."
 export const ENCRYPTED_LINE = "Messages here are encrypted end to end. The cloud passes them on but can't read them."
 export const READ_ONLY_LINE = "You can still read this chat, but you can't reply."
-export const deleteChatMessage = (c: Contact) => `It's removed from this browser. ${nameOf(c)}'s copy stays with ${nameOf(c)}.`
+export const deleteChatMessage = (c: Contact) => `It's removed from this browser. ${sentenceName(calledOf(c))}'s copy stays with ${calledOf(c)}.`
 
 export const nameOf = (c: Contact) => contactName(c)
+/** `nameOf` inside a sentence. */
+export const calledOf = (c: Contact) => calledName(nameOf(c))
+
+export const removeChatDialog = (c: Contact) => ({
+  title: `Remove ${calledOf(c)}?`,
+  message: `${sentenceName(calledOf(c))} can't use your agents or message you. Messages already on ${calledOf(c)}'s devices stay there.`,
+  failed: `Couldn't remove ${calledOf(c)}. Check your connection and try again.`,
+})
 
 export const counterText = (length: number): string | null => (length >= COUNTER_FROM ? `${Math.max(0, MAX_CHARS - length)} left` : null)
 export const canSend = (text: string) => text.trim().length > 0 && text.length <= MAX_CHARS
@@ -27,16 +36,16 @@ const PLATFORMS: Record<string, string> = { ios: 'iPhone', macos: 'Mac', windows
 export const platformName = (p: string | undefined) => (p && PLATFORMS[p]) || 'device'
 
 export function systemText(s: StoredSystem, c: Contact): string {
-  const name = nameOf(c)
+  const name = sentenceName(calledOf(c))
   switch (s.system) {
     case 'removedByMe':
-      return `You removed ${name}`
+      return `You removed ${calledOf(c)}`
     case 'removedByThem':
       return `${name} removed you`
     case 'removedBySystem':
       return 'This chat has ended'
     case 'addedBack':
-      return c.role === 'inviter' ? `You added ${name} back` : `${name} added you back`
+      return addedBackLine(nameOf(c), c.role === 'inviter')
     case 'newDevice':
       return `${name} added a new device: ${platformName(s.platform)}`
     case 'newComputer':
@@ -47,7 +56,8 @@ export function systemText(s: StoredSystem, c: Contact): string {
 export function failureCaption(m: StoredMessage, c: Contact): string {
   if (m.failure !== 'removed') return 'Not sent · Retry'
   if (c.endedBy === 'system') return 'Not sent · This chat has ended'
-  return c.endedBy === 'me' ? `Not sent · ${nameOf(c)} was removed` : `Not sent · ${nameOf(c)} removed you`
+  const name = sentenceName(calledOf(c))
+  return c.endedBy === 'me' ? `Not sent · ${name} was removed` : `Not sent · ${name} removed you`
 }
 
 export type ComposerMode =
@@ -60,7 +70,7 @@ export type ComposerMode =
 
 export function composerMode(c: Contact): ComposerMode {
   if (c.live) return { kind: 'compose' }
-  if (c.endedBy === 'me') return { kind: 'removedByMe', text: `${nameOf(c)} can't message you.` }
+  if (c.endedBy === 'me') return { kind: 'removedByMe', text: `${sentenceName(calledOf(c))} can't message you.` }
   return { kind: 'readOnly', text: READ_ONLY_LINE }
 }
 
@@ -176,13 +186,26 @@ export function personRow(c: Contact, items: readonly StoredItem[], readThrough:
   const unread = messages.filter((m) => !m.mine && m.ts > readThrough).length
   const base = { contactId: c.contactId, name, unread, removed: !c.live }
   if (!c.live) {
-    const line = c.endedBy === 'me' ? `You removed ${name}` : `${name} removed you`
+    const line = c.endedBy === 'me' ? `You removed ${calledOf(c)}` : `${sentenceName(calledOf(c))} removed you`
     return { ...base, line: c.endedBy === 'system' ? 'Chat ended' : line, failed: false, ts: c.endedAt ?? last?.ts ?? null }
   }
   if (!last) return { ...base, line: 'No messages yet', failed: false, ts: null }
   if (last.state === 'failed') return { ...base, line: 'Not sent', failed: true, ts: last.ts }
+  const added = addedRowLine(last, c)
+  if (added) return { ...base, line: added, failed: false, ts: last.ts }
   const body = last.text ?? "A message couldn't be read"
   return { ...base, line: last.mine ? `You: ${body}` : body, failed: false, ts: last.ts }
+}
+
+/**
+ * The home row of an add whose stored fallback text can't stand: it named nobody, or it came from someone who has no name
+ * here. The line is this app's own, so a name that arrives later is used. Null leaves the text as it is.
+ */
+function addedRowLine(m: StoredMessage, c: Contact): string | null {
+  if (m.share?.event !== 'contactAdded' || !m.sealer || !believed(m.share, m.sealer, null)) return null
+  const stale = m.text !== null && namelessAddedText(m.text)
+  if (m.mine) return stale ? youAddedLine(nameOf(c)) : null
+  return stale || calledOf(c) === 'this person' ? addedYouLine(nameOf(c), m.share.via) : null
 }
 
 export const sortRows = (rows: PersonRow[]): PersonRow[] => [...rows].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0) || a.name.localeCompare(b.name))

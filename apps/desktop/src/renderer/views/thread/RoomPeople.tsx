@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Bot } from '@shared/models'
-import { joinNames, earlier, inTheRoom, invitedRows, lackLine, type InvitedRow, type NeedsKaiRow } from '@shared/room-people'
+import { cancelInviteConfirm, joinNames, earlier, inTheRoom, invitedRows, lackLine, removeConfirm, type InvitedRow, type NeedsKaiRow } from '@shared/room-people'
 import type { Person } from '@shared/people'
 import { Dialog } from '../../components/Overlay'
 import { Icon } from '../../components/Icon'
@@ -151,15 +151,13 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
       {f.model.error ? <Text as="div" size="footnote" tone="danger" className="room-people-footer">{f.model.error}</Text> : null}
       <Dialog
         open={removing !== null}
-        title={`Remove ${removing?.name ?? 'this person'} from ${group.name}?`}
-        message={`${removing?.name ?? 'They'} stops seeing ${group.name} now. If you add ${removing?.name ?? 'them'} again, ${removing?.name ?? 'they'} sees only what's said after that.`}
+        {...removeConfirm(removing?.name, group.name)}
         actions={[{ title: 'Remove', destructive: true, action: () => removing && void f.model.remove(removing.personId) }]}
         onClose={() => setRemoving(null)}
       />
       <Dialog
         open={cancelling !== null}
-        title={`Cancel ${cancelling?.name ?? 'the'}'s invite?`}
-        message={`The link stops working. ${cancelling?.name ?? 'They'} won't join ${group.name}.`}
+        {...cancelInviteConfirm(cancelling?.name, group.name)}
         actions={[{ title: 'Cancel invite', destructive: true, action: () => cancelling && void f.people.revokeInvite(cancelling.invite.inviteId) }]}
         onClose={() => setCancelling(null)}
       />

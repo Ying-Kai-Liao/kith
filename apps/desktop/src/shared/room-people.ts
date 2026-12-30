@@ -2,7 +2,7 @@
 // picker's groups, the hidden-message marker and the invite sheet's room switches. Pure; no host calls here.
 import type { MyRoom, RoomPerson } from './host-contract.gen.ts'
 import type { PendingInvite, Person, Role } from './people.ts'
-import { OWNER_LABEL, ownerName, shownName, UNNAMED_PERSON } from './person-name.ts'
+import { calledName, OWNER_LABEL, ownerName, sentenceName, shownName, UNNAMED_PERSON } from './person-name.ts'
 
 /** A room's agent: the Kith agent behind one of its member bots (`id` is the agent name roles are keyed by). */
 export interface RoomAgent {
@@ -307,4 +307,20 @@ export function askedLine(entries: readonly { kind: string; seq: number; data: {
     return asked.length ? `Asked ${join(asked)}` : null
   }
   return null
+}
+
+// ---- the owner's confirms in a group ----
+
+/** Remove from the group. A person with no name, or one the list no longer has, is "this person". */
+export function removeConfirm(name: string | undefined, group: string): { title: string; message: string } {
+  const called = calledName(name ?? UNNAMED_PERSON)
+  return {
+    title: `Remove ${called} from ${group}?`,
+    message: `${sentenceName(called)} stops seeing ${group} now. If you add ${called} again, ${called} sees only what's said after that.`,
+  }
+}
+
+export function cancelInviteConfirm(name: string | undefined, group: string): { title: string; message: string } {
+  const called = calledName(name ?? UNNAMED_PERSON)
+  return { title: `Cancel ${called}'s invite?`, message: `The link stops working. ${sentenceName(called)} won't join ${group}.` }
 }

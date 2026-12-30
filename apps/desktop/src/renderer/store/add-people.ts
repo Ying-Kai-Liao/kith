@@ -1,4 +1,5 @@
 import type { CodeOwner, Contact, ContactAddVia, MyCode } from '../../shared/cloud-contract.gen.ts'
+import { NO_NAME, ownerName } from '../../shared/person-name.ts'
 import { ADD_FAILED_LINE, NOT_FOUND_LINE, NOT_LINK_LINE, OWN_CODE_LINE, isCode, readContactLink } from '../../shared/people-share.ts'
 import { Observable } from '../lib/observable.ts'
 import { cacheMyCode, cachedMyCode } from './my-code-cache.ts'
@@ -37,7 +38,8 @@ export type AddPhase =
   /** One neutral line. */
   | { kind: 'line'; text: string }
 
-export const displayName = (p: CodePerson) => p.name?.trim() || 'this person'
+/** The name on the card of a looked-up person; a sentence about them goes through `calledName`. */
+export const displayName = (p: CodePerson) => ownerName(p.name) ?? NO_NAME
 
 const failure = (e: unknown): string => {
   const x = e as { status?: number; code?: string; message?: string | null } | null

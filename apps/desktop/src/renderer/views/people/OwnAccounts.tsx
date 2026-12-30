@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { accountsPrivacyLine, accountsChoseLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
-import { calledName, sentenceName } from '@shared/person-name'
+import type { Contact } from '@shared/cloud-contract.gen'
+import { calledName, listedPersonName, sentenceName } from '@shared/person-name'
 import drive from '../../assets/google-drive.svg'
 import { Switch } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
@@ -52,7 +53,7 @@ const added = (at: number | null) => (at ? `Added ${new Date(at).toLocaleDateStr
  * One share on its own page: what the person can do, the accounts switch with a row per service they chose (never an
  * email), and Stop sharing. It replaces the Can ask / Can work / Stop sharing menu.
  */
-export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, routines: givenRoutines, onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; routines?: GuestRoutinesModel; onBack: () => void }) {
+export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, routines: givenRoutines, contacts = [], onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; routines?: GuestRoutinesModel; contacts?: readonly Contact[]; onBack: () => void }) {
   const people = peopleFor(store)
   useModel(people)
   const own = useGuestAccounts(store, agent)
@@ -75,7 +76,8 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
     void accounts.set(agent, person.personId, next)
   }
   const services = share?.services ?? []
-  const called = calledName(person.name)
+  const name = listedPersonName(person, contacts)
+  const called = calledName(name)
   const stopSharing = () => { void people.removeAgent(person, agent); onBack() }
   const askToStop = async () => {
     const body = await routines.beforeStop(agent, agentName, person.personId, called)
@@ -88,7 +90,7 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
       <VStack gap={14} className="people-body">
         <div className="people-head">
           <SkyPatch id={person.userId ?? person.personId} size={64} />
-          <Text weight="semibold">{person.name}</Text>
+          <Text weight="semibold">{name}</Text>
           <Text size="footnote" tone="secondary">{[agentName, added(person.createdAt)].filter(Boolean).join(' · ')}</Text>
         </div>
         <VStack gap={2}>

@@ -1,5 +1,5 @@
 import { ShareEventValues, type ShareEvent, type ShareEventAgent, type ShareLevel, type ShareSystemEvent } from './host-contract.gen.ts'
-import { sentenceName } from './person-name.ts'
+import { calledName, ownerName, sentenceName } from './person-name.ts'
 
 /**
  * Add people and share an agent (design 2026-12-06-people-share): the words, link parsing, what a person-chat `system`
@@ -52,12 +52,25 @@ export function readContactLink(text: string, schemes: readonly string[] = ['kit
 /** The words under a code's QR and on the link a person sends. */
 export const scanLine = (name: string | null) => (name ? `Scan to add ${name} on Kith` : 'Scan to add me on Kith')
 
+/** The words for being added by someone with no name: no word for them at all. */
+const ADDED_AS_CONTACT = 'You were added as a contact'
+const nameless = (name: string) => calledName(name) === 'this person'
+
 /** The line in the other person's chat after an add: where the code came from. `via` is the adder's say-so. */
-export const addedYouLine = (name: string, via: string | null | undefined) => `${name} added you · ${via === 'scan' ? 'From your code' : 'From your link'}`
-export const youAddedLine = (name: string) => `You added ${name} · now`
+export const addedYouLine = (name: string, via: string | null | undefined) =>
+  `${nameless(name) ? ADDED_AS_CONTACT : `${name} added you`} · ${via === 'scan' ? 'From your code' : 'From your link'}`
+export const youAddedLine = (name: string) => `You added ${calledName(name)} · now`
+/** The line after a chat that was ended is open again. */
+export const addedBackLine = (name: string, byMe: boolean) =>
+  byMe ? `You added ${calledName(name)} back` : nameless(name) ? 'You were added back' : `${name} added you back`
 
 /** The fallback text of the sealed contactAdded message, for an app that doesn't know the event. */
-export const contactAddedText = (myName: string | null) => (myName ? `${myName} added you` : 'A guest added you')
+export const contactAddedText = (myName: string | null) => {
+  const said = ownerName(myName)
+  return said ? `${said} added you` : ADDED_AS_CONTACT
+}
+/** A stored fallback text that named nobody: this one's, or an older app's. It is never shown where the event is known. */
+export const namelessAddedText = (text: string) => text === ADDED_AS_CONTACT || text === 'A guest added you' || text === 'Someone added you'
 
 // ---- the sealed `system` slot ----
 
