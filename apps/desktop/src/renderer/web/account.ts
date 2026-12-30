@@ -1,3 +1,4 @@
+import { accountName, nameProblem, splitName } from '../../shared/account-name.ts'
 import { providerName, providerStrategy, type SignInProvider } from '../../shared/account-config.ts'
 import type { AccountState } from '../../shared/ipc.ts'
 import { linkedPhotos, profileImageProblem, type ProfileImageSource } from '../../shared/profile-image.ts'
@@ -15,6 +16,11 @@ export interface ClerkLike {
   readonly user?: {
     id: string
     imageUrl?: string
+    hasImage?: boolean
+    firstName?: string | null
+    lastName?: string | null
+    username?: string | null
+    update?(params: { firstName: string; lastName: string }): Promise<unknown>
     primaryEmailAddress?: { emailAddress: string } | null
     emailAddresses?: { emailAddress: string }[]
     externalAccounts?: { provider?: string; imageUrl?: string }[]
@@ -75,7 +81,7 @@ export class WebAccount {
     const email = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses?.[0]?.emailAddress ?? null
     const image = user?.imageUrl && user.imageUrl.startsWith('https://') ? user.imageUrl : null
     const photos = linkedPhotos(user?.externalAccounts?.map((a) => ({ provider: a.provider, image_url: a.imageUrl })))
-    this.set({ user: signedIn && user ? { userId: user.id, email, avatarURL: image, photos } : null })
+    this.set({ user: signedIn && user ? { userId: user.id, email, avatarURL: image, photos, name: accountName({ first: user.firstName, last: user.lastName, username: user.username }), hasImage: !!user.hasImage } : null })
   }
 
   /** `user.setProfileImage({ file })`, then a reload so the new imageUrl reaches every avatar. Resolves to a sentence on failure. */
@@ -103,6 +109,37 @@ export class WebAccount {
     } catch (error) {
       const message = (error as { errors?: { longMessage?: string }[] })?.errors?.[0]?.longMessage
       return message ?? "Couldn't change your photo. Check your connection and try again."
+    }
+  }
+
+  /** `user.reload`, the browser's side of the Mac's `refresh`. */
+  async refresh(): Promise<{ name: string | null } | null> {
+    const user = this.d.clerk.user
+    if (!user?.reload) return null
+    try {
+      await user.reload()
+    } catch {
+      return null
+    }
+    this.apply()
+    return this.state.user ? { name: this.state.user.name ?? null } : null
+  }
+
+  /** `user.update`, the browser's side of the Mac's `setName`. Resolves to a sentence on failure. */
+  async setName(name: string): Promise<string | null> {
+    const problem = nameProblem(name)
+    if (problem) return problem
+    const user = this.d.clerk.user
+    if (!user?.update) return 'Sign in again to save your name.'
+    const { first, last } = splitName(name)
+    try {
+      await user.update({ firstName: first, lastName: last })
+      await user.reload?.()
+      this.apply()
+      return null
+    } catch (error) {
+      const message = (error as { errors?: { longMessage?: string }[] })?.errors?.[0]?.longMessage
+      return message ?? "Couldn't save your name. Check your connection and try again."
     }
   }
 
