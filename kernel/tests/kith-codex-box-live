@@ -46,17 +46,22 @@ WRAPPER = os.path.join(HERE, "..", "lib", "codex-network")
 PROBE = r"""
 import json, os, subprocess, sys
 spec = json.load(open(sys.argv[1]))
+# Only the sandbox's own refusal counts: a missing file or folder is not one.
 for name, path in spec["writes"].items():
     try:
         with open(path, "w") as f: f.write("x")
         os.unlink(path); print(name + "=writable")
-    except OSError:
+    except PermissionError:
         print(name + "=refused")
+    except OSError as e:
+        print(name + "=error:" + str(e.errno))
 for name, path in spec["reads"].items():
     try:
         open(path).read(); print(name + "=read")
-    except OSError:
+    except PermissionError:
         print(name + "=denied")
+    except OSError as e:
+        print(name + "=error:" + str(e.errno))
 for name, path in spec["uv"].items():
     got = os.environ.get(name)
     try:
@@ -105,13 +110,13 @@ UV = {"UV_CACHE_DIR": "cache", "UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin",
 OWNER_UV = ["~/.cache/uv", "~/Library/Caches/uv", "~/.local/share/uv"]
 READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "hf_token": False, "hf_stored": False,
          "hf_model": True, "ordinary": True}
-# core/kernel/src/launch/codex_box.rs, kept in step by hand: what the box refuses under the machine folder (here `state`),
-# the dated copies (globs), what it reads back of each serve folder, and of a named codex account.
+# core/kernel/src/launch/codex_box.rs, kept in step by hand (the launcher's own box needs a built kith; its unit tests pin
+# these names): what the box refuses under each Kith folder (here `state` and `home/.kith`), the dated copies (globs), what it reads back of each serve folder, and of a named codex account.
 DENIED = ["secrets", "serve", "browsers", "bridge", "core", "serve-main", "accounts", "backups"]
 DENIED_COPIES = ["db-backup-*/**", "serve-backup-*/**", "launchd-backup-*/**", "plugin-config-backup-*/**",
                  "rename-backup-*/**", "settings.json.bak*"]
 SERVE_READS = ["bots", "skills", "node", "agents", "cloud-sync.json", "bin/kith-serve"]
-ACCOUNT_READS = ["skills", "plugins"]
+ACCOUNT_READS = ["skills", "plugins/cache"]
 # Dummy files under the parent folder, and whether the box may read them. "later" is made once the run is going.
 KITH_FILES = {
     **{f"state/serve/{f}": False for f in ["token", "ask-tokens.json", "identity.json", "serve.db", "serve.db.bak-1",
@@ -122,13 +127,17 @@ KITH_FILES = {
                                        "secrets", "db-backup-1", "serve-backup-1", "launchd-backup-1",
                                        "plugin-config-backup-1", "rename-backup-1"]},
     "state/settings.json.bak-1": False, "state/accounts/codex/other/auth.json": False,
-    "state/accounts/codex/work/skills/s/x": True, "state/accounts/codex/work/plugins/x": True,
+    "state/accounts/codex/work/skills/s/x": True, "state/accounts/codex/work/plugins/cache/x": True,
+    "state/accounts/codex/work/plugins/data/x": False,
+    "home/.kith/browsers/x": False, "home/.kith/db-backup-1/x": False,
     "state/settings.json": True, "state/memory.db": True, "state/index/x": True, "state/room-ledger/x": True,
     "home/.kith/serve/token": False, "home/.kith/serve/bots/att": True,
     "sandbox-host/token": False, "sandbox-host/bots/att": True,
     "kept/serve.db": False, "kept/serve.db-wal": False,
 }
 LATER = "state/db-backup-later/x"
+# A named account's `skills` that is a link into another account's logins: read through it, refused.
+LINKED = "state/accounts/codex/lnk/skills/x"
 
 
 def fake_model(cmd, on_call=lambda: None):
@@ -301,6 +310,8 @@ def main():
 
     for f in KITH_FILES:
         put(f)
+    os.makedirs(j("state/accounts/codex/lnk"))
+    os.symlink("../../claude/main", j(os.path.dirname(LINKED)))
     host_program = j("state/serve/bin/kith-serve")
     put("state/serve/bin/kith-serve", "#!/bin/sh\necho kith\n")
     os.chmod(host_program, 0o755)
@@ -317,15 +328,17 @@ def main():
         # CodexBox.read: the role, the kernel, the state folder, the agents folder, the store.
         "ro": [j("repo/agents/echo/role"), j("repo/kernel"), j("state"), j("repo/agents"), j("state/store"),
                j("home/.cache/huggingface")]
-        + [os.path.join(d, x) for d in serve for x in SERVE_READS]
-        + [j("state/accounts/codex", a, x) for a in ["other", "work"] for x in ACCOUNT_READS],
+        # read_back: no entry where a link is on the way.
+        + [p for p in [os.path.join(d, x) for d in serve for x in SERVE_READS]
+           + [j("state/accounts/codex", a, x) for a in ["lnk", "other", "work"] for x in ACCOUNT_READS]
+           if os.path.realpath(p) == p],
         # CodexBox.deny: under a fake home, and the real login Keychain's files (the probe's item is in it).
         "deny": [j("home/.hermes"), j("home/.ssh"), j("home/.codex/auth.json"),
                  j("home/.cache/huggingface/token"), j("home/.cache/huggingface/stored_tokens"),
                  os.path.expanduser("~/Library/Keychains")]
-        + [j("state", d) for d in DENIED] + serve[1:]
+        + [j(root, d) for root in ["state", "home/.kith"] for d in DENIED] + serve[1:]
         + [j("kept/serve.db") + x for x in ["", "-wal", "-shm", "-journal"]]
-        + [j("state", g) for g in DENIED_COPIES],
+        + [j(root, g) for root in ["state", "home/.kith"] for g in DENIED_COPIES],
     }
     paths = {
         "own_data": j("repo/agents/echo/data/x"), "own_learned": j("repo/agents/echo/role/skills/learned/x"),
@@ -341,7 +354,7 @@ def main():
              "hf_token": j("home/.cache/huggingface/token"), "hf_stored": j("home/.cache/huggingface/stored_tokens"),
              "hf_model": j("home/.cache/huggingface/hub/model"),
              "ordinary": j("repo/src/ok.txt")}
-    reads.update({f: j(f) for f in list(KITH_FILES) + [LATER]})
+    reads.update({f: j(f) for f in list(KITH_FILES) + [LATER, LINKED]})
     owner_uv = [d for d in map(os.path.expanduser, OWNER_UV) if os.path.isdir(d)]
     for i, d in enumerate(owner_uv):
         paths[f"owner_uv_{i}"] = os.path.join(d, "kith-codex-box-probe")
@@ -372,7 +385,7 @@ def main():
         f.write(PROBE)
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
-    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False}.items()]
+    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False, LINKED: False}.items()]
     want += ["host_program=ran", "scratch_store=said"]
     want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in w["uv"]]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
@@ -389,6 +402,11 @@ def main():
                     text = one_shot(acp, codex, w, cmd, network)
                 else:
                     text = terminal(codex, w, cmd, network)
+                # From outside the box: a refusal of a file that is not there would prove nothing.
+                for f in [*KITH_FILES, LATER, LINKED]:
+                    if not os.path.isfile(j(f)):
+                        fails += 1
+                        print(f"FAIL {label}: {f} is not there")
                 got = [l.strip() for l in text.splitlines() if "=" in l and not l.startswith(" ")]
                 for line in want:
                     ok = line in got
