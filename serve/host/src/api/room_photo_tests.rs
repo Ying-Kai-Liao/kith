@@ -154,6 +154,47 @@ async fn the_owner_and_those_seated_see_each_others_faces() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
+async fn the_owners_own_photo_and_every_key_reach_the_people_list_when_no_member_has_a_photo() {
+    let (r, mut c, _room, _sam) = seated().await;
+    for name in ["Sam", "Ann"] {
+        c.members.get_mut(name).unwrap()["photo"] = Value::Null;
+    }
+    c.pull(&r).await;
+    assert_eq!(r.hub.store.photo_people(), [] as [String; 0]);
+    let listed = call(&r, &Caller::Local, "people", json!({})).await;
+    assert_eq!(listed["ownerPhoto"], hash("kai").as_str());
+    for row in listed["people"].as_array().unwrap() {
+        assert_eq!(row["key"], key(&r, row["personId"].as_str().unwrap()).as_str(), "{row}");
+        assert!(row.get("photo").is_none(), "{row}");
+    }
+    c.owner["photo"] = Value::Null;
+    c.pull(&r).await;
+    assert!(call(&r, &Caller::Local, "people", json!({})).await.get("ownerPhoto").is_none());
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_next_call_after_a_pause_a_removal_or_leaving_the_room_is_given_nothing() {
+    for lost in ["paused", "removed", "out of the room"] {
+        let (r, mut c, room, sam) = seated().await;
+        assert_eq!(face(&r, &sam, &room, Some("ann")).await, Some(picture("ann")), "{lost}");
+        match lost {
+            "paused" => drop(call(&r, &Caller::Local, "revokePerson", json!({"personId": "sam"})).await),
+            "removed" => {
+                c.members.remove("Sam");
+                c.pull(&r).await;
+            }
+            _ => drop(call(&r, &Caller::Local, "removeRoomPerson", json!({"room": room, "person": "sam"})).await),
+        }
+        // Whichever gate answers first.
+        for b in [json!({"room": room}), json!({"room": room, "key": key(&r, "ann")})] {
+            assert!(dispatch(&r.hub, &sam, "roomPhoto", b).await.is_err(), "{lost}");
+        }
+    }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
 async fn nobody_without_a_seat_sees_a_face_and_no_refusal_says_why() {
     let (r, mut c, room, sam) = seated().await;
     c.join(&r, "Eve", "eve").await;
@@ -215,7 +256,7 @@ async fn a_changed_photo_replaces_the_old_one_null_deletes_and_silence_keeps() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn leaving_a_room_ends_it_there_alone_and_a_pause_keeps_the_photo_for_the_undo() {
+async fn leaving_a_room_ends_it_there_alone_and_a_pause_deletes_the_photo_until_the_undo() {
     let (r, mut c, room, sam) = seated().await;
     let other = room_of(&r);
     seat(&r, &other, "sam").await;
@@ -224,18 +265,18 @@ async fn leaving_a_room_ends_it_there_alone_and_a_pause_keeps_the_photo_for_the_
     assert_eq!(face(&r, &sam, &room, Some("ann")).await, None);
     assert_eq!(face(&r, &sam, &other, Some("ann")).await, Some(picture("ann")));
 
-    // Paused: the cloud stops listing her; nothing is served and nothing is deleted.
-    Cloud::lost(&r, "ann");
+    // Paused: her copy goes with the pause, before any pull.
     call(&r, &Caller::Local, "revokePerson", json!({"personId": "ann"})).await;
+    assert_eq!(r.hub.store.photo_people(), ["sam"]);
     let ann = c.members.remove("Ann").unwrap();
     c.pull(&r).await;
     assert_eq!(face(&r, &sam, &other, Some("ann")).await, None);
     assert_eq!(face(&r, &Caller::Local, &other, Some("ann")).await, None);
-    assert_eq!(r.hub.store.photo_people(), ["ann", "sam"]);
+    assert_eq!(r.hub.store.photo_people(), ["sam"]);
     let people = call(&r, &Caller::Local, "people", json!({})).await;
     let row = people["people"].as_array().unwrap().iter().find(|p| p["personId"] == "ann").unwrap();
-    assert!(row.get("photo").is_none() && row.get("key").is_none(), "{row}");
-    // Undone: the copy kept is shown again, with nothing fetched.
+    assert!(row.get("photo").is_none() && row["key"] == key(&r, "ann").as_str(), "{row}");
+    // Undone: the first pull fetches it again.
     call(&r, &Caller::Local, "unrevokePerson", json!({"personId": "ann"})).await;
     c.members.insert("Ann", ann);
     c.pull(&r).await;

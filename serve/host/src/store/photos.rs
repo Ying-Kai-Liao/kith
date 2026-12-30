@@ -16,16 +16,40 @@ pub struct Photo {
     pub data: Vec<u8>,
 }
 
-/// Who a row may still take bytes for: the owner's row exists only while it is wanted, a person's needs them to be
-/// on this computer (a paused one too: kept for the undo).
-const STILL_HERE: &str = "(person = '' OR EXISTS(SELECT 1 FROM memberships m WHERE m.person_id = person_photos.person)
-    OR EXISTS(SELECT 1 FROM suspended_memberships s WHERE s.person_id = person_photos.person))";
+/// Set aside by a pause, as [`Store::is_suspended`] reads it. A pause beats a live membership of the same person.
+macro_rules! paused {
+    ($person:literal) => {
+        concat!(
+            "(EXISTS(SELECT 1 FROM suspended_devices s WHERE s.person_id = ",
+            $person,
+            ")",
+            " OR EXISTS(SELECT 1 FROM suspended_memberships s WHERE s.person_id = ",
+            $person,
+            ")",
+            " OR EXISTS(SELECT 1 FROM suspended_invites s WHERE s.person_id = ",
+            $person,
+            "))"
+        )
+    };
+}
+
+/// Who a row may still take bytes for: the owner's row exists only while it is wanted, a person's needs a live
+/// membership and no pause.
+const STILL_HERE: &str = concat!(
+    "(person = '' OR (EXISTS(SELECT 1 FROM memberships m WHERE m.person_id = person_photos.person) AND NOT ",
+    paused!("person_photos.person"),
+    "))"
+);
 
 impl Store {
     /// Keeps the hash the last pull named for `person`. Another hash (or account) drops the bytes held; whether there
-    /// were any.
+    /// were any. A paused person gets no row: a pull read before the pause may be applied after it.
     pub fn photo_name(&self, person: &str, account: Option<&str>, hash: &str) -> Result<bool> {
         let c = self.db.locked();
+        // Under the same lock as the write, so no pause lands between.
+        if person != OWNER && c.query_row(concat!("SELECT ", paused!("?1")), [person], |r| r.get(0))? {
+            return Ok(false);
+        }
         let had: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM person_photos WHERE person = ?1 AND data IS NOT NULL
              AND (hash <> ?3 OR account IS NOT ?2))",

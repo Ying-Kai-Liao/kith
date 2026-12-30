@@ -47,6 +47,9 @@ impl Store {
             )?;
         }
         tx.execute("DELETE FROM devices WHERE person_id = ?1", [person])?;
+        // A paused person leaves no photo here (their account may be deleted while paused, which no pull says); the
+        // first pull after the undo fetches it again.
+        tx.execute("DELETE FROM person_photos WHERE person = ?1", [person])?;
         let memberships = tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO suspended_memberships({MEMBERSHIP_COLS}) SELECT {MEMBERSHIP_COLS} FROM memberships WHERE person_id = ?1"
@@ -113,7 +116,7 @@ impl Store {
             [person],
         )?;
         c.execute("DELETE FROM invite_made WHERE person_id = ?1", [person])?;
-        // Both callers are a removal; a revoke keeps the photo for its undo.
+        // The revoke dropped the photo already; this covers one stored by an earlier build.
         c.execute("DELETE FROM person_photos WHERE person = ?1", [person])?;
         for table in ["suspended_devices", "suspended_memberships", "suspended_invites"] {
             c.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "8cfc9b13af536ecc84dc74c615b9de2900143e23c837a8bbdc5999e07a3672b2"
+    public static let sha256 = "763a543ca23a9af564325de35cac2d38be04351a323f0000963a178df8b1bb3b"
 }
 
 extension HostContract {
@@ -2681,7 +2681,7 @@ extension HostContract {
         }
     }
 
-    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key and photo are present together when this computer holds a profile photo of theirs and they are not revoked: photo is its hash, and roomPhoto with a room they sit in and this key gives the bytes.
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes.
     public struct ListedPerson: Codable, Hashable, Sendable {
         public var personId: String
         public var name: String
@@ -2737,12 +2737,14 @@ extension HostContract {
         }
     }
 
-    /// The invited people on this computer.
+    /// The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos.
     public struct ListedPeople: Codable, Hashable, Sendable {
         public var people: [ListedPerson]
+        public var ownerPhoto: String?
 
-        public init(people: [ListedPerson]) {
+        public init(people: [ListedPerson], ownerPhoto: String? = nil) {
             self.people = people
+            self.ownerPhoto = ownerPhoto
         }
     }
 

@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '8cfc9b13af536ecc84dc74c615b9de2900143e23c837a8bbdc5999e07a3672b2'
+export const CONTRACT_SHA256 = '763a543ca23a9af564325de35cac2d38be04351a323f0000963a178df8b1bb3b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1365,7 +1365,7 @@ export interface PersonDevice {
   connected: boolean
 }
 
-/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key and photo are present together when this computer holds a profile photo of theirs and they are not revoked: photo is its hash, and roomPhoto with a room they sit in and this key gives the bytes. */
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. */
 export interface ListedPerson {
   personId: string
   name: string
@@ -1394,9 +1394,10 @@ export interface PersonLimit {
   month?: string | null
 }
 
-/** The invited people on this computer. */
+/** The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos. */
 export interface ListedPeople {
   people: ListedPerson[]
+  ownerPhoto?: string | null
 }
 
 /** One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now. */
@@ -3102,7 +3103,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
     ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?', typedName: 'string?', key: 'string?', photo: 'string?' }, mayOmit: ['contact', 'typedName', 'key', 'photo'] },
     PersonLimit: { fields: { budget: 'json', spent: 'json', month: 'string?' }, mayOmit: ['month'] },
-    ListedPeople: { fields: { people: '[ListedPerson]' } },
+    ListedPeople: { fields: { people: '[ListedPerson]', ownerPhoto: 'string?' }, mayOmit: ['ownerPhoto'] },
     OwnAccount: { fields: { connector: 'string', name: 'string', state: 'OwnAccountState', email: 'string?', usedBy: '[string]' }, mayOmit: ['email'] },
     OwnAccountAgent: { fields: { agent: 'string', allowed: 'bool' } },
     MyAccounts: { fields: { accounts: '[OwnAccount]', agents: '[OwnAccountAgent]' } },

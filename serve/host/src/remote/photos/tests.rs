@@ -150,3 +150,38 @@ fn a_slow_fetch_brings_back_no_old_or_removed_photo_and_two_people_are_judged_ap
     h.store.forget_person_rows("ben").unwrap();
     assert!(h.store.photo_of(&ids("ben")).is_none(), "forgotten with the person");
 }
+
+#[test]
+fn a_pause_takes_the_photo_and_a_pull_read_before_it_puts_nothing_back() {
+    let h = hub();
+    let member = |membership: &str| crate::store::Membership {
+        membership_id: membership.into(),
+        user_id: format!("user_{membership}"),
+        person_id: "ann".into(),
+        invite_id: "inv".into(),
+        created_at: 1,
+    };
+    h.store.add_membership(&member("mem_a")).unwrap();
+    let (hash, ids) = (hex(JPEG), vec!["ann".to_owned()]);
+    let photo = || Photo { kind: "image/jpeg".into(), data: JPEG.to_vec() };
+    let listed = [Listed { membership_id: "mem_a".into(), photo: Some(Some(hash.clone())), ..Default::default() }];
+    apply(&h, Some(&listed), None, true);
+    assert!(h.store.photo_keep(&hash, &photo()).unwrap());
+
+    h.store.suspend_person("ann").unwrap();
+    assert!(h.store.photo_people().is_empty(), "gone with the pause itself");
+    apply(&h, Some(&listed), None, true);
+    assert!(h.store.photo_people().is_empty(), "a stale pull");
+    assert!(!h.store.photo_keep(&hash, &photo()).unwrap());
+
+    // A second, live membership doesn't lift the pause.
+    h.store.add_membership(&member("mem_b")).unwrap();
+    h.store.photo_name("ann", None, &hash).unwrap();
+    assert!(h.store.photo_people().is_empty() && h.store.photo_of(&ids).is_none());
+
+    // A row an earlier build left is neither filled nor kept.
+    h.store.exec_for_test(&format!("INSERT INTO person_photos(person, hash) VALUES('ann', '{hash}')"));
+    assert!(!h.store.photo_keep(&hash, &photo()).unwrap());
+    apply(&h, Some(&listed), None, true);
+    assert_eq!(h.store.photo_people(), [] as [String; 0]);
+}

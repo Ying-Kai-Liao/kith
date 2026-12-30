@@ -71,6 +71,8 @@ fn apply(hub: &Hub, listed: Option<&[Listed]>, owner: Option<&Owner>, held: bool
             *entry = Some(photo.as_deref());
         }
     }
+    // A paused person is as good as unlisted: the clean-up below takes what is held of them.
+    named.retain(|person, _| !hub.store.is_suspended(person));
     for (person, photo) in &named {
         match photo {
             Some(None) => done(hub.store.photo_drop(person)),
@@ -78,9 +80,9 @@ fn apply(hub: &Hub, listed: Option<&[Listed]>, owner: Option<&Owner>, held: bool
             None | Some(Some(_)) => {}
         }
     }
-    // Gone from the computer. A paused person isn't listed either, and keeps theirs for the undo.
+    // Gone from the computer, or paused.
     for person in hub.store.photo_people() {
-        if !named.contains_key(&person) && !hub.store.is_suspended(&person) {
+        if !named.contains_key(&person) {
             done(hub.store.photo_drop(&person));
         }
     }

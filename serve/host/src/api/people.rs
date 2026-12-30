@@ -642,7 +642,11 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
         })
         .collect();
     crate::chat::room_photo::add_to_people(hub, &mut rows).await;
-    Ok(json!({"people": rows}))
+    let mut listed = json!({"people": rows});
+    if let Some((hash, _)) = crate::chat::room_photo::owners(&hub.store) {
+        listed["ownerPhoto"] = hash.into();
+    }
+    Ok(listed)
 }
 
 /// The `contact` of a `people` row: where the person's chat contact stands, from the account they are bound to (the

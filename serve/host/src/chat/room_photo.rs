@@ -52,25 +52,48 @@ pub fn owners(store: &Store) -> Option<(String, Photo)> {
     store.photo_of_owner(&crate::remote::owner::pinned_id(store)?)
 }
 
-/// The owner's `people` rows with a photo held say how to ask for it: the person's `key` and the `photo` hash. A paused
-/// person's is kept and not shown.
+/// Adds to each of the owner's `people` rows the `key` the room knows that person by, so the owner's app draws what
+/// the members see, and the `photo` hash when one is held and they are not revoked.
 pub async fn add_to_people(hub: &Hub, rows: &mut [Value]) {
-    if hub.store.photo_people().is_empty() {
-        return;
-    }
-    let held_rows = crate::remote::core_revokes::held_rows().await;
+    // A core that can't say who is held under what: no key rather than one the room doesn't use.
+    let Some(held_rows) = crate::remote::core_revokes::held_rows().await else { return };
+    key_people(&hub.store, &held_rows, rows);
+}
+
+/// [`add_to_people`] over the core's people rows: every person under all their ids, as `members` reads them.
+fn key_people(store: &Store, held_rows: &Value, rows: &mut [Value]) {
     for row in rows {
-        let Some(id) = row["personId"].as_str().map(str::to_owned) else { continue };
-        let ids = match &held_rows {
-            Some(all) => crate::remote::core_revokes::held_in_rows(all, &id).ids,
-            None => vec![id],
-        };
-        if row["revoked"] == true || ids.iter().any(|i| hub.store.is_suspended(i)) {
+        let Some(id) = row["personId"].as_str() else { continue };
+        let ids = crate::remote::core_revokes::held_in_rows(held_rows, id).ids;
+        row["key"] = store.person_key(&ids).into();
+        if row["revoked"] == true || ids.iter().any(|i| store.is_suspended(i)) {
             continue;
         }
-        if let Some(hash) = hub.store.photo_hash(&ids) {
-            row["key"] = hub.store.person_key(&ids).into();
+        if let Some(hash) = store.photo_hash(&ids) {
             row["photo"] = hash.into();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_renamed_persons_row_has_the_key_their_messages_and_the_member_list_carry() {
+        let dir = std::env::temp_dir().join(format!("kith-room-photo-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("t.db")).unwrap();
+        // The key a message written before the rename is shown with.
+        let sent = store.person_key(&["sam".to_owned()]);
+        let held_rows = json!([{"id": "samuel", "was": ["sam"]}]);
+        let mut rows = [json!({"personId": "samuel", "revoked": false}), json!({"personId": "ann", "revoked": true})];
+        key_people(&store, &held_rows, &mut rows);
+        assert_eq!(rows[0]["key"], sent.as_str());
+        let listed = crate::remote::core_revokes::held_in_rows(&held_rows, "sam").ids;
+        assert_eq!(store.person_key(&listed), sent, "as the member list reads it");
+        assert!(rows[1]["key"].is_string() && rows[1].get("photo").is_none(), "revoked and photoless still have one");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
