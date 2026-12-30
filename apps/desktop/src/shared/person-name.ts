@@ -79,6 +79,16 @@ export const withoutLeadingId = (line: string): string => line.replace(/^guest-[
  */
 export const listedName = (name: string, contact: Parameters<typeof contactName>[0] | null): string => ownerName(name) ?? (contact ? contactName(contact) : name)
 
+/**
+ * `listedName` for the person the computer lists, with their contact found by account. Any contact counts, a live one
+ * first: an ended one still says who they are, so the People card and every page it opens agree. A name only; what is
+ * shared with them or listed stays on live contacts.
+ */
+export function listedPersonName(person: { name: string; userId?: string | null }, contacts: readonly (NonNullable<Parameters<typeof listedName>[1]> & { live: boolean; other: { userId: string } })[]): string {
+  const theirs = person.userId ? contacts.filter((c) => c.other.userId === person.userId) : []
+  return listedName(person.name, theirs.find((c) => c.live) ?? theirs[0] ?? null)
+}
+
 /** In a button, row or question about them, a person with no name is "this person": "Remove A guest" reads wrong. */
 export const calledName = (name: string) => (name === UNNAMED_PERSON || name === NO_NAME ? 'this person' : name)
 /** `calledName` where it starts a sentence. A real name is left as it is written. */

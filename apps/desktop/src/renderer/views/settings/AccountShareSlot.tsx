@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { contactName, listedName } from '@shared/person-name'
+import { contactName, listedPersonName } from '@shared/person-name'
 import { ownersOwn } from '@shared/bot-guests'
 import type { Contact } from '@shared/cloud-contract.gen'
 import type { Person } from '@shared/people'
@@ -90,7 +90,7 @@ export function AccountShareSlot() {
   const rows: PeopleRow[] = [
     ...people!.people.filter((p) => p.joined || p.userId).map((p) => {
       const contact = liveContacts.find((c) => c.other.userId === p.userId) ?? null
-      return { key: p.personId, name: listedName(p.name, contact), userId: p.userId ?? null, line: p.revoked ? 'Removed' : holdsLine(p, agentName), onOpen: () => setOpen({ person: p, userId: p.userId ?? null, email: contact?.other.email ?? null }) }
+      return { key: p.personId, name: listedPersonName(p, contacts), userId: p.userId ?? null, line: p.revoked ? 'Removed' : holdsLine(p, agentName), onOpen: () => setOpen({ person: p, userId: p.userId ?? null, email: contact?.other.email ?? null }) }
     }),
     ...liveContacts.filter((c) => !byUser(c.other.userId)).map((c) => ({
       key: c.contactId, name: contactName(c), userId: c.other.userId, line: holdsLine(null, agentName),
@@ -105,7 +105,7 @@ export function AccountShareSlot() {
       <Sheet className="settings-sheet" open={invitingBot} onClose={() => setInvitingBot(false)} width={480}>
         {invitingBot ? <InviteBotSheet store={local} onDone={() => setInvitingBot(false)} /> : null}
       </Sheet>
-      {open ? <PersonSheet store={local} person={open.person} userId={open.userId} email={open.email} open onClose={() => setOpen(null)} /> : null}
+      {open ? <PersonSheet store={local} person={open.person} userId={open.userId} email={open.email} contacts={contacts} open onClose={() => setOpen(null)} /> : null}
       {sharing ? <SharePopover store={local} userId={sharing.userId} name={sharing.name} email={sharing.email} firstShare open onClose={() => setSharing(null)} /> : null}
     </>
   )

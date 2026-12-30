@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { guestPrompts } from './mac-role.ts'
 import type { Entry } from './models.ts'
 import { parsePeople } from './people.ts'
-import { contactName, listedName, lookupPerson, calledName, personName, readableName, sentenceName, withoutLeadingId, type PersonNames } from './person-name.ts'
+import { contactName, listedName, listedPersonName, lookupPerson, calledName, personName, readableName, sentenceName, withoutLeadingId, type PersonNames } from './person-name.ts'
 import { accountsChoseLine } from './people-share.ts'
 import { botRowLine } from './room-join.ts'
 import { invitedRows, joinLines, ownerNameOf } from './room-people.ts'
@@ -87,4 +87,20 @@ test('a contact with no name is "No name yet" in a list and "this person" in a s
   assert.equal(listedName('Ben', { other: {} }), 'Ben')
   assert.equal(calledName('No name yet'), 'this person')
   assert.equal(calledName('Deleted account'), 'Deleted account')
+})
+
+test('the People card and the pages it opens name a listed person alike, from an ended contact too', () => {
+  const contact = (name: string | null, live: boolean, endedBy?: string) => ({ other: { userId: 'u1', name }, live, endedBy })
+  const nameless = { name: 'A guest', userId: 'u1' }
+  assert.equal(listedPersonName(nameless, [contact(null, true)]), 'No name yet')
+  assert.equal(listedPersonName(nameless, [contact('Ines', true)]), 'Ines')
+  assert.equal(listedPersonName(nameless, [contact(null, false, 'me')]), 'No name yet')
+  assert.equal(listedPersonName(nameless, [contact(null, false, 'system')]), 'Deleted account')
+  // A live contact is preferred over an ended one, whatever the order.
+  assert.equal(listedPersonName(nameless, [contact(null, false, 'system'), contact('Ines', true)]), 'Ines')
+  // No contact of theirs: someone else's, none loaded, or a person with no account.
+  assert.equal(listedPersonName(nameless, [{ other: { userId: 'u2', name: 'Ben' }, live: true }]), 'A guest')
+  assert.equal(listedPersonName(nameless, []), 'A guest')
+  assert.equal(listedPersonName({ name: 'A guest' }, [contact(null, true)]), 'A guest')
+  assert.equal(listedPersonName({ name: 'Ben', userId: 'u1' }, [contact('Ines', true)]), 'Ben')
 })
