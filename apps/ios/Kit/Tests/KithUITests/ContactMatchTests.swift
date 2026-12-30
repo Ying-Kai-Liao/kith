@@ -112,3 +112,13 @@ private func seen(_ at: Int64) -> [HostPersonDevice] {
     let line = CrewRows.status(bot, store: store)
     #expect(line != "Editing" && !line.contains("Needs your approval") && !line.contains("Working"))
 }
+
+@MainActor @Test func aContactWithOnlyAnEmailHasNoName() {
+    let other = ContactPerson(userId: "user_r", name: nil, email: "robin.park@example.com")
+    let owner = Contact(contactId: "c", other: other, role: .invitee, epoch: 1, base: 0, live: true)
+    #expect(PersonChatNames.display(owner) == "A guest")
+    // The one who invited: nil, so the computer's fallback wins and never "A guest".
+    #expect(PersonChatNames.known(owner) == nil)
+    #expect(InviteeCrew.owner(roomOwner: nil, inviter: PersonChatNames.known(owner), computerName: "Studio Mac") == "Studio Mac")
+    #expect(InviteeCrew.ownerName(roomOwner: nil, inviter: PersonChatNames.known(owner)) == nil)
+}

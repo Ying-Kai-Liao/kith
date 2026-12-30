@@ -13,12 +13,12 @@ struct DemoPersonPage: View {
     var contactId: String?
     var pushed = false
 
-    init(store: BotStore, paused: Bool, personId: String = "sam", contactId: String? = nil, pushed: Bool = false) {
+    init(store: BotStore, paused: Bool, personId: String = "sam", contactId: String? = nil, pushed: Bool = false, people: PeopleStore? = nil) {
         self.store = store
         self.personId = personId
         self.contactId = contactId
         self.pushed = pushed
-        _people = State(initialValue: PeopleStore.demo(paused: paused))
+        _people = State(initialValue: people ?? PeopleStore.demo(paused: paused))
     }
 
     /// Sam spent $6 of a $20 limit on Ada; Remy has none.

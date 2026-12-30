@@ -15,12 +15,14 @@ public enum PersonChatNames {
         return display(contact)
     }
 
+    /// Never made from the email: the cloud gives both sides of an invite contact the other's address.
     public static func display(_ contact: Contact) -> String {
-        if let name = PersonName.usable(contact.other.name) { return name }
-        if contact.endedBy == .system { return deleted }
-        if let email = contact.other.email, let local = email.split(separator: "@").first, !local.isEmpty { return String(local) }
-        return placeholder
+        known(contact) ?? (contact.endedBy == .system ? deleted : placeholder)
     }
+
+    /// The contact's own name, nil when there is none: for the one who invited this person, who is never "A guest"
+    /// (`InviteeCrew` has the fallback).
+    public static func known(_ contact: Contact) -> String? { PersonName.usable(contact.other.name) }
 
     /// The platform as a person says it: "iPhone", "Web browser".
     public static func platform(_ raw: String) -> String {

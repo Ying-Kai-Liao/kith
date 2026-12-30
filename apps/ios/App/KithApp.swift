@@ -232,6 +232,11 @@ private struct DebugHooks: ViewModifier {
                 if ["people-share-person", "person-accounts", "person-mute", "person-muted"].contains(screen) {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
+                } else if screen.hasPrefix("person-name") {
+                    let own = screen == "person-name"
+                    DemoPersonPage(store: store, paused: false, personId: "ada-w",
+                                   people: .demoNamed(own ? "Ada Whitlock" : PersonName.nobody, typed: own ? "Ada from pilates" : nil))
+                        .environment(app.accounts)
                 } else if screen.hasPrefix("person-memory") {
                     DemoPersonMemory(empty: screen == "person-memory-empty")
                 } else {
@@ -387,7 +392,7 @@ private struct DebugHooks: ViewModifier {
                     inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts", "person-mute", "person-muted": personScreen = screen
+                case "person", "person-paused", "person-pushed", "person-removed", "people-share-person", "person-accounts", "person-mute", "person-muted", "person-name", "person-name-guest": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case _ where screen.hasPrefix("share-routines-"): shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-deleted", "people-share-outbox-removed", "people-share-outbox-why", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":

@@ -30,19 +30,21 @@ extension BotStore {
         return RoomPeopleLogic.wontAnswerLine(rows, agents: parts.agents)
     }
 
-    /// The name a sender is looked up by: a member of one of my rooms by `key` (an invited person), else the owner's
-    /// people list by `personId`. Nil when neither knows them.
+    /// The name this app has for a person, nil when it has none, so the name on the line or card can still show.
+    /// "A guest" from the host counts as none.
     func knownPersonName(_ id: String) -> String? {
-        if let member = myRooms.values.lazy.compactMap({ $0.members?.first { $0.key == id } }).first {
-            return PersonName.shown(member.name, id: id)
-        }
-        return roomPeopleList.first { $0.personId == id }?.name
+        let member = myRooms.values.lazy.compactMap { $0.members?.first { $0.key == id } }.first?.name
+        let listed = roomPeopleList.first { $0.personId == id }?.name
+        return [member, listed].lazy.compactMap { PersonName.usable($0, id: id) }.first { $0 != PersonName.nobody }
     }
 
     /// The people with an open stay in the room, by name: the owner's header lists them. Empty until the list is read.
     func roomPeopleNames(_ room: String) -> [String] {
         guard isOwner else { return [] }
-        return (roomStays[room] ?? []).filter { $0.leftGen == nil }.compactMap { knownPersonName($0.person) }
+        return (roomStays[room] ?? []).filter { $0.leftGen == nil }.compactMap { stay in
+            // Someone with no name is still in the room; a stay of nobody the app knows is left out.
+            roomPeopleList.contains { $0.personId == stay.person } || knownPersonName(stay.person) != nil ? personName(stay.person) : nil
+        }
     }
 
     func personName(_ id: String) -> String { PersonName.shown(knownPersonName(id), id: id) }

@@ -14,6 +14,8 @@ public struct NameStepView: View {
     @State private var name: String
     @State private var saving = false
     @State private var failed = false
+    /// The content's own height: the sheet is as tall as it, and scrolls where the screen or keyboard leaves less.
+    @State private var height: CGFloat?
 
     /// `photo`: the one the person has of their own, nil for none. `save` answers false when the name did not stick.
     public init(subtitle: String, button: String, footer: String, photo: URL? = nil, name: String = "",
@@ -56,7 +58,7 @@ public struct NameStepView: View {
                 .buttonStyle(.plain)
                 .disabled(saving)
                 .padding(.top, 22)
-                TextField(NameStepWords.field, text: $name)
+                TextField(NameStepWords.field, text: $name, prompt: Text(NameStepWords.field).foregroundStyle(Palette.secondary))
                     .textContentType(.name)
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
@@ -77,20 +79,22 @@ public struct NameStepView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .buttonStyle(.primary)
+                .buttonStyle(NameStepButtonStyle())
                 .disabled(saving || typed == nil)
                 .padding(.top, 16)
                 if let skip {
                     Button("Skip", action: skip).buttonStyle(.plain).font(.subheadline.weight(.semibold))
                         .foregroundStyle(Palette.secondary).frame(minHeight: 44).disabled(saving).padding(.top, 4)
                 }
-                Text(footer).font(.footnote).foregroundStyle(Palette.secondary).multilineTextAlignment(.center).padding(.top, 14)
+                Text(footer).font(.footnote).foregroundStyle(Palette.secondary).multilineTextAlignment(.center).padding(.top, skip == nil ? 14 : 4)
             }
             .padding(24)
             .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0.rounded(.up) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.background)
+        .presentationDetents(height.map { [.height($0)] } ?? [.large])
     }
 
     @ViewBuilder private var face: some View {
@@ -115,5 +119,24 @@ public struct NameStepView: View {
             failed = !(await save(typed))
             saving = false
         }
+    }
+}
+
+/// `.primary` with this sheet's semibold label, dimmed once, to 35%, as a whole while it can't be pressed (designer spec).
+private struct NameStepButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Palette.background)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .background(Palette.text, in: Capsule())
+            .compositingGroup()
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
+            .scaleEffect(configuration.isPressed ? Motion.pressScale : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+            .contentShape(Capsule())
     }
 }

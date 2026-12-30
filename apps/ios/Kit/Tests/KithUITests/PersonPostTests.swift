@@ -134,3 +134,15 @@ private func who(_ e: Entry, invitee: Bool = false, known: String? = nil) -> Pos
     #expect(store.replyName(of: entry(sender: #"{"botId":"bg1","name":"Grok"}"#)) == "Grok")
     #expect(store.replyName(of: entry(nonce: "n1")) == "You")
 }
+
+@MainActor @Test func aLookupThatKnowsNoNameDoesNotHideTheLinesName() {
+    let suite = "PersonPostTests.\(UUID().uuidString)"
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let store = BotStore(computer: Computer(id: UUID().uuidString, name: "Mac", signKey: "test"),
+                         storage: SharedStore.Context(accountID: UUID().uuidString, suite: suite)) { FakeRemote(.connecting) }
+    defer { store.retire() }
+    store.roomPeopleList = [HostPerson(personId: "guest-1a2b3c", name: PersonName.nobody)]
+    #expect(store.knownPersonName("guest-1a2b3c") == nil)
+    #expect(store.postingPerson(of: entry(sender: robin))?.name == "Robin Park")
+    #expect(store.personName("guest-1a2b3c") == "A guest")
+}

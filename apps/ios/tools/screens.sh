@@ -101,6 +101,8 @@ modes=(
   "demo-person-accounts|-kithDemoScreens person-accounts"
   "demo-person-mute|-kithDemoScreens person-mute"
   "demo-person-muted|-kithDemoScreens person-muted"
+  "demo-person-name|-kithDemoScreens person-name"
+  "demo-person-name-guest|-kithDemoScreens person-name-guest"
   "demo-page-kit|-kithDemoScreens page-kit"
   "demo-page-host-a|-kithDemoScreens page-host-a"
   "demo-page-host-b|-kithDemoScreens page-host-b"

@@ -21,7 +21,7 @@ public struct PersonNameRow: View {
     public var body: some View {
         PageSection("Name") {
             PageGrid {
-                PageRow(title: name, subtitle: "The name you see", trailing: .chevron, open: { draft = typed ?? name; asking = true }) {
+                PageRow(title: name, subtitle: "The name you see", trailing: .chevron, open: { draft = typed ?? (name == PersonName.nobody ? "" : name); asking = true }) {
                     TileIcon(systemName: "pencil")
                 }
                 .disabled(disabled)
@@ -32,7 +32,7 @@ public struct PersonNameRow: View {
             Button("Save") { if let next = PersonName.usable(draft) { save(next) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Only you see this. A name \(name) sets on the account shows instead.")
+            Text("Only you see this. A name set on this person's own account shows instead.")
         }
     }
 }
