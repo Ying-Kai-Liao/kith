@@ -17,11 +17,14 @@ use serde_json::{Value, json};
 use std::ops::ControlFlow;
 
 pub async fn call(hub: &Hub, caller: &Caller, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
-    if method != "roomPhoto" {
-        return Ok(ControlFlow::Continue(b));
-    }
-    let photo = find(hub, caller, &b).await.ok_or_else(|| NotAllowed("There is no photo to show.".to_owned()))?;
-    Ok(ControlFlow::Break(json!({"type": photo.kind, "data": b64(&photo.data)})))
+    Ok(ControlFlow::Break(match method {
+        "roomPhoto" => {
+            let photo =
+                find(hub, caller, &b).await.ok_or_else(|| NotAllowed("There is no photo to show.".to_owned()))?;
+            json!({"type": photo.kind, "data": b64(&photo.data)})
+        }
+        _ => return Ok(ControlFlow::Continue(b)),
+    }))
 }
 
 async fn find(hub: &Hub, caller: &Caller, b: &Value) -> Option<Photo> {
