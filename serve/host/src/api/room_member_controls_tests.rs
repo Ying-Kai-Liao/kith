@@ -126,7 +126,8 @@ async fn a_sent_room_message_is_unsent_for_everyone_within_ten_minutes_and_never
     let v = call(&r, &sam, "unsend", json!({"botId": room, "entryId": id})).await.unwrap();
     assert_eq!(v["entry"]["data"]["status"], "unsent");
     assert_eq!(v["entry"]["data"]["text"], "");
-    assert_eq!(v["entry"]["data"]["sender"]["person"], "sam", "the sender stays on the tombstone");
+    let key = r.hub.store.person_key(&["sam".to_owned()]);
+    assert_eq!(v["entry"]["data"]["sender"]["person"], key.as_str(), "the sender stays on the tombstone");
     // The stored row lost its content; the thread reply stays.
     let stored = r.hub.store.entry(&id).unwrap();
     assert!(stored.data.get("pasted").is_none() && stored.data["text"] == "");
