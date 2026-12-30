@@ -63,10 +63,10 @@ public enum NameStepWords {
 
     /// Who will see the name (and the photo): the group when it is known, else its owner, else whoever is chatted with.
     /// `photos` is true only when the cloud and the computer both keep them: no photo is promised before that.
+    /// Photos show only in groups, so without a group there is none to mention.
     public static func subtitle(owner: String?, room: String?, photos: Bool) -> String {
-        let what = photos ? "your name and photo" : "your name"
-        if let room { return "Everyone in \(room) sees \(what)." }
-        return owner.map { "\($0) sees \(what)." } ?? "The people you chat with see \(what)."
+        if let room { return "Everyone in \(room) sees \(photos ? "your name and photo" : "your name")." }
+        return owner.map { "\($0) sees your name." } ?? "The people you chat with see your name."
     }
 
     public static func join(room: String?) -> String { room.map { "Join \($0)" } ?? "Join" }

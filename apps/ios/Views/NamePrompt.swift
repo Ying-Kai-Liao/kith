@@ -59,7 +59,7 @@ struct NamePrompt: ViewModifier {
         // Whose it is, from a room this person is in, when the computer has answered.
         let room = app.accounts.memberComputers.compactMap { app.accounts.store(for: $0)?.myRooms.values.first }.first
         let owner = PersonName.usable(room?.ownerName)
-        let photos = false // TODO(photos): room?.photos == true, once the contract has it
+        let photos = room?.photos == true
         return NameStepView(subtitle: NameStepWords.subtitle(owner: owner, room: room?.name, photos: photos), button: "Save",
                             footer: NameStepWords.email(owner: owner), photos: photos, photo: account.ownPhotoURL, seed: account.userID ?? "you",
                             changePhoto: { changingPhoto = true },

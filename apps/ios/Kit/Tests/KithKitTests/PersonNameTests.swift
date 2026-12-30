@@ -48,9 +48,9 @@ import Testing
     #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu", photos: true) == "Everyone in Spring menu sees your name and photo.")
     #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu", photos: false) == "Everyone in Spring menu sees your name.")
     #expect(NameStepWords.email(owner: "Rowan") == "Rowan also sees your email. Nobody else here does.")
-    #expect(NameStepWords.subtitle(owner: "Rowan", room: nil, photos: true) == "Rowan sees your name and photo.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: nil, photos: true) == "Rowan sees your name.")
     #expect(NameStepWords.subtitle(owner: "Rowan", room: nil, photos: false) == "Rowan sees your name.")
-    #expect(NameStepWords.subtitle(owner: nil, room: nil, photos: true) == "The people you chat with see your name and photo.")
+    #expect(NameStepWords.subtitle(owner: nil, room: nil, photos: true) == "The people you chat with see your name.")
     #expect(NameStepWords.subtitle(owner: nil, room: nil, photos: false) == "The people you chat with see your name.")
     #expect(NameStepWords.join(room: nil) == "Join")
 }

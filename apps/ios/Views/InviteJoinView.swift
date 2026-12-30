@@ -206,7 +206,7 @@ struct InviteJoinView: View {
     private var nameStep: some View {
         let room = model.preview.preview?.items.first { $0.kind == .room }?.name
         // False while the preview is loading; the typed name stays when it arrives.
-        let photos = model.preview.preview?.photos == true
+        let photos = room != nil && model.preview.preview?.photos == true
         let inviter = owner == "the owner" ? nil : owner
         return NameStepView(subtitle: NameStepWords.subtitle(owner: inviter, room: room, photos: photos), button: NameStepWords.join(room: room),
                             footer: NameStepWords.email(owner: inviter), photos: photos, photo: account.ownPhotoURL, seed: account.userID ?? "you",
