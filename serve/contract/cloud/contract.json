@@ -329,8 +329,9 @@
       "fields": { "nonce": "string", "ct": "string" }
     },
     "InvitePreviewContent": {
-      "doc": "The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.",
-      "fields": { "v": "int", "ownerName": "string", "computerName": "string", "note": "string?", "expiresAt": "int", "items": "[InvitePreviewLine]" }
+      "doc": "The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. photos is set by the computer that made the invite, and is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.",
+      "fields": { "v": "int", "ownerName": "string", "computerName": "string", "note": "string?", "expiresAt": "int", "items": "[InvitePreviewLine]", "photos": "bool?" },
+      "mayOmit": ["photos"]
     },
     "InvitePreviewLine": {
       "doc": "One thing the person is invited to: its name and a one-line description of what it does for them.",

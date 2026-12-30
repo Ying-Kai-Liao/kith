@@ -25,6 +25,7 @@ pub mod room_pointer;
 pub mod room_post;
 pub mod room_turn;
 pub mod router;
+pub mod sky;
 pub mod status;
 pub mod tasks;
 pub mod topics;

@@ -137,6 +137,14 @@ fn shown_data(store: &Store, kind: &str, data: &Value, viewer: &str) -> Value {
     {
         out.insert("attachments".to_owned(), files);
     }
+    // A person's picture too: whoever has left the room is no longer in its members.
+    if data["sender"]["botId"].is_null()
+        && let Some(person) = data["sender"]["person"].as_str()
+        && let Some(sender) = out.get_mut("sender")
+        && let Some(sky) = super::sky::of(store, &[person.to_owned()])
+    {
+        sender["sky"] = sky.into();
+    }
     if kind == "agent"
         && data["final"] == true
         && let Some(files) = data.get("files").map(shown_files).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
@@ -511,6 +519,7 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             .iter()
             .map(|b| {
                 let mut a = json!({"id": b.config.id, "name": b.config.name});
+                a["avatar"] = crate::api::avatar(&b.config);
                 if super::room_agents::added_by(&hub.store, &row.config.id, &b.config.id)
                     .is_some_and(|who| held.ids.contains(&who))
                 {

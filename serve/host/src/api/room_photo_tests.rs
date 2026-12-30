@@ -142,9 +142,9 @@ async fn the_owner_and_those_seated_see_each_others_faces() {
     assert_eq!(
         members,
         json!([
-            {"name": "Kai", "owner": true, "you": false, "photo": hash("kai")},
-            {"name": "Ann", "owner": false, "you": false, "key": key(&r, "ann"), "photo": hash("ann")},
-            {"name": "Sam", "owner": false, "you": true, "key": key(&r, "sam"), "photo": hash("sam")},
+            {"name": "Kai", "owner": true, "you": false, "photo": hash("kai"), "sky": 2},
+            {"name": "Ann", "owner": false, "you": false, "key": key(&r, "ann"), "photo": hash("ann"), "sky": 6},
+            {"name": "Sam", "owner": false, "you": true, "key": key(&r, "sam"), "photo": hash("sam"), "sky": 6},
         ])
     );
     let people = call(&r, &Caller::Local, "people", json!({})).await;
@@ -191,6 +191,30 @@ async fn the_next_call_after_a_pause_a_removal_or_leaving_the_room_is_given_noth
             assert!(dispatch(&r.hub, &sam, "roomPhoto", b).await.is_err(), "{lost}");
         }
     }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn one_person_has_one_drawn_picture_in_members_people_and_their_messages_even_after_leaving() {
+    let (r, mut c, room, sam) = seated().await;
+    c.join(&r, "Ines", "ines").await;
+    seat(&r, &room, "ines").await;
+    let ines = r.device("ines-phone", Some("ines"));
+    let stay = call(&r, &ines, "myRooms", json!({})).await["rooms"][0]["stay"].clone();
+    let sent = call(&r, &ines, "send", json!({"botId": room, "text": "hello", "stay": stay})).await;
+    assert_eq!(sent["entry"]["data"]["sender"]["sky"], 0, "user_ines");
+    let members = call(&r, &sam, "myRooms", json!({})).await["rooms"][0]["members"].clone();
+    let listed = members.as_array().unwrap().iter().find(|m| m["key"] == key(&r, "ines").as_str()).unwrap();
+    assert_eq!(listed["sky"], 0);
+    let people = call(&r, &Caller::Local, "people", json!({})).await;
+    let row = people["people"].as_array().unwrap().iter().find(|p| p["personId"] == "ines").unwrap();
+    assert_eq!((&row["sky"], &people["ownerSky"]), (&json!(0), &json!(2)));
+    // Gone from the room, and so from members: their line still says it.
+    call(&r, &Caller::Local, "removeRoomPerson", json!({"room": room, "person": "ines"})).await;
+    let history = call(&r, &sam, "history", json!({"botId": room})).await;
+    let line = history["entries"].as_array().unwrap().iter().find(|e| e["data"]["text"] == "hello").unwrap();
+    assert_eq!(line["data"]["sender"]["sky"], 0, "{line}");
+    assert!(!line.to_string().contains("user_ines"), "{line}");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

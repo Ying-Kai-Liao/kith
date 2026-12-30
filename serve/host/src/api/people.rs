@@ -646,6 +646,9 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
     if let Some((hash, _)) = crate::chat::room_photo::owners(&hub.store) {
         listed["ownerPhoto"] = hash.into();
     }
+    if let Some(sky) = crate::chat::sky::owners(&hub.store) {
+        listed["ownerSky"] = sky.into();
+    }
     Ok(listed)
 }
 

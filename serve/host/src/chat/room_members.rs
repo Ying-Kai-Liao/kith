@@ -11,14 +11,24 @@
 
 use super::names::{self, View};
 use super::room_people::live_seat_held;
+use super::sky;
 use crate::hub::Hub;
 use crate::remote::core_revokes::{Held, held};
 use serde_json::{Value, json};
 
+/// One person of the room, before the owner is put first and the rest are sorted.
+struct Listed {
+    name: String,
+    you: bool,
+    key: String,
+    photo: Option<String>,
+    sky: Option<u8>,
+}
+
 /// The members of `room` for the person `mine` (their ids), the owner first when `owner` names him, then by name.
 pub async fn listed(hub: &Hub, room: &str, mine: &Held, owner: Option<&str>) -> Vec<Value> {
     let mut seen: Vec<String> = vec![];
-    let mut people: Vec<(String, bool, String, Option<String>)> = vec![];
+    let mut people: Vec<Listed> = vec![];
     for id in hub.store.room_open_people(room) {
         let you = mine.ids.contains(&id);
         let ids = if you { mine.clone() } else { held(&id).await.unwrap_or_else(|_| Held::alone(&id)) };
@@ -36,9 +46,10 @@ pub async fn listed(hub: &Hub, room: &str, mine: &Held, owner: Option<&str>) -> 
             Some(hash) => live_seat_held(&hub.store, &ids.first, &ids, room).await.map(|_| hash),
             None => None,
         };
-        people.push((names::shown_name(&hub.store, &ids.ids, "", View::Room), you, key, photo));
+        let name = names::shown_name(&hub.store, &ids.ids, "", View::Room);
+        people.push(Listed { name, you, key, photo, sky: sky::of(&hub.store, &ids.ids) });
     }
-    people.sort_by_key(|p| p.0.to_lowercase());
+    people.sort_by_key(|p| p.name.to_lowercase());
     // The owner gets no key: apps read a key as "a person".
     let mut out: Vec<Value> = vec![];
     if let Some(name) = owner {
@@ -46,12 +57,18 @@ pub async fn listed(hub: &Hub, room: &str, mine: &Held, owner: Option<&str>) -> 
         if let Some((hash, _)) = super::room_photo::owners(&hub.store) {
             entry["photo"] = hash.into();
         }
+        if let Some(sky) = sky::owners(&hub.store) {
+            entry["sky"] = sky.into();
+        }
         out.push(entry);
     }
-    out.extend(people.into_iter().map(|(name, you, key, photo)| {
-        let mut entry = json!({"name": name, "owner": false, "you": you, "key": key});
-        if let Some(hash) = photo {
+    out.extend(people.into_iter().map(|p| {
+        let mut entry = json!({"name": p.name, "owner": false, "you": p.you, "key": p.key});
+        if let Some(hash) = p.photo {
             entry["photo"] = hash.into();
+        }
+        if let Some(sky) = p.sky {
+            entry["sky"] = sky.into();
         }
         entry
     }));
