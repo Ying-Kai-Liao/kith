@@ -18,7 +18,7 @@ import { prefs, usePref } from '../../lib/prefs'
 import { useApp, useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
-import { viewerOf } from './person-post'
+import { ownNewestId, viewerOf } from './person-post'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
 import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
@@ -514,12 +514,11 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
     } else if (followingRef.current) toBottom()
   })
 
-  // A message the user sends brings the chat back to the newest.
-  const newest = last?.kind === 'entry' ? last.entry : null
-  const lastIsUser = newest?.kind === 'user'
+  // A message the viewer sends, here or from another device, brings the chat back to the newest.
+  const ownNewest = ownNewestId(last, viewer)
   useEffect(() => {
-    if (lastIsUser) setFollowing(true)
-  }, [newest?.id, lastIsUser])
+    if (ownNewest) setFollowing(true)
+  }, [ownNewest])
 
   // Rows that grow after layout (images, the text size) keep a follower at the bottom.
   useEffect(() => {
