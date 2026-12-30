@@ -68,3 +68,7 @@ test('update-formula.sh fills the version and both checksums, the same way every
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('the Mac app asks for alert notifications, which their buttons need', () => {
+  assert.equal(prod.mac.extendInfo.NSUserNotificationAlertStyle, 'alert')
+})

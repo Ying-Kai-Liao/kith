@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, powerMonitor, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Notification, powerMonitor, shell } from 'electron'
 import electronUpdater, { type UpdateInfo } from 'electron-updater'
 import type { UpdateState } from '../shared/ipc'
 import { UPDATE_FEED } from '../shared/update-feed'
@@ -18,6 +18,8 @@ const { autoUpdater } = electronUpdater
  * feed (`UPDATE_FEED`): the builds carry no feed, and a staged download is discarded at launch. Kith
  * coordinates its background services before the installer replaces the app: the host is
  * stopped first, and a restart marker makes the next launch reinstall it from the new bundle.
+ * An update the person didn't ask for is announced once per version in a system notification, since
+ * the badge and the tray go unseen while no window is open or Kith is behind other apps.
  */
 const enabled = app.isPackaged && UPDATE_FEED !== null
 
@@ -42,12 +44,16 @@ export class Updates extends EventEmitter {
   private preparing: Promise<boolean> | null = null
   private prepared = false
   private updateGeneration = 0
+  private openApp: () => void = () => {}
+  /** Held so its handlers are not garbage collected while it shows. */
+  private notification: Notification | null = null
 
   constructor(private host: HostController) {
     super()
   }
 
-  register(windows: () => BrowserWindow[]) {
+  register(windows: () => BrowserWindow[], openApp: () => void) {
+    this.openApp = openApp
     ipcMain.handle('updates:state', () => this.state)
     ipcMain.on('updates:check', () => this.check())
     ipcMain.on('updates:install', () => this.installNow())
@@ -80,10 +86,14 @@ export class Updates extends EventEmitter {
       const rounded = Math.floor(percent)
       if (this.state.downloadPercent !== null && rounded !== this.state.downloadPercent) this.set({ downloadPercent: rounded })
     })
-    // Ready to install: the person restarts from the Updates page, or it installs once idle.
+    // Ready to install: the person restarts from the Updates page or the notification, or it installs once idle.
+    // Having chosen Update already, they get the restart now and no notification.
     autoUpdater.on('update-downloaded', (info) => {
       this.set({ staged: true, downloadPercent: null, availableVersion: info.version })
-      if (!this.installWhenDownloaded) return this.installWhenIdle()
+      if (!this.installWhenDownloaded) {
+        this.installWhenIdle()
+        return this.notify(info.version, `Kith ${info.version} is ready`, 'Restart Kith to finish updating.', 'Restart')
+      }
       this.installWhenDownloaded = false
       void this.install(true)
     })
@@ -179,6 +189,30 @@ export class Updates extends EventEmitter {
     if (this.userInitiated || this.state.autoDownload) {
       this.set({ downloadPercent: 0 })
       void autoUpdater.downloadUpdate().catch(() => {})
+    } else {
+      this.notify(info.version, `Kith ${info.version} is available`, 'Kith restarts to install it.', 'Update')
+    }
+  }
+
+  /**
+   * Silent for a check or update the person started, and after the first time for a version (remembered across
+   * launches: the daily check finds the same release again, and each launch stages a cached download again).
+   * Only the button installs; a click on the body brings the app forward.
+   */
+  private notify(version: string, title: string, body: string, button: string) {
+    if (this.userInitiated || this.installWhenDownloaded || this.state.installing) return
+    if (prefs.get('updatesNotifiedVersion') === version) return
+    // A notification that can't be shown must not break the update itself.
+    try {
+      if (!Notification.isSupported()) return
+      this.notification?.close()
+      this.notification = new Notification({ title, body, actions: [{ type: 'button', text: button }] })
+      this.notification.on('action', () => this.installNow())
+      this.notification.on('click', () => this.openApp())
+      this.notification.show()
+      prefs.set('updatesNotifiedVersion', version)
+    } catch (error) {
+      console.error(`updates: couldn't show the notification: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -222,6 +256,9 @@ export class Updates extends EventEmitter {
     if (this.state.installing) return
     this.set({ installing: true })
     try {
+      // It must not outlive the restart.
+      this.notification?.close()
+      this.notification = null
       if (!(await this.prepare())) return this.set({ installing: false })
       if (inFront) prefs.set('updateRelaunchInFront', true)
       autoUpdater.quitAndInstall(true, true)
