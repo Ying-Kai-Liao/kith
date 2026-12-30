@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "763a543ca23a9af564325de35cac2d38be04351a323f0000963a178df8b1bb3b";
+pub const CONTRACT_SHA256: &str = "a237feaac3c68b25796b3d5b3d555b739c712d90d6f88d2cebc4301fdd9c6ddc";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1679,7 +1679,7 @@ pub struct RoomPhoto {
     pub data: String,
 }
 
-/// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
+/// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. avatar is how to draw the agent's picture, the same three fields agentCard answers; a host from before it leaves it out. Nothing else of the bot.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoomAgent {
@@ -1687,9 +1687,11 @@ pub struct MyRoomAgent {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AgentAvatar>,
 }
 
-/// One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. No id, contact, grant or agent of theirs. Someone set aside is not listed.
+/// One person who sits in a room as another in it is told of them: a display name (their account's, else "A guest"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. sky is the colour of their drawn picture, 0 to 7, the same on every screen, the owner's entry included; a person's message as a member is shown it carries the same number as sender.sky, so someone who has left is still drawn. It is absent when this computer knows no account for them or is from before it: then draw from key, as for a value outside 0 to 7. No id, account, contact, grant or agent of theirs. Someone set aside is not listed.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoomMember {
@@ -1700,6 +1702,8 @@ pub struct MyRoomMember {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<i64>,
 }
 
 /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).
@@ -2503,7 +2507,7 @@ pub struct PersonDevice {
     pub connected: bool,
 }
 
-/// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes.
+/// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. sky is the colour of their drawn picture, 0 to 7, the same on every screen (MyRoomMember.sky); absent when this computer knows no account for them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedPerson {
@@ -2533,6 +2537,8 @@ pub struct ListedPerson {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<i64>,
 }
 
 /// One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.
@@ -2545,13 +2551,15 @@ pub struct PersonLimit {
     pub month: Option<String>,
 }
 
-/// The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos.
+/// The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos. ownerSky is the colour of the owner's drawn picture, 0 to 7, as members see it (MyRoomMember.sky); absent when no owner account is pinned here.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedPeople {
     pub people: Vec<ListedPerson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_photo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_sky: Option<i64>,
 }
 
 /// One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now.
@@ -4120,8 +4128,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "WelcomeItem", fields: &[("kind", "WelcomeKind"), ("id", "string"), ("name", "string"), ("level", "WelcomeLevel"), ("line", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "Welcome", fields: &[("ownerName", "string?"), ("items", "[WelcomeItem]"), ("starters", "[string]")], may_omit: &["ownerName"] },
         crate::check::TypeSchema { name: "RoomPhoto", fields: &[("type", "string"), ("data", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?")], may_omit: &["addedBy"] },
-        crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool"), ("key", "string?"), ("photo", "string?")], may_omit: &["key", "photo"] },
+        crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?"), ("avatar", "AgentAvatar?")], may_omit: &["addedBy", "avatar"] },
+        crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool"), ("key", "string?"), ("photo", "string?"), ("sky", "int?")], may_omit: &["key", "photo", "sky"] },
         crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
@@ -4190,9 +4198,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatReadThrough", fields: &[("readThrough", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonContact", fields: &[("userId", "string"), ("contactId", "string"), ("live", "bool"), ("epoch", "int"), ("pgen", "int"), ("paused", "bool"), ("removed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("lastSeenAt", "int?"), ("connected", "bool")], may_omit: &[] },
-        crate::check::TypeSchema { name: "ListedPerson", fields: &[("personId", "string"), ("name", "string"), ("agents", "{string}"), ("everyoneAgents", "{string}"), ("projects", "[string]"), ("joined", "bool"), ("userId", "string?"), ("membershipId", "string?"), ("openInvites", "int"), ("devices", "[PersonDevice]"), ("createdAt", "int?"), ("autoBots", "bool"), ("revoked", "bool"), ("undoNote", "string?"), ("contact", "PersonContact?"), ("typedName", "string?"), ("key", "string?"), ("photo", "string?")], may_omit: &["contact", "typedName", "key", "photo"] },
+        crate::check::TypeSchema { name: "ListedPerson", fields: &[("personId", "string"), ("name", "string"), ("agents", "{string}"), ("everyoneAgents", "{string}"), ("projects", "[string]"), ("joined", "bool"), ("userId", "string?"), ("membershipId", "string?"), ("openInvites", "int"), ("devices", "[PersonDevice]"), ("createdAt", "int?"), ("autoBots", "bool"), ("revoked", "bool"), ("undoNote", "string?"), ("contact", "PersonContact?"), ("typedName", "string?"), ("key", "string?"), ("photo", "string?"), ("sky", "int?")], may_omit: &["contact", "typedName", "key", "photo", "sky"] },
         crate::check::TypeSchema { name: "PersonLimit", fields: &[("budget", "json"), ("spent", "json"), ("month", "string?")], may_omit: &["month"] },
-        crate::check::TypeSchema { name: "ListedPeople", fields: &[("people", "[ListedPerson]"), ("ownerPhoto", "string?")], may_omit: &["ownerPhoto"] },
+        crate::check::TypeSchema { name: "ListedPeople", fields: &[("people", "[ListedPerson]"), ("ownerPhoto", "string?"), ("ownerSky", "int?")], may_omit: &["ownerPhoto", "ownerSky"] },
         crate::check::TypeSchema { name: "OwnAccount", fields: &[("connector", "string"), ("name", "string"), ("state", "OwnAccountState"), ("email", "string?"), ("usedBy", "[string]")], may_omit: &["email"] },
         crate::check::TypeSchema { name: "OwnAccountAgent", fields: &[("agent", "string"), ("allowed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyAccounts", fields: &[("accounts", "[OwnAccount]"), ("agents", "[OwnAccountAgent]")], may_omit: &[] },
