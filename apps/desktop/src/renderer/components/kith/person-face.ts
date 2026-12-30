@@ -15,7 +15,9 @@ export function fnv1aUtf8(text: string): number {
   return h >>> 0
 }
 
-export const skyOf = (seed: string): SkyLook => SKY_PRESETS[fnv1aUtf8(seed) % SKY_PRESETS.length]!
+/** `sent` is the host's number for this person's account (0 to 7); absent or anything else, the seed picks. */
+export const skyOf = (seed: string, sent?: number | null): SkyLook =>
+  (typeof sent === 'number' ? SKY_PRESETS[sent] : undefined) ?? SKY_PRESETS[fnv1aUtf8(seed) % SKY_PRESETS.length]!
 
 /** White on the three dark skies, ink on the others. */
 export const letterInk = (look: SkyLook) => (look.name === 'night' || look.name === 'dusk' || look.name === 'twilight' ? '#ffffff' : '#14161b')

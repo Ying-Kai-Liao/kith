@@ -73,8 +73,8 @@ test('join lines: the first join adds the @ rule, a leave is one line', () => {
   const b = joined(9)
   assert.equal(isFirstJoin([a, b], a), true)
   assert.equal(isFirstJoin([a, b], b), false)
-  assert.deepEqual(joinLines(a, true), ['Ben joined · sees from here', "Agents now answer only when @'d."])
-  assert.deepEqual(joinLines(b, false), ['Ben joined · sees from here'])
+  assert.deepEqual(joinLines(a, true), ['Ben joined · sees messages from here', "Agents now answer only when @'d."])
+  assert.deepEqual(joinLines(b, false), ['Ben joined · sees messages from here'])
   assert.deepEqual(joinLines({ seq: 12, kind: 'notice', data: { notice: 'personLeft', person: { id: 'ben', name: 'Ben' } } }, false), ['Ben left'])
 })
 

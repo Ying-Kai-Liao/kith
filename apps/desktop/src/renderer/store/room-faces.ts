@@ -2,7 +2,7 @@
 // (`roomPhoto`, cached by hash per account and computer), and the delete when no member list names a hash any more.
 // On the web nothing is written to the device: photos live as long as the page.
 import { Observable, useModel } from '../lib/observable'
-import { EMPTY_INDEX, memberFace, memberHashes, ownerFace, ownerHashes, type FaceIndex, type FaceRef } from '../lib/room-faces'
+import { EMPTY_INDEX, memberFace, memberSweep, ownerFace, ownerHashes, type FaceIndex, type FaceRef } from '../lib/room-faces'
 import { account } from './account'
 import type { BotStore } from './bot-store'
 import { peopleFor } from './people-store'
@@ -30,7 +30,8 @@ export class RoomFaces extends Observable {
   private cache!: PhotoCache
   private disk: ReturnType<typeof photoDisk> | null = null
   private owner = ''
-  private named = ''
+  /** The hashes of the last sweep; null before the first, so an empty list sweeps too. */
+  private named: string | null = null
   private watched = new Set<string>()
   /** Keeps the public hook's version moving when the cache has something new. */
   private unwatchCache: (() => void) | null = null
@@ -73,7 +74,7 @@ export class RoomFaces extends Observable {
     })
     this.unwatchCache = this.cache.subscribe(() => this.changed())
     this.index = EMPTY_INDEX
-    this.named = ''
+    this.named = null
     const mine = this.owner
     void this.disk
       ?.index<FaceIndex>()
@@ -95,9 +96,8 @@ export class RoomFaces extends Observable {
   }
 
   private noteRooms() {
-    // Nothing is known until a room is: an empty map at launch must not empty the cache.
-    if (this.store.isOwner || (!this.store.myRooms.size && !this.store.closedRooms.size)) return
-    this.sweep(memberHashes(this.store.myRooms.values()))
+    const named = this.store.isOwner ? null : memberSweep(this.store)
+    if (named) this.sweep(named)
   }
 
   private notePeople() {
@@ -106,7 +106,8 @@ export class RoomFaces extends Observable {
     this.save({
       ...this.index,
       ownerPhoto: people.ownerPhoto,
-      people: people.people.map((p) => ({ personId: p.personId, key: p.key ?? null, photo: p.photo ?? null })),
+      ownerSky: people.ownerSky,
+      people: people.people.map((p) => ({ personId: p.personId, key: p.key ?? null, photo: p.photo ?? null, sky: p.sky ?? null })),
     })
     this.sweep(ownerHashes(this.index))
   }
@@ -140,9 +141,9 @@ export class RoomFaces extends Observable {
   }
 
   /** `person` is what a line or message names them by here; null for the owner. */
-  face(room: string, person: string | null): FaceRef {
+  face(room: string, person: string | null, sent?: number): FaceRef {
     const mine = this.store.myRooms.get(room)
-    return mine ? memberFace(mine, person) : ownerFace(this.index, room, person)
+    return mine ? memberFace(mine, person, sent) : ownerFace(this.index, room, person, sent)
   }
 
   /** The URL of their photo, or null to draw the face. */

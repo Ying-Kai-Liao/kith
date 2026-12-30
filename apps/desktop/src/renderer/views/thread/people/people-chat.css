@@ -216,6 +216,14 @@
 .cs-rail-face .people-duo {
   --duo-ring: var(--kith-ground);
 }
+.roster-row.hovered .people-duo {
+  --duo-ring: color-mix(in srgb, var(--cs-select) 60%, var(--kith-ground));
+}
+.roster-row.selected .people-duo,
+.web-chat.selected .people-duo,
+.web-chat:hover .people-duo {
+  --duo-ring: var(--cs-select, var(--hover));
+}
 .people-duo-b.disc {
   display: grid;
   place-items: center;
@@ -283,12 +291,21 @@
   color: var(--secondary);
 }
 @media (hover: hover) {
+  /* Out of the row until it shows, so it cuts no name; still reachable by keyboard. */
+  .person-row {
+    position: relative;
+  }
   .person-row .on-hover {
+    position: absolute;
+    right: 0;
     opacity: 0;
+    pointer-events: none;
   }
   .person-row:hover .on-hover,
   .person-row:focus-within .on-hover {
+    position: static;
     opacity: 1;
+    pointer-events: auto;
   }
 }
 .people-section-title {

@@ -38,7 +38,7 @@ function authorOf(store: BotStore, e: Entry, names: PersonNames) {
   const c = classifyPrompt(e)
   if (!post && !(c.by === 'other' && c.who.kind === 'person')) return { key: 'you', name: 'You', bot: null, patch: 'you' }
   const person = post ? post.person : c.by === 'other' ? (c.who.name ?? '') : ''
-  return { key: `person:${person ?? 'owner'}`, name: personName(person, sender?.name, names), bot: null, patch: person ?? 'owner' }
+  return { key: `person:${person ?? 'owner'}`, name: personName(person, sender?.name, names), bot: null, patch: person ?? 'owner', sky: sender?.sky }
 }
 
 /** One face of a topic card: an agent's bot face, a person's face in a group, or a sky patch. */
@@ -47,8 +47,8 @@ function Face({ store, room, who }: { store: BotStore; room: string; who: Return
   const bot = who.bot ? store.bots.get(who.bot) : undefined
   if (bot) return <BotAvatar face={avatarImage(bot) ?? 'group'} color={bot.avatarColor} id={bot.id} size={24} animated={false} />
   if (!who.key.startsWith('person:')) return <SkyPatch id={who.patch} you={who.key === 'you'} size={24} />
-  const ref = faces.face(room, who.key === 'person:owner' ? null : who.patch)
-  return <PersonFace seed={ref.seed} name={who.name} src={faces.photo(room, ref)} size={24} />
+  const ref = faces.face(room, who.key === 'person:owner' ? null : who.patch, who.sky)
+  return <PersonFace seed={ref.seed} sky={ref.sky} name={who.name} src={faces.photo(room, ref)} size={24} />
 }
 
 const firstLine = plainFirstLine

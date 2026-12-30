@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PersonFace } from '../../components/kith/PersonFace'
 import { accountsPrivacyLine, accountsChoseLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
 import type { Contact } from '@shared/cloud-contract.gen'
@@ -6,7 +7,6 @@ import { calledName, listedPersonName, sentenceName } from '@shared/person-name'
 import drive from '../../assets/google-drive.svg'
 import { Switch } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
-import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Dialog, ModalHeader, SheetPage } from '../../components/Overlay'
 import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -24,7 +24,7 @@ import './people.css'
 export function OwnAccountsSwitch({ userId, name, on, disabled, onChange }: { userId: string; name: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="people-row people-switch-row">
-      <SkyPatch id={userId} size={28} />
+      <PersonFace seed={userId} name={name} size={28} />
       <span className="people-row-text">
         <span className="people-row-name">{accountsSwitchTitle(name)}</span>
         <span className="people-row-sub">{ACCOUNTS_SWITCH_SUB}</span>
@@ -89,7 +89,7 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
       <ModalHeader title={agentName} />
       <VStack gap={14} className="people-body">
         <div className="people-head">
-          <SkyPatch id={person.userId ?? person.personId} size={64} />
+          <PersonFace seed={person.userId ?? person.personId} sky={person.sky} name={name} size={64} />
           <Text weight="semibold">{name}</Text>
           <Text size="footnote" tone="secondary">{[agentName, added(person.createdAt)].filter(Boolean).join(' · ')}</Text>
         </div>

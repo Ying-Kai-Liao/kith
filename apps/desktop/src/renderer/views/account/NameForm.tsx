@@ -16,9 +16,8 @@ export interface NamePlace {
 }
 
 export function seenByLine({ owner, room }: NamePlace): string {
-  if (owner && room) return `${owner} and the others in ${room} see your name and photo next to your messages.`
-  const who = owner ? `${owner} sees` : 'People you share a chat with see'
-  return `${who} your name and photo next to your messages.`
+  if (room) return `Everyone in ${room} sees your name and photo.`
+  return owner ? `${owner} sees your name and photo.` : 'The people you chat with see your name and photo.'
 }
 
 /** The dialog's body (design "Asked for a name"): the name is what the button waits for, the photo is optional. */
@@ -67,7 +66,7 @@ export function NameForm({ place, action, onSkip }: { place: NamePlace; action: 
         {busy ? <Spinner size={14} /> : action}
       </button>
       {onSkip ? <button type="button" className="name-skip press" onClick={onSkip}>Skip</button> : null}
-      <p className="name-fine">{`${place.owner ?? 'The computer’s owner'} also sees your email. Nobody else here does.`}</p>
+      <p className="name-fine">{`${place.owner ?? 'The owner'} also sees your email. Nobody else here does.`}</p>
       <Sheet className="settings-sheet" open={picking} onClose={() => setPicking(false)} width={420} dismissOnDim>
         <ProfileImagePicker onClose={() => setPicking(false)} />
       </Sheet>

@@ -950,6 +950,7 @@ export class BotStore extends BotSync {
       this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], unread: Math.max(0, r.unread ?? 0), ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
     }
     this.myRooms = next
+    this.myRoomsRead = true
     this.onRosterChanged?.()
     this.changed()
     this.scheduleSave()

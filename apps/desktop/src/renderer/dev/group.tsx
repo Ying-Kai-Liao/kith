@@ -1,8 +1,10 @@
-// Dev-only: a group with people and their photos (`/group.html`; `?nophotos` for drawn faces only). The real app on the
-// demo's fake host, with an invented group and pictures drawn here. Not part of the app build.
+// Dev-only: a group with people and their photos (`/group.html`; `?nophotos` for drawn faces only; `?member` for Ines,
+// who was invited, `?member&pair` for a group of the two of them, and `?member&old` for her on a host that sends no agent pictures). The real app on the demo's fake
+// host, with an invented group and pictures drawn here. Not part of the app build.
 import '../demo/bridge'
 import { normalizeBot, type Entry } from '@shared/models'
 import { FakeHost } from '../demo/fake-host'
+import { BotMirror } from '../store/bot-mirror'
 
 /** A drawn portrait: a plain ground, shoulders and a head. Nobody's photo. */
 function portrait(ground: string, shirt: string, hair: string): Uint8Array {
@@ -25,7 +27,11 @@ function portrait(ground: string, shirt: string, hair: string): Uint8Array {
   return Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]!), (c) => c.charCodeAt(0))
 }
 
-const drawn = !location.search.includes('nophotos')
+const query = new URLSearchParams(location.search)
+const drawn = !query.has('nophotos')
+const member = query.has('member')
+// An invited person's app: no bots of its own for the room's agents.
+if (member) Object.defineProperty(BotMirror.prototype, 'role', { get: () => 'member' })
 const photos: Record<string, Uint8Array> = drawn
   ? { p_ines: portrait('#8fb8a8', '#2f4858', '#3b2a22'), p_callum: portrait('#e0b070', '#5a3d5c', '#8a5a2b'), owner: portrait('#9aa8d8', '#1f3b4d', '#1c1a1a') }
   : {}
@@ -54,7 +60,7 @@ function seed(host: Host) {
   // Only this group and its agent, so the sidebar shows them.
   host.bots.clear()
   host.botGuests = []
-  host.bots.set('designer', normalizeBot({ id: 'designer', hqAgent: 'designer', name: 'designer', description: 'Layouts', avatarColor: 'kith:violet', avatarShape: 'blob', backend: 'claude', model: 'sonnet', createdAt: now - 86_400_000, cwd: '/Users/demo' }))
+  if (!member) host.bots.set('designer', normalizeBot({ id: 'designer', hqAgent: 'designer', name: 'designer', description: 'Layouts', avatarColor: 'kith:violet', avatarShape: 'blob', backend: 'claude', model: 'sonnet', createdAt: now - 86_400_000, cwd: '/Users/demo' }))
   const group = normalizeBot({ id: 'spring', kind: 'group', members: ['designer'], name: 'Spring menu', description: '', avatarColor: '', avatarShape: 'blob', backend: '', model: null, createdAt: now - 86_400_000, cwd: '' })
   host.bots.set('spring', group)
   let at = 0
@@ -62,8 +68,12 @@ function seed(host: Host) {
     at = now - minutes * 60_000
     host.add({ botId: 'spring', threadId: null, kind, data }, id, at, false)
   }
-  const by = (person: string, text: string) => ({ text, status: 'sent', sender: { person, personName: guests.find((g) => g.personId === person)!.name } })
-  for (const [i, g] of guests.entries()) say(`join-${g.personId}`, 30 - i, 'notice', { notice: 'personJoined', person: { id: g.personId, name: g.name }, style: 'info', text: `${g.name} joined · sees from here` })
+  // An invited person is told of others by their room key, and knows their own by the nonce they sent.
+  const by = (person: string, text: string) => {
+    const g = guests.find((x) => x.personId === person)!
+    return { text, status: 'sent', sender: { person: member ? g.key : person, name: g.name }, ...(member && person === 'ines' ? { clientNonce: text } : {}) }
+  }
+  if (!member) for (const [i, g] of guests.entries()) say(`join-${g.personId}`, 30 - i, 'notice', { notice: 'personJoined', person: { id: g.personId, name: g.name }, style: 'info', text: `${g.name} joined · sees messages from here` })
   say('m1', 20, 'user', by('ines', 'Breakfast goes first now.'))
   say('m2', 20, 'user', by('ines', 'The pear tart is off.'))
   say('m3', 17, 'user', by('callum', '@Ines Duarte the printer needs the file by four. A5, folded once.'))
@@ -82,6 +92,17 @@ const call = FakeHost.prototype.call
 FakeHost.prototype.call = async function (this: Host, method: string, body: Record<string, unknown>) {
   await hashed
   seed(this)
+  if (method === 'myRooms' && member) {
+    const picture = query.has('old') ? {} : { avatar: { source: 'crew:designer', color: 'kith:violet', shape: 'blob' } }
+    return {
+      rooms: [{
+        id: 'spring', name: 'Spring menu', agents: ['designer'], agentList: [{ id: 'designer', name: 'designer', ...picture }], ownerName: 'Rowan Pike', stay: 1,
+        members: [{ name: 'Rowan Pike', owner: true, you: false, photo: hashes.get('owner') }, ...guests.filter((g) => !query.has('pair') || g.personId === 'ines').map((g) => ({ name: g.name, owner: false, you: g.personId === 'ines', key: g.key, photo: hashes.get(g.key) }))],
+      }],
+    }
+  }
+  // The demo's history is empty, and a person's app reads a room through it.
+  if (method === 'history' && member && body.botId === 'spring') return { entries: this.entries.filter((e: Entry) => e.botId === 'spring'), conversation: null }
   if (method === 'people') {
     return {
       ownerPhoto: hashes.get('owner') ?? null,
@@ -97,6 +118,6 @@ FakeHost.prototype.call = async function (this: Host, method: string, body: Reco
 }
 
 const signedIn = window.kith.account.state.bind(window.kith.account)
-window.kith.account.state = async () => ({ ...(await signedIn()), user: { userId: 'user-rowan', email: null, avatarURL: null, photos: [], name: 'Rowan Pike', hasImage: false } })
+window.kith.account.state = async () => ({ ...(await signedIn()), user: { userId: member ? 'user-ines' : 'user-rowan', email: null, avatarURL: null, photos: [], name: member ? 'Ines Duarte' : 'Rowan Pike', hasImage: false } })
 window.kith.debugOpen = 'Spring menu'
 void import('../main')

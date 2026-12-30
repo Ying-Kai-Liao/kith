@@ -8,6 +8,9 @@ import { useStore } from '../../store/context'
 import { ownerName } from '@shared/person-name'
 import { useGroupPeople } from './people/people-chat'
 import { PersonRow } from './people/PersonRow'
+import { avatarImage } from '@shared/crew'
+import { BotAvatar } from '../../components/kith'
+import { roomAgentBots } from './people/room-agents'
 import './room-people.css'
 
 const POLL_MS = 8000
@@ -46,18 +49,18 @@ export function MemberRoomInfo({ room }: { room: Bot }) {
       {people.length ? <div className="details-members-head"><span className="people-section-title">People</span></div> : null}
       {people.map((p) => {
         const ref = faces.face(room.id, p.person)
-        return <PersonRow key={p.person ?? 'owner'} face={{ seed: ref.seed, name: p.name, src: faces.photo(room.id, ref) }} name={p.name} role={p.role} you={p.you} />
+        return <PersonRow key={p.person ?? 'owner'} face={{ seed: ref.seed, sky: ref.sky, name: p.name, src: faces.photo(room.id, ref) }} name={p.name} role={p.role} you={p.you} />
       })}
       <div className="details-members-head"><span className="people-section-title">Agents</span></div>
-      {(info ? roomAgentNames(info) : []).map((name) => (
-        <div key={name} className="person-row">
-          <span className="group-face-blank" aria-hidden />
+      {(info ? roomAgentBots(info) : []).map((agent) => { const name = agent.name; return (
+        <div key={agent.id} className="person-row">
+          <BotAvatar face={avatarImage(agent) ?? 'group'} color={agent.avatarColor} id={agent.id} size={36} animated={false} />
           <span className="person-row-text">
             <span className="person-row-name agent">{name}</span>
             <span className="person-row-role">{ownerName(info?.ownerName) ? `${ownerName(info?.ownerName)}'s agent · write @${name}` : `Answers when you write @${name}`}</span>
           </span>
         </div>
-      ))}
+      )})}
       <Text as="div" size="footnote" tone="secondary" className="room-people-footer">
         {ownerLine(room.name, ownerNameOf(info))}
       </Text>

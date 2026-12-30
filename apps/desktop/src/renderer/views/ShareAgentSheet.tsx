@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PersonFace } from '../components/kith/PersonFace'
 import { calledName, contactName, listedPersonName, shownName } from '@shared/person-name'
 import { agentInviteEmail, invitesOnly, openInvitesFor, sharedWith } from '@shared/agent-share'
 import type { Contact } from '@shared/cloud-contract.gen'
@@ -6,7 +7,6 @@ import { isGroup, type Bot } from '@shared/models'
 import type { CreatedInvite, PendingInvite, Person, Role } from '@shared/people'
 import { levelMeaning, levelName, signedInLine } from '@shared/people-share'
 import { Icon } from '../components/Icon'
-import { SkyPatch } from '../components/kith/BotAvatar'
 import { ModalHeader, Sheet, SheetPage } from '../components/Overlay'
 import { VStack } from '../components/Stack'
 import { Text } from '../components/Text'
@@ -88,7 +88,7 @@ export function FacesRow({ faces, pick, onPick }: { faces: Face[]; pick: string 
       {faces.map((f) => (
         <button key={f.key} className="people-face" aria-pressed={pick === f.key} onClick={() => onPick(pick === f.key ? null : f.key)}>
           <span className={pick === f.key ? 'people-ring' : undefined}>
-            {f.userId ? <SkyPatch id={f.userId} size={40} /> : <span className="people-someone"><Icon name="plus" size={16} /></span>}
+            {f.userId ? <PersonFace seed={f.userId} name={f.name} size={40} /> : <span className="people-someone"><Icon name="plus" size={16} /></span>}
             {pick === f.key ? <span className="people-ring-tick"><Icon name="checkmark" size={10} weight="semibold" /></span> : null}
           </span>
           <span className="people-face-name">{f.name}</span>
@@ -128,7 +128,7 @@ export function HasRows({ holders, pending, onHolder, contacts = [] }: { contact
     <>
       {holders.map(({ person, role: held }) => (
         <button key={person.personId} className="people-row" onClick={() => onHolder(person, held)}>
-          <SkyPatch id={person.userId ?? person.personId} size={28} />
+          <PersonFace seed={person.userId ?? person.personId} sky={person.sky} name={listedPersonName(person, contacts)} size={28} />
           <span className="people-row-text"><span className="people-row-name">{listedPersonName(person, contacts)}</span></span>
           <span className="people-row-level">{roleLevel(held)}</span>
           <Icon name="chevron.right" size={12} color="var(--secondary)" />

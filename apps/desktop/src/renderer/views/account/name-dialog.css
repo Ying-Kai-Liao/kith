@@ -12,7 +12,7 @@
   font-weight: 700;
 }
 .name-sub {
-  max-width: 230px;
+  max-width: 320px;
   margin: 6px 0 18px;
   color: var(--secondary);
   font-size: var(--text-callout);

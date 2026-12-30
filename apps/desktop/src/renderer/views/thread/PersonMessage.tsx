@@ -32,7 +32,7 @@ export function PersonMessage({ entry, person, head, className, after, items, re
   const store = useStore()
   const name = personName(person, entry.data.sender?.name, usePersonNames(entry.botId))
   const { faces, people } = useGroupPeople(store.bots.get(entry.botId))
-  const ref = faces.face(entry.botId, person)
+  const ref = faces.face(entry.botId, person, entry.data.sender?.sky)
   const role = people.find((p) => p.person === person)?.role ?? (person === null ? 'Owner' : store.myRooms.has(entry.botId) ? 'Invited' : 'Invited by you')
   const menu = useContextMenu()
   return (
@@ -41,7 +41,7 @@ export function PersonMessage({ entry, person, head, className, after, items, re
       name={head ? name : null}
       time={relativeTime.time(entry.createdAt)}
       after={after}
-      face={head ? <FaceButton face={{ seed: ref.seed, name, src: faces.photo(entry.botId, ref) }} name={name} role={role} size={36} /> : null}
+      face={head ? <FaceButton face={{ seed: ref.seed, sky: ref.sky, name, src: faces.photo(entry.botId, ref) }} name={name} role={role} size={36} /> : null}
     >
       <div className="person-message" title={fullDate.format(entry.createdAt)} onContextMenu={items ? menu.onContextMenu : undefined}>
         {/* What a person typed, as typed: no markdown to swallow its line breaks. */}

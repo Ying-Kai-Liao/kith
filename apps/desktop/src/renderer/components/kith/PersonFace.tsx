@@ -4,16 +4,18 @@ import { faceLetter, letterInk, skyOf } from './person-face.ts'
 import './person-face.css'
 
 /** A person's face wherever they appear: their photo when there is one, else the sky with a letter. */
-export function PersonFace({ seed, name, src, size = 36, className }: {
+export function PersonFace({ seed, sky, name, src, size = 36, className }: {
   /** The person's key (`owner` for the owner): picks the sky. */
   seed: string
+  /** The host's colour number for them, over the seed. */
+  sky?: number | null
   /** Null draws no letter. */
   name: string | null
   src?: string | null
   size?: number
   className?: string
 }) {
-  const look = skyOf(seed)
+  const look = skyOf(seed, sky)
   const style = {
     '--pf-size': `${size}px`,
     '--pf-top': look.top,

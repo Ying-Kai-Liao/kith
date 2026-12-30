@@ -51,6 +51,7 @@ import { PersonMessage, usePersonNames } from './PersonMessage'
 import { GroupRow } from './people/GroupRow'
 import { usePeopleChat } from './people/people-chat'
 import { PersonText } from './people/PersonText'
+import { roomAgentBot } from './people/room-agents'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -356,11 +357,12 @@ export function AuthorLabel({ botId, children }: { botId?: string | null; childr
   )
 }
 
-/** An agent in the face column, as it is drawn everywhere: no circle. A person's app has no picture of it. */
+/** An agent in the face column, as it is drawn everywhere: no circle. */
 function AgentFace({ botId }: { botId: string }) {
   const store = useStore()
-  const bot = store.bots.get(botId)
-  return bot ? <KithBot face={isGroup(bot) ? 'group' : (avatarImage(bot) ?? 'group')} color={bot.avatarColor} id={bot.id} size={36} animated={false} /> : <span className="group-face-blank" aria-hidden />
+  // An invited person has no bot for it: their rooms say how it is drawn.
+  const bot = store.bots.get(botId) ?? roomAgentBot(store.myRooms.values(), botId, store.authorName(botId))
+  return <KithBot face={isGroup(bot) ? 'group' : (avatarImage(bot) ?? 'group')} color={bot.avatarColor} id={bot.id} size={36} animated={false} />
 }
 
 /** A message's text with a right-click menu (with quick reactions on top). */

@@ -18,7 +18,7 @@ import { useGroupFaces } from './people/people-chat'
 import './people/people-chat.css'
 import './room-people.css'
 
-/** "Ben joined · sees from here" (the first join adds the rule-6 line), "Ben left": centred, with the person's face. */
+/** "Ben joined · sees messages from here" (the first join adds the rule-6 line), "Ben left": centred, with the person's face. */
 export function PersonLine({ entry }: { entry: Entry }) {
   const store = useStore()
   const names = usePersonNames(entry.botId)
@@ -32,7 +32,7 @@ export function PersonLine({ entry }: { entry: Entry }) {
   return (
     <div className="person-line">
       <div className="person-line-main">
-        {ref ? <PersonFace seed={ref.seed} name={name} src={faces.photo(entry.botId, ref)} size={20} /> : null}
+        {ref ? <PersonFace seed={ref.seed} sky={ref.sky} name={name} src={faces.photo(entry.botId, ref)} size={20} /> : null}
         <span>{bold ? <b>{bold}</b> : null}{bold ? lines[0]!.slice(bold.length) : lines[0]}</span>
       </div>
       {lines[1] ? <div>{lines[1]}</div> : null}

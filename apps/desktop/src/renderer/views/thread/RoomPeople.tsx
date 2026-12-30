@@ -58,13 +58,13 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
   // `person` null is the owner.
   const face = (person: string | null, name: string) => {
     const ref = faces.face(group.id, person)
-    return { seed: ref.seed, name, src: faces.photo(group.id, ref) }
+    return { seed: ref.seed, sky: ref.sky, name, src: faces.photo(group.id, ref) }
   }
 
   const head = (
     <div className="details-members-head">
       <span className="people-section-title">People</span>
-      {f.enabled && store.isOwner ? <button className="press details-members-add" onClick={() => openAdd()}>Add</button> : null}
+      {f.enabled && store.isOwner ? <button className="press details-members-add ink" onClick={() => openAdd()}>Add</button> : null}
     </div>
   )
   const mine = ownerName(account.user?.name) ?? 'You'

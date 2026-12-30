@@ -165,6 +165,8 @@ function Identity({ bot, kith }: { bot: Bot; kith: KithInfoStore | null }) {
 /** The room's project, owner only, above the people: the same sheet as the header chip. */
 function RoomProjectRow({ groupId }: { groupId: string }) {
   const store = useStore()
+  // With people in the group, its headings are all set the same way.
+  const peopled = useGroupPeople(store.bots.get(groupId)).others.length > 0
   const [picking, setPicking] = useState(false)
   const folder = store.roomFolder(groupId)
   if (!folder) return null
@@ -172,7 +174,7 @@ function RoomProjectRow({ groupId }: { groupId: string }) {
   return (
     <div className="room-project">
       <div className="details-members-head">
-        <Text size="caption" weight="semibold" tone="secondary">PROJECT</Text>
+        {peopled ? <span className="people-section-title">Project</span> : <Text size="caption" weight="semibold" tone="secondary">PROJECT</Text>}
       </div>
       <button className="member-row press room-project-row" onClick={() => setPicking(true)} aria-label={chip.aria}>
         <span className="room-person-pic"><Icon name={folder.missing ? 'exclamationmark.triangle' : 'arrow.triangle.branch'} size={18} color={folder.missing ? 'var(--attention)' : 'var(--secondary)'} /></span>
@@ -205,7 +207,7 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
       {store.isOwner ? <RoomPeopleSection group={group} openAdd={addPerson} /> : null}
       <div className="details-members-head">
         {others.length ? <span className="people-section-title">Agents</span> : <Text size="caption" weight="semibold" tone="secondary">AGENTS AND BOTS</Text>}
-        {store.isOwner ? <button className="press details-members-add" onClick={addMember}>Add</button> : null}
+        {store.isOwner ? <button className="press details-members-add ink" onClick={addMember}>Add</button> : null}
       </div>
       {store.members(group).map((bot) => (
         <div key={bot.id} className="member-row removable">

@@ -38,7 +38,7 @@ export function AddPersonSheet({ group, preset }: { group: Bot; preset: PersonPr
 
   const row = (r: PickerRow) => (
     <button key={r.person.personId} className="press add-room-row" aria-pressed={pickedId === r.person.personId} onClick={() => setPickedId(r.person.personId)}>
-      <PersonFace seed={r.person.key ?? r.person.personId} name={r.person.name} size={32} />
+      <PersonFace seed={r.person.userId ?? r.person.key ?? r.person.personId} sky={r.person.sky} name={r.person.name} size={32} />
       <span className="add-room-name">
         <span>{r.person.name}</span>
         <Text as="span" size="footnote" tone="secondary">

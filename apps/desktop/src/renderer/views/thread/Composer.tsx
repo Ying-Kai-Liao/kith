@@ -3,6 +3,7 @@ import { isGroup, isWorkingIn, normalizeBot, type Bot } from '@shared/models'
 import type { BotStore } from '../../store/bot-store'
 import { defaultFolderOf } from '@shared/place-folders'
 import { roomAgentNames } from '@shared/room-people'
+import { useGroupPeople } from './people/people-chat'
 import { currentTask, sendInTask } from '@shared/tasks'
 import { threadWriterMessage } from '@shared/thread-writer'
 import { useDimmedAgents } from './room-facts'
@@ -108,8 +109,9 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const steerId = followUp && bot.status === 'working' && isWorkingIn(bot, botId, goesOn?.id ?? null)
     ? correctionTarget(store.allEntries(botId), goesOn?.id ?? null) : null
   const canMention = inGroup || store.myRooms.has(botId)
+  const peopled = useGroupPeople(bot).others.length > 0
 
-  const placeholder = fresh ? `Message ${bot?.name ?? 'agent'}…` : store.myRooms.has(botId) ? 'Message, or @ an agent' : bot && isGroup(bot) ? 'Message everyone · @ to ask one bot' : startsNew ? `Tell ${bot?.name ?? ''}…` : working ? `Queue a message for ${bot?.name ?? ''}` : `Tell ${bot?.name ?? ''}…`
+  const placeholder = fresh ? `Message ${bot?.name ?? 'agent'}…` : store.myRooms.has(botId) || peopled ? 'Message, or @ an agent' : bot && isGroup(bot) ? 'Message everyone · @ to ask one bot' : startsNew ? `Tell ${bot?.name ?? ''}…` : working ? `Queue a message for ${bot?.name ?? ''}` : `Tell ${bot?.name ?? ''}…`
 
   // A routine's "Try it" fills the box.
   const routineDraft = fresh ? undefined : store.routineDrafts.get(botId)

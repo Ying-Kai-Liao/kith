@@ -298,6 +298,7 @@ export class BotSync extends BotMirror {
     this.hostId = null
     this.historyComplete = new Set()
     this.floors = new Map()
+    this.myRoomsRead = false
     this.conversations.clear()
     this.screen = null
     this.incomingCalls = []

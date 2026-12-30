@@ -6,6 +6,7 @@ import './people-chat.css'
 
 export interface FaceView {
   seed: string
+  sky?: number | null
   /** Null draws no letter. */
   name: string | null
   src: string | null

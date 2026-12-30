@@ -32,6 +32,8 @@ export interface Person {
   key?: string | null
   /** The hash of their profile photo, only when the host holds it. */
   photo?: string | null
+  /** Their drawn face's colour, 0 to 7, from their account: the same on every screen. */
+  sky?: number | null
   /** Agents on the person's own membership rows: the ones Edit access changes. */
   agents: Record<string, Role>
   /** Agents everyone holds (the `*` row). Shown, never edited per person, never sent back as theirs. */

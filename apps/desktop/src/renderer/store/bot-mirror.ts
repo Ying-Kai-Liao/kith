@@ -45,6 +45,8 @@ export class BotMirror extends Observable {
   bots = new Map<string, Bot>()
   /** An invited person's group rooms (`myRooms`): each shown as a group in the roster, with the stay its posts must carry. Never persisted. */
   myRooms = new Map<string, MyRoom>()
+  /** The host has answered `myRooms` once: an empty map then means none, not unknown. */
+  myRoomsRead = false
   /** A room that went away under an open view: the view shows the one neutral closed state. */
   closedRooms = new Set<string>()
   closedRoomNames = new Map<string, string>()

@@ -6,6 +6,7 @@ import { PersonFace } from '../../../components/kith/PersonFace'
 import type { BotStore } from '../../../store/bot-store'
 import { StoreContext } from '../../../store/context'
 import { useGroupPeople } from './people-chat'
+import { roomAgentBots } from './room-agents'
 import './people-chat.css'
 
 interface Props {
@@ -35,13 +36,15 @@ function Duo({ bot, size, store, fallback }: Props & { store: BotStore }) {
   const person = (i: number, s: number) => {
     const p = others[i]!
     const ref = faces.face(bot.id, p.person)
-    return <PersonFace seed={ref.seed} name={p.name} src={faces.photo(bot.id, ref)} size={s} />
+    return <PersonFace seed={ref.seed} sky={ref.sky} name={p.name} src={faces.photo(bot.id, ref)} size={s} />
   }
-  const agent = store.members(bot)[0]
+  // An invited person's room has no member bots, only the agents it names.
+  const room = store.myRooms.get(bot.id)
+  const agent = room ? roomAgentBots(room)[0] : store.members(bot)[0]
   const small = Math.round(size * 0.54)
   return (
     <span className="people-duo" style={{ width: size, height: size }} aria-hidden>
-      <span className="people-duo-a">{person(0, Math.round(size * 0.72))}</span>
+      <span className="people-duo-a">{person(0, others.length > 1 || agent ? Math.round(size * 0.72) : size)}</span>
       {others.length > 1 ? (
         <span className="people-duo-b">{person(1, small)}</span>
       ) : agent ? (

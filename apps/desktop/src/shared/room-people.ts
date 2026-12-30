@@ -257,7 +257,7 @@ export function joinLines(entry: RoomEntryFacts, firstJoin: boolean, nameOf: (id
   const facts = person && typeof person === 'object' ? person : null
   const name = facts?.id ? nameOf(facts.id, facts.name) : facts ? shownName(facts.name) : UNNAMED_PERSON
   if (entry.data.notice === 'personLeft') return [`${name} left`]
-  return firstJoin ? [`${name} joined · sees from here`, "Agents now answer only when @'d."] : [`${name} joined · sees from here`]
+  return firstJoin ? [`${name} joined · sees messages from here`, "Agents now answer only when @'d."] : [`${name} joined · sees messages from here`]
 }
 
 export const isPersonNotice = (e: RoomEntryFacts) => e.kind === 'notice' && (e.data.notice === 'personJoined' || e.data.notice === 'personLeft')
