@@ -63,7 +63,12 @@ final class AccountSession {
     var ownPhotoURL: URL? { clerk?.user?.hasImage == true ? avatarURL : nil }
 
     /// Reads the account again: another device may have named it since this one restored it.
-    func refreshUser() async { _ = try? await clerk?.user?.reload() }
+    /// False when it could not be read, so what is held may be old.
+    @discardableResult func refreshUser() async -> Bool {
+        guard let user = clerk?.user else { return false }
+        do { _ = try await user.reload() } catch { return false }
+        return true
+    }
 
     /// Saves a typed name in Clerk. False when it did not stick.
     func setName(_ name: String) async -> Bool {

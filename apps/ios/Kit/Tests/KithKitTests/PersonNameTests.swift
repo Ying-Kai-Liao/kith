@@ -49,3 +49,15 @@ import Testing
     #expect(NameStepWords.email(owner: "Rowan") == "Rowan also sees your email. Nobody else here does.")
     #expect(NameStepWords.join(room: nil) == "Join")
 }
+
+@Test func aSkippedNameQuestionStaysSkippedForThatAccountOnly() {
+    let suite = "PersonNameTests.\(UUID().uuidString)"
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let account = "user_\(UUID().uuidString)"
+    SharedStore.Context(accountID: account, suite: suite).nameAskSkipped = true
+    // A new instance reads it, as after a restart; signing out keeps it.
+    #expect(SharedStore.Context(accountID: account, suite: suite).nameAskSkipped)
+    SharedStore.Context(accountID: account, suite: suite).erase()
+    #expect(SharedStore.Context(accountID: account, suite: suite).nameAskSkipped)
+    #expect(!SharedStore.Context(accountID: account + "b", suite: suite).nameAskSkipped)
+}

@@ -2,11 +2,13 @@ import KithKit
 import KithUI
 import SwiftUI
 
-/// Someone who joined by invite before the app asked for a name gets the same sheet once, and may skip it: not again
-/// while the app stays running.
+/// Someone who joined by invite before the app asked for a name gets the same sheet, and may skip it. Skip and swiping
+/// the sheet down are remembered for that account on this device; a name is still required to join another invite.
 struct NamePrompt: ViewModifier {
     let app: AppStore
     @State private var asking = false
+    /// The account the open sheet asks.
+    @State private var askedID: String?
     @State private var changingPhoto = false
     /// The accounts already asked, for the life of the process.
     @MainActor private static var asked: Set<String> = []
@@ -19,7 +21,7 @@ struct NamePrompt: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: key) { await check() }
-            .kithSheet(isPresented: $asking) {
+            .kithSheet(isPresented: swipeable) {
                 sheet.environment(account).tint(Palette.accent)
             }
     }
@@ -29,15 +31,28 @@ struct NamePrompt: ViewModifier {
         if DemoScreens.active { return }
         #endif
         guard due, let id = account.userID else { return }
-        await account.refreshUser()
+        // Another device may have named the account. When that can't be read, don't ask on what may be old.
+        guard await account.refreshUser() else { return }
         guard due, account.userID == id else { return }
         Self.asked.insert(id)
+        askedID = id
         asking = true
     }
 
     private var due: Bool {
-        guard let id = account.userID, !Self.asked.contains(id), app.inviteJoin == nil else { return false }
+        guard let id = account.userID, !Self.asked.contains(id), !SharedStore.Context(accountID: id).nameAskSkipped,
+              app.inviteJoin == nil else { return false }
         return !app.accounts.memberComputers.isEmpty && account.needsName
+    }
+
+    /// The sheet writes `false` here only when the person swipes it down; a save closes it by setting `asking`.
+    private var swipeable: Binding<Bool> {
+        Binding(get: { asking }, set: { if !$0 { skip() } })
+    }
+
+    private func skip() {
+        if let askedID { SharedStore.Context(accountID: askedID).nameAskSkipped = true }
+        asking = false
     }
 
     private var sheet: some View {
@@ -54,7 +69,7 @@ struct NamePrompt: ViewModifier {
                                 Task { _ = try? await app.cloud?.computers() }
                                 return true
                             },
-                            skip: { asking = false })
+                            skip: skip)
             .sheet(isPresented: $changingPhoto) { ProfileImagePicker().environment(account) }
     }
 }

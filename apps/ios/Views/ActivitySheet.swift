@@ -34,6 +34,6 @@ struct ActivitySheet: View {
         .task { await people.loadAudit(personId: personId) }
     }
 
-    private func name(_ id: String) -> String { people.person(id)?.name ?? id }
+    private func name(_ id: String) -> String { PersonName.shown(people.person(id)?.name, id: id) }
 }
 

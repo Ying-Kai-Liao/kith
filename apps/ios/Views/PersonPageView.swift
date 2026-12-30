@@ -60,6 +60,9 @@ struct PersonPageView: View {
 
     private var displayName: String { contact.map { PersonChatNames.display($0, person: person) } ?? person?.name ?? "" }
 
+    /// The person in a button or its confirm, where "A guest" would read as a name: "Remove this person".
+    private var mention: String { displayName == PersonName.nobody ? "this person" : displayName }
+
     var body: some View {
         // A sheet root has no stack of its own; the one-share page pushes inside it.
         if back == nil {
@@ -146,7 +149,7 @@ struct PersonPageView: View {
     }
 
     private var removeMessage: String {
-        "\(displayName) can't use your agents or message you. Messages already on \(displayName)'s devices stay there. You can undo this."
+        "\(MemberRoomLogic.capitalized(mention)) can't use your agents or message you. Messages already on \(mention)'s devices stay there. You can undo this."
     }
 
     @ViewBuilder private var offlineNote: some View {
@@ -282,7 +285,7 @@ struct PersonPageView: View {
     private var activityRow: some View {
         PageSection("Activity") {
             PageGrid {
-                PageRow(title: "What \(displayName) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
+                PageRow(title: "What \(mention) asked", subtitle: "Last 90 days", trailing: .chevron, open: { showActivity = true }) {
                     TileIcon(systemName: "list.bullet.rectangle")
                 }
             }
@@ -302,8 +305,8 @@ struct PersonPageView: View {
     private var removeButton: some View {
         // A removal through the cloud doesn't need the Mac; the old host path does.
         let blocked = contact == nil ? disabled : working
-        return PageEndButton("Remove \(displayName)", role: .destructive,
-                             confirm: (title: "Remove \(displayName)?", message: removeMessage, action: "Remove")) {
+        return PageEndButton("Remove \(mention)", role: .destructive,
+                             confirm: (title: "Remove \(mention)?", message: removeMessage, action: "Remove")) {
             run { await remove() }
         }
         .disabled(blocked)
