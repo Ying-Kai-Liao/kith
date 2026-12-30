@@ -406,7 +406,7 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
             return;
         }
         let spent = dollars(&people["people"][&person]);
-        let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
+        let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
         let mut card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
         // Asked before the look for an open card: nothing may wait between that look and the add.
         add_reset_and_owner(&mut card, hub.owner_name(&agent).await, chrono::Local::now().date_naive());
@@ -503,7 +503,7 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
             hub.set_entry(&open.id, &open.data);
             return;
         }
-        let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
+        let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
         let mut card = person_all_card(
             &bot.id,
             &agent,
@@ -575,7 +575,7 @@ fn bots_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<S
             hub.set_entry(&open.id, &open.data);
             return;
         }
-        let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
+        let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
         let mut card =
             bots_card(&bot.id, &agent, &person, &name, dollars(&state["spent"]), cap, state["month"].as_str(), &ids);
         add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());

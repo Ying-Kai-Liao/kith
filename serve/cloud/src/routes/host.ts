@@ -1,6 +1,7 @@
 // Sig(host) routes: a computer registers, reads its account state and decides access requests.
 
 import { b64url, computerIdFor, fromB64url, randomId, sha256 } from "../auth";
+import { cleanName, refreshHostProfiles } from "../profile";
 import { activeBotDevices } from "./botguests";
 import { directoryOf } from "./contacts";
 import { revokedOf } from "./invites";
@@ -157,6 +158,8 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
   )
     .bind(comp.id)
     .all<{ membership_id: string; user_id: string; invite_id: string; left_at: number }>();
+  // Day-old names are read from Clerk again without making this pull wait; the next pull carries them.
+  c.exec.waitUntil(refreshHostProfiles(c.env, c.now, comp.id, comp.owner_user_id));
   return {
     owner: owner ? { userId: owner.user_id, email: owner.email } : null,
     grants: grants.results.map((g) => ({
@@ -181,7 +184,7 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       expiresAt: r.expires_at,
     })),
     // name: the account's display name, for a person made without one (a "Someone new" link).
-    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email, name: m.name })),
+    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email, name: cleanName(m.name) })),
     // Older hosts ignore it. The host honours only bots whose invite it made and still has open.
     botDevices: await activeBotDevices(c, comp.id),
     // Accounts this computer's owner revoked, on any of their computers (R6). Older hosts ignore it.

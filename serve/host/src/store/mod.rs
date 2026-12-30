@@ -24,6 +24,7 @@ mod left;
 mod member_topics;
 mod memory;
 mod model;
+mod names;
 mod pc_agents;
 mod pc_topics;
 mod peers;

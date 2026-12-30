@@ -23,6 +23,7 @@
 //! Posting is one step with the check (`Hub::commit_room_post`). A new post opens a conversation (`group::start`), which
 //! runs the room-person turns of the agents it @-mentions (`room_turn`).
 
+use super::names::{self, View};
 use super::room_access;
 use super::room_people::{self, Seat, live_seat, live_seat_held};
 use super::room_pointer;
@@ -112,7 +113,7 @@ fn shown_files(files: &Value) -> Value {
 }
 
 /// An entry's `data` cut to what a person is shown.
-fn shown_data(kind: &str, data: &Value, viewer: &str) -> Value {
+fn shown_data(store: &Store, kind: &str, data: &Value, viewer: &str) -> Value {
     let mut out = Map::new();
     for key in SEEN_DATA {
         // A message id the sender chose is the sender's alone to see.
@@ -122,6 +123,14 @@ fn shown_data(kind: &str, data: &Value, viewer: &str) -> Value {
         if let Some(v) = data.get(key) {
             out.insert(key.to_owned(), v.clone());
         }
+    }
+    // Who wrote it: the person's key in place of their id, and their name as the room has it now.
+    if data["sender"]["botId"].is_null()
+        && let Some(person) = data["sender"]["person"].as_str()
+    {
+        let ids = [person.to_owned()];
+        let name = names::shown_name(store, &ids, data["sender"]["name"].as_str().unwrap_or_default(), View::Room);
+        out.insert("sender".to_owned(), json!({"person": store.person_key(&ids), "name": name}));
     }
     if let Some(files) =
         data.get("attachments").map(shown_attachments).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
@@ -135,6 +144,22 @@ fn shown_data(kind: &str, data: &Value, viewer: &str) -> Value {
         out.insert("files".to_owned(), files);
     }
     Value::Object(out)
+}
+
+/// A pointer as `viewer` is shown it. [`room_pointer::person_copy`] compares ids with the viewer, so the person it
+/// waits on is swapped for their key only after it.
+fn shown_pointer(store: &Store, data: &Value, viewer: &str) -> Value {
+    let mut out = room_pointer::person_copy(data, viewer);
+    if let Some(on) = out["waitingOn"].as_str().filter(|on| *on != "owner") {
+        out["waitingOn"] = store.person_key(&[on.to_owned()]).into();
+    }
+    if out["proposer"].is_string()
+        && let Some(person) = names::proposer(store, data)
+    {
+        let stored = out["proposer"].as_str().unwrap_or_default();
+        out["proposer"] = names::shown_name(store, &[person], stored, View::Room).into();
+    }
+    out
 }
 
 /// The entry `e` (as JSON) as a person is shown it, or `None` when they are not shown it at all: not a message, or
@@ -153,11 +178,11 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
         o.remove("topicId");
     }
     out["data"] =
-        if pointer { room_pointer::person_copy(&e["data"], viewer) } else { shown_data(kind, &e["data"], viewer) };
+        if pointer { shown_pointer(store, &e["data"], viewer) } else { shown_data(store, kind, &e["data"], viewer) };
     Some(out)
 }
 
-fn shown_entries(viewer: &str, entries: &[Entry]) -> Vec<Value> {
+fn shown_entries(store: &Store, viewer: &str, entries: &[Entry]) -> Vec<Value> {
     entries
         .iter()
         .map(|e| {
@@ -166,9 +191,9 @@ fn shown_entries(viewer: &str, entries: &[Entry]) -> Vec<Value> {
                 o.remove("topicId");
             }
             v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
-                room_pointer::person_copy(&e.data, viewer)
+                shown_pointer(store, &e.data, viewer)
             } else {
-                shown_data(&e.kind, &e.data, viewer)
+                shown_data(store, &e.kind, &e.data, viewer)
             };
             v
         })
@@ -225,7 +250,7 @@ pub async fn history(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     let before = b["beforeSeq"].as_i64().unwrap_or(i64::MAX);
     let limit = b["limit"].as_i64().unwrap_or(100).clamp(1, 500);
     let entries = hub.store.history_seen(room, before, limit, seat.joined)?;
-    Ok(json!({"entries": shown_entries(person, &entries)}))
+    Ok(json!({"entries": shown_entries(&hub.store, person, &entries)}))
 }
 
 /// A thread of the room as `person` is shown it.
@@ -233,7 +258,7 @@ pub async fn thread(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     let room = b["botId"].as_str().unwrap_or_default();
     let seat = seat_of(hub, person, room).await?;
     let entries = hub.store.thread_seen(room, b["rootId"].as_str().unwrap_or_default(), 500, seat.joined)?;
-    Ok(json!({"entries": shown_entries(person, &entries)}))
+    Ok(json!({"entries": shown_entries(&hub.store, person, &entries)}))
 }
 
 /// `person` says something in the room: checked live, then written in one step with that check ([`Hub::commit_room_post`]).
@@ -290,7 +315,8 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     };
     // Their own finished uploads in this room, read off the disk here, never taken from the body.
     let attachments = own_uploads(hub, person, room, &files)?;
-    let name = hub.store.person(person).map_or_else(|| person.to_owned(), |p| p.name);
+    // Written into the room, so never the owner's own name for them.
+    let name = names::name_of(&hub.store, person, View::Room);
     let mut data = json!({
         "text": text, "clientNonce": nonce, "status": "sent", "sender": {"person": person, "name": name},
         "attachments": attachments,
@@ -313,7 +339,7 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     if new {
         super::group::start(hub, &lane, super::group::budget_of(None), person, &entry.id)?;
     }
-    Ok(json!({"entry": shown_entries(person, &[entry]).remove(0)}))
+    Ok(json!({"entry": shown_entries(&hub.store, person, &[entry]).remove(0)}))
 }
 
 /// Whether `entry` is a message `seat`'s person wrote (under any id of theirs). An entry with no sender (the owner's, an
@@ -361,7 +387,7 @@ pub async fn unsend(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     } else {
         crate::api::bots::take_back(hub, &entry).await?
     };
-    Ok(json!({"entry": shown_entries(person, &[unsent]).remove(0)}))
+    Ok(json!({"entry": shown_entries(&hub.store, person, &[unsent]).remove(0)}))
 }
 
 /// `person` has read the room: their own marker moves to the newest line they are shown, and the owner's read state (the
@@ -461,7 +487,7 @@ pub async fn react(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
         return Err(not_in_room());
     }
     let e = hub.react_as(id, b["emoji"].as_str().unwrap_or_default(), Some((&seat.under, &seat.ids, seat.joined)))?;
-    Ok(json!({"entry": shown_entries(person, &[e]).remove(0)}))
+    Ok(json!({"entry": shown_entries(&hub.store, person, &[e]).remove(0)}))
 }
 
 /// The rooms `person` is in right now (an open stay and at least one agent still granted), for `myRooms`. Agents come as names
@@ -554,6 +580,6 @@ mod tests {
         let data = json!({"text": "hi", "attachments": [{"path": "/x"}], "thread": {"summary": "s"}, "hiddenFrom": ["a"],
             "author": "bot1", "final": true, "status": "sent"});
         let shown = json!({"text": "hi", "author": "bot1", "final": true, "status": "sent"});
-        assert_eq!(shown_data("agent", &data, "sam"), shown);
+        assert_eq!(shown_data(&Store::open(std::path::Path::new(":memory:")).unwrap(), "agent", &data, "sam"), shown);
     }
 }

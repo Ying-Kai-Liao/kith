@@ -9,6 +9,7 @@
 use super::people::{AUTH_WRITES, auth_bin, grant, hex};
 use super::{invite_preview, roles, str_arg};
 use crate::api::UserError;
+use crate::chat::names::{self, View};
 use crate::hub::Hub;
 use crate::remote::{cloud, crypto, members, person_chat};
 use crate::store::{Invite, now_ms};
@@ -349,7 +350,8 @@ async fn share_agent_inner(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let bound_person = hub.store.membership_of_user(user).map(|m| m.person_id);
     let pending = hub.store.person_for_user(user);
     let known = bound_person.clone().or(pending.clone());
-    let name = known.as_deref().and_then(|p| hub.store.person(p)).map_or_else(|| "this person".to_owned(), |p| p.name);
+    let name =
+        known.as_deref().map_or_else(|| "this person".to_owned(), |p| names::name_of(&hub.store, p, View::Owner));
     if members::stored_revoked(&hub.store).iter().any(|u| u == user) {
         return Err(removed_by_owner(&name));
     }
@@ -556,12 +558,7 @@ pub(crate) async fn joined(
     agents: &BTreeMap<String, String>,
 ) {
     let user = &membership.user_id;
-    let shown = membership
-        .name
-        .clone()
-        .filter(|n| !n.trim().is_empty())
-        .or_else(|| hub.store.person(person).map(|p| p.name))
-        .unwrap_or_else(|| "Someone".to_owned());
+    let shown = names::name_of(&hub.store, person, View::Owner);
     let levels: BTreeMap<String, String> = agents.iter().map(|(a, r)| (a.clone(), level_of(r).to_owned())).collect();
     let items = agent_items(hub, &levels);
     // The Feed line, on the first agent's own chat.

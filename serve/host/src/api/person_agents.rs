@@ -346,10 +346,11 @@ fn history(hub: &Hub, c: &PcContact) -> Vec<Line> {
 }
 
 fn other_name(hub: &Hub, c: &PcContact) -> String {
-    hub.store
-        .membership_of_user(&c.user_id)
-        .and_then(|m| hub.store.person(&m.person_id))
-        .map_or_else(|| "the other person".to_owned(), |p| p.name)
+    // The agent's words reach them too, so never the owner's own name for them.
+    hub.store.membership_of_user(&c.user_id).map_or_else(
+        || "the other person".to_owned(),
+        |m| crate::chat::names::name_of(&hub.store, &m.person_id, crate::chat::names::View::Room),
+    )
 }
 
 /// What the agent is told: where it is, who is who, and the chat so far.
