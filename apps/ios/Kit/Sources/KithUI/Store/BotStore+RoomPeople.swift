@@ -16,6 +16,13 @@ extension BotStore {
         }
     }
 
+    /// Who is in one group, without the people list. A background read: a failure keeps what is already known.
+    func readStays(_ room: String) async {
+        guard isOwner, let client, let r = try? await client.roomPeople(room: room) else { return }
+        roomPeopleEnabled[room] = r.enabled
+        roomStays[room] = r.people
+    }
+
     /// The owner's own message put back in the box, not sent ("Send again").
     public func sendAgain(_ text: String, in botId: String) {
         setComposerDraft(text, for: botId)

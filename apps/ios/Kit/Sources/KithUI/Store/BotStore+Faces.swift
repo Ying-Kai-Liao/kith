@@ -49,12 +49,14 @@ extension BotStore {
         face.hash.map { PersonPicture(ref: PersonPhotoRef(hash: $0, room: room, key: face.key), photos: photos) }
     }
 
-    /// On every hello, so after a `resync` too: who is in each group is read, for the list's pictures, and a failed photo
-    /// may be asked again.
+    /// On every hello, so after a `resync` too: the people list once, then who is in each group, for the list's
+    /// pictures. A failed photo may be asked again. Arriving photos send a `resync`, so this has to stay one `people` call.
     func rereadFaces() async {
         facePhotos?.retry()
         guard isOwner else { return }
-        for room in bots.values.filter(\.isGroup).map(\.id) { await refreshRoomPeople(room) }
+        await readPeopleNames()
+        for room in bots.values.filter(\.isGroup).map(\.id) { await readStays(room) }
+        scheduleSave()
     }
 
     /// The owner's people as the computer lists them now; a photo no row names any more leaves the phone.

@@ -109,10 +109,7 @@ extension BotStore {
         // Both on every connect, so also after a `resync`: an invited person's rooms and the owner's people carry the
         // names every sender is looked up by.
         Task { [weak self] in await self?.refreshMyRooms() }
-        Task { [weak self] in
-            await self?.readPeopleNames()
-            await self?.rereadFaces()
-        }
+        Task { [weak self] in await self?.rereadFaces() }
         if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
         noteHostVersion(HostVersion(version: h.version, protocolLevel: h.protocolLevel, minProtocol: h.minProtocol))
         // Before `runEvents` reads `rev`: a chat given back is asked for from the start.
@@ -199,8 +196,13 @@ extension BotStore {
             let before = bots[bot.id]
             bots[bot.id] = bot
             bump(bot.rev)
-            // A group seen for the first time (made now, or on a first connect): its people are read for its picture.
-            if isOwner, bot.isGroup, before == nil, hello != nil { Task { [weak self] in await self?.refreshRoomPeople(bot.id) } }
+            // A group seen for the first time (made now, or on a first connect): who is in it is read for its picture.
+            if isOwner, bot.isGroup, before == nil, hello != nil {
+                Task { [weak self] in
+                    await self?.readStays(bot.id)
+                    self?.scheduleSave()
+                }
+            }
             // A folder change from another client moves no status: re-read the threads whose folder is shown.
             if before?.status == bot.status, before?.workingThread == bot.workingThread { refreshThreadFolders(bot.id) }
             onBotUpdated?(bot)

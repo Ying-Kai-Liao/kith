@@ -171,6 +171,7 @@ modes=(
   "demo-room-people|-kithDemoScreens room-people"
   "demo-room-people-info|-kithDemoScreens room-people-info"
   "demo-room-people-list|-kithDemoScreens room-people-list"
+  "demo-room-people-reply|-kithDemoScreens room-people-reply"
   "demo-invitee-group-people|-kithDemoScreens invitee-group-people"
   "demo-invitee-group-people-info|-kithDemoScreens invitee-group-people-info"
   "demo-invitee-group-people-card|-kithDemoScreens invitee-group-people-card"

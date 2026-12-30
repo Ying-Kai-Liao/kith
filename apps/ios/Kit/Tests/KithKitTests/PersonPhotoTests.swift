@@ -52,7 +52,8 @@ import UniformTypeIdentifiers
     #expect(ChatRuns.lapsed(author: "user", previous: start, at: start + 301, people: true))
     // A 1:1 and the agents keep their runs.
     #expect(!ChatRuns.lapsed(author: "user", previous: start, at: start + 301, people: false))
-    #expect(!ChatRuns.lapsed(author: "agent:ada", previous: start, at: start + 301, people: true))
+    #expect(ChatRuns.lapsed(author: "agent:ada", previous: start, at: start + 301, people: true))
+    #expect(!ChatRuns.lapsed(author: "agent:ada", previous: start, at: start + 301, people: false))
 }
 
 private let ownerHash = String(repeating: "a", count: 64), inesHash = String(repeating: "b", count: 64)

@@ -6,9 +6,9 @@ public enum ChatRuns {
     public static let gap: TimeInterval = 5 * 60
 
     /// `author` is the row's grouping key; `people` says the chat is a group with people in it, where one's own messages
-    /// run by the same rule. An agent's rows are left as they were.
+    /// and the agents' run by the same rule. An agent's rows elsewhere are left as they were.
     public static func lapsed(author: String, previous: Date?, at: Date, people: Bool) -> Bool {
-        guard author.hasPrefix("person:") || (people && author == "user"), let previous else { return false }
+        guard author.hasPrefix("person:") || (people && (author == "user" || author.hasPrefix("agent:"))), let previous else { return false }
         return at.timeIntervalSince(previous) > gap
     }
 }

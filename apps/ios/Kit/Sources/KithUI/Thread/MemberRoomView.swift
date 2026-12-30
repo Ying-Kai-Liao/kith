@@ -52,7 +52,7 @@ struct MemberRoomInfoView: View {
                     .kithText(.secondary).foregroundStyle(Palette.muted)
             }
             .frame(maxWidth: .infinity)
-            Text("PEOPLE").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
+            Text("People").font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink).padding(.leading, 4)
             VStack(spacing: 0) {
                 let owner = others.first { $0.id == PersonSky.ownerSeed }
                 if let owner { PersonMemberRow(face: owner, room: roomId) }
@@ -71,7 +71,7 @@ struct MemberRoomInfoView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     people
-                    Text("AGENTS").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
+                    Text("Agents").font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink).padding(.leading, 4)
                     VStack(spacing: 0) {
                         ForEach(model.groupAgents(roomId)) { agent in
                             let look = model.agentLook(agent.id, in: roomId)

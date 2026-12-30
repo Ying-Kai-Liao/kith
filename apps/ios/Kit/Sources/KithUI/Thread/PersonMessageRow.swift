@@ -77,7 +77,7 @@ struct PersonMessageRow: View {
                 ReplyQuoteBlock(quote: quote, author: origin?.author, jump: jump)
             }
             if !body.isEmpty {
-                Text(body).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
+                MentionText(text: body, room: entry.botId).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

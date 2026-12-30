@@ -4,7 +4,8 @@ import UIKit
 
 /// The `*-group-people*` and `room-people*` demos: a group whose people have photos, one without, and a Chinese name
 /// (designer group-people). Everyone is invented and every picture is drawn here.
-/// `invitee-group-people` (`-info`, `-card`, `-list`) is an invited person's app; `room-people` (`-info`, `-list`) the owner's.
+/// `invitee-group-people` (`-info`, `-card`, `-list`) is an invited person's app; `room-people` (`-info`, `-list`, `-reply`) the
+/// owner's.
 extension DemoScreens {
     static var isGroupPeople: Bool { name?.hasPrefix("invitee-group-people") == true || name?.hasPrefix("room-people") == true }
 }
@@ -37,7 +38,7 @@ extension AccountStore {
         }
         let id = DemoScreens.inviteeGroupId, minute: Int64 = 60_000
         store.myRooms[id] = HostContract.MyRoom(
-            id: id, name: "Spring menu", agents: ["video"], agentList: [HostContract.MyRoomAgent(id: "video", name: "Video")],
+            id: id, name: "Spring menu", agents: ["coder"], agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder")],
             ownerName: "Rowan Pike", stay: 1,
             members: [HostContract.MyRoomMember(name: "Rowan Pike", owner: true, you: false, photo: ownerHash),
                       HostContract.MyRoomMember(name: "Ines Duarte", owner: false, you: true, key: "p_0000000000000001", photo: inesHash),
@@ -62,8 +63,8 @@ extension AccountStore {
             from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Drinks are done. The cider price changed.", ago: 12),
             from("user_ines", "林美", "甜点的照片明天给你。", ago: 11),
             entry("user", ago: 10, data: ["text": "I'll take the starters.", "clientNonce": "mine", "status": "sent"]),
-            entry("agent", ago: 9, data: ["text": "The print file is ready to fill in.", "final": true, "author": "video"]),
-            from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Thanks. Sending it now.", ago: 2),
+            entry("agent", ago: 9, data: ["text": "The print file is ready to fill in.", "final": true, "author": "coder"]),
+            from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "@Ines Duarte thanks. @Coder can you send it?", ago: 2),
         ].compactMap { $0 }
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
@@ -102,9 +103,28 @@ extension AccountStore {
                                             "person": ["id": "ines", "name": "Ines Duarte"]]),
             from("ines", "Ines Duarte", "Is the menu still going to print on Friday?", ago: 20),
             from("ines", "Ines Duarte", "I can take the starters.", ago: 19),
-            entry("user", ago: 12, data: ["text": "Friday it is.", "status": "sent"]),
-            from("callum", "Callum Reid", "Drinks are done. The cider price changed.", ago: 2),
+            entry("user", ago: 12, data: ["text": "@Ada Friday it is. Breakfast goes first.", "status": "sent"]),
+            entry("agent", ago: 11, data: ["text": "Done. Breakfast leads now.", "final": true, "author": "ada"]),
+            from("callum", "Callum Reid", "@Ines Duarte drinks are done. The cider price changed.", ago: 2),
         ].compactMap { $0 }
+        if DemoScreens.name == "room-people-reply" {
+            let long = """
+            I checked every section against last week's supplier list.
+
+            - Breakfast: the porridge price is current.
+            - Lunch: the soup of the day needs a name before it goes to print.
+            - Drinks: the cider changed, so both sizes are updated.
+
+            The file is ready to send once the soup has a name.
+            """
+            store.entries[id]? += [
+                entry("agent", ago: 1, data: ["text": long, "final": true, "author": "ada"]),
+                entry("agent", ago: 1, data: ["text": "Print costs", "final": true, "author": "ada", "richCard": [
+                    "type": "result", "v": 2, "snapshot": ["title": "Print costs", "rows": [
+                        ["label": "A5, folded", "value": "120 copies"], ["label": "Total", "value": "$84"],
+                    ]]]]),
+            ].compactMap { $0 }
+        }
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
     }
