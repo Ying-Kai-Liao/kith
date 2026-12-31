@@ -294,6 +294,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         | "myRooms"
         | "roomPhoto"
         | "leaveRoom"
+        | "muteRoom"
         | "addRoomAgent"
         | "removeRoomAgent"
         | "proposeRoomInvite"

@@ -151,6 +151,9 @@ mod roles_props;
 #[cfg(test)]
 mod roles_tests;
 #[cfg(test)]
+#[cfg(unix)]
+mod room_alert_tests;
+#[cfg(test)]
 mod room_facts_tests;
 #[cfg(test)]
 mod room_files_tests;

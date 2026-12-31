@@ -2,7 +2,8 @@
 //! per-device tickets the relay issued to the phone).
 //!
 //! Alerts cover completion, input requests, and failures. A chat alert goes to the devices of the chat's person, and
-//! is held only while that person's own phone app is connected (it's in the foreground).
+//! is held only while that person's own phone app is connected (it's in the foreground). A message in a group with
+//! people ([`message`], sent by `chat::room_alerts`) is not held that way: the read marker says it is on screen.
 //! A ringing agent call (`ring`) goes out the same way, as a `VoIP` push when the phone has a `PushKit` ticket.
 
 use crate::LockExt;
@@ -26,6 +27,7 @@ pub enum AlertKind {
     Done,
     NeedsInput,
     Failed,
+    Message,
 }
 
 /// (chat id, kind, recipient): an alert to the owner about a guest's chat must not swallow the guest's own.
@@ -166,14 +168,18 @@ fn seal_for(hub: &Hub, t: &PushTicket, secret: &str) -> Option<String> {
     }
 }
 
-/// Whether the ticket's device is `person`'s (`None` is the owner). A device with no row (revoked, or its person was
-/// suspended or removed) is nobody's, so its ticket gets nothing: it must not read as the owner's. This computer's own
-/// caller never has a row and is the owner.
-fn ticket_is_for(hub: &Hub, device_key: &str, person: Option<&str>) -> bool {
+/// Whether the ticket's device is the recipient's: `None` is the owner, else every id one person is held under (a device
+/// can sit under a former one). A device with no row (revoked, or its person was suspended or removed) is nobody's, so
+/// its ticket gets nothing: it must not read as the owner's. This computer's own caller never has a row and is the owner.
+fn ticket_is_for(hub: &Hub, device_key: &str, ids: Option<&[String]>) -> bool {
     if device_key == Caller::Local.device_key() {
-        return person.is_none();
+        return ids.is_none();
     }
-    hub.store.device(device_key).is_some_and(|d| d.person_id.as_deref() == person)
+    hub.store.device(device_key).is_some_and(|d| match (ids, d.person_id) {
+        (None, None) => true,
+        (Some(ids), Some(person)) => ids.contains(&person),
+        _ => false,
+    })
 }
 
 /// The title and body of every alert asked for, for tests that check what a push would say.
@@ -196,20 +202,57 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
     if throttled((bot.id.clone(), kind, bot.person.clone()), Duration::from_secs(5)) {
         return;
     }
-    let Some(relay) = relay_url(hub) else { return };
     // The relay and APNs only see a generic line; the real one is sealed to each device (§6.7).
-    let generic = match kind {
-        AlertKind::NeedsInput => "A bot needs your response. Open Kith to review.",
-        AlertKind::Done => "Your task is complete. Open Kith to read the result.",
-        AlertKind::Failed => "A task could not finish. Open Kith to review the issue.",
-    };
     let subtitle = match kind {
         AlertKind::Done => "Task complete",
         AlertKind::NeedsInput => "Response needed",
         AlertKind::Failed => "Task failed",
+        AlertKind::Message => "",
     };
-    let mut secret = json!({"title": crate::agent::acp::truncate(title, 80), "subtitle": subtitle,
-        "body": crate::agent::acp::truncate(body, 400)});
+    let ids = bot.person.clone().map(|p| vec![p]);
+    deliver(hub, bot, from, &Line { title, subtitle, body, kind, entry: None }, ids.as_deref());
+}
+
+/// A message (`entry`, which a tap opens at) in the group `room`, to the owner (`ids` is `None`) or to the person held under `ids`. The caller
+/// (`chat::room_alerts`) has decided they get it: no mute, connected-phone or throttle check is made here.
+pub fn message(
+    hub: &Hub,
+    room: &BotConfig,
+    from: Option<&str>,
+    title: &str,
+    body: &str,
+    entry: &str,
+    ids: Option<&[String]>,
+) {
+    #[cfg(test)]
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(format!("{title}\n{body}"));
+    purge_dead_tickets(hub);
+    deliver(hub, room, from, &Line { title, subtitle: "", body, kind: AlertKind::Message, entry: Some(entry) }, ids);
+}
+
+/// What one alert says.
+struct Line<'a> {
+    title: &'a str,
+    subtitle: &'a str,
+    body: &'a str,
+    kind: AlertKind,
+    entry: Option<&'a str>,
+}
+
+fn deliver(hub: &Hub, bot: &BotConfig, from: Option<&str>, line: &Line, ids: Option<&[String]>) {
+    let Some(relay) = relay_url(hub) else { return };
+    let generic = match line.kind {
+        AlertKind::NeedsInput => "A bot needs your response. Open Kith to review.",
+        AlertKind::Done => "Your task is complete. Open Kith to read the result.",
+        AlertKind::Failed => "A task could not finish. Open Kith to review the issue.",
+        AlertKind::Message => "New message. Open Kith to read it.",
+    };
+    let mut secret = json!({"title": crate::agent::acp::truncate(line.title, 80),
+        "body": crate::agent::acp::truncate(line.body, 400)});
+    // A message has none: its title says who and where.
+    if !line.subtitle.is_empty() {
+        secret["subtitle"] = line.subtitle.into();
+    }
     if let Some(from) = from.filter(|f| *f != bot.id) {
         secret["from"] = from.into();
     }
@@ -218,13 +261,16 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
     let computer_id = hub.identity.computer_id();
     let mut notifications = Vec::new();
     for t in hub.store.push_tickets() {
-        // A chat's alerts go only to the devices of the chat's own person; an invitee's never reach the owner's.
-        if !ticket_is_for(hub, &t.device_key, bot.person.as_deref()) {
+        // A chat's alerts go only to the devices of its recipient; an invitee's never reach the owner's.
+        if !ticket_is_for(hub, &t.device_key, ids) {
             continue;
         }
         #[cfg(test)]
         PUSHED.locked().push((bot.id.clone(), t.device_key.clone()));
         let mut data = json!({"botId": bot.id, "computerId": computer_id, "ctx": t.ctx});
+        if let Some(entry) = line.entry {
+            data["entryId"] = entry.into();
+        }
         if let Some(sealed) = seal_for(hub, &t, &secret) {
             data["sealed"] = sealed.into();
         }
@@ -233,7 +279,7 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
             "alert": {"title": "Kith", "body": generic},
             "mutableContent": true,
             "threadId": format!("{computer_id}:{}", bot.id),
-            "category": kind,
+            "category": line.kind,
             "data": data,
         }));
     }
@@ -281,7 +327,7 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
     for t in hub.store.push_tickets() {
         all += 1;
         // A person's call rings only that person's devices: an invitee's never reaches the owner's.
-        if !ticket_is_for(hub, &t.device_key, call.person.as_deref()) {
+        if !ticket_is_for(hub, &t.device_key, call.person.as_ref().map(std::slice::from_ref)) {
             continue;
         }
         matched += 1;

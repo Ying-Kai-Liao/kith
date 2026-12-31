@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 42;
+pub(super) const SCHEMA: i64 = 43;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -57,6 +57,8 @@ pub(super) const SCHEMA: i64 = 42;
 /// of its roles, and each slot it fired. Here, never in an agent's jobs.json, so no older reader can run one as the owner.
 /// 41: a person's account name (`people.account_name`) and the key people in a room know them by (`person_keys`).
 /// 42: the profile photos this computer keeps (`person_photos`, see `store::photos`).
+/// 43: the newest `seq` when people's messages began to count as unread (kv `unread.floor`), so an upgrade shows none
+/// of the old ones.
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -122,7 +124,8 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_39(c)?;
     migrate_40(c)?;
     migrate_41(c)?;
-    migrate_42(c)
+    migrate_42(c)?;
+    migrate_43(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -156,6 +159,18 @@ fn migrate_42(c: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS person_photos(
             person TEXT PRIMARY KEY, account TEXT, hash TEXT NOT NULL, type TEXT, data BLOB);
          INSERT INTO kv(k, v) VALUES('schema', '42') ON CONFLICT(k) DO UPDATE SET v = '42';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 43: the unread floor (see [`migrate`]). `INSERT OR IGNORE`: this step runs again on every later upgrade, and a floor
+/// that moved would wipe what is unread.
+fn migrate_43(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         INSERT OR IGNORE INTO kv(k, v) SELECT 'unread.floor', COALESCE(MAX(seq), 0) FROM entries;
+         INSERT INTO kv(k, v) VALUES('schema', '43') ON CONFLICT(k) DO UPDATE SET v = '43';
          COMMIT;",
     )?;
     Ok(())
@@ -956,6 +971,42 @@ mod tests {
         drop(s);
         let s = Store::open(&db).unwrap();
         assert_eq!(s.open_conversations().unwrap().len(), 1, "reopening keeps the table and its rows");
+    }
+
+    #[test]
+    fn the_unread_floor_is_set_at_the_upgrade_and_no_later_one_moves_it() {
+        use crate::store::{EntryKind, Lane, ReadScope};
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let room = Lane::main("g");
+        let said = |s: &Store, text: &str| {
+            let data = serde_json::json!({"text": text, "status": "sent", "sender": {"person": "sam"}});
+            s.insert_entry_from_gen(&room, EntryKind::User, 1, &data, 1, 1).unwrap();
+        };
+        let owner = |s: &Store| s.unread("g", 0, ReadScope::All);
+        let tom = |s: &Store| s.room_unread("g", "tom", 1, &["tom".to_owned()]).0;
+        {
+            let s = Store::open(&db).unwrap();
+            said(&s, "from before");
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch("DELETE FROM kv WHERE k = 'unread.floor'; UPDATE kv SET v = '42' WHERE k = 'schema';")
+                .unwrap();
+            c.execute("INSERT INTO bots(id, config, rev, read_rev) VALUES('g', '{\"kind\":\"group\"}', 0, 0)", [])
+                .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!((owner(&s), tom(&s)), (0, 0), "an upgrade shows no old unread");
+        said(&s, "after");
+        assert_eq!((owner(&s), tom(&s)), (1, 1));
+        let floor = s.kv_get("unread.floor");
+        // A later upgrade runs this step again.
+        s.kv_set("schema", "42").unwrap();
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("unread.floor"), floor);
+        assert_eq!((owner(&s), tom(&s)), (1, 1), "what was unread still is");
     }
 
     #[test]

@@ -699,6 +699,7 @@ fn nothing_to_check(m: &str) -> bool {
             | "myRooms"
             | "roomPhoto"
             | "leaveRoom"
+            | "muteRoom"
             | "addRoomAgent"
             | "removeRoomAgent"
             | "proposeRoomInvite"
@@ -1605,6 +1606,7 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "myRooms",
         "roomPhoto",
         "leaveRoom",
+        "muteRoom",
         "addRoomAgent",
         "removeRoomAgent",
         "proposeRoomInvite",

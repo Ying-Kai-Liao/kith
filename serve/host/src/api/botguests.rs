@@ -1425,7 +1425,7 @@ async fn post(hub: &Arc<Hub>, caller: &Caller, bot: &BotGuest, b: &Value) -> Res
     if replies {
         // The room turn that waits reads the text from here; it @-mentions on from there.
         let key = turn_key.unwrap_or_default();
-        crate::chat::group::complete_bot_turn(key, &bot.bot_id, &conv.id, conv.epoch, generation, text);
+        crate::chat::group::complete_bot_turn(key, &bot.bot_id, &conv.id, conv.epoch, generation, (&entry.id, text));
     } else if charged && let Some(group) = hub.store.bot(room)?.map(|r| r.config) {
         let woken = crate::chat::group::mentioned_members(hub, &group, text);
         crate::chat::group::queue_mentions(&conv.id, woken.into_iter().filter(|m| *m != bot.bot_id).collect());

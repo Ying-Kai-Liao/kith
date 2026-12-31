@@ -351,6 +351,12 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     // The post asks the agents it @-mentions to answer (rule 6), at the default budget whatever the post says: what a person
     // may spend is the owner's to give (their cap), not theirs to raise. A repeat of its nonce asks nothing more.
     if new {
+        // The owner's badge: a person's post is otherwise only an `entry` event, which leaves their row as it was.
+        hub.emit_bot(room);
+        if let Some(root) = &lane.thread {
+            hub.refresh_thread_summary(room, root);
+        }
+        super::room_alerts::posted(hub, &entry);
         super::group::start(hub, &lane, super::group::budget_of(None), person, &entry.id)?;
     }
     Ok(json!({"entry": shown_entries(&hub.store, person, &[entry]).remove(0)}))
@@ -415,6 +421,18 @@ pub async fn mark_read(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     }
     hub.store.mark_room_read(room, &seat.under, seat.joined)?;
     Ok(json!({}))
+}
+
+/// `person` mutes (`on`) or unmutes `room` for themselves alone: no push, unread still counts. Like [`leave`] it needs
+/// only an open stay, and it writes nothing anyone else reads.
+pub async fn mute(hub: &Hub, person: &str, room: &str, on: bool) -> Result<()> {
+    let held = crate::remote::core_revokes::held(person)
+        .await
+        .map_err(|e| e.context("This computer couldn't check who you are; try again."))?;
+    // Under the membership lock, so a removal can't fall between the check and the write and leave a mute behind.
+    let _members = super::group::membership_lock();
+    let (under, _) = hub.store.room_open_stay(room, &held.ids).ok_or_else(not_in_room)?;
+    hub.store.set_room_muted(room, &under, &held.ids, on)
 }
 
 /// The upload folder of `room`.
@@ -547,8 +565,9 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             owner = Some(name);
         }
         let stay = seat.joined;
-        let unread = hub.store.room_unread(&row.config.id, &seat.under, stay);
-        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread});
+        let (unread, unread_people) = hub.store.room_unread(&row.config.id, &seat.under, stay, &seat.ids);
+        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread, "unreadPeople": unread_people});
+        room["muted"] = hub.store.room_muted(&row.config.id, &seat.ids).into();
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }
