@@ -27,7 +27,7 @@ const noop = () => {}
 
 createRoot(document.getElementById('root')!).render(
   query.has('web') ? (
-    <div style={{ position: 'relative', height: 420 }}>
+    <div style={{ position: 'relative', height: 48 }}>
       <AccountMenu onSignOut={noop} />
     </div>
   ) : (

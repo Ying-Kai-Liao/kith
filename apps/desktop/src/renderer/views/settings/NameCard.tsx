@@ -26,6 +26,7 @@ function NameRow({ name }: { name: string | null }) {
   const [error, setError] = useState<string | null>(null)
   // A double click or Return twice saves once.
   const saving = useRef(false)
+  const field = useRef<HTMLInputElement>(null)
 
   const open = () => {
     setEdit(editName(name))
@@ -50,6 +51,8 @@ function NameRow({ name }: { name: string | null }) {
     } catch {
       setError(NAME_SAVE_FAILED)
     } finally {
+      // A click on Save took the focus and lost it when the button went off; Return and Esc are the field's.
+      field.current?.focus()
       saving.current = false
       setBusy(false)
     }
@@ -70,6 +73,7 @@ function NameRow({ name }: { name: string | null }) {
           <label htmlFor="name-card-field">Your name</label>
           <input
             id="name-card-field"
+            ref={field}
             className={`name-card-field${error ? ' bad' : ''}`}
             value={fieldValue(edit, name)}
             onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
