@@ -600,7 +600,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             group_projects.insert(a.id.clone(), groups);
         }
     }
-    let rows: Vec<Value> = auth
+    let mut rows: Vec<Value> = auth
         .iter()
         .filter(|a| !a.owner && a.bot_of.is_empty())
         .map(|a| {
@@ -641,7 +641,15 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({"people": rows}))
+    crate::chat::room_photo::add_to_people(hub, &mut rows).await;
+    let mut listed = json!({"people": rows});
+    if let Some((hash, _)) = crate::chat::room_photo::owners(&hub.store) {
+        listed["ownerPhoto"] = hash.into();
+    }
+    if let Some(sky) = crate::chat::sky::owners(&hub.store) {
+        listed["ownerSky"] = sky.into();
+    }
+    Ok(listed)
 }
 
 /// The `contact` of a `people` row: where the person's chat contact stands, from the account they are bound to (the

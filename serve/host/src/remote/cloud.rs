@@ -228,6 +228,10 @@ pub struct Cloud {
     pub(super) pairings: super::peers::Pairings,
     /// One state pull at a time.
     pulling: tokio::sync::Mutex<()>,
+    /// One photo fetch at a time, so two pulls never fetch a hash twice. Never held by the pull itself.
+    pub(super) photos: tokio::sync::Mutex<()>,
+    /// Whether the last pull applied came from a cloud that knows photos, so an app may offer one. Memory only.
+    photos_work: AtomicBool,
     /// Held across every load-change-store of the deny queue: the pull's end step and `deny_or_queue` (which does not
     /// hold `pulling`) both write it.
     deny_queue: Mutex<()>,
@@ -242,6 +246,8 @@ impl Default for Cloud {
             requests: Mutex::default(),
             pairings: super::peers::Pairings::default(),
             pulling: tokio::sync::Mutex::new(()),
+            photos: tokio::sync::Mutex::new(()),
+            photos_work: AtomicBool::new(false),
             deny_queue: Mutex::new(()),
             config: watch::Sender::new(0),
         }
@@ -249,6 +255,11 @@ impl Default for Cloud {
 }
 
 impl Cloud {
+    /// `false` means not known: an older cloud, or no pull yet.
+    pub fn photos_work(&self) -> bool {
+        self.photos_work.load(Ordering::Relaxed)
+    }
+
     pub fn status(&self) -> CloudStatus {
         self.status.locked().clone()
     }
@@ -529,6 +540,15 @@ fn screen_relay_reason(e: &anyhow::Error) -> String {
 
 // MARK: state (§4.3)
 
+/// Whether this pull shows a cloud that knows photos: the field is there for the owner or a member (`null` counts).
+/// `None` when it names neither, which says nothing. Read from the answer itself, never from what is stored: while an
+/// owner change is held, the stored owner may carry a photo from an earlier cloud.
+fn says_photos(state: &HostState) -> Option<bool> {
+    let members = state.memberships.as_deref().unwrap_or_default();
+    (state.owner.is_some() || !members.is_empty())
+        .then(|| state.owner.as_ref().is_some_and(|o| o.photo.is_some()) || members.iter().any(|m| m.photo.is_some()))
+}
+
 /// `GET /v1/host/state` and apply it: renew or remove account devices, answer access requests. While the cloud names
 /// another owner than the pinned one, only what removes access is applied.
 pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
@@ -536,6 +556,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     // memberships, botDevices and revoked are None from a cloud that predates them: what this host knows stays.
     let state: HostState = serde_json::from_value(call(hub, base, Method::GET, path::HOST_STATE, None).await?)
         .context("reading the cloud state")?;
+    let photos_work = says_photos(&state);
     let bin = super::account::bin().await;
     let known = if super::owner::unpinned(&hub.store) {
         // The kith-auth the account handle is written through (`account::sync`), so a test never reads the Mac's own.
@@ -559,6 +580,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         }
     };
     let held = change.is_some();
+    let photo_owner = owner.clone();
     let owner_uid = owner.as_ref().map(|o| o.user_id.clone());
     // First of all, and also while an owner change is held (it only narrows): a member who left is forgotten whole, in one
     // locked step, before anyone is un-revoked, or a paused person's lends would come back first (model `leave`, L1).
@@ -596,6 +618,11 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         s.owner_change = change;
         s.owner_from_cloud = super::owner::from_cloud(&hub.store);
     });
+    if let Some(works) = photos_work {
+        hub.cloud.photos_work.store(works, Ordering::Relaxed);
+    }
+    // The state is applied; the bytes are fetched on a task of their own, which nothing here waits for.
+    super::photos::after_pull(hub, base, state.memberships.as_deref(), photo_owner.as_ref(), held);
     if !held {
         super::account::sync(hub, owner_uid.as_deref()).await;
         sync_requests(hub, base, state.requests, owner_uid.as_deref()).await;
@@ -1493,6 +1520,7 @@ pub async fn unclaim(hub: &Hub) -> Result<()> {
     call(hub, &base, Method::POST, path::HOST_UNCLAIM, Some(&json!({}))).await?;
     tracing::info!("left the account");
     super::owner::pin(&hub.store, None)?;
+    super::photos::owner_is(hub, None);
     pull(hub, &base).await
 }
 
@@ -1511,6 +1539,7 @@ pub async fn confirm_owner(hub: &Hub, user_id: Option<&str>) -> Result<CloudStat
         return Err(Conflict("The cloud's owner changed again; check it and confirm again.").into());
     }
     super::owner::pin(&hub.store, accepted.as_ref())?;
+    super::photos::owner_is(hub, user_id);
     tracing::info!(owner = user_id, "the owner was confirmed on this computer");
     pull(hub, &base).await?;
     Ok(hub.cloud.status())

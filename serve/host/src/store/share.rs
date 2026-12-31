@@ -213,6 +213,7 @@ impl Store {
         }
         tx.execute("DELETE FROM people WHERE person_id = ?1", [person])?;
         tx.execute("DELETE FROM person_keys WHERE person_id = ?1", [person])?;
+        tx.execute("DELETE FROM person_photos WHERE person = ?1", [person])?;
         // A guest's open sign-ins (their own accounts). Each one's account at Composio is owed a delete before the row goes,
         // so nothing is forgotten while it still holds a token; one that finishes after this lands nowhere, because the
         // finish re-reads its row under the lock this runs under (`market::own_accounts::finish`).
