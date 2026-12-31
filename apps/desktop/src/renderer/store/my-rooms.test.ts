@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { rowAlert } from '../views/crew/row-alert.ts'
+import { ROOMS_AGAIN_MS } from './rooms-again.ts'
 
 registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier.startsWith('@shared/')) return nextResolve(new URL(`../../shared/${specifier.slice(8)}.ts`, import.meta.url).href, context)
@@ -27,6 +29,7 @@ async function rig(rooms: { id: string; name: string; agents: string[]; stay: nu
     hello: { grantedAgents: [{ agent: 'planner' }] }, isLoopback: false, fixedRoute: 'relay', outgoingFiles: new Map(), outgoingPlaces: new Map(),
     outgoingBudgets: new Map(), outgoingEngines: new Map(), roleHint: { cloudRole: 'member', hasToken: true },
     scheduleSave() {}, changed() {}, upsert() {}, markLocal() {}, onRosterChanged: null,
+    connection: { kind: 'connecting' }, readingViews: new Map(),
   })
   return { store, sent }
 }
@@ -153,4 +156,64 @@ test("an agent's reply author resolves from myRooms, falling back to 'A deleted 
   // A cache written before agentList (agents were names only) loads and names nobody by id.
   store.myRooms.set('room-1', { id: 'room-1', name: 'Studio', agents: ['Planner'], stay: 7 })
   assert.equal(store.authorName('bot-9'), 'A deleted bot')
+})
+
+test("a room's counts reach its row, an older host's row has none, and a first read keeps what the stream brought", async () => {
+  const rooms = [{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7, unread: 3, unreadPeople: 2 }, { id: 'room-2', name: 'Old', agents: [], stay: 1 }]
+  const { store } = await rig(rooms)
+  store.entries.set('room-1', [{ id: 'e', seq: 1, createdAt: 9 } as never])
+  await store.refreshMyRooms()
+  assert.equal(store.bots.get('room-1')?.unreadPeople, 2)
+  assert.equal('unreadPeople' in store.bots.get('room-2')!, false)
+  assert.equal(store.entries.has('room-1'), true)
+})
+
+test('mute shows at once, survives a list read in flight, and is put back when the host refuses', async () => {
+  const { store } = await rig([{ id: 'room-1', name: 'Studio', agents: [], stay: 7, muted: false } as never])
+  await store.refreshMyRooms()
+  let answer: (error?: Error) => void = () => {}
+  Object.assign(store, {
+    connection: { kind: 'online' }, heldDrop: null, muting: new Map(),
+    client: { ...store.client, myRooms: async () => [{ id: 'room-1', name: 'Studio', agents: [], stay: 7, muted: false }], muteRoom: () => new Promise<void>((ok, no) => { answer = (e) => (e ? no(e) : ok()) }) },
+  })
+  const row = store.bots.get('room-1')
+  const done = store.muteRoom('room-1', true)
+  assert.equal(store.myRooms.get('room-1')?.muted, true)
+  assert.notEqual(store.bots.get('room-1'), row, 'the row redraws')
+  await store.refreshMyRooms()
+  assert.equal(store.myRooms.get('room-1')?.muted, true)
+  answer(new Error('no'))
+  assert.equal(await done, false)
+  assert.equal(store.myRooms.get('room-1')?.muted, false)
+})
+
+test('a host that cannot mute is never asked', async () => {
+  const { store } = await rig([{ id: 'room-1', name: 'Studio', agents: [], stay: 7 }])
+  await store.refreshMyRooms()
+  assert.equal(await store.muteRoom('room-1', true), false)
+})
+
+test('older host: no unreadPeople, no muted, no muteRoom: rows as before, nothing asked of it, and no read loop', async () => {
+  const { store } = await rig([{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7, unread: 2 } as never])
+  let reads = 0
+  let marked = 0
+  Object.assign(store, {
+    connection: { kind: 'online' }, heldDrop: null, lastError: null, readingViews: new Map([['view', { botId: 'room-1', thread: null }]]),
+    client: {
+      myRooms: async () => (reads++, [{ id: 'room-1', name: 'Studio', agents: ['planner'], stay: 7, unread: 2 }]),
+      callHost: async (method: string) => (assert.equal(method, 'markRead'), marked++, {}),
+      muteRoom: async () => assert.fail('muteRoom must not be called'),
+    },
+  })
+  await store.refreshMyRooms()
+  await new Promise((r) => setTimeout(r, ROOMS_AGAIN_MS + 100))
+  const bot = store.bots.get('room-1')!
+  // The count never drops on this host: the chat is marked once per read, and marking reads nothing again.
+  assert.deepEqual([reads, marked], [1, 1])
+  assert.equal('unreadPeople' in bot, false)
+  assert.deepEqual(rowAlert({ group: true, unread: 2, unreadPeople: bot.unreadPeople, waiting: 0, muted: store.myRooms.get('room-1')?.muted === true }),
+    { count: 0, dot: true, bold: false, muted: false, label: 'Unread' })
+  assert.equal(bot.unread, 0)
+  assert.equal(await store.muteRoom('room-1', true), false)
+  assert.equal(store.lastError, null)
 })

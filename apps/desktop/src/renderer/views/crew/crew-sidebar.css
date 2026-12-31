@@ -90,8 +90,12 @@ html:not([data-platform='darwin']) .cs-profile {
 .cs-row-name.group {
   font: 600 calc(13.5px * var(--scale)) / 1.25 var(--font-ui);
 }
+.cs-row-name.group.unread {
+  font-weight: 700;
+}
 .cs-row-right {
   flex: none;
+  gap: 6px;
   margin-left: auto;
   padding-left: 6px;
   display: inline-flex;
@@ -100,11 +104,14 @@ html:not([data-platform='darwin']) .cs-profile {
   font-size: calc(11.5px * var(--scale));
   white-space: nowrap;
 }
+.cs-row-muted {
+  display: inline-flex;
+  margin-left: 2px;
+}
 .cs-unread {
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin-right: 6px;
   border-radius: 50%;
   background: var(--kith-ink);
 }

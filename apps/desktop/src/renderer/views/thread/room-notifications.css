@@ -1,0 +1,52 @@
+/* The drawing's row on the Mac: a 32 bell tile, two lines, a 34 by 20 switch. */
+.room-notify {
+  margin-top: 14px;
+}
+.room-notify .switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+.room-notify .switch-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.room-notify-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--kith-panel);
+  color: var(--kith-ink);
+}
+.room-notify-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.room-notify-text b {
+  font-weight: 600;
+  color: var(--kith-ink);
+}
+.room-notify-text small {
+  font-size: calc(12px * var(--scale));
+  color: var(--kith-muted);
+}
+.room-notify .switch-track.on {
+  background: var(--kith-ink);
+}
+.room-notify .switch-track.on .switch-knob {
+  background: var(--kith-ground);
+}
+.room-notify-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: calc(12px * var(--scale));
+}

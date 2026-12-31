@@ -75,6 +75,8 @@ export interface Bot {
   /** Every place it works in at once (its chat, threads, groups); null from a host that runs one place at a time. */
   workingLanes?: WorkingLane[] | null
   unread: number
+  /** A group's unread messages from people; absent on other rows and from a host before it. */
+  unreadPeople?: number | null
   lastMessage?: string | null
   /** The newest thread summary the viewer may see (host `lastSummary`); the row shows it when `rowShowsSummary` is on. */
   lastSummary?: string | null
@@ -156,6 +158,8 @@ export function normalizeBot(raw: Partial<Bot> & { id: string }): Bot {
     workingThread: raw.workingThread ?? null,
     workingLanes: raw.workingLanes ?? null,
     unread: raw.unread ?? 0,
+    // Absent stays absent: it is how an older host is told apart.
+    ...(raw.unreadPeople != null ? { unreadPeople: raw.unreadPeople } : {}),
     lastMessage: raw.lastMessage ?? null,
     lastSummary: raw.lastSummary ?? null,
     rowShowsSummary: raw.rowShowsSummary ?? false,

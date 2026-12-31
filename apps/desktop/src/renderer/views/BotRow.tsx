@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { avatarImage, DEFAULT_IMAGE } from '@shared/crew'
 import { botGuestTag } from '@shared/bot-guest-chat'
+import { groupCount } from '@shared/group-count'
 import { folderName, isGroup, isWorking, needsInput, type Bot } from '@shared/models'
 import { Icon } from '../components/Icon'
 import { BotAvatar, BotGuestAvatar, CountBadge, OriginTag, SkyPatch } from '../components/kith'
@@ -9,7 +10,11 @@ import { LiveBot } from '../components/Avatar'
 import { messagePreview } from '../lib/message-preview'
 import { rowLine } from '../lib/row-line'
 import type { BotStore } from '../store/bot-store'
+import { StoreContext } from '../store/context'
+import { memberPreview, shortSender } from './crew/room-preview'
+import { rowAlert } from './crew/row-alert'
 import { rowTime } from './crew/row-time'
+import { useGroupPeople } from './thread/people/people-chat'
 import { PeopleGroupAvatar } from './thread/people/PeopleGroupAvatar'
 import './crew/crew-sidebar.css'
 
@@ -17,9 +22,19 @@ const faceOf = (bot: Bot): Face => (isGroup(bot) ? 'group' : (avatarImage(bot) ?
 
 /**
  * A Crew row (the mock's Mac density): the bot at 48 with no tile, its name, the time or state at the right, one
- * status line (ink when it needs you) and the ink count of questions waiting. In the rail only the bot at 36 shows.
+ * status line (ink when it needs you) and the ink count of what is new: questions waiting, and in a group people's
+ * unread messages. In the rail only the bot at 36 shows.
  */
-export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer, members, waiting }: {
+export const BotRow = memo(function BotRow(props: RowProps) {
+  // The sidebar lists several computers: the row reads its own computer's people.
+  return (
+    <StoreContext.Provider value={props.store}>
+      <Row {...props} />
+    </StoreContext.Provider>
+  )
+})
+
+interface RowProps {
   bot: Bot
   store: BotStore
   compact: boolean
@@ -27,7 +42,12 @@ export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer,
   members: Bot[]
   /** Questions waiting on you in this chat. */
   waiting: number
-}) {
+  /** Names the element that says the marks aloud, for a button whose own label hides its content. */
+  describeId?: string
+}
+
+function Row({ bot, store, compact, usingComputer, members, waiting, describeId }: RowProps) {
+  const { people, others } = useGroupPeople(bot)
   const working = isWorking(bot) && !needsInput(bot)
   const state = working ? 'working' : 'idle'
   const count = needsInput(bot) ? Math.max(1, waiting) : waiting
@@ -39,23 +59,43 @@ export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer,
     )
   }
   const group = isGroup(bot)
+  const room = store.myRooms.get(bot.id)
+  const alert = rowAlert({
+    group,
+    unread: bot.unread,
+    unreadPeople: bot.unreadPeople,
+    waiting: count,
+    // The owner's switch is the group's `notify`; an invited person's is their own.
+    muted: room ? room.muted === true : others.length > 0 && bot.notify === false,
+  })
+  // A group whose host tells people's messages apart shows the number after the time. Every other row, and every row of
+  // an older host, keeps its layout: the dot before the time, a number in the time's place.
+  const counts = group && bot.unreadPeople != null
+  const dot = alert.dot ? <i className="cs-unread" role="img" aria-label="Unread" /> : null
   return (
     <span className="cs-row">
       <GuestBadged bot={bot} badge={16}><RowFace bot={bot} store={store} members={members} size={48} state={state} /></GuestBadged>
       <span className="cs-row-main">
         <span className="cs-row-top">
           {bot.pinned ? <Icon name="pin.fill" size={9} color="var(--kith-muted)" /> : null}
-          <span className={`cs-row-name ${group ? 'group' : ''}`}>{bot.name}</span>
+          <span className={`cs-row-name ${group ? 'group' : ''} ${alert.bold ? 'unread' : ''}`}>{bot.name}</span>
           {usingComputer ? <Icon name="cursorarrow.motionlines" size={10} color="var(--accent)" title="Using the computer" /> : null}
-          {count > 0 ? null : <span className="cs-row-right">{bot.unread > 0 ? <i className="cs-unread" aria-label="Unread" /> : null}{rightText(bot, store)}</span>}
-          {count > 0 ? <span className="cs-row-right"><CountBadge count={count} /></span> : null}
+          <span className="cs-row-right" id={describeId} aria-label={describeId ? (alert.label ?? undefined) : undefined}>
+            {counts ? null : dot}
+            {counts || alert.count === 0 ? rightText(bot, store) : null}
+            {alert.muted ? <span className="cs-row-muted" role="img" aria-label="notifications off"><Icon name="bell.slash" size={10} /></span> : null}
+            {alert.count > 0 ? <CountBadge count={alert.count} muted={alert.muted} label={alert.label ?? undefined} /> : null}
+            {counts ? dot : null}
+          </span>
         </span>
         {bot.botGuest ? <span className="cs-row-status"><OriginTag origin="bot" label={botGuestTag(bot.botGuest)} /></span> : null}
-        <span className={`cs-row-status ${count > 0 || bot.status === 'error' ? 'ink' : ''}`}>{statusLine(bot, store)}</span>
+        <span className={`cs-row-status ${count > 0 || bot.status === 'error' ? 'ink' : ''}`}>
+          {statusLine(bot, store, others.map((p) => p.name), people.length)}
+        </span>
       </span>
     </span>
   )
-})
+}
 
 /**
  * A bot-guest chat keeps its agent's face (it is that agent's chat, and the tag below says who asks); the outside bot's
@@ -105,10 +145,15 @@ function rightText(bot: Bot, store: BotStore): string {
   return rowTime(bot.lastAt)
 }
 
-/** The status line: what it needs, else its last message (also while it works). */
-function statusLine(bot: Bot, store: BotStore): string {
+/** The status line: what it needs, else its last message (also while it works), else who is in the group. */
+function statusLine(bot: Bot, store: BotStore, others: string[], people: number): string {
   // Never the host's raw activity (a tool title or a shell command): the row's right side says "working" instead.
   if (needsInput(bot)) return 'Needs your approval'
   if (bot.status === 'error') return messagePreview(bot.lastMessage ?? 'Something went wrong')
-  return messagePreview(rowLine(bot) ?? (isGroup(bot) ? `${bot.members.length} bots` : `${store.backendName(bot.backend)} · ${folderName(bot)}`))
+  if (!isGroup(bot)) return messagePreview(rowLine(bot) ?? `${store.backendName(bot.backend)} · ${folderName(bot)}`)
+  const room = store.myRooms.get(bot.id)
+  const said = room ? memberPreview(store.chat(bot.id), room) : rowLine(bot)
+  if (said != null) return messagePreview(shortSender(said, others))
+  // An invited person's room has no member bots, only the agents it names; with no `members` (an older host) nobody is counted.
+  return room ? groupCount(room.members ? people : 0, room.agents.length) : groupCount(others.length ? people : 1, bot.members.length)
 }

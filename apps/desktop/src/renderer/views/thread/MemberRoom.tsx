@@ -11,6 +11,7 @@ import { PersonRow } from './people/PersonRow'
 import { avatarImage } from '@shared/crew'
 import { BotAvatar } from '../../components/kith'
 import { roomAgentBots } from './people/room-agents'
+import { MemberRoomNotifications } from './RoomNotifications'
 import './room-people.css'
 
 const POLL_MS = 8000
@@ -64,6 +65,7 @@ export function MemberRoomInfo({ room }: { room: Bot }) {
       <Text as="div" size="footnote" tone="secondary" className="room-people-footer">
         {ownerLine(room.name, ownerNameOf(info))}
       </Text>
+      <MemberRoomNotifications room={room} />
       <button className="press bot-member-remove room-leave" onClick={() => setLeaving(true)}>Leave {room.name}</button>
       <Dialog
         open={leaving}

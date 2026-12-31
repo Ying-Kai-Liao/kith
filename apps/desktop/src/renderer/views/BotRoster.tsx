@@ -161,7 +161,7 @@ export function BotRoster({ roster, compact, onContext }: {
         lifted={held && lift !== null}
         drag={crewOrder === 'manual' ? pointerDrag({ start: (from) => liftRow(item, siblings, from), over: dragOver, drop, cancel: endDrag }) : noDrag}
       >
-        <RosterBotRow item={item} compact={compact} />
+        <RosterBotRow item={item} compact={compact} describeId={describedBy(key)} />
       </RosterRow>
     )
   }
@@ -209,8 +209,10 @@ function RosterGhost({ lift, ghost, compact }: { lift: Lift; ghost: RefObject<HT
   )
 }
 
-function RosterBotRow({ item, compact }: { item: RosterItem; compact: boolean }) {
-  return <BotRow bot={item.bot} store={item.store} compact={compact} usingComputer={item.store.screen?.agentBot === item.bot.id} members={isGroup(item.bot) ? item.store.members(item.bot) : noMembers} waiting={pendingQuestions(item.store.allEntries(item.bot.id))} />
+const describedBy = (key: string) => `roster-marks-${key}`
+
+function RosterBotRow({ item, compact, describeId }: { item: RosterItem; compact: boolean; describeId?: string }) {
+  return <BotRow describeId={describeId} bot={item.bot} store={item.store} compact={compact} usingComputer={item.store.screen?.agentBot === item.bot.id} members={isGroup(item.bot) ? item.store.members(item.bot) : noMembers} waiting={pendingQuestions(item.store.allEntries(item.bot.id))} />
 }
 
 /** One roster button: drags to reorder, and slides when the others move. */
@@ -236,6 +238,7 @@ function RosterRow({ hovered, lifted, compact, label, title, selected, dragKey, 
       ref={ref}
       className={`roster-row ${compact ? 'compact' : ''} ${hovered ? 'hovered' : ''} ${selected ? 'selected' : ''} ${lifted ? 'lifted' : ''}`}
       aria-label={label}
+      aria-describedby={compact ? undefined : describedBy(dragKey)}
       aria-current={selected || undefined}
       title={title}
       data-roster-row={dragKey}
