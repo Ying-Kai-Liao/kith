@@ -133,9 +133,9 @@ test('with people, a card runs on from its own agent\'s message and no other', (
   const at = (items: ReturnType<typeof buildChat>) => items.flatMap((i) => (i.kind === 'entry' ? [`${i.id}:${i.groupStart}`] : []))
   const entries = [
     entry('p', 'user', 1, { text: 'hi', sender: { person: 'p_ines' } }),
-    entry('a1', 'agent', 2, { text: 'Breakfast leads now.', author: 'designer' }),
+    entry('a1', 'agent', 2, { text: 'Breakfast leads now.', final: true, author: 'designer' }),
     entry('card', 'permission', 3, { title: 'Which paper?', author: 'designer' }),
-    entry('a2', 'agent', 4, { text: 'Done.', author: 'designer' }),
+    entry('a2', 'agent', 4, { text: 'Done.', final: true, author: 'designer' }),
     entry('plan', 'notice', 5, { author: 'planner', richCard: { type: 'plan', v: 1 } }),
   ]
   assert.deepEqual(at(buildChat(entries, [], true, true)), ['p:true', 'a1:true', 'card:false', 'a2:false', 'plan:true'])
@@ -145,9 +145,9 @@ test('with people, a card runs on from its own agent\'s message and no other', (
 
 test('a join or leave line starts the next message\'s run again, for an invited person too', () => {
   const entries = [
-    entry('a1', 'agent', 1, { text: 'one', author: 'designer' }),
+    entry('a1', 'agent', 1, { text: 'one', final: true, author: 'designer' }),
     entry('left', 'notice', 2, { notice: 'personLeft', person: { id: 'p_callum', name: 'Callum' }, text: 'Callum left' }),
-    entry('a2', 'agent', 3, { text: 'two', author: 'designer' }),
+    entry('a2', 'agent', 3, { text: 'two', final: true, author: 'designer' }),
   ]
   const items = buildChat(entries, [], true, true, undefined, { member: true, owner: false }).filter((i) => i.kind === 'entry')
   assert.deepEqual(items.map((i) => i.kind === 'entry' && i.groupStart), [true, true, true])
