@@ -186,6 +186,13 @@ public final class BotStore {
     public internal(set) var nameChanges = 0
     /// An invited person's rooms (`myRooms`): shown as groups, each with the stay its posts must carry.
     public internal(set) var myRooms: [String: HostContract.MyRoom] = [:]
+    /// Mutes sent and not answered yet: a list read meanwhile keeps what the switch shows.
+    @ObservationIgnored var pendingMutes: [String: Bool] = [:]
+    @ObservationIgnored var roomsRefresh: Task<Void, Never>?
+    /// Per store so a test need not wait out the pause.
+    var roomsRefreshDelay: Duration = .seconds(1)
+    /// The chat a tapped notification opened, until the room list says whether it is still the reader's.
+    @ObservationIgnored var noticeWatch: (chat: String, gone: @MainActor () -> Void)?
     /// A room that went away under an open view (id to name): it shows the one neutral closed state.
     public internal(set) var closedRooms: [String: String] = [:]
     /// Her side of a group: the agents she added to a room (by grant name, kept for this launch: the host only lets her take

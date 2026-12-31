@@ -44,7 +44,8 @@ extension AccountStore {
             members: [HostContract.MyRoomMember(name: "Rowan Pike", owner: true, you: false, photo: ownerHash),
                       HostContract.MyRoomMember(name: "Ines Duarte", owner: false, you: true, key: "p_0000000000000001", photo: inesHash),
                       HostContract.MyRoomMember(name: "Callum Alexander Reid-Fitzgerald", owner: false, you: false, key: "p_0123456789abcdef"),
-                      HostContract.MyRoomMember(name: "林美", owner: false, you: false, key: "user_ines")])
+                      HostContract.MyRoomMember(name: "林美", owner: false, you: false, key: "user_ines")],
+            muted: DemoScreens.name == "invitee-group-people-info-muted")
         if var bot = store.bots[id] {
             bot.name = "Spring menu"
             store.bots[id] = bot
@@ -70,6 +71,33 @@ extension AccountStore {
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
         showPhotoNotice(store, room: id) { from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Printed. The copies come on Saturday.", ago: -1) }
+        if DemoScreens.name == "invitee-group-people-alerts" { seedGroupAlerts(store, now: now) }
+    }
+
+    /// `invitee-group-people-alerts`: the list with every mark a row has (designer group-people 5 and 11).
+    @MainActor
+    private static func seedGroupAlerts(_ store: BotStore, now: Int64) {
+        func room(_ id: String, _ name: String, agents: [String], people: [String], said: String?, ago: Int64,
+                  unread: Int = 0, unreadPeople: Int = 0, muted: Bool = false) {
+            let members = people.enumerated().map { i, person in
+                HostContract.MyRoomMember(name: person, owner: i == 0, you: i == 1, key: i == 0 ? nil : "p_\(id)\(i)")
+            }
+            let mine = HostContract.MyRoom(id: id, name: name, agents: agents, ownerName: people.first, stay: 1, members: members,
+                                           unread: Int64(unread), unreadPeople: Int64(unreadPeople), muted: muted)
+            store.myRooms[id] = mine
+            store.bots[id] = MemberRoomLogic.bot(for: mine, lastAt: now - ago * 60_000, lastMessage: said)
+        }
+        let id = DemoScreens.inviteeGroupId
+        store.myRooms[id]?.unread = 2
+        store.myRooms[id]?.unreadPeople = 2
+        if let mine = store.myRooms[id] {
+            store.bots[id] = MemberRoomLogic.bot(for: mine, lastAt: now - 1 * 60_000, lastMessage: "Ines: @Rowan Pike can you send it?")
+        }
+        room("stall", "Market stall", agents: ["designer"], people: ["Rowan Pike", "Ines Duarte", "林書瑜"],
+             said: "林書瑜: 桌子要帶幾張？", ago: 9, unread: 5, unreadPeople: 5, muted: true)
+        room("van", "Van share", agents: [], people: ["Rowan Pike", "Ines Duarte", "歐陽明"], said: "You: I'll bring the keys.", ago: 60 * 48, muted: true)
+        room("print", "Print run", agents: ["designer"], people: ["Rowan Pike", "Ines Duarte"], said: "designer: The A5 file is in Files.", ago: 4, unread: 1)
+        room("quiet", "Saturday", agents: ["designer"], people: ["Rowan Pike", "Ines Duarte", "Callum Bright"], said: nil, ago: 30)
     }
 
     @MainActor

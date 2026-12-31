@@ -59,6 +59,11 @@ public extension HostClient {
         let _: HostContract.RoomLeft = try await call(.leaveRoom, HostContract.LeaveRoomParams(room: room))
     }
 
+    /// Turns this person's own notifications for a group off (`muted`) or on again.
+    func muteRoom(_ room: String, muted: Bool) async throws {
+        let _: Empty = try await call(.muteRoom, HostContract.MuteRoomParams(room: room, on: muted))
+    }
+
     /// `createInvite` that also adds the person to these group rooms once they accept, and binds the invite to an email or phone.
     func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String], address: String? = nil, note: String? = nil) async throws -> CreatedInvite {
         struct Body: Encodable { var name: String?; var personId: String?; var agents: [String: InviteRole]; var rooms: [String]?; var address: String?; var note: String? }

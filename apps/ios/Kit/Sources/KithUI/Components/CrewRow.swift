@@ -40,9 +40,13 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
     public var trailing: String?
     /// One sentence; nil hides the line.
     public var status: String?
-    /// Questions waiting on you; 0 shows no badge.
+    /// The number on the row: people's new messages plus questions waiting on you; 0 shows no badge.
     public var count: Int
-    /// Unread messages and nothing waiting on you: a bold name and a small dot instead of a badge.
+    /// The part of `count` that is people's messages.
+    public var messages: Int
+    /// Notifications are off: a crossed bell, a grey number and no bold name.
+    public var muted: Bool
+    /// Unread from agents and no number: a bold name and a small dot instead of a badge.
     public var unread: Bool
     public var state: BotAvatarState
     /// A bot from outside's chat: "from Grok · Sam's Rex", under the name, so it never reads as your own chat.
@@ -54,7 +58,7 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
 
     public init(id: String, shape: Shape, name: String, withPerson: String? = nil, trailing: String? = nil,
                 status: String? = nil, count: Int = 0, unread: Bool = false, state: BotAvatarState = .idle, tag: String? = nil,
-                botProvider: String? = nil, dimmed: Bool = false) {
+                botProvider: String? = nil, dimmed: Bool = false, messages: Int = 0, muted: Bool = false) {
         self.id = id
         self.shape = shape
         self.name = name
@@ -67,6 +71,17 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
         self.tag = tag
         self.botProvider = botProvider
         self.dimmed = dimmed
+        self.messages = messages
+        self.muted = muted
+    }
+
+    var showsDot: Bool { unread && count == 0 }
+    var boldName: Bool { !muted && (showsDot || messages > 0) }
+
+    var accessibilityText: String {
+        let number: String? = count <= 0 ? nil : messages > 0 ? "\(count) new message\(count == 1 ? "" : "s")" : "\(count) waiting"
+        return [name, withPerson.map { "with \($0)" }, tag, trailing, status,
+                muted ? "notifications off" : nil, number, unread && messages == 0 ? "unread" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -91,7 +106,7 @@ public struct CrewRow: View {
                     Text(model.name)
                         .kithText(isGroup ? .topBar : .agentName)
                         .foregroundStyle(Palette.ink)
-                        .fontWeight(showsDot ? .bold : nil)
+                        .fontWeight(model.boldName ? .bold : nil)
                         .lineLimit(1)
                     if let person = model.withPerson {
                         Text("with \(person)").kithText(.body).foregroundStyle(Palette.muted).lineLimit(1)
@@ -101,8 +116,11 @@ public struct CrewRow: View {
                     if let trailing = model.trailing {
                         Text(trailing).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1).fixedSize()
                     }
-                    if showsDot { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
-                    CountBadge(model.count)
+                    if model.muted {
+                        Image(systemName: "bell.slash").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.leading, 2)
+                    }
+                    if model.showsDot { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
+                    CountBadge(model.count, muted: model.muted)
                 }
                 if let tag = model.tag { OriginTag(.bot, label: tag) }
                 if let status = model.status, !status.isEmpty {
@@ -116,15 +134,9 @@ public struct CrewRow: View {
         .opacity(model.dimmed ? 0.55 : 1)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityText))
+        .accessibilityLabel(Text(model.accessibilityText))
     }
 
-    private var showsDot: Bool { model.unread && model.count == 0 }
-
-    private var accessibilityText: String {
-        [model.name, model.withPerson.map { "with \($0)" }, model.tag, model.trailing, model.status,
-         model.count > 0 ? "\(model.count) waiting" : nil, model.unread ? "unread" : nil].compactMap { $0 }.joined(separator: ", ")
-    }
 }
 
 public enum PersonInitial {
