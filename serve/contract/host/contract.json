@@ -616,9 +616,9 @@
       "mayOmit": ["key", "photo", "sky"]
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?", "photos": "bool?" },
-      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread", "photos"]
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. canMute is true from a host that has muteRoom (absent from a host before it: the app offers no mute). muted is true when they muted this group for themselves (absent otherwise): no push for its messages, answers and mentions included; unread still counts.",
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?", "photos": "bool?", "canMute": "bool?", "muted": "bool?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread", "photos", "canMute", "muted"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
@@ -1632,6 +1632,12 @@
       "who": ["member"],
       "params": { "room": "string" },
       "result": "RoomLeft"
+    },
+    "muteRoom": {
+      "doc": "Rooms with people: mutes (on) or unmutes a group room for the caller alone: no push for its messages; unread still counts. Member method because it changes only the caller's own alerts, never the room, another person or the owner (the owner mutes with the bot's notify). Needs only an open stay; leaving or being removed clears it.",
+      "who": ["member"],
+      "params": { "room": "string", "on": "bool" },
+      "result": "Empty"
     },
     "addRoomAgent": {
       "doc": "Member: adds an agent the owner gave them to a room they sit in (the owner's bot of that agent), in one step with the room's members. A repeat changes nothing. Refused for an agent not shared with them or a room they are not in. When they leave, the agents they added stay.",

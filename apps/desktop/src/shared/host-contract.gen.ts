@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '95a877672a5b3bfa4d459d33de7213887fa651904904e7f552722c3268de9da8'
+export const CONTRACT_SHA256 = 'c7b3768909f0d472f5e8d8b6f61906c83d6e8460e92c3200b80f182f14855f00'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -786,7 +786,7 @@ export interface MyRoomMember {
   sky?: number | null
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. */
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. canMute is true from a host that has muteRoom (absent from a host before it: the app offers no mute). muted is true when they muted this group for themselves (absent otherwise): no push for its messages, answers and mentions included; unread still counts. */
 export interface MyRoom {
   id: string
   name: string
@@ -798,6 +798,8 @@ export interface MyRoom {
   welcome?: Welcome | null
   unread?: number | null
   photos?: boolean | null
+  canMute?: boolean | null
+  muted?: boolean | null
 }
 
 /** The group rooms a person is in right now. */
@@ -1970,6 +1972,12 @@ export interface LeaveRoomParams {
   room: string
 }
 
+/** What `muteRoom` takes. */
+export interface MuteRoomParams {
+  room: string
+  on: boolean
+}
+
 /** What `addRoomAgent` takes. */
 export interface AddRoomAgentParams {
   room: string
@@ -2473,6 +2481,7 @@ export interface Types {
   MyRoomsParams: MyRoomsParams
   RoomPhotoParams: RoomPhotoParams
   LeaveRoomParams: LeaveRoomParams
+  MuteRoomParams: MuteRoomParams
   AddRoomAgentParams: AddRoomAgentParams
   RemoveRoomAgentParams: RemoveRoomAgentParams
   ProposeRoomInviteParams: ProposeRoomInviteParams
@@ -2613,6 +2622,7 @@ export const METHODS = {
   myRooms: { who: ['member'], params: 'MyRoomsParams', result: 'MyRooms' },
   roomPhoto: { who: ['member'], params: 'RoomPhotoParams', result: 'RoomPhoto' },
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
+  muteRoom: { who: ['member'], params: 'MuteRoomParams', result: 'Empty' },
   addRoomAgent: { who: ['member'], params: 'AddRoomAgentParams', result: 'RoomAgentChange' },
   removeRoomAgent: { who: ['member'], params: 'RemoveRoomAgentParams', result: 'RoomAgentChange' },
   proposeRoomInvite: { who: ['member'], params: 'ProposeRoomInviteParams', result: 'RoomInviteProposed' },
@@ -2734,6 +2744,7 @@ export interface Params {
   myRooms: MyRoomsParams
   roomPhoto: RoomPhotoParams
   leaveRoom: LeaveRoomParams
+  muteRoom: MuteRoomParams
   addRoomAgent: AddRoomAgentParams
   removeRoomAgent: RemoveRoomAgentParams
   proposeRoomInvite: ProposeRoomInviteParams
@@ -2854,6 +2865,7 @@ export interface Results {
   myRooms: MyRooms
   roomPhoto: RoomPhoto
   leaveRoom: RoomLeft
+  muteRoom: Empty
   addRoomAgent: RoomAgentChange
   removeRoomAgent: RoomAgentChange
   proposeRoomInvite: RoomInviteProposed
@@ -2908,7 +2920,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'setPersonName', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'connectStart', 'connectFields', 'connectCheck', 'projectPage', 'projectFiles', 'projectFileRead', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit', 'guestAccounts', 'setGuestAccounts', 'guestRoutines', 'setGuestRoutines', 'setRoomRole', 'roomRoles', 'roomRoutines', 'roomRoutineSave', 'roomRoutine', 'roomRoutineRuns'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'retrySend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'roomPhoto', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'retrySend', 'markRead', 'stop', 'registerDevice', 'unregisterDevice', 'upload', 'readUpload', 'readFile', 'catchUp', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'roomPhoto', 'leaveRoom', 'muteRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage', 'myAccounts', 'myAccountConnect', 'myAccountUse', 'myAccountDisconnect'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -3038,7 +3050,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomPhoto: { fields: { type: 'string', data: 'string' } },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?', avatar: 'AgentAvatar?' }, mayOmit: ['addedBy', 'avatar'] },
     MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool', key: 'string?', photo: 'string?', sky: 'int?' }, mayOmit: ['key', 'photo', 'sky'] },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?', photos: 'bool?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread', 'photos'] },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?', unread: 'int?', photos: 'bool?', canMute: 'bool?', muted: 'bool?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome', 'unread', 'photos', 'canMute', 'muted'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
     RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },
@@ -3197,6 +3209,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyRoomsParams: { fields: {} },
     RoomPhotoParams: { fields: { room: 'string', key: 'string?' } },
     LeaveRoomParams: { fields: { room: 'string' } },
+    MuteRoomParams: { fields: { room: 'string', on: 'bool' } },
     AddRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
     RemoveRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
     ProposeRoomInviteParams: { fields: { room: 'string', name: 'string', contact: 'string?' } },

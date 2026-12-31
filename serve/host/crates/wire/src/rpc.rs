@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "95a877672a5b3bfa4d459d33de7213887fa651904904e7f552722c3268de9da8";
+pub const CONTRACT_SHA256: &str = "c7b3768909f0d472f5e8d8b6f61906c83d6e8460e92c3200b80f182f14855f00";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1706,7 +1706,7 @@ pub struct MyRoomMember {
     pub sky: Option<i64>,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. canMute is true from a host that has muteRoom (absent from a host before it: the app offers no mute). muted is true when they muted this group for themselves (absent otherwise): no push for its messages, answers and mentions included; unread still counts.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1726,6 +1726,10 @@ pub struct MyRoom {
     pub unread: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photos: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_mute: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
 }
 
 /// The group rooms a person is in right now.
@@ -3383,6 +3387,14 @@ pub struct LeaveRoomParams {
     pub room: String,
 }
 
+/// What `muteRoom` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MuteRoomParams {
+    pub room: String,
+    pub on: bool,
+}
+
 /// What `addRoomAgent` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -3912,6 +3924,8 @@ pub mod method {
     pub const ROOM_PHOTO: &str = "roomPhoto";
     /// Rooms with people: leaves a group room they are in. Needs only an open stay, so a person whose agent was taken away can still get out.
     pub const LEAVE_ROOM: &str = "leaveRoom";
+    /// Rooms with people: mutes (on) or unmutes a group room for the caller alone: no push for its messages; unread still counts. Member method because it changes only the caller's own alerts, never the room, another person or the owner (the owner mutes with the bot's notify). Needs only an open stay; leaving or being removed clears it.
+    pub const MUTE_ROOM: &str = "muteRoom";
     /// Member: adds an agent the owner gave them to a room they sit in (the owner's bot of that agent), in one step with the room's members. A repeat changes nothing. Refused for an agent not shared with them or a room they are not in. When they leave, the agents they added stay.
     pub const ADD_ROOM_AGENT: &str = "addRoomAgent";
     /// Member: takes back an agent they added to a room. One they did not add is refused, whoever did.
@@ -4014,7 +4028,7 @@ pub mod method {
 pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::SET_PERSON_NAME, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::CONNECT_START, method::CONNECT_FIELDS, method::CONNECT_CHECK, method::PROJECT_PAGE, method::PROJECT_FILES, method::PROJECT_FILE_READ, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS, method::GUEST_ROUTINES, method::SET_GUEST_ROUTINES, method::SET_ROOM_ROLE, method::ROOM_ROLES, method::ROOM_ROUTINES, method::ROOM_ROUTINE_SAVE, method::ROOM_ROUTINE, method::ROOM_ROUTINE_RUNS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::RETRY_SEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::ROOM_PHOTO, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::RETRY_SEND, method::MARK_READ, method::STOP, method::REGISTER_DEVICE, method::UNREGISTER_DEVICE, method::UPLOAD, method::READ_UPLOAD, method::READ_FILE, method::CATCH_UP, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::ROOM_PHOTO, method::LEAVE_ROOM, method::MUTE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -4132,7 +4146,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "RoomPhoto", fields: &[("type", "string"), ("data", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?"), ("avatar", "AgentAvatar?")], may_omit: &["addedBy", "avatar"] },
         crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool"), ("key", "string?"), ("photo", "string?"), ("sky", "int?")], may_omit: &["key", "photo", "sky"] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?"), ("photos", "bool?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread", "photos"] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?"), ("photos", "bool?"), ("canMute", "bool?"), ("muted", "bool?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread", "photos", "canMute", "muted"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },
@@ -4291,6 +4305,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyRoomsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomPhotoParams", fields: &[("room", "string"), ("key", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "LeaveRoomParams", fields: &[("room", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MuteRoomParams", fields: &[("room", "string"), ("on", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "AddRoomAgentParams", fields: &[("room", "string"), ("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RemoveRoomAgentParams", fields: &[("room", "string"), ("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "ProposeRoomInviteParams", fields: &[("room", "string"), ("name", "string"), ("contact", "string?")], may_omit: &[] },
@@ -4411,6 +4426,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "myRooms", who: &["member"], params: "MyRoomsParams", result: "MyRooms" },
         crate::check::MethodSchema { name: "roomPhoto", who: &["member"], params: "RoomPhotoParams", result: "RoomPhoto" },
         crate::check::MethodSchema { name: "leaveRoom", who: &["member"], params: "LeaveRoomParams", result: "RoomLeft" },
+        crate::check::MethodSchema { name: "muteRoom", who: &["member"], params: "MuteRoomParams", result: "Empty" },
         crate::check::MethodSchema { name: "addRoomAgent", who: &["member"], params: "AddRoomAgentParams", result: "RoomAgentChange" },
         crate::check::MethodSchema { name: "removeRoomAgent", who: &["member"], params: "RemoveRoomAgentParams", result: "RoomAgentChange" },
         crate::check::MethodSchema { name: "proposeRoomInvite", who: &["member"], params: "ProposeRoomInviteParams", result: "RoomInviteProposed" },
@@ -4692,6 +4708,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "MyRoomsParams" => serde_json::from_value::<MyRoomsParams>(value).map(drop),
         "RoomPhotoParams" => serde_json::from_value::<RoomPhotoParams>(value).map(drop),
         "LeaveRoomParams" => serde_json::from_value::<LeaveRoomParams>(value).map(drop),
+        "MuteRoomParams" => serde_json::from_value::<MuteRoomParams>(value).map(drop),
         "AddRoomAgentParams" => serde_json::from_value::<AddRoomAgentParams>(value).map(drop),
         "RemoveRoomAgentParams" => serde_json::from_value::<RemoveRoomAgentParams>(value).map(drop),
         "ProposeRoomInviteParams" => serde_json::from_value::<ProposeRoomInviteParams>(value).map(drop),
