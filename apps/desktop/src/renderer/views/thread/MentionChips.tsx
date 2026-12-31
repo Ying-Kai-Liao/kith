@@ -17,7 +17,8 @@ export function useMentionKeys(draft: string, query: string, choices: readonly M
 
   /** Handles a key in the field while the list is up; returns whether it did. */
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>, composing: boolean): boolean => {
-    if (!keyed || composing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return false
+    // A held Return that confirmed a composition repeats as an ordinary one.
+    if (!keyed || composing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || (e.repeat && e.key === 'Enter')) return false
     const field = e.currentTarget
     const atEnd = field.selectionStart === field.value.length && field.selectionEnd === field.value.length
     const action = mentionKey(e.key, { index, count: shown.length, query, atEnd })

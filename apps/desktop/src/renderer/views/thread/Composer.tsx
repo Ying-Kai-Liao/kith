@@ -6,7 +6,7 @@ import { useGroupPeople } from './people/people-chat'
 import { roomAgentBots } from './people/room-agents'
 import { roomBotsOf } from './room-bots'
 import { MentionChips, useMentionKeys } from './MentionChips'
-import { mentionChoices, personMention, type MentionChoice } from './mention-list'
+import { mentionChoices, mentionQuery, personMention, type MentionChoice } from './mention-list'
 import { viewerOf } from './person-post'
 import { currentTask, sendInTask } from '@shared/tasks'
 import { threadWriterMessage } from '@shared/thread-writer'
@@ -27,7 +27,7 @@ import { StartingFolderChip, type StartingPick } from '../bots/PlaceFolderPicker
 import { pluginsFor } from '../marketplace/plugins'
 import { quotesOf, withQuote } from './reply-quote'
 import { targetsOf, useDestination } from './task-target'
-import { composerEnter } from './composer-keyboard'
+import { composerEnter, imeKey } from './composer-keyboard'
 import { CommandMenu, useCommandMenu } from './CommandMenu'
 import { TurnsChip, TurnsPopover } from './ConversationLine'
 import { clampTurns, DEFAULT_TURNS } from '@shared/conversation'
@@ -163,27 +163,21 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     return () => observer.disconnect()
   }, [])
 
-  const mentionQuery = (() => {
-    if (!bot || !isGroup(bot)) return null
-    const at = draft.lastIndexOf('@')
-    if (at < 0) return null
-    if (at > 0 && !/\s/.test(draft[at - 1]!)) return null
-    const query = draft.slice(at + 1)
-    return /\n/.test(query) || query.length > 24 ? null : query
-  })()
+  const typed = bot && isGroup(bot) ? mentionQuery(draft) : null
   const dimmed = useDimmedAgents(botId)
-  const members = mentionQuery !== null && bot ? roomMembers(store, bot) : []
-  const query = mentionQuery ?? ''
+  const members = typed && bot ? roomMembers(store, bot) : []
+  const query = typed?.query ?? ''
   // With people the row is them and the agents, newest writer first; without, the agents as they stand.
-  const suggestions: MentionChoice<Bot>[] = mentionQuery === null || !bot ? []
+  const suggestions: MentionChoice<Bot>[] = !typed || !bot ? []
     : peopled ? mentionChoices({ people, agents: members, entries: store.allEntries(botId), viewer: viewerOf(store, botId), query })
     : members.filter((m) => !query || m.name.toLowerCase().includes(query.toLowerCase())).map((agent) => ({ kind: 'agent', id: agent.id, name: agent.name, agent }))
 
   const mention = (choice: MentionChoice<Bot>) => {
-    const at = draft.lastIndexOf('@')
-    if (at < 0) return
+    if (!typed) return
+    // Picked by click mid-composition: end it first, or the input method puts its pinyin back into the new text.
+    if (composing.current) field.current?.blur()
     const written = choice.kind === 'agent' ? `@${choice.name} ` : personMention(choice.name, wakeable(store, bot!))
-    setDraft(draft.slice(0, at) + written)
+    setDraft(draft.slice(0, typed.at) + written)
     field.current?.focus()
   }
   const mentions = useMentionKeys(draft, query, suggestions, peopled, mention)
@@ -329,12 +323,12 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
                   }}
                   onKeyDown={(e) => {
                     // With the turns popover open, Up and Down step the number; Return still sends.
-                    if (turnsOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                    const typing = imeKey(composing.current, { isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })
+                    if (turnsOpen && !typing && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
                       e.preventDefault()
                       setTurns((n) => clampTurns(n + (e.key === 'ArrowUp' ? 1 : -1)))
                       return
                     }
-                    const typing = composing.current || e.nativeEvent.isComposing || e.keyCode === 229
                     if (mentions.onKey(e, typing) || menu.onKey(e, typing)) return
                     // Return sends, Shift-Return adds a line; an input method's Return picks its candidate.
                     const action = composerEnter({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat, isComposing: composing.current || e.nativeEvent.isComposing, keyCode: e.keyCode })

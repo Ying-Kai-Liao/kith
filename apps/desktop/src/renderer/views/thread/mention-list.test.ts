@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
-import { matchesName, mentionChoices, mentionKey, personMention, wakesAgent, type MentionPerson } from './mention-list.ts'
+import { matchesName, mentionChoices, mentionKey, mentionQuery, personMention, wakesAgent, type MentionPerson } from './mention-list.ts'
 
 const entry = (kind: Entry['kind'], at: number, data: Entry['data']): Entry => ({ id: `e${at}`, botId: 'g', threadId: null, seq: at, rev: 1, kind, turn: 1, data, createdAt: at, updatedAt: at })
 const person = (name: string, key: string | null, you = false, role = 'Invited by Rowan'): MentionPerson => ({ person: key, name, you, role })
@@ -45,7 +46,7 @@ test('typing keeps the start of any part of a name, whatever the case and accent
   for (const query of ['', 'in', 'DU', 'Ines Du', 'duarte']) assert.ok(matchesName('Ines Duarte', query), query)
   for (const query of ['nes', 'uarte', 'x']) assert.ok(!matchesName('Ines Duarte', query), query)
   assert.ok(matchesName('Zoë Brontë', 'zoe') && matchesName('Zoe', 'zoë') && matchesName('Maximiliane von Hohenberg-Featherstone', 'feath'))
-  assert.ok(matchesName('林書瑜', '林') && !matchesName('林書瑜', '書'))
+  assert.ok(matchesName('林書瑜', '林') && matchesName('林書瑜', '書瑜') && !matchesName('林書瑜', '书'))
   assert.ok(!matchesName('Ines Duarte', 'Ines Duarte '))
 })
 
@@ -73,4 +74,13 @@ test('arrows move, Return or Tab picks, Escape closes; the box keeps what it nee
   assert.equal(mentionKey('Enter', at({ query: 'Ines ' })), null)
   assert.deepEqual(mentionKey('Escape', at()), { kind: 'close' })
   assert.equal(mentionKey('Enter', at({ count: 0 })), null)
+})
+
+test('the cases for Chinese input both apps share', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../shared/mention-cases.json', import.meta.url), 'utf8')) as { draft: string; names: string[]; query: string | null; matches: string[] }[]
+  for (const c of cases) {
+    const found = mentionQuery(c.draft)
+    assert.equal(found?.query ?? null, c.query, c.draft)
+    assert.deepEqual(found ? c.names.filter((n) => matchesName(n, found.query)) : [], c.matches, c.draft)
+  }
 })
