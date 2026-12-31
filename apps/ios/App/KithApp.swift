@@ -427,7 +427,7 @@ private struct DebugHooks: ViewModifier {
                     // The live shot shows the provider's cards; the other keeps the on-device engine.
                     UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
                     youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions", "you-name", "you-noname", "you-name-edit", "you-name-failed", "invitee-you-noname": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
