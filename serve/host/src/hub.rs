@@ -991,7 +991,8 @@ impl Hub {
     }
 
     /// Toggles the user's `emoji` reaction on a chat message (`data.reactions`, oldest first).
-    /// A message keeps `reactions: []` once reacted to, so it never turns unread again.
+    /// An agent's message keeps `reactions: []` once reacted to, so it never turns unread again. A person's line in a
+    /// group counts whatever reactions it has, so the owner's reaction to one reads its chat or thread.
     pub fn react(&self, id: &str, emoji: &str) -> Result<Entry> {
         self.react_as(id, emoji, None)
     }
@@ -1020,7 +1021,18 @@ impl Hub {
         }
         e.data["reactions"] = json!(reactions);
         let Some(seat) = person else {
-            return self.set_entry(id, &e.data).ok_or_else(|| anyhow!("couldn't save the reaction"));
+            let saved = self.set_entry(id, &e.data).ok_or_else(|| anyhow!("couldn't save the reaction"))?;
+            // A stored reaction doesn't say who made it, so the owner's has to read as it is made.
+            if saved.kind == EntryKind::User.as_str()
+                && !saved.data["sender"]["person"].is_null()
+                && crate::chat::room_post::is_room(&self.store, &saved.bot_id)
+            {
+                let scope = saved.thread_id.as_deref().map_or(ReadScope::Chat, ReadScope::Thread);
+                if let Err(error) = self.mark_read(&saved.bot_id, scope) {
+                    tracing::warn!(%error, bot = %saved.bot_id, "couldn't mark read after a reaction");
+                }
+            }
+            return Ok(saved);
         };
         let updated = {
             let _g = self.emit_lock.locked();

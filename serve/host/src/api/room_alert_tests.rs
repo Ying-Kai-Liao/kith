@@ -11,7 +11,7 @@ use crate::LockExt;
 use crate::chat::room_people::FLAG;
 use crate::remote::members::{self, Listed};
 use crate::remote::push::{AlertKind, PUSHED, SENT, message, notify};
-use crate::store::{ConvState, EntryKind, Lane};
+use crate::store::{ConvState, EntryKind, Lane, ReadScope};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -561,4 +561,130 @@ async fn people_are_counted_apart_from_agents() {
     let v = call(&t.r, &t.sam.0, "myRooms", json!({})).await.unwrap();
     let room = &v["rooms"][0];
     assert_eq!((&room["unread"], &room["unreadPeople"]), (&json!(2), &json!(1)), "{v}");
+}
+
+impl Room {
+    /// Writes as `who` (a reply in `thread` when given) and answers the line's id.
+    async fn line_from(&self, who: &(Caller, i64), text: &str, thread: Option<&str>) -> String {
+        let b = json!({"botId": self.id, "text": text, "stay": who.1, "clientNonce": text, "threadId": thread});
+        let v = call(&self.r, &who.0, "send", b).await.unwrap();
+        v["entry"]["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn react(&self, who: &Caller, entry: &str, emoji: &str) {
+        call(&self.r, who, "react", json!({"botId": self.id, "entryId": entry, "emoji": emoji})).await.unwrap();
+    }
+
+    async fn owner_reads(&self, b: Value) {
+        let mut b = b;
+        b["botId"] = json!(self.id);
+        call(&self.r, &Caller::Local, "markRead", b).await.unwrap();
+    }
+
+    fn thread_unread(&self, root: &str) -> i64 {
+        let read_rev = self.r.hub.store.bot(&self.id).unwrap().unwrap().read_rev;
+        self.r.hub.store.unread(&self.id, read_rev, ReadScope::Thread(root))
+    }
+
+    fn agent_line(&self, text: &str) -> String {
+        let data = json!({"text": text, "final": true});
+        let lane = Lane::main(&self.id);
+        self.r.hub.store.insert_entry_from_gen(&lane, EntryKind::Agent, 1, &data, 1, self.sam.1).unwrap().id
+    }
+}
+
+#[tokio::test]
+async fn another_persons_reaction_or_reply_leaves_the_owners_unread() {
+    let t = room(true).await;
+    let tom = t.tom.as_ref().unwrap();
+    let root = t.line_from(&t.sam, "shall we", None).await;
+    t.react(&tom.0, &root, "👍").await;
+    assert_eq!(t.owner_unread(), 1, "a reaction");
+    t.line_from(tom, "yes", Some(&root)).await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (2, 1), "the line still counts beside its reply");
+    // Reading the chat doesn't read its threads.
+    t.owner_reads(json!({})).await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (1, 1));
+    t.owner_reads(json!({"all": true})).await;
+    assert_eq!(t.owner_unread(), 0);
+    t.react(&tom.0, &root, "🎉").await;
+    assert_eq!(t.owner_unread(), 0, "read stays read");
+}
+
+#[tokio::test]
+async fn a_reaction_in_a_thread_leaves_the_owners_thread_count() {
+    let t = room(true).await;
+    let tom = t.tom.as_ref().unwrap();
+    let root = t.line_from(&t.sam, "the plan", None).await;
+    t.owner_reads(json!({})).await;
+    let reply = t.line_from(tom, "one question", Some(&root)).await;
+    t.react(&t.sam.0, &reply, "👍").await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (1, 1));
+    t.owner_reads(json!({"threadId": root})).await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (0, 0));
+    t.react(&t.sam.0, &reply, "🎉").await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (0, 0));
+}
+
+#[tokio::test]
+async fn the_owners_own_reaction_reads_a_persons_line() {
+    let t = room(false).await;
+    let root = t.line_from(&t.sam, "look at this", None).await;
+    t.react(&Caller::Local, &root, "👍").await;
+    assert_eq!(t.owner_unread(), 0);
+    let reply = t.line_from(&t.sam, "and this", Some(&root)).await;
+    assert_eq!(t.thread_unread(&root), 1);
+    t.react(&Caller::Local, &reply, "👍").await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&root)), (0, 0));
+}
+
+#[tokio::test]
+async fn a_read_line_that_gets_a_reaction_inside_the_wait_pushes_the_owner_nothing() {
+    let t = room(true).await;
+    let line = t.line_from(&t.sam, "seen already", None).await;
+    t.owner_reads(json!({})).await;
+    t.react(&t.tom.as_ref().unwrap().0, &line, "👍").await;
+    settle().await;
+    assert_eq!(t.pushes_to("owner-phone"), 0, "{:?}", t.pushed());
+}
+
+/// The mute is for the group's messages: a question waiting for the person goes out by `notify`, which reads none.
+#[tokio::test]
+async fn a_muted_member_is_still_pushed_a_question_that_waits_for_them() {
+    let t = room(false).await;
+    t.mute(true).await;
+    t.owner_posts("an ordinary message").await;
+    settle().await;
+    assert_eq!(t.pushes_to("sam-phone"), 0, "{:?}", t.pushed());
+    let mut asked = t.r.hub.store.bot(&t.id).unwrap().unwrap().config;
+    asked.person = Some("sam".into());
+    notify(&t.r.hub, &asked, None, "Crew needs you", "may I?", AlertKind::NeedsInput);
+    assert_eq!(t.pushes_to("sam-phone"), 1, "{:?}", t.pushed());
+}
+
+#[tokio::test]
+async fn an_agents_line_is_still_read_by_a_reaction_or_a_reply() {
+    let t = room(false).await;
+    let (first, second) = (t.agent_line("one"), t.agent_line("two"));
+    assert_eq!(t.owner_unread(), 2);
+    // The owner's reaction takes that line alone, as before; it reads nothing else.
+    t.react(&Caller::Local, &first, "👍").await;
+    assert_eq!(t.owner_unread(), 1);
+    t.react(&t.sam.0, &second, "👍").await;
+    assert_eq!(t.owner_unread(), 0);
+    let third = t.agent_line("three");
+    t.line_from(&t.sam, "about three", Some(&third)).await;
+    assert_eq!((t.owner_unread(), t.thread_unread(&third)), (1, 1), "the reply counts, the agent's root no more");
+}
+
+#[tokio::test]
+async fn a_persons_reply_in_a_thread_is_not_counted_or_pushed_for_the_other_members() {
+    let t = room(true).await;
+    let root = t.line_from(&t.sam, "a root", None).await;
+    settle().await;
+    let tom = t.tom.as_ref().unwrap();
+    let (unread, pushes) = (t.unread_of(tom).await, t.pushes_to("tom-phone"));
+    t.line_from(&t.sam, "a reply", Some(&root)).await;
+    settle().await;
+    assert_eq!((t.unread_of(tom).await, t.pushes_to("tom-phone")), (unread, pushes));
 }
