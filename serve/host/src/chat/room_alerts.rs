@@ -109,10 +109,8 @@ async fn flush(hub: &Hub, (room, person): &Key, lines: Vec<Line>) {
                 return None;
             }
             let unread = match &seat {
-                None => {
-                    let read = e.thread_id.as_ref().and_then(|t| hub.store.kv_get(&format!("read.{t}")));
-                    e.rev > read.and_then(|v| v.parse().ok()).unwrap_or(row.read_rev)
-                }
+                // The owner is only ever queued people's lines, which are read by `seq`.
+                None => e.seq > hub.store.owner_read_seq(room, e.thread_id.as_deref()),
                 Some(seat) => {
                     let mine = e.data["sender"]["person"].as_str().is_some_and(|p| seat.ids.iter().any(|i| i == p));
                     !mine
