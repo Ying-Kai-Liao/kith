@@ -47,6 +47,11 @@ export function NameDialogs() {
   const waiting = prompt.join
   const place = useInvitePlace(waiting?.link ?? null, account.cloudURL)
 
+  const named = user?.name ? user.userId : null
+  useEffect(() => {
+    if (named) namePrompt.named(named)
+  }, [named, waiting])
+
   // Already in someone's computer and still nameless. Only the account's own name decides: the host's list lags behind
   // a save, and asking from it would ask again.
   const joinedWithout = !!user && !user.name && !prompt.isSkipped(user.userId) && join.link === null && macs.computers.some((c) => c.role === 'member')

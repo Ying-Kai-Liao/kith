@@ -20,6 +20,9 @@ export function accountName({ first, last, username }: ClerkNameFields): string 
 
 export const NAME_MAX = 100
 
+/** When saving the name failed with nothing better to say. */
+export const NAME_SAVE_FAILED = "Couldn't save your name. Check your connection and try again."
+
 /** Null when the typed name may be saved, else the sentence to show. */
 export function nameProblem(name: unknown): string | null {
   const said = typeof name === 'string' ? name.trim() : ''

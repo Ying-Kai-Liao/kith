@@ -154,6 +154,20 @@
   border-radius: var(--radius-l, 12px);
   box-shadow: var(--shadow-l);
 }
+/* Wide enough for the name to be edited in its row. */
+.web-menu:has(.web-menu-name .card-section) {
+  width: 400px;
+}
+.web-menu-name {
+  font-size: 13px;
+}
+.web-menu-name:empty {
+  display: none;
+}
+/* The menu is the panel colour the card has in dark: a line keeps the card visible. */
+.web-menu-name .card-section .card-section-rows {
+  border: 1px solid var(--border);
+}
 
 .web-main {
   flex: 1;

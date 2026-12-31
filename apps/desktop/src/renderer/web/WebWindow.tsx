@@ -20,6 +20,7 @@ import { InvitePreviewCard, useInvitePreview } from './InvitePreview'
 import { pickDoneTarget } from './invite-preview-logic'
 import { emptyAccountText, noticeFor } from './notice'
 import { NameDialogs } from '../views/account/NameDialogs'
+import { AccountMenu } from './AccountMenu'
 import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatViews'
 import { ShareOpener } from './share-open'
 import { webSession } from './session'
@@ -216,7 +217,6 @@ function MemberApp() {
   const macs = useRelayMacs(app)
   const join = useModel(inviteJoin)
   useModels([...app.stores.values()])
-  const acct = useAccount()
   const [states, setStates] = useState<Record<string, RelayState>>({})
   const [newChat, setNewChat] = useState<string | null>(null)
   const [menu, setMenu] = useState(false)
@@ -330,12 +330,7 @@ function MemberApp() {
           <button className="web-account" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="Account">
             <Icon name="person.crop.circle" size={20} />
           </button>
-          {menu ? (
-            <div className="web-menu" role="menu">
-              <p className="web-fine">{acct.user?.email ?? 'Signed in'}</p>
-              <Button kind="secondary" onClick={() => { setMenu(false); setConfirmOut(true) }}>Sign out</Button>
-            </div>
-          ) : null}
+          {menu ? <AccountMenu onSignOut={() => { setMenu(false); setConfirmOut(true) }} /> : null}
         </header>
       }
     >
