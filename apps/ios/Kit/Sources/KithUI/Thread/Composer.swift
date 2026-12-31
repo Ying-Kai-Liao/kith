@@ -520,18 +520,23 @@ struct Composer: View {
 
     /// Types the pick over the `@partial` being typed, else after what is there.
     private func pick(_ choice: MentionList.Choice) {
-        // Half-typed pinyin is committed first, so the name replaces it and nothing of it comes back.
-        Composing.commit()
+        // Read before the commit, which can change the letters the list was narrowed by.
+        let replaces = !choiceSuggestions.isEmpty
+        Composing.commit { insert(choice, replaces: replaces) }
+    }
+
+    private func insert(_ choice: MentionList.Choice, replaces: Bool) -> String {
         let typed = MentionList.insertion(choice, agents: model.mentionAgentNames(botId))
         // Before the text changes, so the tag over an invited person's box goes with it.
         if choice.isPerson, model.myRooms[botId] != nil { pinnedMember = Self.personPrefix + choice.name }
-        if !choiceSuggestions.isEmpty, let at = draft.lastIndex(where: MentionList.isSign) {
+        if replaces, let at = draft.lastIndex(where: MentionList.isSign) {
             draft = String(draft[..<at]) + typed
         } else {
             if draft.last?.isWhitespace == false { draft += " " }
             draft += typed
         }
         focused = true
+        return draft
     }
 
     private func mention(_ member: Bot) {
@@ -592,8 +597,43 @@ struct Composer: View {
 
 /// An input method's half-typed text in the box with focus.
 @MainActor enum Composing {
-    static func commit() {
-        UIApplication.shared.sendAction(#selector(UITextInput.unmarkText), to: nil, from: nil, for: nil)
+    /// Commits half-typed pinyin, then changes the text one turn later and writes it into the field as well: a SwiftUI
+    /// field that has just been composing does not show a change to its binding, and the next key puts its own letters
+    /// back over the name a person tapped.
+    static func commit(
+        _ unmark: () -> Void = {
+            UIApplication.shared.sendAction(#selector(UITextInput.unmarkText), to: nil, from: nil, for: nil)
+        },
+        show: @escaping @MainActor (String) -> Void = { text in
+            UIApplication.shared.sendAction(#selector(UIResponder.kithShow), to: nil, from: text as NSString, for: nil)
+        },
+        then change: @escaping @MainActor () -> String
+    ) {
+        unmark()
+        Task { @MainActor in show(change()) }
+    }
+
+    static func show(_ text: String, in view: UITextView) {
+        guard view.text != text else { return }
+        view.text = text
+        view.delegate?.textViewDidChange?(view)
+    }
+}
+
+extension UIResponder {
+    @objc fileprivate func kithShow(_ text: NSString) {
+        guard let view = self as? UITextView else { return }
+        Composing.show(text as String, in: view)
+    }
+}
+
+extension UIResponder {
+    @objc fileprivate func kithEndComposing() { Self.endComposing(self) }
+
+    static func endComposing(_ responder: UIResponder) {
+        guard let input = responder as? UITextInput, input.markedTextRange != nil else { return }
+        input.unmarkText()
+        if let view = responder as? UITextView { view.delegate?.textViewDidChange?(view) }
     }
 }
 

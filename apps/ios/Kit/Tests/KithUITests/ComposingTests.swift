@@ -1,6 +1,7 @@
 import SwiftUI
 import Testing
 import UIKit
+@testable import KithUI
 
 // A name tapped while an input method is composing: what the composer does (commit, then replace), on the text view a
 // SwiftUI field really uses.
@@ -32,9 +33,11 @@ private struct Field: View {
     #expect(field.markedTextRange != nil)
     await settle()
 
-    field.unmarkText()
-    await settle()
-    box.draft = "@林書瑜 "
+    // No wait between the commit and the change: that is what a tap on a name does.
+    Composing.commit({ field.unmarkText() }, show: { Composing.show($0, in: field) }) {
+        box.draft = "@林書瑜 "
+        return box.draft
+    }
     await settle()
     #expect(field.markedTextRange == nil)
     #expect(field.text == "@林書瑜 ")
