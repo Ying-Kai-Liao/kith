@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "c7b3768909f0d472f5e8d8b6f61906c83d6e8460e92c3200b80f182f14855f00";
+pub const CONTRACT_SHA256: &str = "fef829ef88267c795cba7220498ec72433486be7c6f541e5aaae49f3615a6ef0";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -982,7 +982,7 @@ pub struct BotGuestRef {
     pub owner_name: Option<String>,
 }
 
-/// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id.
+/// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id. unread counts what the owner has not read; unreadPeople, on a group only, is the part people wrote (absent on other rows and from a host before it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Bot {
@@ -1053,6 +1053,8 @@ pub struct Bot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast_mode_issue: Option<String>,
     pub unread: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread_people: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1706,7 +1708,7 @@ pub struct MyRoomMember {
     pub sky: Option<i64>,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. canMute is true from a host that has muteRoom (absent from a host before it: the app offers no mute). muted is true when they muted this group for themselves (absent otherwise): no push for its messages, answers and mentions included; unread still counts.
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. unreadPeople is the part of unread that people wrote, the owner included (absent from a host before it). muted says whether they muted this group for themselves: no push for its messages, answers and mentions included; unread still counts. Absent from a host that can't mute, so the app hides the switch.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1727,7 +1729,7 @@ pub struct MyRoom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photos: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_mute: Option<bool>,
+    pub unread_people: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
 }
@@ -4088,7 +4090,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "KithInfo", fields: &[("info", "KithCard?"), ("fetchedAt", "int"), ("error", "string?")], may_omit: &["error"] },
         crate::check::TypeSchema { name: "WorkingLane", fields: &[("chat", "string"), ("thread", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "BotGuestRef", fields: &[("botId", "string"), ("name", "string"), ("provider", "BotProvider"), ("ownerPerson", "string?"), ("ownerName", "string?")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?"), ("welcome", "Welcome?")], may_omit: &["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"] },
+        crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("unreadPeople", "int?"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?"), ("welcome", "Welcome?")], may_omit: &["unreadPeople", "labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"] },
         crate::check::TypeSchema { name: "BotAnswer", fields: &[("bot", "Bot")], may_omit: &[] },
         crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?"), ("aside", "bool?")], may_omit: &["topicId", "aside"] },
         crate::check::TypeSchema { name: "Entries", fields: &[("entries", "[Entry]"), ("folder", "json?"), ("conversation", "RoomConversation?")], may_omit: &["folder", "conversation"] },
@@ -4146,7 +4148,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "RoomPhoto", fields: &[("type", "string"), ("data", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?"), ("avatar", "AgentAvatar?")], may_omit: &["addedBy", "avatar"] },
         crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool"), ("key", "string?"), ("photo", "string?"), ("sky", "int?")], may_omit: &["key", "photo", "sky"] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?"), ("photos", "bool?"), ("canMute", "bool?"), ("muted", "bool?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread", "photos", "canMute", "muted"] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?"), ("unread", "int?"), ("photos", "bool?"), ("unreadPeople", "int?"), ("muted", "bool?")], may_omit: &["agentList", "ownerName", "members", "welcome", "unread", "photos", "unreadPeople", "muted"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },

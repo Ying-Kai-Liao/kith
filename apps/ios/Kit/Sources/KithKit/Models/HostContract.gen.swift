@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "c7b3768909f0d472f5e8d8b6f61906c83d6e8460e92c3200b80f182f14855f00"
+    public static let sha256 = "fef829ef88267c795cba7220498ec72433486be7c6f541e5aaae49f3615a6ef0"
 }
 
 extension HostContract {
@@ -641,7 +641,7 @@ extension HostContract {
         }
     }
 
-    /// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id.
+    /// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id. unread counts what the owner has not read; unreadPeople, on a group only, is the part people wrote (absent on other rows and from a host before it).
     public struct Bot: Codable, Hashable, Sendable {
         public var id: String
         public var kind: BotKind
@@ -691,13 +691,14 @@ extension HostContract {
         public var fastModeSupport: String
         public var fastModeIssue: String?
         public var unread: Int64
+        public var unreadPeople: Int64?
         public var lastMessage: String?
         public var lastSummary: String?
         public var lastAt: Int64
         public var botGuest: BotGuestRef?
         public var welcome: Welcome?
 
-        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil, welcome: Welcome? = nil) {
+        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, unreadPeople: Int64? = nil, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil, welcome: Welcome? = nil) {
             self.id = id
             self.kind = kind
             self.members = members
@@ -746,6 +747,7 @@ extension HostContract {
             self.fastModeSupport = fastModeSupport
             self.fastModeIssue = fastModeIssue
             self.unread = unread
+            self.unreadPeople = unreadPeople
             self.lastMessage = lastMessage
             self.lastSummary = lastSummary
             self.lastAt = lastAt
@@ -1588,7 +1590,7 @@ extension HostContract {
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. canMute is true from a host that has muteRoom (absent from a host before it: the app offers no mute). muted is true when they muted this group for themselves (absent otherwise): no push for its messages, answers and mentions included; unread still counts.
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. unreadPeople is the part of unread that people wrote, the owner included (absent from a host before it). muted says whether they muted this group for themselves: no push for its messages, answers and mentions included; unread still counts. Absent from a host that can't mute, so the app hides the switch.
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1600,10 +1602,10 @@ extension HostContract {
         public var welcome: Welcome?
         public var unread: Int64?
         public var photos: Bool?
-        public var canMute: Bool?
+        public var unreadPeople: Int64?
         public var muted: Bool?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil, photos: Bool? = nil, canMute: Bool? = nil, muted: Bool? = nil) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil, unread: Int64? = nil, photos: Bool? = nil, unreadPeople: Int64? = nil, muted: Bool? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
@@ -1614,7 +1616,7 @@ extension HostContract {
             self.welcome = welcome
             self.unread = unread
             self.photos = photos
-            self.canMute = canMute
+            self.unreadPeople = unreadPeople
             self.muted = muted
         }
     }
