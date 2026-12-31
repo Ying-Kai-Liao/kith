@@ -237,6 +237,7 @@ extension BotStore {
             upsert(e)
             bump(e.rev)
             noteVisibleConversations(e.botId, entry: e)
+            if !isOwner, myRooms[e.botId] != nil { roomEntryArrived() }
             // Who is in the group changed: its faces are matched against the stays.
             if isOwner, known == nil, RoomPeopleLogic.isPersonNotice(e), roomStays[e.botId] != nil {
                 Task { [weak self] in await self?.refreshRoomPeople(e.botId) }

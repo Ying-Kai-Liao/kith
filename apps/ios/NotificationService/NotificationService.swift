@@ -13,13 +13,14 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(Self.personChat(request.content, info: info))
             return
         }
+        let message = request.content.categoryIdentifier == MessagePush.category
         guard let sealed = info["sealed"] as? String,
               let computerId = info["computerId"] as? String,
               let ctx = info["ctx"] as? String,
               let alert = DeviceIdentity.openPush(sealed: sealed, computerId: computerId, contextID: ctx) else {
             Logger(subsystem: "com.yingkailiao.kith.ios", category: "NotificationService")
                 .error("Showing notification fallback: sealed content or shared key unavailable")
-            contentHandler(request.content)
+            contentHandler(message ? Self.unreadable(request.content) : request.content)
             return
         }
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
@@ -27,9 +28,48 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
         content.title = alert.title
-        content.subtitle = alert.subtitle ?? ""
+        content.subtitle = message ? "" : alert.subtitle ?? ""
         content.body = alert.body
-        contentHandler(Self.fromBot(content, alert: alert, botId: info["botId"] as? String, computerId: computerId, ctx: ctx))
+        let botId = info["botId"] as? String
+        contentHandler(message
+            ? Self.fromGroup(content, alert: alert, botId: botId, computerId: computerId, ctx: ctx)
+            : Self.fromBot(content, alert: alert, botId: botId, computerId: computerId, ctx: ctx))
+    }
+
+    private static func unreadable(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let content = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        content.body = MessagePush.unreadable
+        return content
+    }
+
+    /// The chat and every face known for it: what came with the alert, then this account's snapshot.
+    private static func faces(_ alert: PushAlert, computerId: String, ctx: String) -> [Bot] {
+        let store = SharedStore.activeContext
+        let snapshot = store.id == ctx ? store.bots.filter { $0.computerId == computerId }.map(\.bot) : []
+        return (alert.faces ?? []) + snapshot
+    }
+
+    /// A person's message: the group's picture, and the title kept as the computer wrote it ("Ines Duarte in Spring
+    /// menu"). One sender carries that whole line, so iOS adds no group name under it. Without faces the plain
+    /// notification stays.
+    private static func fromGroup(_ content: UNMutableNotificationContent, alert: PushAlert, botId: String?, computerId: String, ctx: String) -> UNNotificationContent {
+        let bots = faces(alert, computerId: computerId, ctx: ctx)
+        guard let botId, let chat = bots.first(where: { $0.id == botId }) else { return content }
+        let face = avatar(chat, members: chat.members.compactMap { id in bots.first { $0.id == id } })
+        let conversation = "\(computerId)/\(chat.id)"
+        let sender = INPerson(personHandle: INPersonHandle(value: conversation, type: .unknown), nameComponents: nil,
+                              displayName: alert.title, image: face, contactIdentifier: nil, customIdentifier: conversation)
+        let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: content.body,
+                                         speakableGroupName: nil, conversationIdentifier: conversation,
+                                         serviceName: nil, sender: sender, attachments: nil)
+        return communication(content, intent: intent)
+    }
+
+    private static func communication(_ content: UNMutableNotificationContent, intent: INSendMessageIntent) -> UNNotificationContent {
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        interaction.donate(completion: nil)
+        return (try? content.updating(from: intent)) ?? content
     }
 
     /// A person-chat push: the generic alert stays unless the sealed row (`pc`) opens with this device's box key, then it
@@ -49,9 +89,7 @@ final class NotificationService: UNNotificationServiceExtension {
     /// or (from an older host) from this account's snapshot; without either, or if the system
     /// refuses, the plain notification stays.
     private static func fromBot(_ content: UNMutableNotificationContent, alert: PushAlert, botId: String?, computerId: String, ctx: String) -> UNNotificationContent {
-        let store = SharedStore.activeContext
-        let snapshot = store.id == ctx ? store.bots.filter { $0.computerId == computerId }.map(\.bot) : []
-        let bots = (alert.faces ?? []) + snapshot
+        let bots = faces(alert, computerId: computerId, ctx: ctx)
         guard let botId, let chat = bots.first(where: { $0.id == botId }) else { return content }
         let members = chat.members.compactMap { id in bots.first { $0.id == id } }
         let conversation = "\(computerId)/\(chat.id)"
@@ -71,10 +109,7 @@ final class NotificationService: UNNotificationServiceExtension {
                                          speakableGroupName: nil, conversationIdentifier: conversation,
                                          serviceName: nil, sender: person(chat, computerId: computerId, image: avatar(chat, members: members)), attachments: nil)
         }
-        let interaction = INInteraction(intent: intent, response: nil)
-        interaction.direction = .incoming
-        interaction.donate(completion: nil)
-        return (try? content.updating(from: intent)) ?? content
+        return communication(content, intent: intent)
     }
 
     private static func person(_ bot: Bot, computerId: String, image: INImage?) -> INPerson {

@@ -132,7 +132,8 @@ public struct NameStepView: View {
 }
 
 /// `.primary` with this sheet's semibold label, dimmed once, to 35%, as a whole while it can't be pressed (designer spec).
-private struct NameStepButtonStyle: ButtonStyle {
+/// `YourNameSheet` wears it too.
+struct NameStepButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
