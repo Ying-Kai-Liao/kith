@@ -40,10 +40,10 @@ public enum MessageLinks {
         return out
     }
 
-    /// Whether a link written some other way (Markdown's `[words](address)`) may be one: a web address, behind words a
-    /// reader can see.
+    /// Whether a link written some other way (Markdown's `[words](address)`) may be one: a web or mail address, behind
+    /// words a reader can see. Mail only this way: `find` leaves a bare address as text.
     public static func allowed(_ url: URL, label: String) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" || scheme == "mailto" else { return false }
         return label.unicodeScalars.contains { scalar in
             !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
                 && scalar.properties.generalCategory != .control

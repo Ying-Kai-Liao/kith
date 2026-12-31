@@ -627,16 +627,6 @@ extension UIResponder {
     }
 }
 
-extension UIResponder {
-    @objc fileprivate func kithEndComposing() { Self.endComposing(self) }
-
-    static func endComposing(_ responder: UIResponder) {
-        guard let input = responder as? UITextInput, input.markedTextRange != nil else { return }
-        input.unmarkText()
-        if let view = responder as? UITextView { view.delegate?.textViewDidChange?(view) }
-    }
-}
-
 /// How a chip writes its name: in a group with people, a person's in Inter and an agent's in Nunito.
 private enum SuggestionStyle { case plain, person, agent }
 

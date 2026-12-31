@@ -89,10 +89,12 @@ private func starts(_ items: [ChatItem]) -> [String: Bool] {
         return text.runs[\.link].compactMap { url, range in url.map { "\(String(text[range].characters)) -> \($0.absoluteString)" } }
     }
     #expect(links("See [their print guide](https://a.example/g).") == ["their print guide -> https://a.example/g"])
+    #expect(links("[m](mailto:a@b.example)") == ["m -> mailto:a@b.example"])
+    #expect(links("[a@b.example](mailto:a@b.example)") == ["a@b.example -> mailto:a@b.example"])
     #expect(links("At https://a.example/x. Or www.b.example, mail c@d.example") ==
         ["https://a.example/x -> https://a.example/x", "www.b.example -> https://www.b.example"])
     for none in ["[go](javascript:alert(1))", "[f](file:///etc/passwd)", "[\u{200B}](https://a.example)", "`https://a.example`",
-                 "[m](mailto:a@b.example)"] {
+                 "<a@b.example>", "mailto:a@b.example"] {
         #expect(links(none).isEmpty, "\(none)")
     }
     // The words show where an address is written as the words of another.

@@ -34,9 +34,10 @@ private let cases: [Case] = {
 @Test func aWrittenLinkNeedsAWebSchemeAndWordsToSee() {
     let web = URL(string: "https://northgate.example")!
     #expect(MessageLinks.allowed(web, label: "their print guide"))
+    #expect(MessageLinks.allowed(URL(string: "mailto:a@b.example")!, label: "write to us"))
     #expect(!MessageLinks.allowed(web, label: " \u{200B}\u{2060}"))
     #expect(!MessageLinks.allowed(web, label: ""))
-    for other in ["javascript:alert(1)", "file:///etc/passwd", "mailto:a@b.example", "kith://join/x", "tel:123", "/relative"] {
+    for other in ["javascript:alert(1)", "file:///etc/passwd", "kith://join/x", "tel:123", "/relative"] {
         #expect(!MessageLinks.allowed(URL(string: other)!, label: "words"), "\(other)")
     }
 }

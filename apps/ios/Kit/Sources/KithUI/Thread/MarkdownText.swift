@@ -32,7 +32,7 @@ public struct MarkdownText: View, Equatable {
     private static func parseInline(_ s: String) -> AttributedString {
         guard var text = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         else { return AttributedString(s) }
-        link(&text)
+        link(&text, source: s)
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Palette.text.opacity(0.08)
         }
@@ -41,14 +41,16 @@ public struct MarkdownText: View, Equatable {
 }
 
 extension MarkdownText {
-    /// Only web links stay (`MessageLinks`), never behind words nobody can see. An address written bare, which the parser
-    /// may link by rules of its own, is linked by the rule the person's messages follow.
-    static func link(_ text: inout AttributedString) {
+    /// Only web and written mail links stay (`MessageLinks`), never behind words nobody can see. An address written bare,
+    /// which the parser may link by rules of its own, is linked by the rule the person's messages follow.
+    static func link(_ text: inout AttributedString, source: String) {
         for (url, range) in Array(text.runs[\.link]) {
             guard let url else { continue }
             let label = String(text[range].characters)
             let start = label.lowercased()
-            let bare = start.hasPrefix("http://") || start.hasPrefix("https://") || start.hasPrefix("www.")
+            // A mail address the parser linked itself reads like one written as its own words: only the source tells.
+            let bare = start.hasPrefix("http://") || start.hasPrefix("https://") || start.hasPrefix("www.") || start.hasPrefix("mailto:")
+                || (url.absoluteString.lowercased() == "mailto:" + start && !source.contains("[\(label)]("))
             if bare || !MessageLinks.allowed(url, label: label) { text[range].link = nil }
         }
         let plain = String(text.characters)
