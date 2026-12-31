@@ -70,8 +70,12 @@ async fn she_is_told_who_sits_in_the_room_by_name_and_nothing_else_of_them() {
     assert_eq!(names, ["Kai", "Ann", "Sam"]);
     for m in two["members"].as_array().unwrap() {
         let keys: std::collections::BTreeSet<_> = m.as_object().unwrap().keys().cloned().collect();
-        let want: &[&str] =
-            if m["owner"] == true { &["name", "owner", "you"] } else { &["key", "name", "owner", "you"] };
+        // Ann's list replaced Sam's membership in the cloud's, so no account of his is known here: no `sky`.
+        let want: &[&str] = match m["name"].as_str().unwrap() {
+            "Kai" => &["name", "owner", "you"],
+            "Ann" => &["key", "name", "owner", "sky", "you"],
+            _ => &["key", "name", "owner", "you"],
+        };
         assert_eq!(keys, want.iter().map(|k| (*k).to_owned()).collect(), "{m}");
     }
     assert_eq!(two["members"][1]["you"], false, "Ann is not her");

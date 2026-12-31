@@ -131,7 +131,7 @@ async fn a_post_is_stamped_with_the_gen_at_its_append_and_a_repeat_writes_one_li
     assert_eq!(r.hub.store.origin_gen(id), Some(joined), "the room's gen at the append");
     // The sender as the room has them: their key, never their id or the owner's name for them.
     let key = r.hub.store.person_key(&["sam".to_owned()]);
-    assert_eq!(first["entry"]["data"]["sender"], json!({"person": key, "name": "A guest"}));
+    assert_eq!(first["entry"]["data"]["sender"], json!({"person": key, "name": "A guest", "sky": 6}));
     // Who prompted is the owner's to see: the person's own copy has none, the owner's says `person`.
     assert!(first["entry"]["data"]["prompter"].is_null(), "{first}");
     let stored = r.hub.store.entry(first["entry"]["id"].as_str().unwrap()).unwrap();
@@ -419,16 +419,24 @@ async fn my_rooms_names_the_granted_agents_by_id_and_shows_nothing_else_of_a_bot
     r.hub.update_bot(&json!({"id": house, "name": "Housekeeper"})).unwrap();
     let mine = call(&r, &phone, "myRooms", json!({})).await.unwrap();
     let shown = &mine["rooms"][0];
-    assert_eq!(shown["agentList"], json!([{"id": house, "name": "Housekeeper"}]));
+    let avatar = shown["agentList"][0]["avatar"].clone();
+    assert_eq!(shown["agentList"], json!([{"id": house, "name": "Housekeeper", "avatar": avatar}]));
+    let mut fields: Vec<&str> = avatar.as_object().unwrap().keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["color", "shape", "source"]);
     assert_eq!(shown["agents"], json!(["Housekeeper"]));
     for key in shown.as_object().unwrap().keys() {
         assert!(
-            ["agentList", "agents", "id", "members", "name", "ownerName", "stay", "unread", "welcome"]
+            ["agentList", "agents", "id", "members", "name", "ownerName", "photos", "stay", "unread", "welcome"]
                 .contains(&key.as_str()),
             "unexpected field {key}"
         );
     }
-    assert_eq!(shown["agentList"][0].as_object().unwrap().len(), 2, "an agent is its id and name, nothing else");
+    assert_eq!(
+        shown["agentList"][0].as_object().unwrap().len(),
+        3,
+        "an agent is its id, name and picture, nothing else"
+    );
     assert_eq!(shown["ownerName"], "Kai", "the owner's name in kith-auth");
     // The hub keeps the answer: a rename shows once the kept name is old, so a second call still says Kai.
     r.auth(&["person", "kai", "name=Kay"]);

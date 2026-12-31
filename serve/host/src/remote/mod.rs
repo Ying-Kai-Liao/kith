@@ -16,6 +16,7 @@ pub mod owner;
 pub mod peer_asks;
 pub mod peers;
 pub mod person_chat;
+pub mod photos;
 pub mod push;
 #[cfg(test)]
 mod push_recipient_tests;

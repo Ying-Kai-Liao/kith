@@ -29,6 +29,7 @@ pub fn leaks(message: &str) -> bool {
 pub fn sentence(method: &str) -> &'static str {
     match method {
         "removeConnector" => "Couldn't remove the connector.",
+        "roomPhoto" => "Couldn't get that photo.",
         "setPersonAccess" | "enforcePersonAccess" => "Couldn't change access.",
         "setPersonName" => "Couldn't change the name.",
         "revokePerson" => "Couldn't remove access.",

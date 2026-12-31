@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 41;
+pub(super) const SCHEMA: i64 = 42;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -56,6 +56,7 @@ pub(super) const SCHEMA: i64 = 41;
 /// 40: group routines (`room_routines`, `room_routine_runs`, designs/2026-12-23-group-routines): a room's scheduled task for one
 /// of its roles, and each slot it fired. Here, never in an agent's jobs.json, so no older reader can run one as the owner.
 /// 41: a person's account name (`people.account_name`) and the key people in a room know them by (`person_keys`).
+/// 42: the profile photos this computer keeps (`person_photos`, see `store::photos`).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -120,7 +121,8 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_38(c)?;
     migrate_39(c)?;
     migrate_40(c)?;
-    migrate_41(c)
+    migrate_41(c)?;
+    migrate_42(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -142,6 +144,18 @@ fn migrate_40(c: &Connection) -> Result<()> {
             detail TEXT, owed_tell INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, UNIQUE(routine, slot));
          CREATE INDEX IF NOT EXISTS room_routine_runs_state ON room_routine_runs(state);
          INSERT INTO kv(k, v) VALUES('schema', '40') ON CONFLICT(k) DO UPDATE SET v = '40';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 42: photos (see [`migrate`]). A table of its own, so an older host opening this store reads as before.
+fn migrate_42(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS person_photos(
+            person TEXT PRIMARY KEY, account TEXT, hash TEXT NOT NULL, type TEXT, data BLOB);
+         INSERT INTO kv(k, v) VALUES('schema', '42') ON CONFLICT(k) DO UPDATE SET v = '42';
          COMMIT;",
     )?;
     Ok(())
@@ -1202,6 +1216,22 @@ mod tests {
             })
             .unwrap();
         assert_eq!(row, (0, 1, None, None));
+    }
+
+    #[test]
+    fn schema_forty_two_adds_an_empty_photo_table_to_a_store_at_41() {
+        let dir = std::env::temp_dir().join(format!("kith-schema42-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        drop(Store::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("DROP TABLE person_photos; UPDATE kv SET v = '41' WHERE k = 'schema';").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some(SCHEMA.to_string().as_str()));
+        assert!(s.photo_people().is_empty() && s.photo_wanted().is_empty(), "the table is there and empty");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

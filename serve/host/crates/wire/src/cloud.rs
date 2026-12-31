@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe";
+pub const CONTRACT_SHA256: &str = "23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -957,7 +957,7 @@ pub struct InviteSealed {
     pub ct: String,
 }
 
-/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
+/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. photos is set by the computer that made the invite, and is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitePreviewContent {
@@ -968,6 +968,8 @@ pub struct InvitePreviewContent {
     pub note: Option<String>,
     pub expires_at: i64,
     pub items: Vec<InvitePreviewLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photos: Option<bool>,
 }
 
 /// One thing the person is invited to: its name and a one-line description of what it does for them.

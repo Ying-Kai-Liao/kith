@@ -696,6 +696,7 @@ fn nothing_to_check(m: &str) -> bool {
             | "setBotLimits"
             // The room methods of a person: each room is judged inside (`chat::room_post`), by the live stay and grant.
             | "myRooms"
+            | "roomPhoto"
             | "leaveRoom"
             | "addRoomAgent"
             | "removeRoomAgent"
@@ -1595,6 +1596,7 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "agentRules",
         // The room methods of a person: a bot guest reads a room by its own door, never theirs.
         "myRooms",
+        "roomPhoto",
         "leaveRoom",
         "addRoomAgent",
         "removeRoomAgent",
