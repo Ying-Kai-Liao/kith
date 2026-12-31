@@ -132,6 +132,12 @@ fn shown_data(store: &Store, kind: &str, data: &Value, viewer: &str) -> Value {
         let name = names::shown_name(store, &ids, data["sender"]["name"].as_str().unwrap_or_default(), View::Room);
         out.insert("sender".to_owned(), json!({"person": store.person_key(&ids), "name": name}));
     }
+    // A bot's line says whose it is: their key too.
+    if let Some(owner) = data["sender"]["owner"].as_str()
+        && let Some(sender) = out.get_mut("sender")
+    {
+        sender["owner"] = store.person_key(&[owner.to_owned()]).into();
+    }
     if let Some(files) =
         data.get("attachments").map(shown_attachments).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
     {

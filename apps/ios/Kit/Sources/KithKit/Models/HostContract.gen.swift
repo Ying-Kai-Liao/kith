@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "7c12928db44e2edeeb2aee52432e656e9a058fc3d1110c041262c747aa072701"
+    public static let sha256 = "95a877672a5b3bfa4d459d33de7213887fa651904904e7f552722c3268de9da8"
 }
 
 extension HostContract {
@@ -624,7 +624,7 @@ extension HostContract {
         }
     }
 
-    /// The outside bot behind a bot guest's chat.
+    /// The outside bot behind a bot guest's chat. ownerPerson is absent or null for the computer owner's own bot. The computer's owner gets the person's id and the name the owner is shown for them; anyone else gets the person's key (RoomPersonName.key) and account name, else "A guest".
     public struct BotGuestRef: Codable, Hashable, Sendable {
         public var botId: String
         public var name: String
@@ -641,7 +641,7 @@ extension HostContract {
         }
     }
 
-    /// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent.
+    /// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id.
     public struct Bot: Codable, Hashable, Sendable {
         public var id: String
         public var kind: BotKind
@@ -1142,7 +1142,7 @@ extension HostContract {
         }
     }
 
-    /// A bot guest. personId and conversations are the computer owner's.
+    /// A bot guest. personId and conversations are the computer owner's. ownerPerson and ownerName are as in BotGuestRef.
     public struct BotGuest: Codable, Hashable, Sendable {
         public var botId: String
         public var name: String

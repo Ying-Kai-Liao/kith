@@ -86,8 +86,13 @@ fn is_piece(edge: &Edge, piece: &Value) -> bool {
 
 /// What the owner's card adds for an edge: a line of text, the options to put before its No, and what they grant
 /// (kept on the entry as `edge`). `always`: offer "Always for <person>" (an escape card has its own; a door has none).
-pub async fn extras(person: &str, name: &str, agent: &str, edge: &Edge, always: bool) -> Extra {
+/// Written once with each of `names`: the owner's copy and the person's own (`person_copy`).
+pub async fn extras(person: &str, names: [&str; 2], agent: &str, edge: &Edge, always: bool) -> [Extra; 2] {
     let job = job_of(agent, person, edge).await;
+    names.map(|name| worded(job.as_ref(), name, agent, edge, always))
+}
+
+fn worded(job: Option<&Value>, name: &str, agent: &str, edge: &Edge, always: bool) -> Extra {
     let mut text = String::new();
     let mut options = Vec::new();
     if always && !matches!(edge, Edge::Door(_)) {
@@ -136,19 +141,22 @@ pub fn acp_tool<'a>(tool: &'a Value, title: &'a str) -> &'a str {
 }
 
 /// What a bot chat's card for an edge the owner is asked about adds: its options go before the No in `options`, and
-/// the line of text and what they keep come back. None when the ask is not an edge.
+/// the line of text and what they keep come back, then the person's own line and copy of the options (`person_copy`).
+/// `names`: the owner's name for the person, then theirs. None when the ask is not an edge.
 pub async fn for_acp(
     person: &str,
-    name: &str,
+    names: [&str; 2],
     agent: &str,
     tool: &str,
     input: &Value,
     options: &mut Vec<Value>,
-) -> Option<(String, Value)> {
+) -> Option<((String, Value), (String, Vec<Value>))> {
     let edge = of(tool, input, "")?;
-    let (text, more, kept) = extras(person, name, agent, &edge, true).await;
+    let [(text, more, kept), (their_text, their_more, _)] = extras(person, names, agent, &edge, true).await;
+    let mut theirs = options.clone();
     insert(options, more);
-    Some((text, kept))
+    insert(&mut theirs, their_more);
+    Some(((text, kept), (their_text, theirs)))
 }
 
 /// The option a bot chat's agent is sent for the answer `chosen` to its card. The host's "always" and job options are

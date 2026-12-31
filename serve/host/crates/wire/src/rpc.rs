@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "7c12928db44e2edeeb2aee52432e656e9a058fc3d1110c041262c747aa072701";
+pub const CONTRACT_SHA256: &str = "95a877672a5b3bfa4d459d33de7213887fa651904904e7f552722c3268de9da8";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -969,7 +969,7 @@ pub struct WorkingLane {
     pub thread: Option<String>,
 }
 
-/// The outside bot behind a bot guest's chat.
+/// The outside bot behind a bot guest's chat. ownerPerson is absent or null for the computer owner's own bot. The computer's owner gets the person's id and the name the owner is shown for them; anyone else gets the person's key (RoomPersonName.key) and account name, else "A guest".
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BotGuestRef {
@@ -982,7 +982,7 @@ pub struct BotGuestRef {
     pub owner_name: Option<String>,
 }
 
-/// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent.
+/// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Bot {
@@ -1366,7 +1366,7 @@ pub struct BotLimits {
     pub wake_profile: Option<String>,
 }
 
-/// A bot guest. personId and conversations are the computer owner's.
+/// A bot guest. personId and conversations are the computer owner's. ownerPerson and ownerName are as in BotGuestRef.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BotGuest {
