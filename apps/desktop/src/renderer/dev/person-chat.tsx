@@ -1,4 +1,4 @@
-// Dev-only: the web client's one-to-one chat with its drawn faces (`/person-chat.html`). Invented people, no cloud.
+// Dev-only: the web client's one-to-one chat with its drawn faces and two web links (`/person-chat.html`). Invented people, no cloud.
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
 import '../web/web.css'
@@ -9,7 +9,7 @@ import { PeopleSection, PersonChatView } from '../web/PersonChatViews'
 const contacts = [['user_callum', 'Callum Bright'], ['user_ines', 'Ines Duarte'], ['user_sam', '林書瑜']].map(([userId, name], i) => ({ contactId: `c${i}`, other: { userId, name }, role: 'contact', epoch: 1, base: 0, live: true }))
 const at = Date.now() - 600_000
 const item = (msgId: string, mine: boolean, text: string) => ({ msgId, contactId: 'c0', epoch: 1, mine, text, ts: at + Number(msgId) * 60_000, state: 'ok' })
-const thread = [item('1', false, 'The printer needs the file by four.'), item('2', true, 'Sending it now.')]
+const thread = [item('1', false, 'The printer needs the file by four.'), item('2', true, 'Sending it now.'), item('3', false, 'This is the paper: https://northgateprint.example/a5.'), item('4', true, 'Ordered. www.northgateprint.example')]
 
 class Fake extends Observable {
   visible = true

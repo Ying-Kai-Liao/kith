@@ -24,10 +24,12 @@ export function PersonLine({ entry }: { entry: Entry }) {
   const names = usePersonNames(entry.botId)
   const faces = useGroupFaces(store, store.bots.get(entry.botId))
   const said = entry.data.person
+  // An invited person reads the same lines without the owner's note about when agents answer.
+  const member = store.myRooms.has(entry.botId)
   const id = said && typeof said === 'object' ? (said.id ?? null) : null
   const name = id && said && typeof said === 'object' ? personName(id, said.name, names) : null
-  const lines = joinLines(entry, isFirstJoin(store.allEntries(entry.botId), entry), (i, sent) => personName(i, sent, names))
-  const ref = id ? faces.face(entry.botId, id) : null
+  const lines = joinLines(entry, !member && isFirstJoin(store.allEntries(entry.botId), entry), (i, sent) => personName(i, sent, names))
+  const ref = id ? faces.face(entry.botId, id, said && typeof said === 'object' ? said.sky : undefined) : null
   const bold = name && lines[0]!.startsWith(name) ? name : null
   return (
     <div className="person-line">

@@ -8,6 +8,7 @@ import type { BotStore } from '../../store/bot-store'
 import { relativeTime } from './chat-items'
 import { AttachmentList } from './Attachments'
 import { MarkdownText } from './Markdown'
+import { linked } from './Links'
 import { personName } from '@shared/person-name'
 import { prompterWords } from './others-run'
 import { viewerOf } from './person-post'
@@ -64,7 +65,7 @@ function RoomRowView({ store, row, more }: { store: BotStore; row: RoomRow; more
     case 'kai':
       return (
         <>
-          {row.text ? <div className="room-kai"><span>{row.text}</span></div> : null}
+          {row.text ? <div className="room-kai"><span>{linked(row.text)}</span></div> : null}
           {row.attachments ? <AttachmentList attachments={row.attachments} botId={row.botId!} /> : null}
         </>
       )

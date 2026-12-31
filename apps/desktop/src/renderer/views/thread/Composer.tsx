@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { isGroup, isWorkingIn, normalizeBot, type Bot } from '@shared/models'
+import { isGroup, isWorkingIn, type Bot } from '@shared/models'
 import type { BotStore } from '../../store/bot-store'
 import { defaultFolderOf } from '@shared/place-folders'
-import { roomAgentNames } from '@shared/room-people'
 import { useGroupPeople } from './people/people-chat'
+import { roomAgentBots } from './people/room-agents'
+import { roomBotsOf } from './room-bots'
+import { MentionChips, useMentionKeys } from './MentionChips'
+import { mentionChoices, personMention, type MentionChoice } from './mention-list'
+import { viewerOf } from './person-post'
 import { currentTask, sendInTask } from '@shared/tasks'
 import { threadWriterMessage } from '@shared/thread-writer'
 import { useDimmedAgents } from './room-facts'
@@ -56,7 +60,13 @@ export function Composer({ botId, onCall, onInterrupt, liveLine = false, fresh }
 /** A group's bots, or for an invited person's room the agents it names (they have no bots of their own to mention). */
 function roomMembers(store: BotStore, bot: Bot): Bot[] {
   const room = store.myRooms.get(bot.id)
-  return room ? roomAgentNames(room).map((name) => normalizeBot({ id: `room-agent:${name}`, name })) : store.members(bot)
+  return room ? roomAgentBots(room) : store.members(bot)
+}
+
+/** Every name in the group that a written "@" could start: its agents, and for the owner any outside bot in it. */
+function wakeable(store: BotStore, bot: Bot): string[] {
+  const outside = store.myRooms.has(bot.id) ? [] : roomBotsOf(store, bot)
+  return [...roomMembers(store, bot), ...outside].map((m) => m.name)
 }
 
 function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
@@ -109,9 +119,10 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const steerId = followUp && bot.status === 'working' && isWorkingIn(bot, botId, goesOn?.id ?? null)
     ? correctionTarget(store.allEntries(botId), goesOn?.id ?? null) : null
   const canMention = inGroup || store.myRooms.has(botId)
-  const peopled = useGroupPeople(bot).others.length > 0
+  const { people, others } = useGroupPeople(bot)
+  const peopled = others.length > 0
 
-  const placeholder = fresh ? `Message ${bot?.name ?? 'agent'}…` : store.myRooms.has(botId) || peopled ? 'Message, or @ an agent' : bot && isGroup(bot) ? 'Message everyone · @ to ask one bot' : startsNew ? `Tell ${bot?.name ?? ''}…` : working ? `Queue a message for ${bot?.name ?? ''}` : `Tell ${bot?.name ?? ''}…`
+  const placeholder = fresh ? `Message ${bot?.name ?? 'agent'}…` : store.myRooms.has(botId) || peopled ? 'Message, or @ a name' : bot && isGroup(bot) ? 'Message everyone · @ to ask one bot' : startsNew ? `Tell ${bot?.name ?? ''}…` : working ? `Queue a message for ${bot?.name ?? ''}` : `Tell ${bot?.name ?? ''}…`
 
   // A routine's "Try it" fills the box.
   const routineDraft = fresh ? undefined : store.routineDrafts.get(botId)
@@ -161,15 +172,21 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
     return /\n/.test(query) || query.length > 24 ? null : query
   })()
   const dimmed = useDimmedAgents(botId)
-  const suggestions: Bot[] =
-    mentionQuery !== null && bot ? roomMembers(store, bot).filter((m) => !mentionQuery || m.name.toLowerCase().includes(mentionQuery.toLowerCase())) : []
+  const members = mentionQuery !== null && bot ? roomMembers(store, bot) : []
+  const query = mentionQuery ?? ''
+  // With people the row is them and the agents, newest writer first; without, the agents as they stand.
+  const suggestions: MentionChoice<Bot>[] = mentionQuery === null || !bot ? []
+    : peopled ? mentionChoices({ people, agents: members, entries: store.allEntries(botId), viewer: viewerOf(store, botId), query })
+    : members.filter((m) => !query || m.name.toLowerCase().includes(query.toLowerCase())).map((agent) => ({ kind: 'agent', id: agent.id, name: agent.name, agent }))
 
-  const mention = (member: Bot) => {
+  const mention = (choice: MentionChoice<Bot>) => {
     const at = draft.lastIndexOf('@')
     if (at < 0) return
-    setDraft(`${draft.slice(0, at)}@${member.name} `)
+    const written = choice.kind === 'agent' ? `@${choice.name} ` : personMention(choice.name, wakeable(store, bot!))
+    setDraft(draft.slice(0, at) + written)
     field.current?.focus()
   }
+  const mentions = useMentionKeys(draft, query, suggestions, peopled, mention)
 
   // Not in a group: each member has its own skills.
   const skillsShown = !!bot && !isGroup(bot)
@@ -252,16 +269,8 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
         field.current?.focus()
       }} />}
       <VStack>
-        <ComposerReveal open={suggestions.length > 0}>
-          <div className="mentions">
-            {suggestions.map((m) => (
-              <button key={m.id} className={`press mention ${m.hqAgent && dimmed.has(m.hqAgent) ? 'dimmed' : ''}`} onClick={() => mention(m)}>
-                <BotAvatar bot={m} size={18} animated={false} />
-                <Text size="subheadline" tone="text">{m.name}</Text>
-                {m.hqAgent && dimmed.has(m.hqAgent) ? <Text size="footnote" tone="secondary">won't answer here</Text> : null}
-              </button>
-            ))}
-          </div>
+        <ComposerReveal open={mentions.shown.length > 0}>
+          <MentionChips botId={botId} choices={mentions.shown} index={mentions.index} peopled={peopled} dimmed={dimmed} pick={mention} />
         </ComposerReveal>
         <div
           className="composer"
@@ -325,7 +334,8 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
                       setTurns((n) => clampTurns(n + (e.key === 'ArrowUp' ? 1 : -1)))
                       return
                     }
-                    if (menu.onKey(e, composing.current || e.nativeEvent.isComposing || e.keyCode === 229)) return
+                    const typing = composing.current || e.nativeEvent.isComposing || e.keyCode === 229
+                    if (mentions.onKey(e, typing) || menu.onKey(e, typing)) return
                     // Return sends, Shift-Return adds a line; an input method's Return picks its candidate.
                     const action = composerEnter({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat, isComposing: composing.current || e.nativeEvent.isComposing, keyCode: e.keyCode })
                     if (e.key === 'Enter' && e.repeat && !e.shiftKey && !e.altKey) e.preventDefault()
@@ -365,7 +375,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
                     <span>@ {bot.name}</span><Icon name="chevron.down" size={9} />
                   </DropdownMenu>
                 ) : null}
-                {canMention ? <button className="chat-choice" title="Mention a member" onClick={() => {
+                {canMention ? <button className="chat-choice" title={peopled ? 'Mention' : 'Mention a member'} onClick={() => {
                   setDraft(draft + (draft && !/\s$/.test(draft) ? ' @' : '@'))
                   field.current?.focus()
                 }}>@</button> : null}

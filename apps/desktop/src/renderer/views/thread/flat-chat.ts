@@ -1,5 +1,6 @@
 import { endLine, type Conversation } from '../../../shared/conversation.ts'
 import { isChat, type Entry } from '../../../shared/models.ts'
+import { richCardOf } from '../../../shared/rich-card.ts'
 import { isUnsent } from '../../../shared/room-unsend.ts'
 import { foldTopics } from '../../../shared/topics.ts'
 import type { Topic } from '../../../shared/topics.ts'
@@ -38,6 +39,16 @@ export function flatEntries(entries: Entry[]): Entry[] {
 
 /** Whether anyone but the owner has sat in this chat: a person's line, or their join. */
 export const hasPeopleIn = (entries: readonly Entry[]) => entries.some((e) => !!e.data.sender?.person || e.data.notice === 'personJoined')
+
+/**
+ * An entry drawn as a card that stands in the flow of an agent's messages: its agent's id, null when it names none, and
+ * undefined for anything else. A reply drawn as a card is an agent's entry already.
+ */
+export function cardAuthor(e: Entry): string | null | undefined {
+  const card = e.kind === 'notice' ? richCardOf(e.data)?.type : undefined
+  const is = e.kind === 'permission' || (e.kind === 'notice' && (!!e.data.connectionRequest || !!e.data.handoff || card === 'plan' || card === 'schedule'))
+  return is ? (e.data.author ?? null) : undefined
+}
 
 /** A group with people starts a new run after this long without the same author writing. */
 const RUN_GAP = 5 * 60_000
@@ -95,10 +106,12 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
     // In a group each bot is its own author.
     const prompted = e.kind === 'user' ? classifyPrompt(e) : null
     const post = personPost(e, viewer)
-    const author = e.kind === 'user' ? (post ? `person:${post.person ?? ''}` : e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
+    // With people, a card belongs to its agent's run: no second face or name right after that agent's message.
+    const carded = peopled ? cardAuthor(e) : undefined
+    const author = carded ? `agent:${carded}` : e.kind === 'user' ? (post ? `person:${post.person ?? ''}` : e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
     out.push({ id, kind: 'entry', entry: e, groupStart: author !== lastAuthor || (peopled && lastDate !== null && at - lastDate > RUN_GAP) })
     // A message taken back shows no name, so the next one starts its run again.
-    lastAuthor = (e.kind === 'agent' || e.kind === 'user') && !(peopled && isUnsent(e)) ? author : null
+    lastAuthor = (carded || e.kind === 'agent' || e.kind === 'user') && !(peopled && isUnsent(e)) ? author : null
     lastDate = at
   }
   return endings.length ? withEndings(out, entries, endings) : out

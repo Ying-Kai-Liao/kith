@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Entry } from '@shared/models'
 import { personName } from '@shared/person-name'
 import { AnchoredMenu, useContextMenu, type MenuItem, type ReactionPick } from '../../components/Overlay'
 import { useStore } from '../../store/context'
 import { AttachmentList } from './Attachments'
+import { linkAt, linkItems } from './Links'
 import { relativeTime } from './chat-items'
 import { GroupRow } from './people/GroupRow'
 import { useGroupPeople } from './people/people-chat'
@@ -35,6 +36,14 @@ export function PersonMessage({ entry, person, head, className, after, items, re
   const ref = faces.face(entry.botId, person, entry.data.sender?.sky)
   const role = people.find((p) => p.person === person)?.role ?? (person === null ? 'Owner' : store.myRooms.has(entry.botId) ? 'Invited' : 'Invited by you')
   const menu = useContextMenu()
+  // The link the menu was opened on: it gets Copy link and Open link on top.
+  const [link, setLink] = useState<string | null>(null)
+  const openMenu = (e: React.MouseEvent) => {
+    const at = linkAt(e)
+    if (!items && !at) return
+    setLink(at)
+    menu.onContextMenu(e)
+  }
   return (
     <GroupRow
       className={className}
@@ -43,12 +52,12 @@ export function PersonMessage({ entry, person, head, className, after, items, re
       after={after}
       face={head ? <FaceButton face={{ seed: ref.seed, sky: ref.sky, name, src: faces.photo(entry.botId, ref) }} name={name} role={role} size={36} /> : null}
     >
-      <div className="person-message" title={fullDate.format(entry.createdAt)} onContextMenu={items ? menu.onContextMenu : undefined}>
+      <div className="person-message" title={fullDate.format(entry.createdAt)} onContextMenu={openMenu}>
         {/* What a person typed, as typed: no markdown to swallow its line breaks. */}
         {entry.data.text ? <div className="bubble person selectable"><PersonText entry={entry} /></div> : null}
         {entry.data.attachments?.length ? <AttachmentList attachments={entry.data.attachments} botId={entry.botId} leading /> : null}
       </div>
-      {items ? <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={items} reactions={reactions} /> : null}
+      {items || link ? <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={() => [...linkItems(link), ...(items?.() ?? [])]} reactions={reactions} /> : null}
       {children}
     </GroupRow>
   )
