@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { nameProblem, NAME_MAX } from '@shared/account-name'
+import { nameProblem, NAME_MAX, NAME_SAVE_FAILED } from '@shared/account-name'
 import { Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { PersonFace } from '../../components/kith/PersonFace'
@@ -32,7 +32,7 @@ export function NameForm({ place, action, onSkip }: { place: NamePlace; action: 
     try {
       setError(await namePrompt.save(name.trim(), place.photos))
     } catch {
-      setError("Couldn't save your name. Check your connection and try again.")
+      setError(NAME_SAVE_FAILED)
     } finally {
       saving.current = false
       setBusy(false)

@@ -154,6 +154,43 @@
   border-radius: var(--radius-l, 12px);
   box-shadow: var(--shadow-l);
 }
+/* Wide enough for the name to be edited in its row. */
+.web-menu:has(.web-menu-name .card-section) {
+  width: 400px;
+}
+.web-menu-name {
+  font-size: 13px;
+}
+.web-menu-name:empty {
+  display: none;
+}
+/* A phone has no room for the field beside its label and buttons: it takes a row of its own. */
+@media (max-width: 440px) {
+  .web-menu-name .name-card-edit {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .web-menu-name .name-card-edit > :is(label, .name-card-field, .name-card-error) {
+    grid-column: 1 / -1;
+    margin-inline: 0;
+  }
+  .web-menu-name .name-card-edit > button {
+    grid-row: 4;
+  }
+  .web-menu-name .name-card-edit > button:first-of-type {
+    grid-column: 2;
+  }
+  .web-menu-name .name-card-edit > button:last-of-type {
+    grid-column: 3;
+  }
+  .web-menu-name .name-card-error {
+    grid-row: 3;
+    margin-block: -2px 0;
+  }
+}
+/* The menu is the panel colour the card has in dark: a line keeps the card visible. */
+.web-menu-name .card-section .card-section-rows {
+  border: 1px solid var(--border);
+}
 
 .web-main {
   flex: 1;
