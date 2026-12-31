@@ -19,7 +19,7 @@ use crate::store::{BotConversation, BotState, EntryKind, Lane, Scope, Store};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 const AGENTS: [&str; 2] = ["house", "money"];
 /// Kai (the Mac owner, no person row), and the two invited people.
@@ -894,7 +894,6 @@ impl State {
                         let conv = (v["conversation"].as_str().unwrap().to_owned(), ai);
                         convs.push(conv.clone());
                         new_convs.push(conv);
-                        SERVED.fetch_add(1, Ordering::Relaxed);
                     }
                     (St::Active, Err(e)) if may => {
                         check!(!refused(e), "bot {id} may use {} but was refused: {e:#}", AGENTS[ai]);
@@ -991,8 +990,6 @@ impl State {
     }
 }
 
-static SERVED: AtomicUsize = AtomicUsize::new(0);
-
 fn pool() -> Vec<String> {
     let mut pool = router_methods();
     pool.extend(["nope".to_owned(), String::new(), "HELLO".to_owned(), "botAsk ".to_owned()]);
@@ -1005,16 +1002,30 @@ fn sim() -> (tokio::runtime::Runtime, Vec<String>) {
 
 /// (a) (b) (c) (d): a bot of Kai's or of a person's, whatever happens to its owner's grant, to it, and to the
 /// people around it.
+///
+/// On the file every question of authority starts a kith-auth process, where a core answers a message, so this host is
+/// about three times slower than the two below. Its ten cases are split over three tests that run side by side, each
+/// with random cases of its own, to stay well inside CI's per-test limit.
 #[test]
 fn a_bot_never_has_more_than_its_owner_holds_now() {
-    sequences(Host::File);
+    sequences(Host::File, 4);
+}
+
+#[test]
+fn a_bot_never_has_more_than_its_owner_holds_now_2() {
+    sequences(Host::File, 3);
+}
+
+#[test]
+fn a_bot_never_has_more_than_its_owner_holds_now_3() {
+    sequences(Host::File, 3);
 }
 
 /// The same sequences and the same model with the host switched (P6): auth.json is a tombstone and a core holds the
 /// people, grants and bots, so a revoke, a removal and a shrink go through the core, and every read comes from it.
 #[test]
 fn a_bot_never_has_more_than_its_owner_holds_now_on_a_switched_host() {
-    sequences(Host::Copied);
+    sequences(Host::Copied, 10);
 }
 
 /// (M2-23 lift) The same sequences and the same model on a host that was stepped for real: the people, grants and bots
@@ -1022,13 +1033,15 @@ fn a_bot_never_has_more_than_its_owner_holds_now_on_a_switched_host() {
 /// on the file and on the hand-made core.
 #[test]
 fn a_bot_never_has_more_than_its_owner_holds_now_on_a_stepped_host() {
-    sequences(Host::Stepped);
+    sequences(Host::Stepped, 10);
 }
 
-fn sequences(host: Host) {
+fn sequences(host: Host, cases: u32) {
     let (rt, pool) = sim();
     assert!(pool.len() > 100, "router walk found {} methods", pool.len());
-    runner(10)
+    // Of this test's own cases: a count shared by the process would let a run that served nothing pass on another's.
+    let served = Cell::new(false);
+    runner(cases)
         .run(&proptest::collection::vec(op(), 1..9), |ops| {
             // Dropped before the next case builds its own: the rig holds the process-wide environment.
             let mut state = rt.block_on(State::build(pool.clone(), host));
@@ -1052,11 +1065,12 @@ fn sequences(host: Host) {
                 state.sweep().await?;
                 Ok::<(), String>(())
             });
+            served.set(served.get() || state.bots.iter().any(|b| b.served));
             drop(state);
             outcome.map_err(|e| fail(format!("{e}; ops {ops:?}")))
         })
         .unwrap();
-    assert!(SERVED.load(Ordering::Relaxed) > 0, "no ask was ever served: the property checked nothing");
+    assert!(served.get(), "no ask was ever served: the property checked nothing");
 }
 
 /// (P6) A switched host never reaches kith-auth: the stand-in in `TEST_BIN` logs each call and fails, the tombstone sits
@@ -1392,7 +1406,7 @@ fn a_bot_is_sent_only_its_own_conversations() {
         })
         // 0 an ordinary entry, 1 a key card, 2 an account card (cards/secret.rs): those never reach a bot.
         .prop_flat_map(|e| (Just(e), 0..4u8));
-    let served = std::cell::Cell::new(0usize);
+    let served = Cell::new(0usize);
     runner(400)
         .run(&ev, |(e, secret)| {
             let (bot_id, own_chat, own_thread, conv) = &feed.bots[e.to];
