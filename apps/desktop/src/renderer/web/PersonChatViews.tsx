@@ -7,6 +7,7 @@ import { useModel } from '../lib/observable'
 import { levelMeaningFor, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
 import { calledName, sentenceName } from '../../shared/person-name.ts'
 import { AgentFace } from '../views/people/AgentFace'
+import { linked } from '../views/thread/Links'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
 import {
@@ -200,13 +201,11 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
             <div key={e.key} className={`web-pc-row ${e.message.mine ? 'mine' : 'theirs'} ${e.tight ? 'tight' : ''}`}>
               <div className="web-pc-line">
                 {e.caption?.kind === 'failed' ? <Icon name="exclamationmark.circle.fill" size={20} color="var(--danger)" /> : null}
-                <button
-                  className={`web-pc-bubble ${e.message.state === 'sending' || e.message.state === 'waiting' ? 'pending' : ''}`}
-                  onClick={() => e.message.state === 'failed' && setSheet(e.message.msgId)}
-                  disabled={e.message.state !== 'failed'}
-                >
-                  {e.message.text}
-                </button>
+                {e.message.state === 'failed' ? (
+                  <button className="web-pc-bubble" onClick={() => setSheet(e.message.msgId)}>{e.message.text}</button>
+                ) : (
+                  <div className={`web-pc-bubble ${e.message.state === 'sending' || e.message.state === 'waiting' ? 'pending' : ''}`}>{linked(e.message.text ?? '')}</div>
+                )}
               </div>
               {e.caption ? <CaptionLine caption={e.caption} onRetry={() => setSheet(e.message.msgId)} /> : null}
             </div>

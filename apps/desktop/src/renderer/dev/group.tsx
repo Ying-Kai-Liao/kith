@@ -1,6 +1,8 @@
 // Dev-only: a group with people and their photos (`/group.html`; `?nophotos` for drawn faces only; `?member` for Ines,
 // who was invited, `?member&pair` for a group of the two of them, and `?member&old` for her on a host that sends no agent pictures). The real app on the demo's fake
 // host, with an invented group and pictures drawn here. Not part of the app build.
+// `?scene=links` adds messages with web links, `?scene=cards` a question card with the working line under it, and
+// `?scene=left` someone joining and leaving. `?keyless` is a member on a host that sends no person keys.
 // The viewer has a photo, so the one-time "your groups now see your photo" line shows once per account: `dev.forget()` in
 // the console brings it back after a reload, `dev.say()` adds a later message, and Change photo really changes it.
 import '../demo/bridge'
@@ -86,6 +88,30 @@ function seed(host: Host) {
   say('m6', 10, 'user', by('ines', '> The back is plain.\n\n@Rowan Pike can you send it?'))
   say('m7', 2, 'user', by('lin', '週六的攤位我可以早上七點到。'))
   say('m8', 1, 'user', by('max', 'I can bring the sign, if someone tells me the size.'))
+  const scene = query.get('scene')
+  if (scene === 'links') {
+    say('l1', 1, 'user', by('ines', 'This is the paper: https://northgateprint.example/a5.'))
+    say('l2', 1, 'user', by('ines', 'And the long one: https://northgateprint.example/orders/spring-menu/a5-folded-once?proof=2'))
+    say('l3', 1, 'user', { text: 'Ordered. www.northgateprint.example', status: 'sent', ...(member ? { sender: { person: 'p_callum', name: 'Callum Bright' } } : {}) })
+    say('l4', 1, 'agent', { text: 'The size is in [their print guide](https://northgateprint.example/guide), or at www.northgateprint.example/sizes (A5).', final: true, author: 'designer' })
+  }
+  if (scene === 'left') {
+    const line = (id: string, joined: boolean, person: string, name: string) =>
+      say(id, 1, 'notice', { notice: joined ? 'personJoined' : 'personLeft', person: { id: person, name }, text: `${name} ${joined ? 'joined' : 'left'}` })
+    line('n1', true, member ? 'p_callum' : 'callum', 'Callum Bright')
+    line('n2', false, member ? 'p_callum' : 'callum', 'Callum Bright')
+    say('n3', 0.5, 'user', by('ines', 'See you Saturday.'))
+  }
+  if (scene === 'cards') {
+    say('c1', 1, 'agent', { text: 'Breakfast leads now.', final: true, author: 'designer' })
+    say('c2', 1, 'permission', { title: 'Which paper for the menu?', toolKind: 'question', status: 'pending', author: 'designer', agent: 'designer', options: [{ optionId: 'matt', name: 'Matt', kind: 'choice' }, { optionId: 'uncoated', name: 'Uncoated', kind: 'choice' }] })
+    say('c3', 0.8, 'user', by('ines', 'Matt, please.'))
+    say('c4', 0.6, 'permission', { title: 'Send the file to the printer', toolKind: 'execute', status: 'pending', author: 'designer', agent: 'designer', command: 'send menu.pdf', intent: 'Send the menu to the printer', options: [{ optionId: 'a', name: 'Allow once', kind: 'allow_once' }, { optionId: 'd', name: 'Deny', kind: 'reject_once' }] })
+    say('c5', 0.4, 'user', by('callum', 'Go on.'))
+    const designer = host.bots.get('designer')
+    if (designer) Object.assign(designer, { status: 'working', workingChat: 'spring', startedAt: now - 12_000, activity: 'Edit `menu.md`' })
+    Object.assign(group, { status: 'working', workingChat: 'spring', startedAt: now - 12_000, activity: 'Edit `menu.md`' })
+  }
   for (const bot of host.bots.values()) bot.rev = ++host.rev
   host.stays = guests.map((g, i) => ({ room: 'spring', person: g.personId, joinedGen: i + 1, leftGen: null }))
   group.lastMessage = '林書瑜: 週六的攤位我可以早上七點到。'
@@ -101,7 +127,7 @@ FakeHost.prototype.call = async function (this: Host, method: string, body: Reco
     return {
       rooms: [{
         id: 'spring', name: 'Spring menu', agents: ['designer'], agentList: [{ id: 'designer', name: 'designer', ...picture }], ownerName: 'Rowan Pike', stay: 1,
-        members: [{ name: 'Rowan Pike', owner: true, you: false, photo: hashes.get('owner') }, ...guests.filter((g) => !query.has('pair') || g.personId === 'ines').map((g) => ({ name: g.name, owner: false, you: g.personId === 'ines', key: g.key, photo: hashes.get(g.key) }))],
+        members: [{ name: 'Rowan Pike', owner: true, you: false, photo: hashes.get('owner') }, ...guests.filter((g) => !query.has('pair') || g.personId === 'ines').map((g) => ({ name: g.name, owner: false, you: g.personId === 'ines', ...(query.has('keyless') ? {} : { key: g.key, photo: hashes.get(g.key) }) }))],
       }],
     }
   }

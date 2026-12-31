@@ -20,13 +20,14 @@ import { noticeIndex } from '../../lib/photo-notice'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { ownNewestId, viewerOf } from './person-post'
+import { cardAuthor } from './flat-chat'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
 import { OPEN_ROOM, escapeBlocked, isBackKey, roomNav, type RoomNav, type RoomNavEvent } from './room-model'
 import { RoomView } from './RoomView'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
-import { ChatRow, lateQuoteOf, TimeSeparator, WorkingIndicator } from './ChatRows'
+import { ChatRow, lateQuoteOf, PeopleWorking, TimeSeparator, WorkingIndicator } from './ChatRows'
 import { AddToRoomSheet } from './AddToRoomSheet'
 import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
@@ -534,6 +535,10 @@ const Transcript = memo(function Transcript({ botId, photoNotice, focusId, openR
     return () => observer.disconnect()
   }, [])
 
+  // Which agent the working line is for: the group's busy member, else a room's only agent.
+  const atWork = !peopleChat || !bot ? null
+    : store.members(bot).find((m) => isWorkingIn(m, botId, working ?? null))?.id
+      ?? (store.myRooms.get(botId)?.agentList?.length === 1 ? store.myRooms.get(botId)!.agentList![0]!.id : null)
   const rows = items.map((item) => (
     <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
       <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
@@ -573,7 +578,9 @@ const Transcript = memo(function Transcript({ botId, photoNotice, focusId, openR
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
           {bot && live && !inTask ? (
             <div className={arrivals.has('working') ? 'chat-working row-in' : 'chat-working'}>
-              <WorkingIndicator bot={bot} thinking={store.currentThinking(botId, working ?? null)} />
+              {peopleChat ? (
+                <PeopleWorking bot={bot} agent={atWork} head={!atWork || !runsOn(last, atWork)} thinking={store.currentThinking(botId, working ?? null)} />
+              ) : <WorkingIndicator bot={bot} thinking={store.currentThinking(botId, working ?? null)} />}
             </div>
           ) : null}
           <div className="chat-end" />
@@ -608,11 +615,12 @@ function WorkingNow({ botId }: { botId: string }) {
   const bot = store.bots.get(botId)
   const roots = bot && bot.tasks ? store.chat(botId).filter((e) => isTask(e) && isWorkingIn(bot, botId, e.id)) : []
   const first = roots.at(-1)
+  const peopled = usePeopleLayout(bot ?? null, store.allEntries(botId))
   if (!bot || !first) return null
   return (
     <div className="working-now">
       <LiveDot pair={pairOf(bot.avatarColor)} />
-      <span className="working-now-what">{activityPhrase(bot.activity)}</span>
+      <span className="working-now-what">{activityPhrase(peopled ? null : bot.activity)}</span>
       {roots.length > 1 ? <span className="working-now-more">{`+${roots.length - 1}`}</span> : null}
       {store.isOwner ? <button className="press task-stop" onClick={() => store.stop(botId, first.id)}>Stop</button> : null}
     </div>
@@ -648,6 +656,13 @@ function TitleRow({ bot }: { bot: Bot | null }) {
       {chevron}
     </HStack>
   )
+}
+
+/** Whether the newest row is this agent's own message or card, so what follows needs no second face or name. */
+function runsOn(item: ChatItem | undefined, agent: string): boolean {
+  if (item?.kind !== 'entry') return false
+  const e = item.entry
+  return (e.kind === 'agent' ? e.data.author : cardAuthor(e)) === agent
 }
 
 /** A thread's replies are on screen in the chat: they are read. */

@@ -87,3 +87,16 @@ test('what another window told is seen by one already open', () => {
   new NamePrompt().tellPhoto('user-fi')
   assert.equal(open.wasToldPhoto('user-fi'), true)
 })
+
+test('a name that arrives another way ends the waiting join, for the account that was asked only', async () => {
+  account.user = nameless('user-gu')
+  const prompt = new NamePrompt()
+  let joined = false
+  const join = prompt.ask(link).then(() => void (joined = true))
+  prompt.named('user-other')
+  assert.equal(prompt.join?.link, link)
+  prompt.named('user-gu')
+  await join
+  assert.equal(prompt.join, null)
+  assert.equal(joined, true)
+})
