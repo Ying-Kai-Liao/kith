@@ -60,7 +60,8 @@ export const PAGE: SitePage = {
 <p>You need the cloud only to reach your Mac from somewhere else or to invite people. It runs on Cloudflare and signs you in with Clerk, using Google, GitHub or Apple.</p>
 <h3>What it keeps</h3>
 <ul>
-  <li><strong>Your account:</strong> your Clerk user ID, your email address and when you joined.</li>
+  <li><strong>Your account:</strong> your Clerk user ID, your name, your email address and when you joined.</li>
+  <li><strong>Your profile photo:</strong> a small copy of the photo you set, or that came with the account you signed in with, with its location and other metadata removed. Only your own computer and the computers of people who invited you can read it.</li>
   <li><strong>Your computers and devices:</strong> their public keys, names, operating system and app version, whether they are online, and when they were last seen.</li>
   <li><strong>Who can reach what:</strong> access grants, invites and memberships. Your Mac sees the email addresses of the people you invite and of anyone who asks for access.</li>
   <li><strong>An audit log</strong> of who did what, such as a device added or access revoked.</li>
@@ -97,7 +98,7 @@ export const PAGE: SitePage = {
 
 <h2 id="delete">Deleting your account</h2>
 <p>The apps don't have a button for this yet. When an account is deleted in Clerk, the cloud revokes its devices, grants, memberships and invites, releases its computers, and marks the account as deleted.</p>
-<p><strong>The account record, including the email address, is kept.</strong> To have it removed, open an issue or ask the person who runs your Kith.</p>
+<p><strong>The account record (your user ID and dates) is kept.</strong> Once the cloud runs the update that added this, deleting an account also deletes your name, email address and photo. If your account was deleted before that update, your name and email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your Kith.</p>
 
 <h2 id="questions">Questions</h2>
 <p>Open an issue on <a href="${REPO}/issues">GitHub</a>. For anything sensitive, use the private report described on the <a href="/security">security page</a>.</p>

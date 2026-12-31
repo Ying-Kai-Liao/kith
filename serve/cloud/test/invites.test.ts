@@ -124,7 +124,7 @@ describe("accepting an invite", () => {
     const again = await accept(friend, inviteId, token);
     expect(again.body).toEqual(first.body);
     expect((await state(host)).memberships).toEqual([
-      { membershipId: first.body.membershipId, userId: friend.userId, inviteId, email: `${friend.userId}@example.com`, name: null },
+      { membershipId: first.body.membershipId, userId: friend.userId, inviteId, email: `${friend.userId}@example.com`, name: null, photo: null },
     ]);
     const audits = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'invite.accept' AND target = ?").bind(inviteId).first<{ n: number }>();
     expect(audits?.n).toBe(1);

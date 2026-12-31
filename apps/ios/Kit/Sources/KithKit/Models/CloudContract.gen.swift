@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee"
+    public static let sha256 = "6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -541,14 +541,16 @@ public struct HostRegistered: Codable, Hashable, Sendable {
     }
 }
 
-/// The account a computer belongs to.
+/// The account a computer belongs to. photo as in Membership.
 public struct Owner: Codable, Hashable, Sendable {
     public var userId: String
     public var email: String?
+    public var photo: String?
 
-    public init(userId: String, email: String? = nil) {
+    public init(userId: String, email: String? = nil, photo: String? = nil) {
         self.userId = userId
         self.email = email
+        self.photo = photo
     }
 }
 
@@ -600,20 +602,33 @@ public struct HostAccessRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// An invited account's active membership of this computer.
+/// An invited account's active membership of this computer. photo is the hash of the account's profile photo (GET v1/host/photos/{hash}), null when it has none, and absent from a cloud that predates photos: then the host leaves what it has alone.
 public struct Membership: Codable, Hashable, Sendable {
     public var membershipId: String
     public var userId: String
     public var inviteId: String
     public var email: String?
     public var name: String?
+    public var photo: String?
 
-    public init(membershipId: String, userId: String, inviteId: String, email: String? = nil, name: String? = nil) {
+    public init(membershipId: String, userId: String, inviteId: String, email: String? = nil, name: String? = nil, photo: String? = nil) {
         self.membershipId = membershipId
         self.userId = userId
         self.inviteId = inviteId
         self.email = email
         self.name = name
+        self.photo = photo
+    }
+}
+
+/// A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url, at most 100 KB.
+public struct ProfilePhoto: Codable, Hashable, Sendable {
+    public var type: String
+    public var data: String
+
+    public init(type: String, data: String) {
+        self.type = type
+        self.data = data
     }
 }
 
@@ -1304,6 +1319,7 @@ public enum CloudPath {
     public static func cancelAccessRequest(_ requestId: String) -> String { "v1/access-requests/\(requestId)" }
     public static let hostRegister = "v1/host/register"
     public static let hostState = "v1/host/state"
+    public static func hostPhoto(_ hash: String) -> String { "v1/host/photos/\(hash)" }
     public static let hostScreenIce = "v1/host/screen-ice"
     public static func hostNonce(_ requestId: String) -> String { "v1/host/access-requests/\(requestId)/nonce" }
     public static func hostDecision(_ requestId: String) -> String { "v1/host/access-requests/\(requestId)/decision" }
@@ -1471,6 +1487,7 @@ extension CloudContract {
         case "HostGrant": _ = try d.decode(HostGrant.self, from: data)
         case "HostAccessRequest": _ = try d.decode(HostAccessRequest.self, from: data)
         case "Membership": _ = try d.decode(Membership.self, from: data)
+        case "ProfilePhoto": _ = try d.decode(ProfilePhoto.self, from: data)
         case "HostLeft": _ = try d.decode(HostLeft.self, from: data)
         case "LeaveComputer": _ = try d.decode(LeaveComputer.self, from: data)
         case "LeftAck": _ = try d.decode(LeftAck.self, from: data)

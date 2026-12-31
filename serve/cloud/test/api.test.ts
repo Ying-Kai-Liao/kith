@@ -264,7 +264,7 @@ describe("claims", () => {
     expect(r.status).toBe(200);
     expect(r.body.computer).toMatchObject({ computerId: host.cid, signKey: ref.b64url(host.sign.pub), boxKey: ref.b64url(host.box.pub) });
     const state = await call("GET", "/v1/host/state", { key: host.sign });
-    expect(state.body.owner).toEqual({ userId: u.userId, email: `${u.userId}@example.com` });
+    expect(state.body.owner).toEqual({ userId: u.userId, email: `${u.userId}@example.com`, photo: null });
     const list = await call("GET", "/v1/computers", { token: u.token });
     expect(list.body.computers.map((c: Json) => c.computerId)).toEqual([host.cid]);
     expect(list.body.computers[0].access).toBeNull();

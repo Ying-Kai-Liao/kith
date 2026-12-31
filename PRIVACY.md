@@ -69,7 +69,11 @@ D1, Durable Objects) and signs you in with [Clerk](https://clerk.com), using Goo
 
 **What it keeps:**
 
-- **Your account:** your Clerk user ID, your email address and when you joined (`serve/cloud/migrations/0001_init.sql`).
+- **Your account:** your Clerk user ID, your name, your email address and when you joined
+  (`serve/cloud/migrations/0001_init.sql`).
+- **Your profile photo:** a small copy of the photo you set, or that came with the account you signed in with, with
+  its location and other metadata removed. Only your own computer and the computers of people who invited you can
+  read it (`serve/cloud/src/photo.ts`, `serve/cloud/src/routes/host.ts`).
 - **Your computers and devices:** their public keys, names, platform and app version, whether they're online, and
   when they were last seen.
 - **Who can reach what:** access grants, invites and memberships. Your Mac sees the email addresses of the people
@@ -102,8 +106,10 @@ D1, Durable Objects) and signs you in with [Clerk](https://clerk.com), using Goo
 - releases its computers;
 - marks the account as deleted.
 
-**The account record, including the email address, is kept.** To have it removed, open an issue or ask the person
-who runs your Kith.
+**The account record (your user ID and dates) is kept.** Once the cloud runs the update that added this, deleting an
+account also deletes your name, email address and photo. If your account was deleted before that update, your name and
+email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your
+Kith.
 
 ## Push notifications
 

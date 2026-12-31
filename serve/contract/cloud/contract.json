@@ -188,7 +188,11 @@
       "fields": { "boxKey": "string", "name": "string", "platform": "HostPlatform", "device": "string?", "version": "string" }
     },
     "HostRegistered": { "fields": { "computerId": "string", "owned": "bool" } },
-    "Owner": { "doc": "The account a computer belongs to.", "fields": { "userId": "string", "email": "string?" } },
+    "Owner": {
+      "doc": "The account a computer belongs to. photo as in Membership.",
+      "fields": { "userId": "string", "email": "string?", "photo": "string?" },
+      "nullOrAbsent": ["photo"]
+    },
     "HostGrant": {
       "doc": "An active grant on this computer. userId is the account that owns the device (absent from an older cloud: the owner's).",
       "fields": {
@@ -218,8 +222,13 @@
       "mayOmit": ["hostNonce", "deviceNonce"]
     },
     "Membership": {
-      "doc": "An invited account's active membership of this computer.",
-      "fields": { "membershipId": "string", "userId": "string", "inviteId": "string", "email": "string?", "name": "string?" }
+      "doc": "An invited account's active membership of this computer. photo is the hash of the account's profile photo (GET v1/host/photos/{hash}), null when it has none, and absent from a cloud that predates photos: then the host leaves what it has alone.",
+      "fields": { "membershipId": "string", "userId": "string", "inviteId": "string", "email": "string?", "name": "string?", "photo": "string?" },
+      "nullOrAbsent": ["photo"]
+    },
+    "ProfilePhoto": {
+      "doc": "A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url, at most 100 KB.",
+      "fields": { "type": "string", "data": "string" }
     },
     "HostLeft": {
       "doc": "A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it.",
@@ -462,6 +471,13 @@
       "method": "POST", "path": "v1/host/register", "auth": "host", "request": "HostRegister", "response": "HostRegistered"
     },
     "hostState": { "method": "GET", "path": "v1/host/state", "auth": "host", "response": "HostState" },
+    "hostPhoto": {
+      "doc": "A profile photo by the hash hostState named, only while its account is the computer's owner or an active member; otherwise, and for an unknown hash, notFound.",
+      "method": "GET",
+      "path": "v1/host/photos/{hash}",
+      "auth": "host",
+      "response": "ProfilePhoto"
+    },
     "hostScreenIce": {
       "method": "POST", "path": "v1/host/screen-ice", "auth": "host", "request": "ScreenIceRequest", "response": "IceConfig"
     },

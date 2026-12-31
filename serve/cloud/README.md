@@ -171,7 +171,7 @@ Host-signed (`Kith-Sig`, like the other `/v1/host/*` routes; each writes an `aud
 - `POST /v1/host/people/revoke` `{userId}`: the owner revoked a person (an account, never the owner's own). Ends the account's
   memberships and grants on every computer the owner has, refuses its invites to any of them until undone, and tells each of
   them to pull. Repeating it is a no-op. `POST /v1/host/people/unrevoke` `{userId}` undoes it and tells them again.
-- `GET /v1/host/state` adds `memberships: [{membershipId, userId, inviteId, email, name}]` (active only), `userId` on each grant (the
+- `GET /v1/host/state` adds `memberships: [{membershipId, userId, inviteId, email, name, photo}]` (active only), `userId` on each grant (the
   account owning the device) and on each access request, and `revoked: [userId]` (the accounts this computer's owner revoked);
   the Mac sets each one's revoked state in its own kith-auth.
 
@@ -180,6 +180,15 @@ Backend API, again when a `user.updated` webhook arrives or the last answer is a
 per pull), at most once a minute on a nameless account's own requests, and once before an invite accept by one. The newest non-empty name wins; an email address is
 never a name. No name never refuses anything, and a changed name sends no `cloud.changed`: the Mac's next pull has it.
 Deleting the account clears its name and email.
+
+Photos (`src/photo.ts`): the same read keeps one small copy per account of the photo its person uploaded or took over from
+their sign-in provider (never Clerk's generated picture), in D1 `profile_photos`. It is fetched only from
+`https://img.clerk.com` (no redirects, about 160 px, at most 100 KB), must be a JPEG, PNG or still WebP by its bytes, and
+is stored with its metadata removed but for which way up it
+is; one over 1024 px on a side by its own headers is refused (`src/image.ts`). Host state names it as `photo` (the sha256 of the stored bytes, hex,
+or null) on the owner and each membership, and `GET /v1/host/photos/:hash` (host-signed) answers `{type, data}` (base64url)
+only while that account is the computer's owner or an active member. A failed fetch keeps the stored photo until the next
+read; one we refuse leaves none. A changed photo sends no `cloud.changed`. Deleting the account deletes it.
 
 Account (Clerk):
 

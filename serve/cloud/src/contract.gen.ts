@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '276b31be95d5523a03221d63e27f098aaf75beebdad4410ab8a340a9b619c7ee'
+export const CONTRACT_SHA256 = '6899e592067d876de0c7aa9c0255141c4cb8e4822d0786695519392412d13ffe'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -272,10 +272,11 @@ export interface HostRegistered {
   owned: boolean
 }
 
-/** The account a computer belongs to. */
+/** The account a computer belongs to. photo as in Membership. */
 export interface Owner {
   userId: string
   email?: string | null
+  photo?: string | null
 }
 
 /** An active grant on this computer. userId is the account that owns the device (absent from an older cloud: the owner's). */
@@ -303,13 +304,20 @@ export interface HostAccessRequest {
   expiresAt: number
 }
 
-/** An invited account's active membership of this computer. */
+/** An invited account's active membership of this computer. photo is the hash of the account's profile photo (GET v1/host/photos/{hash}), null when it has none, and absent from a cloud that predates photos: then the host leaves what it has alone. */
 export interface Membership {
   membershipId: string
   userId: string
   inviteId: string
   email?: string | null
   name?: string | null
+  photo?: string | null
+}
+
+/** A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url, at most 100 KB. */
+export interface ProfilePhoto {
+  type: string
+  data: string
 }
 
 /** A membership of this computer its person ended themselves (POST v1/computers/{id}/leave) that the Mac has not acknowledged yet. The Mac forgets the person, then acks it. */
@@ -690,6 +698,7 @@ export interface Types {
   HostGrant: HostGrant
   HostAccessRequest: HostAccessRequest
   Membership: Membership
+  ProfilePhoto: ProfilePhoto
   HostLeft: HostLeft
   LeaveComputer: LeaveComputer
   LeftAck: LeftAck
@@ -782,6 +791,7 @@ export const ROUTES = {
   cancelAccessRequest: { method: 'DELETE', path: 'v1/access-requests/{requestId}', pattern: /^\/v1\/access-requests\/([A-Za-z0-9_-]{1,64})$/, kind: 'json', response: 'EmptyAnswer' },
   hostRegister: { method: 'POST', path: 'v1/host/register', pattern: /^\/v1\/host\/register$/, kind: 'json', request: 'HostRegister', response: 'HostRegistered' },
   hostState: { method: 'GET', path: 'v1/host/state', pattern: /^\/v1\/host\/state$/, kind: 'json', response: 'HostState' },
+  hostPhoto: { method: 'GET', path: 'v1/host/photos/{hash}', pattern: /^\/v1\/host\/photos\/([A-Za-z0-9_-]{1,64})$/, kind: 'json', response: 'ProfilePhoto' },
   hostScreenIce: { method: 'POST', path: 'v1/host/screen-ice', pattern: /^\/v1\/host\/screen-ice$/, kind: 'json', request: 'ScreenIceRequest', response: 'IceConfig' },
   hostNonce: { method: 'POST', path: 'v1/host/access-requests/{requestId}/nonce', pattern: /^\/v1\/host\/access-requests\/([A-Za-z0-9_-]{1,64})\/nonce$/, kind: 'json', request: 'HostNonce', response: 'EmptyAnswer' },
   hostDecision: { method: 'POST', path: 'v1/host/access-requests/{requestId}/decision', pattern: /^\/v1\/host\/access-requests\/([A-Za-z0-9_-]{1,64})\/decision$/, kind: 'json', request: 'HostDecision', response: 'Decided' },
@@ -863,6 +873,7 @@ export interface Responses {
   cancelAccessRequest: EmptyAnswer
   hostRegister: HostRegistered
   hostState: HostState
+  hostPhoto: ProfilePhoto
   hostScreenIce: IceConfig
   hostNonce: EmptyAnswer
   hostDecision: Decided
@@ -964,6 +975,7 @@ export const paths = {
   cancelAccessRequest: (requestId: string) => `v1/access-requests/${requestId}`,
   hostRegister: () => `v1/host/register`,
   hostState: () => `v1/host/state`,
+  hostPhoto: (hash: string) => `v1/host/photos/${hash}`,
   hostScreenIce: () => `v1/host/screen-ice`,
   hostNonce: (requestId: string) => `v1/host/access-requests/${requestId}/nonce`,
   hostDecision: (requestId: string) => `v1/host/access-requests/${requestId}/decision`,
@@ -1116,10 +1128,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     GrantList: { fields: { grants: '[CloudGrant]' } },
     HostRegister: { fields: { boxKey: 'string', name: 'string', platform: 'HostPlatform', device: 'string?', version: 'string' } },
     HostRegistered: { fields: { computerId: 'string', owned: 'bool' } },
-    Owner: { fields: { userId: 'string', email: 'string?' } },
+    Owner: { fields: { userId: 'string', email: 'string?', photo: 'string?' } },
     HostGrant: { fields: { grantId: 'string', deviceKey: 'string', deviceName: 'string?', platform: 'string?', scopes: '[string]?', userId: 'string?' } },
     HostAccessRequest: { fields: { requestId: 'string', userId: 'string?', deviceKey: 'string', deviceName: 'string', platform: 'string', email: 'string?', commit: 'string', hostNonce: 'string?', deviceNonce: 'string?', createdAt: 'int', expiresAt: 'int' }, mayOmit: ['hostNonce', 'deviceNonce'] },
-    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' } },
+    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?', photo: 'string?' } },
+    ProfilePhoto: { fields: { type: 'string', data: 'string' } },
     HostLeft: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', leftAt: 'int' } },
     LeaveComputer: { fields: { membershipId: 'string' } },
     LeftAck: { fields: { membershipIds: '[string]' } },
