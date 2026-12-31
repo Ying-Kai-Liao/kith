@@ -281,6 +281,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("project_files.rs"),
         include_str!("person_chats.rs"),
         include_str!("my_accounts.rs"),
+        include_str!("../chat/room_photo.rs"),
     ];
     let mut out = BTreeSet::new();
     for src in sources {

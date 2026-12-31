@@ -102,6 +102,12 @@ fn write(store: &Store, owner: Option<&Owner>) -> Result<()> {
     store.kv_set(PIN, &serde_json::to_string(&owner)?)
 }
 
+/// The pinned owner's account.
+pub fn pinned_id(store: &Store) -> Option<String> {
+    let pinned: Option<Owner> = serde_json::from_str(&store.kv_get(PIN)?).ok()?;
+    pinned.map(|o| o.user_id)
+}
+
 /// Whether the pinned owner is the cloud's first answer, not yet confirmed on this computer.
 pub fn from_cloud(store: &Store) -> bool {
     store.kv_get(SOURCE).as_deref() == Some("cloud")

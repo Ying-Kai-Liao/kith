@@ -601,20 +601,24 @@
       "fields": { "ownerName": "string?", "items": "[WelcomeItem]", "starters": "[string]" },
       "mayOmit": ["ownerName"]
     },
+    "RoomPhoto": {
+      "doc": "A profile photo: its media type (image/jpeg, image/png or image/webp) and its bytes, base64url without padding, at most 100 KB. The bytes may carry an EXIF block with only the orientation: draw it honouring that tag.",
+      "fields": { "type": "string", "data": "string" }
+    },
     "MyRoomAgent": {
-      "doc": "One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is \"you\" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.",
-      "fields": { "id": "string", "name": "string", "addedBy": "string?" },
-      "mayOmit": ["addedBy"]
+      "doc": "One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is \"you\" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. avatar is how to draw the agent's picture, the same three fields agentCard answers; a host from before it leaves it out. Nothing else of the bot.",
+      "fields": { "id": "string", "name": "string", "addedBy": "string?", "avatar": "AgentAvatar?" },
+      "mayOmit": ["addedBy", "avatar"]
     },
     "MyRoomMember": {
-      "doc": "One person who sits in a room as another in it is told of them: a display name (their account's, else \"A guest\"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. No id, contact, grant or agent of theirs. Someone set aside is not listed.",
-      "fields": { "name": "string", "owner": "bool", "you": "bool", "key": "string?" },
-      "mayOmit": ["key"]
+      "doc": "One person who sits in a room as another in it is told of them: a display name (their account's, else \"A guest\"; never the name the owner typed), whether it is the owner, whether it is the reader herself, and key, a random word for the person on this computer: the same one a message's sender.person and a pointer's waitingOn carry, so look a sender up by it here before using the sent name. The owner has no key, and a host from before names leaves it out. photo is the hash of their profile photo (ask roomPhoto for the bytes, with their key, or no key for the owner); it changes when the photo does, and is absent when this computer holds none it would give the reader, or is from before photos. sky is the colour of their drawn picture, 0 to 7, the same on every screen, the owner's entry included; a person's message as a member is shown it carries the same number as sender.sky, so someone who has left is still drawn. It is absent when this computer knows no account for them or is from before it: then draw from key, as for a value outside 0 to 7. No id, account, contact, grant or agent of theirs. Someone set aside is not listed.",
+      "fields": { "name": "string", "owner": "bool", "you": "bool", "key": "string?", "photo": "string?", "sky": "int?" },
+      "mayOmit": ["key", "photo", "sky"]
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it).",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?" },
-      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread"]
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.",
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?", "photos": "bool?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread", "photos"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
@@ -1007,14 +1011,14 @@
       "fields": { "key": "string", "name": "string", "platform": "string", "lastSeenAt": "int?", "connected": "bool" }
     },
     "ListedPerson": {
-      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else \"A guest\". typedName is the typed one when the account's differs from it (absent or null otherwise).",
+      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else \"A guest\". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. sky is the colour of their drawn picture, 0 to 7, the same on every screen (MyRoomMember.sky); absent when this computer knows no account for them.",
       "fields": {
         "personId": "string", "name": "string", "agents": "{string}", "everyoneAgents": "{string}",
         "projects": "[string]", "joined": "bool", "userId": "string?", "membershipId": "string?", "openInvites": "int",
         "devices": "[PersonDevice]", "createdAt": "int?", "autoBots": "bool", "revoked": "bool", "undoNote": "string?",
-        "contact": "PersonContact?", "typedName": "string?"
+        "contact": "PersonContact?", "typedName": "string?", "key": "string?", "photo": "string?", "sky": "int?"
       },
-      "mayOmit": ["contact", "typedName"]
+      "mayOmit": ["contact", "typedName", "key", "photo", "sky"]
     },
     "PersonLimit": {
       "doc": "One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.",
@@ -1026,8 +1030,9 @@
       "mayOmit": ["month"]
     },
     "ListedPeople": {
-      "doc": "The invited people on this computer.",
-      "fields": { "people": "[ListedPerson]" }
+      "doc": "The invited people on this computer. ownerPhoto is the hash of the owner's own profile photo, present only when this computer holds it: roomPhoto with a room and no key gives the bytes. Absent from a host before photos. ownerSky is the colour of the owner's drawn picture, 0 to 7, as members see it (MyRoomMember.sky); absent when no owner account is pinned here.",
+      "fields": { "people": "[ListedPerson]", "ownerPhoto": "string?", "ownerSky": "int?" },
+      "mayOmit": ["ownerPhoto", "ownerSky"]
     },
     "OwnAccount": {
       "doc": "One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now.",
@@ -1615,6 +1620,12 @@
       "who": ["member"],
       "params": {},
       "result": "MyRooms"
+    },
+    "roomPhoto": {
+      "doc": "Rooms with people: the profile photo of someone in a group room, for the owner and the people seated in it. key is the person's, as in members; left out, the owner's. The person must be listed in the room now and seated. Every refusal (unknown room or key, no seat, paused, no photo) is the same answer. Read again when the photo hash changes.",
+      "who": ["member"],
+      "params": { "room": "string", "key": "string?" },
+      "result": "RoomPhoto"
     },
     "leaveRoom": {
       "doc": "Rooms with people: leaves a group room they are in. Needs only an open stay, so a person whose agent was taken away can still get out.",

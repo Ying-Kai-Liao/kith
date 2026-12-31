@@ -135,6 +135,7 @@ mod catch_up_tests;
 #[cfg(unix)]
 mod group_project_tests;
 mod member_reads;
+pub(crate) use member_reads::avatar;
 #[cfg(test)]
 mod member_reads_tests;
 mod member_work;
@@ -168,6 +169,8 @@ mod room_names_tests;
 mod room_people;
 #[cfg(test)]
 mod room_people_tests;
+#[cfg(test)]
+mod room_photo_tests;
 #[cfg(test)]
 mod room_pointer_tests;
 #[cfg(test)]
@@ -470,6 +473,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match room_member::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match crate::chat::room_photo::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
