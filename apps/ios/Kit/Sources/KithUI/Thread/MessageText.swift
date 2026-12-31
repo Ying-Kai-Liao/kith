@@ -2,14 +2,12 @@ import KithKit
 import SwiftUI
 import UIKit
 
-// The words of a message, with what is drawn behind and under them: web links (`MessageLinks`) and the reader's own
-// @Name (designer group-people, parts 13 and 14). Drawn by a `TextRenderer`, which leaves the text itself as it was for
-// selection and VoiceOver.
+// The words of a message, with web links underlined (`MessageLinks`) and the reader's own @Name tinted (designer
+// group-people, parts 13 and 14). A link's line is the text's own; only the tint needs a `TextRenderer`, which leaves the
+// text itself as it was for VoiceOver.
 
 /// The reader's own name: a rounded tint behind it.
 struct YouTint: TextAttribute {}
-/// A web link: a grey line under it.
-struct LinkLine: TextAttribute {}
 
 struct MessageTextRenderer: TextRenderer {
     /// How far the tint reaches past the name.
@@ -32,25 +30,24 @@ struct MessageTextRenderer: TextRenderer {
             }
             tint(&context)
             context.draw(line)
-            for run in line where run[LinkLine.self] != nil {
-                let bounds = run.typographicBounds
-                context.fill(Path(CGRect(x: bounds.rect.minX, y: bounds.origin.y + 3, width: bounds.width, height: 1)), with: .color(Palette.muted))
-            }
         }
     }
 }
 
 enum MessageText {
-    /// A run of one style as `Text`, its links marked for the renderer.
-    static func run(_ text: AttributedString, you: Bool = false) -> Text {
-        var out: Text?
-        for (link, range) in text.runs[\.link] {
-            var piece = Text(AttributedString(text[range]))
-            if link != nil { piece = piece.customAttribute(LinkLine()) }
-            if you { piece = piece.customAttribute(YouTint()) }
-            out = out.map { $0 + piece } ?? piece
+    /// `text` with a grey line under each link. Not a renderer: under one, a link in a reply did not take its tap.
+    static func underlined(_ text: AttributedString) -> AttributedString {
+        var out = text
+        for (link, range) in text.runs[\.link] where link != nil {
+            out[range].underlineStyle = Text.LineStyle(pattern: .solid, color: Palette.muted)
         }
-        return out ?? Text(verbatim: "")
+        return out
+    }
+
+    /// A run of one style as `Text`, marked for the renderer when it is the reader's name.
+    static func run(_ text: AttributedString, you: Bool = false) -> Text {
+        let plain = Text(underlined(text))
+        return you ? plain.customAttribute(YouTint()) : plain
     }
 
     /// Copy link and Open link for a message's long press, above its own items. Only web addresses, shown as typed.
@@ -73,21 +70,22 @@ enum MessageText {
     }
 }
 
-/// Text that may hold links or the reader's name. Without either it is plain `Text`, drawn as before.
+/// Text that may hold links or the reader's name. Without the name it is plain `Text`, drawn as before.
 struct MarkedText: View {
     let text: Text
-    let marked: Bool
+    /// The reader's name is in it.
+    let tinted: Bool
     /// The words' colour: a link keeps it.
     var color: Color = Palette.ink
 
     var body: some View {
-        if marked { text.textRenderer(MessageTextRenderer()).tint(color) } else { text }
+        // A selectable `Text` skips its renderer on iOS, so a tinted one opts out; the message's menu has Select Text.
+        if tinted { text.textRenderer(MessageTextRenderer()).tint(color).textSelection(.disabled) } else { text.tint(color) }
     }
 }
 
 extension MarkedText {
     init(_ attributed: AttributedString, color: Color = Palette.ink) {
-        let links = attributed.runs.contains { $0.link != nil }
-        self.init(text: links ? MessageText.run(attributed) : Text(attributed), marked: links, color: color)
+        self.init(text: Text(MessageText.underlined(attributed)), tinted: false, color: color)
     }
 }

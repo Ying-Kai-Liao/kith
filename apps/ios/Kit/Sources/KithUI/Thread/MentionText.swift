@@ -17,7 +17,8 @@ struct MentionText: View {
         if names.isEmpty, links.isEmpty {
             Text(text)
         } else {
-            MarkedText(text: words(links: links, names: names), marked: true)
+            let tinted = !names.isEmpty && Mentions.parts(text, names: names).contains { $0.mark == .you }
+            MarkedText(text: words(links: links, names: names), tinted: tinted)
         }
     }
 
