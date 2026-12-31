@@ -160,7 +160,7 @@ struct ContactSheet: View {
     var body: some View {
         let name = PersonChatNames.display(contact)
         InnerPage(name, root: true, thing: true) {
-            PersonFace(name: name, id: contact.contactId, size: 64)
+            PersonFace(name: name, id: contact.other.userId, size: 64)
         } context: {
             EmptyView()
         } content: {

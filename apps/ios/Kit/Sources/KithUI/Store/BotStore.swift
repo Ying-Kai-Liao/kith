@@ -168,13 +168,23 @@ public final class BotStore {
     @ObservationIgnored var wipedChats: Set<String> = []
     var composerDrafts: [String: String] = [:]
     var sendingTopics: Set<String> = []
-    /// The owner's view of each group room's people (stays, and the names behind them), read when a room opens. Never persisted.
+    /// The owner's view of each group room's people (stays, and the names behind them), read when a room opens. Kept with
+    /// the mirror, so their faces show offline.
     public internal(set) var roomStays: [String: [RoomStay]] = [:]
     public internal(set) var roomPeopleEnabled: [String: Bool] = [:]
     public internal(set) var roomPeopleList: [HostPerson] = []
+    /// The hash of the owner's own photo, from `people` (the owner's app only).
+    var ownerPhoto: String?
+    var ownerSky: Int?
+    /// Which of the lists above, and `myRooms`, have answered in this connection, not from the mirror or the last one:
+    /// `PhotoNotice` starts only on those.
+    var liveRooms = false
+    var livePeople = false
+    var liveStays: Set<String> = []
+    @ObservationIgnored var facePhotos: PersonPhotos?
     /// Counts `resync`s: the open chat reads its lines again on each, for names that changed (`rereadHistory`).
     public internal(set) var nameChanges = 0
-    /// An invited person's rooms (`myRooms`): shown as groups, each with the stay its posts must carry. Never persisted.
+    /// An invited person's rooms (`myRooms`): shown as groups, each with the stay its posts must carry.
     public internal(set) var myRooms: [String: HostContract.MyRoom] = [:]
     /// A room that went away under an open view (id to name): it shows the one neutral closed state.
     public internal(set) var closedRooms: [String: String] = [:]

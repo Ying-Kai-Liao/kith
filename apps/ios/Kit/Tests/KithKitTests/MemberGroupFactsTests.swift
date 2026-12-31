@@ -77,15 +77,15 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 // MARK: members
 
 @Test func theHeaderFollowsTheHostsMembersWithYouForHerEntry() {
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: facts.members) == "Kai, you, coder, video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: facts.members) == "Kai, coder, video")
     let more = [HostContract.MyRoomMember(name: "Kai", owner: true, you: false), HostContract.MyRoomMember(name: "Ben", owner: false, you: false),
                 HostContract.MyRoomMember(name: "Jasmine", owner: false, you: true)]
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: more) == "Kai, Ben, you, coder, video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: more) == "Kai, Ben, coder, video")
 }
 
 @Test func withoutMembersTheHeaderIsTodays() {
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: nil) == "Kai, you, coder, video")
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: []) == "Kai, you, coder, video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: nil) == "Kai, coder, video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents, members: []) == "Kai, coder, video")
 }
 
 @Test func herNameIsTheMemberMarkedYouOnlyWhenItIsHersAlone() {
@@ -150,8 +150,8 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 }
 
 @Test func theOwnersHeaderListsThePeopleThenHimAsYouThenTheAgents() {
-    #expect(RoomPeopleLogic.ownerSubtitle(people: ["Jasmine"], agents: "coder, video") == "Jasmine, you, coder, video")
-    #expect(RoomPeopleLogic.ownerSubtitle(people: ["Jasmine", "Ben"], agents: "") == "Jasmine, Ben, you")
+    #expect(RoomPeopleLogic.ownerSubtitle(people: ["Jasmine"], agents: "coder, video") == "Jasmine, coder, video")
+    #expect(RoomPeopleLogic.ownerSubtitle(people: ["Jasmine", "Ben"], agents: "") == "Jasmine, Ben")
 }
 
 // MARK: lastLineId

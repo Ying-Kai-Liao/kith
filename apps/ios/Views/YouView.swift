@@ -117,7 +117,7 @@ struct YouView: View {
                     PageGrid {
                         ForEach(sharers) { sharer in
                             PageRow(title: sharer.owner, subtitle: sharer.sharesLine, shorter: sharer.shorterLines, trailing: .chevron, open: { route = .sharer(sharer) }) {
-                                PersonFace(name: sharer.owner, id: sharer.owner, size: 46)
+                                PersonFace(name: sharer.owner, id: "owner", size: 46)
                             }
                         }
                         extraRows
@@ -601,7 +601,7 @@ private struct YouGlance: View {
         if !people.isEmpty {
             HStack(spacing: -8) {
                 ForEach(recent.prefix(3)) { person in
-                    PersonFace(name: person.name, id: person.personId, size: 32)
+                    PersonFace(name: person.name, id: person.accountSeed, size: 32, sky: person.sky)
                         .padding(2)
                         .background(Circle().fill(Palette.background))
                 }

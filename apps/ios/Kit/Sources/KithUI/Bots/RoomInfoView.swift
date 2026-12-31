@@ -43,7 +43,7 @@ public struct RoomInfoView: View {
             .task {
                 // Only the owner reads a room's people; refreshed when Room info opens and after every change.
                 guard model.isOwner, roomPeople == nil else { return }
-                let store = RoomPeopleStore(room: groupId, store: model)
+                let store = RoomPeopleStore.forEditor(room: groupId, store: model)
                 roomPeople = store
                 await store.load()
             }
@@ -116,7 +116,9 @@ public struct RoomInfoView: View {
     }
 
     @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
-        if agents.isEmpty {
+        if let group, let tiles = model.groupTiles(group) {
+            GroupPicture(tiles: tiles, size: 84)
+        } else if agents.isEmpty {
             // A room with nobody in it has no picture to compose: its initial on a panel.
             Text(String((group?.name ?? "R").prefix(1)).uppercased()).font(.title2.weight(.semibold)).foregroundStyle(Palette.secondary)
                 .frame(width: 64, height: 64).background(Palette.bubbleAgent, in: Circle())
@@ -126,7 +128,9 @@ public struct RoomInfoView: View {
     }
 
     private func countLine(agents: Int, bots: Int) -> String {
-        var parts = ["\(agents) \(agents == 1 ? "agent" : "agents")"]
+        let people = model.groupFaces(groupId).count
+        var parts = people > 0 ? [RoomPeopleLogic.peopleCount(people + 1)] : []
+        parts.append("\(agents) \(agents == 1 ? "agent" : "agents")")
         if bots > 0 { parts.append("\(bots) \(bots == 1 ? "bot" : "bots")") }
         return parts.joined(separator: " · ")
     }
@@ -173,9 +177,7 @@ public struct RoomInfoView: View {
         } else {
             PageSection("People") {
                 PageGrid {
-                    PageRow(title: "You", subtitle: "Owner") {
-                        SkyPatch(id: "you", size: 46, isYou: true)
-                    }
+                    OwnerPageRow(room: groupId)
                 }
             }
         }

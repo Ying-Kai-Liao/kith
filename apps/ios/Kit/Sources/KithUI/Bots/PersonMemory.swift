@@ -133,7 +133,12 @@ public struct PersonAgentRows: View {
         if let bot = bot(agent) {
             CharacterAvatar(bot: bot, size: 46, animated: false)
         } else {
-            PersonFace(name: agent, id: agent, size: 46)
+            // An agent this account has no bot for: not a person, so no sky.
+            Text(PersonInitial.letter(name: agent, id: agent))
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .foregroundStyle(Palette.ink2)
+                .frame(width: 46, height: 46)
+                .background(Palette.panel, in: Circle())
         }
     }
 

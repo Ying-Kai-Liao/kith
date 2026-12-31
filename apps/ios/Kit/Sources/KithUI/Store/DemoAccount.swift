@@ -630,12 +630,15 @@ private struct DemoPeopleHost: PeopleHost {
 /// she is a plain row and not a needs-you one.
 private struct DemoEditorPeopleHost: PeopleHost, RoomPeopleHost {
     let agents: [String]
+    /// The `room-people-info` demo's own people, all in the room and with no invite out.
+    var seated: [HostPerson]?
 
     func people() async throws -> [HostPerson] {
-        [HostPerson(personId: "jasmine", name: "Jasmine", agents: Dictionary(uniqueKeysWithValues: agents.map { ($0, InviteRole.member) }), joined: true),
+        seated ?? [HostPerson(personId: "jasmine", name: "Jasmine", agents: Dictionary(uniqueKeysWithValues: agents.map { ($0, InviteRole.member) }), joined: true),
          HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
     }
     func invites() async throws -> [HostInvite] {
+        if seated != nil { return [] }
         let soon = Int64((Date().timeIntervalSince1970 + 20 * 3600) * 1000)
         let json: [String: Any] = ["inviteId": "i1", "personId": "lee", "agents": ["ada": "guest"], "createdAt": 0, "expiresAt": soon,
                                    "rooms": [["room": DemoScreens.roomId, "done": false]]]
@@ -651,13 +654,19 @@ private struct DemoEditorPeopleHost: PeopleHost, RoomPeopleHost {
     func audit(since: Date?, personId: String?) async throws -> [AuditRow] { [] }
     func projectList() async throws -> [HQProject] { [] }
     func roomPeople(room: String) async throws -> HostContract.RoomPeople {
-        HostContract.RoomPeople(enabled: true, gen: 1, people: [HostContract.RoomPerson(person: "jasmine", joinedGen: 1)])
+        HostContract.RoomPeople(enabled: true, gen: 1, people: (seated?.map(\.personId) ?? ["jasmine"]).map { HostContract.RoomPerson(person: $0, joinedGen: 1) })
     }
     func addRoomPerson(room: String, person: String) async throws {}
     func removeRoomPerson(room: String, person: String) async throws {}
 }
 
 extension RoomPeopleStore {
+    @MainActor
+    static func demoGroupPeople(room: String, people: [HostPerson]) -> RoomPeopleStore {
+        let host = DemoEditorPeopleHost(agents: [], seated: people)
+        return RoomPeopleStore(room: room, people: PeopleStore(host: { host }), host: { host })
+    }
+
     @MainActor
     static func demoEditor(room: String, agents: [String]) -> RoomPeopleStore {
         let host = DemoEditorPeopleHost(agents: agents)

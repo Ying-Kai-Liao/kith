@@ -59,11 +59,16 @@ struct NamePrompt: ViewModifier {
         // Whose it is, from a room this person is in, when the computer has answered.
         let room = app.accounts.memberComputers.compactMap { app.accounts.store(for: $0)?.myRooms.values.first }.first
         let owner = PersonName.usable(room?.ownerName)
-        return NameStepView(subtitle: NameStepWords.subtitle(owner: owner, room: room?.name), button: "Save",
-                            footer: NameStepWords.email(owner: owner), photo: account.ownPhotoURL,
+        let photos = room?.photos == true
+        return NameStepView(subtitle: NameStepWords.subtitle(owner: owner, room: room?.name, photos: photos), button: "Save",
+                            footer: NameStepWords.email(owner: owner), photos: photos, photo: account.ownPhotoURL, seed: account.userID ?? "you",
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }
+                                // The line under the title said the group sees the photo.
+                                if NameStepWords.saysPhoto(room: room?.name, photos: photos), let askedID {
+                                    SharedStore.Context(accountID: askedID).photoTold = true
+                                }
                                 asking = false
                                 // Any signed-in call makes the cloud read the new name soon.
                                 Task { _ = try? await app.cloud?.computers() }
@@ -75,15 +80,16 @@ struct NamePrompt: ViewModifier {
 }
 
 #if DEBUG
-/// The `invitee-name`, `invitee-name-filled` and `invitee-name-skip` shots: nothing is saved.
+/// The `invitee-name`, `invitee-name-filled`, `invitee-name-skip` and `invitee-name-no-photos` shots: nothing is saved.
 struct DemoNameStep: View {
     let screen: String
 
     var body: some View {
         let skippable = screen == "invitee-name-skip"
-        NameStepView(subtitle: NameStepWords.subtitle(owner: "Rowan", room: "Spring menu"),
+        let photos = screen != "invitee-name-no-photos"
+        NameStepView(subtitle: NameStepWords.subtitle(owner: "Rowan", room: "Spring menu", photos: photos),
                      button: skippable ? "Save" : NameStepWords.join(room: "Spring menu"),
-                     footer: NameStepWords.email(owner: "Rowan"), name: screen == "invitee-name-filled" ? "Ada Whitlock" : "",
+                     footer: NameStepWords.email(owner: "Rowan"), photos: photos, name: screen == "invitee-name-filled" || !photos ? "Ada Whitlock" : "",
                      changePhoto: {}, save: { _ in false }, skip: skippable ? {} : nil)
     }
 }

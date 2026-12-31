@@ -8,6 +8,10 @@ public struct NameStepView: View {
     private let button: String
     private let footer: String
     private let photo: URL?
+    /// False hides the face and everything that offers a photo (see `NameStepWords.subtitle`).
+    private let photos: Bool
+    /// The account id, which seeds the drawn face.
+    private let seed: String
     private let changePhoto: () -> Void
     private let save: (String) async -> Bool
     private let skip: (() -> Void)?
@@ -18,12 +22,14 @@ public struct NameStepView: View {
     @State private var height: CGFloat?
 
     /// `photo`: the one the person has of their own, nil for none. `save` answers false when the name did not stick.
-    public init(subtitle: String, button: String, footer: String, photo: URL? = nil, name: String = "",
+    public init(subtitle: String, button: String, footer: String, photos: Bool, photo: URL? = nil, seed: String = "you", name: String = "",
                 changePhoto: @escaping () -> Void, save: @escaping (String) async -> Bool, skip: (() -> Void)? = nil) {
         self.subtitle = subtitle
         self.button = button
         self.footer = footer
+        self.photos = photos
         self.photo = photo
+        self.seed = seed
         self.changePhoto = changePhoto
         self.save = save
         self.skip = skip
@@ -38,26 +44,29 @@ public struct NameStepView: View {
             VStack(spacing: 0) {
                 Text(NameStepWords.title).font(.title2.weight(.bold)).foregroundStyle(Palette.text)
                 Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.8)
                     .frame(maxWidth: 290).padding(.top, 8)
-                Button(action: changePhoto) {
-                    VStack(spacing: 14) {
-                        face.overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "camera").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.background)
-                                .frame(width: 34, height: 34).background(Palette.ink, in: Circle())
-                                .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
-                                .offset(x: 4, y: 4)
-                        }
-                        if photo == nil {
-                            (Text("Add a photo").fontWeight(.semibold).foregroundStyle(Palette.text)
-                                + Text(" (optional)").foregroundStyle(Palette.secondary)).font(.subheadline)
-                        } else {
-                            Text("Change photo").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                if photos {
+                    Button(action: changePhoto) {
+                        VStack(spacing: 14) {
+                            face.overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "camera").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.background)
+                                    .frame(width: 34, height: 34).background(Palette.ink, in: Circle())
+                                    .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
+                                    .offset(x: 4, y: 4)
+                            }
+                            if photo == nil {
+                                (Text("Add a photo").fontWeight(.semibold).foregroundStyle(Palette.text)
+                                    + Text(" (optional)").foregroundStyle(Palette.secondary)).font(.subheadline)
+                            } else {
+                                Text("Change photo").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                            }
                         }
                     }
+                    .buttonStyle(.plain)
+                    .disabled(saving)
+                    .padding(.top, 22)
                 }
-                .buttonStyle(.plain)
-                .disabled(saving)
-                .padding(.top, 22)
                 TextField(NameStepWords.field, text: $name, prompt: Text(NameStepWords.field).foregroundStyle(Palette.secondary))
                     .textContentType(.name)
                     .textInputAutocapitalization(.words)
@@ -102,7 +111,7 @@ public struct NameStepView: View {
             AsyncImage(url: photo) { $0.resizable().scaledToFill() } placeholder: { Circle().fill(Palette.panel) }
                 .frame(width: 104, height: 104).clipShape(Circle())
         } else if let typed {
-            PersonFace(name: typed, id: typed, size: 104)
+            PersonFace(name: typed, id: seed, size: 104)
         } else {
             Circle().fill(Palette.panel).frame(width: 104, height: 104)
                 .overlay(Circle().strokeBorder(Palette.border, lineWidth: 1))

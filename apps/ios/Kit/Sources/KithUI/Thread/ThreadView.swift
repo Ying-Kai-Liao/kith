@@ -45,6 +45,10 @@ public struct ThreadView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     /// The group room's "Catch me up" line: its read point and what it wrote, until the room is left.
     @State var catchUp = CatchUpSession()
+    /// The group's "Everyone in your groups now sees your photo" line, until the chat is left.
+    @State var photoNotice = PhotoNoticeSession()
+    @State var changingPhoto = false
+    @Environment(\.profilePhotoChange) var profilePhoto
 
     var bot: Bot? { model.bots[botId] }
 
@@ -130,6 +134,10 @@ public struct ThreadView: View {
                 await model.refreshRoomPeople(botId)
                 await model.loadRoom(botId)
             }
+            .onChange(of: model.photoHere(botId), initial: true) { updatePhotoNotice() }
+            .onChange(of: botId) { updatePhotoNotice() }
+            // Not on the line's row, which may go while the picker is up.
+            .kithSheet(isPresented: $changingPhoto) { profilePhoto?.picker() }
             .onChange(of: model.nameChanges) { Task { await model.rereadHistory(botId) } }
             .kithSheet(isPresented: $roomInfo) {
                 if model.myRooms[botId] != nil { MemberRoomInfoView(roomId: botId) } else { RoomInfoView(groupId: botId) }
@@ -233,7 +241,7 @@ public struct ThreadView: View {
 
     /// The folded entries as ordinary chat rows (no time separators: the room's own flow carries them).
     private func openRows(_ group: TopicGroup) -> [ChatItem] {
-        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false, invitee: model.myRooms[botId] != nil).filter {
+        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false, invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId)).filter {
             if case .separator = $0.kind { return false }
             return true
         }
@@ -443,7 +451,7 @@ struct ChatItem: Identifiable {
     /// interleaved with the chat's own messages by time (the host keeps its task and thread model; this is only how
     /// it is shown). Pass all of the chat's entries, threads included.
     static func build(_ allEntries: [Entry], groupingExchanges: Bool = false, foldingTopics: Bool = true,
-                      invitee: Bool = false) -> [ChatItem] {
+                      invitee: Bool = false, people: Bool = false) -> [ChatItem] {
         // A wake-up is not part of the conversation: nothing shows it.
         let allEntries = allEntries.contains(where: WakeUp.isWake) ? allEntries.filter { !WakeUp.isWake($0) } : allEntries
         // A topic's entries leave the flat view; its card stands where the topic starts.
@@ -473,6 +481,8 @@ struct ChatItem: Identifiable {
                 out.append(ChatItem(id: "sep-\(id)", kind: .separator(date)))
                 lastAuthor = nil
             }
+            // A pause starts a person's run again, with their face and time.
+            if ChatRuns.lapsed(author: lastAuthor ?? "", previous: lastDate, at: date, people: people) { lastAuthor = nil }
             lastDate = date
             switch slot {
             case .exchanges(let group):
@@ -522,6 +532,12 @@ struct ChatItem: Identifiable {
         }
     }
 
+    /// The same row, opening its author's run.
+    var startingRun: ChatItem {
+        guard case let .entry(entry, _) = kind else { return self }
+        return ChatItem(id: id, kind: .entry(entry, groupStart: true))
+    }
+
 }
 
 /// The start of an empty group chat: who's in it and how the room works.
@@ -531,7 +547,11 @@ struct GroupIntroCard: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            GroupAvatar(members: model.members(of: group), size: 72)
+            if let tiles = model.groupTiles(group) {
+                GroupPicture(tiles: tiles, size: 72)
+            } else {
+                GroupAvatar(members: model.members(of: group), size: 72)
+            }
             Text(group.name).kithText(.topBar).foregroundStyle(Palette.ink)
             let names = model.members(of: group).map(\.name)
             if group.name != names.joined(separator: ", ") {
@@ -644,7 +664,7 @@ extension ThreadView {
         // prompted, or what the host files in a room.
         let ownerChat = model.isOwner && bot.map { !$0.isGroup && $0.botGuest == nil } == true
         var items = ChatItem.build(ownerChat ? MainChat.visible(model.allEntries(botId)) : model.allEntries(botId), groupingExchanges: true,
-                                   invitee: model.myRooms[botId] != nil)
+                                   invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId))
         if ownerChat {
             items = TopicDivider.insert(into: TopicDivider.insert(into: items), titles: { model.work.items[$0]?.title })
         }
@@ -680,9 +700,14 @@ extension ThreadView {
         let ends = ThreadFeed.endLines(items, conversations: bot?.isGroup == true ? model.roomConversations.ended(chat: botId, lane: nil) : [])
         // Only the newest run offers more turns, and only while no run is open.
         let newest = model.roomConversations.open(chat: botId, lane: nil) == nil ? model.roomConversations.latest(chat: botId, lane: nil)?.conversation : nil
-        for item in items {
+        // Under the newest message until it has been read, then where it was.
+        let notice = photoNoticeIndex(in: items)
+        for (index, item) in items.enumerated() {
+            if index == notice { rows.append(photoNoticeRow()) }
+            // Under the line a message says again who sent it.
+            let shown = index == notice ? item.startingRun : item
             let mine = if case let .entry(e, _) = item.kind { model.isOwnMessage(e) } else { false }
-            rows.append(ConversationRow(item.id, isOwnMessage: mine) { row(item) })
+            rows.append(ConversationRow(item.id, isOwnMessage: mine) { row(shown) })
             for run in ends[item.id] ?? [] {
                 guard let line = run.endLine else { continue }
                 rows.append(ConversationRow("end-\(run.conversation)", trails: true) {
@@ -704,6 +729,8 @@ extension ThreadView {
            !(model.chat(botId).last.map(MemberGroupLogic.isPointer) ?? false) {
             rows.append(ConversationRow("asked", trails: true) { AskedLine(text: asked) })
         }
+        // After the lines about the newest message.
+        if notice == items.count { rows.append(photoNoticeRow()) }
         // Offline, "working" is only what the computer last said; don't show it as live. In a group the live line above
         // the box says who is working, so the chat shows it once.
         // A task's work shows on the live line over the box (with its Stop), not in the transcript.
@@ -837,30 +864,42 @@ extension ThreadView {
         VStack(spacing: 2) {
             Button(action: openDetails) {
                 HStack(spacing: 8) {
-                    if let bot {
+                    if let bot, bot.isGroup, let tiles = model.groupTiles(bot) {
+                        // With people in it: the picture beside the name and who is in it.
+                        GroupPicture(tiles: tiles, size: 36)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(bot.name).kithText(.topBar).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.tail)
+                            if let names = groupNames { Text(names).kithText(.secondary).foregroundStyle(Palette.mutedOnSky).lineLimit(1) }
+                        }
+                    } else if let bot {
                         if bot.isGroup {
                             GroupAvatar(members: model.members(of: bot), size: KithSize.botAvatarTopBar)
                         } else {
                             BotAvatar(bot: bot, size: KithSize.botAvatarTopBar).overlay { ChatAskRing(chat: botId) }
                         }
                     }
-                    Text(bot?.name ?? "")
-                        .kithText(bot?.isGroup == true ? .topBar : .agentName)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    if !peopleTitle {
+                        Text(bot?.name ?? "")
+                            .kithText(bot?.isGroup == true ? .topBar : .agentName)
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(bot?.name ?? "Conversation"), details")
-            if let names = groupNames {
+            if !peopleTitle, let names = groupNames {
                 Text(names).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1)
             }
             statusLine
         }
     }
+
+    /// A group with other people in it, whose title holds the picture, the name and the people together.
+    private var peopleTitle: Bool { bot.map { $0.isGroup && !model.groupFaces($0.id).isEmpty } == true }
 
     /// Under a group's title: who is in it, agents then the bots someone brought in. Nil when the title already says so.
     private var groupNames: String? {

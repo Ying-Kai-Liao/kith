@@ -22,7 +22,7 @@ struct MemberGroupAddSheet: View {
         CardForm {
             if model.isOffline { Text("\(model.hostName) is offline.").kithText(.secondary).foregroundStyle(Palette.muted) }
             CardSection("People") {
-                GroupSheetRow(title: owner, detail: "Owner") { PersonFace(name: owner, id: "owner", size: 28) } trailing: { EmptyView() }
+                GroupSheetRow(title: owner, detail: "Owner") { PersonFace(name: owner, id: "owner", size: 28, picture: model.picture(model.face(PersonSky.ownerSeed, name: owner, in: roomId), in: roomId), sky: model.face(PersonSky.ownerSeed, name: owner, in: roomId).sky) } trailing: { EmptyView() }
                 // The host refuses anyone who holds none of the room's agents, so the row is not offered to them.
                 if RoomInviteLogic.canInvite(agents: agents) {
                     Button { inviting = true } label: {

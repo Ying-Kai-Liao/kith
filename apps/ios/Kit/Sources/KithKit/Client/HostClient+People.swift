@@ -7,12 +7,17 @@ public protocol InviteHost: Sendable {
 
 /// Inviting people to a computer (serve/host/src/api/people.rs). The owner-only methods answer an invited
 /// person's device with a refusal, and an older host with "unknown method" (`HostError.http(404, …)`).
+/// `people`'s answer: the invited people, and the owner's own photo hash and sky (nil from a host before photos).
+public struct ListedHostPeople: Decodable, Sendable {
+    public var people: [HostPerson]
+    public var ownerPhoto: String?
+    public var ownerSky: Int?
+}
+
 public extension HostClient {
-    func people() async throws -> [HostPerson] {
-        struct Res: Decodable { var people: [HostPerson] }
-        let res: Res = try await call("people")
-        return res.people
-    }
+    func people() async throws -> [HostPerson] { try await listedPeople().people }
+
+    func listedPeople() async throws -> ListedHostPeople { try await call("people") }
 
     func invites() async throws -> [HostInvite] {
         struct Res: Decodable { var invites: [HostInvite] }

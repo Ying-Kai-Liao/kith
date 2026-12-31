@@ -72,6 +72,7 @@ public struct UnsentFiles: Sendable {
         queue.sync {
             try? FileManager.default.removeItem(at: root.appending(path: context.id))
             try? FileManager.default.removeItem(at: context.attachmentCache)
+            try? FileManager.default.removeItem(at: PersonPhotoCache.root(context.id))
         }
         removeSharedAttachmentCache()
     }
@@ -83,6 +84,7 @@ public struct UnsentFiles: Sendable {
         queue.sync {
             try? FileManager.default.removeItem(at: root.appending(path: context.id).appending(path: computer))
             try? FileManager.default.removeItem(at: context.mirrorCache(computer))
+            try? FileManager.default.removeItem(at: PersonPhotoCache.root(context.id).appending(path: computer))
         }
     }
 }

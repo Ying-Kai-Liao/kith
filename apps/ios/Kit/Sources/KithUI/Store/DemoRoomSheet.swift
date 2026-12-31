@@ -15,7 +15,11 @@ public struct DemoRoomSheet: View {
 
     public var body: some View {
         Group {
-            if screen == "invitee-group-add" {
+            if screen == "invitee-group-people-info" {
+                MemberRoomInfoView(roomId: DemoScreens.inviteeGroupId)
+            } else if screen == "invitee-group-people-card" {
+                PersonCardSheet(face: store.face("p_0000000000000001", name: "Ines Duarte", in: DemoScreens.inviteeGroupId), room: DemoScreens.inviteeGroupId)
+            } else if screen == "invitee-group-add" {
                 MemberGroupAddSheet(roomId: DemoScreens.inviteeGroupId)
             } else if screen == "invitee-group-invite" {
                 MemberInviteSheet(roomId: DemoScreens.inviteeGroupId)

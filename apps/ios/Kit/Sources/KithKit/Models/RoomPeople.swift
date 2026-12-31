@@ -194,7 +194,7 @@ public enum RoomPeopleLogic {
 
     /// "Mia joins Studio when Mia accepts."
     public static func inviteJoinsLine(name: String, rooms: [String]) -> String? {
-        rooms.isEmpty ? nil : "\(name) joins \(joined(rooms)) when \(name) accepts."
+        rooms.isEmpty ? nil : "\(PersonName.sentence(name)) joins \(joined(rooms)) when \(PersonName.mention(name)) accepts."
     }
 
     /// Settings: rooms a person is in whose agents they would no longer all hold after the change.
@@ -224,22 +224,30 @@ public enum RoomPeopleLogic {
         entry.kind == "notice" && (entry.data.notice == "personJoined" || entry.data.notice == "personLeft")
     }
 
+    /// The name a join or leave line says.
+    public static func noticeName(_ entry: Entry, known: (String) -> String? = { _ in nil }) -> String {
+        let person = entry.data.person
+        return PersonName.shown(person?.id.flatMap(known), sent: person?.name, id: person?.id)
+    }
+
+    /// "1 person", "3 people".
+    public static func peopleCount(_ n: Int) -> String { n == 1 ? "1 person" : "\(n) people" }
+
     /// The join divider's words, and the muted second line on the room's first join.
     public static func joinLines(_ entry: Entry, firstJoin: Bool, known: (String) -> String? = { _ in nil }) -> [String] {
-        let person = entry.data.person
-        let name = PersonName.shown(person?.id.flatMap(known), sent: person?.name, id: person?.id)
+        let name = noticeName(entry, known: known)
         if entry.data.notice == "personLeft" { return ["\(name) left"] }
-        return firstJoin ? ["\(name) joined · sees from here", "Agents now answer only when @'d."] : ["\(name) joined · sees from here"]
+        return firstJoin ? ["\(name) joined · sees messages from here", "Agents now answer only when @'d."] : ["\(name) joined · sees messages from here"]
     }
 
     public static func isFirstJoin(_ entry: Entry, in entries: [Entry]) -> Bool {
         !entries.contains { $0.data.notice == "personJoined" && $0.seq < entry.seq }
     }
 
-    /// "Jasmine, you, coder, video": the people in the owner's room, the owner as "you", then the agents (`agents` is their
-    /// names already joined; empty when the room has none).
+    /// "Jasmine, coder, video": the people in the owner's room by first name (never the owner, who is reading it), then
+    /// the agents (`agents` is their names already joined; empty when the room has none).
     public static func ownerSubtitle(people: [String], agents: String) -> String {
-        (people + ["you"] + (agents.isEmpty ? [] : [agents])).joined(separator: ", ")
+        (people.map(PersonName.first) + (agents.isEmpty ? [] : [agents])).joined(separator: ", ")
     }
 
     /// The waiting notice PR C writes ("<agent> is waiting for the owner to answer a card."): the agent's name, else nil.
@@ -383,12 +391,12 @@ public extension RoomPeopleLogic {
     static func closingLines(person: String, closing: [(room: String, name: String, lost: [RoomAgent])]) -> [String] {
         closing.map { c in
             let who = joined(c.lost.map(\.name))
-            return "\(person) is in \(c.name). Without \(who), \(c.name) closes for \(person) and \(who) \(c.lost.count == 1 ? "stops" : "stop") answering there."
+            return "\(PersonName.sentence(person)) is in \(c.name). Without \(who), \(c.name) closes for \(PersonName.mention(person)) and \(who) \(c.lost.count == 1 ? "stops" : "stop") answering there."
         }
     }
 
     /// The revoke confirm's extra line when the person is in rooms.
     static func revokeLine(person: String, rooms: [String]) -> String? {
-        rooms.isEmpty ? nil : "\(joined(rooms)) closes for \(person), and no agent answers there until you remove \(person) from it."
+        rooms.isEmpty ? nil : "\(joined(rooms)) closes for \(PersonName.mention(person)), and no agent answers there until you remove \(PersonName.mention(person)) from it."
     }
 }

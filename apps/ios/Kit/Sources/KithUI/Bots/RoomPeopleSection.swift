@@ -40,13 +40,11 @@ struct RoomPeopleSection: View {
             ForEach(needs) { needsAlert($0, people: people) }
             PageSection("People") {
                 PageGrid {
-                    PageRow(title: "You", subtitle: "Owner") {
-                        SkyPatch(id: "you", size: 46, isYou: true)
-                    }
+                    OwnerPageRow(room: group.id)
                     if enabled {
                         ForEach(members) { person in
-                            PageRow(title: person.name, subtitle: seen(person), trailing: model.isOwner ? .pill("Remove") { removing = person } : .none) {
-                                PersonFace(name: person.name, id: person.personId, size: 46)
+                            PageRow(title: person.name, subtitle: RoomFaces.invitedByYou, trailing: model.isOwner ? .pill("Remove") { removing = person } : .none) {
+                                PersonFaceButton(face: model.face(person.personId, name: person.name, in: group.id), room: group.id, size: 46)
                             }
                         }
                         ForEach(invited) { item in
@@ -62,7 +60,7 @@ struct RoomPeopleSection: View {
                             if showEarlier {
                                 ForEach(gone) { person in
                                     PageRow(title: person.name, subtitle: "", trailing: .pill("Add back") { openAdd(PersonPreset(personId: person.personId)) }) {
-                                        PersonFace(name: person.name, id: person.personId, size: 46)
+                                        PersonFace(name: person.name, id: person.seed, size: 46, sky: person.sky)
                                     }
                                 }
                             }
@@ -98,9 +96,9 @@ struct RoomPeopleSection: View {
 
     private func invitedLine(_ item: InvitedRow) -> String {
         switch item.state {
-        case .ranOut: "\(item.name)'s invite ran out"
-        case .waiting: "Invited · joins when \(item.name) accepts"
-        case .accepted: item.missing.isEmpty ? "Accepted · joining…" : "Accepted · joins once \(item.name) has \(RoomPeopleLogic.joined(item.missing.map(\.name)))"
+        case .ranOut: "\(PersonName.sentence(item.name))'s invite ran out"
+        case .waiting: "Invited · joins when \(PersonName.mention(item.name)) accepts"
+        case .accepted: item.missing.isEmpty ? "Accepted · joining…" : "Accepted · joins once \(PersonName.mention(item.name)) has \(RoomPeopleLogic.joined(item.missing.map(\.name)))"
         }
     }
 
@@ -112,8 +110,6 @@ struct RoomPeopleSection: View {
         default: .none
         }
     }
-
-    private func seen(_ person: HostPerson) -> String { person.seenLine }
 }
 
 extension HostPerson {
@@ -143,6 +139,7 @@ extension RoomPeopleStore {
     @MainActor static func forEditor(room: String, store: BotStore) -> RoomPeopleStore {
         #if DEBUG
         if DemoScreens.name == "room-editor-people" { return .demoEditor(room: room, agents: store.bots[room]?.members ?? []) }
+        if DemoScreens.name == "room-people-info" { return .demoGroupPeople(room: room, people: store.roomPeopleList) }
         #endif
         return RoomPeopleStore(room: room, store: store)
     }
@@ -238,7 +235,7 @@ struct AddPersonSheet: View {
             : !r.accepted ? "Hasn't accepted the invite yet · sees \(group.name) once \(r.person.name) does" : "Has \(RoomPeopleLogic.joined(agents.map(\.name)))"
         return Button { pick = pick == r.id ? nil : r.id } label: {
             HStack(spacing: 14) {
-                Circle().fill(Palette.surface).frame(width: 40, height: 40)
+                PersonFace(name: r.person.name, id: r.person.seed, size: 40, sky: r.person.sky)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.person.name).kithText(.topBar).foregroundStyle(Palette.ink).lineLimit(1)
                     Text(detail).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)

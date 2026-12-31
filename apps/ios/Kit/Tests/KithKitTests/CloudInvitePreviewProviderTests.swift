@@ -23,6 +23,16 @@ private let content = InvitePreviewContent(
     #expect(preview.expiresAt == Date(timeIntervalSince1970: 1_800_000_000))
 }
 
+@Test func previewKeepsWhetherPhotosWork() throws {
+    for photos in [true, false, nil] as [Bool?] {
+        var sent = content
+        sent.photos = photos
+        let sealed = try CloudInvitePreviewProvider.seal(sent, for: link)
+        let preview = try CloudInvitePreviewProvider.map(InvitePreviewAnswer(state: .live, preview: sealed), link: link)
+        #expect(preview.photos == photos)
+    }
+}
+
 /// The contract's recipe written out by hand, so the helper can't agree with itself by mistake.
 @Test func knownAnswerFollowsTheContract() throws {
     let key = HKDF<SHA256>.deriveKey(
