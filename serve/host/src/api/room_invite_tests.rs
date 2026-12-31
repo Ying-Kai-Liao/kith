@@ -74,7 +74,8 @@ async fn one_card_in_the_room_and_the_feed_and_a_repeat_joins_it() {
     assert_eq!(asks["asks"].as_array().unwrap().len(), 1, "Your turn shows it");
     // The room shows a pointer that waits on the owner, with no buttons for her.
     let h = call(&r, &phone, "history", json!({"botId": room})).await.unwrap();
-    let pointers: Vec<&Value> = h["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "notice").collect();
+    let pointers: Vec<&Value> =
+        h["entries"].as_array().unwrap().iter().filter(|e| e["data"]["notice"] == "roomCardWaiting").collect();
     assert_eq!(pointers.len(), 1);
     let d = &pointers[0]["data"];
     assert_eq!(

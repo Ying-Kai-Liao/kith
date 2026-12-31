@@ -24,6 +24,7 @@ use super::room_alerts;
 use super::room_author::{self, OWNER};
 use super::room_hold;
 use super::room_input::{readable, readable_for, unanswered_note, unreadable};
+use super::room_labels::{self, Labels};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
@@ -1191,8 +1192,14 @@ pub(crate) fn member_prompt(
     };
     let about = group.description.trim();
     let room = if about.is_empty() { format!("\"{}\"", group.name) } else { format!("\"{}\" — {about}", group.name) };
-    let mut out =
-        vec![format!("You are {}, one participant in a group chat ({room}) with the user and {peer_names}.", me.name)];
+    // With people in the room every line says who wrote it (`room_labels`); with none the prompt is the owner's own.
+    let labels = Labels::of(hub, basis, stays);
+    let with = match &labels {
+        None => format!("the user and {peer_names}"),
+        Some(_) if peers.is_empty() => "the owner and the people they invited".to_owned(),
+        Some(_) => format!("the owner, the people they invited and {peer_names}"),
+    };
+    let mut out = vec![format!("You are {}, one participant in a group chat ({room}) with {with}.", me.name)];
     if !peers.is_empty() {
         out.push("Other participants in the room:".into());
         for p in &peers {
@@ -1207,6 +1214,9 @@ pub(crate) fn member_prompt(
          when you need them to act. If you have nothing new worth adding, reply exactly \"{PASS}\". Never \
          reveal private one-on-one context."
     ));
+    if labels.is_some() {
+        out.push(room_labels::NOTE.to_owned());
+    }
     out.push(String::new());
 
     let seen = hub.store.last_spoke(lane, &me.id);
@@ -1218,13 +1228,13 @@ pub(crate) fn member_prompt(
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
         header = format!("[Group chat: \"{}\", in a thread - with {peer_names}]", group.name);
         if seen == 0 && !readable(hub, basis, stays, vec![root.clone()]).is_empty() {
-            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old)));
+            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old, labels.as_ref())));
         }
     }
     // Only what this turn may read: with people in the room, what every one of them can see; at owner level, nothing
     // written while any person was there (rule 3).
     for e in new_lines(hub, lane, me, basis, stays)? {
-        lines.push(line(hub, group, &e, me, &too_old));
+        lines.push(line(hub, group, &e, me, &too_old, labels.as_ref()));
     }
     out.push(header);
     // A secret handed to this agent here: its id and how to use it, never the value.
@@ -1253,8 +1263,16 @@ pub(crate) fn too_old_note() -> &'static str {
 }
 
 /// One entry as a member reads it. A file in a `too_old` folder is named without its path, and so is an agent's file that
-/// no run is given to read. The paths go after the [`LINE_CHARS`] cut.
-pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
+/// no run is given to read. The paths go after the [`LINE_CHARS`] cut. `labels` is set for a room with people: the line
+/// then starts with who wrote it, and its further lines are indented (`room_labels`).
+pub(crate) fn line(
+    hub: &Hub,
+    group: &BotConfig,
+    e: &Entry,
+    me: &BotConfig,
+    too_old: &HashSet<PathBuf>,
+    labels: Option<&Labels>,
+) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     // An unsent message (its content is gone from the row) is told as such: a turn that has not read it yet never will.
     if e.data["status"] == "unsent" {
@@ -1263,7 +1281,10 @@ pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
         let name = e.data["sender"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(bot);
-        return format!("{name} (bot guest): {text}");
+        return match labels {
+            None => format!("{name} (bot guest): {text}"),
+            Some(_) => room_labels::bot_guest(name, text),
+        };
     }
     if e.kind == EntryKind::User.as_str() {
         let root = crate::chat::uploads::root(group);
@@ -1280,15 +1301,22 @@ pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_
             })
             .collect();
         let files = if files.is_empty() { String::new() } else { crate::chat::uploads::prompt_suffix(&files) };
-        return format!("User: {text}{files}");
+        return match labels {
+            None => format!("User: {text}{files}"),
+            Some(l) => l.said(&hub.store, &e.data, &format!("{text}{files}")),
+        };
     }
     let author = e.data["author"].as_str().unwrap_or_default();
     let text = crate::agent::acp::truncate(text, LINE_CHARS);
     let files = sent_files(group, e, too_old);
-    if author == me.id {
-        format!("{} (you): {text}{files}", me.name)
+    let you = author == me.id;
+    let name = if you { me.name.clone() } else { hub.bot_name(author) };
+    if labels.is_some() {
+        room_labels::agent(&name, you, &format!("{text}{files}"))
+    } else if you {
+        format!("{name} (you): {text}{files}")
     } else {
-        format!("{}: {text}{files}", hub.bot_name(author))
+        format!("{name}: {text}{files}")
     }
 }
 
@@ -1363,7 +1391,14 @@ mod tests {
         let since = since_last_user_message(hub, &conv).unwrap();
         assert_eq!(since.first().map(|e| e.id.clone()), Some(user.id), "the guest's ask is not the user's message");
         assert_eq!(
-            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice"), &HashSet::new()),
+            line(
+                hub,
+                &hub.store.bot(&room.group).unwrap().unwrap().config,
+                &ask,
+                &bot("a", "Alice"),
+                &HashSet::new(),
+                None
+            ),
             "Grok (bot guest): psst"
         );
         room.shutdown().await;

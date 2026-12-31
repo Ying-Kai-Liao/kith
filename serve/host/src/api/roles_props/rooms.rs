@@ -506,13 +506,13 @@ fn stored_file(room: &str) -> Value {
     json!([{"id": id, "name": "a.txt", "size": 1, "sha256": "x"}])
 }
 
-/// The ids of the notices (the pointers) in a person's history, oldest first; `None` when it was refused.
+/// The ids of the pointers in a person's history, oldest first; `None` when it was refused.
 fn v_history_notices(got: &anyhow::Result<Value>) -> Option<Vec<String>> {
     let v = got.as_ref().ok()?;
     let mut rows: Vec<(i64, String)> = v["entries"]
         .as_array()?
         .iter()
-        .filter(|e| e["kind"] == "notice")
+        .filter(|e| e["data"]["notice"] == "roomCardWaiting")
         .map(|e| (e["seq"].as_i64().unwrap(), e["id"].as_str().unwrap().to_owned()))
         .collect();
     rows.sort();

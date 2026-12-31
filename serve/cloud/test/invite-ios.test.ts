@@ -120,6 +120,16 @@ describe("the invite page's iPhone link", () => {
     expect(await invitePageFor(host, inviteId, { KITH_IOS_INVITE_URL: TF, KITH_IOS_URL: STORE }, broken)).toContain(`data-ios="${STORE}"`);
   });
 
+  it("titles a contact page of an account without a name, never as someone", async () => {
+    const kai = await newUser("kai");
+    const code = (await call("GET", "/v1/me/code", { token: kai.token, key: kai.key })).body.code as string;
+    await env.DB.prepare("UPDATE accounts SET name = NULL").run();
+    const req = new Request(`https://cloud.test/p/${code}`, { headers: { "CF-Connecting-IP": "10.7.7.8" } });
+    const html = await (await contactPage({ env: { ...env }, req } as unknown as Ctx, [code])).text();
+    expect(html).toContain("<h1>A Kith user</h1>\n<p>wants to be your contact on Kith.");
+    expect(html).not.toContain("Someone");
+  });
+
   it("never reaches /download or /p/", async () => {
     const vars = { KITH_IOS_INVITE_URL: TF };
     const download = await (await downloadPage({ env: { ...env, ...vars } } as unknown as Ctx)).text();

@@ -218,6 +218,7 @@ pub async fn propose(hub: &Arc<Hub>, person: &str, room: &str, name: &str, conta
     let mut pointer = super::room_pointer::data_waiting(&entry.id, name, "owner", owner.as_deref(), &Value::Null);
     pointer["kind"] = "roomInvite".into();
     pointer["proposer"] = room_name_of.clone().into();
+    names::mark_room(&mut pointer);
     pointer["invitee"] = name.into();
     pointer["text"] =
         format!("{room_name_of} wants to invite {name} · waiting on {}", owner.as_deref().unwrap_or("the owner"))

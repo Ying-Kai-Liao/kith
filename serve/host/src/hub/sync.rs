@@ -86,7 +86,10 @@ impl Hub {
         match from {
             Sender::Bot { id, name } if named(name, id) => name.clone(),
             Sender::Bot { .. } => "Bot".into(),
-            Sender::Person { id, name } => names::shown_name(&self.store, std::slice::from_ref(id), name, View::Owner),
+            Sender::Person { id, name } => {
+                let stored = names::Stored::unmarked(name);
+                names::shown_name(&self.store, std::slice::from_ref(id), stored, View::Owner)
+            }
         }
     }
 

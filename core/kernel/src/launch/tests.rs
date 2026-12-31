@@ -63,7 +63,8 @@ impl Tree {
             "sam": {"name": "Sam"}, "ann": {"name": "Ann"},
             "bot-ab12cd34": {"bot_of": "sam"}
         }});
-        let who = Who::resolve(Some(&auth), person);
+        let host_name = env.iter().find(|(k, _)| *k == prompt::PERSON_NAME_ENV);
+        let who = Who::resolve(Some(&auth), person, host_name.map(|(_, v)| *v));
         let p = self.paths();
         let src = prompt::agent_dir(&p, &self.root.join("kernel"), "echo").unwrap();
         let reg = Registry::load(&p.state).unwrap();
@@ -154,7 +155,13 @@ fn a_person_sees_their_own_and_the_shared_part_only() {
         p.contains("Never reveal account details of the owner or of the account this run uses")
     );
     assert!(!t.prompt(None, "", &[]).contains("account details"));
-    assert!(p.contains(" person=\"sam\" name=\"Sam\"/>"));
+    // Not the name in kith-auth, which the owner typed: the host's, or none.
+    assert!(p.contains(" person=\"sam\"/>"), "{p}");
+    let named = t.prompt(Some("sam"), "", &[(prompt::PERSON_NAME_ENV, "Robin")]);
+    assert!(
+        named.contains(" person=\"sam\" name=\"Robin\"/>"),
+        "{named}"
+    );
     // a bot guest is shared craft only, never even its own person-folder memory
     t.mem("people/bot-ab12cd34/MEMORY.md", "BOT-OWN\n");
     let b = t.prompt(Some("bot-ab12cd34"), "", &[]);
@@ -579,7 +586,7 @@ fn a_group_rooms_project_files_load_only_when_every_person_has_the_project() {
 fn an_unknown_project_is_refused() {
     let t = Tree::new();
     let auth = json!({});
-    let who = Who::resolve(Some(&auth), None);
+    let who = Who::resolve(Some(&auth), None, None);
     let p = t.paths();
     let src = prompt::agent_dir(&p, &t.root.join("kernel"), "echo").unwrap();
     let reg = Registry::load(&p.state).unwrap();
@@ -604,16 +611,21 @@ fn an_unknown_project_is_refused() {
 #[test]
 fn who_cleans_what_goes_into_the_tag() {
     let auth = json!({"people": {"kai": {"owner": true, "name": "K\"ai"}, "sam": {"name": "<S>\"am\n", "was": ["old"]}}});
-    let sam = Who::resolve(Some(&auth), Some("old"));
+    let sam = Who::resolve(Some(&auth), Some("old"), Some("<R>\"obin\n"));
     assert_eq!(
         (sam.id.as_str(), sam.owner, sam.kind()),
         ("sam", false, Kind::Person)
     );
-    assert_eq!(sam.line, " person=\"sam\" name=\"Sam\"");
-    let kai = Who::resolve(Some(&auth), Some("kai"));
+    assert_eq!(sam.line, " person=\"sam\" name=\"Robin\"");
+    // The typed name in kith-auth is the owner's label: never a person's tag.
+    assert_eq!(
+        Who::resolve(Some(&auth), Some("sam"), None).line,
+        " person=\"sam\""
+    );
+    let kai = Who::resolve(Some(&auth), Some("kai"), Some("ignored"));
     assert!(kai.owner && kai.line.contains("name=\"Kai\""));
-    assert_eq!(Who::resolve(Some(&auth), None), Who::owner());
-    assert!(!Who::resolve(None, Some("kai")).owner);
+    assert_eq!(Who::resolve(Some(&auth), None, None), Who::owner());
+    assert!(!Who::resolve(None, Some("kai"), None).owner);
 }
 
 #[test]

@@ -16,12 +16,12 @@ fn the_typed_name_is_the_owners_alone_and_the_account_name_is_everyones() {
     let s = temp_store();
     s.put_person("guest-1a2b3c", "Label").unwrap();
     let who = ids(&["guest-1a2b3c"]);
-    assert_eq!(shown_name(&s, &who, "", View::Owner), "Label");
-    assert_eq!(shown_name(&s, &who, "Label", View::Room), GUEST);
+    assert_eq!(shown_name(&s, &who, Stored::NONE, View::Owner), "Label");
+    assert_eq!(shown_name(&s, &who, Stored::on(&json!({}), "Label"), View::Room), GUEST);
     assert!(s.set_account_name("guest-1a2b3c", "Robin").unwrap());
     assert!(!s.set_account_name("guest-1a2b3c", "Robin").unwrap(), "a repeat changes nothing");
-    assert_eq!(shown_name(&s, &who, "", View::Owner), "Robin");
-    assert_eq!(shown_name(&s, &who, "", View::Room), "Robin");
+    assert_eq!(shown_name(&s, &who, Stored::NONE, View::Owner), "Robin");
+    assert_eq!(shown_name(&s, &who, Stored::NONE, View::Room), "Robin");
     assert_eq!(listed(&s, "guest-1a2b3c", "Label"), ("Robin".to_owned(), Some("Label".to_owned())));
 }
 
@@ -34,11 +34,25 @@ fn an_id_and_an_address_are_never_a_name() {
         assert_eq!(name_of(&s, "guest-1a2b3c", view), GUEST);
         assert_eq!(name_of(&s, "kim", view), GUEST);
         // A person forgotten here keeps the line's name, unless that is the id.
-        assert_eq!(shown_name(&s, &ids(&["gone"]), "Ann", view), "Ann");
-        assert_eq!(shown_name(&s, &ids(&["gone"]), "gone", view), GUEST);
+        let mut marked = json!({});
+        mark_room(&mut marked);
+        assert_eq!(shown_name(&s, &ids(&["gone"]), Stored::on(&marked, "Ann"), view), "Ann");
+        assert_eq!(shown_name(&s, &ids(&["gone"]), Stored::on(&marked, "gone"), view), GUEST);
     }
     assert_eq!(clean("kim@example.com"), None);
     assert_eq!(clean(" Ro\u{202e}bin\nLee "), Some("Robin Lee".to_owned()));
+}
+
+#[test]
+fn a_forgotten_persons_unmarked_name_is_the_owners_alone() {
+    let s = temp_store();
+    // A line from before the mark may hold the name the owner typed, which nothing on it can tell apart.
+    let old = json!({"sender": {"person": "gone", "name": "Label"}});
+    assert_eq!(shown_name(&s, &ids(&["gone"]), Stored::on(&old, "Label"), View::Room), GUEST);
+    assert_eq!(shown_name(&s, &ids(&["gone"]), Stored::on(&old, "Label"), View::Owner), "Label");
+    let mut line = old.clone();
+    for_owner(&s, &mut line);
+    assert_eq!(line["sender"]["name"], "Label");
 }
 
 #[test]

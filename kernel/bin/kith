@@ -541,6 +541,9 @@ print("p_trusted=%d" % bool(r.get("trusted")))
 print("p_mode=%s p_model=%s p_deny=%s" % (q(r.get("mode", "")), q(r.get("model", "")), q("\n".join(r.get("deny", [])))))
 # Anyone but the owner: a name goes into the <session/> tag, so it loses what could close or forge a tag.
 clean = (lambda v: re.sub("[<>\"\\x00-\\x1f\\x7f]", "", v)) if not r["owner"] else (lambda v: v.replace("\"", ""))
+# And that name is what the owner typed for them: anyone else is named by the host alone (KITH_PERSON_NAME).
+if not r["owner"]:
+    r["name"] = os.environ.get("KITH_PERSON_NAME", "")
 attrs = " ".join("%s=\"%s\"" % (k, clean(str(r[k]))) for k in ("person", "name", "lang", "tz") if r.get(k))
 print("p_line=%s" % q(" " + attrs))
 print("p_budget=%s p_budget_agent=%s p_was=%s" % (q(r.get("budget", "")), q(r.get("budget_agent") or ""), q(",".join(r.get("was", [])))))

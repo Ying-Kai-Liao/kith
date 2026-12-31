@@ -798,6 +798,7 @@ pub fn room_entry(store: &Store, bot_id: &str, e: &Value, waits_on: &str) -> Opt
         && shaped["sender"].is_object()
     {
         let stored = e["data"]["sender"]["name"].as_str().unwrap_or_default();
+        let stored = crate::chat::names::Stored::on(&e["data"], stored);
         shaped["sender"]["name"] =
             crate::chat::names::shown_name(store, &[person.to_owned()], stored, crate::chat::names::View::Room).into();
     }

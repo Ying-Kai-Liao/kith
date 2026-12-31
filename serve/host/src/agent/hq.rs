@@ -7,6 +7,7 @@ use crate::chat::room_turn::{Level, RoomBasis};
 use crate::store::BotConfig;
 use anyhow::{Context, Result, anyhow, bail};
 use kith_kernel::launch::isolated;
+use kith_kernel::launch::prompt::PERSON_NAME_ENV;
 use kith_wire::kernel::{self, command};
 pub use kith_wire::kernel::{Agent as HqAgent, Harness, PermissionMode, Project, RolePrompt};
 use serde::Deserialize;
@@ -977,6 +978,9 @@ async fn launch_text(
 ///
 /// `engine`: the engine, model and effort a quick chat's thread was started with; None for every other launch.
 ///
+/// `person_name`: what `person` is called by everyone (`chat::names`, the Room view), for the run's session tag. The
+/// kernel names them by nothing else, so None is a tag with no name, never the one the owner typed.
+///
 /// `room_files`: the file folders a person's run may read, a group room's ([`room_files`]) or, in their 1:1, those of that
 /// chat ([`chat_files`]); empty for every other run.
 ///
@@ -996,6 +1000,7 @@ pub async fn launch(
     project: Option<&str>,
     backup: Option<&str>,
     person: Option<&str>,
+    person_name: Option<&str>,
     room: &str,
     members: &Members,
     room_projects: Option<&[String]>,
@@ -1012,6 +1017,10 @@ pub async fn launch(
     }
     // The room the run is for: the kernel loads memory for it and `kith recall` from the run applies its rules.
     let mut env = room_env(room, members);
+    // Set even when empty, so a person's launch never takes a name the host's own environment holds.
+    if person.is_some() {
+        env.push((PERSON_NAME_ENV.to_owned(), person_name.unwrap_or_default().to_owned()));
+    }
     if let Some(projects) = room_projects {
         env.push((ROOM_PROJECTS_ENV.to_owned(), projects.join(",")));
     }
@@ -1117,6 +1126,7 @@ pub const ROOM_AUTHOR_ENV: &str = "KITH_ROOM_AUTHOR";
 
 /// The kernel reads only this spelling (there was no `HQ_` one).
 pub const MEMBERS_ENV: &str = "KITH_ROOM_MEMBERS";
+
 /// The projects every person of [`MEMBERS_ENV`] has, shared with them or through a group they are in
 /// ([`room_projects`]); the kernel loads a project's start files in a room with people only when it is on this list.
 pub const ROOM_PROJECTS_ENV: &str = "KITH_ROOM_PROJECTS";

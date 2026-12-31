@@ -80,7 +80,7 @@ pub(super) fn open(r: &Rig, room: &str, person: &str, origin: i64, deadline: i64
 /// What Sam's history shows of the room.
 async fn shown(r: &Rig, room: &str) -> Vec<Value> {
     let v = dispatch(&r.hub, &r.device("sam-phone", Some("sam")), "history", json!({"botId": room})).await.unwrap();
-    v["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "notice").cloned().collect()
+    v["entries"].as_array().unwrap().iter().filter(|e| e["data"]["notice"] == "roomCardWaiting").cloned().collect()
 }
 
 fn stored(r: &Rig, pointer: &Entry) -> Value {
