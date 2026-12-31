@@ -70,6 +70,7 @@ extension AccountStore {
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
         showPhotoNotice(store, room: id) { from("p_0123456789abcdef", "Callum Alexander Reid-Fitzgerald", "Printed. The copies come on Saturday.", ago: -1) }
+        seedGroupChatStates(store, room: id, now: now)
     }
 
     @MainActor
@@ -141,6 +142,7 @@ extension AccountStore {
         store.historyComplete.insert(id)
         seedDrawnPhotos(store)
         showPhotoNotice(store, room: id) { from("callum", "Callum Reid", "Printed. The copies come on Saturday.", ago: -1) }
+        seedGroupChatStates(store, room: id, now: now)
     }
 }
 #endif

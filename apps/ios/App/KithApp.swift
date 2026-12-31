@@ -372,7 +372,8 @@ private struct DebugHooks: ViewModifier {
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
                      "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people",
-                     "room-people", "room-people-info", "room-people-reply", "room-people-notice", "room-people-notice-after":
+                     "room-people", "room-people-info", "room-people-reply", "room-people-notice", "room-people-notice-after",
+                     "room-people-at", "room-people-at-in", "room-people-links", "room-people-edges":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
@@ -433,7 +434,8 @@ private struct DebugHooks: ViewModifier {
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent",
                      "invitee-group-people", "invitee-group-people-info", "invitee-group-people-card",
-                     "invitee-group-people-notice", "invitee-group-people-notice-after":
+                     "invitee-group-people-notice", "invitee-group-people-notice-after", "invitee-group-people-at",
+                     "invitee-group-people-links", "invitee-group-people-edges", "invitee-group-people-joins":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }

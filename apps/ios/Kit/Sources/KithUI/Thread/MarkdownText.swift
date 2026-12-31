@@ -24,7 +24,7 @@ public struct MarkdownText: View, Equatable {
         .textSelection(.enabled)
     }
 
-    /// Underlines keep links distinct in the monochrome theme; inline code gets a soft tint.
+    /// Inline code gets a soft tint. Links keep the text's colour; `MarkedText` draws the line under them.
     static func inline(_ s: String, cached: Bool = true) -> AttributedString {
         MarkdownCache.inline(s, cached: cached, parse: parseInline)
     }
@@ -32,13 +32,36 @@ public struct MarkdownText: View, Equatable {
     private static func parseInline(_ s: String) -> AttributedString {
         guard var text = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         else { return AttributedString(s) }
-        for run in text.runs where run.link != nil {
-            text[run.range].underlineStyle = .single
-        }
+        link(&text)
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Palette.text.opacity(0.08)
         }
         return text
+    }
+}
+
+extension MarkdownText {
+    /// Only web links stay (`MessageLinks`), never behind words nobody can see. An address written bare, which the parser
+    /// may link by rules of its own, is linked by the rule the person's messages follow.
+    static func link(_ text: inout AttributedString) {
+        for (url, range) in Array(text.runs[\.link]) {
+            guard let url else { continue }
+            let label = String(text[range].characters)
+            let start = label.lowercased()
+            let bare = start.hasPrefix("http://") || start.hasPrefix("https://") || start.hasPrefix("www.")
+            if bare || !MessageLinks.allowed(url, label: label) { text[range].link = nil }
+        }
+        let plain = String(text.characters)
+        for found in MessageLinks.find(plain) {
+            let scalars = plain.unicodeScalars
+            let lower = text.unicodeScalars.index(text.startIndex, offsetBy: scalars.distance(from: scalars.startIndex, to: found.range.lowerBound))
+            let range = lower ..< text.unicodeScalars.index(lower, offsetBy: found.text.unicodeScalars.count)
+            // A loop, not `contains`: a closure here would be main-actor bound in a function any thread may call.
+            var taken = false
+            for run in text[range].runs where run.link != nil || run.inlinePresentationIntent?.contains(.code) == true { taken = true }
+            guard !taken else { continue }
+            text[range].link = found.url
+        }
     }
 }
 
@@ -50,17 +73,17 @@ private struct MarkdownBlock: View {
     @ViewBuilder var body: some View {
         switch block {
         case let .paragraph(t):
-            Text(MarkdownText.inline(t, cached: cached))
+            MarkedText(MarkdownText.inline(t, cached: cached), color: Palette.text)
                 .font(.body)
                 .foregroundStyle(Palette.text)
         case let .heading(t, level):
-            Text(MarkdownText.inline(t, cached: cached))
+            MarkedText(MarkdownText.inline(t, cached: cached), color: Palette.text)
                 .font(level == 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.bold())
                 .foregroundStyle(Palette.text)
         case let .bullet(t, marker, depth):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(marker).foregroundStyle(Palette.secondary).monospacedDigit()
-                Text(MarkdownText.inline(t, cached: cached)).foregroundStyle(Palette.text)
+                MarkedText(MarkdownText.inline(t, cached: cached), color: Palette.text).foregroundStyle(Palette.text)
             }
             .font(.body)
             .padding(.leading, CGFloat(depth) * 16)
@@ -69,7 +92,7 @@ private struct MarkdownBlock: View {
         case let .table(header, rows):
             MarkdownTable(header: header, rows: rows, cached: cached)
         case let .quote(t):
-            Text(MarkdownText.inline(t, cached: cached))
+            MarkedText(MarkdownText.inline(t, cached: cached), color: Palette.secondary)
                 .font(.body)
                 .foregroundStyle(Palette.secondary)
                 .padding(.leading, 10)
@@ -112,14 +135,14 @@ private struct MarkdownTable: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
                 GridRow {
                     ForEach(0 ..< columns, id: \.self) { i in
-                        Text(MarkdownText.inline(i < header.count ? header[i] : "", cached: cached)).fontWeight(.semibold)
+                        MarkedText(MarkdownText.inline(i < header.count ? header[i] : "", cached: cached), color: Palette.text).fontWeight(.semibold)
                     }
                 }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Rectangle().fill(Palette.border).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(0 ..< columns, id: \.self) { i in
-                            Text(MarkdownText.inline(i < row.count ? row[i] : "", cached: cached))
+                            MarkedText(MarkdownText.inline(i < row.count ? row[i] : "", cached: cached), color: Palette.text)
                         }
                     }
                 }

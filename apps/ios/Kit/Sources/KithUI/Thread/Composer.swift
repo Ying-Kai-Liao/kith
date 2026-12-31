@@ -98,10 +98,20 @@ struct Composer: View {
     private var memberAgents: [GroupAgent] { model.myRooms[botId] != nil && thread == nil ? model.groupAgents(botId) : [] }
     private var memberTag: GroupAgent? {
         guard !memberAgents.isEmpty, !memberAgents.contains(where: { MemberRoomLogic.mentions(draft, agent: $0.name) }) else { return nil }
+        // A person picked from the list: the message is for them until their name is taken out again.
+        if holdsPerson(draft) { return nil }
         // Replying to an agent's message tags that agent; a typed @ (above) still wins.
         if let replied = model.replyQuotes[botId], replied.kind == "agent", let hit = memberAgents.first(where: { $0.id == replied.data.author }) { return hit }
         if let pinnedMember, let tag = memberAgents.first(where: { $0.id == pinnedMember }) { return tag }
         return MemberGroupLogic.defaultTag(entries: model.chat(botId), agents: memberAgents)
+    }
+
+    /// Kept where the chosen tag is, so it survives leaving the chat with the draft.
+    private static let personPrefix = "person:"
+
+    private func holdsPerson(_ text: String) -> Bool {
+        guard let pinnedMember, pinnedMember.hasPrefix(Self.personPrefix) else { return false }
+        return text.contains(pinnedMember.dropFirst(Self.personPrefix.count))
     }
 
     /// What an invited person's welcome says to try, until her first message in this chat. Never in a thread.
@@ -125,7 +135,7 @@ struct Composer: View {
         if fresh { return "Start a new chat with " + name + "…" }
         if thread != nil { return "Reply…" }
         if let tag = memberTag { return "Tell \(tag.name)…" }
-        if model.myRooms[botId] != nil || (bot?.isGroup == true && model.hasPeople(botId)) { return "Message, or @ an agent" }
+        if withPeople { return "Message, or @ a name" }
         if bot?.isGroup == true { return "Message everyone · @ to ask one bot" }
         if followUp { return "Queue a message for \(name)" }
         return "Tell \(name)…"
@@ -133,16 +143,26 @@ struct Composer: View {
 
     /// The `@partial` being typed at the end, if any.
     private var mentionQuery: String? {
+        if withPeople { return MentionList.query(draft) }
         guard bot?.isGroup == true, let at = draft.lastIndex(of: "@") else { return nil }
         let query = draft[draft.index(after: at)...]
         if at > draft.startIndex, !draft[draft.index(before: at)].isWhitespace { return nil }
         return query.contains(where: \.isNewline) || query.count > 24 ? nil : String(query)
     }
 
+    /// A group with other people in it, where the list offers them too.
+    private var withPeople: Bool { bot?.isGroup == true && model.hasPeople(botId) }
+
     private var mentionable: [Bot] {
-        guard let bot, bot.isGroup else { return [] }
-        // An invited person's room has no member bots to mention: the agents it names answer when @'d.
-        return model.myRooms[botId].map { room in MemberRoomLogic.agentNames(room).compactMap { name in MemberRoomLogic.bot(for: HostContract.MyRoom(id: "room-agent:\(name)", name: name, agents: [], stay: 0)).map { b -> Bot in var b = b; b.kind = "agent"; return b } } } ?? model.members(of: bot)
+        guard let bot, bot.isGroup, !withPeople else { return [] }
+        return model.members(of: bot)
+    }
+
+    private var choices: [MentionList.Choice] { withPeople ? model.mentionChoices(botId) : [] }
+
+    private var choiceSuggestions: [MentionList.Choice] {
+        guard withPeople, let query = mentionQuery else { return [] }
+        return MentionList.filtered(choices, query: query)
     }
 
     private var suggestions: [Bot] {
@@ -168,6 +188,22 @@ struct Composer: View {
                 CommandList(commands: commands, pick: run)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            let named = choiceSuggestions
+            if !named.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(named) { choice in
+                            SuggestionChip(title: choice.name, style: choice.isPerson ? .person : .agent) {
+                                MentionChoiceFace(choice: choice, room: botId)
+                            } action: {
+                                pick(choice)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !suggestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -207,6 +243,7 @@ struct Composer: View {
             dock
         }
         .animation(Motion.layout, value: suggestions.map(\.id))
+        .animation(Motion.layout, value: choiceSuggestions.map(\.id))
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: starters)
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: workingTasks.first)
         .animation(Motion.layout, value: commands.map(\.id))
@@ -275,7 +312,7 @@ struct Composer: View {
         .onChange(of: draft) { _, value in
             model.setComposerDraft(value, for: botId, thread: draftThread)
             if thread == nil, model.myRooms[botId] != nil {
-                pinnedMember = value.isEmpty ? nil : memberTag?.id
+                if value.isEmpty { pinnedMember = nil } else if !holdsPerson(value) { pinnedMember = memberTag?.id }
                 model.setComposerDraft(pinnedMember ?? "", for: botId, thread: "default-member")
             }
             // Starting a command: list the computer's skills again.
@@ -315,6 +352,16 @@ struct Composer: View {
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                     .frame(minWidth: 44, minHeight: 44).disabled(!canSend)
             }
+        } else if withPeople, !choices.isEmpty {
+            Menu {
+                ForEach(choices) { choice in
+                    Button(choice.name) { pick(choice) }
+                }
+            } label: {
+                Image(systemName: "at").font(.body.weight(.medium)).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Mention")
+            .foregroundStyle(Palette.ink)
         } else if !mentionable.isEmpty {
             Menu {
                 ForEach(mentionable) { member in
@@ -471,6 +518,22 @@ struct Composer: View {
             append(picked)
         }
 
+    /// Types the pick over the `@partial` being typed, else after what is there.
+    private func pick(_ choice: MentionList.Choice) {
+        // Half-typed pinyin is committed first, so the name replaces it and nothing of it comes back.
+        Composing.commit()
+        let typed = MentionList.insertion(choice, agents: model.mentionAgentNames(botId))
+        // Before the text changes, so the tag over an invited person's box goes with it.
+        if choice.isPerson, model.myRooms[botId] != nil { pinnedMember = Self.personPrefix + choice.name }
+        if !choiceSuggestions.isEmpty, let at = draft.lastIndex(where: MentionList.isSign) {
+            draft = String(draft[..<at]) + typed
+        } else {
+            if draft.last?.isWhitespace == false { draft += " " }
+            draft += typed
+        }
+        focused = true
+    }
+
     private func mention(_ member: Bot) {
         guard let at = draft.lastIndex(of: "@") else { return }
         draft = String(draft[..<at]) + "@\(member.name) "
@@ -527,9 +590,20 @@ struct Composer: View {
     }
 }
 
-/// One suggestion above the box: a bot to @mention.
+/// An input method's half-typed text in the box with focus.
+@MainActor enum Composing {
+    static func commit() {
+        UIApplication.shared.sendAction(#selector(UITextInput.unmarkText), to: nil, from: nil, for: nil)
+    }
+}
+
+/// How a chip writes its name: in a group with people, a person's in Inter and an agent's in Nunito.
+private enum SuggestionStyle { case plain, person, agent }
+
+/// One suggestion above the box: a bot or a person to @mention.
 private struct SuggestionChip<Icon: View>: View {
     let title: String
+    var style = SuggestionStyle.plain
     @ViewBuilder let icon: Icon
     let action: () -> Void
 
@@ -537,7 +611,11 @@ private struct SuggestionChip<Icon: View>: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 icon
-                Text(title).kithText(.secondary).foregroundStyle(Palette.ink)
+                switch style {
+                case .plain: Text(title).kithText(.secondary).foregroundStyle(Palette.ink)
+                case .person: Text(title).font(KithFonts.inter(KithText.secondary.size, semibold: true, relativeTo: KithText.secondary.style)).foregroundStyle(Palette.ink)
+                case .agent: Text(title).kithText(.agentName).foregroundStyle(Palette.ink)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

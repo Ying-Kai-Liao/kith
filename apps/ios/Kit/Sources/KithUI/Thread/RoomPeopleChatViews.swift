@@ -7,13 +7,14 @@ struct PersonLine: View {
     @Environment(BotStore.self) private var model
 
     var body: some View {
-        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId)),
-                                              known: model.knownPersonName)
+        // "Agents now answer only when @'d." is the owner's to hear: an invited person joined a group where it is so.
+        let first = model.myRooms[entry.botId] == nil && RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId))
+        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: first, known: model.knownPersonName)
         let name = RoomPeopleLogic.noticeName(entry, known: model.knownPersonName)
         let id = entry.data.person?.id ?? ""
         VStack(spacing: 4) {
             HStack(spacing: 7) {
-                PersonFaceButton(face: model.face(id, name: name, in: entry.botId), room: entry.botId, size: 20)
+                PersonFaceButton(face: model.face(id, name: name, in: entry.botId, sky: entry.data.person?.sky), room: entry.botId, size: 20)
                 (Text(name).font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink)
                     + Text(lines[0].dropFirst(name.count)).font(KithFonts.inter(13, relativeTo: .footnote)).foregroundStyle(Palette.muted))
             }

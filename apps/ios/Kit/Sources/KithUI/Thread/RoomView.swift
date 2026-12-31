@@ -267,7 +267,7 @@ struct RoomAgentRunView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contextActions { [MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(line.text) }] }
+        .contextActions { MessageText.menu(line.text, [MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(line.text) }]) }
     }
 }
 

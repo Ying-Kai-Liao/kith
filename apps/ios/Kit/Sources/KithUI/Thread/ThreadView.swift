@@ -225,6 +225,12 @@ public struct ThreadView: View {
         }
     }
 
+    /// Who a member's question is from, by the name its pointer carries.
+    private var cardAgentIds: [String: String] {
+        guard model.myRooms[botId] != nil else { return [:] }
+        return Dictionary(model.groupAgents(botId).map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// The folded topic: its card, and when opened the entries it holds as ordinary chat rows.
     func topicRow(_ group: TopicGroup) -> some View {
         let open = isOpen(group)
@@ -241,7 +247,7 @@ public struct ThreadView: View {
 
     /// The folded entries as ordinary chat rows (no time separators: the room's own flow carries them).
     private func openRows(_ group: TopicGroup) -> [ChatItem] {
-        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false, invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId)).filter {
+        ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false, invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId), agentIds: cardAgentIds).filter {
             if case .separator = $0.kind { return false }
             return true
         }
@@ -301,7 +307,8 @@ public struct ThreadView: View {
                        gistMode: gistMode,
                        // A search result or jump lands on the reply itself, so it opens.
                        gistOpened: gistOpened.contains(e.id) || model.focusEntry.map { $0.chat == botId && $0.entry == e.id } == true,
-                       toggleGist: { toggleGist(e.id) })
+                       toggleGist: { toggleGist(e.id) },
+                       cardColumn: bot?.isGroup == true && model.hasPeople(botId))
             .equatable()
             .task(id: missing) {
                 // Its thread's older replies are not here yet: bring them in, so the chat has them in order.
@@ -451,7 +458,7 @@ struct ChatItem: Identifiable {
     /// interleaved with the chat's own messages by time (the host keeps its task and thread model; this is only how
     /// it is shown). Pass all of the chat's entries, threads included.
     static func build(_ allEntries: [Entry], groupingExchanges: Bool = false, foldingTopics: Bool = true,
-                      invitee: Bool = false, people: Bool = false) -> [ChatItem] {
+                      invitee: Bool = false, people: Bool = false, agentIds: [String: String] = [:]) -> [ChatItem] {
         // A wake-up is not part of the conversation: nothing shows it.
         let allEntries = allEntries.contains(where: WakeUp.isWake) ? allEntries.filter { !WakeUp.isWake($0) } : allEntries
         // A topic's entries leave the flat view; its card stands where the topic starts.
@@ -491,6 +498,13 @@ struct ChatItem: Identifiable {
             case .entry(let e):
                 // In a group each bot is its own author.
                 let author = ThreadFeed.authorKey(e, invitee: invitee)
+                // Among other people a card runs with its agent's messages: no second face or name right after one.
+                if people, let card = ThreadFeed.groupCard(e, invitee: invitee, agentIds: agentIds) {
+                    let owner = card.agent.map { "agent:\($0)" }
+                    out.append(ChatItem(id: id, kind: .entry(e, groupStart: owner != nil && owner != lastAuthor)))
+                    lastAuthor = owner
+                    continue
+                }
                 out.append(ChatItem(id: id, kind: .entry(e, groupStart: author != lastAuthor)))
                 lastAuthor = ThreadFeed.groupKey(e, invitee: invitee)
             }
@@ -664,7 +678,7 @@ extension ThreadView {
         // prompted, or what the host files in a room.
         let ownerChat = model.isOwner && bot.map { !$0.isGroup && $0.botGuest == nil } == true
         var items = ChatItem.build(ownerChat ? MainChat.visible(model.allEntries(botId)) : model.allEntries(botId), groupingExchanges: true,
-                                   invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId))
+                                   invitee: model.myRooms[botId] != nil, people: model.hasPeople(botId), agentIds: cardAgentIds)
         if ownerChat {
             items = TopicDivider.insert(into: TopicDivider.insert(into: items), titles: { model.work.items[$0]?.title })
         }
@@ -737,8 +751,16 @@ extension ThreadView {
         if let bot, let lane = workingLane, !(bot.isGroup && model.roomConversations.open(chat: botId, lane: nil) != nil),
            lane.thread == nil {
             rows.append(ConversationRow("working", trails: true) {
-                WorkingIndicator(bot: bot, thinking: model.currentThinking(botId, thread: lane.thread))
-                    .padding(.top, 6)
+                if bot.isGroup, model.hasPeople(botId) {
+                    let agent = model.members(of: bot).first { $0.isWorking(in: botId, thread: lane.thread) }?.id
+                    let last: Entry? = if case let .entry(e, _) = items.last?.kind { e } else { nil }
+                    GroupWorkingRow(room: botId, bot: bot, agentId: agent, groupStart: agent.map { id in
+                        ThreadFeed.workingStartsRun(agent: id, after: last, invitee: model.myRooms[botId] != nil, at: .now)
+                    } ?? false)
+                } else {
+                    WorkingIndicator(bot: bot, thinking: model.currentThinking(botId, thread: lane.thread))
+                        .padding(.top, 6)
+                }
             })
         }
         // The row holding the message a search result pointed at.
