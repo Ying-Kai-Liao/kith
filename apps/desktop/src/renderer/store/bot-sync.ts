@@ -174,6 +174,8 @@ export class BotSync extends BotMirror {
 
   /** An invited person's rooms; `BotStore` reads them. */
   async refreshMyRooms(): Promise<void> {}
+  protected onRoomEntry(_botId: string): void {}
+  protected onRoomRead(_botId: string): void {}
 
   /**
    * What a `resync` changes that no entry's rev says: a person's name is read at each read, never stored on a line.
@@ -242,6 +244,7 @@ export class BotSync extends BotMirror {
         if (!this.isBelowFloor(event.entry) && !this.closedRooms.has(event.entry.botId)) this.upsert(event.entry)
         this.bump(event.entry.rev)
         this.acknowledgeVisible(event.entry.botId, event.entry)
+        this.onRoomEntry(event.entry.botId)
         break
       case 'conversation':
         this.conversations.apply(event.conversation)
@@ -405,7 +408,7 @@ export class BotSync extends BotMirror {
     }
   }
 
-  private acknowledgeVisible(botId: string, entry?: Entry) {
+  protected acknowledgeVisible(botId: string, entry?: Entry) {
     if (this.connection.kind !== 'online') return
     const seen = new Set<string>()
     for (const scope of this.readingViews.values()) {
@@ -425,6 +428,7 @@ export class BotSync extends BotMirror {
       if (!client) return
       try {
         await client.callHost('markRead', { botId, threadId: thread, all: false })
+        this.onRoomRead(botId)
       } catch {
         // The visible scope is acknowledged again when the link recovers.
       }

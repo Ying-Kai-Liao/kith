@@ -76,6 +76,11 @@
   }
 }
 
+.kc-count.muted {
+  background: color-mix(in srgb, var(--kith-ink) 10%, transparent);
+  color: var(--kith-muted);
+}
+
 .kc-count.inverted {
   background: #fff;
   color: #0b0c0e;

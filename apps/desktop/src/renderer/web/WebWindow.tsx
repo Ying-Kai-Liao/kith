@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { pendingQuestions } from '@shared/asks'
 import { CODE_HINT, type JoinStep } from '@shared/invite-join'
 import type { InviteLink } from '@shared/invite'
 import type { RelayState } from '@shared/relay'
@@ -384,7 +385,7 @@ function MemberApp() {
                         className={`web-chat ${selected && refKey(selected) === `${c.computerId}/${bot.id}` ? 'selected' : ''}`}
                         onClick={() => app.select({ computerId: c.computerId, botId: bot.id })}
                       >
-                        <BotRow bot={bot} store={store} compact={false} usingComputer={false} members={[]} waiting={0} />
+                        <BotRow bot={bot} store={store} compact={false} usingComputer={false} members={[]} waiting={bot.unreadPeople == null ? 0 : pendingQuestions(store.allEntries(bot.id))} />
                       </button>
                     ))
                   )

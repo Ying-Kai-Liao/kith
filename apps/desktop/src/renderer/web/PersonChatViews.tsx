@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { countLabel } from '../components/kith/logic'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { PersonFace } from '../components/kith/PersonFace'
@@ -64,7 +65,7 @@ export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; se
             </span>
             <span className="web-person-side">
               {row.ts ? <span className="web-fine">{rowTime(row.ts, now)}</span> : null}
-              {row.unread ? <span className="web-badge" aria-label={`${row.unread} unread`}>{row.unread}</span> : null}
+              {row.unread ? <span className="web-badge" aria-label={`${row.unread} unread`}>{countLabel(row.unread)}</span> : null}
             </span>
           </button>
         ))

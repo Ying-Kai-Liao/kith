@@ -27,6 +27,7 @@ import { parsePeek, parsePeeks, type Peek } from '@shared/handoff-peek'
 import type { KernelStatus } from '@shared/new-agent'
 import { FileDownloads } from './file-downloads'
 import { BotSync, sleep } from './bot-sync'
+import { coalesced, onWindowFocus } from './rooms-again'
 import { FeedPosts } from './feed-posts'
 import { ProjectFiles } from './project-files'
 import { WorkProjects } from './work-projects'
@@ -48,6 +49,9 @@ export const MAX_FILE_SIZE = 100 * 1024 * 1024
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '✅']
 
+/** A row once its chat was read. */
+const read = (bot: Bot): Bot => ({ ...bot, unread: 0, ...(bot.unreadPeople == null ? {} : { unreadPeople: 0 }) })
+
 /**
  * One computer's mirror (bots, transcripts), kept by one events stream (catch-up since
  * `rev`, then live). Port of kit's `BotStore`.
@@ -67,7 +71,9 @@ export class BotStore extends BotSync {
   /** Retry on the messages the host held after a restart. */
   readonly heldRetries = new HeldRetries(() => this.changed(), (op) => this.withLink(op), (e) => this.upsert(e), (e) => this.allEntries(e.botId).find((x) => x.id === e.id), (message) => this.setError(message))
 
-  override retire() { this.fileDownloads.retire(); this.projectFiles.retire(); super.retire() }
+  private stopFocus = onWindowFocus(() => void this.refreshMyRooms())
+
+  override retire() { this.stopFocus(); this.roomsAgain.cancel(); this.fileDownloads.retire(); this.projectFiles.retire(); super.retire() }
 
   private outgoingFiles = new Map<string, OutgoingFile[]>()
   /** The folder picked for a message that has not reached the host yet, so Resend keeps it. */
@@ -645,9 +651,64 @@ export class BotStore extends BotSync {
   markAllRead(botId: string) {
     const bot = this.bots.get(botId)
     if (!bot || bot.unread <= 0) return
-    this.bots.set(botId, { ...bot, unread: 0 })
+    this.bots.set(botId, read(bot))
     this.changed()
-    this.perform((c) => c.callHost('markRead', { botId, threadId: null, all: true }), true)
+    this.perform(async (c) => {
+      await c.callHost('markRead', { botId, threadId: null, all: true })
+      this.onRoomRead(botId)
+    }, true)
+  }
+
+  /** The owner's notifications switch for a group. */
+  setNotify(bot: Bot, notify: boolean) {
+    this.patchBot(bot, { notify })
+  }
+
+  /** Mute changes on their way, by room, so a list read in the meantime can't undo one on screen. */
+  private muting = new Map<string, boolean>()
+
+  /** An invited person's own mute for a group: shown at once, put back when the host can't be told. */
+  async muteRoom(id: string, muted: boolean): Promise<boolean> {
+    const before = this.myRooms.get(id)?.muted
+    if (before == null) return false
+    this.muting.set(id, muted)
+    this.showMuted(id, muted)
+    try {
+      await this.withLink((c) => c.muteRoom(id, muted), true)
+      return true
+    } catch {
+      // A later press owns the switch now.
+      if (this.muting.get(id) === muted) this.showMuted(id, before)
+      return false
+    } finally {
+      if (this.muting.get(id) === muted) this.muting.delete(id)
+    }
+  }
+
+  private showMuted(id: string, muted: boolean) {
+    const room = this.myRooms.get(id)
+    const bot = this.bots.get(id)
+    if (!room || !bot) return
+    this.myRooms = new Map(this.myRooms).set(id, { ...room, muted })
+    // A new row object: the list's rows redraw only for one.
+    this.bots.set(id, { ...bot })
+    this.changed()
+    this.scheduleSave()
+  }
+
+  private roomsAgain = coalesced(() => void this.refreshMyRooms())
+
+  protected override onRoomEntry(botId: string) {
+    // A room not listed yet has no row either: one they were just added to.
+    if (!this.isOwner && (this.myRooms.has(botId) || !this.bots.has(botId))) this.roomsAgain.soon()
+  }
+
+  protected override onRoomRead(botId: string) {
+    const bot = this.bots.get(botId)
+    if (!this.myRooms.has(botId) || !bot || bot.unread <= 0) return
+    // No read back from here: a count that didn't drop would then be marked and read for ever.
+    this.bots.set(botId, read(bot))
+    this.changed()
   }
 
   private patchBot(bot: Bot, change: Partial<BotDraft>) {
@@ -934,26 +995,33 @@ export class BotStore extends BotSync {
     } catch {
       return // a host before rooms with people (or the setting off) has none
     }
-    const next = new Map(rooms.map((r) => [r.id, r]))
+    const next = new Map(rooms.map((r) => {
+      const muted = this.muting?.get(r.id)
+      return [r.id, muted === undefined ? r : { ...r, muted }]
+    }))
     for (const id of this.myRooms.keys()) if (!next.has(id)) this.closeRoom(id)
     // A person's cached rooms that no list names (the app was closed meanwhile) are closed too.
     for (const b of [...this.bots.values()]) if (b.kind === 'group' && !b.hqAgent && !next.has(b.id) && !this.isOwner && b.members.length === 0) this.closeRoom(b.id)
     for (const r of rooms) {
       this.closedRooms.delete(r.id)
       // A removed-and-added-again person has a new stay: what the old one showed is dropped before the room is read again.
-      if (this.myRooms.get(r.id)?.stay !== r.stay) {
-        this.entries.delete(r.id)
+      const stay = this.myRooms.get(r.id)?.stay
+      if (stay !== r.stay) {
+        // A room seen for the first time keeps what the stream already brought: the host sends only this stay's.
+        if (stay !== undefined) this.entries.delete(r.id)
         this.historyComplete.delete(r.id)
       }
       const old = this.bots.get(r.id)
       const last = this.chat(r.id).at(-1)
-      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], unread: Math.max(0, r.unread ?? 0), ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
+      this.bots.set(r.id, normalizeBot({ ...(old ?? {}), id: r.id, kind: 'group', name: r.name, members: [], unread: Math.max(0, r.unread ?? 0), unreadPeople: r.unreadPeople, ...(last ? { lastAt: last.createdAt } : {}) } as Parameters<typeof normalizeBot>[0]))
     }
     this.myRooms = next
     this.myRoomsRead = true
     this.onRosterChanged?.()
     this.changed()
     this.scheduleSave()
+    // A read in flight can carry the count of a chat that is on screen.
+    for (const r of rooms) if ((r.unread ?? 0) > 0) this.acknowledgeVisible(r.id)
   }
 
   /** The room is gone for this person (left, removed, closed): the cache is dropped and the view says so. */

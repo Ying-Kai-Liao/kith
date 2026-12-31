@@ -667,6 +667,11 @@ export class HostClient {
     return this.callHost('leaveRoom', { room })
   }
 
+  /** The caller's own notifications for a group; `on` mutes it. */
+  muteRoom(room: string, on: boolean) {
+    return this.callHost('muteRoom', { room, on })
+  }
+
   /** Someone new (design people-share 6): one agent at Can ask, no name, note, address or rooms. The host names them when they join. */
   async createSomeoneNewInvite(agent: string): Promise<CreatedInvite> {
     return parseCreatedInvite(await this.call('createInvite', { agents: { [agent]: 'ask' } }, 60_000))
