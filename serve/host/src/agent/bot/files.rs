@@ -21,7 +21,8 @@ pub(super) struct Completed {
 
 pub(super) struct FileShares {
     epoch: u64,
-    pub summary: Option<String>,
+    /// The last file message of the turn (`(entry, text)`): a turn that wrote no reply answers with it.
+    pub summary: Option<(String, String)>,
     pending: Vec<Arc<AtomicBool>>,
     /// What each pending share was, by its cancel flag: told to the person when an off-turn share fails.
     labels: Vec<(Arc<AtomicBool>, String)>,
@@ -151,13 +152,14 @@ impl Actor {
             let metas: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
             self.close_seg();
             // In a room: no `epoch` (it wakes nobody), no `late` and no `routine` (it is not the turn's answer).
-            let mut data = json!({"text": text, "final": true, "files": metas});
+            let mut data = json!({"text": &text, "final": true, "files": metas});
             if let Some(conversation) = self.active_group.as_ref().and_then(|g| g.conversation.as_deref()) {
                 data["conversation"] = conversation.into();
             }
             let entry =
                 self.add(EntryKind::Agent, turn, data).ok_or_else(|| anyhow!("couldn't save the file message"))?;
             let entry_id = entry.id.clone();
+            let said = (entry_id.clone(), text);
             self.last_agent = Some(entry.id);
             // Only now, with the entry saved, do the copies become permanent.
             snapshots.iter_mut().for_each(Snapshot::commit);
@@ -173,7 +175,7 @@ impl Actor {
                     &shared,
                 );
             }
-            self.files.summary = Some(text);
+            self.files.summary = Some(said);
             self.set_activity("Working…");
             Ok(())
         })();

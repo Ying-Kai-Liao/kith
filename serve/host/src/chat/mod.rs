@@ -14,6 +14,7 @@ pub mod outbox;
 pub mod prompt;
 pub mod room_access;
 pub mod room_agents;
+pub mod room_alerts;
 pub mod room_author;
 pub mod room_hold;
 pub mod room_input;

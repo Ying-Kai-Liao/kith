@@ -116,6 +116,7 @@ impl Store {
         c.execute("DELETE FROM kv WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1)", [id])?;
         // The people's read markers of a room (`Store::mark_room_read`).
         c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roomread.' || ?1 || '.'", [id])?;
+        c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roommute.' || ?1 || '.'", [id])?;
         // Its threads' summaries go with it, and stay gone (a late write is refused).
         let mut threads: Vec<String> = c
             .prepare("SELECT DISTINCT thread_id FROM entries WHERE bot_id = ?1 AND thread_id IS NOT NULL")?
@@ -182,10 +183,16 @@ impl Store {
     }
 
     /// Final agent messages + pending permission cards newer than what the user has read in
-    /// `scope`. A thread counts from when it was last read (never read: the main chat's
+    /// `scope`; in a group, people's messages too (`sender.person`; none is the owner's own and a bot guest's `botId` is
+    /// not counted), above the upgrade floor (schema step 43) and not unsent. A thread counts from when it was last read (never read: the main chat's
     /// `read_rev`). A thread root or a reacted-to message doesn't count again when it
     /// changes: the user replied or reacted, so they have seen it.
     pub fn unread(&self, id: &str, read_rev: i64, scope: ReadScope) -> i64 {
+        self.unread_counts(id, read_rev, scope).0
+    }
+
+    /// [`Self::unread`] and the part of it people wrote (a group's `unreadPeople`).
+    pub fn unread_counts(&self, id: &str, read_rev: i64, scope: ReadScope) -> (i64, i64) {
         let mut args: Vec<&dyn rusqlite::ToSql> = vec![&id, &read_rev];
         let filter = match &scope {
             // Aside lines stay out of the main chat's count; a thread under an aside root keeps its own, so a room
@@ -200,17 +207,22 @@ impl Store {
         let c = self.db.locked();
         let n = c.query_row(
             &format!(
-                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND
+                "SELECT COUNT(*), COALESCE(SUM(kind = 'user'), 0) FROM entries WHERE bot_id = ?1 {filter} AND
                    ((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
-                    (kind = 'permission' AND json_extract(data, '$.status') = 'pending')) AND
+                    (kind = 'permission' AND json_extract(data, '$.status') = 'pending') OR
+                    (kind = 'user' AND json_extract(data, '$.sender.person') IS NOT NULL
+                     AND json_extract(data, '$.sender.botId') IS NULL
+                     AND COALESCE(json_extract(data, '$.status'), '') NOT IN ('unsent', 'cancelled')
+                     AND seq > COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'unread.floor'), 0)
+                     AND EXISTS(SELECT 1 FROM bots WHERE id = ?1 AND json_extract(config, '$.kind') = 'group'))) AND
                    json_extract(data, '$.reactions') IS NULL AND
                    CASE WHEN thread_id IS NULL THEN rev > ?2 AND json_extract(data, '$.thread') IS NULL
                         ELSE rev > COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'read.' || thread_id), ?2) END"
             ),
             args.as_slice(),
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         );
-        logged("unread", n).unwrap_or(0)
+        logged("unread", n).unwrap_or_default()
     }
 
     /// Roots whose summary shows unread replies.

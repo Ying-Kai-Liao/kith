@@ -20,13 +20,13 @@
 //! only sees the thread.
 
 use super::room_access;
+use super::room_alerts;
 use super::room_author::{self, OWNER};
 use super::room_hold;
 use super::room_input::{readable, readable_for, unanswered_note, unreadable};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
-use crate::remote::push::{self, AlertKind};
 use crate::store::RoomPoint;
 use crate::store::{
     BotConfig, BotGuest, BotKind, BotState, Charge, ConvState, Conversation, EndedWhy, Entry, EntryKind, Lane, Stay,
@@ -85,6 +85,8 @@ pub struct GroupReply {
     pub text: String,
     /// The turn wrote no reply and `text` names the files it sent: it spoke, but nothing in it @-mentions anyone.
     pub files_only: bool,
+    /// The line the room got: the reply, or the last file message.
+    pub entry: String,
 }
 
 /// The budget a `send` asks for: its `budget`, else [`DEFAULT_BUDGET`], at least 1 and at most [`MAX_BUDGET`].
@@ -193,7 +195,7 @@ pub struct BotTurn {
     epoch: u64,
     /// The bot's membership generation in the room when the turn was sent (see [`membership_gen`]).
     generation: i64,
-    reply: oneshot::Sender<String>,
+    reply: oneshot::Sender<(String, String)>,
 }
 
 static BOT_TURNS: Mutex<BTreeMap<String, BotTurn>> = Mutex::new(BTreeMap::new());
@@ -237,14 +239,21 @@ fn is_turn_of(t: &BotTurn, bot_id: &str, conversation: &str, epoch: u64, generat
     t.bot_id == bot_id && t.conversation == conversation && t.epoch == epoch && t.generation == generation
 }
 
-/// The bot's reply to the turn waiting under `key`, handed to the room turn; false when no such turn waits for this
+/// The bot's reply (`(entry, text)`) to the turn waiting under `key`, handed to the room turn; false when no such turn waits for this
 /// bot, in this conversation, epoch and generation (the reply is late, or not this bot's).
-pub fn complete_bot_turn(key: &str, bot_id: &str, conversation: &str, epoch: u64, generation: i64, text: &str) -> bool {
+pub fn complete_bot_turn(
+    key: &str,
+    bot_id: &str,
+    conversation: &str,
+    epoch: u64,
+    generation: i64,
+    said: (&str, &str),
+) -> bool {
     let mut all = turns();
     if !all.get(key).is_some_and(|t| is_turn_of(t, bot_id, conversation, epoch, generation)) {
         return false;
     }
-    all.remove(key).is_some_and(|t| t.reply.send(text.to_owned()).is_ok())
+    all.remove(key).is_some_and(|t| t.reply.send((said.0.to_owned(), said.1.to_owned())).is_ok())
 }
 
 /// Whether the room is waiting on this bot under `key` (checked before a reply is stored, so it is stored plain).
@@ -456,11 +465,12 @@ async fn run(hub: &Arc<Hub>, mut conv: Conversation) -> Result<()> {
 async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
     let lane = conv.lane.clone();
     let group_id = lane.chat.clone();
-    let mut last_reply: Option<(String, String, String)> = None;
+    // The newest reply, to alert about however this ends: a newer post that closed this conversation takes nothing back.
+    let mut last_reply: Option<(String, String, String, String)> = None;
     loop {
         // A newer message or Stop moved the lane's epoch (and closed this conversation).
         if !current(&hub.store, &lane, conv.epoch) {
-            return Ok(());
+            break;
         }
         if now_ms() - conv.last_at > IDLE_MS {
             end(hub, &conv.id, ConvState::Ended, EndedWhy::Idle)?;
@@ -513,7 +523,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         let member_id = if let Some(id) = conv.queue.current.clone() {
             // Written before the turn is sent: a restart from here on resumes this speaker without charging again.
             if !hub.store.save_queue(&conv.id, &conv.queue)? {
-                return Ok(());
+                break;
             }
             cut_off = true;
             id
@@ -584,7 +594,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                     end(hub, &conv.id, ConvState::Ended, EndedWhy::Spent)?;
                     break;
                 }
-                Charge::Closed => return Ok(()),
+                Charge::Closed => break,
             }
             id
         };
@@ -605,7 +615,11 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             cut_off_notice(hub, &lane, &conv.id, &member.name);
             None
         } else if let Some(guest) = guest_member(hub, &member.id) {
-            bot_turn(hub, conv, &group, &guest).await?.map(|text| GroupReply { text, files_only: false })
+            bot_turn(hub, conv, &group, &guest).await?.map(|(entry, text)| GroupReply {
+                text,
+                files_only: false,
+                entry,
+            })
         } else if member.is_native() {
             // C5: the host no longer runs a host-native bot. It passes, and the room is told why; the rest of the
             // turn goes on.
@@ -649,11 +663,14 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         conv.queue.turn_gen = None;
         conv.queue.woke = false;
         conv.queue.wait_until = None;
-        // Moved while the member worked: its reply is stored late and wakes nobody.
+        // Moved while the member worked: its reply is stored late and wakes nobody, but is still alerted.
         if !current(&hub.store, &lane, conv.epoch) {
-            return Ok(());
+            if let Some(GroupReply { text, entry, .. }) = said {
+                last_reply = Some((member.id.clone(), member.name.clone(), text, entry));
+            }
+            break;
         }
-        if let Some(GroupReply { text, files_only }) = said {
+        if let Some(GroupReply { text, files_only, entry }) = said {
             conv.queue.spoke += 1;
             // Agents the reply @-mentions are woken after everyone already queued.
             let latest = latest_message_seq(hub, &lane);
@@ -673,18 +690,18 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                 .map(|m| m.id.clone())
                 .collect();
             conv.queue.waiting.extend(woken);
-            last_reply = Some((member.id.clone(), member.name.clone(), text));
+            last_reply = Some((member.id.clone(), member.name.clone(), text, entry));
         }
         if !hub.store.save_queue(&conv.id, &conv.queue)? {
-            return Ok(());
+            break;
         }
         emit_conversation(hub, &conv.id);
         conv.last_at = now_ms();
     }
-    if let Some((from, name, text)) = last_reply
+    if let Some((from, name, text, entry)) = last_reply
         && let Some(group) = hub.store.bot(&group_id)?.map(|r| r.config)
     {
-        push::notify(hub, &group, Some(&from), &format!("{name} in {}", group.name), &text, AlertKind::Done);
+        room_alerts::replied(hub, &group, (&from, &name), &text, &entry, &conv.opened_by);
     }
     Ok(())
 }
@@ -750,7 +767,7 @@ async fn bot_turn(
     conv: &mut Conversation,
     group: &BotConfig,
     guest: &BotGuest,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, String)>> {
     let Some(key) = conv.queue.turn_key.clone() else {
         return Ok(None);
     };
@@ -803,8 +820,8 @@ async fn bot_turn(
         }
     }
     let (notice, text) = match tokio::time::timeout(wait, answer).await {
-        Ok(Ok(text)) if is_pass(&text) => (Some(("botPassed", "passed")), None),
-        Ok(Ok(text)) => (None, Some(text)),
+        Ok(Ok((_, text))) if is_pass(&text) => (Some(("botPassed", "passed")), None),
+        Ok(Ok(said)) => (None, Some(said)),
         // The room moved on (a newer message, Stop, the bot left): nothing to say about the bot.
         Ok(Err(_)) => (None, None),
         Err(_) => (Some(("botTimedOut", "didn't answer")), None),
@@ -1531,6 +1548,7 @@ mod tests {
 
     use crate::api::devices::Caller;
     use crate::hub::BotStatus;
+    use crate::remote::push;
     use std::time::Duration;
 
     /// A host with kith agents `a` and `b` (a stand-in kernel, the scripted fixture agent) and a group of both.

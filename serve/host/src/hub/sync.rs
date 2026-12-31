@@ -43,7 +43,11 @@ impl Hub {
         v["fastModeSupport"] = "unsupported".into();
         v["fastModeIssue"] = Value::Null;
         v["workingThread"] = rt.lane.and_then(|l| l.thread).into();
-        v["unread"] = self.store.unread(&cfg.id, row.read_rev, ReadScope::All).into();
+        let (unread, people) = self.store.unread_counts(&cfg.id, row.read_rev, ReadScope::All);
+        v["unread"] = unread.into();
+        if cfg.is_group() {
+            v["unreadPeople"] = people.into();
+        }
         let preview = last.as_ref().map(|l| match &l.author {
             // A group names who spoke.
             Some(author) if cfg.is_group() => format!("{}: {}", self.bot_name(author), l.text),
