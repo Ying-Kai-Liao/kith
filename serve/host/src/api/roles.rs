@@ -504,11 +504,7 @@ pub(super) fn hide_foreign_summary(store: &Store, person: &str, e: &mut Value) {
     if let Some(o) = e.as_object_mut() {
         o.remove("topicId");
     }
-    // `get_mut`: indexing would give an entry with no thread a `"thread": null` of its own, which the live event of a
-    // join or leave line does not carry.
-    let Some(thread) = e.get_mut("data").and_then(|d| d.get_mut("thread")).and_then(Value::as_object_mut) else {
-        return;
-    };
+    let Some(thread) = e["data"]["thread"].as_object_mut() else { return };
     let audience = thread.remove("summaryAudience");
     if !audience.as_ref().and_then(Value::as_str).is_some_and(|a| may_see_summary(Some(person), a)) {
         thread.remove("summary");

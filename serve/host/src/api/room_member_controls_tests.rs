@@ -322,7 +322,10 @@ async fn a_member_is_shown_who_joins_and_leaves_after_them_and_nothing_stored() 
         let data = e["data"].as_object().unwrap();
         let mut keys: Vec<&str> = data.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["notice", "person", "text"], "{e}");
+        // `thread: null` is what every entry a member is answered with carries (`roles::hide_foreign_summary`), as the
+        // contract fixtures record.
+        assert_eq!(keys, ["notice", "person", "text", "thread"], "{e}");
+        assert!(data["thread"].is_null(), "{e}");
         assert_eq!(e["data"]["person"]["id"], key.as_str(), "their key, never their id");
         assert!(!e.to_string().contains("tom") && !e.to_string().contains("Tom"), "{e}");
     }
