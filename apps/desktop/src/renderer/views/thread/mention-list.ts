@@ -18,10 +18,25 @@ const UNNAMED = new Set(['', 'A guest', 'The owner', 'You'])
 
 const folded = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
-/** The start of any part of the name, big or small letters and accents alike. */
+/**
+ * The "@" being typed at the end of `before`, and what follows it; null where no list opens. The sign opens it anywhere
+ * `mentionParts` would mark a name (so straight after Chinese, not inside an address), in either width.
+ */
+export function mentionQuery(before: string): { at: number; query: string } | null {
+  const at = Math.max(before.lastIndexOf('@'), before.lastIndexOf('＠'))
+  if (at < 0 || /[\w.]/.test(before[at - 1] ?? '')) return null
+  const query = before.slice(at + 1)
+  return /\n/.test(query) || query.length > 24 ? null : { at, query }
+}
+
+/**
+ * The start of any part of the name, big or small letters and accents alike. Chinese has no spaces between parts, so a
+ * query with Chinese in it matches anywhere.
+ */
 export function matchesName(name: string, query: string): boolean {
   const full = folded(name)
   const wanted = folded(query)
+  if (/\p{Script=Han}/u.test(wanted)) return full.includes(wanted)
   if (full.startsWith(wanted)) return true
   return [...full.matchAll(/[\s\-'’._]+/g)].some((gap) => full.slice(gap.index + gap[0].length).startsWith(wanted))
 }
