@@ -1,5 +1,6 @@
 // A person's message as it is drawn: the quoted line it replies to, and the people it @'s. Pure.
 import type { Entry } from '@shared/models'
+import { findLinks } from '../../shared/links.ts'
 import { quoteOf } from '../views/thread/reply-quote.ts'
 
 /** `withQuote` backwards: the "> " line a reply starts with, apart from what was written. */
@@ -36,4 +37,15 @@ export function mentionParts(text: string, people: readonly { name: string; you:
   }
   if (from < text.length) parts.push({ text: text.slice(from) })
   return parts
+}
+
+/** A person's words cut into plain text, mentions and web links. An "@" inside an address is part of it, not a mention. */
+export function bodyParts(text: string, people: readonly { name: string; you: boolean }[]): (Part & { href?: string })[] {
+  const parts: (Part & { href?: string })[] = []
+  let from = 0
+  for (const link of findLinks(text)) {
+    parts.push(...mentionParts(text.slice(from, link.start), people), { text: link.text, href: link.href })
+    from = link.start + link.text.length
+  }
+  return [...parts, ...mentionParts(text.slice(from), people)]
 }

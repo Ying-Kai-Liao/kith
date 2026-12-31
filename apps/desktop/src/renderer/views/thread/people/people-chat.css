@@ -56,6 +56,19 @@
 .group-msg .message.agent .message-body {
   max-width: 100%;
 }
+/* Cards and the working line sit in the column, where the bubbles start: up to 440 wide, the column's 40 free. */
+.group-card {
+  width: 100%;
+  max-width: 440px;
+}
+.group-msg .agent-inset {
+  padding-right: 0;
+}
+.people-working .working {
+  border-radius: var(--radius-l);
+  padding: 8px 12px;
+}
+
 /* 4 in a run, 18 between runs. */
 .people-chat .chat-row.group-start {
   padding-top: 18px;

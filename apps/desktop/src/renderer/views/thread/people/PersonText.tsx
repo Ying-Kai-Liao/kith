@@ -1,9 +1,10 @@
 import type { Entry } from '@shared/models'
 import { useStore } from '../../../store/context'
-import { mentionParts, quotedEntry, splitQuote } from '../../../lib/message-text'
+import { bodyParts, quotedEntry, splitQuote } from '../../../lib/message-text'
 import { personName } from '@shared/person-name'
 import { usePersonNames } from './use-person-names'
 import { useGroupPeople } from './people-chat'
+import { WebLink } from '../Links'
 import './people-chat.css'
 
 /** What a person typed, as typed, with a reply's quote as a block and the group's people marked where they are @'d. */
@@ -31,7 +32,7 @@ export function PersonText({ entry }: { entry: Entry }) {
           </span>
         </span>
       ) : null}
-      {mentionParts(body, [...people, ...agents.map((name) => ({ name, you: false }))]).map((p, i) => (p.mention ? <span key={i} className={`person-at ${p.mention}`}>{p.text}</span> : p.text))}
+      {bodyParts(body, [...people, ...agents.map((name) => ({ name, you: false }))]).map((p, i) => (p.href ? <WebLink key={i} href={p.href}>{p.text}</WebLink> : p.mention ? <span key={i} className={`person-at ${p.mention}`}>{p.text}</span> : p.text))}
     </>
   )
 }

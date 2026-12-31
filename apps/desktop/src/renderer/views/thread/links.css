@@ -1,0 +1,22 @@
+/* A web link in a message: the text's own colour over a grey line. The same in every bubble and in an agent's text. */
+.md-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--secondary);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  -webkit-user-drag: none;
+}
+.md-link:hover {
+  text-decoration-color: currentColor;
+}
+.md-link:active {
+  opacity: 0.5;
+}
+.md-link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 3px;
+}

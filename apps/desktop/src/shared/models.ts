@@ -342,7 +342,7 @@ export interface EntryData {
   /** permission: whether this account may answer it, from who the card names (sent per viewer; older hosts don't). */
   canAnswer?: boolean
   /** permission: the person whose run it is; notice (personJoined, personLeft): who joined or left. */
-  person?: string | { id?: string; name?: string }
+  person?: string | { id?: string; name?: string; sky?: number }
   personName?: string
   agent?: string
   /** permission, from a run `kith ask` started: "<agent>, asked by <caller agent>" (or "a terminal"). */

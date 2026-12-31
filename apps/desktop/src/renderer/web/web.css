@@ -506,13 +506,12 @@ button.web-ink.web-ink:disabled { opacity: 0.4; }
   cursor: default;
 }
 .web-pc-row.mine .web-pc-bubble {
-  background: var(--accent);
-  color: #fff;
+  background: var(--chat-user);
 }
 .web-pc-bubble.pending {
   opacity: 0.55;
 }
-.web-pc-bubble:not(:disabled) {
+button.web-pc-bubble {
   cursor: pointer;
 }
 .web-pc-caption {
