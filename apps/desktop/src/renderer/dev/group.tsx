@@ -98,7 +98,7 @@ function seed(host: Host) {
     say('l1', 1, 'user', by('ines', 'This is the paper: https://northgateprint.example/a5.'))
     say('l2', 1, 'user', by('ines', 'And the long one: https://northgateprint.example/orders/spring-menu/a5-folded-once?proof=2'))
     say('l3', 1, 'user', { text: 'Ordered. www.northgateprint.example', status: 'sent', ...(member ? { sender: { person: 'p_callum', name: 'Callum Bright' } } : {}) })
-    say('l4', 1, 'agent', { text: 'The size is in [their print guide](https://northgateprint.example/guide), or at www.northgateprint.example/sizes (A5).', final: true, author: 'designer' })
+    say('l4', 1, 'agent', { text: 'The size is in [the print guide](https://northgateprint.example/guide), or at www.northgateprint.example/sizes (A5).', final: true, author: 'designer' })
   }
   if (scene === 'left') {
     const line = (id: string, joined: boolean, person: string, name: string) =>

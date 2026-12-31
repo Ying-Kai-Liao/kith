@@ -36,7 +36,7 @@ extension AccountStore {
                 theirs("This is the paper: https://northgateprint.example/a5", ago: 9),
                 theirs("And the long one: https://northgateprint.example/orders/spring-menu/a5-folded-once?proof=2", ago: 9),
                 mine("Ordered. www.northgateprint.example", ago: 7),
-                said("The size is in [their print guide](https://northgateprint.example/guide).", ago: 6),
+                said("The size is in [the print guide](https://northgateprint.example/guide).", ago: 6),
                 said("Also at https://northgateprint.example/sizes. Not `https://inside.code.example` and not [this](javascript:alert(1)).", ago: 5),
             ].compactMap { $0 }
         } else if screen.hasSuffix("-edges") {
