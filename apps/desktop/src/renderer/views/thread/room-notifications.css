@@ -1,6 +1,6 @@
 /* The drawing's row on the Mac: a 32 bell tile, two lines, a 34 by 20 switch. */
 .room-notify {
-  margin-top: 14px;
+  margin: 14px 0 8px;
 }
 .room-notify .switch {
   display: flex;
@@ -39,10 +39,11 @@
   font-size: calc(12px * var(--scale));
   color: var(--kith-muted);
 }
-.room-notify .switch-track.on {
+/* Ink as drawn, over the panel's own green switches. */
+.details-panel .room-notify .switch-track.on {
   background: var(--kith-ink);
 }
-.room-notify .switch-track.on .switch-knob {
+.details-panel .room-notify .switch-track.on .switch-knob {
   background: var(--kith-ground);
 }
 .room-notify-error {

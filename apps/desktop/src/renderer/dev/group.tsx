@@ -3,8 +3,8 @@
 // host, with an invented group and pictures drawn here. Not part of the app build.
 // The viewer has a photo, so the one-time "your groups now see your photo" line shows once per account: `dev.forget()` in
 // the console brings it back after a reload, `dev.say()` adds a later message, and Change photo really changes it.
-// Rows and the Notifications switch: `?list` adds the other rows (muted, only an agent answered, counts) and opens the
-// agent's chat so Spring menu stays unread, `?muted` starts it muted, `?fail` refuses the switch; `?old` is a host
+// Rows and the Notifications switch: `?list` adds the other rows (muted, only an agent answered, counts) and opens
+// an empty group so Spring menu stays unread, `?muted` starts it muted, `?fail` refuses the switch; `?old` is a host
 // that sends neither `unreadPeople` nor `muted` and has no `muteRoom`.
 import '../demo/bridge'
 import { normalizeBot, type Entry } from '@shared/models'
@@ -119,7 +119,8 @@ function addRows(host: Host, now: number) {
   // Muted shows only on a group with people, so these two have someone in them.
   row('stall', 'Market stall', 18, { notify: false, unread: 5, unreadPeople: old ? undefined : 5, lastMessage: '林書瑜: 桌子要帶幾張？' })
   row('van', 'Van share', 2 * 24 * 60, { notify: false, members: [], lastMessage: 'You: I’ll bring the keys.' })
-  row('print', 'Print run', 3 * 24 * 60, { members: ['designer', 'coder'] })
+  // Only an agent answered here: the dot.
+  row('print', 'Print run', 3 * 24 * 60, { members: ['designer', 'coder'], unread: 1 })
   row('new', 'New group', 4 * 24 * 60, { members: [] })
   host.bots.set('coder', normalizeBot({ id: 'coder', hqAgent: 'coder', name: 'coder', description: '', avatarColor: 'kith:mint', avatarShape: 'blob', backend: 'claude', model: 'sonnet', createdAt: now - 86_400_000, cwd: '/Users/demo', lastAt: now - 5 * 24 * 60 * 60_000 }))
   for (const [room, person] of [['stall', 'lin'], ['van', 'max']] as const) host.stays.push({ room, person, joinedGen: 1, leftGen: null })
@@ -199,5 +200,5 @@ Object.assign(window, {
     },
   },
 })
-window.kith.debugOpen = list ? 'designer' : 'Spring menu'
+window.kith.debugOpen = list ? 'New group' : 'Spring menu'
 void import('../main')
