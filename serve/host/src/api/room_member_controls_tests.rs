@@ -342,7 +342,13 @@ async fn a_member_is_shown_who_joins_and_leaves_after_them_and_nothing_stored() 
             live.push(v["entry"]["data"].clone());
         }
     }
-    assert_eq!(live, shown.iter().map(|e| e["data"].clone()).collect::<Vec<_>>());
+    // A live room line never passes `hide_foreign_summary`, so it has no such null.
+    let paged = shown.iter().map(|e| {
+        let mut data = e["data"].clone();
+        data.as_object_mut().unwrap().remove("thread");
+        data
+    });
+    assert_eq!(live, paged.collect::<Vec<_>>());
     // Tom sees nothing from before his own latest join, and none of it counts as unread.
     assert_eq!(moves(&r, &tom, &room, i64::MAX, 100).await, [] as [Value; 0]);
     let rooms = call(&r, &sam, "myRooms", json!({})).await.unwrap();
