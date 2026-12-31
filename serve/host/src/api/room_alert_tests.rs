@@ -358,9 +358,8 @@ async fn control_a_writer_gets_no_unread_or_push_for_their_own_post() {
     assert_eq!(t.unread_of(&t.sam).await, sam, "Sam's own post");
     assert!(!t.pushed().iter().any(|k| k == "sam-phone"), "{:?}", t.pushed());
 
-    let owner = t.owner_unread();
     t.owner_posts("and mine").await;
-    assert_eq!(t.owner_unread(), owner, "the owner's own post");
+    assert_eq!(t.owner_unread(), 0, "the owner's own post");
     // A new room, so this is not about the push Sam's post may have sent the owner.
     drop(t);
     let t = room(false).await;
