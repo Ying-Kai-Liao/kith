@@ -4,6 +4,7 @@ import type { BotStore } from '../../store/bot-store'
 import { defaultFolderOf } from '@shared/place-folders'
 import { useGroupPeople } from './people/people-chat'
 import { roomAgentBots } from './people/room-agents'
+import { roomBotsOf } from './room-bots'
 import { MentionChips, useMentionKeys } from './MentionChips'
 import { mentionChoices, personMention, type MentionChoice } from './mention-list'
 import { viewerOf } from './person-post'
@@ -60,6 +61,12 @@ export function Composer({ botId, onCall, onInterrupt, liveLine = false, fresh }
 function roomMembers(store: BotStore, bot: Bot): Bot[] {
   const room = store.myRooms.get(bot.id)
   return room ? roomAgentBots(room) : store.members(bot)
+}
+
+/** Every name in the group that a written "@" could start: its agents, and for the owner any outside bot in it. */
+function wakeable(store: BotStore, bot: Bot): string[] {
+  const outside = store.myRooms.has(bot.id) ? [] : roomBotsOf(store, bot)
+  return [...roomMembers(store, bot), ...outside].map((m) => m.name)
 }
 
 function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
@@ -175,7 +182,7 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine, fresh }: {
   const mention = (choice: MentionChoice<Bot>) => {
     const at = draft.lastIndexOf('@')
     if (at < 0) return
-    const written = choice.kind === 'agent' ? `@${choice.name} ` : personMention(choice.name, roomMembers(store, bot!).map((m) => m.name))
+    const written = choice.kind === 'agent' ? `@${choice.name} ` : personMention(choice.name, wakeable(store, bot!))
     setDraft(draft.slice(0, at) + written)
     field.current?.focus()
   }

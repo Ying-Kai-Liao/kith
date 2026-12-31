@@ -3,7 +3,8 @@
   max-width: 100%;
 }
 .mentions.peopled .mention-name {
-  font-weight: 600;
+  font: 600 var(--text-caption) 'Inter', var(--font);
+  color: var(--text);
   white-space: nowrap;
 }
 .mentions.peopled .mention.agent .mention-name {

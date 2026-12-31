@@ -65,7 +65,8 @@ export function MentionChips({ botId, choices, index, peopled, dimmed, pick }: {
             onClick={() => pick(choice)}
           >
             {choice.kind === 'agent' ? <BotAvatar bot={choice.agent} size={18} animated={false} /> : face(choice)}
-            <Text size="subheadline" tone="text" className="mention-name">{choice.name}</Text>
+            {/* A plain span with people, so the stylesheet picks the face: a person's in Inter, an agent's in its own. */}
+            {peopled ? <span className="mention-name">{choice.name}</span> : <Text size="subheadline" tone="text">{choice.name}</Text>}
             {unanswering ? <Text size="footnote" tone="secondary">won't answer here</Text> : null}
           </button>
         )
