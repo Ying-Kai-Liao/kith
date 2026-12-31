@@ -23,10 +23,14 @@ public enum Mentions {
         }
     }
 
-    /// Whole names only, the longest first; the middle of an address is left alone. A stand-in is no name.
+    /// A stand-in ("A guest", "The owner", "You") is no name: it is neither marked nor offered.
+    public static func isName(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && name != PersonName.nobody && name != "The owner" && name != "You"
+    }
+
+    /// Whole names only, the longest first; the middle of an address is left alone.
     public static func parts(_ text: String, names: [Name]) -> [Part] {
-        let named = names.filter { !$0.name.isEmpty && $0.name != PersonName.nobody && $0.name != "The owner" && $0.name != "You" }
-            .sorted { $0.name.count > $1.name.count }
+        let named = names.filter { isName($0.name) }.sorted { $0.name.count > $1.name.count }
         // ASCII only, so that a name directly after or before Chinese text still counts.
         func word(_ c: Character, _ also: String) -> Bool { c.isASCII && (c.isLetter || c.isNumber || also.contains(c)) }
         var parts: [Part] = []

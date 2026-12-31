@@ -269,9 +269,9 @@ public enum RoomPeopleLogic {
 public enum MemberRoomLogic {
     /// A group-shaped bot for a room in `myRooms` (the app has no member bots for it; its agents are `MyRoom.agents`).
     public static func bot(for room: HostContract.MyRoom, lastAt: Int64? = nil, lastMessage: String? = nil) -> Bot? {
-        struct Seed: Encodable { var id: String; var kind = "group"; var name: String; var members: [String] = []; var lastAt: Int64?; var lastMessage: String?; var unread: Int }
+        struct Seed: Encodable { var id: String; var kind = "group"; var name: String; var members: [String] = []; var lastAt: Int64?; var lastMessage: String?; var unread: Int; var unreadPeople: Int? }
         // `unread` is absent from a host before it: no badge.
-        guard let data = try? JSONEncoder().encode(Seed(id: room.id, name: room.name, lastAt: lastAt, lastMessage: lastMessage, unread: Int(room.unread ?? 0))) else { return nil }
+        guard let data = try? JSONEncoder().encode(Seed(id: room.id, name: room.name, lastAt: lastAt, lastMessage: lastMessage, unread: Int(room.unread ?? 0), unreadPeople: room.unreadPeople.map(Int.init))) else { return nil }
         return try? JSONDecoder().decode(Bot.self, from: data)
     }
 

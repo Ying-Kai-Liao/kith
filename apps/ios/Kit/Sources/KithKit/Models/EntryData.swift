@@ -210,15 +210,18 @@ extension KeyedDecodingContainer {
 public struct EntryPerson: Codable, Hashable, Sendable, ExpressibleByStringLiteral {
     public var id: String?
     public var name: String?
+    /// The sky of their drawn face on a join or leave line, so someone who has left is still drawn.
+    public var sky: Int?
 
-    public init(id: String? = nil, name: String? = nil) {
+    public init(id: String? = nil, name: String? = nil, sky: Int? = nil) {
         self.id = id
         self.name = name
+        self.sky = sky
     }
 
     public init(stringLiteral value: String) { self.id = value }
 
-    private enum CodingKeys: String, CodingKey { case id, name }
+    private enum CodingKeys: String, CodingKey { case id, name, sky }
 
     public init(from decoder: Decoder) throws {
         if let plain = try? decoder.singleValueContainer().decode(String.self) {
@@ -228,10 +231,11 @@ public struct EntryPerson: Codable, Hashable, Sendable, ExpressibleByStringLiter
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name)
+        sky = (try? c.decodeIfPresent(Int.self, forKey: .sky)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
-        if name == nil, let id {
+        if name == nil, sky == nil, let id {
             var single = encoder.singleValueContainer()
             try single.encode(id)
             return
@@ -239,6 +243,7 @@ public struct EntryPerson: Codable, Hashable, Sendable, ExpressibleByStringLiter
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(id, forKey: .id)
         try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(sky, forKey: .sky)
     }
 }
 

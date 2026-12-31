@@ -1,8 +1,8 @@
 import KithKit
 import Foundation
 
-/// An invited person's rooms (SPEC §8-§10). Each room in `myRooms` is a group in the roster; the host sends nothing to
-/// people on its events stream, so a room is read on open and on foreground, and its list on connect.
+/// An invited person's rooms (SPEC §8-§10). Each room in `myRooms` is a group in the roster. The host's events bring
+/// them the room's entries but never its row, so the list is read on connect and again after entries arrive.
 extension BotStore {
     func refreshMyRooms() async {
         // `myRooms` is restored from the file, and the list below is compared with it.
@@ -24,13 +24,77 @@ extension BotStore {
                 entries[room.id] = nil
                 historyComplete.remove(room.id)
             }
-            let last = chat(room.id).last { $0.seq != Int64.max }
-            if let bot = MemberRoomLogic.bot(for: room, lastAt: last?.createdAt, lastMessage: RoomUnsend.preview(last: last) ?? last?.data.text) { bots[room.id] = bot }
+            let last = RowPreview.member(chat(room.id), room: room)
+            if var bot = MemberRoomLogic.bot(for: room, lastAt: last?.at, lastMessage: last?.line ?? nil) {
+                // On screen is read: the receipt may not have reached the computer when it made this list.
+                if isReading(room.id) { bot.unread = 0; bot.unreadPeople = bot.unreadPeople.map { _ in 0 } }
+                bots[room.id] = bot
+            }
         }
         myRooms = Dictionary(uniqueKeysWithValues: rooms.map { ($0.id, $0) })
+        for (id, muted) in pendingMutes { myRooms[id]?.muted = muted }
         liveRooms = true
         photos.keep(only: RoomFaces.hashes(rooms: rooms))
         scheduleSave()
+        settleNoticeWatch()
+    }
+
+    /// Entries of a room arrived: one read of the list for a burst of them.
+    func roomEntryArrived() {
+        guard roomsRefresh == nil else { return }
+        roomsRefresh = Task { [weak self] in
+            try? await Task.sleep(for: self?.roomsRefreshDelay ?? .zero)
+            self?.roomsRefresh = nil
+            await self?.refreshMyRooms()
+        }
+    }
+
+    /// Shown at once, put back when the computer refuses. False: it did not take.
+    func setRoomMuted(_ id: String, _ muted: Bool) async -> Bool {
+        guard let before = myRooms[id]?.muted else { return false }
+        myRooms[id]?.muted = muted
+        pendingMutes[id] = muted
+        do {
+            guard let client else { throw HostError.unreachable }
+            try await client.muteRoom(id, muted: muted)
+        } catch {
+            // A later tap owns the switch now.
+            if pendingMutes[id] == muted {
+                pendingMutes[id] = nil
+                myRooms[id]?.muted = before
+            }
+            return false
+        }
+        if pendingMutes[id] == muted { pendingMutes[id] = nil }
+        scheduleSave()
+        return true
+    }
+
+    /// Whether the row shows notifications off: an invited person's own mute, or the owner's switch on a group with people.
+    public func isMuted(_ bot: Bot) -> Bool {
+        if let mine = myRooms[bot.id] { return mine.muted == true }
+        return bot.isGroup && bot.unreadPeople != nil && bot.notify == false && !groupFaces(bot.id).isEmpty
+    }
+
+    /// "3 people, 1 agent" for a group with nothing said yet.
+    func whoLine(_ bot: Bot) -> String {
+        let others = groupFaces(bot.id).count
+        let agents = myRooms[bot.id].map { MemberRoomLogic.agentNames($0).count } ?? bot.members.count
+        return WhoIsIn.line(people: others > 0 ? others + 1 : 0, agents: agents)
+    }
+
+    /// A tapped notification opened `chat`. `gone` runs, once, if the computer says the chat is no longer theirs (they
+    /// left, or were removed, with the banner still there): the app goes back to the list without saying anything.
+    public func openedFromNotice(_ chat: String, gone: @escaping @MainActor () -> Void) {
+        noticeWatch = (chat, gone)
+        // The list is read again even when this connection has one: they may have been removed since.
+        Task { [weak self] in await self?.refreshMyRooms() }
+    }
+
+    private func settleNoticeWatch() {
+        guard let watch = noticeWatch else { return }
+        noticeWatch = nil
+        if !canOpen(chat: watch.chat) { watch.gone() }
     }
 
     /// The owner took this chat's agent away from an invited person: `hello` no longer grants it. Computed, so giving

@@ -337,6 +337,8 @@ public struct BotsWidgetCard: View {
     private var label: String { needs > 0 ? (needs == 1 ? "needs you" : "need you") : working > 0 ? "working" : bots.isEmpty ? "No agents yet" : "All quiet" }
     /// "6 agents · 2 working"
     private var totals: String {
+        // Zero is left out: "No agents yet" says it already.
+        guard !bots.isEmpty else { return "" }
         let total = "\(bots.count) \(bots.count == 1 ? "agent" : "agents")"
         return busy > 0 ? "\(total) · \(busy) working" : total
     }
@@ -347,7 +349,7 @@ public struct BotsWidgetCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     title
                     Spacer()
-                    Text("\(bots.count) total · \(busy) working")
+                    Text(bots.isEmpty ? "" : "\(bots.count) total · \(busy) working")
                         .font(WidgetStyle.label(11)).foregroundStyle(Palette.muted)
                 }
                 HStack(alignment: .top, spacing: 22) {

@@ -60,7 +60,7 @@ struct PersonMessageRow: View {
                     items.append(MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true })
                 }
                 if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
-                return items
+                return MessageText.menu(parts.body, items)
             }
             .kithSheet(isPresented: $selecting) { SelectTextSheet(text: parts.body) }
             HeldSendLine(entry: entry, marked: true, alignment: .leading)

@@ -37,6 +37,18 @@ struct ChatRow: View {
     var gistMode = false
     var gistOpened = false
     var toggleGist: () -> Void = {}
+    /// The group thread of a group with people: a card sits in its agent's column.
+    var cardColumn = false
+
+    /// A card where the chat puts it: in the column beside its agent's face, or (elsewhere) as it is, full width.
+    @ViewBuilder private func card(top: CGFloat, @ViewBuilder _ content: () -> some View) -> some View {
+        if cardColumn, let card = ThreadFeed.groupCard(entry) {
+            GroupAgentRow(entry: entry, agentId: card.agent, groupStart: groupStart && card.agent != nil) { content() }
+                .padding(.top, groupStart ? 16 : card.agent == nil ? top : 4)
+        } else {
+            content().padding(.top, top)
+        }
+    }
 
     /// An agent's reply and what hangs under it, without the name above. `column` is the group-with-people layout.
     @ViewBuilder private func agentMessage(reply: (() -> Void)?, topicAction: (() -> Void)?, column: Bool) -> some View {
@@ -158,9 +170,9 @@ struct ChatRow: View {
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
             .padding(.top, groupStart || entry.data.isLate ? (among ? 16 : 12) : 4)
         case "permission":
-            VStack(alignment: .leading, spacing: 4) {
+            card(top: 12) { VStack(alignment: .leading, spacing: 4) {
                 // The proposal's card is the room's own (its author is the room), so it has no agent name over it.
-                if chat?.isGroup == true, !RoomInviteLogic.isCard(entry) { AuthorLabel(botId: entry.data.author) }
+                if chat?.isGroup == true, !cardColumn, !RoomInviteLogic.isCard(entry) { AuthorLabel(botId: entry.data.author) }
                 if entry.data.room != nil, chat?.isGroup != true { CardOrigin(entry: entry) }
                 if let fold = CardFold.of(entry) {
                     FoldedCard(fold: fold, pill: AskPill.of(entry), time: Self.clock(entry.date)) { permissionBody(tint: tint) }
@@ -170,23 +182,28 @@ struct ChatRow: View {
                 } else {
                     permissionBody(tint: tint)
                 }
-            }
-            .padding(.top, 12)
+            } }
         default:
             if let request = entry.data.connectionRequest {
-                ConnectionRequestCard(entry: entry, request: request).padding(.top, 12)
+                card(top: 12) { ConnectionRequestCard(entry: entry, request: request) }
             } else if let card = entry.data.handoff {
-                HandoffCardRow(entry: entry, card: card).padding(.top, 10)
+                self.card(top: 10) { HandoffCardRow(entry: entry, card: card) }
             } else if let card = entry.data.richCard, card.type == "plan", card.drawsInChat {
                 // A run's plan is one card that changes in place; an older app shows the notice's text twin.
-                PlanCard(entry: entry, card: card).padding(.top, 10)
+                self.card(top: 10) { PlanCard(entry: entry, card: card) }
             } else if let card = entry.data.richCard, card.type == "schedule", card.drawsInChat {
                 // A routine's card arrives as a notice from the host, not as the bot's message.
-                ScheduleCard(entry: entry, card: card).padding(.top, 10)
+                self.card(top: 10) { ScheduleCard(entry: entry, card: card) }
             } else if RoomPeopleLogic.isPersonNotice(entry) {
                 PersonLine(entry: entry).padding(.top, 16)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
-                MemberPointerRow(entry: entry).padding(.top, 8)
+                if cardColumn, MemberGroupLogic.ask(from: entry) != nil, !RoomInviteLogic.isInvitePointer(entry) {
+                    let agent = MemberGroupLogic.agent(named: entry.data.agent, in: model.groupAgents(entry.botId))?.id ?? entry.data.agent
+                    GroupAgentRow(entry: entry, agentId: agent, groupStart: groupStart && agent != nil) { MemberPointerRow(entry: entry) }
+                        .padding(.top, groupStart ? 16 : 4)
+                } else {
+                    MemberPointerRow(entry: entry).padding(.top, 8)
+                }
             } else if model.isOwner, RoomInviteLogic.isInvitePointer(entry) {
                 // No note while the card beside it waits (the card says it); never the host's own text as a notice.
                 if let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
@@ -382,7 +399,7 @@ struct UserBubble: View {
                     if inGroupRoom ? RoomUnsend.canUnsend(entry, inGroupRoom: true) : entry.data.status == "queued" {
                         items.append(MenuItem("Unsend", icon: "arrow.uturn.backward", divider: true) { model.unsend(entry) })
                     }
-                    return items
+                    return MessageText.menu(parts.body, items)
                 }
                 .kithSheet(isPresented: $selecting) { SelectTextSheet(text: parts.body) }
     }
@@ -503,7 +520,7 @@ struct AgentBubble: View {
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
                     if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
-                    return items
+                    return MessageText.menu(entry.data.text ?? "", items)
                 }
                 .kithSheet(isPresented: $selecting) { SelectTextSheet(text: MarkdownText.plain(entry.data.text ?? "")) }
             if let links = page?.links, !links.isEmpty { ArtifactCards(links: links).padding(.top, 4) }
@@ -526,11 +543,13 @@ struct RoomBotRow: View {
             if let sender = entry.data.roomBot, groupStart || late { RoomBotLabel(sender: sender, late: late) }
             if late {
                 LateBubble(quote: lateQuote, chat: entry.botId) { text }
+                    .contextActions { MessageText.linkItems(entry.data.text ?? "") }
                 LateReasonLine(reason: entry.data.lateReason)
             } else {
                 text
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: KithRadius.card + 4, style: .continuous))
+                    .contextActions { MessageText.linkItems(entry.data.text ?? "") }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -538,7 +557,7 @@ struct RoomBotRow: View {
     }
 
     private var text: some View {
-        Text(entry.data.text ?? "").kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
+        MentionText(text: entry.data.text ?? "", room: entry.botId, mentions: false).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -555,18 +574,20 @@ struct BotSenderBubble: View {
             BotGuestAvatar(provider: provider, size: KithSize.botAvatarThread)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted).lineLimit(1)
-                Text(entry.data.text ?? "")
+                MentionText(text: entry.data.text ?? "", room: entry.botId, mentions: false)
                     .kithText(.body)
                     .foregroundStyle(Palette.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: KithRadius.card + 4, style: .continuous))
+                    .contextActions { MessageText.linkItems(entry.data.text ?? "") }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 40)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("\(name): \(entry.data.text ?? "")"))
+        .accessibilityAddTraits(MessageLinks.find(entry.data.text ?? "").isEmpty ? [] : .isLink)
     }
 }
 
@@ -630,6 +651,8 @@ struct WorkingIndicator: View {
     let bot: Bot
     /// The running turn's latest thinking, if the agent shares it.
     var thinking: String?
+    /// In a group with people: "Working…" and the time, not the step. A wait still says what it waits for.
+    var stepless = false
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -641,7 +664,7 @@ struct WorkingIndicator: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         ThinkingOrb(state: bot.needsInput ? .listening : .working, size: 16, color: bot.needsInput ? Palette.warning : Palette.secondary)
-                        Text(bot.activity.isEmpty ? "Working…" : bot.activity)
+                        Text(bot.activity.isEmpty || (stepless && !bot.needsInput) ? "Working…" : bot.activity)
                             .font(.subheadline)
                             .foregroundStyle(bot.needsInput ? Palette.warning : Palette.secondary)
                             .lineLimit(1)
@@ -782,7 +805,7 @@ extension ChatRow: @MainActor Equatable {
             && a.chat?.isWorking == b.chat?.isWorking && (a.onReply == nil) == (b.onReply == nil)
             && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote && a.quoteOrigin == b.quoteOrigin
             && (a.onMakeTopic == nil) == (b.onMakeTopic == nil)
-            && a.gistMode == b.gistMode && a.gistOpened == b.gistOpened
+            && a.gistMode == b.gistMode && a.gistOpened == b.gistOpened && a.cardColumn == b.cardColumn
     }
 }
 

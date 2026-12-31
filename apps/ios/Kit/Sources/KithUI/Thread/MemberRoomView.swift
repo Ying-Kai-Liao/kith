@@ -37,6 +37,7 @@ struct MemberRoomInfoView: View {
     @Environment(\.dismissModal) private var dismiss
     let roomId: String
     @State private var leaving = false
+    @State private var muteFailed = false
 
     private var room: HostContract.MyRoom? { model.myRooms[roomId] }
     private var name: String { room?.name ?? model.bots[roomId]?.name ?? "Room" }
@@ -47,8 +48,7 @@ struct MemberRoomInfoView: View {
         if let room, room.members?.isEmpty == false {
             VStack(spacing: 8) {
                 if let group = model.bots[roomId], let tiles = model.groupTiles(group) { GroupPicture(tiles: tiles, size: 84) }
-                let agents = MemberRoomLogic.agentNames(room).count
-                Text("\(RoomPeopleLogic.peopleCount(room.members?.count ?? 0)), \(agents) \(agents == 1 ? "agent" : "agents")")
+                Text(WhoIsIn.line(people: room.members?.count ?? 0, agents: MemberRoomLogic.agentNames(room).count))
                     .kithText(.secondary).foregroundStyle(Palette.muted)
             }
             .frame(maxWidth: .infinity)
@@ -62,6 +62,19 @@ struct MemberRoomInfoView: View {
                 ForEach(others.filter { $0.id != PersonSky.ownerSeed }) { PersonMemberRow(face: $0, room: roomId) }
             }
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+        }
+    }
+
+    /// Their own mute of this group. A computer that can't mute sends no `muted`, and there is no switch.
+    @ViewBuilder private func notifications(muted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SettingToggleRow("Notifications", subtitle: "New messages in \(name)", icon: "bell", isOn: Binding(get: { !muted }, set: { on in
+                muteFailed = false
+                Task { muteFailed = !(await model.setRoomMuted(roomId, !on)) }
+            }), wraps: true)
+            if muteFailed {
+                Text("Couldn't change notifications. Try again.").kithText(.secondary).foregroundStyle(Palette.danger).padding(.horizontal, 4)
+            }
         }
     }
 
@@ -88,6 +101,7 @@ struct MemberRoomInfoView: View {
                     }
                     .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
                     Text(MemberRoomLogic.ownerLine(room: name, owner: MemberRoomLogic.ownerName(room))).kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
+                    if let muted = room?.muted { notifications(muted: muted) }
                     Button { leaving = true } label: {
                         Text("Leave \(name)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.danger)
                             .frame(maxWidth: .infinity, minHeight: 48)

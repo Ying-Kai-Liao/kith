@@ -2,14 +2,17 @@ import KithKit
 import SwiftUI
 
 /// The ink count badge on rows (18 pt) and on the Board tab (16 pt): white Inter 11 bold, tabular figures.
-/// Zero or less shows nothing.
+/// Zero or less shows nothing. `muted` is a row with notifications off: a grey number.
 public struct CountBadge: View {
     let count: Int
     let size: CGFloat
 
-    public init(_ count: Int, size: CGFloat = KithSize.countBadge) {
+    let muted: Bool
+
+    public init(_ count: Int, size: CGFloat = KithSize.countBadge, muted: Bool = false) {
         self.count = count
         self.size = size
+        self.muted = muted
     }
 
     /// "3", "99+", nil for nothing waiting.
@@ -22,13 +25,13 @@ public struct CountBadge: View {
             Text(text)
                 .font(KithText.label.font)
                 .monospacedDigit()
-                .foregroundStyle(Palette.background)
+                .foregroundStyle(muted ? Palette.muted : Palette.background)
                 .lineLimit(1)
                 // The badge keeps its size; a huge Dynamic Type setting must not stretch a row.
                 .dynamicTypeSize(...DynamicTypeSize.large)
                 .padding(.horizontal, 5)
                 .frame(minWidth: size, minHeight: size)
-                .background(Palette.ink, in: Capsule())
+                .background(muted ? Palette.ink.opacity(0.1) : Palette.ink, in: Capsule())
                 .accessibilityLabel(Text("\(count) waiting"))
         }
     }

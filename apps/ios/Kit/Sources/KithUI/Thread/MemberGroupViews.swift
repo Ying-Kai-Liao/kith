@@ -77,14 +77,13 @@ struct MemberAskCard: View {
         let question = FeedAskCards.question(for: ask, bot: nil, bots: [:])
         let inRoom = MemberGroupLogic.agent(named: ask.data.agent, in: model.groupAgents(ask.botId))
         let agent = inRoom?.name ?? question?.agent ?? ask.data.agent ?? "The agent"
-        HStack(alignment: .top, spacing: 10) {
-            PersonChatAgentFace(agent: inRoom?.id ?? agent, name: agent, size: 30, source: model.agentLook(inRoom?.id ?? agent, in: ask.botId).source,
-                                color: model.agentLook(inRoom?.id ?? agent, in: ask.botId).color)
+        // No face inside: the card sits in the agent's column, beside its face and name.
+        HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(question?.title ?? "").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(answered ? "\(agent) · answered" : "\(agent) asks you")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .accessibilityLabel("\(agent) asks you: \(question?.title ?? "")")
+                if answered { Text("\(agent) · answered").font(.system(size: 12)).foregroundStyle(Palette.muted) }
                 if let question, !answered {
                     QuestionAnswerButtons(options: question.options, answering: model.answering[ask.id], quiet: Palette.bubbleUser) { option in
                         model.answerRoomAsk(ask, option: option)
@@ -98,7 +97,6 @@ struct MemberAskCard: View {
         .padding(12)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .contain)
-        .padding(.top, 8)
     }
 }
 
