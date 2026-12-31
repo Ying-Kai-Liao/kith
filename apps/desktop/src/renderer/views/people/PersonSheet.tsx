@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PersonFace } from '../../components/kith/PersonFace'
 import { NAME_MAX } from '@shared/account-name'
 import type { Contact } from '@shared/cloud-contract.gen'
 import { calledName, listedPersonName, sentenceName, UNNAMED_PERSON } from '@shared/person-name'
@@ -7,7 +8,6 @@ import { groupProjectRows, type Person, type Role } from '@shared/people'
 import { personCapLine } from '@shared/usage-limits'
 import { DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
-import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
 import { HStack, Spacer, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -79,7 +79,7 @@ export function PersonSheetBody({ store, opened, userId, email, contacts = [], o
       />
       <VStack gap={14} className="people-body">
         <div className="people-head">
-          <SkyPatch id={person.userId ?? person.personId} size={56} />
+          <PersonFace seed={person.userId ?? person.personId} sky={person.sky} name={name} size={56} />
           <HStack gap={6} align="baseline">
             <Text weight="semibold">{name}</Text>
             {person.typedName ? <Text size="footnote" tone="secondary">{person.typedName}</Text> : null}

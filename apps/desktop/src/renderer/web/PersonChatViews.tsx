@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
+import { PersonFace } from '../components/kith/PersonFace'
 import { Dialog } from '../components/Overlay'
 import { useModel } from '../lib/observable'
 import { levelMeaningFor, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
-import { calledName, NO_NAME, sentenceName } from '../../shared/person-name.ts'
+import { calledName, sentenceName } from '../../shared/person-name.ts'
 import { AgentFace } from '../views/people/AgentFace'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
@@ -37,13 +38,6 @@ export function usePersonChatSync(chat: PersonChat | null) {
   }, [chat])
 }
 
-const Face = ({ name, size = 36 }: { name: string; size?: number }) => (
-  <span className="web-face" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
-    {/* Never the "N" of "No name yet". */}
-    {name === NO_NAME ? null : name.slice(0, 1).toUpperCase()}
-  </span>
-)
-
 /** Hidden until `listContacts` has answered with someone to talk to. Without X25519 the section only says where to chat. */
 export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; selected: string | null; onOpen: (contactId: string) => void }) {
   useModel(chat)
@@ -59,7 +53,7 @@ export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; se
       ) : (
         chat.rows().map((row) => (
           <button key={row.contactId} className={`web-chat web-person ${selected === row.contactId ? 'selected' : ''}`} onClick={() => onOpen(row.contactId)}>
-            <Face name={row.name} />
+            <PersonFace seed={chat.contact(row.contactId)?.other.userId ?? row.contactId} name={row.name} />
             <span className="web-person-text" style={{ opacity: row.removed ? 0.6 : 1 }}>
               <span className={`web-person-name ${row.unread ? 'unread' : ''}`}>{row.name}</span>
               <span className={`web-person-line ${row.failed ? 'failed' : ''} ${row.unread ? 'unread' : ''}`}>
@@ -181,7 +175,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
   return (
     <div className="web-pc" data-screen="person-chat" data-contact={contactId}>
       <header className="web-pc-head">
-        <Face name={name} size={30} />
+        <PersonFace seed={c.other.userId} name={name} size={30} />
         <span className="web-pc-name">{name}</span>
         {canRemove(c) ? <button className="web-new" onClick={() => setConfirm('remove')}>Remove</button> : null}
       </header>
@@ -189,7 +183,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
         {items.length > 0 ? <p className="web-pc-system">{OLDER_LINE}</p> : null}
         {empty ? (
           <div className="web-pc-empty">
-            <Face name={name} size={64} />
+            <PersonFace seed={c.other.userId} name={name} size={64} />
             <p className="web-pc-empty-title">You and {called} haven&apos;t talked in Kith yet</p>
             <p className="web-fine">{ENCRYPTED_LINE}</p>
             <p className="web-fine">{STORAGE_LINE}</p>

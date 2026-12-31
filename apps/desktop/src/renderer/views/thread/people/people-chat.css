@@ -1,0 +1,367 @@
+/* A group with people, to the designer's Mac column: face column, name line, quote, @, card and group picture. */
+.group-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.group-msg-face {
+  flex: none;
+  width: 36px;
+}
+.group-msg-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-right: 40px;
+}
+.group-msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  max-width: 100%;
+  line-height: 18px;
+}
+.group-msg-head b {
+  font: 600 calc(13px * var(--scale)) / 18px 'Inter', var(--font);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-msg-head b.agent {
+  font-family: var(--font-agent);
+  font-weight: 800;
+  font-size: calc(15px * var(--scale));
+}
+.group-msg-head time,
+.group-own-time {
+  flex: none;
+  font: 400 calc(11px * var(--scale)) / 18px 'Inter', var(--font);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.group-msg .person-message {
+  max-width: 100%;
+}
+.group-msg .bubble.person,
+.group-msg .message.agent .bubble.agent:not(.late) {
+  border-radius: var(--radius-l);
+}
+.group-msg .bubble.person {
+  padding: 8px 12px;
+}
+.group-msg .message.agent .message-body {
+  max-width: 100%;
+}
+/* 4 in a run, 18 between runs. */
+.people-chat .chat-row.group-start {
+  padding-top: 18px;
+}
+.people-chat .message.user {
+  padding-left: min(120px, 25cqw);
+}
+.people-chat .bubble.user {
+  padding: 8px 12px;
+}
+.group-face-blank {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.face-button {
+  flex: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.reply-block {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+  white-space: normal;
+}
+.reply-block::before {
+  content: '';
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--stroke-strong);
+}
+.reply-block > span {
+  min-width: 0;
+  color: var(--secondary);
+  font-size: calc(12px * var(--scale));
+  line-height: 1.4;
+}
+.reply-block b {
+  display: block;
+  font-weight: 600;
+}
+.reply-block-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.person-at {
+  font-weight: 600;
+}
+.person-at.you {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-radius: 6px;
+  padding: 1px 5px;
+  margin: 0 -1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* The join and leave line: a face, the name in ink, no rules. */
+.person-line {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font: 400 calc(12px * var(--scale)) / 1.5 'Inter', var(--font);
+  color: var(--secondary);
+  text-align: center;
+}
+.person-line-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+}
+.person-line-main > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-line b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.profile-card-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  -webkit-app-region: no-drag;
+}
+.profile-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22px 18px 20px;
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--border), 0 14px 44px rgba(20, 22, 27, 0.2);
+  text-align: center;
+}
+.profile-card b {
+  max-width: 100%;
+  margin-top: 12px;
+  font: 600 calc(16px * var(--scale)) / 1.3 'Inter', var(--font);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.profile-card small {
+  margin-top: 3px;
+  font-size: calc(12.5px * var(--scale));
+  color: var(--secondary);
+}
+@media (prefers-color-scheme: dark) {
+  .profile-card {
+    box-shadow: 0 0 0 1px var(--border), 0 14px 44px rgba(0, 0, 0, 0.5);
+  }
+}
+
+.people-duo {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.people-duo-a,
+.people-duo-b {
+  position: absolute;
+  line-height: 0;
+}
+.people-duo-a {
+  left: 0;
+  top: 0;
+}
+.people-duo-b {
+  right: 0;
+  bottom: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--duo-ring, var(--background));
+}
+/* The sidebar sits on the window's own ground, not the page's. */
+.cs-row .people-duo,
+.cs-rail-face .people-duo {
+  --duo-ring: var(--kith-ground);
+}
+.roster-row.hovered .people-duo {
+  --duo-ring: color-mix(in srgb, var(--cs-select) 60%, var(--kith-ground));
+}
+.roster-row.selected .people-duo,
+.web-chat.selected .people-duo,
+.web-chat:hover .people-duo {
+  --duo-ring: var(--cs-select, var(--hover));
+}
+.people-duo-b.disc {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--text) 6%, var(--background));
+}
+
+.title-pill-people {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.25;
+}
+.title-pill-people b,
+.title-pill-people small {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title-pill-people b {
+  font: 600 calc(14px * var(--scale)) / 1.25 'Inter', var(--font);
+  color: var(--text);
+}
+.title-pill-people small {
+  font-size: calc(11px * var(--scale));
+  color: var(--secondary);
+}
+
+/* Members. */
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+}
+.person-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.person-row-name,
+.person-row-role {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-row-name {
+  font: 600 calc(13px * var(--scale)) / 1.35 'Inter', var(--font);
+  color: var(--text);
+}
+.person-row-name i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--secondary);
+}
+.person-row-name.agent {
+  font-family: var(--font-agent);
+  font-weight: 800;
+  font-size: calc(14.5px * var(--scale));
+}
+.person-row-role {
+  font: 400 calc(12px * var(--scale)) / 1.35 'Inter', var(--font);
+  color: var(--secondary);
+}
+@media (hover: hover) {
+  /* Out of the row until it shows, so it cuts no name; still reachable by keyboard. */
+  .person-row {
+    position: relative;
+  }
+  .person-row .on-hover {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .person-row:hover .on-hover,
+  .person-row:focus-within .on-hover {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.people-section-title {
+  font: 600 calc(13px * var(--scale)) / 1.35 'Inter', var(--font);
+  color: var(--text);
+}
+
+/* The header's ring is thinner. */
+.title-pill .people-duo-b {
+  box-shadow: 0 0 0 1.5px var(--duo-ring, var(--background));
+}
+
+/* The photo line: the join line's look, with one action. 18 above; "Change photo" goes under it where one line won't fit. */
+.photo-notice {
+  container-type: inline-size;
+  padding-top: 18px;
+  font: 400 calc(12px * var(--scale)) / 1.5 'Inter', var(--font);
+  color: var(--secondary);
+  text-align: center;
+}
+.photo-notice p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+}
+.photo-notice-words {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+}
+.photo-notice-words > :first-child {
+  flex: none;
+}
+.photo-notice-change {
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: 600 calc(12px * var(--scale)) / 1.5 'Inter', var(--font);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* One line, joined by a dot, where both fit; `em` here is the line's own size, so it follows the text size. */
+@container (min-width: 33em) {
+  .photo-notice p {
+    flex-direction: row;
+    justify-content: center;
+  }
+  .photo-notice-change::before {
+    content: '·';
+    margin-right: 4px;
+    font-weight: 400;
+    color: var(--secondary);
+  }
+}

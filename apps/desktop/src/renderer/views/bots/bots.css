@@ -416,13 +416,22 @@ button.member-row:hover {
   min-height: 40px;
   text-align: left;
 }
+.member-row.removable {
+  position: relative;
+}
+/* Out of the row until it shows, so it cuts no name; still reachable by keyboard. */
 .member-row.removable > :last-child:not(.member-open) {
+  position: absolute;
+  right: 8px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--hover);
 }
-.member-row.removable:hover > :last-child,
-.member-row.removable:focus-within > :last-child {
+.member-row.removable:hover > :last-child:not(.member-open),
+.member-row.removable:focus-within > :last-child:not(.member-open) {
+  position: static;
   opacity: 1;
+  pointer-events: auto;
 }
 .model-picker-pill {
   min-width: 0;

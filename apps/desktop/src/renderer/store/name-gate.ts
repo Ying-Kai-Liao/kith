@@ -2,6 +2,7 @@
 // offered the same dialog until they skip it. The dialog itself is views/account/NameDialogs.
 import { paths } from '@shared/cloud-contract.gen'
 import type { InviteLink } from '@shared/invite'
+import { PHOTO_TOLD } from '../lib/photo-notice'
 import { Observable } from '../lib/observable'
 import { account } from './account'
 
@@ -13,6 +14,7 @@ export class NamePrompt extends Observable {
   /** The account that was just read from Clerk and has no name: only for it is the later dialog shown. */
   nameless: string | null = null
   private skipped = new Set<string>()
+  private told = new Set<string>()
 
   /**
    * Reads the account again before the later dialog: a name added on another device ends the question, and isn't
@@ -35,10 +37,15 @@ export class NamePrompt extends Observable {
     })
   }
 
-  /** Saves to Clerk first; only then does a waiting join go on. Resolves to a sentence on failure. */
-  async save(name: string): Promise<string | null> {
+  /**
+   * Saves to Clerk first; only then does a waiting join go on. Resolves to a sentence on failure. `saidPhoto`: the step
+   * said "name and photo", so a save leaves the chat's photo line nothing to tell. Skip doesn't: they may not have read it.
+   */
+  async save(name: string, saidPhoto = false): Promise<string | null> {
+    const userId = account.user?.userId
     const failure = await account.setName(name)
     if (failure) return failure
+    if (saidPhoto && userId) this.tellPhoto(userId)
     // Any signed-in call makes the cloud read a nameless account again, so others see the name sooner.
     void window.kith.cloud.request('GET', paths.me(), undefined, false).catch(() => {})
     const waiting = this.join
@@ -69,6 +76,25 @@ export class NamePrompt extends Observable {
     if (this.skipped.has(userId)) return true
     try {
       return localStorage.getItem(SKIPPED + userId) === '1'
+    } catch {
+      return false
+    }
+  }
+
+  /** This account has been told its photo shows in groups; kept like a skip, and never said again here. */
+  tellPhoto(userId: string) {
+    this.told.add(userId)
+    try {
+      localStorage.setItem(PHOTO_TOLD + userId, '1')
+    } catch {}
+    this.changed()
+  }
+
+  /** Read from storage each time: another window may have told it. */
+  wasToldPhoto(userId: string) {
+    if (this.told.has(userId)) return true
+    try {
+      return localStorage.getItem(PHOTO_TOLD + userId) === '1'
     } catch {
       return false
     }

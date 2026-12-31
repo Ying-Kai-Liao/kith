@@ -47,8 +47,8 @@ test('the owner is never a guest, and a contact is never named from an email', (
 
 test('join lines, invite rows, bot rows and the home row use the same rule', () => {
   const entry = { seq: 1, kind: 'notice', data: { notice: 'personJoined', person: { id: 'guest-1a2b3c', name: 'guest-1a2b3c' } } }
-  assert.equal(joinLines(entry, false)[0], 'A guest joined · sees from here')
-  assert.equal(joinLines(entry, false, (id, sent) => personName(id, sent, names('Ines')))[0], 'Ines joined · sees from here')
+  assert.equal(joinLines(entry, false)[0], 'A guest joined · sees messages from here')
+  assert.equal(joinLines(entry, false, (id, sent) => personName(id, sent, names('Ines')))[0], 'Ines joined · sees messages from here')
   const invite = { inviteId: 'i', personId: 'guest-1a2b3c', agents: {}, createdAt: 1, expiresAt: 10, usedAt: null, revokedAt: null, rooms: [{ room: 'g', done: false }] }
   assert.equal(invitedRows([invite], [], 'g', [], 2)[0]!.name, 'A guest')
   assert.equal(botRowLine({ provider: 'grok', ownerPerson: 'k1', ownerName: null }).startsWith("A guest's bot"), true)

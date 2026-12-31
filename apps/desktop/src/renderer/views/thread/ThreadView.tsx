@@ -16,6 +16,7 @@ import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { prefs, usePref } from '../../lib/prefs'
 import { useApp, useStore } from '../../store/context'
+import { noticeIndex } from '../../lib/photo-notice'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { ownNewestId, viewerOf } from './person-post'
@@ -31,6 +32,9 @@ import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
 import { CatchUp } from './CatchUp'
 import { WontAnswerLine } from './RoomChatBits'
+import { PeopleGroupAvatar } from './people/PeopleGroupAvatar'
+import { PhotoNoticeLine, PhotoNoticePicker, usePhotoNotice, type PhotoNotice } from './people/PhotoNotice'
+import { firstName, PeopleChat, useGroupPeople, usePeopleLayout } from './people/people-chat'
 import { AskedLine, MemberStartLines, RoomClosed, useMemberRoom } from './MemberRoom'
 import { Composer } from './Composer'
 import { EndLine, LiveLine } from './ConversationLine'
@@ -100,6 +104,8 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   const [sharing, setSharing] = useState(false)
   const canShare = useCanShareAgent(store, bot)
   const [showSettings, setShowSettings] = useState(false)
+  // Held here, not by the transcript, so a topic's room and back doesn't end it.
+  const photoNotice = usePhotoNotice(botId)
   const [detailsTab, setDetailsTab] = useState<DetailsTab>('details')
   const [compactDetails, setCompactDetails] = useState(false)
   const [calling, setCalling] = useState(false)
@@ -275,13 +281,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           {/* The call bar takes the pill's place; its frosted glass would show the name blurred. */}
           <div className="title-stack">
           <button className={`title-pill kith-glass ${calling ? 'hidden-by-call' : ''}`} inert={calling} onClick={toggleDetails} aria-label={`${bot?.name ?? 'Conversation'}, view details`} title="View conversation details">
-            <HStack as="span" gap={7}>
-              {bot ? isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} /> : <BotAvatar bot={bot} size={26} /> : null}
-              <span className="title-pill-name">{bot?.name ?? ''}</span>
-              <span className="title-pill-chevron">
-                <Icon name="chevron.down" size={10} weight="semibold" color="var(--secondary)" />
-              </span>
-            </HStack>
+            <TitleRow bot={bot} />
             <ChatSubtitle botId={botId} />
           </button>
           {bot && !isGroup(bot) && !guestChat ? (
@@ -301,7 +301,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
         ) : roomClosed ? (
           <RoomClosed name={store.closedRoomNames.get(botId) ?? 'this room'} back={() => store.setSelection(null)} />
         ) : (
-          <Transcript botId={botId} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
+          <Transcript botId={botId} photoNotice={photoNotice.line} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
         )}
         <div className="composer-dock" ref={dock} hidden={roomClosed || room !== null}>
           <div className="composer-fade" />
@@ -354,6 +354,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
       <Sheet open={addingPerson !== null} onClose={() => setAddingPerson(null)} width={420} height={620}>
         {bot && isGroup(bot) && addingPerson ? <AddPersonSheet group={bot} preset={addingPerson.preset} /> : null}
       </Sheet>
+      <PhotoNoticePicker {...photoNotice.picker} />
       <Sheet open={editingGroup} onClose={() => setEditingGroup(false)} width={420} height={560}>
         <GroupEditorView group={bot} />
       </Sheet>
@@ -400,7 +401,7 @@ const showComputer = () => window.dispatchEvent(new Event(SHOW_COMPUTER_EVENT))
 /** The messages: every loaded message, brought to the newest as it changes while the reader is at the bottom. */
 const PAGE = 40
 
-const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openBotChat }: { botId: string; focusId: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
+const Transcript = memo(function Transcript({ botId, photoNotice, focusId, openRoutine, openBotChat }: { botId: string; photoNotice: PhotoNotice | null; focusId: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
   const store = useStore()
   const bot = store.bots.get(botId) ?? null
   // The turn at work, wherever it runs (the chat, a task, a thread): one indicator at the end.
@@ -415,6 +416,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   // A topic divider reads the topic's title from the owner's Work; the list is read once, again for a topic it doesn't name.
   const topicVersion = store.topicRooms.version
   const viewer = viewerOf(store, botId)
+  const peopleChat = usePeopleLayout(bot, entries)
   const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf, viewer), [entries, botId, endVersion, group, topicVersion, viewer.member, viewer.owner]) // eslint-disable-line react-hooks/exhaustive-deps
   const unnamed = all.some((i) => i.kind === 'topicDivider' && store.topicRooms.titleOf(i.topic.id) === undefined)
   useEffect(() => {
@@ -532,8 +534,17 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
     return () => observer.disconnect()
   }, [])
 
+  const rows = items.map((item) => (
+    <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
+      <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
+    </div>
+  ))
+  // One key wherever it sits, so messages arriving under it don't redraw it.
+  if (photoNotice) rows.splice(noticeIndex(items, photoNotice.after), 0, <PhotoNoticeLine key="photo-notice" notice={photoNotice} />)
+
   return (
-    <div className="transcript-frame">
+    <PeopleChat.Provider value={peopleChat}>
+    <div className={peopleChat ? 'transcript-frame people-chat' : 'transcript-frame'}>
       <div
         className="transcript"
         ref={scroller}
@@ -557,11 +568,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
             </button>
           ) : null}
           {items.length === 0 && bot ? <div className="transcript-intro">{isGroup(bot) ? <GroupIntroCard group={bot} /> : <IntroCard bot={bot} />}</div> : null}
-          {items.map((item) => (
-            <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item, viewer) : undefined}>
-              <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
-            </div>
-          ))}
+          {rows}
           {group ? <CatchUp botId={botId} entries={entries} following={following} canLoadOlder={store.canLoadOlder(botId)} /> : null}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
           {bot && live && !inTask ? (
@@ -588,6 +595,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
         </div>
       ) : null}
     </div>
+    </PeopleChat.Provider>
   )
 })
 
@@ -608,6 +616,37 @@ function WorkingNow({ botId }: { botId: string }) {
       {roots.length > 1 ? <span className="working-now-more">{`+${roots.length - 1}`}</span> : null}
       {store.isOwner ? <button className="press task-stop" onClick={() => store.stop(botId, first.id)}>Stop</button> : null}
     </div>
+  )
+}
+
+/** The header pill's picture and name; a group with people also lists the others' first names. */
+function TitleRow({ bot }: { bot: Bot | null }) {
+  const store = useStore()
+  const { others } = useGroupPeople(bot)
+  const chevron = (
+    <span className="title-pill-chevron">
+      <Icon name="chevron.down" size={10} weight="semibold" color="var(--secondary)" />
+    </span>
+  )
+  if (bot && others.length) {
+    const agents = store.myRooms.get(bot.id)?.agents ?? store.members(bot).map((a) => a.name)
+    return (
+      <HStack as="span" gap={8}>
+        <PeopleGroupAvatar bot={bot} size={30} fallback={null} />
+        <span className="title-pill-people">
+          <b>{bot.name}</b>
+          <small>{[...others.map((p) => firstName(p.name)), ...agents].join(', ')}</small>
+        </span>
+        {chevron}
+      </HStack>
+    )
+  }
+  return (
+    <HStack as="span" gap={7}>
+      {bot ? isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} /> : <BotAvatar bot={bot} size={26} /> : null}
+      <span className="title-pill-name">{bot?.name ?? ''}</span>
+      {chevron}
+    </HStack>
   )
 }
 
@@ -645,7 +684,7 @@ function GroupIntroCard({ group }: { group: Bot }) {
   const names = members.map((m) => m.name)
   return (
     <div className="intro-card">
-      <GroupAvatar members={members} size={72} />
+      <PeopleGroupAvatar bot={group} size={72} fallback={<GroupAvatar members={members} size={72} />} />
       <Text as="div" size="title2" weight="semibold" tone="text">{group.name}</Text>
       {group.name !== names.join(', ') ? <Text as="div" size="subheadline" tone="secondary">{names.join(' · ')}</Text> : null}
       {group.description ? <Text as="div" size="subheadline" tone="secondary">{group.description}</Text> : null}

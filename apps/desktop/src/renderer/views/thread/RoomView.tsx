@@ -69,7 +69,7 @@ function RoomRowView({ store, row, more }: { store: BotStore; row: RoomRow; more
         </>
       )
     case 'person':
-      return <PersonMessage entry={row.entry} person={row.person} head={row.head} className="room-person" after={<time>{relativeTime.time(row.at)}</time>} />
+      return <PersonMessage entry={row.entry} person={row.person} head={row.head} className="room-person" />
     case 'group':
       return (
         <div className="room-group">

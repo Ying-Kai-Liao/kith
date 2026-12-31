@@ -268,6 +268,8 @@ export class BotSync extends BotMirror {
         break
       case 'resync':
         this.restartEvents()
+        void this.refreshMyRooms()
+        for (const listener of this.resyncListeners) listener()
         this.onResync()
         break
       case 'undecodable':
@@ -296,6 +298,7 @@ export class BotSync extends BotMirror {
     this.hostId = null
     this.historyComplete = new Set()
     this.floors = new Map()
+    this.myRoomsRead = false
     this.conversations.clear()
     this.screen = null
     this.incomingCalls = []

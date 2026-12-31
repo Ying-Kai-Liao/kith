@@ -10,6 +10,7 @@ import { messagePreview } from '../lib/message-preview'
 import { rowLine } from '../lib/row-line'
 import type { BotStore } from '../store/bot-store'
 import { rowTime } from './crew/row-time'
+import { PeopleGroupAvatar } from './thread/people/PeopleGroupAvatar'
 import './crew/crew-sidebar.css'
 
 const faceOf = (bot: Bot): Face => (isGroup(bot) ? 'group' : (avatarImage(bot) ?? DEFAULT_IMAGE))
@@ -33,14 +34,14 @@ export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer,
   if (compact) {
     return (
       <span className="cs-rail-face">
-        <GuestBadged bot={bot} badge={14}><RowFace bot={bot} members={members} size={36} state={state} /></GuestBadged>
+        <GuestBadged bot={bot} badge={14}><RowFace bot={bot} store={store} members={members} size={36} state={state} /></GuestBadged>
       </span>
     )
   }
   const group = isGroup(bot)
   return (
     <span className="cs-row">
-      <GuestBadged bot={bot} badge={16}><RowFace bot={bot} members={members} size={48} state={state} /></GuestBadged>
+      <GuestBadged bot={bot} badge={16}><RowFace bot={bot} store={store} members={members} size={48} state={state} /></GuestBadged>
       <span className="cs-row-main">
         <span className="cs-row-top">
           {bot.pinned ? <Icon name="pin.fill" size={9} color="var(--kith-muted)" /> : null}
@@ -70,7 +71,20 @@ function GuestBadged({ bot, badge, children }: { bot: Bot; badge: number; childr
   )
 }
 
-function RowFace({ bot, members, size, state }: { bot: Bot; members: Bot[]; size: 36 | 48; state: 'working' | 'idle' }) {
+interface RowFaceProps {
+  bot: Bot
+  members: Bot[]
+  size: 36 | 48
+  state: 'working' | 'idle'
+}
+
+/** A group with people in it shows them; otherwise the agents. */
+function RowFace({ store, ...props }: RowFaceProps & { store: BotStore }) {
+  const agents = <AgentsFace {...props} />
+  return isGroup(props.bot) ? <PeopleGroupAvatar bot={props.bot} size={props.size} store={store} fallback={agents} /> : agents
+}
+
+function AgentsFace({ bot, members, size, state }: RowFaceProps) {
   if (isGroup(bot) && members.length >= 2) {
     const [a, b] = members
     return (

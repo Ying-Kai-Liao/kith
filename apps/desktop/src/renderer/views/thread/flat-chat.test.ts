@@ -120,3 +120,11 @@ test('a topic divider stands where the topic changes, titled from the owner\'s W
 test('an old routine result line with no topic gets no divider', () => {
   assert.deepEqual(buildChat([entry('a', 'agent', 1, { final: true, text: 'digest' })]).filter((i) => i.kind === 'topicDivider'), [])
 })
+
+test('a group with people starts a new run after five minutes, a join line or another author', () => {
+  const said = (id: string, at: number, person: string): Entry => entry(id, 'user', at, { text: id, sender: { person, personName: person } as never })
+  const join = entry('j', 'notice', 1100, { notice: 'personJoined' } as never)
+  const lines = [said('a', 1000, 'x'), said('b', 1060, 'x'), said('c', 1090, 'y'), join, said('d', 1110, 'y'), said('e', 1500, 'y')]
+  const starts = buildChat(lines, [], true, true).flatMap((i) => (i.kind === 'entry' && i.entry.kind === 'user' ? [[i.entry.id, i.groupStart]] : []))
+  assert.deepEqual(starts, [['a', true], ['b', false], ['c', true], ['d', true], ['e', true]])
+})

@@ -78,6 +78,10 @@ export const itemTag = (item: InvitePreviewLine) => (item.kind === 'group' ? 'Gr
 
 export const trustLine = (owner: string) => `Your chats with these agents are kept on ${owner}'s Mac. Only join if you know ${owner}.`
 
+/** Said before a join that puts the person in a group, where others see who they are. */
+export const groupSeesLine = (items: InvitePreviewLine[], photos: boolean): string | null =>
+  items.some((i) => i.kind === 'group') ? `Others in the group see your name${photos ? ' and photo' : ''}.` : null
+
 /** The chat to open after a join: the first previewed item that matches a bot by name (items carry no id), else null (the chat list). */
 export function pickDoneTarget(items: { name: string }[], bots: { id: string; name: string }[]): string | null {
   for (const item of items) {
