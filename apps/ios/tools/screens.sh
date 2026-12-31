@@ -183,6 +183,8 @@ modes=(
   "demo-invitee-group-people-info|-kithDemoScreens invitee-group-people-info"
   "demo-invitee-group-people-card|-kithDemoScreens invitee-group-people-card"
   "demo-invitee-group-people-list|-kithDemoScreens invitee-group-people-list"
+  "demo-invitee-group-people-alerts|-kithDemoScreens invitee-group-people-alerts"
+  "demo-invitee-group-people-info-muted|-kithDemoScreens invitee-group-people-info-muted"
   "demo-invitee-group-people-notice|-kithDemoScreens invitee-group-people-notice"
   "demo-invitee-group-people-notice-after|-kithDemoScreens invitee-group-people-notice-after"
   "demo-asks-key|-kithDemoScreens asks-key"

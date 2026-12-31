@@ -12,7 +12,7 @@ public struct YourNameRow: View {
     }
 
     public var body: some View {
-        PageRow(title: YourName.title, subtitle: row.subtitle, trailing: row.name == nil ? .pill(YourName.add, action: open) : .chevron, open: open) {
+        PageRow(title: YourName.title, subtitle: row.subtitle, trailing: row.name == nil ? .pill(YourName.add, action: open) : .chevron, wraps: true, open: open) {
             TileIcon(systemName: "pencil")
         }
     }
@@ -48,6 +48,7 @@ public struct YourNameSheet: View {
     @FocusState private var focused: Bool
     /// The content's own height, as in `NameStepView`.
     @State private var height: CGFloat?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// `save` answers false when the name did not stick. `draft` and `failed` are for the screenshots.
     public init(current: String?, draft: String? = nil, failed: Bool = false, save: @escaping (String) async -> Bool, close: @escaping () -> Void) {
@@ -94,13 +95,15 @@ public struct YourNameSheet: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 28)
-            .padding(.bottom, 8)
+            // The sheet is given no keyboard inset, so at large text the room to scroll Cancel above it is made here.
+            .padding(.bottom, typeSize.isAccessibilitySize ? 340 : 8)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0.rounded(.up) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.background)
-        .presentationDetents(height.map { [.height($0)] } ?? [.large])
+        // At large text the fitted height and the keyboard don't both fit: the full sheet scrolls Save and Cancel up.
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : height.map { [.height($0)] } ?? [.large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(edit.saving)
         .onAppear { focused = true }
