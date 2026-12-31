@@ -5,6 +5,10 @@
 //! typed name is the owner's private label, so it never takes the Room view. Neither view is ever an id or holds an `@`.
 //! An outside bot's person row keeps its own name.
 //!
+//! A line that stores a name for the room says so ([`mark_room`]). The Room view takes a stored name only from such a
+//! line ([`Stored`]): an older line may hold the typed name, so for a person this computer has forgotten it reads
+//! [`GUEST`].
+//!
 //! Stored lines and cards are never edited: they are named again on each read ([`for_owner`], [`shown_data`] in
 //! `room_post`), so a name that arrives or changes late shows on old lines too.
 //!
@@ -24,6 +28,36 @@ const MAX_NAME: usize = 100;
 pub enum View {
     Owner,
     Room,
+}
+
+/// The mark, on a line's `data`, that the name stored on it is a Room view name. Never sent to a member or a bot.
+const NAME_VIEW: &str = "nameView";
+
+/// Marks `data` as a line whose stored name was written in the Room view.
+pub fn mark_room(data: &mut Value) {
+    data[NAME_VIEW] = "room".into();
+}
+
+/// The name kept on a line about a person, with whether the line says it may be shown to the room.
+#[derive(Clone, Copy, Debug)]
+pub struct Stored<'a> {
+    name: &'a str,
+    room: bool,
+}
+
+impl<'a> Stored<'a> {
+    /// No line to fall back on.
+    pub const NONE: Stored<'static> = Stored { name: "", room: false };
+
+    /// A name from somewhere that has no mark: the owner's view alone takes it.
+    pub fn unmarked(name: &'a str) -> Self {
+        Stored { name, room: false }
+    }
+
+    /// `name` as the line `data` keeps it.
+    pub fn on(data: &Value, name: &'a str) -> Self {
+        Stored { name, room: data[NAME_VIEW] == "room" }
+    }
 }
 
 /// `name` as one plain line: no control or text-direction characters, at most [`MAX_NAME`] characters, and nothing
@@ -50,8 +84,9 @@ fn account_name(store: &Store, ids: &[String]) -> Option<String> {
 }
 
 /// What the person held under `ids` (current id first) is called in `view`. `stored` is the name kept on a line about
-/// them: it is what a person this computer has forgotten is still called, unless it is their id.
-pub fn shown_name(store: &Store, ids: &[String], stored: &str, view: View) -> String {
+/// them: it is what a person this computer has forgotten is still called, unless it is their id, and to the room only
+/// when the line is marked ([`mark_room`]).
+pub fn shown_name(store: &Store, ids: &[String], stored: Stored<'_>, view: View) -> String {
     let mut all = ids.to_vec();
     for alias in ids.iter().flat_map(|i| store.person_aliases(i)) {
         if !all.contains(&alias) {
@@ -68,14 +103,16 @@ pub fn shown_name(store: &Store, ids: &[String], stored: &str, view: View) -> St
     let name = match &row {
         Some(row) if view == View::Owner => typed(&row.name, &all),
         Some(_) => None,
-        None => typed(stored, &all).filter(|n| !all.iter().any(|i| i == n)),
+        None => {
+            typed(stored.name, &all).filter(|n| (view == View::Owner || stored.room) && !all.iter().any(|i| i == n))
+        }
     };
     name.unwrap_or(GUEST).to_owned()
 }
 
 /// [`shown_name`] of one id, with no line to fall back on.
 pub fn name_of(store: &Store, person: &str, view: View) -> String {
-    shown_name(store, &[person.to_owned()], "", view)
+    shown_name(store, &[person.to_owned()], Stored::NONE, view)
 }
 
 /// The People list's two names for the person `id`: what the owner is shown, and the name the owner gave them when
@@ -143,7 +180,7 @@ pub fn for_owner(store: &Store, data: &mut Value) {
         && let Some(person) = data["sender"]["person"].as_str().map(str::to_owned)
     {
         let stored = data["sender"]["name"].as_str().unwrap_or_default();
-        data["sender"]["name"] = shown_name(store, &[person], stored, View::Owner).into();
+        data["sender"]["name"] = shown_name(store, &[person], Stored::on(data, stored), View::Owner).into();
     }
     if let Some(joined) = match data["notice"].as_str() {
         Some("personJoined") => Some(true),
@@ -152,7 +189,7 @@ pub fn for_owner(store: &Store, data: &mut Value) {
     } && let Some(person) = data["person"]["id"].as_str().map(str::to_owned)
     {
         let stored = data["person"]["name"].as_str().unwrap_or_default();
-        let name = shown_name(store, &[person], stored, View::Owner);
+        let name = shown_name(store, &[person], Stored::on(data, stored), View::Owner);
         data["text"] = membership_line(joined, &name).into();
         data["person"]["name"] = name.into();
     }
@@ -160,7 +197,7 @@ pub fn for_owner(store: &Store, data: &mut Value) {
         && let Some(person) = data["person"].as_str().map(str::to_owned)
     {
         let old = data["personName"].as_str().unwrap_or_default().to_owned();
-        let new = shown_name(store, &[person], &old, View::Owner);
+        let new = shown_name(store, &[person], Stored::on(data, &old), View::Owner);
         for key in ["title", "detail"] {
             if let Some(v) = data.get_mut(key) {
                 rename_in(v, &old, &new);
@@ -179,7 +216,7 @@ pub fn for_owner(store: &Store, data: &mut Value) {
         && let Some(person) = proposer(store, data)
     {
         let old = data["proposer"].as_str().unwrap_or_default().to_owned();
-        let new = shown_name(store, &[person], &old, View::Owner);
+        let new = shown_name(store, &[person], Stored::on(data, &old), View::Owner);
         if let Some(v) = data.get_mut("text") {
             rename_in(v, &old, &new);
         }

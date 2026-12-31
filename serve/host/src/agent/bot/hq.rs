@@ -12,6 +12,7 @@ use crate::agent::background_accounts;
 use crate::agent::backups::{Backups, ChainEntry, FIRST_CHAIN_WAIT, NoAccount, OutText, Pick};
 use crate::agent::{folder, hq, project};
 use crate::cards::access::Reservation;
+use crate::chat::names;
 use crate::hub::Hub;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
@@ -169,6 +170,7 @@ pub(super) async fn background_env_in(
         &cwd,
         None,
         backup.as_deref(),
+        None,
         None,
         &room,
         &hq::Members::Unknown,
@@ -824,6 +826,12 @@ impl Actor {
                 .filter(|_| self.cfg.builtin && backup.is_none())
                 .and_then(|root| hq::ThreadEngine::of_thread(&self.hub.store, &self.cfg.id, root))
                 .filter(|e| engine_for(person.as_deref(), e));
+            // An invited person's run is told their name as everyone reads it; a room's run is nobody's by name.
+            let person_name = person
+                .as_deref()
+                .filter(|p| !crate::chat::room_turn::is_room_person(p))
+                .map(|p| names::name_of(&self.hub.store, p, names::View::Room))
+                .filter(|n| n != names::GUEST);
             // The kernel boxes a person's run to its own folders, so the files it is to read are named: in their 1:1 those
             // attached in that chat, in a group room those its turn's people may see (from the turn's own basis, never the
             // room as it is by now).
@@ -839,6 +847,7 @@ impl Actor {
                 target.project.as_deref(),
                 backup.as_deref(),
                 person.as_deref(),
+                person_name.as_deref(),
                 &room,
                 &members,
                 room_projects.as_deref(),

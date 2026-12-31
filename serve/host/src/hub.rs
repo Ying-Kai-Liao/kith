@@ -172,6 +172,11 @@ impl Hub {
         Some(name)
     }
 
+    /// The owner's name as kith-auth last answered it, however old: for a caller that can't wait ([`Self::owner_name`]).
+    pub fn cached_owner_name(&self) -> Option<String> {
+        self.owner_name.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|(_, n)| n.clone())
+    }
+
     pub fn busy(&self) -> bool {
         self.runtime.locked().values().any(|r| matches!(r.status, BotStatus::Working | BotStatus::NeedsInput))
             || self.terms.busy()

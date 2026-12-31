@@ -94,6 +94,7 @@ impl Kernel {
             None,
             None,
             person,
+            None,
             room,
             &hq::Members::Unknown,
             None,
@@ -193,6 +194,7 @@ async fn a_room_run_opens_an_agents_file_it_is_named_and_cannot_send_it_on() {
         None,
         None,
         Some("room-0f8e6a1c"),
+        None,
         "g1",
         &members,
         None,
@@ -393,7 +395,7 @@ async fn a_confined_runs_real_profile_lets_it_send_its_own_files_and_no_one_else
     for (person, members, room) in runs {
         let asked = house.to_str().unwrap();
         let launch =
-            hq::launch(&k.kith, "house", asked, None, None, Some(person), room, &members, None, &[], None, None)
+            hq::launch(&k.kith, "house", asked, None, None, Some(person), None, room, &members, None, &[], None, None)
                 .await
                 .unwrap();
         let denies = launch.settings.as_ref().unwrap()["sandbox"]["filesystem"]["denyRead"].as_array().unwrap();

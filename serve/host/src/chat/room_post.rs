@@ -9,7 +9,8 @@
 //! what came after it.
 //!
 //! A person is shown messages only (the user's and the agents'), with a short list of fields, never a tool call, a
-//! thought, a card or a notice, bar one: the "waiting for the owner" pointer of a card (`room_pointer`). The owner sees everything, and each message a current person can't see carries
+//! thought, a card or a notice, bar two: the "waiting for the owner" pointer of a card (`room_pointer`), and who
+//! joined or left ([`sees_membership`], a rule of its own). The owner sees everything, and each message a current person can't see carries
 //! `hiddenFrom` on the copy that is sent (never stored).
 //!
 //! Files: a person uploads into the room (`may_upload`; the chunks are written under their quota and marked as theirs),
@@ -23,7 +24,7 @@
 //! Posting is one step with the check (`Hub::commit_room_post`). A new post opens a conversation (`group::start`), which
 //! runs the room-person turns of the agents it @-mentions (`room_turn`).
 
-use super::names::{self, View};
+use super::names::{self, Stored, View};
 use super::room_access;
 use super::room_people::{self, Seat, live_seat, live_seat_held};
 use super::room_pointer;
@@ -68,6 +69,38 @@ pub fn sees(seat: i64, origin: Option<i64>) -> bool {
 /// read and a room turn's input (`room_turn::RoomBasis::may_read`) share, so a turn reads exactly what the people read.
 pub fn seen_by(seat: i64, kind: &str, origin: Option<i64>) -> bool {
     SEEN_KINDS.contains(&kind) && sees(seat, origin)
+}
+
+/// The notices of a room's joins and leaves.
+const MEMBERSHIP: [&str; 2] = ["personJoined", "personLeft"];
+
+/// The rows of a room's `entries` that are join and leave lines ([`sees_membership`] in SQL).
+pub const MEMBERSHIP_SQL: &str =
+    "(kind = 'notice' AND json_extract(entries.data, '$.notice') IN ('personJoined', 'personLeft'))";
+
+fn is_membership(kind: &str, data: &Value) -> bool {
+    kind == "notice" && data["notice"].as_str().is_some_and(|n| MEMBERSHIP.contains(&n))
+}
+
+/// Whether a person whose stay opened at `seat` is shown a join or leave line at `seq`: those of the main chat after
+/// their own latest join. Apart from [`seen_by`], which also decides what a room's agents read. These lines carry no
+/// gen; a gen is the `seq` of such a line, so the two are compared directly.
+pub fn sees_membership(seat: i64, seq: i64, thread: Option<&str>) -> bool {
+    thread.is_none() && seq > seat
+}
+
+/// A join or leave line as a person is shown it: made anew, so neither the stored text nor the id leaves the computer.
+fn shown_membership(store: &Store, data: &Value) -> Value {
+    let ids = [data["person"]["id"].as_str().unwrap_or_default().to_owned()];
+    let stored = Stored::on(data, data["person"]["name"].as_str().unwrap_or_default());
+    let name = names::shown_name(store, &ids, stored, View::Room);
+    let text = names::membership_line(data["notice"] == MEMBERSHIP[0], &name);
+    // `id` holds their key, as a message's `sender.person` does.
+    let mut person = json!({"id": store.person_key(&ids), "name": name});
+    if let Some(sky) = super::sky::of(store, &ids) {
+        person["sky"] = sky.into();
+    }
+    json!({"notice": data["notice"], "person": person, "text": text})
 }
 
 /// [`live_seat`] for the places that can't wait on the authority (a live event): `access` is the authority the stream
@@ -129,7 +162,8 @@ fn shown_data(store: &Store, kind: &str, data: &Value, viewer: &str) -> Value {
         && let Some(person) = data["sender"]["person"].as_str()
     {
         let ids = [person.to_owned()];
-        let name = names::shown_name(store, &ids, data["sender"]["name"].as_str().unwrap_or_default(), View::Room);
+        let stored = Stored::on(data, data["sender"]["name"].as_str().unwrap_or_default());
+        let name = names::shown_name(store, &ids, stored, View::Room);
         out.insert("sender".to_owned(), json!({"person": store.person_key(&ids), "name": name}));
     }
     // A bot's line says whose it is: their key too.
@@ -171,19 +205,21 @@ fn shown_pointer(store: &Store, data: &Value, viewer: &str) -> Value {
         && let Some(person) = names::proposer(store, data)
     {
         let stored = out["proposer"].as_str().unwrap_or_default();
-        out["proposer"] = names::shown_name(store, &[person], stored, View::Room).into();
+        out["proposer"] = names::shown_name(store, &[person], Stored::on(data, stored), View::Room).into();
     }
     out
 }
 
 /// The entry `e` (as JSON) as a person is shown it, or `None` when they are not shown it at all: not a message, or
-/// not from a gen they were in the room for.
+/// not from a gen they were in the room for (join and leave lines: [`sees_membership`]).
 pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<Value> {
     let kind = e["kind"].as_str()?;
     let origin = store.origin_gen(e["id"].as_str()?);
     // The "waiting for the owner" pointer is the one notice a person is shown (any state, so the app hears it close).
     let pointer = room_pointer::is_pointer(kind, &e["data"]) && sees(seat, origin);
-    if !pointer && !seen_by(seat, kind, origin) {
+    let membership = is_membership(kind, &e["data"])
+        && e["seq"].as_i64().is_some_and(|seq| sees_membership(seat, seq, e["threadId"].as_str()));
+    if !pointer && !membership && !seen_by(seat, kind, origin) {
         return None;
     }
     let mut out = e.clone();
@@ -191,8 +227,13 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
     if let Some(o) = out.as_object_mut() {
         o.remove("topicId");
     }
-    out["data"] =
-        if pointer { shown_pointer(store, &e["data"], viewer) } else { shown_data(store, kind, &e["data"], viewer) };
+    out["data"] = if membership {
+        shown_membership(store, &e["data"])
+    } else if pointer {
+        shown_pointer(store, &e["data"], viewer)
+    } else {
+        shown_data(store, kind, &e["data"], viewer)
+    };
     Some(out)
 }
 
@@ -204,7 +245,9 @@ fn shown_entries(store: &Store, viewer: &str, entries: &[Entry]) -> Vec<Value> {
             if let Some(o) = v.as_object_mut() {
                 o.remove("topicId");
             }
-            v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
+            v["data"] = if is_membership(&e.kind, &e.data) {
+                shown_membership(store, &e.data)
+            } else if room_pointer::is_pointer(&e.kind, &e.data) {
                 shown_pointer(store, &e.data, viewer)
             } else {
                 shown_data(store, &e.kind, &e.data, viewer)

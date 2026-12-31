@@ -4,6 +4,7 @@ use super::model::{Entry, EntryKind, Lane, ReadScope};
 use super::{Store, logged, next_rev, now_ms};
 use crate::LockExt;
 use crate::chat::room_pointer::SEEN_ROWS_SQL;
+use crate::chat::room_post::MEMBERSHIP_SQL;
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -485,13 +486,14 @@ impl Store {
     }
 
     /// [`Self::history`] as a person in a room is shown it: only messages (the user's and the agents') stamped with a gen
-    /// of at least `seat` (their open stay's `joined_gen`). The test is in the query, so a page is full of what they may
-    /// see, and `NULL` (never stamped) matches nothing.
+    /// of at least `seat` (their open stay's `joined_gen`), and the join and leave lines after it
+    /// (`room_post::sees_membership`). The test is in the query, so a page is full of what they may see, and a message
+    /// with `NULL` (never stamped) matches nothing.
     pub fn history_seen(&self, bot_id: &str, before_seq: i64, limit: i64, seat: i64) -> Result<Vec<Entry>> {
         let c = self.db.locked();
         let mut st = c.prepare(&format!(
             "SELECT {ENTRY_COLS} FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND seq < ?2
-               AND {SEEN_ROWS_SQL} AND origin_gen >= ?4
+               AND (({SEEN_ROWS_SQL} AND origin_gen >= ?4) OR ({MEMBERSHIP_SQL} AND seq > ?4))
              ORDER BY seq DESC LIMIT ?3"
         ))?;
         let mut rows: Vec<Entry> =
