@@ -111,9 +111,11 @@ export async function hostScreenIce(c: Ctx): Promise<Response> {
 export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
   const comp = await host(c);
   const owner = comp.owner_user_id
-    ? await c.env.DB.prepare("SELECT user_id, email FROM accounts WHERE user_id = ? AND status = 'active'")
+    ? await c.env.DB.prepare(
+        "SELECT a.user_id, a.email, p.hash AS photo FROM accounts a LEFT JOIN profile_photos p ON p.user_id = a.user_id WHERE a.user_id = ? AND a.status = 'active'",
+      )
         .bind(comp.owner_user_id)
-        .first<{ user_id: string; email: string | null }>()
+        .first<{ user_id: string; email: string | null; photo: string | null }>()
     : null;
   const grants = await c.env.DB.prepare(
     `SELECT g.id, d.sign_pub, d.name, d.platform, g.scopes, d.owner_user_id FROM grants g
@@ -147,11 +149,12 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       expires_at: number;
     }>();
   const members = await c.env.DB.prepare(
-    `SELECT m.membership_id, m.user_id, m.invite_id, a.email, a.name FROM memberships m JOIN accounts a ON a.user_id = m.user_id
+    `SELECT m.membership_id, m.user_id, m.invite_id, a.email, a.name, p.hash AS photo FROM memberships m JOIN accounts a ON a.user_id = m.user_id
+     LEFT JOIN profile_photos p ON p.user_id = m.user_id
      WHERE m.computer_id = ? AND m.revoked_at IS NULL AND a.status = 'active' ORDER BY m.created_at`,
   )
     .bind(comp.id)
-    .all<{ membership_id: string; user_id: string; invite_id: string; email: string | null; name: string | null }>();
+    .all<{ membership_id: string; user_id: string; invite_id: string; email: string | null; name: string | null; photo: string | null }>();
   const left = await c.env.DB.prepare(
     `SELECT membership_id, user_id, invite_id, left_at FROM memberships
      WHERE computer_id = ? AND left_at IS NOT NULL AND left_acked_at IS NULL ORDER BY left_at, membership_id`,
@@ -161,7 +164,7 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
   // Day-old names are read from Clerk again without making this pull wait; the next pull carries them.
   c.exec.waitUntil(refreshHostProfiles(c.env, c.now, comp.id, comp.owner_user_id));
   return {
-    owner: owner ? { userId: owner.user_id, email: owner.email } : null,
+    owner: owner ? { userId: owner.user_id, email: owner.email, photo: owner.photo } : null,
     grants: grants.results.map((g) => ({
       grantId: g.id,
       deviceKey: g.sign_pub,
@@ -183,8 +186,9 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       createdAt: r.created_at,
       expiresAt: r.expires_at,
     })),
-    // name: the account's display name, for a person made without one (a "Someone new" link).
-    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email, name: cleanName(m.name) })),
+    // name: the account's display name, for a person made without one (a "Someone new" link). photo: the hash that
+    // hostPhoto answers, null for none.
+    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email, name: cleanName(m.name), photo: m.photo })),
     // Older hosts ignore it. The host honours only bots whose invite it made and still has open.
     botDevices: await activeBotDevices(c, comp.id),
     // Accounts this computer's owner revoked, on any of their computers (R6). Older hosts ignore it.
@@ -200,6 +204,24 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       ? { left: left.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, leftAt: m.left_at })) }
       : {}),
   };
+}
+
+/**
+ * A profile photo's bytes, for a computer whose owner or active member it is now. Anything else, an unknown hash
+ * included, is the same notFound. Two accounts may hold the same picture: each is judged by itself.
+ */
+export async function hostPhoto(c: Ctx, [hash]: string[]): Promise<Responses["hostPhoto"]> {
+  const comp = await host(c);
+  const photo = await c.env.DB.prepare(
+    `SELECT p.type, p.bytes FROM profile_photos p JOIN accounts a ON a.user_id = p.user_id AND a.status = 'active'
+     WHERE p.hash = ?1 AND ?3 IS NOT NULL AND (p.user_id = ?3 OR EXISTS(
+       SELECT 1 FROM memberships m WHERE m.computer_id = ?2 AND m.user_id = p.user_id AND m.revoked_at IS NULL))
+     LIMIT 1`,
+  )
+    .bind(hash, comp.id, comp.owner_user_id)
+    .first<{ type: string; bytes: number[] }>();
+  if (!photo) throw new ApiError("notFound");
+  return { type: photo.type, data: b64url(new Uint8Array(photo.bytes)) };
 }
 
 /** The Mac has forgotten these people (it names membership ids; only this computer's own rows count). Idempotent. */

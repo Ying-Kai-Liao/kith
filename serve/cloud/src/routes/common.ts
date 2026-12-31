@@ -110,7 +110,7 @@ export async function user(c: Ctx, opts: { waitForName?: boolean } = {}): Promis
     .first<{ status: string; email: string | null; name: string | null; created_at: number; profile_checked_at: number | null }>();
   if (!row || row.status === "deleted") throw new ApiError("accountDeleted");
   if (opts.waitForName && row.name === null) {
-    const read = (await fillProfiles(c.env, c.now, [clerk.userId], { now: true })).get(clerk.userId);
+    const read = (await fillProfiles(c.env, c.now, [clerk.userId], { now: true, later: (p) => c.exec.waitUntil(p) })).get(clerk.userId);
     if (read) Object.assign(row, read);
     // The account may have been deleted while Clerk was answering.
     else if (!(await c.env.DB.prepare("SELECT 1 FROM accounts WHERE user_id = ? AND status = 'active'").bind(clerk.userId).first()))

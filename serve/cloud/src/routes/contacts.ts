@@ -149,6 +149,7 @@ export async function contactViews(c: Ctx, userId: string, onlyId?: string): Pro
     c.env,
     c.now,
     results.filter((k) => (k.other_name === null || k.other_email === null) && profileDue(k.other_checked, c.now)).map((k) => other(k, userId)),
+    { later: (p) => c.exec.waitUntil(p) },
   );
   const contacts: Contact[] = [];
   for (const k of results) {

@@ -95,6 +95,15 @@ fn an_older_clouds_host_state_leaves_what_the_host_knows() {
 }
 
 #[test]
+fn a_photo_that_is_null_reads_apart_from_one_that_was_not_sent() {
+    let today: HostState = fixture("", "host-state.json");
+    assert_eq!(today.memberships.unwrap()[0].photo, Some(None), "this cloud: no photo");
+    let older: cloud::Owner = serde_json::from_value(serde_json::json!({"userId": "u"})).unwrap();
+    assert_eq!(older.photo, None, "an older cloud: it says nothing");
+    assert_eq!(serde_json::to_value(older).unwrap(), serde_json::json!({"userId": "u"}));
+}
+
+#[test]
 fn paths_are_signed_with_their_slash_and_query() {
     assert_eq!(path::HOST_STATE, "/v1/host/state");
     assert_eq!(path::RELAY_HOST, "/v1/relay/host?v=1");

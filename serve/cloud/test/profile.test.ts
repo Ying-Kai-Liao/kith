@@ -459,7 +459,8 @@ describe("migration 0020", () => {
       db.prepare("INSERT INTO accounts(user_id, created_at, profile_checked_at) VALUES ('nameless', 1, 5)"),
       db.prepare("INSERT INTO accounts(user_id, name, created_at, profile_checked_at) VALUES ('named', 'N', 1, 5)"),
     ]);
-    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(at));
+    // 0020 alone: 0021 makes every checked account due.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(at, at + 1));
     const { results } = await db.prepare("SELECT user_id, name, profile_checked_at AS checked FROM accounts ORDER BY user_id").all();
     expect(results).toEqual([
       { user_id: "named", name: "N", checked: 5 },

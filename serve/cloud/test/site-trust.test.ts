@@ -68,7 +68,7 @@ describe("GET /privacy", () => {
     expect(html).toContain("for up to 24 hours");
     expect(html).toContain("for up to 72 hours");
     expect(html).toContain("deleted after 30 days");
-    expect(html).toContain("The account record, including the email address, is kept.");
+    expect(html).toContain("The account record (your user ID and dates) is kept.");
     expect(html).toContain("Anthropic, through Claude Code.");
     // PRIVACY.md names no policy for the other engines, so the page names none either.
     expect(html).not.toMatch(/Codex|\bpi\b/);
