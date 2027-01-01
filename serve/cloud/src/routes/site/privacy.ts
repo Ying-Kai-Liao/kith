@@ -61,7 +61,7 @@ export const PAGE: SitePage = {
 <h3>What it keeps</h3>
 <ul>
   <li><strong>Your account:</strong> your Clerk user ID, your name, your email address and when you joined.</li>
-  <li><strong>Your profile photo:</strong> a small copy of the photo you set, or that came with the account you signed in with, with its location and other metadata removed. Only your own computer and the computers of people who invited you can read it.</li>
+  <li><strong>Your profile photo:</strong> a small copy of the photo you set, or that came with the account you signed in with, with its location and other metadata removed. Only your own computer and the computers of people who invited you can read it. Those computers show your name and profile photo to everyone in the same group as you.</li>
   <li><strong>Your computers and devices:</strong> their public keys, names, operating system and app version, whether they are online, and when they were last seen.</li>
   <li><strong>Who can reach what:</strong> access grants, invites and memberships. Your Mac sees the email addresses of the people you invite and of anyone who asks for access.</li>
   <li><strong>An audit log</strong> of who did what, such as a device added or access revoked.</li>
