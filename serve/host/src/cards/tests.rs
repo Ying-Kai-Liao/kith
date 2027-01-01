@@ -738,3 +738,61 @@ async fn an_owner_app_chat_run_raises_a_card_in_the_owners_chat() {
     answer(&r.hub, &entry.id, Some("allow"), None).unwrap();
     assert!(call.await.unwrap().allow);
 }
+
+/// An open card in the owner's chat with `options` on its entry (none: the key is left out).
+fn open_card(r: &Rig, chat: &str, n: usize, options: Option<Value>) -> (Card, String) {
+    let mut data = json!({"status": "pending"});
+    if let Some(options) = options {
+        data["options"] = options;
+    }
+    let entry = r.hub.add_entry(&Lane::main(chat), EntryKind::Permission, 1, &data).unwrap();
+    let new = NewCard {
+        session: format!("acp:{chat}:"),
+        source: "acp",
+        bot_id: Some(chat.to_owned()),
+        run_id: None,
+        person: String::new(),
+        agent: "house".into(),
+        answerable_by: None,
+        in_grants: false,
+        tool: "Bash".into(),
+        input: "{}".into(),
+        resource: format!("Bash:{n}"),
+        shown: "x".into(),
+        deadline: now_ms() + 60_000,
+        reply_to: None,
+        asked_by: None,
+    };
+    let Opened::New(card) = r.hub.store.card_open(&new, now_ms()).unwrap() else { panic!() };
+    r.hub.store.card_live(&card.id, Some(&entry.id), None).unwrap();
+    (card, entry.id)
+}
+
+#[tokio::test]
+async fn the_owner_can_pick_only_what_an_open_card_offered() {
+    const REFUSED: &str = "That isn't one of the choices on this request.";
+    let r = Rig::new().await;
+    let chat = r.owner_bot("house");
+    let respond = |entry: &str, option: Option<&str>| {
+        let (hub, b) = (r.hub.clone(), json!({"entryId": entry, "optionId": option}));
+        async move { dispatch(&hub, &Caller::Local, "respondPermission", b).await }
+    };
+    let offered = || Some(json!([{"optionId": "allow", "kind": "allow_once"}]));
+    let (card, entry) = open_card(&r, &chat, 1, offered());
+    let said = respond(&entry, Some("allow-always")).await.unwrap_err();
+    assert_eq!(said.to_string(), REFUSED);
+    assert!(r.hub.store.card(&card.id).unwrap().state.open(), "a refused pick leaves the card open");
+    respond(&entry, Some("allow")).await.unwrap();
+    assert!(!r.hub.store.card(&card.id).unwrap().state.open());
+    // A closed card says so, whatever is picked.
+    for option in ["allow", "allow-always"] {
+        assert_eq!(respond(&entry, Some(option)).await.unwrap(), json!({"closed": true}), "{option}");
+    }
+
+    for (n, options) in [(2, None), (3, Some(json!([])))] {
+        let (card, entry) = open_card(&r, &chat, n, options);
+        assert_eq!(respond(&entry, Some("allow")).await.unwrap_err().to_string(), REFUSED);
+        respond(&entry, None).await.unwrap();
+        assert!(!r.hub.store.card(&card.id).unwrap().state.open(), "a cancel still works");
+    }
+}
