@@ -12,6 +12,7 @@ import {
   type RouteName,
   type Types,
 } from '@shared/cloud-contract.gen'
+import { joinsByItself } from '@shared/join-rule'
 import type { CloudStatus, ClaimSignature } from '@shared/models'
 import { Observable } from '../lib/observable'
 import { pref } from '../lib/prefs'
@@ -183,17 +184,14 @@ export class CloudModel extends Observable {
   }
 
   private get autoClaimTarget(): BotStore | null {
-    // Only with the cloud on: joining needs it, and turning it back on is never done silently.
     const user = this.userId
     const store = this.app.local
     if (!user || !store || store.connection.kind !== 'online') return null
-    const status = store.cloud
-    // A held owner change is the user's to confirm, never something to claim over.
-    if (!status?.enabled || status.owner || status.ownerChange || keptOut(user).get().includes(store.computer.id)) return null
+    if (!joinsByItself(store.cloud, user) || keptOut(user).get().includes(store.computer.id)) return null
     return store
   }
 
-  /** §4.2 A: makes a computer this app manages part of the account; its cloud is turned on first. */
+  /** §4.2 A: makes a computer this app manages part of the account; its cloud is turned on first. `quiet`: nobody pressed it. */
   async claim(store: BotStore, quiet = false): Promise<boolean> {
     const user = this.userId
     if (!user || !store.client) {
@@ -206,7 +204,7 @@ export class CloudModel extends Observable {
       const client = await store.ready()
       if (!store.cloud?.enabled) await this.enableCloud(store)
       const challenge = await call('createClaim', [], undefined)
-      const signed = await client.call<ClaimSignature>('claimSign', { claimId: challenge.claimId, nonce: challenge.nonce, userId: user })
+      const signed = await client.call<ClaimSignature>('claimSign', { claimId: challenge.claimId, nonce: challenge.nonce, userId: user, pressed: !quiet })
       // The host's signed fields, passed on as it made them (its RPC types come with the host RPC contract).
       await call('completeClaim', [challenge.claimId], signed as Requests['completeClaim'])
       await this.refresh()
