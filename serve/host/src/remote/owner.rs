@@ -15,6 +15,8 @@ use std::path::Path;
 const PIN: &str = "owner_pin";
 /// kv: `cloud` while the pin is the cloud's first answer, taken when this Mac knew no owner account of its own.
 const SOURCE: &str = "owner_pin_source";
+/// kv: the last account this host was pinned to, kept when the pin goes: an empty pin can't tell "never owned" from "left".
+const LAST: &str = "owner_last";
 /// kv: the account the last `claimSign` signed for, and when (JSON `Signed`).
 const SIGNED: &str = "owner_signed";
 /// How long a signature made here counts as this computer's yes to that account becoming its owner.
@@ -99,6 +101,10 @@ pub fn pin(store: &Store, owner: Option<&Owner>) -> Result<()> {
 }
 
 fn write(store: &Store, owner: Option<&Owner>) -> Result<()> {
+    // Before the pin moves. With no owner the one it had is kept, which a host from before `LAST` has only in the pin.
+    if let Some(last) = owner.map(|o| o.user_id.clone()).or_else(|| last_owner(store)) {
+        store.kv_set(LAST, &last)?;
+    }
     store.kv_set(PIN, &serde_json::to_string(&owner)?)
 }
 
@@ -106,6 +112,18 @@ fn write(store: &Store, owner: Option<&Owner>) -> Result<()> {
 pub fn pinned_id(store: &Store) -> Option<String> {
     let pinned: Option<Owner> = serde_json::from_str(&store.kv_get(PIN)?).ok()?;
     pinned.map(|o| o.user_id)
+}
+
+/// The account that owns this computer, or the last one that did.
+pub fn last_owner(store: &Store) -> Option<String> {
+    store.kv_get(LAST).or_else(|| pinned_id(store))
+}
+
+/// Whether this computer may join `user_id`'s account with no one pressing anything: only when it never had an owner, or
+/// its last one was that account. Otherwise deleting one account would hand the Mac to another one signed in on it.
+/// `known`: the owner account this Mac knows some other way (see [`known`]), for a host that keeps no last owner.
+pub fn joins_by_itself(store: &Store, user_id: &str, known: Option<&str>) -> bool {
+    last_owner(store).as_deref().or(known).is_none_or(|last| last == user_id)
 }
 
 /// Whether the pinned owner is the cloud's first answer, not yet confirmed on this computer.
@@ -292,6 +310,35 @@ mod tests {
             matches!(check(&s, Some(&owner("user_new")), None).unwrap(), Check::Held { .. }),
             "a signature pins once"
         );
+    }
+
+    #[test]
+    fn a_computer_joins_by_itself_only_if_it_never_had_an_owner_or_goes_back_to_its_last() {
+        let s = store();
+        check(&s, None, None).unwrap();
+        assert!(joins_by_itself(&s, "user_kai", None), "never owned");
+        assert!(!joins_by_itself(&s, "user_second", Some("user_kai")), "this Mac knows its owner another way");
+
+        pin(&s, Some(&owner("user_kai"))).unwrap();
+        // The account is deleted: held, then accepted here. Each leaves the Mac to user_kai alone.
+        check(&s, None, None).unwrap();
+        assert!(!joins_by_itself(&s, "user_second", None), "the change is held");
+        pin(&s, None).unwrap();
+        assert!(!joins_by_itself(&s, "user_second", None), "leaving was accepted");
+        assert!(joins_by_itself(&s, "user_kai", None), "the same account may come back");
+
+        // A press moved it: the second account is now the last owner.
+        signed_for(&s, "user_second").unwrap();
+        check(&s, Some(&owner("user_second")), None).unwrap();
+        pin(&s, None).unwrap();
+        assert!(joins_by_itself(&s, "user_second", None) && !joins_by_itself(&s, "user_kai", None));
+
+        // A host from before the last owner was kept has it in its pin until that goes.
+        let s = store();
+        s.kv_set(PIN, r#"{"userId":"user_kai"}"#).unwrap();
+        assert!(!joins_by_itself(&s, "user_second", None));
+        pin(&s, None).unwrap();
+        assert!(!joins_by_itself(&s, "user_second", None), "kept as the pin goes");
     }
 
     #[test]
