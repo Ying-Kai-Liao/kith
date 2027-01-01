@@ -1054,6 +1054,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 project_dirs: i.project_dirs,
                 user_home: i.user_home,
                 cwd: &cwd,
+                serve_dirs: &["KITH_SERVE_DIR", "KITH_SERVE_HOME"]
+                    .into_iter()
+                    .filter_map(env)
+                    .collect::<Vec<_>>(),
+                serve_db: env("KITH_SERVE_DB").as_deref(),
             });
             dirs = b.dirs;
             // The run's own outbox is the one thing of `<machine>` it writes (kith-send leaves its message there).

@@ -8,6 +8,7 @@ use std::path::Path;
 use crate::paths::realpath;
 
 /// Under the Kith state folder and the machine folder: whole folders that hold logins, tokens and every audience's index.
+/// A codex run's box refuses the login ones of these too (`codex_box`), so a folder added here is refused there.
 pub(super) const SECRET_DIRS: [&str; 7] = [
     "secrets",
     "serve",
