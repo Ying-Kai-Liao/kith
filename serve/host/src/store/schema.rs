@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-pub(super) const SCHEMA: i64 = 43;
+pub(super) const SCHEMA: i64 = 44;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -59,6 +59,7 @@ pub(super) const SCHEMA: i64 = 43;
 /// 42: the profile photos this computer keeps (`person_photos`, see `store::photos`).
 /// 43: the newest `seq` when people's messages began to count as unread (kv `unread.floor`), so an upgrade shows none
 /// of the old ones.
+/// 44: whose pauses stand here (`pause_makers`, see `store::pause_makers`).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -125,7 +126,8 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_40(c)?;
     migrate_41(c)?;
     migrate_42(c)?;
-    migrate_43(c)
+    migrate_43(c)?;
+    migrate_44(c, version)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -159,6 +161,30 @@ fn migrate_42(c: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS person_photos(
             person TEXT PRIMARY KEY, account TEXT, hash TEXT NOT NULL, type TEXT, data BLOB);
          INSERT INTO kv(k, v) VALUES('schema', '42') ON CONFLICT(k) DO UPDATE SET v = '42';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+/// 44: who made each pause (see [`migrate`]). The accounts the cloud last listed as revoked were the pinned owner's. Only on
+/// the way up from 43, before any pull can move the pin: run again later, it could name a maker that is not one.
+fn migrate_44(c: &Connection, version: i64) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS pause_makers(
+            account TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(account, owner));",
+    )?;
+    if version < 44 {
+        c.execute_batch(
+            "INSERT OR IGNORE INTO pause_makers(account, owner)
+             SELECT l.value, json_extract(p.v, '$.userId')
+             FROM kv r JOIN kv p ON p.k = 'owner_pin',
+                  json_each(CASE WHEN json_valid(r.v) THEN r.v ELSE '[]' END) l
+             WHERE r.k = 'cloud.revoked' AND CASE WHEN json_valid(p.v) THEN json_extract(p.v, '$.userId') END IS NOT NULL;",
+        )?;
+    }
+    c.execute_batch(
+        "INSERT INTO kv(k, v) VALUES('schema', '44') ON CONFLICT(k) DO UPDATE SET v = '44';
          COMMIT;",
     )?;
     Ok(())

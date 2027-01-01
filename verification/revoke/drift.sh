@@ -65,6 +65,8 @@ FILES=(
   serve/host/src/remote/forget.rs         # Remove: forget_whole (cut_off, drop rows, person --rm last); a removal ends P's task grants
   core/runtime/src/conversations/claims.rs  # ClaimEnding, WakeWithdraw: revoke_person ends or marks a person's claims and cancels queued turns
   serve/host/src/cards/access.rs          # TaskUse: task_grants hands a task grant out only past the live checks
+  serve/host/src/store/pause_makers.rs    # OwnerChange.tla: which accounts' pauses stand here (makers)
+  serve/host/src/remote/owner.rs          # OwnerChange.tla: the pinned owner (pin, Confirm)
   serve/host/src/store/cards.rs           # TaskYes/Remove: cards_withdraw_person_keeping_tasks keeps approved task grants on a revoke
 )
 paths=()

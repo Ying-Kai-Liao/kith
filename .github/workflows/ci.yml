@@ -350,6 +350,7 @@ jobs:
               - 'core/runtime/src/conversations/claims.rs'
               - 'serve/host/src/cards/access.rs'
               - 'serve/host/src/store/cards.rs'
+              - 'serve/host/src/store/pause_makers.rs'
             # The TLA+ model of one secret card's steps and the code it covers (the list in verification/secrets/drift.sh).
             secrets:
               - 'verification/secrets/**'
