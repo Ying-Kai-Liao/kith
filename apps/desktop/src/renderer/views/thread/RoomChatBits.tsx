@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Bot, Entry } from '@shared/models'
 import { hiddenFromNames, hiddenMarkerHelp, hiddenMarkerText, isFirstJoin, joinLines, waitingAgent } from '@shared/room-people'
-import { Hairline, Button } from '../../components/Controls'
+import { Button } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { BotAvatar } from '../../components/Avatar'
 import { HStack } from '../../components/Stack'
@@ -13,22 +13,32 @@ import { answeredBy } from './person-post'
 import { useRoomFacts } from './room-facts'
 import { personName } from '@shared/person-name'
 import { usePersonNames } from './PersonMessage'
+import { PersonFace } from '../../components/kith/PersonFace'
+import { useGroupFaces } from './people/people-chat'
+import './people/people-chat.css'
 import './room-people.css'
 
-/** "Ben joined · sees from here" (the first join adds the rule-6 line), "Ben left": quiet dividers in the time-separator style. */
+/** "Ben joined · sees messages from here" (the first join adds the rule-6 line), "Ben left": centred, with the person's face. */
 export function PersonLine({ entry }: { entry: Entry }) {
   const store = useStore()
   const names = usePersonNames(entry.botId)
-  const lines = joinLines(entry, isFirstJoin(store.allEntries(entry.botId), entry), (id, sent) => personName(id, sent, names))
+  const faces = useGroupFaces(store, store.bots.get(entry.botId))
+  const said = entry.data.person
+  // An invited person reads the same lines without the owner's note about when agents answer.
+  const member = store.myRooms.has(entry.botId)
+  const id = said && typeof said === 'object' ? (said.id ?? null) : null
+  const name = id && said && typeof said === 'object' ? personName(id, said.name, names) : null
+  const lines = joinLines(entry, !member && isFirstJoin(store.allEntries(entry.botId), entry), (i, sent) => personName(i, sent, names))
+  const ref = id ? faces.face(entry.botId, id, said && typeof said === 'object' ? said.sky : undefined) : null
+  const bold = name && lines[0]!.startsWith(name) ? name : null
   return (
-    <>
-      <HStack gap={10} className="chat-notice-divider">
-        <Hairline grow />
-        <Text size="caption2" tone="tertiary" className="chat-notice-divider-text">{lines[0]}</Text>
-        <Hairline grow />
-      </HStack>
-      {lines[1] ? <Text as="div" size="caption2" tone="tertiary" className="room-line room-line-muted">{lines[1]}</Text> : null}
-    </>
+    <div className="person-line">
+      <div className="person-line-main">
+        {ref ? <PersonFace seed={ref.seed} sky={ref.sky} name={name} src={faces.photo(entry.botId, ref)} size={20} /> : null}
+        <span>{bold ? <b>{bold}</b> : null}{bold ? lines[0]!.slice(bold.length) : lines[0]}</span>
+      </div>
+      {lines[1] ? <div>{lines[1]}</div> : null}
+    </div>
   )
 }
 

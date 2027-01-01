@@ -168,6 +168,8 @@ public struct SkyPreset: Identifiable, Equatable, Sendable {
 struct SkyPresetArt: View {
     let preset: SkyPreset
     let size: CGFloat
+    /// A person's drawn face shows its clouds at half strength.
+    var cloudStrength: Double = 1
 
     var body: some View {
         let art = UIImage(named: "sky-header-day", in: KithUIFonts.resources, with: nil)
@@ -179,7 +181,7 @@ struct SkyPresetArt: View {
                 .resizable()
                 .frame(width: w, height: h)
                 .offset(x: (size - w) * CGFloat(preset.x) / 100, y: (size - h) * CGFloat(preset.y) / 100)
-                .opacity(Double(preset.cloud) / 100)
+                .opacity(Double(preset.cloud) / 100 * cloudStrength)
         }
         .frame(width: size, height: size, alignment: .topLeading)
         .clipped()

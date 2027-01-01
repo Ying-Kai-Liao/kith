@@ -407,7 +407,10 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
         }
         let spent = dollars(&people["people"][&person]);
         let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
-        let mut card = guest_card(&bot.id, &agent, &person, &name, spent, budget, people["month"].as_str(), &ids);
+        let month = people["month"].as_str();
+        let mut card = guest_card(&bot.id, &agent, &person, &name, spent, budget, month, &ids);
+        let theirs = crate::cards::person_copy::name(&hub.store, &person);
+        keep_theirs(&mut card, &guest_card(&bot.id, &agent, &person, &theirs, spent, budget, month, &ids));
         // Asked before the look for an open card: nothing may wait between that look and the add.
         add_reset_and_owner(&mut card, hub.owner_name(&agent).await, chrono::Local::now().date_naive());
         if let Some(mut open) = open_card(&hub, &lane, "person") {
@@ -504,19 +507,16 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
             return;
         }
         let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
-        let mut card = person_all_card(
-            &bot.id,
-            &agent,
-            &person,
-            &name,
-            dollars(&state["spent"]),
-            cap,
-            state["month"].as_str(),
-            &ids,
-        );
-        if let Some(bot_name) = &holder.bot {
-            bot_card_words(&mut card, bot_name, &name, cap, state["month"].as_str());
-        }
+        let (spent, month) = (dollars(&state["spent"]), state["month"].as_str());
+        let written = |name: &str| {
+            let mut card = person_all_card(&bot.id, &agent, &person, name, spent, cap, month, &ids);
+            if let Some(bot_name) = &holder.bot {
+                bot_card_words(&mut card, bot_name, name, cap, month);
+            }
+            card
+        };
+        let mut card = written(&name);
+        keep_theirs(&mut card, &written(&crate::cards::person_copy::name(&hub.store, &person)));
         add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
@@ -543,6 +543,11 @@ fn cap_holder(store: &crate::store::Store, person: &str) -> Option<CapHolder> {
     let parent = g.owner_person.filter(|_| g.state.live())?;
     store.person(&parent)?;
     Some(CapHolder { person: parent, bot: Some(g.name) })
+}
+
+/// Keeps on `card` the words of `theirs`, the same card written for the person (`cards::person_copy`).
+fn keep_theirs(card: &mut Value, theirs: &Value) {
+    card[crate::cards::person_copy::FIELD] = crate::cards::person_copy::words(theirs);
 }
 
 /// A person's card, reworded for the bot that was refused (the card itself raises the parent's cap).
@@ -576,8 +581,10 @@ fn bots_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<S
             return;
         }
         let name = crate::chat::names::name_of(&hub.store, &person, crate::chat::names::View::Owner);
-        let mut card =
-            bots_card(&bot.id, &agent, &person, &name, dollars(&state["spent"]), cap, state["month"].as_str(), &ids);
+        let (spent, month) = (dollars(&state["spent"]), state["month"].as_str());
+        let mut card = bots_card(&bot.id, &agent, &person, &name, spent, cap, month, &ids);
+        let theirs = crate::cards::person_copy::name(&hub.store, &person);
+        keep_theirs(&mut card, &bots_card(&bot.id, &agent, &person, &theirs, spent, cap, month, &ids));
         add_reset_and_owner(&mut card, owner_name, chrono::Local::now().date_naive());
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
@@ -758,6 +765,17 @@ fn resend(hub: &Hub, bot: &str, mut entry: Entry) -> Result<()> {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn a_limit_card_keeps_words_for_the_person_without_the_owners_name_for_them() {
+        let written = |name: &str| guest_card("b", "house", "guest-1", name, 21.0, 20.0, Some("May"), &[]);
+        let mut card = written("Slow payer");
+        keep_theirs(&mut card, &written("Robin"));
+        let theirs = &card[crate::cards::person_copy::FIELD];
+        assert_eq!(theirs["personName"], "Robin");
+        assert!(!theirs.to_string().contains("Slow payer"), "{theirs}");
+        assert!(card["title"].as_str().unwrap().starts_with("Slow payer reached"), "the owner's words stay");
+    }
 
     #[test]
     fn agent_names_reach_the_kernel_only_when_plain() {

@@ -492,12 +492,19 @@ struct BotListView: View {
         }
     }
 
+    /// What seeds the face of a chat's person.
+    private func seed(_ chat: PersonChatRow) -> String {
+        chats?.contacts.first { $0.contactId == chat.contactId }?.other.userId ?? chat.contactId
+    }
+
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
         var model = base ?? CrewRowModel(id: "chat/\(chat.contactId)", shape: .person(personId: chat.contactId, name: chat.name), name: chat.name)
         model.status = chat.line
         model.trailing = chat.at > 0 ? PersonChatTime.rowLabel(for: chat.at) : nil
         model.count = chat.unread
         model.dimmed = model.dimmed || chat.removed
+        // Their face is seeded by the person, not the chat.
+        if base == nil { model.shape = .person(personId: seed(chat), name: chat.name) }
         return model
     }
 

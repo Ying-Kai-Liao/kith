@@ -27,14 +27,19 @@ private struct SelectableText: UIViewRepresentable {
         let body = UIFont(name: KithFonts.interRegular, size: KithText.body.size) ?? .systemFont(ofSize: KithText.body.size)
         view.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: body)
         view.adjustsFontForContentSizeCategory = true
-        view.dataDetectorTypes = .link
+        view.linkTextAttributes = [.foregroundColor: UIColor(Palette.ink), .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                   .underlineColor: UIColor(Palette.muted)]
         view.textContainerInset = UIEdgeInsets(top: 28, left: 0, bottom: 28, right: 0)
         view.textContainer.lineFragmentPadding = 0
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        if view.text != text { view.text = text }
+        guard view.text != text else { return }
+        // Only the links the message itself has: a data detector would open mail and other schemes too.
+        let styled = NSMutableAttributedString(string: text, attributes: [.font: view.font as Any, .foregroundColor: UIColor(Palette.ink)])
+        for link in MessageLinks.find(text) { styled.addAttribute(.link, value: link.url, range: NSRange(link.range, in: text)) }
+        view.attributedText = styled
     }
 }
 

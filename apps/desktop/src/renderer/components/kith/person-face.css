@@ -1,0 +1,45 @@
+.person-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--pf-size);
+  height: var(--pf-size);
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(var(--pf-top), var(--pf-bottom));
+  color: var(--pf-ink);
+  font: 600 calc(var(--pf-size) * 0.42) / 1 'Inter', 'PingFang TC', var(--font);
+  user-select: none;
+}
+.person-face::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--pf-art) var(--pf-x) var(--pf-y) / var(--pf-zoom) auto no-repeat;
+  opacity: var(--pf-cloud);
+}
+.person-face > * {
+  position: relative;
+}
+.person-face > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* The bytes may carry only an orientation tag. */
+  image-orientation: from-image;
+}
+/* The photo's edge, over photo and sky alike. */
+.person-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(20, 22, 27, 0.12);
+  pointer-events: none;
+}
+@media (prefers-color-scheme: dark) {
+  .person-face::after {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  }
+}

@@ -104,7 +104,7 @@ public struct AddPeopleLinkCard: View {
         VStack(spacing: 8) {
             switch model.phase {
             case .confirm(let person):
-                SkyPatch(id: person.userId, size: 64)
+                PersonFace(name: person.display, id: person.userId, size: 64)
                 Text(person.display).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).padding(.bottom, 8)
                 Button { Task { await model.confirm() } } label: {
                     Text("Add \(PersonName.mention(person.display))").font(.headline).frame(maxWidth: .infinity, minHeight: 50)

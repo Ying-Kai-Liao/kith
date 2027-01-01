@@ -31,35 +31,77 @@ extension View {
     func memberRoomRefresh(_ botId: String) -> some View { modifier(MemberRoomRefresh(botId: botId)) }
 }
 
-/// Room info for a person: the room's agents, whose room it is, and Leave. No people list (their app has no source for it).
+/// Room info for a person: the room's people and agents, whose room it is, and Leave.
 struct MemberRoomInfoView: View {
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismiss
     let roomId: String
     @State private var leaving = false
+    @State private var muteFailed = false
 
     private var room: HostContract.MyRoom? { model.myRooms[roomId] }
     private var name: String { room?.name ?? model.bots[roomId]?.name ?? "Room" }
+
+    /// The group's picture and everyone in it, yourself after the owner. A computer too old to list members shows none.
+    @ViewBuilder private var people: some View {
+        let others = model.groupFaces(roomId)
+        if let room, room.members?.isEmpty == false {
+            VStack(spacing: 8) {
+                if let group = model.bots[roomId], let tiles = model.groupTiles(group) { GroupPicture(tiles: tiles, size: 84) }
+                Text(WhoIsIn.line(people: room.members?.count ?? 0, agents: MemberRoomLogic.agentNames(room).count))
+                    .kithText(.secondary).foregroundStyle(Palette.muted)
+            }
+            .frame(maxWidth: .infinity)
+            Text("People").font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink).padding(.leading, 4)
+            VStack(spacing: 0) {
+                let owner = others.first { $0.id == PersonSky.ownerSeed }
+                if let owner { PersonMemberRow(face: owner, room: roomId) }
+                if let me = room.members?.first(where: \.you) {
+                    PersonMemberRow(face: model.ownFace(in: roomId, name: PersonName.shown(me.name, id: me.key)), room: roomId, you: true)
+                }
+                ForEach(others.filter { $0.id != PersonSky.ownerSeed }) { PersonMemberRow(face: $0, room: roomId) }
+            }
+            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+        }
+    }
+
+    /// Their own mute of this group. A computer that can't mute sends no `muted`, and there is no switch.
+    @ViewBuilder private func notifications(muted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SettingToggleRow("Notifications", subtitle: "New messages in \(name)", icon: "bell", isOn: Binding(get: { !muted }, set: { on in
+                muteFailed = false
+                Task { muteFailed = !(await model.setRoomMuted(roomId, !on)) }
+            }), wraps: true)
+            if muteFailed {
+                Text("Couldn't change notifications. Try again.").kithText(.secondary).foregroundStyle(Palette.danger).padding(.horizontal, 4)
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ModalHeader(name) {}
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("AGENTS").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted).padding(.leading, 4)
+                    people
+                    Text("Agents").font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink).padding(.leading, 4)
                     VStack(spacing: 0) {
-                        ForEach(room.map(MemberRoomLogic.agentNames) ?? [], id: \.self) { agent in
-                            HStack {
-                                Text(agent).kithText(.agentName).foregroundStyle(Palette.ink)
+                        ForEach(model.groupAgents(roomId)) { agent in
+                            let look = model.agentLook(agent.id, in: roomId)
+                            HStack(spacing: 14) {
+                                PersonChatAgentFace(agent: agent.id, name: agent.name, size: 32, source: look.source, color: look.color)
+                                    .accessibilityHidden(true)
+                                Text(agent.name).kithText(.agentName).foregroundStyle(Palette.ink)
                                 Spacer()
                                 Text("Answers when @'d").kithText(.secondary).foregroundStyle(Palette.muted)
                             }
                             .padding(.horizontal, 14).frame(minHeight: 56)
-                            if agent != room.map(MemberRoomLogic.agentNames)?.last { Divider().padding(.leading, 14) }
+                            if agent.id != model.groupAgents(roomId).last?.id { Divider().padding(.leading, 14) }
                         }
                     }
                     .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
                     Text(MemberRoomLogic.ownerLine(room: name, owner: MemberRoomLogic.ownerName(room))).kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
+                    if let muted = room?.muted { notifications(muted: muted) }
                     Button { leaving = true } label: {
                         Text("Leave \(name)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.danger)
                             .frame(maxWidth: .infinity, minHeight: 48)

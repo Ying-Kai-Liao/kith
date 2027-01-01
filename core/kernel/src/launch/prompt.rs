@@ -90,6 +90,11 @@ impl Registry {
 
 // ---- who the run is for (the part of `kith-auth resolve` the prompt uses)
 
+/// The env variable in which the host gives the name an invited person goes by for everyone (their account's name).
+/// `kith-auth`'s `name` is what the owner typed for them, their private label, so it never reaches such a run's prompt:
+/// a run started without this (a terminal, a chat channel, a schedule) tells the agent their id and no name.
+pub const PERSON_NAME_ENV: &str = "KITH_PERSON_NAME";
+
 /// The run's person as the prompt sees them. `kith-auth resolve` decides whether they may run at all; this only reads
 /// who they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,7 +128,8 @@ impl Who {
     }
 
     /// `person` is `KITH_PERSON`; `auth` is `auth.json` (`None` when it is missing). An unknown person is not the owner.
-    pub fn resolve(auth: Option<&Value>, person: Option<&str>) -> Self {
+    /// `name` is [`PERSON_NAME_ENV`], the only name anyone but the owner gets.
+    pub fn resolve(auth: Option<&Value>, person: Option<&str>, name: Option<&str>) -> Self {
         let Some(person) = person.filter(|p| !p.is_empty()) else {
             return Self::owner();
         };
@@ -162,7 +168,12 @@ impl Who {
         };
         let mut attrs = vec![format!("person=\"{}\"", clean(&id))];
         for k in ["name", "lang", "tz"] {
-            if let Some(v) = me.and_then(|m| m.get(k)).filter(|v| truthy(v)) {
+            let given = if k == "name" && !owner {
+                name.filter(|n| !n.is_empty()).map(Value::from)
+            } else {
+                me.and_then(|m| m.get(k)).cloned()
+            };
+            if let Some(v) = given.filter(truthy) {
                 let s = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
                 attrs.push(format!("{k}=\"{}\"", clean(&s)));
             }

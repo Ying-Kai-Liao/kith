@@ -34,6 +34,6 @@ struct AccountPhotoEnvironment<Content: View>: View {
     }
 
     var body: some View {
-        content.environment(\.accountPhotoURL, photoURL)
+        content.environment(\.accountPhotoURL, photoURL).environment(\.accountName, account.ownName)
     }
 }

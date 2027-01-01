@@ -107,6 +107,11 @@ const pages = [
   { name: 'connect', path: '/connect.html', widths: { wide: 720 } },
   // Settings › Account's Switch account card: two accounts with Add account; one that ran out and a failed switch; no Add row.
   { name: 'switch-account', path: '/switch.html', widths: { wide: 720 } },
+  // Settings › Account's "Your name" card: with a name, without one, editing, and a failed save; then the web app's
+  // account menu that holds it, also at a phone's width.
+  { name: 'your-name', path: '/your-name.html', widths: { wide: 600 }, height: 560 },
+  ...['none', 'editing', 'failed'].map((s) => ({ name: `your-name-${s}`, path: `/your-name.html?s=${s}`, widths: { wide: 600 }, height: 560, prepare: (page) => page.waitForTimeout(800) })),
+  ...['named', 'editing', 'failed'].map((s) => ({ name: `your-name-web-${s}`, path: `/your-name.html?web&s=${s}`, widths: { wide: 480, phone: 375 }, height: 420, prepare: (page) => page.waitForTimeout(800) })),
   // The agent Access tab's Give it a key sheet: saved keys by service, none left, a failed grant, and Add a new key.
   { name: 'give-key', path: '/give-key.html', widths: { wide: 1100 } },
   // Settings > Shared with you: the list of sharers, a sharer's page, and the page with the Try again alert.

@@ -72,8 +72,8 @@ private func entry(seq: Int64, kind: String, _ edit: (inout EntryData) -> Void =
     let join2 = entry(seq: 9, kind: "notice") { $0.notice = "personJoined"; $0.person = EntryPerson(id: "ann", name: "Ann") }
     #expect(RoomPeopleLogic.isFirstJoin(join1, in: [join1, join2]))
     #expect(!RoomPeopleLogic.isFirstJoin(join2, in: [join1, join2]))
-    #expect(RoomPeopleLogic.joinLines(join1, firstJoin: true) == ["Ben joined · sees from here", "Agents now answer only when @'d."])
-    #expect(RoomPeopleLogic.joinLines(join2, firstJoin: false) == ["Ann joined · sees from here"])
+    #expect(RoomPeopleLogic.joinLines(join1, firstJoin: true) == ["Ben joined · sees messages from here", "Agents now answer only when @'d."])
+    #expect(RoomPeopleLogic.joinLines(join2, firstJoin: false) == ["Ann joined · sees messages from here"])
     let left = entry(seq: 12, kind: "notice") { $0.notice = "personLeft"; $0.person = EntryPerson(id: "ben", name: "Ben") }
     #expect(RoomPeopleLogic.joinLines(left, firstJoin: false) == ["Ben left"])
     // The name looked up now beats the one the old line carries.

@@ -39,18 +39,22 @@ impl Store {
     }
 
     /// The key of the person held under `ids`, made on first use, and kept under each of those ids so a later read by
-    /// any one of them finds it. A failed read or write still answers with a random key, never with an id.
+    /// any one of them finds it. Writes only a row that is missing or differs: every line of history asks. A failed
+    /// read or write still answers with a random key, never with an id.
     pub fn person_key(&self, ids: &[String]) -> String {
         let c = self.db.locked();
         let find = |id: &String| {
             let row = c.query_row("SELECT key FROM person_keys WHERE person_id = ?1", [id], |r| r.get(0)).optional();
             logged("person key", row).flatten()
         };
-        let key: String = ids
+        let had: Vec<Option<String>> = ids.iter().map(find).collect();
+        let key: String = had
             .iter()
-            .find_map(find)
+            .flatten()
+            .next()
+            .cloned()
             .unwrap_or_else(|| format!("p_{:016x}", u64::from_be_bytes(crate::remote::crypto::random::<8>())));
-        for id in ids {
+        for (id, _) in ids.iter().zip(&had).filter(|(_, had)| had.as_ref() != Some(&key)) {
             let done = c.execute(
                 "INSERT INTO person_keys(person_id, key) VALUES(?1, ?2)
                  ON CONFLICT(person_id) DO UPDATE SET key = ?2 WHERE key <> ?2",

@@ -8,6 +8,7 @@ import { newsView, type NewsRow } from '@shared/news-card'
 import { resultView } from '@shared/result-card'
 import { planView } from '@shared/plan-card'
 import { BotAvatar } from '../../components/Avatar'
+import { usePeopleChat } from './people/people-chat'
 import { pairOf } from '../../components/kith'
 import { pairStyle } from '../../components/kith/pair'
 import { Icon } from '../../components/Icon'
@@ -75,6 +76,8 @@ function ScheduleButtons({ view, act, ownerName }: { view: ScheduleView; act: ((
 
 /** The Schedule card: a Kith agent's kith-sched job or an outside bot's routine (DESIGN.md "Schedule"). */
 export function ScheduleCard({ entry, card }: { entry: Entry; card: RichCard }) {
+  // Beside the card already, in a group with people.
+  const faceless = usePeopleChat()
   const store = useStore()
   const [opened, setOpened] = useState(false)
   const [allTask, setAllTask] = useState(false)
@@ -118,7 +121,7 @@ export function ScheduleCard({ entry, card }: { entry: Entry; card: RichCard }) 
         <div className="rc-row">
           <span className="rc-key">Runs</span>
           <span className="rc-value rc-runs">
-            {runner ? <BotAvatar bot={runner} size={16} animated={false} /> : null}
+            {runner && !faceless ? <BotAvatar bot={runner} size={16} animated={false} /> : null}
             <span>{runner?.name ?? String(ref.agent ?? 'The bot')}</span>
             {view.runsAs ? <><span className="rc-as">as</span><span>{view.runsAs}</span></> : null}
           </span>

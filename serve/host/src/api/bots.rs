@@ -54,7 +54,13 @@ pub(crate) fn unsend_sent(hub: &Hub, e: &crate::store::Entry) -> Result<crate::s
             }
             data["text"] = "".into();
             data["status"] = "unsent".into();
-            hub.set_entry(&e.id, &data).ok_or_else(|| anyhow!("couldn't unsend the message"))
+            let unsent = hub.set_entry(&e.id, &data).ok_or_else(|| anyhow!("couldn't unsend the message"))?;
+            // It no longer counts as unread: the owner's row and the thread's summary say so.
+            hub.emit_bot(&e.bot_id);
+            if let Some(root) = &e.thread_id {
+                hub.refresh_thread_summary(&e.bot_id, root);
+            }
+            Ok(unsent)
         }
         _ => bail!("This message already went to the bot. Stop ends its turn."),
     }
@@ -444,6 +450,9 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 return Ok(ControlFlow::Break(json!({"entry": hub.store.entry(&e.id).unwrap_or(e)})));
             }
             if row.config.is_group() {
+                if b["asMember"].is_null() {
+                    crate::chat::room_alerts::posted(hub, &e);
+                }
                 // The sender grants the turn budget (rule C1); a plain message gets today's ten.
                 let budget = crate::chat::group::budget_of(b["budget"].as_i64());
                 crate::chat::group::start(hub, &lane, budget, b["asMember"].as_str().unwrap_or("owner"), &e.id)?;

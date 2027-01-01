@@ -10,10 +10,20 @@ extension BotStore {
             let r = try await client.roomPeople(room: room)
             roomPeopleEnabled[room] = r.enabled
             roomStays[room] = r.people
-            if r.enabled { roomPeopleList = try await client.people() }
+            liveStays.insert(room)
+            if r.enabled { setPeople(try await client.listedPeople()) }
         } catch {
             roomPeopleEnabled[room] = false
+            liveStays.remove(room)
         }
+    }
+
+    /// Who is in one group, without the people list. A background read: a failure keeps what is already known.
+    func readStays(_ room: String) async {
+        guard isOwner, let client, let r = try? await client.roomPeople(room: room) else { return }
+        roomPeopleEnabled[room] = r.enabled
+        roomStays[room] = r.people
+        liveStays.insert(room)
     }
 
     /// The owner's own message put back in the box, not sent ("Send again").

@@ -97,12 +97,15 @@ public struct GuestSharePage: View {
         self.back = back
     }
 
+    /// The person inside a sentence or a switch, where "A guest" would read as a name.
+    private var mention: String { PersonName.mention(personName) }
+
     public var body: some View {
         PageScroll {
             HStack(spacing: 14) {
                 PersonFace(name: personName, id: personId, size: 64)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(personName).font(.title2.weight(.semibold)).foregroundStyle(Palette.text)
+                    Text(PersonName.title(personName)).font(.title2.weight(.semibold)).foregroundStyle(Palette.text)
                     Text([agentName, added].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(Palette.secondary)
                 }
             }
@@ -111,17 +114,17 @@ public struct GuestSharePage: View {
                     levelRow(.chat, "bubble.left", "Chat and ask")
                     levelRow(.work, "bolt", "Also starts tasks")
                     if let row = routines.row(agent: agent, person: hostPerson) {
-                        GuestRoutinesToggle(personName: personName, isOn: row.on, enabled: !routines.busy,
-                                            stopped: routines.stoppedLine(agent: agent, person: hostPerson, name: personName),
+                        GuestRoutinesToggle(personName: mention, isOn: row.on, enabled: !routines.busy,
+                                            stopped: routines.stoppedLine(agent: agent, person: hostPerson, name: mention),
                                             error: routines.error(agent: agent, person: hostPerson)) { on in
-                            Task { await routines.set(on, agent: agent, person: hostPerson, name: personName, computer: computer) }
+                            Task { await routines.set(on, agent: agent, person: hostPerson, name: mention, computer: computer) }
                         }
                     }
                 }
             }
             if !model.unsupported {
                 PageSection("\(OwnAccountWords.possessive(PersonName.sentence(personName))) accounts") {
-                    GuestAccountsToggle(personName: personName, agentName: agentName, computer: computer,
+                    GuestAccountsToggle(personName: mention, agentName: agentName, computer: computer,
                                         isOn: model.isOn(agent: agent, person: hostPerson),
                                         inUse: model.services(agent: agent, person: hostPerson), enabled: !model.busy, confirming: confirming) { on in
                         Task { await model.set(on, agent: agent, person: hostPerson) }
@@ -138,8 +141,8 @@ public struct GuestSharePage: View {
             }
             .buttonStyle(.plain)
             .disabled(stopping)
-            .kithDialog(GuestRoutineWords.stopTitle(person: personName, agent: agentName), isPresented: $asking,
-                        message: ask.map { GuestRoutineWords.stopMessage($0, person: personName, agent: agentName) } ?? "") {
+            .kithDialog(GuestRoutineWords.stopTitle(person: mention, agent: agentName), isPresented: $asking,
+                        message: ask.map { GuestRoutineWords.stopMessage($0, person: mention, agent: agentName) } ?? "") {
                 [DialogAction("Stop sharing", destructive: true) { stopping = true; stop() }]
             }
         }

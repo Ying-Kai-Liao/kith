@@ -52,6 +52,7 @@ public struct PersonChatView: View {
     }
 
     private var contact: Contact? { store.contact(contactId) }
+    private var faceSeed: String { contact?.other.userId ?? contactId }
     private var name: String { contact.map(PersonChatNames.display) ?? "" }
     private var items: [PersonChatItem] { store.items(contactId) }
     /// This account owns agents to share and @: the gate for every share entry, whoever added whom.
@@ -118,7 +119,7 @@ public struct PersonChatView: View {
         } title: {
             Button(action: openPage) {
                 HStack(spacing: 8) {
-                    PersonFace(name: name, id: contactId, size: 30, faded: contact?.live == false)
+                    PersonFace(name: name, id: faceSeed, size: 30, faded: contact?.live == false)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(name).kithText(.topBar).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
                         if let line = headerLine {
@@ -219,7 +220,7 @@ public struct PersonChatView: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            PersonFace(name: name, id: contactId, size: 64)
+            PersonFace(name: name, id: faceSeed, size: 64)
             Text(PersonChatWords.notTalked(name)).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
             Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.") // pronoun-ok: about bots, agents or things
@@ -352,7 +353,7 @@ public struct PersonChatView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(Text(agent.name))
                         } else {
-                            PersonFace(name: name, id: contactId, size: 28)
+                            PersonFace(name: name, id: faceSeed, size: 28)
                         }
                     } else {
                         Color.clear.frame(width: 28, height: 28)

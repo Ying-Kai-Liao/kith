@@ -22,6 +22,7 @@ struct YouView: View {
     private let opening: YouOpening?
     @State private var widgetsOnScreen: Int?
     @State private var changingPhoto = false
+    @State private var naming = false
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
     /// The Keys store and the computer it was built for (another owned computer gets its own store). A reference the
@@ -117,7 +118,7 @@ struct YouView: View {
                     PageGrid {
                         ForEach(sharers) { sharer in
                             PageRow(title: sharer.owner, subtitle: sharer.sharesLine, shorter: sharer.shorterLines, trailing: .chevron, open: { route = .sharer(sharer) }) {
-                                PersonFace(name: sharer.owner, id: sharer.owner, size: 46)
+                                PersonFace(name: sharer.owner, id: "owner", size: 46)
                             }
                         }
                         extraRows
@@ -155,7 +156,15 @@ struct YouView: View {
                 }
             }
 
-            SwitchAccountSection()
+            // One group, so the name sits with the account rows.
+            if yourName != nil || SwitchAccountSection.offered(account) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let yourName {
+                        PageGrid { YourNameRow(yourName) { naming = true } }
+                    }
+                    SwitchAccountSection()
+                }
+            }
 
             if account.isSignedIn || demoSignedIn {
                 PageEndButton("Sign out", role: .destructive,
@@ -191,6 +200,11 @@ struct YouView: View {
         .navigationDestination(item: $route) { route in destination(route) }
         .ownToast($toast)
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
+        .sheet(isPresented: $naming) { nameSheet }
+        // Another device may have named the account since this one read it.
+        // And again as the sheet opens.
+        .task(id: "\(account.userID ?? "")|\(naming)") { await account.refreshUser() }
+        .onChange(of: account.userID) { naming = false }
         #if DEBUG
         .task {
             // `-kithDemoScreens usage` / `routines` open their page over the You page.
@@ -198,6 +212,7 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
+            case "you-name-edit", "you-name-failed": naming = true
             case "invitee-you-sharer", "invitee-accounts-you", "invitee-accounts-you-connecting", "invitee-accounts-you-signedout", "invitee-accounts-you-off", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
                 route = sharers.first.map(YouRoute.sharer)
             case "invitee-leave-toast":
@@ -219,19 +234,23 @@ struct YouView: View {
     /// header: tapping it changes the picture, nothing else.
     private var header: some View {
         VStack(spacing: 0) {
-            Button { changingPhoto = true } label: { YouPicture(editable: account.isSignedIn) }
+            Button { changingPhoto = true } label: { YouPicture(editable: account.isSignedIn || demoNameShot) }
                 .buttonStyle(PressScale())
                 .disabled(!account.isSignedIn)
                 .accessibilityLabel("Change photo")
-            Text(account.displayName ?? account.email ?? "You")
-                .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).padding(.top, 12)
+            if let yourName, yourName.name == nil {
+                AddYourNamePill { naming = true }.padding(.top, 12)
+            } else {
+                Text(yourName?.name ?? account.email ?? "You")
+                    .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).padding(.top, 12)
+            }
             Button { route = .account } label: {
                 Text(signedInLine).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
             }
             .buttonStyle(.plain)
             .padding(.top, 3)
             .accessibilityHint("Computers")
-            if !account.isSignedIn {
+            if !account.isSignedIn && !demoNameShot {
                 // The same buttons as the Account page.
                 if account.isConfigured { SignInButtons().padding(.top, 16) }
             }
@@ -242,7 +261,7 @@ struct YouView: View {
 
     /// "Signed in with Apple · 3 devices"; one device says no count.
     private var signedInLine: String {
-        guard account.isSignedIn else {
+        guard account.isSignedIn || demoNameShot else {
             // A build without accounts can't sign in, so the line counts the Macs instead.
             guard !account.isConfigured else { return "Not signed in" }
             let macs = computerCounts.macs
@@ -254,6 +273,49 @@ struct YouView: View {
         #endif
         if deviceCount > 1 { line += " · \(deviceCount) devices" }
         return line
+    }
+
+    // MARK: your name
+
+    /// The row's state; nil signed out. The demos have no account, so theirs show a made-up name, or none.
+    private var yourName: YourName? {
+        #if DEBUG
+        if DemoScreens.active {
+            return YourName(signedIn: true, own: DemoScreens.name?.contains("you-noname") == true ? nil : "Ines Duarte")
+        }
+        #endif
+        return YourName(signedIn: account.isSignedIn, own: account.ownName)
+    }
+
+    /// The name shots draw the top of the page as a signed-in person sees it.
+    private var demoNameShot: Bool {
+        #if DEBUG
+        DemoScreens.name?.contains("you-name") == true || DemoScreens.name?.contains("you-noname") == true
+        #else
+        false
+        #endif
+    }
+
+    private var nameSheet: some View {
+        var draft: String?
+        var failed = false
+        #if DEBUG
+        if DemoScreens.name == "you-name-edit" || DemoScreens.name == "you-name-failed" {
+            draft = "In\u{EA}s Duarte"
+            failed = DemoScreens.name == "you-name-failed"
+        }
+        #endif
+        return YourNameSheet(current: yourName?.name, draft: draft, failed: failed, save: saveName, close: { naming = false })
+    }
+
+    /// The name step's save (`NamePrompt`): that question is then answered on this device too.
+    private func saveName(_ name: String) async -> Bool {
+        let id = account.userID
+        guard await account.setName(name) else { return false }
+        if let id { SharedStore.Context(accountID: id).nameAskSkipped = true }
+        // Any signed-in call makes the cloud read the new name soon.
+        Task { _ = try? await app.cloud?.computers() }
+        return true
     }
 
     // MARK: rows
@@ -419,7 +481,7 @@ struct YouView: View {
     /// The `you-scrolled` screenshot starts at the foot of the page.
     private var scrolledShot: Bool {
         #if DEBUG
-        ["you-scrolled", "you-switch", "you-switch-add", "you-signout"].contains(DemoScreens.name ?? "")
+        ["you-scrolled", "you-switch", "you-switch-add", "you-signout", "you-name", "you-noname", "you-name-edit", "you-name-failed"].contains(DemoScreens.name ?? "")
         #else
         false
         #endif
@@ -601,7 +663,7 @@ private struct YouGlance: View {
         if !people.isEmpty {
             HStack(spacing: -8) {
                 ForEach(recent.prefix(3)) { person in
-                    PersonFace(name: person.name, id: person.personId, size: 32)
+                    PersonFace(name: person.name, id: person.accountSeed, size: 32, sky: person.sky)
                         .padding(2)
                         .background(Circle().fill(Palette.background))
                 }

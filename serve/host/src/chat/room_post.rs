@@ -9,7 +9,8 @@
 //! what came after it.
 //!
 //! A person is shown messages only (the user's and the agents'), with a short list of fields, never a tool call, a
-//! thought, a card or a notice, bar one: the "waiting for the owner" pointer of a card (`room_pointer`). The owner sees everything, and each message a current person can't see carries
+//! thought, a card or a notice, bar two: the "waiting for the owner" pointer of a card (`room_pointer`), and who
+//! joined or left ([`sees_membership`], a rule of its own). The owner sees everything, and each message a current person can't see carries
 //! `hiddenFrom` on the copy that is sent (never stored).
 //!
 //! Files: a person uploads into the room (`may_upload`; the chunks are written under their quota and marked as theirs),
@@ -23,7 +24,7 @@
 //! Posting is one step with the check (`Hub::commit_room_post`). A new post opens a conversation (`group::start`), which
 //! runs the room-person turns of the agents it @-mentions (`room_turn`).
 
-use super::names::{self, View};
+use super::names::{self, Stored, View};
 use super::room_access;
 use super::room_people::{self, Seat, live_seat, live_seat_held};
 use super::room_pointer;
@@ -68,6 +69,38 @@ pub fn sees(seat: i64, origin: Option<i64>) -> bool {
 /// read and a room turn's input (`room_turn::RoomBasis::may_read`) share, so a turn reads exactly what the people read.
 pub fn seen_by(seat: i64, kind: &str, origin: Option<i64>) -> bool {
     SEEN_KINDS.contains(&kind) && sees(seat, origin)
+}
+
+/// The notices of a room's joins and leaves.
+const MEMBERSHIP: [&str; 2] = ["personJoined", "personLeft"];
+
+/// The rows of a room's `entries` that are join and leave lines ([`sees_membership`] in SQL).
+pub const MEMBERSHIP_SQL: &str =
+    "(kind = 'notice' AND json_extract(entries.data, '$.notice') IN ('personJoined', 'personLeft'))";
+
+fn is_membership(kind: &str, data: &Value) -> bool {
+    kind == "notice" && data["notice"].as_str().is_some_and(|n| MEMBERSHIP.contains(&n))
+}
+
+/// Whether a person whose stay opened at `seat` is shown a join or leave line at `seq`: those of the main chat after
+/// their own latest join. Apart from [`seen_by`], which also decides what a room's agents read. These lines carry no
+/// gen; a gen is the `seq` of such a line, so the two are compared directly.
+pub fn sees_membership(seat: i64, seq: i64, thread: Option<&str>) -> bool {
+    thread.is_none() && seq > seat
+}
+
+/// A join or leave line as a person is shown it: made anew, so neither the stored text nor the id leaves the computer.
+fn shown_membership(store: &Store, data: &Value) -> Value {
+    let ids = [data["person"]["id"].as_str().unwrap_or_default().to_owned()];
+    let stored = Stored::on(data, data["person"]["name"].as_str().unwrap_or_default());
+    let name = names::shown_name(store, &ids, stored, View::Room);
+    let text = names::membership_line(data["notice"] == MEMBERSHIP[0], &name);
+    // `id` holds their key, as a message's `sender.person` does.
+    let mut person = json!({"id": store.person_key(&ids), "name": name});
+    if let Some(sky) = super::sky::of(store, &ids) {
+        person["sky"] = sky.into();
+    }
+    json!({"notice": data["notice"], "person": person, "text": text})
 }
 
 /// [`live_seat`] for the places that can't wait on the authority (a live event): `access` is the authority the stream
@@ -129,8 +162,15 @@ fn shown_data(store: &Store, kind: &str, data: &Value, viewer: &str) -> Value {
         && let Some(person) = data["sender"]["person"].as_str()
     {
         let ids = [person.to_owned()];
-        let name = names::shown_name(store, &ids, data["sender"]["name"].as_str().unwrap_or_default(), View::Room);
+        let stored = Stored::on(data, data["sender"]["name"].as_str().unwrap_or_default());
+        let name = names::shown_name(store, &ids, stored, View::Room);
         out.insert("sender".to_owned(), json!({"person": store.person_key(&ids), "name": name}));
+    }
+    // A bot's line says whose it is: their key too.
+    if let Some(owner) = data["sender"]["owner"].as_str()
+        && let Some(sender) = out.get_mut("sender")
+    {
+        sender["owner"] = store.person_key(&[owner.to_owned()]).into();
     }
     if let Some(files) =
         data.get("attachments").map(shown_attachments).filter(|f| f.as_array().is_some_and(|a| !a.is_empty()))
@@ -165,19 +205,21 @@ fn shown_pointer(store: &Store, data: &Value, viewer: &str) -> Value {
         && let Some(person) = names::proposer(store, data)
     {
         let stored = out["proposer"].as_str().unwrap_or_default();
-        out["proposer"] = names::shown_name(store, &[person], stored, View::Room).into();
+        out["proposer"] = names::shown_name(store, &[person], Stored::on(data, stored), View::Room).into();
     }
     out
 }
 
 /// The entry `e` (as JSON) as a person is shown it, or `None` when they are not shown it at all: not a message, or
-/// not from a gen they were in the room for.
+/// not from a gen they were in the room for (join and leave lines: [`sees_membership`]).
 pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<Value> {
     let kind = e["kind"].as_str()?;
     let origin = store.origin_gen(e["id"].as_str()?);
     // The "waiting for the owner" pointer is the one notice a person is shown (any state, so the app hears it close).
     let pointer = room_pointer::is_pointer(kind, &e["data"]) && sees(seat, origin);
-    if !pointer && !seen_by(seat, kind, origin) {
+    let membership = is_membership(kind, &e["data"])
+        && e["seq"].as_i64().is_some_and(|seq| sees_membership(seat, seq, e["threadId"].as_str()));
+    if !pointer && !membership && !seen_by(seat, kind, origin) {
         return None;
     }
     let mut out = e.clone();
@@ -185,8 +227,13 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
     if let Some(o) = out.as_object_mut() {
         o.remove("topicId");
     }
-    out["data"] =
-        if pointer { shown_pointer(store, &e["data"], viewer) } else { shown_data(store, kind, &e["data"], viewer) };
+    out["data"] = if membership {
+        shown_membership(store, &e["data"])
+    } else if pointer {
+        shown_pointer(store, &e["data"], viewer)
+    } else {
+        shown_data(store, kind, &e["data"], viewer)
+    };
     Some(out)
 }
 
@@ -198,7 +245,9 @@ fn shown_entries(store: &Store, viewer: &str, entries: &[Entry]) -> Vec<Value> {
             if let Some(o) = v.as_object_mut() {
                 o.remove("topicId");
             }
-            v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
+            v["data"] = if is_membership(&e.kind, &e.data) {
+                shown_membership(store, &e.data)
+            } else if room_pointer::is_pointer(&e.kind, &e.data) {
                 shown_pointer(store, &e.data, viewer)
             } else {
                 shown_data(store, &e.kind, &e.data, viewer)
@@ -345,6 +394,12 @@ pub async fn send(hub: &Arc<Hub>, person: &str, b: &Value) -> Result<Value> {
     // The post asks the agents it @-mentions to answer (rule 6), at the default budget whatever the post says: what a person
     // may spend is the owner's to give (their cap), not theirs to raise. A repeat of its nonce asks nothing more.
     if new {
+        // The owner's badge: a person's post is otherwise only an `entry` event, which leaves their row as it was.
+        hub.emit_bot(room);
+        if let Some(root) = &lane.thread {
+            hub.refresh_thread_summary(room, root);
+        }
+        super::room_alerts::posted(hub, &entry);
         super::group::start(hub, &lane, super::group::budget_of(None), person, &entry.id)?;
     }
     Ok(json!({"entry": shown_entries(&hub.store, person, &[entry]).remove(0)}))
@@ -409,6 +464,18 @@ pub async fn mark_read(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     }
     hub.store.mark_room_read(room, &seat.under, seat.joined)?;
     Ok(json!({}))
+}
+
+/// `person` mutes (`on`) or unmutes `room` for themselves alone: no push, unread still counts. Like [`leave`] it needs
+/// only an open stay, and it writes nothing anyone else reads.
+pub async fn mute(hub: &Hub, person: &str, room: &str, on: bool) -> Result<()> {
+    let held = crate::remote::core_revokes::held(person)
+        .await
+        .map_err(|e| e.context("This computer couldn't check who you are; try again."))?;
+    // Under the membership lock, so a removal can't fall between the check and the write and leave a mute behind.
+    let _members = super::group::membership_lock();
+    let (under, _) = hub.store.room_open_stay(room, &held.ids).ok_or_else(not_in_room)?;
+    hub.store.set_room_muted(room, &under, &held.ids, on)
 }
 
 /// The upload folder of `room`.
@@ -541,8 +608,9 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             owner = Some(name);
         }
         let stay = seat.joined;
-        let unread = hub.store.room_unread(&row.config.id, &seat.under, stay);
-        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread});
+        let (unread, unread_people) = hub.store.room_unread(&row.config.id, &seat.under, stay, &seat.ids);
+        let mut room = json!({"id": row.config.id, "name": row.config.name, "agents": agents, "agentList": agent_list, "stay": stay, "unread": unread, "unreadPeople": unread_people});
+        room["muted"] = hub.store.room_muted(&row.config.id, &seat.ids).into();
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }

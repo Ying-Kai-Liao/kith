@@ -6,10 +6,13 @@ public struct PostingPerson: Equatable, Sendable {
     /// Their person id, or the key the host gives members in its place; for their face. Never shown.
     public var id: String
     public var name: String
+    /// The sky that came with their message.
+    public var sky: Int?
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, sky: Int? = nil) {
         self.id = id
         self.name = name
+        self.sky = sky
     }
 }
 
@@ -31,6 +34,6 @@ public extension Entry {
     func postingPerson(invitee: Bool, owner: String, known: (String) -> String?) -> PostingPerson? {
         guard kind == "user", !isRoomBotPost, !invitee || data.clientNonce == nil else { return nil }
         guard let sender = data.sender else { return invitee ? PostingPerson(id: "owner", name: owner) : nil }
-        return PostingPerson(id: sender.personKey ?? "", name: sender.calledName(known: known))
+        return PostingPerson(id: sender.personKey ?? "", name: sender.calledName(known: known), sky: sender.sky)
     }
 }

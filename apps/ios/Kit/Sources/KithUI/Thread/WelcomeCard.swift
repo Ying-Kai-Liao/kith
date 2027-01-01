@@ -49,7 +49,7 @@ struct WelcomeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                if let owner { PersonFace(name: owner, id: owner, size: 22) }
+                if let owner { PersonFace(name: owner, id: PersonSky.ownerSeed, size: 22) }
                 Text(WelcomeLogic.header(owner: owner, items: welcome.items)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }

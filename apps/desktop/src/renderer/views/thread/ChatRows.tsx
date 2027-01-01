@@ -16,6 +16,7 @@ import { activityPhrase } from './activity-phrase'
 import { AttachmentList } from './Attachments'
 import { relativeTime } from './chat-items'
 import { MarkdownText } from './Markdown'
+import { linkAt, linked, linkItems } from './Links'
 import { ownerNameFrom, waitingFor } from '@shared/mac-role'
 import { PermissionCard, type HeldCardProps } from './PermissionCard'
 import { LimitCard } from './LimitCard'
@@ -48,6 +49,11 @@ import { classifyPrompt, prompterWords } from './others-run'
 import { personName, UNNAMED_PERSON, type PersonNames } from '@shared/person-name'
 import { personPost, viewerOf } from './person-post'
 import { PersonMessage, usePersonNames } from './PersonMessage'
+import { cardAuthor } from './flat-chat'
+import { GroupRow } from './people/GroupRow'
+import { usePeopleChat } from './people/people-chat'
+import { PersonText } from './people/PersonText'
+import { roomAgentBot } from './people/room-agents'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -87,6 +93,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
   lateQuote?: string | null
 }) {
   const store = useStore()
+  const peopleChat = usePeopleChat()
   // Reply is a quote above the composer; the host has no reply link.
   const quote = quoteOf(entry.data.text)
   // A reply to a task's message goes in that task.
@@ -153,6 +160,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       }
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
+          {peopleChat && groupStart ? <time className="group-own-time">{relativeTime.time(entry.createdAt)}</time> : null}
           <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
           <FollowUpChips entry={entry} />
@@ -164,22 +172,37 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       const card = richCardOf(entry.data)
       // A late reply always names its author: it sits outside the flow it arrived in.
       const late = lateOf(entry.data)
-      return (
-        <VStack align="flex-start" gap={4} className={groupStart || late ? 'chat-row group-start' : 'chat-row'}>
-          {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+      const body = (
+        <>
           <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
-          <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
+          <VStack gap={4} className={!peopleChat && chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
             <RoutineLine entry={entry} />
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
             <FollowUpChips entry={entry} />
             {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
           </VStack>
+        </>
+      )
+      const className = groupStart || late ? 'chat-row group-start' : 'chat-row'
+      if (peopleChat) {
+        const author = entry.data.author ?? entry.botId
+        return (
+          <GroupRow className={className} agent name={groupStart || late ? store.authorName(author) : null} time={relativeTime.time(entry.createdAt)} after={late ? <LateTag /> : null} face={<AgentFace botId={author} />}>
+            {body}
+          </GroupRow>
+        )
+      }
+      return (
+        <VStack align="flex-start" gap={4} className={className}>
+          {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+          {body}
         </VStack>
       )
     }
     case 'permission':
+      if (peopleChat) return <CardRow entry={entry} head={groupStart}><LivePermission entry={entry} /></CardRow>
       return (
         <VStack gap={4} className="chat-row group-start">
           {chat && isGroup(chat) ? <AuthorLabel botId={entry.data.author} /> : null}
@@ -188,6 +211,16 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
         </VStack>
       )
     default:
+      if (peopleChat && cardAuthor(entry) !== undefined) {
+        const rich = richCardOf(entry.data)
+        return (
+          <CardRow entry={entry} head={groupStart}>
+            {entry.data.connectionRequest ? <ConnectionRequestCard entry={entry} />
+              : entry.data.handoff ? <HandoffNotice entry={entry} card={entry.data.handoff} />
+              : <div className="agent-inset">{rich!.type === 'schedule' ? <ScheduleCard entry={entry} card={rich!} /> : <PlanCard entry={entry} card={rich!} />}</div>}
+          </CardRow>
+        )
+      }
       if (entry.data.connectionRequest) return <div className="chat-row group-start"><ConnectionRequestCard entry={entry} /></div>
       if (entry.data.handoff) return <div className="chat-row notice"><HandoffNotice entry={entry} card={entry.data.handoff} /></div>
       // A routine's "Created routine" notice is its Schedule card.
@@ -203,6 +236,18 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       return <div className="chat-row notice"><NoticeRow entry={entry} /></div>
   }
 })
+
+/** A card in a group with people: in the message column, with the agent's face and name only where its run starts. */
+function CardRow({ entry, head, children }: { entry: Entry; head: boolean; children: React.ReactNode }) {
+  const store = useStore()
+  const author = cardAuthor(entry)
+  const named = head && !!author
+  return (
+    <GroupRow className={head ? 'chat-row group-start' : 'chat-row'} agent name={named ? store.authorName(author) : null} time={relativeTime.time(entry.createdAt)} face={named ? <AgentFace botId={author} /> : null}>
+      <div className="group-card">{children}</div>
+    </GroupRow>
+  )
+}
 
 /** A reply Jev sorted as a result: its card, which folds back to the reply in place ("Shown as text · Show as card"). */
 function ResultReply({ entry, card, reply }: { entry: Entry; card: RichCard; reply?: () => void }) {
@@ -276,6 +321,8 @@ function LivePermission({ entry }: { entry: Entry }) {
 /** The full card for an entry, pending or answered. */
 export function OpenCard({ entry }: { entry: Entry }) {
   const store = useLiveStore()
+  // Beside the card already, in a group with people.
+  const faceless = usePeopleChat()
   const ownerName = ownerNameFrom(store.bots.get(entry.botId)?.activity)
   // A key request is its own card; an entry without data.card (or an old one) is the approval card as before.
   if (isSecretCard(entry)) {
@@ -299,14 +346,14 @@ export function OpenCard({ entry }: { entry: Entry }) {
           answering={store.answering.get(entry.id) ?? null}
           respond={(o) => store.respond(entry, o)}
           waiting={waitingFor(entry, ownerName, store.isOwner)}
-          leading={author ? <BotAvatar bot={author} size={18} animated={false} /> : undefined}
+          leading={author && !faceless ? <BotAvatar bot={author} size={18} animated={false} /> : undefined}
           time={`${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`}
         />
       </div>
     )
   }
   const author = store.bots.get(entry.data.author ?? entry.botId)
-  return <PermissionCard entry={entry} hostName={store.hostName} answering={store.answering.get(entry.id) ?? null} respond={(o) => store.respond(entry, o)} waiting={waitingFor(entry, ownerName, store.isOwner)} pair={pairOf(author?.avatarColor)} agent={author ? { name: author.name, avatar: <BotAvatar bot={author} size={24} animated={false} /> } : undefined} held={heldFor(entry, store, ownerName)} removeGrant={store.isOwner ? (id) => store.removeSessionGrant(id) : undefined} />
+  return <PermissionCard entry={entry} hostName={store.hostName} answering={store.answering.get(entry.id) ?? null} respond={(o) => store.respond(entry, o)} waiting={waitingFor(entry, ownerName, store.isOwner)} pair={pairOf(author?.avatarColor)} agent={author ? { name: author.name, avatar: faceless ? undefined : <BotAvatar bot={author} size={24} animated={false} /> } : undefined} held={heldFor(entry, store, ownerName)} removeGrant={store.isOwner ? (id) => store.removeSessionGrant(id) : undefined} />
 }
 
 /** An approved card's held row (an old run holds its session): Stop is the owner's, others read who can stop it. */
@@ -337,15 +384,25 @@ export function AuthorLabel({ botId, children }: { botId?: string | null; childr
   )
 }
 
+/** An agent in the face column, as it is drawn everywhere: no circle. */
+function AgentFace({ botId }: { botId: string }) {
+  const store = useStore()
+  // An invited person has no bot for it: their rooms say how it is drawn.
+  const bot = store.bots.get(botId) ?? roomAgentBot(store.myRooms.values(), botId, store.authorName(botId))
+  return <KithBot face={isGroup(bot) ? 'group' : (avatarImage(bot) ?? 'group')} color={bot.avatarColor} id={bot.id} size={36} animated={false} />
+}
+
 /** A message's text with a right-click menu (with quick reactions on top). */
 export function Bubble({ className, items, reactions, children }: { className: string; items: () => MenuItem[]; reactions?: ReactionPick; children: React.ReactNode }) {
   const menu = useContextMenu()
+  // The link the menu was opened on: it gets Copy link and Open link on top.
+  const [link, setLink] = useState<string | null>(null)
   return (
     <>
-      <div className={className} onContextMenu={menu.onContextMenu}>
+      <div className={className} onContextMenu={(e) => { setLink(linkAt(e)); menu.onContextMenu(e) }}>
         {children}
       </div>
-      <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={items} reactions={reactions} />
+      <AnchoredMenu open={menu.open} onClose={menu.close} point={menu.point} items={() => [...linkItems(link), ...items()]} reactions={reactions} />
     </>
   )
 }
@@ -410,6 +467,7 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
     if (focused) setMore(true)
   }, [focused])
   const full = usePresence(more, 200)
+  const peopleChat = usePeopleChat()
   const status = entry.data.status
   const held = heldSend(entry)
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
@@ -427,10 +485,10 @@ export function UserBubble({ entry, botWorking, reply, focused = false }: { entr
     >
       {folded ? (
         <>
-          {more ? null : <span className="own-gist">{folded.gist}</span>}
-          {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
+          {more ? null : <span className="own-gist">{linked(folded.gist)}</span>}
+          {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{linked(entry.data.text ?? '')}</div></div> : null}
         </>
-      ) : entry.data.text}
+      ) : peopleChat ? <PersonText entry={entry} /> : linked(entry.data.text)}
     </Bubble>
   ) : null
   return (
@@ -596,15 +654,16 @@ export function NoticeRow({ entry }: { entry: Entry }) {
  * The bot's live activity line: a turning orb, what it's doing and for how long. Clicking it
  * unfolds what the bot is thinking right now.
  */
-export function WorkingIndicator({ bot, thinking }: { bot: Bot; thinking: string | null }) {
+export function WorkingIndicator({ bot, thinking: live, plain = false }: { bot: Bot; thinking: string | null; /** In a group with people: "Working…" and the time, never the step. */ plain?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const waiting = needsInput(bot)
+  const thinking = plain ? null : live
   return (
     <HStack gap={10} className="agent-inset">
       <button className="working" disabled={!thinking} onClick={() => setExpanded((e) => !e)} aria-expanded={thinking ? expanded : undefined}>
         <HStack as="span" gap={8}>
           <ThinkingOrb state={waiting ? 'listening' : 'working'} size={16} color={waiting ? 'var(--warning)' : 'var(--secondary)'} />
-          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{waiting ? 'Needs your approval' : activityPhrase(bot.activity)}</Text>
+          <Text size="subheadline" tone={waiting ? 'attention' : 'secondary'} truncate>{waiting ? 'Needs your approval' : activityPhrase(plain ? null : bot.activity)}</Text>
           {bot.startedAt ? <Timer since={bot.startedAt} /> : null}
           {thinking ? (
             <HStack as="span" align="stretch" className={expanded ? 'working-chevron expanded' : 'working-chevron'}>
@@ -621,6 +680,20 @@ export function WorkingIndicator({ bot, thinking }: { bot: Bot; thinking: string
         ) : null}
       </button>
     </HStack>
+  )
+}
+
+/**
+ * The working line of a group with people: in the message column, under its agent's face and name unless it follows
+ * that agent's own message. `agent` is null when the app can't tell which one is at work.
+ */
+export function PeopleWorking({ bot, agent, head, thinking }: { bot: Bot; agent: string | null; head: boolean; thinking: string | null }) {
+  const store = useStore()
+  const named = head && !!agent
+  return (
+    <GroupRow className="people-working" agent name={named ? store.authorName(agent) : null} face={named ? <AgentFace botId={agent} /> : null}>
+      <WorkingIndicator bot={bot} thinking={thinking} plain />
+    </GroupRow>
   )
 }
 

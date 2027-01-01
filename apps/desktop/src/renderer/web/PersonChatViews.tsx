@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { countLabel } from '../components/kith/logic'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
+import { PersonFace } from '../components/kith/PersonFace'
 import { Dialog } from '../components/Overlay'
 import { useModel } from '../lib/observable'
 import { levelMeaningFor, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
-import { calledName, NO_NAME, sentenceName } from '../../shared/person-name.ts'
+import { calledName, sentenceName } from '../../shared/person-name.ts'
 import { AgentFace } from '../views/people/AgentFace'
+import { linked } from '../views/thread/Links'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
 import {
@@ -37,13 +40,6 @@ export function usePersonChatSync(chat: PersonChat | null) {
   }, [chat])
 }
 
-const Face = ({ name, size = 36 }: { name: string; size?: number }) => (
-  <span className="web-face" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
-    {/* Never the "N" of "No name yet". */}
-    {name === NO_NAME ? null : name.slice(0, 1).toUpperCase()}
-  </span>
-)
-
 /** Hidden until `listContacts` has answered with someone to talk to. Without X25519 the section only says where to chat. */
 export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; selected: string | null; onOpen: (contactId: string) => void }) {
   useModel(chat)
@@ -59,7 +55,7 @@ export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; se
       ) : (
         chat.rows().map((row) => (
           <button key={row.contactId} className={`web-chat web-person ${selected === row.contactId ? 'selected' : ''}`} onClick={() => onOpen(row.contactId)}>
-            <Face name={row.name} />
+            <PersonFace seed={chat.contact(row.contactId)?.other.userId ?? row.contactId} name={row.name} />
             <span className="web-person-text" style={{ opacity: row.removed ? 0.6 : 1 }}>
               <span className={`web-person-name ${row.unread ? 'unread' : ''}`}>{row.name}</span>
               <span className={`web-person-line ${row.failed ? 'failed' : ''} ${row.unread ? 'unread' : ''}`}>
@@ -69,7 +65,7 @@ export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; se
             </span>
             <span className="web-person-side">
               {row.ts ? <span className="web-fine">{rowTime(row.ts, now)}</span> : null}
-              {row.unread ? <span className="web-badge" aria-label={`${row.unread} unread`}>{row.unread}</span> : null}
+              {row.unread ? <span className="web-badge" aria-label={`${row.unread} unread`}>{countLabel(row.unread)}</span> : null}
             </span>
           </button>
         ))
@@ -181,7 +177,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
   return (
     <div className="web-pc" data-screen="person-chat" data-contact={contactId}>
       <header className="web-pc-head">
-        <Face name={name} size={30} />
+        <PersonFace seed={c.other.userId} name={name} size={30} />
         <span className="web-pc-name">{name}</span>
         {canRemove(c) ? <button className="web-new" onClick={() => setConfirm('remove')}>Remove</button> : null}
       </header>
@@ -189,7 +185,7 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
         {items.length > 0 ? <p className="web-pc-system">{OLDER_LINE}</p> : null}
         {empty ? (
           <div className="web-pc-empty">
-            <Face name={name} size={64} />
+            <PersonFace seed={c.other.userId} name={name} size={64} />
             <p className="web-pc-empty-title">You and {called} haven&apos;t talked in Kith yet</p>
             <p className="web-fine">{ENCRYPTED_LINE}</p>
             <p className="web-fine">{STORAGE_LINE}</p>
@@ -206,13 +202,11 @@ export function PersonChatView({ chat, contactId, opener = null }: { chat: Perso
             <div key={e.key} className={`web-pc-row ${e.message.mine ? 'mine' : 'theirs'} ${e.tight ? 'tight' : ''}`}>
               <div className="web-pc-line">
                 {e.caption?.kind === 'failed' ? <Icon name="exclamationmark.circle.fill" size={20} color="var(--danger)" /> : null}
-                <button
-                  className={`web-pc-bubble ${e.message.state === 'sending' || e.message.state === 'waiting' ? 'pending' : ''}`}
-                  onClick={() => e.message.state === 'failed' && setSheet(e.message.msgId)}
-                  disabled={e.message.state !== 'failed'}
-                >
-                  {e.message.text}
-                </button>
+                {e.message.state === 'failed' ? (
+                  <button className="web-pc-bubble" onClick={() => setSheet(e.message.msgId)}>{e.message.text}</button>
+                ) : (
+                  <div className={`web-pc-bubble ${e.message.state === 'sending' || e.message.state === 'waiting' ? 'pending' : ''}`}>{linked(e.message.text ?? '')}</div>
+                )}
               </div>
               {e.caption ? <CaptionLine caption={e.caption} onRetry={() => setSheet(e.message.msgId)} /> : null}
             </div>

@@ -116,6 +116,12 @@ impl Store {
         c.execute("DELETE FROM kv WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1)", [id])?;
         // The people's read markers of a room (`Store::mark_room_read`).
         c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roomread.' || ?1 || '.'", [id])?;
+        c.execute("DELETE FROM kv WHERE substr(k, 1, length(?1) + 10) = 'roommute.' || ?1 || '.'", [id])?;
+        // The owner's read marks of a group's people lines (`mark_seq`): the chat's and its threads'.
+        c.execute(
+            "DELETE FROM kv WHERE k = 'readseq.' || ?1 OR substr(k, 1, length(?1) + 9) = 'readseq.' || ?1 || '.'",
+            [id],
+        )?;
         // Its threads' summaries go with it, and stay gone (a late write is refused).
         let mut threads: Vec<String> = c
             .prepare("SELECT DISTINCT thread_id FROM entries WHERE bot_id = ?1 AND thread_id IS NOT NULL")?
@@ -155,6 +161,7 @@ impl Store {
             [id],
         )?;
         c.execute("UPDATE bots SET read_rev = ?2, rev = ?2 WHERE id = ?1", params![id, rev])?;
+        mark_seq(&c, "thread_id IS NULL", &[&id])?;
         Ok(rev)
     }
 
@@ -167,6 +174,7 @@ impl Store {
             "INSERT INTO kv(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = ?2",
             params![format!("read.{root}"), rev.to_string()],
         )?;
+        mark_seq(&c, "thread_id = ?2", &[&id, &root])?;
         Ok(rev)
     }
 
@@ -178,14 +186,31 @@ impl Store {
             "UPDATE kv SET v = ?2 WHERE k IN (SELECT 'read.' || id FROM entries WHERE bot_id = ?1 AND thread_id IS NULL)",
             params![id, rev.to_string()],
         )?;
+        mark_seq(&c, "thread_id IS NOT NULL", &[&id])?;
         Ok(rev)
     }
 
+    /// The newest `seq` the owner has read of a group's main chat (`thread` is `None`) or of one thread, which is what
+    /// people's lines are unread against: kv `readseq.<group>[.<root>]`, else the upgrade floor (schema step 43). A
+    /// `seq` and not the `rev` of `read_rev`, because a reaction or a reply bumps a line's `rev` without its being new.
+    pub fn owner_read_seq(&self, id: &str, thread: Option<&str>) -> i64 {
+        let key = thread.map_or_else(|| format!("readseq.{id}"), |t| format!("readseq.{id}.{t}"));
+        self.kv_get(&key).or_else(|| self.kv_get("unread.floor")).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
     /// Final agent messages + pending permission cards newer than what the user has read in
-    /// `scope`. A thread counts from when it was last read (never read: the main chat's
-    /// `read_rev`). A thread root or a reacted-to message doesn't count again when it
-    /// changes: the user replied or reacted, so they have seen it.
+    /// `scope`. A thread counts from when it was last read (never read: the main chat's `read_rev`). A thread root or a
+    /// reacted-to message of these doesn't count again when it changes: the user replied or reacted, so they have seen it.
+    ///
+    /// In a group, people's messages too (`sender.person`; none is the owner's own and a bot guest's `botId` is not
+    /// counted), not unsent: those newer by `seq` than [`Self::owner_read_seq`] of their chat or thread, whatever
+    /// reactions or replies others put on them (the owner's own reaction reads them, `Hub::react_as`).
     pub fn unread(&self, id: &str, read_rev: i64, scope: ReadScope) -> i64 {
+        self.unread_counts(id, read_rev, scope).0
+    }
+
+    /// [`Self::unread`] and the part of it people wrote (a group's `unreadPeople`).
+    pub fn unread_counts(&self, id: &str, read_rev: i64, scope: ReadScope) -> (i64, i64) {
         let mut args: Vec<&dyn rusqlite::ToSql> = vec![&id, &read_rev];
         let filter = match &scope {
             // Aside lines stay out of the main chat's count; a thread under an aside root keeps its own, so a room
@@ -200,17 +225,25 @@ impl Store {
         let c = self.db.locked();
         let n = c.query_row(
             &format!(
-                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND
-                   ((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
-                    (kind = 'permission' AND json_extract(data, '$.status') = 'pending')) AND
-                   json_extract(data, '$.reactions') IS NULL AND
-                   CASE WHEN thread_id IS NULL THEN rev > ?2 AND json_extract(data, '$.thread') IS NULL
-                        ELSE rev > COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'read.' || thread_id), ?2) END"
+                "SELECT COUNT(*), COALESCE(SUM(kind = 'user'), 0) FROM entries WHERE bot_id = ?1 {filter} AND
+                   ((kind = 'user' AND json_extract(data, '$.sender.person') IS NOT NULL
+                     AND json_extract(data, '$.sender.botId') IS NULL
+                     AND COALESCE(json_extract(data, '$.status'), '') NOT IN ('unsent', 'cancelled')
+                     AND seq > COALESCE(
+                       (SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'readseq.' || ?1 || COALESCE('.' || thread_id, '')),
+                       (SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'unread.floor'), 0)
+                     AND EXISTS(SELECT 1 FROM bots WHERE id = ?1 AND json_extract(config, '$.kind') = 'group')) OR
+                    (((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
+                      (kind = 'permission' AND json_extract(data, '$.status') = 'pending')) AND
+                     json_extract(data, '$.reactions') IS NULL AND
+                     CASE WHEN thread_id IS NULL THEN rev > ?2 AND json_extract(data, '$.thread') IS NULL
+                          ELSE rev > COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'read.' || thread_id), ?2)
+                     END))"
             ),
             args.as_slice(),
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         );
-        logged("unread", n).unwrap_or(0)
+        logged("unread", n).unwrap_or_default()
     }
 
     /// Roots whose summary shows unread replies.
@@ -279,6 +312,23 @@ impl Store {
         );
         logged("last message", row.optional()).flatten()
     }
+}
+
+/// Moves the owner's `readseq` marks ([`Store::owner_read_seq`]) of a group to the newest line of each place of it that
+/// `places` picks (`?1` is the group). Other chats have no people's lines and get none.
+fn mark_seq(c: &rusqlite::Connection, places: &str, args: &[&dyn rusqlite::ToSql]) -> Result<()> {
+    c.execute(
+        &format!(
+            "INSERT INTO kv(k, v)
+             SELECT 'readseq.' || bot_id || COALESCE('.' || thread_id, ''), MAX(seq) FROM entries
+             WHERE bot_id = ?1 AND {places}
+               AND EXISTS(SELECT 1 FROM bots WHERE id = ?1 AND json_extract(config, '$.kind') = 'group')
+             GROUP BY thread_id
+             ON CONFLICT(k) DO UPDATE SET v = excluded.v"
+        ),
+        args,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

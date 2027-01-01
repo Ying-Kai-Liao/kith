@@ -27,10 +27,14 @@ import { BotGuestAvatar } from '../../components/kith'
 import { botGuestsFor } from '../../store/bot-guests-store'
 import { useModel } from '../../lib/observable'
 import { botRowLine } from '@shared/room-join'
+import { groupCount } from '@shared/group-count'
 import { roomBotsOf } from './room-bots'
 import { RoomPeopleSection, type PersonPreset } from './RoomPeople'
 import { MemberRoomInfo } from './MemberRoom'
+import { OwnerRoomNotifications } from './RoomNotifications'
 import { BotTag } from './Tags'
+import { PeopleGroupAvatar } from './people/PeopleGroupAvatar'
+import { useGroupPeople } from './people/people-chat'
 import './conversation.css'
 import '../bots/bots.css'
 import './details-panel.css'
@@ -135,13 +139,15 @@ function DetailsBody({ botId, routineId, kith }: { botId: string; routineId: str
 function Identity({ bot, kith }: { bot: Bot; kith: KithInfoStore | null }) {
   const store = useStore()
   const group = isGroup(bot)
+  const { people, others } = useGroupPeople(bot)
+  const room = store.myRooms.get(bot.id)
   return (
     <div className="details-identity">
-      {group ? <GroupAvatar members={store.members(bot)} size={64} /> : <BotAvatar bot={bot} size={64} />}
+      {group ? <PeopleGroupAvatar bot={bot} size={72} fallback={<GroupAvatar members={store.members(bot)} size={64} />} /> : <BotAvatar bot={bot} size={64} />}
       <span className="details-name">{bot.name}</span>
       <span className="details-subtitle">
         {group ? (
-          `${bot.members.length} ${bot.members.length === 1 ? 'bot' : 'bots'}`
+          groupCount(others.length ? people.length : room ? 0 : 1, room?.agents.length ?? bot.members.length)
         ) : (
           <>
             <AgentIcon registry={store.hello?.backends.find((b) => b.id === bot.backend)?.registry ?? bot.backend} size={12} />
@@ -159,6 +165,8 @@ function Identity({ bot, kith }: { bot: Bot; kith: KithInfoStore | null }) {
 /** The room's project, owner only, above the people: the same sheet as the header chip. */
 function RoomProjectRow({ groupId }: { groupId: string }) {
   const store = useStore()
+  // With people in the group, its headings are all set the same way.
+  const peopled = useGroupPeople(store.bots.get(groupId)).others.length > 0
   const [picking, setPicking] = useState(false)
   const folder = store.roomFolder(groupId)
   if (!folder) return null
@@ -166,7 +174,7 @@ function RoomProjectRow({ groupId }: { groupId: string }) {
   return (
     <div className="room-project">
       <div className="details-members-head">
-        <Text size="caption" weight="semibold" tone="secondary">PROJECT</Text>
+        {peopled ? <span className="people-section-title">Project</span> : <Text size="caption" weight="semibold" tone="secondary">PROJECT</Text>}
       </div>
       <button className="member-row press room-project-row" onClick={() => setPicking(true)} aria-label={chip.aria}>
         <span className="room-person-pic"><Icon name={folder.missing ? 'exclamationmark.triangle' : 'arrow.triangle.branch'} size={18} color={folder.missing ? 'var(--attention)' : 'var(--secondary)'} /></span>
@@ -186,6 +194,7 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
   // The owner's bot list names the outside bots and says where each runs.
   const guests = useModel(botGuestsFor(store))
   const outside = roomBotsOf(store, group)
+  const { others } = useGroupPeople(group)
   const total = group.members.length
   // The owner's roles and routines (null for anyone else): the line under an agent, the empty roles, and the Routines after Agents.
   const roles = useGroupRoutines(group.id)
@@ -197,17 +206,18 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
       <RoomProjectRow groupId={group.id} />
       {store.isOwner ? <RoomPeopleSection group={group} openAdd={addPerson} /> : null}
       <div className="details-members-head">
-        <Text size="caption" weight="semibold" tone="secondary">AGENTS AND BOTS</Text>
-        {store.isOwner ? <button className="press details-members-add" onClick={addMember}>Add</button> : null}
+        {others.length ? <span className="people-section-title">Agents</span> : <Text size="caption" weight="semibold" tone="secondary">AGENTS AND BOTS</Text>}
+        {store.isOwner ? <button className="press details-members-add ink" onClick={addMember}>Add</button> : null}
       </div>
       {store.members(group).map((bot) => (
         <div key={bot.id} className="member-row removable">
           <button className="member-open press" title={`Open ${bot.name}'s own chat`} onClick={() => store.setSelection(bot.id)}>
             <BotAvatar bot={bot} size={32} />
             <VStack as="span" gap={1} grow>
-              <span className="member-name">{bot.name}</span>
+              <span className={others.length ? 'member-name person-row-name agent' : 'member-name'}>{bot.name}</span>
               {roles && roleLine(roles.roles, bot.id) ? <Text size="compactSecondary" tone="secondary" className="member-name">{roleLine(roles.roles, bot.id)}</Text> : null}
-              {isWorking(bot) ? <Text size="compactSecondary" tone="secondary" className="member-name">{bot.activity || 'Working…'}</Text> : null}
+              {isWorking(bot) ? <Text size="compactSecondary" tone="secondary" className="member-name">{bot.activity || 'Working…'}</Text>
+                : others.length && !(roles && roleLine(roles.roles, bot.id)) ? <Text size="compactSecondary" tone="secondary">{`Answers when you write @${bot.name}`}</Text> : null}
             </VStack>
           </button>
           {roles && bot.hqAgent ? <button className="press details-members-add" title={`Roles of ${bot.name}`} onClick={() => setRolesOf(bot)}>Role</button> : null}
@@ -240,6 +250,7 @@ function GroupMembersList({ group, editGroup, addMember, addPerson }: { group: B
       {roles ? <GroupRoutinesSection group={group} model={roles} /> : null}
       {roles && rolesOf ? <AgentRoleSheet model={roles} agent={rolesOf} open onClose={() => setRolesOf(null)} /> : null}
       {roles && choosing ? <RoleSheet model={roles} agents={agents} role={choosing} open onClose={() => setChoosing(null)} /> : null}
+      {store.isOwner && others.length ? <OwnerRoomNotifications group={group} /> : null}
       <button className="member-row press" onClick={editGroup}>
         <span className="member-add-icon">
           <Icon name="square.and.pencil" size={14} color="var(--secondary)" />

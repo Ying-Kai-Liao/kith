@@ -105,6 +105,7 @@ public struct CloudInvitePreviewProvider: InvitePreviewProvider {
                     kind: line.kind == .group ? .room : .agent, id: line.name, name: line.name, suitableFor: line.line,
                     level: line.level.flatMap { InvitePreviewItem.Level(rawValue: $0.rawValue) })
             },
-            expiresAt: Date(timeIntervalSince1970: Double(c.expiresAt) / 1000))
+            expiresAt: Date(timeIntervalSince1970: Double(c.expiresAt) / 1000),
+            photos: c.photos)
     }
 }

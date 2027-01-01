@@ -238,6 +238,9 @@
   font-weight: 600;
   color: var(--accent);
 }
+.details-members-add.ink {
+  color: var(--text);
+}
 .bot-member .member-name {
   white-space: normal;
 }

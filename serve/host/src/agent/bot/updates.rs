@@ -415,11 +415,19 @@ impl Actor {
         }
         // A host or a helper the owner is asked about can be kept: "Always for <person>", or the job that holds it.
         let mut kept = None;
+        let mut their_copy = None;
         if let (Some((person, agent)), None) = (&whose, &answerable_by)
             && !self.is_room_actor()
         {
             let who = names::name_of(&self.hub.store, person, View::Owner);
-            kept = crate::cards::edge::for_acp(person, &who, agent, &tool_name, raw, &mut options).await;
+            let theirs = crate::cards::person_copy::name(&self.hub.store, person);
+            let names = [who.as_str(), theirs.as_str()];
+            if let Some((ours, theirs)) =
+                crate::cards::edge::for_acp(person, names, agent, &tool_name, raw, &mut options).await
+            {
+                kept = Some(ours);
+                their_copy = Some(theirs);
+            }
         }
         // An owner's run: Claude's "don't ask again" becomes a Kith rule, or goes when nothing safe can be derived.
         let mut derived = None;
@@ -439,11 +447,15 @@ impl Actor {
         }
         let mut detail = json!({"output": "", "diffs": []});
         merge_tool_content(&mut detail, &tool["content"]);
-        if let Some((text, _)) = &kept
-            && !text.is_empty()
-        {
-            let shown = detail["output"].as_str().unwrap_or_default();
-            detail["output"] = if shown.is_empty() { text.clone() } else { format!("{shown}\n\n{text}") }.into();
+        // The tool's own output, with the card's line under it.
+        let output = detail["output"].as_str().unwrap_or_default().to_owned();
+        let with = |line: &str| match (output.is_empty(), line.is_empty()) {
+            (_, true) => output.clone(),
+            (true, false) => line.to_owned(),
+            (false, false) => format!("{output}\n\n{line}"),
+        };
+        if let Some((text, _)) = &kept {
+            detail["output"] = with(text).into();
         }
         let command = raw["command"].as_str().map(str::to_owned).or_else(|| {
             raw["command"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
@@ -479,6 +491,18 @@ impl Actor {
             data["person"] = person.as_str().into();
             data["personName"] = name.into();
             data["agent"] = agent.as_str().into();
+            // What the person is shown in their own chat (`cards::person_copy`); no person is shown a room's card.
+            if !self.is_room_actor() {
+                let mut said = json!({"personName": crate::cards::person_copy::name(&self.hub.store, person)});
+                if let Some((line, theirs)) = &their_copy {
+                    said["detail"] = with(line).into();
+                    said["options"] = theirs
+                        .iter()
+                        .map(|o| json!({"optionId": o["optionId"], "name": o["name"], "kind": o["kind"]}))
+                        .collect();
+                }
+                data[crate::cards::person_copy::FIELD] = said;
+            }
             waiting_for = match &answerable_by {
                 Some(p) if p == person => None,
                 // Told to the asker, another person.
@@ -596,7 +620,12 @@ impl Actor {
         if waiting_for.is_some() {
             // The asker waits; the approver's devices are the ones to tell.
             target.person.clone_from(&answerable_by);
-            heading = format!("{} needs your OK", data["personName"].as_str().unwrap_or_default());
+            // A person who is asked about another's run is told the name that other has for everyone.
+            let asker = match (&answerable_by, &whose) {
+                (Some(_), Some((person, _))) => crate::cards::person_copy::name(&self.hub.store, person),
+                _ => data["personName"].as_str().unwrap_or_default().to_owned(),
+            };
+            heading = format!("{asker} needs your OK");
         }
         push::notify(&self.hub, &target, Some(&self.cfg.id), &heading, &title, AlertKind::NeedsInput);
     }

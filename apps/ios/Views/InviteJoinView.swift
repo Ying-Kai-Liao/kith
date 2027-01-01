@@ -175,7 +175,7 @@ struct InviteJoinView: View {
         Group {
             if model.accepted, state.step == .failed, InvitePreviewModel.refusedAsUsed(state.message) {
                 InviteOtherAccountView(
-                    items: model.preview.preview?.items ?? [],
+                    items: model.preview.preview?.items ?? [], photos: model.preview.preview?.photos == true,
                     inviter: owner == "the owner" ? nil : owner,
                     email: account.email, error: account.errorMessage)
                     .onAppear { account.errorMessage = nil }
@@ -205,12 +205,18 @@ struct InviteJoinView: View {
 
     private var nameStep: some View {
         let room = model.preview.preview?.items.first { $0.kind == .room }?.name
+        // False while the preview is loading; the typed name stays when it arrives.
+        let photos = room != nil && model.preview.preview?.photos == true
         let inviter = owner == "the owner" ? nil : owner
-        return NameStepView(subtitle: NameStepWords.subtitle(owner: inviter, room: room), button: NameStepWords.join(room: room),
-                            footer: NameStepWords.email(owner: inviter), photo: account.ownPhotoURL,
+        return NameStepView(subtitle: NameStepWords.subtitle(owner: inviter, room: room, photos: photos), button: NameStepWords.join(room: room),
+                            footer: NameStepWords.email(owner: inviter), photos: photos, photo: account.ownPhotoURL, seed: account.userID ?? "you",
                             changePhoto: { changingPhoto = true },
                             save: { name in
                                 guard await account.setName(name) else { return false }
+                                // The line under the title said the group sees the photo.
+                                if NameStepWords.saysPhoto(room: room, photos: photos), let id = account.userID {
+                                    SharedStore.Context(accountID: id).photoTold = true
+                                }
                                 model.nameSaved()
                                 return true
                             })

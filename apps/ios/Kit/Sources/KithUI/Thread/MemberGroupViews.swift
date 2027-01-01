@@ -58,7 +58,8 @@ struct MemberPointerRow: View {
         } else if let note = MemberGroupLogic.note(for: entry, entries: model.chat(room), agents: agents, owner: model.groupOwner(room)) {
             GroupNoteLine(lead: note.lead, emphasis: note.waiting) {
                 if note.kind == .ownerAsk || note.kind == .answered, let agent = MemberGroupLogic.agent(named: entry.data.agent, in: agents) {
-                    PersonChatAgentFace(agent: agent.id, name: agent.name, size: 16, color: model.bots[agent.id]?.avatarColor ?? "")
+                    PersonChatAgentFace(agent: agent.id, name: agent.name, size: 16, source: model.agentLook(agent.id, in: room).source,
+                                        color: model.agentLook(agent.id, in: room).color)
                 }
             }
         }
@@ -76,13 +77,13 @@ struct MemberAskCard: View {
         let question = FeedAskCards.question(for: ask, bot: nil, bots: [:])
         let inRoom = MemberGroupLogic.agent(named: ask.data.agent, in: model.groupAgents(ask.botId))
         let agent = inRoom?.name ?? question?.agent ?? ask.data.agent ?? "The agent"
-        HStack(alignment: .top, spacing: 10) {
-            PersonChatAgentFace(agent: inRoom?.id ?? agent, name: agent, size: 30, color: model.bots[inRoom?.id ?? ""]?.avatarColor ?? "")
+        // No face inside: the card sits in the agent's column, beside its face and name.
+        HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(question?.title ?? "").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(answered ? "\(agent) · answered" : "\(agent) asks you")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .accessibilityLabel("\(agent) asks you: \(question?.title ?? "")")
+                if answered { Text("\(agent) · answered").font(.system(size: 12)).foregroundStyle(Palette.muted) }
                 if let question, !answered {
                     QuestionAnswerButtons(options: question.options, answering: model.answering[ask.id], quiet: Palette.bubbleUser) { option in
                         model.answerRoomAsk(ask, option: option)
@@ -96,7 +97,6 @@ struct MemberAskCard: View {
         .padding(12)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .contain)
-        .padding(.top, 8)
     }
 }
 
@@ -111,7 +111,10 @@ struct MemberAgentLabel: View {
         let agent = model.groupAgents(room).first { $0.id == agentId }
         let owner = model.groupOwner(room)
         HStack(spacing: 8) {
-            PersonChatAgentFace(agent: agentId ?? "", name: agent?.name ?? model.authorName(agentId), size: 24, color: model.bots[agentId ?? ""]?.avatarColor ?? "")
+            PersonChatAgentFace(agent: agentId ?? "", name: agent?.name ?? model.authorName(agentId), size: 24,
+                                source: model.agentLook(agentId ?? "", in: room).source, color: model.agentLook(agentId ?? "", in: room).color)
+                // A look that arrives later replaces the guess at once.
+                .transaction { $0.animation = nil }
             if let agent, !agent.isMine {
                 Button { sheet = agent } label: {
                     (Text(agent.name).foregroundColor(Palette.ink) + Text(" \u{00B7} \(InviteeCrew.possessive(owner))").foregroundColor(Palette.muted))

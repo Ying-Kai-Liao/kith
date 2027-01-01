@@ -19,6 +19,7 @@ import { UpdateButton, useUpdates } from '../UpdateButton'
 import { AccountDevices } from './ComputersView'
 import { SkyPatch } from '../../components/kith'
 import { MyBotsPage } from './BotGuestsView'
+import { NameCard } from './NameCard'
 import { ProfileImagePicker } from './ProfileImagePicker'
 import { SwitchAccountCard } from './SwitchAccountCard'
 import { KeysView } from './KeysView'
@@ -206,6 +207,7 @@ function AccountSettings() {
         )}
       </div>
       {account.errorMessage ? <Text as="div" size="caption" tone="attention">{account.errorMessage}</Text> : null}
+      <NameCard />
       {account.switchOffered ? (
         <SwitchAccountCard
           accounts={account.accounts}

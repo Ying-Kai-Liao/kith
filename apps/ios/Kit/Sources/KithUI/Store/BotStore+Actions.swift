@@ -330,10 +330,16 @@ extension BotStore {
         for scope in acks { markRead(scope.botId, thread: scope.thread) }
     }
 
+    /// Whether the chat (or a thread of it) is on screen now.
+    public func isReading(_ botId: String) -> Bool { readingViews.values.contains { $0.botId == botId } }
+
     /// The main chat on screen (or the thread on `thread`) is read; the host ignores it
     /// when nothing there is unread.
     public func markRead(_ botId: String, thread: String? = nil) {
-        if thread == nil, myRooms[botId] != nil { bots[botId]?.unread = 0 }
+        if thread == nil, myRooms[botId] != nil {
+            bots[botId]?.unread = 0
+            if bots[botId]?.unreadPeople != nil { bots[botId]?.unreadPeople = 0 }
+        }
         // Entry events may arrive before the roster's unread count. The host is
         // authoritative and treats a redundant scoped acknowledgement as a no-op.
         Task {
@@ -356,6 +362,7 @@ extension BotStore {
     public func markAllRead(_ botId: String) {
         guard (bots[botId]?.unread ?? 0) > 0 else { return }
         bots[botId]?.unread = 0
+        if bots[botId]?.unreadPeople != nil { bots[botId]?.unreadPeople = 0 }
         // In a person's room it moves only their own marker, and a host before this refuses: nothing to show.
         if myRooms[botId] != nil { markRead(botId); return }
         perform(replay: true) { try await $0.markRead(botId, all: true) }

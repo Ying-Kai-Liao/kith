@@ -4,7 +4,8 @@ import type { InvitePreviewResult } from '@shared/invite-preview'
 import { OWNER_LABEL, ownerName } from '@shared/person-name'
 import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
-import { GET_APP_URL, invitePageLink, itemTag, loadPreview, previewView, trustLine } from './invite-preview-logic'
+import { GET_APP_URL, groupSeesLine, invitePageLink, itemTag, loadPreview, previewView, trustLine } from './invite-preview-logic'
+import { photosOn } from '../lib/name-words'
 import { webSession } from './session'
 import './invite-preview.css'
 
@@ -63,6 +64,7 @@ export function InvitePreviewCard({ link, appLink, onContinue }: { link: InviteL
               </li>
             ))}
           </ul>
+          {view.preview.items.some((i) => i.kind === 'group') ? <p className="web-fine">{groupSeesLine(view.preview.items, photosOn(view.preview))}</p> : null}
           <p className="web-fine">{trustLine(ownerName(view.preview.ownerName) ?? OWNER_LABEL)}</p>
         </>
       ) : (

@@ -41,6 +41,7 @@ src/api/welcome_tests.rs	api::welcome_tests::
 src/api/guest_files_tests.rs	api::guest_files_tests::
 src/api/room_files_tests.rs	api::room_files_tests::
 src/api/upload_errors_tests.rs	api::upload_errors_tests::
+src/api/room_alert_tests.rs	api::room_alert_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
 src/api/room_names_tests.rs	api::room_names_tests::
 src/api/room_photo_tests.rs	api::room_photo_tests::
@@ -52,6 +53,7 @@ src/api/room_pointer_tests.rs	api::room_pointer_tests::
 src/api/room_withdraw_tests.rs	api::room_withdraw_tests::
 src/api/room_rename_tests.rs	api::room_rename_tests::
 src/api/room_send_tests.rs	api::room_send_tests::
+src/api/roles_props/own_chat.rs	api::roles_props::own_chat::
 src/api/roles_props/rooms.rs	api::roles_props::rooms::
 src/api/botguests_props.rs	api::botguests_props::
 src/api/contact_tests.rs	api::contact_tests::

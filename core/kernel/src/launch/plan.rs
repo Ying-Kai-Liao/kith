@@ -362,10 +362,18 @@ pub fn plan_in(
                     .collect()
             }
         };
+        // Anyone but the owner is named by the host alone (`prompt::PERSON_NAME_ENV`): the answer's name is what the
+        // owner typed for them.
+        let host_name = Value::from(get(&env, prompt::PERSON_NAME_ENV));
         let attrs: Vec<String> = ["person", "name", "lang", "tz"]
             .iter()
             .filter_map(|k| {
-                r.get(*k)
+                let given = if *k == "name" && !p_owner {
+                    Some(&host_name)
+                } else {
+                    r.get(*k)
+                };
+                given
                     .filter(|v| truthy(v))
                     .map(|v| format!("{k}=\"{}\"", clean(&pystr(v))))
             })

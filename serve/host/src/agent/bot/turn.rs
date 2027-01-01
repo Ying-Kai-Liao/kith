@@ -631,9 +631,11 @@ impl Actor {
             tag_context(&self.hub, &id, pct);
         }
         let mut files_only = false;
-        if final_text.is_none() {
-            final_text = self.files.summary.take();
-            files_only = final_text.is_some();
+        let mut said_entry = reply_entry.clone();
+        if final_text.is_none()
+            && let Some((entry, text)) = self.files.summary.take()
+        {
+            (said_entry, final_text, files_only) = (Some(entry), Some(text), true);
         }
         let stop_reason = match &done {
             Ok(v) => v["stopReason"].as_str().unwrap_or("end_turn").to_owned(),
@@ -715,7 +717,11 @@ impl Actor {
         self.complete_group(if stopped || failed || stop_reason != "end_turn" {
             Err(anyhow!("turn did not complete ({stop_reason})"))
         } else {
-            Ok(final_text.clone().map(|text| crate::chat::group::GroupReply { text, files_only }))
+            Ok(final_text.clone().zip(said_entry).map(|(text, entry)| crate::chat::group::GroupReply {
+                text,
+                files_only,
+                entry,
+            }))
         });
         // The reply of a run an @ started in a person chat goes there (`api::person_agents`): the model's own final text,
         // not a files summary, and only when the turn ended well.

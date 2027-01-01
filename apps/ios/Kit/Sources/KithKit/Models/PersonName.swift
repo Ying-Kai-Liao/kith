@@ -15,6 +15,15 @@ public enum PersonName {
     /// `name` inside a sentence, a button or a confirm: "Remove this person from Trip?".
     public static func mention(_ name: String) -> String { isName(name) ? name : "this person" }
 
+    /// `name` as a title or a label of a contact: "No name yet" for a stand-in.
+    public static func title(_ name: String) -> String { isName(name) ? name : noName }
+
+    /// The first name, for a header's row of names. A stand-in is left whole.
+    public static func first(_ name: String) -> String {
+        guard isName(name), name.lowercased() != "the owner", name.lowercased() != "this person" else { return name }
+        return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+    }
+
     /// `name` at the start of a sentence: "This person removed you". A real name is left as it is.
     public static func sentence(_ name: String) -> String { isName(name) && name != "this person" ? name : "This person" }
 
@@ -52,10 +61,16 @@ public enum NameStepWords {
     public static let field = "First and last name"
     public static let failed = "Couldn't save your name. Check your connection and try again."
 
-    public static func subtitle(owner: String?, room: String?) -> String {
-        let who = owner ?? "The owner"
-        return room.map { "\(who) and the others in \($0) see it next to your messages." } ?? "\(who) sees it next to your messages."
+    /// Who will see the name (and the photo): the group when it is known, else its owner, else whoever is chatted with.
+    /// `photos` is true only when the cloud and the computer both keep them: no photo is promised before that.
+    /// Photos show only in groups, so without a group there is none to mention.
+    public static func subtitle(owner: String?, room: String?, photos: Bool) -> String {
+        if let room { return "Everyone in \(room) sees \(saysPhoto(room: room, photos: photos) ? "your name and photo" : "your name")." }
+        return owner.map { "\($0) sees your name." } ?? "The people you chat with see your name."
     }
+
+    /// Whether that line promises a photo: saving under it counts as told (`SharedStore.Context.photoTold`).
+    public static func saysPhoto(room: String?, photos: Bool) -> Bool { room != nil && photos }
 
     public static func join(room: String?) -> String { room.map { "Join \($0)" } ?? "Join" }
 
