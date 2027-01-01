@@ -134,7 +134,8 @@ fn push(v: &mut Vec<String>, x: String) {
 }
 
 /// `folder/entry` to read back out of a refused folder, `folder` a real path. Not where a link is on the way: its target
-/// would be opened, and that may be a login refused elsewhere.
+/// would be opened, and that may be a login refused elsewhere. One that does not exist yet is kept: the box is built once
+/// for a process, and the folder may be made while it runs.
 fn read_back(read: &mut Vec<String>, folder: &Path, entry: &str) {
     let path = folder.join(entry);
     if realpath(&path) == path {
@@ -477,6 +478,8 @@ mod tests {
         }
         let in_kith: Vec<&String> = b.deny.iter().filter(|d| under(d, &k)).collect();
         assert_eq!(in_kith.len(), REFUSED.len() + COPIES.len(), "{in_kith:?}");
+        // Allowed before they exist: a running agent's box must already cover the first file sent over a channel.
+        assert!(!h.join(".kith/serve").exists());
         for x in OF_SERVE {
             readable(&b, &format!("{k}/serve/{x}"));
         }

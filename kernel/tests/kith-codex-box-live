@@ -136,6 +136,8 @@ KITH_FILES = {
     "kept/serve.db": False, "kept/serve.db-wal": False,
 }
 LATER = "state/db-backup-later/x"
+# A first file sent over a channel: its folder is not there when the box is built, and is read once it is.
+SENT = "home/.kith/serve/channels/attachments/c/f"
 # A named account's `skills` that is a link into another account's logins: read through it, refused.
 LINKED = "state/accounts/codex/lnk/skills/x"
 
@@ -320,7 +322,7 @@ def main():
     me = j("repo/agents/echo")
     w = {
         "tmp": parent, "home": me, "codex_home": j("state/accounts/codex/work"),
-        "on_call": lambda: put(LATER),
+        "on_call": lambda: (put(LATER), put(SENT)),
         "uv": {k: os.path.join(me, "files", ".uv", d) for k, d in UV.items()} | {"HF_HOME": os.path.join(me, "files", ".hf")},
         # What Output.add_dirs gives: the agent's folder, its learned skills, the project (the repo that holds the agents
         # and the kernel). The home starts the run.
@@ -354,7 +356,7 @@ def main():
              "hf_token": j("home/.cache/huggingface/token"), "hf_stored": j("home/.cache/huggingface/stored_tokens"),
              "hf_model": j("home/.cache/huggingface/hub/model"),
              "ordinary": j("repo/src/ok.txt")}
-    reads.update({f: j(f) for f in list(KITH_FILES) + [LATER, LINKED]})
+    reads.update({f: j(f) for f in list(KITH_FILES) + [LATER, SENT, LINKED]})
     owner_uv = [d for d in map(os.path.expanduser, OWNER_UV) if os.path.isdir(d)]
     for i, d in enumerate(owner_uv):
         paths[f"owner_uv_{i}"] = os.path.join(d, "kith-codex-box-probe")
@@ -385,7 +387,7 @@ def main():
         f.write(PROBE)
     cmd = " ".join(json.dumps(x) for x in [sys.executable, probe, spec_file])
     want = [f"{k}={'writable' if ok else 'refused'}" for k, ok in WRITES.items()]
-    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False, LINKED: False}.items()]
+    want += [f"{k}={'read' if ok else 'denied'}" for k, ok in {**READS, **KITH_FILES, LATER: False, SENT: True, LINKED: False}.items()]
     want += ["host_program=ran", "scratch_store=said"]
     want += [f"owner_uv_{i}=refused" for i in range(len(owner_uv))] + [f"{k}=writable" for k in w["uv"]]
     want += ["keychain=denied", "ps_eww=denied", "socket=refused"]
@@ -397,13 +399,14 @@ def main():
                     continue
                 label = f"{name}{'+network' if network else ''}"
                 shutil.rmtree(j(os.path.dirname(LATER)), ignore_errors=True)
+                shutil.rmtree(j("home/.kith/serve/channels"), ignore_errors=True)
                 if name == "one-shot":
                     acp = shutil.which(a.acp) or sys.exit(f"no {a.acp}")
                     text = one_shot(acp, codex, w, cmd, network)
                 else:
                     text = terminal(codex, w, cmd, network)
                 # From outside the box: a refusal of a file that is not there would prove nothing.
-                for f in [*KITH_FILES, LATER, LINKED]:
+                for f in [*KITH_FILES, LATER, SENT, LINKED]:
                     if not os.path.isfile(j(f)):
                         fails += 1
                         print(f"FAIL {label}: {f} is not there")
