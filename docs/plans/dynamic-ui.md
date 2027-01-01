@@ -1,6 +1,10 @@
 # Plan: dynamic project pages from templates
 
-Status: **approved** 2026-12-02 by Kai ("approve"). Still design only; code comes per phase.
+Status: **approved** 2026-12-02 by Kai ("approve"), **partly built** (checked against the code 2027-01-02). Built: P1, the
+blocks contract and its renderers, and P2, kinds and the owner's project page (#1568, #1569, #1577, #1580, #1581). Not built:
+P3 (a kind's `refresh` and `freshFor` are read and the page says "as of", but nothing refreshes a page by itself, and there is
+no ProjectPage.tla), P4 (`projectPage` is still owner-only) and P5 (no proposals; `kith page bind` applies directly).
+Section 2 and the unticked boxes in section 6 are as written on 2026-12-02.
 Drawn design: https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (source `~/Workspace/design/kith/dynamic-ui/gen2.py`).
 Inputs: the designer's templates and blocks (2026-12-02), the architect's templates placement (2026-12-02, code read at
 origin/main 7c2d16b47). This version replaces the first draft of #1520 (blocks agents compose per message, a personal

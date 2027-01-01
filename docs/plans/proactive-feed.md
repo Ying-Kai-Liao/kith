@@ -1,6 +1,6 @@
 # Proactive Feed
 
-Status: design agreed 2026-12-08, not built. Designer leads the UX (kith:designer); architect owns the host and core side (kith:architect). Published mock: https://claude.ai/artifact/AGwU6WWpdK5SJkzh8oQ8Bk
+Status: design agreed 2026-12-08, **partly built** (checked against the code 2027-01-02). Built: P0 blocks for the Feed (#1762), P1 a post's blocks and no-op re-posts (#1935), P2 an agent reads and ends its own topics (#1953), and the drawing part of P4 (#1930; weather, checklist and message blocks still show as plain text). Not built: ticks (P3), the New tag and the rest of P4, phone notifications for a topic (P1b), personal's brief (P5), watches (P6). Designer leads the UX (kith:designer); architect owns the host and core side (kith:architect). Published mock: https://claude.ai/artifact/AGwU6WWpdK5SJkzh8oQ8Bk
 
 Kai: "I hope the personal agent could be smart enough to push what should be in feed to me automatically. For example, the trip is on Wed, so tomorrow, I receive a feed about what to bring, weather in some UI in feed, a checklist, the current itinerary and what's still TBD, the Airbnb reply (if I wrote a message earlier)" and "which would make the agent feels active instead of passively waiting me to command."
 

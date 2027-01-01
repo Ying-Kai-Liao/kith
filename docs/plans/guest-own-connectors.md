@@ -1,11 +1,14 @@
 # Guest's own connectors: a shared agent using an invited person's own account
 
 Status: **accepted** (Kai, 2026-12-08: defaults). Proposed by architect, 2026-12-08, read at origin/main e50640f19. Model:
-`GuestAccounts.tla` passes, and its six broken variants fail (results in section 9). Nothing here is built yet. Kai's
-answers to the six decisions are in section 8.
+`GuestAccounts.tla` passes, and its six broken variants fail (results in section 9). Kai's answers to the six decisions
+are in section 8.
 
-Model and TLC results: section 9. The model files will move into verification/guest-accounts/ (a separate PR is adding
-them).
+**P1 to P4 are built** (2026-12-08: core #1802, launch #1805, host #1835, web and Mac #1868, iPhone #1869, remove and leave
+#1867), for one app: Google Drive, read-only (`read_only_scopes` in `serve/host/src/market/composio/guest.rs`). P5 is not
+built. Section 1 is how it was before.
+
+Model and TLC results: section 9. The model files are in verification/guest-accounts/.
 
 Goal: when Kai shares agent X with Ben, X can use **Ben's own** Google Drive (later any connector) in **Ben's runs
 only**. Kai's accounts never reach Ben's runs, Ben's account never reaches Kai's runs or anyone else's, and Ben can take

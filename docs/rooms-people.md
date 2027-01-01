@@ -18,9 +18,3 @@ To turn it back on: `sqlite3 ~/.kith/serve/serve.db "DELETE FROM kv WHERE k = 'r
   `PeopleView.tsx` and `RoomPeople.tsx`). People who are still in a room can't be seen or removed there until the setting is
   back on. Turn it on again to manage them. The iPhone app keeps the section while anyone still has an open stay in the room
   (`BotStore+RoomPeople.swift`), so people can still be seen and removed from it.
-
-## Known gaps
-
-- A Mac that has stepped its authority to the core (`kith migrate step authority`) has people in rooms off regardless of the
-  row, until `held_under` lands.
-- On such a stepped (switched) Mac, a person who was renamed is shut out of their rooms until the `held_under` fix lands.
