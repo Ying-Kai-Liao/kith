@@ -7,7 +7,7 @@ import Testing
 /// to be deleted, and a lost answer stays unsure until something shows the account is gone.
 @MainActor
 @Suite struct AccountDeletionFlowTests {
-    private final class Fake {
+    @MainActor private final class Fake {
         var answers: [Result<AccountDeleted, any Error>] = []
         var codes: [String?] = []
         var held = true
