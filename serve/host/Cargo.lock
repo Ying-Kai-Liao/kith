@@ -2213,6 +2213,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kith-browser"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kith-core"
 version = "0.1.0"
 dependencies = [
