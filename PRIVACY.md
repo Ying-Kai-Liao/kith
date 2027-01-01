@@ -99,17 +99,31 @@ D1, Durable Objects) and signs you in with [Clerk](https://clerk.com), using Goo
   (`serve/cloud/src/relay.ts`).
 - **Remote screen sessions** connect through Cloudflare's TURN service (`serve/cloud/src/routes/host.ts`).
 
-**Deleting your account.** The apps don't have a button for this yet. When an account is deleted in Clerk, the cloud
-(`serve/cloud/src/routes/webhooks.ts`):
+**Deleting your account.** In an up-to-date app: on iPhone, You, then Delete account; on a Mac, Settings, then
+Account. (`kith account delete` only says this; it deletes nothing.) If you can't use either, open an issue or ask the
+person who runs your Kith.
 
-- revokes its devices, grants, memberships and invites, and ends its contacts;
-- releases its computers;
+When you delete your account, the cloud (`serve/cloud/src/routes/delete-account.ts`, `account-end.ts`):
+
+- deletes your sign-in at Clerk;
+- deletes your name, email address and photo;
+- revokes your devices, access grants, memberships and invites, and ends your contacts;
+- releases your computers, so the people and bots you invited can no longer reach them;
 - marks the account as deleted.
 
-**The account record (your user ID and dates) is kept.** Once the cloud runs the update that added this, deleting an
-account also deletes your name, email address and photo. If your account was deleted before that update, your name and
-email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your
-Kith.
+If you signed in with Apple, the app also asks Apple to end that link. When that doesn't work, it tells you how to
+remove Kith in your iPhone's Settings.
+
+**What stays:**
+
+- **In the cloud:** the account record (your user ID and dates), and the records of your computers, devices,
+  memberships and contacts, marked as removed. They include the names of your computers and devices.
+- **On your own Mac:** your agents, their chats and your files.
+- **With other people:** messages you sent stay for the people who got them. People who linked Telegram, Discord or
+  Slack to your agents can still use them there until you remove them on your Mac.
+
+If your account was deleted before the cloud learned to remove them, your name and email address may still be stored.
+To have anything that is left removed, open an issue or ask the person who runs your Kith.
 
 ## Push notifications
 

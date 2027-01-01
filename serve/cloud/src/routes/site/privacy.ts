@@ -97,8 +97,10 @@ export const PAGE: SitePage = {
 <p>How sharing works is on the <a href="/sharing">sharing page</a>.</p>
 
 <h2 id="delete">Deleting your account</h2>
-<p>The apps don't have a button for this yet. When an account is deleted in Clerk, the cloud revokes its devices, grants, memberships and invites, releases its computers, and marks the account as deleted.</p>
-<p><strong>The account record (your user ID and dates) is kept.</strong> Once the cloud runs the update that added this, deleting an account also deletes your name, email address and photo. If your account was deleted before that update, your name and email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your Kith.</p>
+<p>In an up-to-date app: on iPhone, You, then Delete account; on a Mac, Settings, then Account. If you can't use either, open an issue or ask the person who runs your Kith.</p>
+<p>The cloud deletes your sign-in, name, email address and photo, revokes your devices, access grants, memberships and invites, ends your contacts, releases your computers and marks the account as deleted. If you signed in with Apple, the app also asks Apple to end that link, and when that doesn't work it tells you how to remove Kith in your iPhone's Settings.</p>
+<p><strong>What stays.</strong> The cloud keeps the account record (your user ID and dates) and the records of your computers, devices, memberships and contacts, marked as removed, with the names of your computers and devices. Your agents, their chats and your files stay on your own Mac. Messages you sent stay for the people who got them. People who linked Telegram, Discord or Slack to your agents can still use them there until you remove them on your Mac.</p>
+<p>If your account was deleted before the cloud learned to remove them, your name and email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your Kith.</p>
 
 <h2 id="questions">Questions</h2>
 <p>Open an issue on <a href="${REPO}/issues">GitHub</a>. For anything sensitive, use the private report described on the <a href="/security">security page</a>.</p>

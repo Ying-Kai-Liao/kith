@@ -76,7 +76,6 @@ export const PAGE: SitePage = {
   <li><strong>Backups are unencrypted.</strong> <code>kith-state</code> commits your state and your agents' memory, with databases as SQL dumps, to private GitHub repositories that it creates. Anyone with access to those repositories can read them.</li>
   <li><strong>Webhooks wait in the cloud unencrypted.</strong> While the Mac is offline, the cloud holds a webhook's body and its forwarded headers, <code>Authorization</code> included, for up to 72 hours. Hook keys are stored as given, not hashed.</li>
   <li><strong>In the Mac app, <code>safeStorage</code> can fall back to a plain file.</strong> When the system can't encrypt, the device key seed and the account token are written to a mode 0600 file instead. The iPhone's device keys are in the Keychain, not the Secure Enclave.</li>
-  <li><strong>Accounts can't be deleted from the apps</strong> yet. See <a href="/privacy#delete">privacy</a>.</li>
 </ul>
 <div class="note"><b>The full text.</b> <a href="${DOC}">SECURITY.md</a> is the authoritative version. If this page and that file differ, the file is right.</div>
 `,

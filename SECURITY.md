@@ -94,4 +94,3 @@ These apply to 0.1. Most are planned work; they're listed here so you can judge 
 - **In the Mac app, `safeStorage` can fall back to a plain file.** When the system can't encrypt, the device key
   seed and the account token are written to a mode 0600 file instead (`apps/desktop/src/main/cloud.ts`,
   `apps/desktop/src/main/account.ts`). The iPhone's device keys are in the Keychain, not the Secure Enclave.
-- **Accounts can't be deleted from the apps** yet ([PRIVACY.md](PRIVACY.md)).
