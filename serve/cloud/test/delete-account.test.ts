@@ -94,6 +94,28 @@ describe("deleting your account", () => {
     expect(asked).toEqual([u.userId]);
   });
 
+  it("names what the question needs: my computers, who shares with me, who I let in", async () => {
+    const [u, sharer, guest, paused] = [await owner(), await owner(), await newUser(), await newUser()];
+    await env.DB.prepare("UPDATE accounts SET name = 'Rowan Pike' WHERE user_id = ?").bind(sharer.userId).run();
+    await env.DB.prepare("UPDATE accounts SET name = 'Ines Duarte' WHERE user_id = ?").bind(guest.userId).run();
+    const member = async (computer: string, userId: string, revoked: number | null) => {
+      const id = `${computer}_${userId}`;
+      await env.DB.prepare("INSERT INTO invites(invite_id, computer_id, token_hash, expires_at, created_at) VALUES (?, ?, 'h', 1, 1)").bind(id, computer).run();
+      await env.DB.prepare("INSERT INTO memberships(membership_id, computer_id, user_id, invite_id, created_at, revoked_at) VALUES (?, ?, ?, ?, 1, ?)")
+        .bind(id, computer, userId, id, revoked)
+        .run();
+    };
+    await member(sharer.host.cid, u.userId, null);
+    await member(u.host.cid, guest.userId, null);
+    await member(u.host.cid, paused.userId, 2); // cut already, so loses nothing
+    const name = (await env.DB.prepare("SELECT name FROM computers WHERE id = ?").bind(u.host.cid).first<{ name: string }>())!.name;
+
+    const r = await call("GET", "/v1/me/delete", { token: u.token });
+    expect(r.body).toEqual({ macs: [name], sharers: [{ userId: sharer.userId, name: "Rowan Pike" }], people: [{ userId: guest.userId, name: "Ines Duarte" }], bots: [] });
+    expect((await call("GET", "/v1/me/delete", { token: await clerkToken(u.userId, { azp: "https://web.test" }) })).status).toBe(403);
+    expect((await call("GET", "/v1/me/delete", {})).status).toBe(401);
+  });
+
   it("deletes only the caller's own account, from an app, with a live session", async () => {
     const [u, other] = [await owner(), await owner()];
     expect((await del(u, { userId: other.userId })).status).toBe(403);
