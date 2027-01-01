@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b";
+pub const CONTRACT_SHA256: &str = "cf6a459c8e468f4ac1dffb32537b57c24d8541807cf5773801ba0b61969da314";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -470,6 +470,24 @@ pub struct Me {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub created_at: i64,
+}
+
+/// Body of POST /v1/me/delete. userId is the account the app asked about; it must be the session's own. appleCode is a fresh Sign in with Apple authorization code, from an iPhone whose account signs in with Apple.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteAccount {
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple_code: Option<String>,
+}
+
+/// The account is gone, now or already. appleLeft true: it signed in with Apple and that link wasn't ended, so the app says how to remove it in the iPhone's Settings; null when it was deleted before this request.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDeleted {
+    pub deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple_left: Option<bool>,
 }
 
 /// Body of POST /v1/devices. boxKey (X25519, base64url) and boxSig (the device key's Ed25519 signature over 'kith/pc-box/v1' + userId + boxKey, base64url) are set once: they make the device a recipient of person chats. Absent from an app that predates them.
@@ -1257,6 +1275,7 @@ pub mod path {
     pub const OAUTH_KITH_CALLBACK: &str = "/v1/oauth/callback/kith";
     pub const OAUTH_KITH_DEV_CALLBACK: &str = "/v1/oauth/callback/kith-dev";
     pub const ME: &str = "/v1/me";
+    pub const DELETE_ME: &str = "/v1/me/delete";
     pub const REGISTER_DEVICE: &str = "/v1/devices";
     pub const PUT_PUSH_TICKET: &str = "/v1/devices/push-ticket";
     pub const LIST_DEVICES: &str = "/v1/devices";
@@ -1445,6 +1464,7 @@ pub enum ErrorCode {
     Full,
     Internal,
     ScreenRelayUnavailable,
+    DeleteUnsure,
     /// A code this version doesn't know.
     Unknown,
 }
@@ -1482,6 +1502,7 @@ impl ErrorCode {
             "full" => Self::Full,
             "internal" => Self::Internal,
             "screenRelayUnavailable" => Self::ScreenRelayUnavailable,
+            "deleteUnsure" => Self::DeleteUnsure,
             _ => Self::Unknown,
         }
     }
@@ -1518,6 +1539,7 @@ impl ErrorCode {
             Self::Full => "full",
             Self::Internal => "internal",
             Self::ScreenRelayUnavailable => "screenRelayUnavailable",
+            Self::DeleteUnsure => "deleteUnsure",
             Self::Unknown => "unknown",
         }
     }
@@ -1535,6 +1557,7 @@ impl ErrorCode {
             Self::RateLimited | Self::Full => Some(429),
             Self::Internal => Some(500),
             Self::ScreenRelayUnavailable => Some(503),
+            Self::DeleteUnsure => Some(504),
             Self::Unknown => None,
         }
     }
@@ -1547,6 +1570,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "OkAnswer" => serde_json::from_value::<OkAnswer>(value).map(drop),
         "Health" => serde_json::from_value::<Health>(value).map(drop),
         "Me" => serde_json::from_value::<Me>(value).map(drop),
+        "DeleteAccount" => serde_json::from_value::<DeleteAccount>(value).map(drop),
+        "AccountDeleted" => serde_json::from_value::<AccountDeleted>(value).map(drop),
         "RegisterDevice" => serde_json::from_value::<RegisterDevice>(value).map(drop),
         "RegisteredDevice" => serde_json::from_value::<RegisteredDevice>(value).map(drop),
         "DeviceRegistered" => serde_json::from_value::<DeviceRegistered>(value).map(drop),
