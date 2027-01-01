@@ -27,12 +27,18 @@ final class AccountSession {
         let signIn: String?
     }
 
-    var userID: String? { clerk?.session?.status == .active ? clerk?.user?.id : nil }
+    /// Accounts deleted from this phone: never signed in again, whatever the sign-in service still lists.
+    private var forgotten: Set<String> = []
+
+    var userID: String? {
+        guard clerk?.session?.status == .active, let id = clerk?.user?.id, !forgotten.contains(id) else { return nil }
+        return id
+    }
     var accounts: [Account] {
         var seen = Set<String>()
         return (clerk?.auth.sessions ?? []).compactMap { session in
             guard session.status == .active, session.expireAt > .now,
-                  let user = session.user, seen.insert(user.id).inserted else { return nil }
+                  let user = session.user, !forgotten.contains(user.id), seen.insert(user.id).inserted else { return nil }
             return Account(id: user.id, sessionID: session.id,
                            email: user.primaryEmailAddress?.emailAddress ?? "Kith account",
                            avatarURL: URL(string: user.imageUrl).flatMap { $0.scheme == "https" ? $0 : nil },
@@ -237,6 +243,29 @@ final class AccountSession {
         defer { isBusy = false }
         for session in clerk.auth.sessions {
             try? await clerk.auth.signOut(sessionId: session.id)
+        }
+    }
+
+    var signsInWithApple: Bool { clerk?.user?.externalAccounts.contains { $0.provider.lowercased().hasSuffix("apple") } == true }
+
+    /// Reads the sign-in service again: false once it no longer lists the account. A read that fails leaves it listed.
+    func holds(_ userID: String) async -> Bool {
+        guard let clerk else { return true }
+        _ = try? await clerk.refreshClient()
+        return clerk.auth.sessions.contains { $0.user?.id == userID && ($0.status == .active || $0.status == .expired) }
+    }
+
+    /// Drops an account that was just deleted. Its sessions end by themselves, so unlike a sign-out this can't fail.
+    /// Another account held here takes over.
+    func forget(_ userID: String) async {
+        forgotten.insert(userID)
+        guard let clerk else { return }
+        if let session = clerk.auth.sessions.first(where: { $0.user?.id == userID }) {
+            try? await clerk.auth.signOut(sessionId: session.id)
+        }
+        _ = try? await clerk.refreshClient()
+        if self.userID == nil, let next = accounts.first {
+            try? await clerk.auth.setActive(sessionId: next.sessionID)
         }
     }
 

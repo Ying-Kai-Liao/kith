@@ -113,7 +113,7 @@ private struct DialogCard: View {
     }
 }
 
-private struct DialogButtonStyle: ButtonStyle {
+struct DialogButtonStyle: ButtonStyle {
     let destructive: Bool
     let prominent: Bool
 

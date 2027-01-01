@@ -1,3 +1,4 @@
+import AuthenticationServices
 import KithKit
 import KithUI
 import Observation
@@ -167,9 +168,21 @@ struct YouView: View {
             }
 
             if account.isSignedIn || demoSignedIn {
-                PageEndButton("Sign out", role: .destructive,
-                              confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
-                    Task { await app.signOut() }
+                VStack(spacing: 8) {
+                    PageEndButton("Sign out", role: .destructive,
+                                  confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
+                        Task { await app.signOut() }
+                    }
+                    if offersDelete {
+                        Button {
+                            Task { await app.askToDeleteAccount() }
+                        } label: {
+                            Text("Delete account").font(.subheadline.weight(.medium)).foregroundStyle(Palette.danger)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .disabled(account.isBusy)
             }
@@ -189,6 +202,17 @@ struct YouView: View {
         .hidesSystemNavigationBar()
         .task(id: loadKey) { await load() }
         .task(id: account.isSignedIn) { await loadDevices() }
+        .task(id: account.userID) {
+            guard let cloud = app.cloud else { return }
+            await app.deletion.check(cloud: cloud.baseURL.absoluteString) { try await cloud.deletePreview() }
+        }
+        .kithOverlay(isPresented: Binding(
+            get: { app.deletion.phase != nil && app.deletion.userID == account.userID },
+            // After the account is gone the root shows the result, so tearing this page down must not clear it.
+            set: { if !$0, app.deletion.userID == account.userID { app.deletion.close() } }
+        )) { close in
+            DeleteAccountLayer(close: close)
+        }
         .task(id: ownedStore?.computer.id) {
             guard ownerThings, let store = ownedStore else { return }
             let people = PeopleStore(store: store)
@@ -487,6 +511,12 @@ struct YouView: View {
         #endif
     }
 
+    /// Only a cloud that answered it can delete accounts gets the row.
+    private var offersDelete: Bool {
+        guard let cloud = app.cloud else { return false }
+        return app.deletion.offering.contains(cloud.baseURL.absoluteString)
+    }
+
     /// The demo has no account, so its screenshots show the Sign out button anyway.
     private var demoSignedIn: Bool {
         #if DEBUG
@@ -508,6 +538,36 @@ struct YouView: View {
     private func loadDevices() async {
         guard account.isSignedIn, let cloud = app.cloud else { return }
         if let list = try? await cloud.devices() { deviceCount = list.filter { $0.revoked != true }.count }
+    }
+}
+
+/// The delete card over You, with Apple's own sheet for an account that signs in with Apple.
+private struct DeleteAccountLayer: View {
+    let close: () -> Void
+    @Environment(AppStore.self) private var app
+    @Environment(AccountSession.self) private var account
+    @Environment(\.authorizationController) private var authorization
+
+    var body: some View {
+        if let phase = app.deletion.phase {
+            DeleteAccountCard(phase: phase, delete: { Task { await app.deletion.delete(apple: appleProof) } }, close: close)
+        }
+    }
+
+    /// A fresh code from Apple, which the cloud uses to end Sign in with Apple. A phone that can't ask goes on without
+    /// one, and the result then says how to remove Kith in Settings.
+    private func appleProof() async -> AppleProof {
+        guard account.signsInWithApple else { return .none }
+        do {
+            let result = try await authorization.performRequest(ASAuthorizationAppleIDProvider().createRequest())
+            guard case .appleID(let credential) = result,
+                  let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else { return .none }
+            return .code(code)
+        } catch let error as ASAuthorizationError where error.code == .canceled {
+            return .cancelled
+        } catch {
+            return .none
+        }
     }
 }
 

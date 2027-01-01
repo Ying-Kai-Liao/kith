@@ -78,6 +78,22 @@ public struct CloudClient: Sendable {
         try await send("DELETE", CloudPath.revokeDevice(deviceId))
     }
 
+    /// What the delete question names. A cloud that can't delete accounts answers not found.
+    public func deletePreview() async throws -> DeletePreview {
+        try await request("GET", CloudPath.deletePreview)
+    }
+
+    /// Deletes the account `userId`, which must be the session's own. Throws `DeleteNotSent` when there is no session to
+    /// send it with.
+    public func deleteMe(userId: String, appleCode: String?) async throws -> AccountDeleted {
+        do {
+            _ = try await token()
+        } catch {
+            throw DeleteNotSent(error)
+        }
+        return try await request("POST", CloudPath.deleteMe, body: DeleteAccount(userId: userId, appleCode: appleCode))
+    }
+
     // MARK: computers
 
     /// With a device identity, each computer says whether this device has access.

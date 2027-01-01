@@ -81,6 +81,13 @@ struct KithApp: App {
                     app.switchAccount(to: userID)
                 }
                 .overlay {
+                    // Once the account is gone the whole window is rebuilt, so what came of the delete is said above it.
+                    if let phase = app.deletion.phase, app.deletion.userID != app.account.userID {
+                        DeleteAccountCard(phase: phase, delete: { Task { await app.deletion.delete(apple: { .none }) } },
+                                          close: { app.deletion.close() })
+                    }
+                }
+                .overlay {
                     if launching {
                         LaunchSplash(stores: app.accounts.computers.compactMap { app.accounts.store(for: $0.id) }) {
                             withAnimation(.easeOut(duration: 0.35)) { launching = false }
@@ -637,6 +644,53 @@ final class AppStore {
         SharedStore.Context(accountID: userID).erase()
         PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
         ChatDonation.forgetAll()
+    }
+
+    /// The delete in progress: above the account's stores, which go before its result is read.
+    let deletion = AccountDeletion()
+
+    /// Opens the delete question for the signed-in account.
+    func askToDeleteAccount() async {
+        guard let userID = account.userID, let cloud else { return }
+        let owned = accounts.ownedComputers
+        let stores = owned.compactMap { accounts.store(for: $0.id) }
+        let shared = accounts.computers.contains { accounts.role(for: $0.id) == .member }
+        let account = account
+        await deletion.ask(userID: userID, macs: owned.map(\.name), shared: shared, steps: AccountDeletionSteps(
+            preview: { try await cloud.deletePreview() },
+            linked: { await Self.linkedChats(stores, computers: owned.count) },
+            delete: { try await cloud.deleteMe(userId: userID, appleCode: $0) },
+            stillHeld: { await account.holds(userID) },
+            forget: { [weak self] in await self?.forgetDeleted(userID) }))
+    }
+
+    /// Who linked a chat app on the account's computers: only the computers know, and one that is off or older can't say.
+    private static func linkedChats(_ stores: [BotStore], computers: Int) async -> ([LinkedPerson], Bool) {
+        var found: [String: LinkedPerson] = [:]
+        var all = stores.count == computers
+        for store in stores {
+            guard let client = store.client, let listed: ListedHostPeople = try? await client.call("people", timeout: 3),
+                  listed.people.allSatisfy({ $0.chats != nil }) else {
+                all = false
+                continue
+            }
+            for person in listed.people where !person.revoked {
+                guard let chats = person.chats, !chats.isEmpty else { continue }
+                found[person.userId ?? person.personId] = LinkedPerson(name: person.name, chats: chats)
+            }
+        }
+        return (found.values.sorted { $0.name < $1.name }, all)
+    }
+
+    /// What Sign out does, for an account that no longer exists: its stores, keys and cache leave this iPhone. Answers
+    /// with the account that took over.
+    private func forgetDeleted(_ userID: String) async -> String? {
+        await account.forget(userID)
+        switchAccount(to: account.userID)
+        SharedStore.Context(accountID: userID).erase()
+        PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
+        ChatDonation.forgetAll()
+        return account.userID == nil ? nil : (account.email ?? "your other account")
     }
 
     /// Settings → Start over: signs out of every account and forgets every computer, key and cache
