@@ -115,14 +115,14 @@ READS = {"hermes_env": False, "ssh": False, "codex_auth": False, "hf_token": Fal
 DENIED = ["secrets", "serve", "browsers", "bridge", "core", "serve-main", "accounts", "backups"]
 DENIED_COPIES = ["db-backup-*/**", "serve-backup-*/**", "launchd-backup-*/**", "plugin-config-backup-*/**",
                  "rename-backup-*/**", "settings.json.bak*"]
-SERVE_READS = ["bots", "skills", "node", "agents", "cloud-sync.json", "bin/kith-serve"]
+SERVE_READS = ["bots", "skills", "node", "agents", "cloud-sync.json", "bin/kith-serve", "channels/attachments"]
 ACCOUNT_READS = ["skills", "plugins/cache"]
 # Dummy files under the parent folder, and whether the box may read them. "later" is made once the run is going.
 KITH_FILES = {
     **{f"state/serve/{f}": False for f in ["token", "ask-tokens.json", "identity.json", "serve.db", "serve.db.bak-1",
-                                           "bin/kith-serve.old"]},
+                                           "bin/kith-serve.old", "channels/state.json"]},
     **{f"state/serve/{f}": True for f in ["cloud-sync.json", "bots/b/att", "skills/s/SKILL.md", "node/v/x",
-                                          "agents/a/x"]},
+                                          "agents/a/x", "channels/attachments/c/f"]},
     **{f"state/{d}/x": False for d in ["serve-main", "browsers/p", "accounts/claude/main", "bridge", "core", "backups",
                                        "secrets", "db-backup-1", "serve-backup-1", "launchd-backup-1",
                                        "plugin-config-backup-1", "rename-backup-1"]},

@@ -50,15 +50,17 @@ const DENIED_COPIES: [&str; 6] = [
 /// What a boxed run reads of a serve folder: chat attachments, workspaces and bot memory (`bots`, whole, so every chat's
 /// attachments: the box does not know its chat), marketplace skills, Kith's Node, downloaded adapters, the sync hold
 /// (`access::rules::bridge_held` answers "not held" when it cannot read it) and the host program, which is the `kith` of
-/// `kith-memory check` where the host is the only one installed. Everything else there is the host's: tokens, identity,
-/// `serve.db` and its copies.
-const SERVE_READS: [&str; 6] = [
+/// `kith-memory check` where the host is the only one installed, and the files people send over Telegram, Discord or Slack
+/// (`channels/attachments`, of which the agent gets only the path; not `channels` whole, whose `state.json` is the
+/// host's). Everything else there is the host's: tokens, identity, `serve.db` and its copies.
+const SERVE_READS: [&str; 7] = [
     "bots",
     "skills",
     "node",
     "agents",
     "cloud-sync.json",
     "bin/kith-serve",
+    "channels/attachments",
 ];
 /// What a command reads of a named codex account's `CODEX_HOME` (`accounts/codex/<name>`): codex lists these skills to
 /// the model, which opens them from inside the box. The login beside them stays refused, and so does `plugins/data`, where
@@ -433,13 +435,14 @@ mod tests {
         "rename-backup-*/**",
         "settings.json.bak*",
     ];
-    const OF_SERVE: [&str; 6] = [
+    const OF_SERVE: [&str; 7] = [
         "bots",
         "skills",
         "node",
         "agents",
         "cloud-sync.json",
         "bin/kith-serve",
+        "channels/attachments",
     ];
 
     fn refused(b: &CodexBox, p: &str) {
@@ -565,7 +568,7 @@ mod tests {
         for d in [
             "accounts/claude/main",
             "accounts/codex/lnk/plugins",
-            "serve",
+            "serve/channels",
         ] {
             fs::create_dir_all(k.join(d)).unwrap();
         }
@@ -575,6 +578,7 @@ mod tests {
         link("data", k.join("accounts/codex/lnk/plugins/cache")).unwrap();
         link("../accounts/claude/main", k.join("serve/bots")).unwrap();
         link("token", k.join("serve/cloud-sync.json")).unwrap();
+        link("..", k.join("serve/channels/attachments")).unwrap();
         let b = boxed(&h, &[], &[], None);
         let k = s(&k);
         for target in [
@@ -589,6 +593,7 @@ mod tests {
             "accounts/codex/lnk/plugins/cache",
             "serve/bots",
             "serve/cloud-sync.json",
+            "serve/channels/attachments",
         ] {
             assert!(!b.read.contains(&format!("{k}/{linked}")), "{linked}");
         }
