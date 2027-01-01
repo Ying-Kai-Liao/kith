@@ -14,7 +14,7 @@ use crate::chat::names;
 use crate::chat::{invite_rooms, room_people};
 use crate::hub::Hub;
 use crate::remote::{account, cloud, crypto};
-use crate::store::{Invite, InviteMade, MADE_HERE, PersonRow, now_ms};
+use crate::store::{Invite, InviteMade, MADE_HERE, PersonRow, Store, now_ms};
 use anyhow::{Context, Result, anyhow, bail};
 use kith_wire::cloud::{ContactChange, CreateInvite, PersonRevoke, PersonRevokeMode, PersonRevoked, path};
 use serde_json::{Value, json};
@@ -978,22 +978,15 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
         // Known only by a chat handle: the cloud knows nothing of them, so the owner's other computers hear it over Mac link.
         crate::remote::handle_revokes::owner_change(hub, &bin, &who, revoke).await
     } else {
-        local_revoke(hub, &bin, id, revoke).await
+        let maker = match &owner {
+            _ if !everywhere => Some(MADE_HERE),
+            cloud::CloudOwner::Account(owner) => Some(owner.as_str()),
+            // The next pull names the owner and lists the pause.
+            _ => None,
+        };
+        flip_here(hub, &bin, id, revoke, Some(Paused { account: &who.kith, maker })).await
     }
     .map_err(|e| unfinished(id, revoke, &e))?;
-    if !who.kith.is_empty() {
-        let kept = match (revoke, everywhere, &owner) {
-            (false, ..) => hub.store.pause_lifted(&who.kith),
-            (true, false, _) => hub.store.pause_made(&who.kith, MADE_HERE),
-            (true, true, cloud::CloudOwner::Account(owner)) => hub.store.pause_made(&who.kith, owner),
-            // The next pull names the owner and lists the pause.
-            (true, true, _) => Ok(()),
-        };
-        // A miss only keeps someone paused until the next undo here; the change itself is made.
-        if let Err(e) = kept {
-            tracing::warn!(error = format!("{e:#}"), person = id, "couldn't keep who paused a person");
-        }
-    }
     // false: auth.json has it but the core's copy missed it (or may have); the owner runs it again once the core is up.
     let mut out = json!({"revoked": revoke, "everywhere": everywhere, "coreUpdated": core_updated});
     // The core took the revoke but could not finish stopping their runs: said to the owner, not only logged.
@@ -1094,9 +1087,17 @@ pub(super) async fn lift_other_pauses(hub: &Arc<Hub>, user: &str) -> Result<()> 
     let bin = auth_bin().await?;
     let people = crate::remote::members::auth_people(&bin).await?;
     if let Some(p) = people.iter().find(|p| p.kith == user && p.revoked_at.is_some() && !p.owner) {
-        local_revoke(hub, &bin, &p.id, false).await.map_err(|e| unfinished(&p.id, false, &e))?;
+        let paused = Paused { account: user, maker: None };
+        flip_here(hub, &bin, &p.id, false, Some(paused)).await.map_err(|e| unfinished(&p.id, false, &e))?;
+        return Ok(());
     }
-    hub.store.pause_lifted(user)
+    // Nobody to give back. Read again under the lock: a pull may have paused them since, and that pause keeps its row.
+    let w = AUTH_WRITES.lock().await;
+    let people = crate::remote::members::auth_people(&bin).await?;
+    if people.iter().any(|p| p.kith == user && p.revoked_at.is_some()) {
+        return Ok(());
+    }
+    hub.store.pause_lifted(&w, user)
 }
 
 /// What the owner reads when the record of who is who can't be read at all: nothing was changed, and what to do. The
@@ -1134,8 +1135,37 @@ fn unfinished(id: &str, revoke: bool, e: &anyhow::Error) -> anyhow::Error {
 /// True when the core's copy of the person took the change too; false when kith-auth warned that it didn't (logged here).
 /// The second is what a switched core said it could not finish of the revoke order (`revokePending`), for the owner.
 pub(crate) async fn local_revoke(hub: &Hub, bin: &Path, id: &str, revoke: bool) -> Result<(bool, Option<String>)> {
+    flip_here(hub, bin, id, revoke, None).await
+}
+
+/// The Kith account of the person a press pauses or gives back, and whose pause it is (`store::pause_makers`; None: not
+/// known yet). An undo takes every maker's row.
+struct Paused<'a> {
+    account: &'a str,
+    maker: Option<&'a str>,
+}
+
+impl Paused<'_> {
+    fn keep(&self, store: &Store, auth_writes: &tokio::sync::MutexGuard<'_, ()>, revoke: bool) -> Result<()> {
+        match self.maker {
+            _ if !revoke => store.pause_lifted(auth_writes, self.account),
+            Some(maker) => store.pause_made(self.account, maker),
+            None => Ok(()),
+        }
+    }
+}
+
+/// [`local_revoke`], and who made the pause in the flip's own hold: a pull that pauses the person right after an undo
+/// writes its row after this one took them, never before (model `OwnerChange`, row split-rows).
+async fn flip_here(
+    hub: &Hub,
+    bin: &Path,
+    id: &str,
+    revoke: bool,
+    paused: Option<Paused<'_>>,
+) -> Result<(bool, Option<String>)> {
     let (core_updated, pending) = {
-        let _w = AUTH_WRITES.lock().await;
+        let w = AUTH_WRITES.lock().await;
         let said = super::authority::run_auth_noted(
             bin,
             &["person", id, if revoke { "--revoke" } else { "--unrevoke" }, "--local"],
@@ -1154,6 +1184,10 @@ pub(crate) async fn local_revoke(hub: &Hub, bin: &Path, id: &str, revoke: bool) 
             }
         };
         account::note_stderr(id, &said);
+        // A miss only keeps someone paused until the next undo here; the change itself is made.
+        if let Some(Err(e)) = paused.map(|p| p.keep(&hub.store, &w, revoke)) {
+            tracing::warn!(error = format!("{e:#}"), person = id, "couldn't keep who paused a person");
+        }
         if revoke {
             crate::remote::core_revokes::set_aside_held(hub, id).await;
         } else {

@@ -178,3 +178,45 @@ async fn an_upgrade_keeps_the_pinned_owner_as_the_maker_of_the_pauses_it_listed(
     drop(Store::open(&db).unwrap());
     assert_eq!(r.hub.store.pause_makers("user_sam").unwrap(), Vec::<String>::new());
 }
+
+/// An undo pressed while a pull that read the cloud before it is at work. The undo's hold is played here, so the order is
+/// forced: the pull writes its row, the undo gives sam back and takes the rows, and the pull pauses sam again.
+#[tokio::test]
+async fn an_undo_that_crosses_a_pull_leaves_nobody_paused_for_good() {
+    let r = paused().await;
+    let w = super::people::AUTH_WRITES.lock().await;
+    r.auth(&["person", "sam", "--unrevoke", "--local"]);
+    r.hub.store.pause_lifted(&w, "user_sam").unwrap();
+    let late = tokio::spawn({
+        let (hub, bin) = (r.hub.clone(), r.bin.clone());
+        let by = members::By { owner: KAI, held: false };
+        async move { members::apply_revoked(&hub, Some(&bin), Some(&["user_sam".to_owned()]), by).await.map(|o| o.cut) }
+    });
+    while r.hub.store.pause_makers("user_sam").unwrap().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    r.hub.store.pause_lifted(&w, "user_sam").unwrap();
+    drop(w);
+    assert_eq!(late.await.unwrap().unwrap(), ["sam"], "the late pull paused sam again");
+    assert_eq!(r.hub.store.pause_makers("user_sam").unwrap(), ["user_owner"], "and says whose pause it is");
+    pull(&r, KAI, &[]).await;
+    assert!(r.allowed("sam", "house"), "the next pull reads the undo");
+}
+
+/// The other way round: a pause pressed here after a pull read the cloud keeps its row, so an undo from another Mac lifts it.
+#[tokio::test]
+async fn a_pull_that_missed_a_pause_pressed_here_leaves_its_maker() {
+    let r = paused().await;
+    members::forget_undone(&r.hub, &r.bin, "user_owner", &[]).await.unwrap();
+    assert_eq!(r.hub.store.pause_makers("user_sam").unwrap(), ["user_owner"]);
+    r.hub.store.pause_made("user_sam", "user_second").unwrap();
+    members::forget_undone(&r.hub, &r.bin, "user_second", &[]).await.unwrap();
+    assert_eq!(r.hub.store.pause_makers("user_sam").unwrap(), ["user_owner"], "another account's undone pause goes");
+    pull(&r, KAI, &[]).await;
+    assert!(r.allowed("sam", "house"));
+    assert_eq!(
+        r.hub.store.pause_makers("user_sam").unwrap(),
+        Vec::<String>::new(),
+        "the pause and its row go together"
+    );
+}

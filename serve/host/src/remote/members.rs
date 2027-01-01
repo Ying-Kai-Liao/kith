@@ -439,16 +439,26 @@ async fn apply_revoked_with(
             if revoked == p.revoked_at.is_some() || (narrow_only && !revoked) {
                 continue;
             }
-            if !revoked && !only_maker(&hub.store, &p.kith, by.owner)? {
-                continue;
-            }
             let flag = if revoked { "--revoke" } else { "--unrevoke" };
             // Each person is logged on their own (a pull can change several): a core that missed the change is said here,
             // once per person, because kith-auth exits 0 for it.
             let said = {
-                let _w = crate::api::people::AUTH_WRITES.lock().await;
+                let w = crate::api::people::AUTH_WRITES.lock().await;
+                // The maker's row moves in the flip's own hold: an undo pressed here since the cloud was read has taken the
+                // row written above, and a pause without one is never lifted by a later pull.
+                match by.owner {
+                    Some(owner) if revoked => {
+                        hub.store.pause_made(&p.kith, owner).context("couldn't keep who paused a person")?;
+                    }
+                    _ if !revoked && !only_maker(&hub.store, &p.kith, by.owner)? => continue,
+                    _ => {}
+                }
                 let said = crate::api::authority::run_auth_noted(bin, &["person", &p.id, flag, "--local"]).await;
                 if said.is_ok() {
+                    // A miss never stops the give-back below: the next pull takes the row (`forget_undone`).
+                    if !revoked && let Err(e) = hub.store.pause_lifted(&w, &p.kith) {
+                        tracing::warn!(error = format!("{e:#}"), person = p.id, "couldn't forget who paused a person");
+                    }
                     // The set-aside or the give-back in the flip's own hold: a give-back landing after a re-revoke would
                     // hand a revoked person their devices back (architect's RevokePark model).
                     if revoked {
@@ -476,11 +486,25 @@ async fn apply_revoked_with(
         }
         return Err(e);
     }
-    // After the give-backs, which read these rows.
     if let (Some(owner), false) = (by.owner, narrow_only) {
-        hub.store.pauses_are(owner, listed).context("couldn't keep who paused a person")?;
+        forget_undone(hub, bin, owner, listed).await.context("couldn't forget who paused a person")?;
     }
     Ok(out)
+}
+
+/// Takes `owner`'s rows of the accounts it doesn't list: someone another account also paused, or who isn't paused or
+/// isn't here. Read again under the lock: a pause pressed here since this pull read the cloud keeps its row.
+pub(crate) async fn forget_undone(hub: &Hub, bin: &Path, owner: &str, listed: &[String]) -> Result<()> {
+    if hub.store.pauses_undone(owner, listed)?.is_empty() {
+        return Ok(());
+    }
+    let w = crate::api::people::AUTH_WRITES.lock().await;
+    let people = auth_people(bin).await?;
+    for account in hub.store.pauses_undone(owner, listed)? {
+        let paused = people.iter().any(|p| p.kith == account && p.revoked_at.is_some());
+        hub.store.pause_undone(&w, &account, owner, paused)?;
+    }
+    Ok(())
 }
 
 /// Whether `owner`'s is the one pause of `account` that stands here, so its undo gives them back.
