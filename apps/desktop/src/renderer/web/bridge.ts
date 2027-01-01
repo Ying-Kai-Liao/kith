@@ -210,6 +210,8 @@ const bridge: KithBridge = {
     signOut,
     // The website holds one Clerk session; switching accounts is a desktop and iPhone feature.
     switchTo: async () => {},
+    // Accounts are deleted in the apps: the cloud takes no delete from a web page.
+    forget: async () => {},
     setProfileImage: (source) => account.setProfileImage(source),
     refresh: () => account.refresh(),
     setName: (name) => account.setName(name),

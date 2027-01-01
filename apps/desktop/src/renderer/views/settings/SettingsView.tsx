@@ -19,6 +19,7 @@ import { UpdateButton, useUpdates } from '../UpdateButton'
 import { AccountDevices } from './ComputersView'
 import { SkyPatch } from '../../components/kith'
 import { MyBotsPage } from './BotGuestsView'
+import { DeleteAccount } from './DeleteAccount'
 import { NameCard } from './NameCard'
 import { ProfileImagePicker } from './ProfileImagePicker'
 import { SwitchAccountCard } from './SwitchAccountCard'
@@ -219,6 +220,7 @@ function AccountSettings() {
         />
       ) : null}
       <AccountDevices owner={role === 'owner'} />
+      <DeleteAccount />
       <Sheet className="settings-sheet" open={picking && account.isSignedIn} onClose={() => setPicking(false)} width={420} dismissOnDim>
         <ProfileImagePicker onClose={() => setPicking(false)} />
       </Sheet>

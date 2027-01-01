@@ -48,6 +48,8 @@ export interface Person {
   devices: PersonDevice[]
   /** Bots this person invites start without waiting for the owner. */
   autoBots: boolean
+  /** The chat apps they linked (telegram, discord, slack). Absent from a host that doesn't say. */
+  chats?: string[]
   /** The owner revoked them; Restore access undoes it. False from a host that doesn't say. */
   revoked: boolean
 }
@@ -111,6 +113,7 @@ export function parsePeople(raw: unknown): Person[] {
       openInvites: num(r.openInvites) ?? 0,
       autoBots: r.autoBots === true,
       revoked: r.revoked === true,
+      ...(Array.isArray(r.chats) ? { chats: list(r.chats).map(str) } : {}),
       devices: list(r.devices).map((d) => {
         const x = rec(d)
         return { key: str(x.key), name: str(x.name) || null, platform: str(x.platform) || null, lastSeenAt: num(x.lastSeenAt), connected: x.connected === true }

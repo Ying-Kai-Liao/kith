@@ -216,6 +216,8 @@ export interface KithBridge {
     onChange(cb: (s: AccountState) => void): () => void
     signIn(provider: SignInProvider): Promise<void>
     signOut(): Promise<void>
+    /** Drops a deleted account from this computer; another held one takes over. */
+    forget(userId: string): Promise<void>
     /** Makes a held account the current one. A session that ran out signs in again. Failures arrive as `error` in the state. */
     switchTo(sessionId: string): Promise<void>
     /** Sets the Clerk profile image from bytes or an https URL. Resolves to a sentence to show when it failed, else null; the new image arrives through onChange. */
@@ -281,7 +283,7 @@ export interface KithBridge {
   }
   /** The Kith cloud's `/v1` API with the signed-in session (and the device key for `signed`). */
   cloud: {
-    request(method: string, path: string, body: unknown, signed: boolean): Promise<{ ok: true; value: unknown } | { ok: false; error: { status: number; code: string; message: string | null } }>
+    request(method: string, path: string, body: unknown, signed: boolean): Promise<CloudResult<unknown>>
     /** Accepts an invite with h1 = hex sha256 of its token (never the token itself). */
     acceptInvite(inviteId: string, h1: string): Promise<{ ok: true; value: unknown } | { ok: false; error: { status: number; code: string; message: string | null } }>
   }

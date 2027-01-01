@@ -121,6 +121,8 @@ const pages = [
   // Settings › Account › Your devices' Rename… dialog: the current name filled in; then a refused save, which keeps it open with the reason.
   { name: 'rename-computer', path: '/rename.html', widths: { wide: 720 }, prepare: (page) => page.waitForTimeout(400) },
   { name: 'rename-computer-error', path: '/rename.html?s=error', widths: { wide: 720 }, prepare: renameError },
+  // Settings › Account's Delete account card: an owner's question, the shortest one, the wait, and each result.
+  ...['owner', 'plain', 'busy', 'failed', 'unsure', 'done'].map((s) => ({ name: `delete-account-${s}`, path: `/delete-account.html?s=${s}`, widths: { wide: 720 }, prepare: (page) => page.waitForTimeout(400) })),
   // A group room's catch-up line: the offer (and 100+), writing, written, failed and the usage refusal.
   { name: 'catchup', path: '/catchup.html', widths: { wide: 760 } },
   { name: 'work', path: '/work.html', widths: { wide: 1280 } },

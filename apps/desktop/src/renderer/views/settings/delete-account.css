@@ -1,0 +1,46 @@
+.delete-account-button {
+  color: var(--danger);
+}
+/* The middle scrolls when the window is short; the title and buttons stay. */
+.delete-account-question {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  color: var(--text);
+}
+.delete-account-question section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.delete-account-question h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary);
+}
+.delete-account-question p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.delete-account-faces {
+  display: flex;
+  padding: 2px;
+}
+.delete-account-faces > * {
+  box-shadow: 0 0 0 2px var(--bubble-agent);
+}
+.delete-account-faces > * + * {
+  margin-left: -8px;
+}
+.delete-account-wait {
+  display: grid;
+  place-items: center;
+}
+.delete-account-wait circle {
+  stroke: var(--text);
+}

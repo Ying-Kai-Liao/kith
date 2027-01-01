@@ -6,6 +6,7 @@ import { app, ipcMain, safeStorage } from 'electron'
 import type { AccountService } from './account'
 import { isInviteProof } from '../shared/invite'
 import { signatureHeader as kithSig, type Signer } from '../shared/relay-core/crypto.ts'
+import { neverSent } from '../shared/delete-account.ts'
 import type { CloudFailure, CloudResult } from '../shared/relay'
 import { paths, type Requests } from '../shared/cloud-contract.gen.ts'
 
@@ -77,14 +78,14 @@ export function registerCloud(account: AccountService): CloudAccess {
   const send = async (method: string, path: string, body: unknown, signed: boolean): Promise<CloudResult<unknown>> => {
     const base = account.state.cloudURL
     const user = account.state.user
-    if (!base || !user) return { ok: false, error: { status: 0, code: 'signedOut', message: 'Sign in again to reach your account.' } satisfies CloudFailure }
+    if (!base || !user) return { ok: false, error: { status: 0, code: 'signedOut', message: 'Sign in again to reach your account.', unsent: true } satisfies CloudFailure }
     const url = new URL(path.replace(/^\//, ''), `${base}/`)
     const payload = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
     const headers: Record<string, string> = {}
     try {
       headers.Authorization = `Bearer ${await account.sessionToken()}`
     } catch (error) {
-      return { ok: false, error: { status: 401, code: 'signedOut', message: error instanceof Error ? error.message : 'Sign in again.' } }
+      return { ok: false, error: { status: 401, code: 'signedOut', message: error instanceof Error ? error.message : 'Sign in again.', unsent: true } }
     }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (signed) headers['Kith-Sig'] = await signatureHeader(await identity(user.userId), method, url, payload)
@@ -97,8 +98,8 @@ export function registerCloud(account: AccountService): CloudAccess {
         return { ok: false, error: { status: res.status, code: e.code ?? `http${res.status}`, message: e.message ?? null } }
       }
       return { ok: true, value: json }
-    } catch {
-      return { ok: false, error: { status: 0, code: 'unreachable', message: "Can't reach the Kith cloud. Check your connection." } }
+    } catch (error) {
+      return { ok: false, error: { status: 0, code: 'unreachable', message: "Can't reach the Kith cloud. Check your connection.", unsent: neverSent(error) } }
     }
   }
   ipcMain.handle('cloud:request', fromRenderer((_e, method: string, path: string, body: unknown, signed: boolean) => send(method, path, body, signed)))

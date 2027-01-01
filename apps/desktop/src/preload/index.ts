@@ -64,6 +64,7 @@ const bridge: KithBridge = {
     onChange: (cb) => listen('account:change', cb),
     signIn: (provider) => ipcRenderer.invoke('account:signIn', provider),
     signOut: () => ipcRenderer.invoke('account:signOut'),
+    forget: (userId) => ipcRenderer.invoke('account:forget', userId),
     switchTo: (sessionId) => ipcRenderer.invoke('account:switchTo', sessionId),
     setProfileImage: (source) => ipcRenderer.invoke('account:setProfileImage', source),
     refresh: () => ipcRenderer.invoke('account:refresh'),

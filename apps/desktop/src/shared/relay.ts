@@ -15,6 +15,8 @@ export interface CloudFailure {
   status: number
   code: string
   message: string | null
+  /** True when the request certainly never left this device. */
+  unsent?: boolean
 }
 
 export type CloudResult<T> = { ok: true; value: T } | { ok: false; error: CloudFailure }
