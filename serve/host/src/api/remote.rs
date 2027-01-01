@@ -1,7 +1,7 @@
 //! Phones and accounts: push/activity registration, pairing, devices, cloud access and claims.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
-use super::str_arg;
+use super::{UserError, str_arg};
 use crate::LockExt;
 use crate::hub::{BotStatus, Hub};
 use crate::remote::crypto;
@@ -180,7 +180,8 @@ async fn pairing(hub: &Arc<Hub>) -> Result<Value> {
     Ok(json!({"pairingUrl": url, "urls": urls, "expiresAt": issued.expires_at}))
 }
 
-/// Signs this computer into an account claim (§4.2 A) for the signed-in desktop app to complete.
+/// Signs this computer into an account claim (§4.2 A) for the signed-in desktop app to complete. `pressed`: a person asked
+/// for it. Without it the app joins by itself, which is refused here unless `owner::joins_by_itself`.
 async fn claim_sign(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let field = |k: &str| -> Result<&str> {
         let v = str_arg(b, k)?;
@@ -191,6 +192,18 @@ async fn claim_sign(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
         Ok(v)
     };
     let (claim_id, nonce, user_id) = (field("claimId")?, field("nonce")?, field("userId")?);
+    if b["pressed"] != true {
+        use crate::remote::{account, owner};
+        let known = owner::known(&hub.store, account::bin().await.as_deref()).await;
+        if !owner::joins_by_itself(&hub.store, user_id, known.as_deref()) {
+            return Err(UserError(
+                "This computer was in another account, so it doesn't join yours by itself. Use Add to account in \
+                 Settings > Computers."
+                    .into(),
+            )
+            .into());
+        }
+    }
     crate::remote::owner::signed_for(&hub.store, user_id)?;
     let computer_id = hub.identity.computer_id();
     let box_key = hub.identity.box_pub_b64();

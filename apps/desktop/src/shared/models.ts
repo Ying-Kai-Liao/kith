@@ -625,6 +625,8 @@ export interface CloudStatus {
   ownerChange?: { owner?: CloudOwner | null } | null
   /** `owner` is the cloud's first answer (this Mac knew no account of its own); shown until confirmed here. */
   ownerFromCloud?: boolean | null
+  /** The account that owns this computer or the last one that did; absent from an older host. */
+  lastOwner?: string | null
   lastError?: string | null
   approval?: AccountApproval | null
 }

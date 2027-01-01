@@ -165,6 +165,8 @@ pub struct CloudStatus {
     /// `owner` is the cloud's first answer: this Mac knew no owner account of its own when it was pinned. Shown
     /// until someone on this computer confirms it (`confirmOwner` with that account).
     pub owner_from_cloud: bool,
+    /// The account that owns this computer or the last one that did: another one joins only by a press (`claimSign`).
+    pub last_owner: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -618,6 +620,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         s.owner = owner;
         s.owner_change = change;
         s.owner_from_cloud = super::owner::from_cloud(&hub.store);
+        s.last_owner = super::owner::last_owner(&hub.store);
     });
     if let Some(works) = photos_work {
         hub.cloud.photos_work.store(works, Ordering::Relaxed);

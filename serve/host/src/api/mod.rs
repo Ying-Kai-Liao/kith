@@ -96,6 +96,10 @@ mod contact_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod owner_change_tests;
+// Unix-only like `contact_tests`, whose rig it shares.
+#[cfg(test)]
+#[cfg(unix)]
+mod owner_join_tests;
 #[cfg(test)]
 mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
