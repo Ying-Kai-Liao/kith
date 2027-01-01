@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b'
+export const CONTRACT_SHA256 = '524badb32085d858389ff9522ceb63a09eab3ee278649924455181af1f3cd06e'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -131,6 +131,32 @@ export interface Me {
   userId: string
   email?: string | null
   createdAt: number
+}
+
+/** Body of POST /v1/me/delete. userId is the account the app asked about; it must be the session's own. appleCode is a fresh Sign in with Apple authorization code, from an iPhone whose account signs in with Apple. */
+export interface DeleteAccount {
+  userId: string
+  appleCode?: string | null
+}
+
+/** The account is gone, now or already. appleLeft true: it signed in with Apple and that link wasn't ended, so the app says how to remove it in the iPhone's Settings; null when it was deleted before this request. */
+export interface AccountDeleted {
+  deleted: boolean
+  appleLeft?: boolean | null
+}
+
+/** Someone the delete question names. name is null when the cloud knows none. */
+export interface DeletePerson {
+  userId: string
+  name?: string | null
+}
+
+/** What deleting the caller's account ends, for the question before it. macs are the names of the account's computers, sharers the people whose agents it was given, people and bots (by name) those who can reach its computers now: a paused person already can't. An app offers Delete account only once its cloud has answered this. */
+export interface DeletePreview {
+  macs: string[]
+  sharers: DeletePerson[]
+  people: DeletePerson[]
+  bots: string[]
 }
 
 /** Body of POST /v1/devices. boxKey (X25519, base64url) and boxSig (the device key's Ed25519 signature over 'kith/pc-box/v1' + userId + boxKey, base64url) are set once: they make the device a recipient of person chats. Absent from an app that predates them. */
@@ -675,6 +701,10 @@ export interface Types {
   OkAnswer: OkAnswer
   Health: Health
   Me: Me
+  DeleteAccount: DeleteAccount
+  AccountDeleted: AccountDeleted
+  DeletePerson: DeletePerson
+  DeletePreview: DeletePreview
   RegisterDevice: RegisterDevice
   RegisteredDevice: RegisteredDevice
   DeviceRegistered: DeviceRegistered
@@ -774,6 +804,8 @@ export const ROUTES = {
   oauthKithCallback: { method: 'GET', path: 'v1/oauth/callback/kith', pattern: /^\/v1\/oauth\/callback\/kith$/, kind: 'redirect' },
   oauthKithDevCallback: { method: 'GET', path: 'v1/oauth/callback/kith-dev', pattern: /^\/v1\/oauth\/callback\/kith-dev$/, kind: 'redirect' },
   me: { method: 'GET', path: 'v1/me', pattern: /^\/v1\/me$/, kind: 'json', response: 'Me' },
+  deletePreview: { method: 'GET', path: 'v1/me/delete', pattern: /^\/v1\/me\/delete$/, kind: 'json', response: 'DeletePreview' },
+  deleteMe: { method: 'POST', path: 'v1/me/delete', pattern: /^\/v1\/me\/delete$/, kind: 'json', request: 'DeleteAccount', response: 'AccountDeleted' },
   registerDevice: { method: 'POST', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', request: 'RegisterDevice', response: 'DeviceRegistered' },
   putPushTicket: { method: 'PUT', path: 'v1/devices/push-ticket', pattern: /^\/v1\/devices\/push-ticket$/, kind: 'json', request: 'PushTicket', response: 'OkAnswer' },
   listDevices: { method: 'GET', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', response: 'DeviceList' },
@@ -856,6 +888,8 @@ export type RouteName = keyof typeof ROUTES
 export interface Responses {
   health: Health
   me: Me
+  deletePreview: DeletePreview
+  deleteMe: AccountDeleted
   registerDevice: DeviceRegistered
   putPushTicket: OkAnswer
   listDevices: DeviceList
@@ -920,6 +954,7 @@ export interface Responses {
 
 /** What each route with a body takes. */
 export interface Requests {
+  deleteMe: DeleteAccount
   registerDevice: RegisterDevice
   putPushTicket: PushTicket
   completeClaim: CompleteClaim
@@ -958,6 +993,8 @@ export const paths = {
   oauthKithCallback: () => `v1/oauth/callback/kith`,
   oauthKithDevCallback: () => `v1/oauth/callback/kith-dev`,
   me: () => `v1/me`,
+  deletePreview: () => `v1/me/delete`,
+  deleteMe: () => `v1/me/delete`,
   registerDevice: () => `v1/devices`,
   putPushTicket: () => `v1/devices/push-ticket`,
   listDevices: () => `v1/devices`,
@@ -1067,6 +1104,7 @@ export const ERROR_STATUS = {
   full: 429,
   internal: 500,
   screenRelayUnavailable: 503,
+  deleteUnsure: 504,
 } as const
 export type ErrorCode = keyof typeof ERROR_STATUS
 export const isErrorCode = (code: unknown): code is ErrorCode => typeof code === 'string' && Object.hasOwn(ERROR_STATUS, code)
@@ -1109,6 +1147,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     OkAnswer: { fields: { ok: 'bool' } },
     Health: { fields: { ok: 'bool', version: 'string' } },
     Me: { fields: { userId: 'string', email: 'string?', createdAt: 'int' } },
+    DeleteAccount: { fields: { userId: 'string', appleCode: 'string?' } },
+    AccountDeleted: { fields: { deleted: 'bool', appleLeft: 'bool?' } },
+    DeletePerson: { fields: { userId: 'string', name: 'string?' } },
+    DeletePreview: { fields: { macs: '[string]', sharers: '[DeletePerson]', people: '[DeletePerson]', bots: '[string]' } },
     RegisterDevice: { fields: { name: 'string', platform: 'DevicePlatform', boxKey: 'string?', boxSig: 'string?' } },
     RegisteredDevice: { fields: { deviceId: 'string', deviceKey: 'string', name: 'string', platform: 'string', createdAt: 'int' } },
     DeviceRegistered: { fields: { device: 'RegisteredDevice' } },

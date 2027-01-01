@@ -66,6 +66,16 @@ export class AccountSession extends Observable {
     await window.kith.account.signOut()
   }
 
+  /** Whether this computer holds the account, current or not. */
+  holds(userId: string) {
+    return this.user?.userId === userId || this.accounts.some((a) => a.userId === userId)
+  }
+
+  /** Drops a deleted account from this computer; another held one takes over. */
+  async forget(userId: string) {
+    await window.kith.account.forget(userId)
+  }
+
   /** The window follows through the account state: its computers and people reload for the new account. */
   async switchTo(sessionId: string) {
     await window.kith.account.switchTo(sessionId)

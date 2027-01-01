@@ -33,6 +33,8 @@ export class CloudError extends Error {
     readonly status: number,
     readonly code: string,
     message: string | null,
+    /** The request certainly never left this computer. */
+    readonly unsent = false,
   ) {
     super(
       code === 'requestExpired' ? 'The request expired. Ask again.'
@@ -59,7 +61,7 @@ export async function call<R extends RouteName>(route: R, args: Parameters<(type
   const r: { method: string; response?: keyof Types } = ROUTES[route]
   const path = (paths[route] as (...a: string[]) => string)(...args)
   const res = await window.kith.cloud.request(r.method, path, body, signed)
-  if (!res.ok) throw new CloudError(res.error.status, res.error.code, res.error.message)
+  if (!res.ok) throw new CloudError(res.error.status, res.error.code, res.error.message, res.error.unsent)
   return (r.response ? receive(r.response, res.value) : res.value) as Answer<R>
 }
 

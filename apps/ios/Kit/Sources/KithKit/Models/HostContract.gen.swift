@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "fef829ef88267c795cba7220498ec72433486be7c6f541e5aaae49f3615a6ef0"
+    public static let sha256 = "2265ab59aba5dc063837030a8742c89c6bb82874441adaea8b3924c5d8b8ac31"
 }
 
 extension HostContract {
@@ -2693,7 +2693,7 @@ extension HostContract {
         }
     }
 
-    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. sky is the colour of their drawn picture, 0 to 7, the same on every screen (MyRoomMember.sky); absent when this computer knows no account for them.
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. name is what the owner is shown: their account's name, else the one the owner typed, else "A guest". typedName is the typed one when the account's differs from it (absent or null otherwise). key is the word the room knows this person by (members[].key and a message's sender.person), given for everyone, so someone without a photo is drawn the same on the owner's screen as on a member's; a host from before photos leaves it out, as does one that can't read the person's ids. photo is present only when this computer holds their profile photo and they are not revoked: it is its hash, and roomPhoto with a room they sit in and key gives the bytes. sky is the colour of their drawn picture, 0 to 7, the same on every screen (MyRoomMember.sky); absent when this computer knows no account for them. chats are the chat apps they linked (telegram, discord, slack), where they keep the owner's agents whatever becomes of the owner's Kith account; a host from before this leaves it out.
     public struct ListedPerson: Codable, Hashable, Sendable {
         public var personId: String
         public var name: String
@@ -2714,8 +2714,9 @@ extension HostContract {
         public var key: String?
         public var photo: String?
         public var sky: Int64?
+        public var chats: [String]?
 
-        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil, typedName: String? = nil, key: String? = nil, photo: String? = nil, sky: Int64? = nil) {
+        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil, typedName: String? = nil, key: String? = nil, photo: String? = nil, sky: Int64? = nil, chats: [String]? = nil) {
             self.personId = personId
             self.name = name
             self.agents = agents
@@ -2735,6 +2736,7 @@ extension HostContract {
             self.key = key
             self.photo = photo
             self.sky = sky
+            self.chats = chats
         }
     }
 

@@ -94,6 +94,19 @@
     "OkAnswer": { "doc": "An answer that only says it worked.", "fields": { "ok": "bool" } },
     "Health": { "fields": { "ok": "bool", "version": "string" } },
     "Me": { "fields": { "userId": "string", "email": "string?", "createdAt": "int" } },
+    "DeleteAccount": {
+      "doc": "Body of POST /v1/me/delete. userId is the account the app asked about; it must be the session's own. appleCode is a fresh Sign in with Apple authorization code, from an iPhone whose account signs in with Apple.",
+      "fields": { "userId": "string", "appleCode": "string?" }
+    },
+    "AccountDeleted": {
+      "doc": "The account is gone, now or already. appleLeft true: it signed in with Apple and that link wasn't ended, so the app says how to remove it in the iPhone's Settings; null when it was deleted before this request.",
+      "fields": { "deleted": "bool", "appleLeft": "bool?" }
+    },
+    "DeletePerson": { "doc": "Someone the delete question names. name is null when the cloud knows none.", "fields": { "userId": "string", "name": "string?" } },
+    "DeletePreview": {
+      "doc": "What deleting the caller's account ends, for the question before it. macs are the names of the account's computers, sharers the people whose agents it was given, people and bots (by name) those who can reach its computers now: a paused person already can't. An app offers Delete account only once its cloud has answered this.",
+      "fields": { "macs": "[string]", "sharers": "[DeletePerson]", "people": "[DeletePerson]", "bots": "[string]" }
+    },
 
     "RegisterDevice": {
       "doc": "Body of POST /v1/devices. boxKey (X25519, base64url) and boxSig (the device key's Ed25519 signature over 'kith/pc-box/v1' + userId + boxKey, base64url) are set once: they make the device a recipient of person chats. Absent from an app that predates them.",
@@ -439,6 +452,11 @@
     "oauthKithCallback": { "method": "GET", "path": "v1/oauth/callback/kith", "auth": "none", "kind": "redirect" },
     "oauthKithDevCallback": { "method": "GET", "path": "v1/oauth/callback/kith-dev", "auth": "none", "kind": "redirect" },
     "me": { "method": "GET", "path": "v1/me", "auth": "user", "response": "Me" },
+    "deletePreview": { "method": "GET", "path": "v1/me/delete", "auth": "user", "response": "DeletePreview" },
+    "deleteMe": {
+      "doc": "Deletes the caller's own account: the login first, then everything the cloud holds of it. An error means nothing was deleted and the account still works, but for deleteUnsure and no answer at all: then it may already be gone. Asking again is always safe.",
+      "method": "POST", "path": "v1/me/delete", "auth": "user", "request": "DeleteAccount", "response": "AccountDeleted"
+    },
     "registerDevice": {
       "method": "POST", "path": "v1/devices", "auth": "user+sig", "request": "RegisterDevice", "response": "DeviceRegistered"
     },
@@ -666,7 +684,8 @@
       "rateLimited": 429,
       "full": 429,
       "internal": 500,
-      "screenRelayUnavailable": 503
+      "screenRelayUnavailable": 503,
+      "deleteUnsure": 504
     }
   }
 }

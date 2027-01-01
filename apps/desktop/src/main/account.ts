@@ -112,6 +112,7 @@ export class AccountService extends EventEmitter {
     ipcMain.handle('account:state', () => this.state)
     ipcMain.handle('account:signIn', (_e, provider: SignInProvider) => this.signIn(provider))
     ipcMain.handle('account:signOut', () => this.signOut())
+    ipcMain.handle('account:forget', fromRenderer((_e, userId: unknown) => (typeof userId === 'string' ? this.forget(userId) : undefined)))
     ipcMain.handle('account:switchTo', fromRenderer((_e, sessionId: unknown) => (typeof sessionId === 'string' ? this.switchTo(sessionId) : undefined)))
     ipcMain.handle('account:setProfileImage', fromRenderer((_e, source: ProfileImageSource) => this.setProfileImage(source)))
     ipcMain.handle('account:refresh', fromRenderer(() => this.refresh()))
@@ -330,6 +331,19 @@ export class AccountService extends EventEmitter {
     } finally {
       this.set({ busy: false })
     }
+  }
+
+  /**
+   * Drops an account that was just deleted. Clerk ends its sessions by itself, so unlike a sign-out this can't fail: what
+   * Clerk still lists, or can't be asked about, is dropped here.
+   */
+  async forget(userId: string) {
+    this.cachedToken = null
+    await this.refreshClient().catch(() => {})
+    const left = (this.client?.sessions ?? []).filter((s) => s.user?.id !== userId)
+    this.applyClient(this.client && { ...this.client, sessions: left })
+    const next = this.state.accounts.find((a) => !a.expired)
+    if (next) await this.touch(next.sessionId).catch(() => {})
   }
 
   /** Makes a held session the current one (Clerk's "touch") and reloads the client so the state follows. */

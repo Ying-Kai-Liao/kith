@@ -1,0 +1,7 @@
+{
+  "type": "AccountDeleted",
+  "body": {
+    "deleted": true,
+    "appleLeft": true
+  }
+}

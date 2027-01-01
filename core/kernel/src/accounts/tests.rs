@@ -1561,3 +1561,29 @@ fn the_default_login_serves_only_when_the_set_has_none_of_the_family() {
     assert!(p.all_out);
     assert_eq!(p.candidates, ["claude:main"]);
 }
+
+#[test]
+fn delete_only_says_where_the_kith_account_is_deleted() {
+    let h = Home::new("delete");
+    let work = h.account("claude", "work");
+    let fake = Fake::new();
+    let run = |args: &[&str]| {
+        run_account(
+            &h.ctx(&fake),
+            args.iter().map(|a| (*a).to_owned()).collect(),
+            &String::new,
+        )
+    };
+    let said = run(&["delete"]);
+    assert_eq!((said.code, said.stderr.as_str()), (0, ""));
+    assert_eq!(
+        said.stdout,
+        "To delete your Kith account, open Kith on your iPhone: You, Delete account. On a Mac: Settings, Account.\n"
+    );
+    assert!(
+        run(&["delete", "work"])
+            .stdout
+            .ends_with("kith account remove work\n")
+    );
+    assert!(work.is_dir() && !h.machine().join("settings.json").exists());
+}

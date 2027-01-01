@@ -69,6 +69,7 @@ describe("GET /privacy", () => {
     expect(html).toContain("for up to 72 hours");
     expect(html).toContain("deleted after 30 days");
     expect(html).toContain("The account record (your user ID and dates) is kept.");
+    expect(html).toContain("on iPhone, You, then Delete account; on a Mac, Settings, then Account.");
     expect(html).toContain("Anthropic, through Claude Code.");
     // PRIVACY.md names no policy for the other engines, so the page names none either.
     expect(html).not.toMatch(/Codex|\bpi\b/);
@@ -88,7 +89,8 @@ describe("GET /security", () => {
     expect(html).toContain("7FF80CDEC1769B21");
     expect(html).toContain("The Mac app is not signed or notarized");
     expect(html).toContain("Chats are stored unencrypted");
-    expect(html).toContain('href="/privacy#delete"');
+    // The apps delete accounts now, so that is no longer a known gap.
+    expect(html).not.toContain("deleted from the apps");
   });
 });
 

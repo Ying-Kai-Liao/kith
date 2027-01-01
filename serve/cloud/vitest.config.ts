@@ -26,6 +26,11 @@ export default defineConfig(async () => ({
           // Signs person-chat pushes to the (faked) relay; the test reads it back to check the signature.
           PUSH_SIGN_KEY: randomBytes(32).toString("base64url"),
           CLERK_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("base64")}`,
+          // A throwaway key for ending Sign in with Apple; Apple itself is faked.
+          APPLE_TEAM_ID: "TEAM",
+          APPLE_KEY_ID: "KEY",
+          APPLE_CLIENT_ID: "app.test",
+          APPLE_PRIVATE_KEY: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
         },
       },
     }),

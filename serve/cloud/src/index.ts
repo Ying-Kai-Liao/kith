@@ -40,6 +40,11 @@ export interface Env {
   CLERK_JWT_KEY?: string;
   CLERK_AUTHORIZED_PARTIES?: string;
   CLERK_WEBHOOK_SECRET?: string;
+  /** Ending Sign in with Apple for a deleted account (routes/apple.ts): the key's team, id and .p8 text, and the app's bundle ID. */
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string;
+  APPLE_CLIENT_ID?: string;
   /** Comma list of origins that host the web client: the only ones that get CORS, and the only ones a web socket may come from. */
   WEB_ORIGINS?: string;
   /** Where "Get Kith" sends an iPhone or iPad (routes/pages.ts iosUrl). Unset: the pages say it is by invitation. */
@@ -110,6 +115,8 @@ const handlers: Handlers = {
   acceptInvite: api.acceptInvite,
   invitePreview: api.invitePreview,
   listContacts: api.listContacts,
+  deletePreview: api.deletePreview,
+  deleteMe: api.deleteMe,
   getMyCode: api.getMyCode,
   resetMyCode: api.resetMyCode,
   lookupCode: api.lookupCode,
