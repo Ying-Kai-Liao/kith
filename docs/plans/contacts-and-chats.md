@@ -1,12 +1,12 @@
 # Plan: contacts and chats
 
-Status: **reviewed by architect 2026-12-28.** PR 1 is in progress, the rest is not started. The product choices at the
-end are open: Kai has not agreed to them. Written from the code at `50cbae0b7`; nothing here was tried on a device.
+Status: **reviewed by architect 2026-12-28.** PR 1 is done, the rest is not started. The product choices at the end are
+open: the owner has not agreed to them. Written from the code at `50cbae0b7`; nothing here was tried on a device.
 
-## Kai's words
+## The ask
 
-"Do you think we should eb clear about the entity room? or contact? like it should base on common chat app, add friends
-and so on, but with a feature to share agents, ro work with agent together, thats it"
+The owner asked for clear entities (is it a room or a contact?) on the model of a common chat app: add friends and so on,
+plus sharing agents and working with agents together, and nothing more.
 
 ## The model
 
@@ -35,18 +35,20 @@ its owner. The other person's agent is used in its own shared chat, never by an 
 
 1. **An @ can be sent and never answered, with nothing said.** `active()` in `person_agents.rs` needs the other person to
    hold a membership on *this* Mac. An invite makes one only on the inviter's Mac and a code makes none, so the @ is silent
-   for the person who was invited, and for both sides of a code contact until a shared agent is opened.
+   for the person who was invited and for both sides of a code contact. Opening a shared agent makes the membership only on
+   the sharer's Mac, so from then on the sharer's @ works; the person who opened it still gets nothing.
 2. **The @ can go to the wrong Mac.** With two Macs the phone takes the first that lists the contact, and every Mac lists
    every contact (`bindComputer` in `PersonChatScreen.swift`). The web app sends straight to the cloud, so an @ there never
    runs.
 3. **"The first contact who added me" stands in for "the owner of this Mac"** in `HomeTopBar`, `BotListView`, `YouView` and
-   `YouSharerPage`. With two such contacts the name can be wrong, and a Work row can open the wrong person's chat.
+   `YouSharerPage` (the last takes the one whose name matches, or the only one, not the first). With two such contacts the
+   name can be wrong, and a Work row can open the wrong person's chat.
 4. **Pins live in two places.** An agent's or room's pin is on the host and syncs. A person chat's is in one phone's storage.
-5. **The home list is two lists.** Unmatched chats are drawn above everything. PR 1 fixes this.
+5. **The home list was two lists.** Unmatched chats were drawn above everything. PR 1 fixed this.
 
 ## Changes, in order
 
-**PR 1, iOS, in progress.** One home list, sorted by last message. An unpinned chat leaves the top. The inviter's chat is
+**PR 1, iOS, done.** One home list, sorted by last message. An unpinned chat leaves the top. The inviter's chat is
 pinned by default only for an account with no computer.
 
 **PR 2a, iOS: ask who owns the Mac.** One lookup, used in the four files of item 3: the contact whose `directory.computers`
@@ -57,7 +59,7 @@ it through the share path (`shareAgent`). Tests: two contacts who both added me;
 **PR 2b, host then iOS: an @ runs, or says why not.** Needs choice 1.
 - Host (`person_agents.rs`, `person_chats.rs`): if choice 1 is yes, `active()` becomes "contact live, and this owner has not
   paused or removed the account", read from the cloud's list *and* local state, since the list lags a local pause. `reconcile`
-  and `post_reply` share `active()`; `other_name` needs a fallback. If no, the gate stays.
+  and `post_reply` share `active()`; with no membership `other_name` already says "the other person". If no, the gate stays.
 - Contract: `PersonChatSent` gains optional `notStarted: [{agent, reason}]`, reason `paused` or `notShared`, decided before
   the run is spawned. An old app ignores it; an old host omits it. Either can ship first.
 - iOS: the @ picker lists the agents of all my Macs, and the message goes through the Mac that holds the first one named. An
@@ -68,14 +70,14 @@ it through the share path (`shareAgent`). Tests: two contacts who both added me;
   code.
 
 **PR 3, cloud then apps: pins that follow the account.**
-- Migration 0020 (or the next free number): `contact_pins(contact_id, user_id, pinned INTEGER NOT NULL, updated_at, PRIMARY
+- Migration 0022 (or the next free number): `contact_pins(contact_id, user_id, pinned INTEGER NOT NULL, updated_at, PRIMARY
   KEY (contact_id, user_id))`. Unlike a mute, the row stores the choice: "unpinned" is not "never chose".
 - `POST v1/contacts/{contactId}/pin {pinned, ifUnset?}` returns `Contact`; it writes only the caller's row, 404 if not on the
   contact. `Contact` gains optional `pinned` (absent: no choice, so the default holds) and `createdAt` (for choice 4).
 - Cloud: `serve/contract/cloud/contract.json` and its generated files, `index.ts`, `routes/contacts.ts`, and the account
   deletion in `routes/webhooks.ts`. iOS: `CloudClient+Contacts`, `PersonChatStore`, `PersonChatLogic`, `InviteeCrew`,
   `BotListView`. Web: `sortRows`. The Mac app shows no person chats.
-- Carry-over: a phone sends its saved pins and unpins with `ifUnset`, so a late phone can't undo a newer choice, and drops
+- Carry-over: a phone sends its saved pins (saved since PR 1) and unpins with `ifUnset`, so a late phone can't undo a newer choice, and drops
   each only after success. Agent and room pins stay on the host. Pinned chats sit above pinned rooms, as PR 1 draws them.
 - Deploy the migration, then the cloud, then the apps. On an older cloud the call is a 404: the app keeps the pin locally.
 - Tests: the four mute tests in `contacts.test.ts`, explicit unpin against no choice, `ifUnset` losing to an existing choice.
@@ -90,7 +92,7 @@ it through the share path (`shareAgent`). Tests: two contacts who both added me;
 - Merging two accounts of the same human. Two accounts are two contacts.
 - Any change to what a grant allows. Access stays default-deny.
 
-## Open: only Kai can choose
+## Open: only the owner can choose (none agreed yet)
 
 1. open: may my agent answer in a chat with a friend I have shared nothing with? Default: yes, only when I @ it, starting at
    Ask level; the friend gets no access. If no: the app says "Share it first".
