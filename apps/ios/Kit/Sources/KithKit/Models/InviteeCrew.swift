@@ -42,13 +42,28 @@ public enum InviteeCrew {
         (ownsComputer && peopleAvailable) || hasInviterChat
     }
 
-    /// Whether a contact's chat is pinned. The one who invited you is pinned until you unpin them; the choice is kept,
-    /// so they are never pinned again behind your back. Anyone else is pinned only when `byDefault` says so.
-    public static func isPinned(contactId: String, byDefault: Bool, unpinned: Set<String>) -> Bool {
-        byDefault && !unpinned.contains(contactId)
+    /// The one who invited you starts pinned only when you own no computer: then they are your way into Kith, while
+    /// an owner has agents and rooms of their own to keep on top.
+    public static func pinnedByDefault(invitedMe: Bool, ownsComputer: Bool) -> Bool { invitedMe && !ownsComputer }
+
+    /// Whether a contact's chat is pinned. What you chose wins over `byDefault` and is kept, so an unpinned chat is
+    /// never pinned again behind your back.
+    public static func isPinned(contactId: String, byDefault: Bool, pinned: Set<String>, unpinned: Set<String>) -> Bool {
+        pinned.contains(contactId) || (byDefault && !unpinned.contains(contactId))
     }
 
-    /// `unpinned` kept as a comma-separated string in the app's settings.
+    /// Records a Pin or Unpin, leaving the id in exactly one of the two sets.
+    public static func setPinned(_ on: Bool, contactId: String, pinned: inout Set<String>, unpinned: inout Set<String>) {
+        if on {
+            pinned.insert(contactId)
+            unpinned.remove(contactId)
+        } else {
+            unpinned.insert(contactId)
+            pinned.remove(contactId)
+        }
+    }
+
+    /// The pinned and unpinned ids, each kept as a comma-separated string in the app's settings.
     public static func parse(_ stored: String) -> Set<String> { Set(stored.split(separator: ",").map(String.init)) }
     public static func store(_ ids: Set<String>) -> String { ids.sorted().joined(separator: ",") }
 }

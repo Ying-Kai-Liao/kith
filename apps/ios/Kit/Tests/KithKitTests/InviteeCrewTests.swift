@@ -34,10 +34,30 @@ import Testing
     #expect(!InviteeCrew.showsPeopleChip(ownsComputer: true, peopleAvailable: false, hasInviterChat: false))
 }
 
-@Test func theInviterIsPinnedUntilUnpinnedAndStaysUnpinned() {
-    var unpinned = InviteeCrew.parse("")
-    #expect(InviteeCrew.isPinned(contactId: "c1", byDefault: true, unpinned: unpinned))
-    unpinned.insert("c1")
-    #expect(!InviteeCrew.isPinned(contactId: "c1", byDefault: true, unpinned: InviteeCrew.parse(InviteeCrew.store(unpinned))))
-    #expect(!InviteeCrew.isPinned(contactId: "c2", byDefault: false, unpinned: []))
+private func pinned(_ id: String, invitedMe: Bool = true, ownsComputer: Bool = false,
+                    yes: Set<String> = [], no: Set<String> = []) -> Bool {
+    InviteeCrew.isPinned(contactId: id, byDefault: InviteeCrew.pinnedByDefault(invitedMe: invitedMe, ownsComputer: ownsComputer),
+                         pinned: yes, unpinned: no)
+}
+
+@Test func theInviterIsPinnedByDefaultOnlyForSomeoneWithNoComputer() {
+    #expect(pinned("c1"))
+    #expect(!pinned("c1", ownsComputer: true))
+    #expect(!pinned("c2", invitedMe: false))
+}
+
+@Test func aSavedUnpinStaysAndAnOwnersPinHolds() {
+    // What an older build saved.
+    #expect(!pinned("c1", no: InviteeCrew.parse("c1")))
+    #expect(pinned("c1", ownsComputer: true, yes: ["c1"]))
+    #expect(pinned("c1", yes: ["c1"], no: ["c1"]))
+}
+
+@Test func pinAndUnpinLeaveTheIdInOneSet() {
+    var yes: Set<String> = [], no: Set<String> = ["c1"]
+    for on in [true, false, true] {
+        InviteeCrew.setPinned(on, contactId: "c1", pinned: &yes, unpinned: &no)
+        #expect(yes.contains("c1") == on && no.contains("c1") == !on)
+        #expect(pinned("c1", yes: InviteeCrew.parse(InviteeCrew.store(yes)), no: InviteeCrew.parse(InviteeCrew.store(no))) == on)
+    }
 }

@@ -246,6 +246,16 @@ private final class FakeHost: GroupRoutinesHost, @unchecked Sendable {
     #expect(store.routines.map(\.id) == ["here"])
 }
 
+@Test func theLeadAnAgentHoldsIsNotTakenBackByATap() {
+    let lead = GroupRole(id: "lead", name: "Lead", holder: "bot-a", reserved: true)
+    #expect(!lead.canToggle(for: "bot-a"))
+    // Another agent's page takes it over, and a lead nobody has can be given.
+    #expect(lead.canToggle(for: "bot-b"))
+    #expect(GroupRole(id: "lead", name: "Lead", holder: nil, reserved: true).canToggle(for: "bot-a"))
+    // Any other role it holds is taken back as before.
+    #expect(GroupRole(id: "reporter", name: "Reporter", holder: "bot-a", reserved: false).canToggle(for: "bot-a"))
+}
+
 // MARK: changing roles and routines
 
 @Test @MainActor func aRoleChangeRendersFromTheAnswer() async throws {

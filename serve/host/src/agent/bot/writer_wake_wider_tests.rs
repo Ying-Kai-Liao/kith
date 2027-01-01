@@ -236,6 +236,11 @@ async fn a_wake_refused_as_wider_is_final(person: Option<&'static str>, carries:
             assert!(e.data["waitsFor"].is_null(), "{}", e.data);
         }
     };
+    if let Some(id) = &message {
+        // The host says the refusal first and cancels the message after it.
+        let cancelled = |r: &Rig| r.hub.store.entry(id).is_some_and(|e| e.data["status"] == "cancelled");
+        rig.until("the message cancelled", cancelled).await;
+    }
     not_sent(&rig);
     if case == Case::UnderTheClaim {
         // The core keeps the request with the run that ran and settles it as answered at its next tick

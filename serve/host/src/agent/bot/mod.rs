@@ -21,6 +21,7 @@
 #[cfg(test)]
 #[cfg(unix)]
 mod background_env_tests;
+mod box_notice;
 mod call_model;
 mod compaction;
 #[cfg(test)]
@@ -267,7 +268,7 @@ fn new_actor(
         seg: Seg::None,
         tools: HashMap::new(),
         mcp_calls: HashMap::new(),
-        box_noted: None,
+        box_noted: box_notice::Noted::default(),
         plan_entry: None,
         plan_card: None,
         last_text: None,
@@ -491,8 +492,8 @@ struct Actor {
     /// `toolCallId` -> the MCP server of each tool call reported (`rawInput.server`, codex-acp): its permission ask
     /// carries the call's id and no input. Ids are unique, so stale ones are harmless; `note_mcp_call` bounds it.
     mcp_calls: HashMap<String, String>,
-    /// The turn that already told the chat a box kept a command inside the agent's folders (once per turn).
-    box_noted: Option<i64>,
+    /// The box refusals the chat has been told of this turn.
+    box_noted: box_notice::Noted,
     plan_entry: Option<String>,
     /// The Plan card (a notice) drawn from `plan_entry`, rewritten with each plan update.
     plan_card: Option<String>,

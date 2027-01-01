@@ -88,6 +88,11 @@ def thread_info(thread, session=None):
     run = kith_accounts.session_run(thread) or (kith_accounts.session_run(session) if session else None)
     if run and run['agent'] != 'scratch':
         fail(f'that thread belongs to {run["agent"]}, not scratch')
+    # Said once: without it a refused store looks like a thread with no summary and an engine with no levels.
+    unread = kith_trajectory.store_unread()
+    if unread:
+        print(f'kith scratch: the host\'s store could not be read ({unread}), so this thread\'s summary and the engine\'s '
+              'effort levels are missing', file=sys.stderr)
     summary = summary_of(thread)
     # A run with no host (another Kith home) reads no store: the refusals below would claim what it cannot know.
     why = None if run else kith_trajectory.no_store()
@@ -101,7 +106,7 @@ def thread_info(thread, session=None):
         fail(f'that thread is not known to be scratch\'s (no run of scratch is recorded under "{thread}")')
     run = run or {}
     return {'thread': thread, 'agent': 'scratch', 'harness': run.get('harness'), 'model': run.get('model'),
-            'effort': run.get('effort'), 'summary': summary}
+            'effort': run.get('effort'), 'summary': summary, **({'store_not_read': unread} if unread else {})}
 
 
 def describe(summary):
@@ -163,7 +168,7 @@ def keep(argv):
     not_carried = None
     if effort and effort not in EFFORTS and (harness == 'claude' or effort not in engine_levels().get(harness, ())):
         not_carried = f'effort {effort} was not carried: {harness} is not known to have it, so {name} uses the default'
-        why = kith_trajectory.no_store()
+        why = kith_trajectory.no_store() or info.get('store_not_read')
         if why:
             not_carried += f' (the host\'s levels were not read: {why})'
         effort = None
@@ -192,6 +197,8 @@ def keep(argv):
         out['effort'] = effort
     if not_carried:
         out['effort_not_carried'] = not_carried
+    if 'store_not_read' in info:
+        out['store_not_read'] = info['store_not_read']
     if as_json:
         print(json.dumps(out))
     else:

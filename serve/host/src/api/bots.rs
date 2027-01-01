@@ -616,8 +616,11 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let bot = e.data["author"].as_str().unwrap_or(&e.bot_id);
             // In an invited person's chat only what the card offered can be picked, by anyone (the owner included).
             let invitee_chat = hub.store.bot(bot).ok().flatten().is_some_and(|r| r.config.person.is_some());
-            // A person answering a card in the owner's chat (a room's question to them) is held to what it offered too.
-            if (invitee_chat || b["asPerson"].is_string())
+            // A person answering a card in the owner's chat (a room's question to them) is held to what it offered too,
+            // and so is the owner while the card is open; a closed one falls through and answers `closed`.
+            if (invitee_chat
+                || b["asPerson"].is_string()
+                || hub.store.card_by_entry(entry_id).is_some_and(|c| c.state.open()))
                 && option_id.as_deref().is_some_and(|o| !super::roles::offered(&e.data, o))
             {
                 bail!("That isn't one of the choices on this request.");
