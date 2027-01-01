@@ -82,6 +82,29 @@ import Testing
         #expect(fake.forgot == 1)
     }
 
+    @Test func aLostAnswerIsRememberedAfterTheCardClosesAndTheAppRestarts() async {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let fake = Fake()
+        let offline = DeleteNotSent(URLError(.notConnectedToInternet))
+        fake.answers = [.failure(URLError(.timedOut)), .failure(offline), .failure(offline), .failure(offline)]
+        func tryAgain(_ model: AccountDeletion, _ userID: String) async -> AccountDeletion.Phase? {
+            await model.ask(userID: userID, macs: [], shared: false, steps: fake.steps)
+            await model.delete(apple: { .none })
+            defer { model.close() }
+            return model.phase
+        }
+        let unsure = AccountDeletion.Phase.unsure(DeleteOutcome.unsure.words(macs: [], left: nil))
+        let model = AccountDeletion(defaults: defaults)
+        let first = await tryAgain(model, "user_1")
+        let reopened = await tryAgain(model, "user_1")
+        let restarted = AccountDeletion(defaults: defaults)
+        let afterRestart = await tryAgain(restarted, "user_1")
+        #expect([first, reopened, afterRestart] == [unsure, unsure, unsure])
+        // Another account's delete never left the phone, and says so.
+        let other = await tryAgain(restarted, "user_2")
+        #expect(other == .failed(DeleteOutcome.failed(offline: true).words(macs: [], left: nil)))
+    }
+
     @Test func aCloudWithoutTheRouteOffersNoRow() async {
         let model = AccountDeletion(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         await model.check(cloud: "https://old.example") { throw CloudError(status: 404, code: "notFound") }

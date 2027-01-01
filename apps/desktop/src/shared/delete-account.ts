@@ -72,6 +72,8 @@ export function deleteWords(preview: DeletePreview | null, known: DeleteFallback
 
 export type DeleteOutcome = { kind: 'deleted'; appleLeft: boolean } | { kind: 'failed'; offline: boolean } | { kind: 'unsure' }
 
+export type DeleteAnswer = { ok: true; appleLeft: boolean | null } | { ok: false; error: CloudFailure }
+
 /** The cloud's own refusals, all from before the login goes. Any other error answer (a proxy's, a crash) proves nothing. */
 const REFUSED = ['badRequest', 'unauthenticated', 'forbidden', 'notFound', 'rateLimited', 'internal']
 
@@ -79,13 +81,32 @@ const REFUSED = ['badRequest', 'unauthenticated', 'forbidden', 'notFound', 'rate
  * What the answer to a delete means. "Failed" promises the account still works, so it is said only when the request never
  * left or the cloud itself refused it, and never again after a try whose answer was lost: that one may have landed.
  */
-export function deleteOutcome(res: { ok: true; appleLeft: boolean | null } | { ok: false; error: CloudFailure }, unsureBefore: boolean): DeleteOutcome {
+export function deleteOutcome(res: DeleteAnswer, unsureBefore: boolean): DeleteOutcome {
   if (res.ok) return { kind: 'deleted', appleLeft: res.appleLeft === true }
   const { code, unsent } = res.error
   if (code === 'accountDeleted') return { kind: 'deleted', appleLeft: false }
   if (unsureBefore) return { kind: 'unsure' }
   if (unsent) return { kind: 'failed', offline: code === 'unreachable' }
   return REFUSED.includes(code) ? { kind: 'failed', offline: false } : { kind: 'unsure' }
+}
+
+/**
+ * One try. `unsettled` holds the accounts whose delete was sent and never settled. It outlives the card and the app: noted
+ * before the request goes, and dropped only when the account is known to be deleted or that first try surely did nothing.
+ */
+export async function tryDelete(
+  userId: string,
+  unsettled: { get(): string[]; set(ids: string[]): void },
+  send: () => Promise<DeleteAnswer>,
+  stillHeld: () => Promise<boolean>,
+): Promise<DeleteOutcome> {
+  const unsureBefore = unsettled.get().includes(userId)
+  if (!unsureBefore) unsettled.set([...unsettled.get(), userId])
+  let outcome = deleteOutcome(await send(), unsureBefore)
+  // After a lost answer the account may be gone, and its session with it: then the sign-in service no longer lists it.
+  if (outcome.kind === 'unsure' && unsureBefore && !(await stillHeld())) outcome = { kind: 'deleted', appleLeft: false }
+  if (outcome.kind !== 'unsure') unsettled.set(unsettled.get().filter((id) => id !== userId))
+  return outcome
 }
 
 /** What the card says after a try. `left` is the account this device uses now, when a second one took over. */

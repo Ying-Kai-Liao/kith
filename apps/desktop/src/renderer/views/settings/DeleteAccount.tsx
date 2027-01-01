@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { deleteOutcome, deleteWords, outcomeWords, type DeletePreview, type DeleteWords, type LinkedChats } from '@shared/delete-account'
+import { deleteWords, outcomeWords, tryDelete, type DeletePreview, type DeleteWords, type LinkedChats } from '@shared/delete-account'
 import { cloudRole } from '@shared/relay'
 import { Button, CardSection, Spinner } from '../../components/Controls'
 import { PersonFace } from '../../components/kith/PersonFace'
@@ -15,6 +15,8 @@ import './delete-account.css'
 
 /** The clouds that have answered the preview: only they can delete an account, so the row stays hidden for any other. */
 const canDelete = pref<string[]>('cloudsThatDelete', [])
+/** The accounts whose delete never got a clear answer (see `tryDelete`). */
+const unsettled = pref<string[]>('accountDeletesUnsettled', [])
 
 export type DeletePhase =
   | { step: 'ask'; words: DeleteWords }
@@ -36,7 +38,6 @@ export function DeleteAccount() {
   const [loading, setLoading] = useState(false)
   const [asked, setAsked] = useState<Asked | null>(null)
   const [phase, setPhase] = useState<DeletePhase | null>(null)
-  const [unsure, setUnsure] = useState(false)
 
   useEffect(() => {
     if (!userId || !cloudURL) return setOffered(false)
@@ -51,7 +52,6 @@ export function DeleteAccount() {
     setLoading(false)
     const mine = app.cloud.computers.filter((c) => cloudRole(c.role) === 'owner')
     const macs = names?.macs ?? mine.map((c) => c.name)
-    setUnsure(false)
     setAsked({ userId, macs })
     setPhase({ step: 'ask', words: deleteWords(names, { macs, shared: mine.length < app.cloud.computers.length }, linked) })
   }
@@ -59,24 +59,19 @@ export function DeleteAccount() {
   const run = async () => {
     if (!asked) return
     setPhase({ step: 'busy' })
-    const answer = await call('deleteMe', [], { userId: asked.userId }, true).then(
+    const send = () => call('deleteMe', [], { userId: asked.userId }, true).then(
       (r) => ({ ok: true as const, appleLeft: r.appleLeft ?? null }),
       (e: unknown) => ({
         ok: false as const,
         error: e instanceof CloudError ? { status: e.status, code: e.code, message: e.message, unsent: e.unsent } : { status: 0, code: 'unknown', message: null },
       }),
     )
-    let outcome = deleteOutcome(answer, unsure)
-    if (outcome.kind === 'unsure' && unsure) {
-      // After a lost answer the account may be gone, and its session with it: then Clerk no longer lists it. A read that
-      // fails changes nothing here, so the account is still held and the answer stays unsure.
+    const outcome = await tryDelete(asked.userId, unsettled, send, async () => {
+      // A read that fails changes nothing here: the account is still held and the answer stays unsure.
       await account.refresh()
-      if (!account.holds(asked.userId)) outcome = { kind: 'deleted', appleLeft: false }
-    }
-    if (outcome.kind !== 'deleted') {
-      setUnsure(outcome.kind === 'unsure')
-      return setPhase({ step: outcome.kind, text: outcomeWords(outcome, asked.macs, null) })
-    }
+      return account.holds(asked.userId)
+    })
+    if (outcome.kind !== 'deleted') return setPhase({ step: outcome.kind, text: outcomeWords(outcome, asked.macs, null) })
     await account.forget(asked.userId)
     setPhase({ step: 'done', text: outcomeWords(outcome, asked.macs, account.isSignedIn ? (account.user?.email ?? 'your other account') : null) })
   }

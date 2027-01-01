@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deleteOutcome, deleteWords, neverSent, outcomeWords, type DeletePreview } from './delete-account.ts'
+import { deleteOutcome, deleteWords, neverSent, outcomeWords, tryDelete, type DeleteAnswer, type DeletePreview } from './delete-account.ts'
 
 const none: DeletePreview = { macs: [], sharers: [], people: [], bots: [] }
 const person = (name: string | null) => ({ userId: `user_${name}`, name })
@@ -53,6 +53,27 @@ test('a lost answer is never a failure, also on the tries after it', () => {
   assert.deepEqual(deleteOutcome(refused('internal'), false), { kind: 'failed', offline: false })
   for (const code of ['unreachable', 'deleteUnsure', 'http502', 'aWordFromLater']) assert.deepEqual(deleteOutcome(refused(code), false), { kind: 'unsure' }, code)
   for (const r of [refused('unreachable', true), refused('internal'), refused('signedOut', true)]) assert.deepEqual(deleteOutcome(r, true), { kind: 'unsure' })
+})
+
+test('a lost answer is remembered for its account until the delete is settled', async () => {
+  let ids: string[] = []
+  const unsettled = { get: () => ids, set: (next: string[]) => void (ids = next) }
+  let held = true
+  // Each call is a new question: nothing is carried over but `unsettled`.
+  const attempt = (userId: string, answer: DeleteAnswer) => tryDelete(userId, unsettled, async () => answer, async () => held)
+  const offline = refused('unreachable', true)
+
+  assert.deepEqual(await attempt('user_1', offline), { kind: 'failed', offline: true })
+  assert.deepEqual(await attempt('user_1', refused('unreachable')), { kind: 'unsure' })
+  assert.deepEqual(await attempt('user_1', offline), { kind: 'unsure' })
+  assert.deepEqual(await attempt('user_2', offline), { kind: 'failed', offline: true })
+  held = false
+  assert.deepEqual(await attempt('user_1', offline), { kind: 'deleted', appleLeft: false })
+  assert.deepEqual(ids, [])
+
+  // The app can quit before the answer comes, so the note is there while the request is on its way.
+  await tryDelete('user_1', unsettled, async () => (assert.deepEqual(ids, ['user_1']), { ok: true, appleLeft: null }), async () => held)
+  assert.deepEqual(ids, [])
 })
 
 test('only an error from before a connection says nothing left', () => {

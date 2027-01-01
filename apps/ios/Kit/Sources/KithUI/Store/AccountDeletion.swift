@@ -55,12 +55,19 @@ public final class AccountDeletion {
 
     /// The clouds that have answered the preview: only they can delete an account, so the row stays hidden for any other.
     public private(set) var offering: Set<String>
+    /// The accounts whose delete was sent and never settled. It outlives the card and the app: noted before the request
+    /// goes, and dropped only when the account is known to be deleted or that first try surely did nothing.
+    private var unsettled: Set<String> {
+        didSet { defaults.set(unsettled.sorted(), forKey: Self.unsettledKey) }
+    }
     private let defaults: UserDefaults
     private static let key = "cloudsThatDelete"
+    private static let unsettledKey = "accountDeletesUnsettled"
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         offering = Set(defaults.stringArray(forKey: Self.key) ?? [])
+        unsettled = Set(defaults.stringArray(forKey: Self.unsettledKey) ?? [])
     }
 
     /// Asks `cloud` whether it can delete accounts. An older cloud has no such route.
@@ -95,11 +102,11 @@ public final class AccountDeletion {
 
     /// Delete account, or Try again. `apple` shows Apple's sheet when the account needs it.
     public func delete(apple: @MainActor () async -> AppleProof) async {
-        guard let steps, let phase else { return }
-        let unsureBefore: Bool
+        guard let steps, let phase, let userID else { return }
+        let back: Phase?
         switch phase {
-        case .ask, .failed: unsureBefore = false
-        case .unsure: unsureBefore = true
+        case .ask, .failed: back = question.map(Phase.ask)
+        case .unsure: back = phase
         case .busy, .done: return
         }
         self.phase = .busy
@@ -107,11 +114,12 @@ public final class AccountDeletion {
         switch await apple() {
         case .cancelled:
             // Back to where they were: nothing was sent.
-            self.phase = unsureBefore ? phase : question.map(Phase.ask)
+            self.phase = back
             return
         case .code(let given): code = given
         case .none: break
         }
+        let unsureBefore = !unsettled.insert(userID).inserted
         let result: Result<AccountDeleted, any Error>
         do {
             result = .success(try await steps.delete(code))
@@ -121,6 +129,7 @@ public final class AccountDeletion {
         var outcome = DeleteOutcome.of(result, unsureBefore: unsureBefore)
         // After a lost answer the account may be gone, and its session with it. A read that fails leaves it held.
         if outcome == .unsure, unsureBefore, await !steps.stillHeld() { outcome = .deleted(appleLeft: false) }
+        if outcome != .unsure { unsettled.remove(userID) }
         switch outcome {
         case .failed: self.phase = .failed(outcome.words(macs: macs, left: nil))
         case .unsure: self.phase = .unsure(outcome.words(macs: macs, left: nil))
