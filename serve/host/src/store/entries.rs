@@ -4,6 +4,7 @@ use super::model::{Entry, EntryKind, Lane, ReadScope};
 use super::{Store, logged, next_rev, now_ms};
 use crate::LockExt;
 use crate::chat::room_pointer::SEEN_ROWS_SQL;
+use crate::chat::room_post::MEMBERSHIP_SQL;
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -485,13 +486,14 @@ impl Store {
     }
 
     /// [`Self::history`] as a person in a room is shown it: only messages (the user's and the agents') stamped with a gen
-    /// of at least `seat` (their open stay's `joined_gen`). The test is in the query, so a page is full of what they may
-    /// see, and `NULL` (never stamped) matches nothing.
+    /// of at least `seat` (their open stay's `joined_gen`), and the join and leave lines after it
+    /// (`room_post::sees_membership`). The test is in the query, so a page is full of what they may see, and a message
+    /// with `NULL` (never stamped) matches nothing.
     pub fn history_seen(&self, bot_id: &str, before_seq: i64, limit: i64, seat: i64) -> Result<Vec<Entry>> {
         let c = self.db.locked();
         let mut st = c.prepare(&format!(
             "SELECT {ENTRY_COLS} FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND seq < ?2
-               AND {SEEN_ROWS_SQL} AND origin_gen >= ?4
+               AND (({SEEN_ROWS_SQL} AND origin_gen >= ?4) OR ({MEMBERSHIP_SQL} AND seq > ?4))
              ORDER BY seq DESC LIMIT ?3"
         ))?;
         let mut rows: Vec<Entry> =
@@ -506,25 +508,52 @@ impl Store {
         self.kv_get(&format!("roomread.{room}.{under}")).and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
-    /// The agent messages in the room's main chat that `under` (the stay opened at `seat`) is shown and has not read: past
-    /// their marker ([`Self::room_read_through`]). What `myRooms` says as `unread`.
-    pub fn room_unread(&self, room: &str, under: &str, seat: i64) -> i64 {
+    /// The messages by others in the room's main chat that `under` (the stay opened at `seat`) is shown and has not read:
+    /// past their marker ([`Self::room_read_through`]). An agent's counts once it is `final` (narration never does); a
+    /// person's and the owner's (no sender) count when not written under any of their `ids` and above the upgrade floor
+    /// (schema step 43); a bot guest's don't; an unsent one never does. `(all, people's)`: what `myRooms` says as `unread` and
+    /// `unreadPeople`.
+    pub fn room_unread(&self, room: &str, under: &str, seat: i64, ids: &[String]) -> (i64, i64) {
         let through = self.room_read_through(room, under);
         let c = self.db.locked();
         let n = c.query_row(
-            "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND kind = 'agent' AND seq > ?2
-               AND origin_gen >= ?3",
-            params![room, through, seat],
-            |r| r.get(0),
+            "SELECT COUNT(*), COALESCE(SUM(kind = 'user'), 0) FROM entries
+             WHERE bot_id = ?1 AND thread_id IS NULL AND seq > ?2 AND origin_gen >= ?3
+               AND COALESCE(json_extract(data, '$.status'), '') NOT IN ('unsent', 'cancelled')
+               AND ((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
+                    (kind = 'user' AND json_extract(data, '$.sender.botId') IS NULL
+                     AND COALESCE(json_extract(data, '$.sender.person'), '') NOT IN (SELECT value FROM json_each(?4))
+                     AND seq > COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'unread.floor'), 0)))",
+            params![room, through, seat, serde_json::to_string(ids).unwrap_or_default()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         );
-        logged("room unread", n).unwrap_or(0)
+        logged("room unread", n).unwrap_or_default()
     }
 
-    /// Drops the read markers of `ids` in `room` (they left or were taken out: a later stay starts unread).
+    /// Drops the read markers and mutes of `ids` in `room` (they left or were taken out: a later stay starts unread and
+    /// unmuted).
     pub fn forget_room_read(&self, room: &str, ids: &[String]) {
         for id in ids {
             let _ = self.kv_delete(&format!("roomread.{room}.{id}"));
+            let _ = self.kv_delete(&format!("roommute.{room}.{id}"));
         }
+    }
+
+    /// Whether the person held under `ids` muted `room` for themselves (kv `roommute.<room>.<under>`, beside the read
+    /// marker). The owner's mute is the group's `notify` flag, not this.
+    pub fn room_muted(&self, room: &str, ids: &[String]) -> bool {
+        ids.iter().any(|id| self.kv_get(&format!("roommute.{room}.{id}")).is_some())
+    }
+
+    /// Mutes `room` for the person whose stay is under `under` (their `ids` all unmuted when `on` is false).
+    pub fn set_room_muted(&self, room: &str, under: &str, ids: &[String], on: bool) -> Result<()> {
+        if on {
+            return self.kv_set(&format!("roommute.{room}.{under}"), "1");
+        }
+        for id in ids {
+            self.kv_delete(&format!("roommute.{room}.{id}"))?;
+        }
+        Ok(())
     }
 
     /// Moves the marker to the newest main-chat line `seat` is shown (see [`Self::history_seen`]); it never moves back.

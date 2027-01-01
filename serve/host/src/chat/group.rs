@@ -20,13 +20,14 @@
 //! only sees the thread.
 
 use super::room_access;
+use super::room_alerts;
 use super::room_author::{self, OWNER};
 use super::room_hold;
 use super::room_input::{readable, readable_for, unanswered_note, unreadable};
+use super::room_labels::{self, Labels};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
-use crate::remote::push::{self, AlertKind};
 use crate::store::RoomPoint;
 use crate::store::{
     BotConfig, BotGuest, BotKind, BotState, Charge, ConvState, Conversation, EndedWhy, Entry, EntryKind, Lane, Stay,
@@ -85,6 +86,8 @@ pub struct GroupReply {
     pub text: String,
     /// The turn wrote no reply and `text` names the files it sent: it spoke, but nothing in it @-mentions anyone.
     pub files_only: bool,
+    /// The line the room got: the reply, or the last file message.
+    pub entry: String,
 }
 
 /// The budget a `send` asks for: its `budget`, else [`DEFAULT_BUDGET`], at least 1 and at most [`MAX_BUDGET`].
@@ -193,7 +196,7 @@ pub struct BotTurn {
     epoch: u64,
     /// The bot's membership generation in the room when the turn was sent (see [`membership_gen`]).
     generation: i64,
-    reply: oneshot::Sender<String>,
+    reply: oneshot::Sender<(String, String)>,
 }
 
 static BOT_TURNS: Mutex<BTreeMap<String, BotTurn>> = Mutex::new(BTreeMap::new());
@@ -237,14 +240,21 @@ fn is_turn_of(t: &BotTurn, bot_id: &str, conversation: &str, epoch: u64, generat
     t.bot_id == bot_id && t.conversation == conversation && t.epoch == epoch && t.generation == generation
 }
 
-/// The bot's reply to the turn waiting under `key`, handed to the room turn; false when no such turn waits for this
+/// The bot's reply (`(entry, text)`) to the turn waiting under `key`, handed to the room turn; false when no such turn waits for this
 /// bot, in this conversation, epoch and generation (the reply is late, or not this bot's).
-pub fn complete_bot_turn(key: &str, bot_id: &str, conversation: &str, epoch: u64, generation: i64, text: &str) -> bool {
+pub fn complete_bot_turn(
+    key: &str,
+    bot_id: &str,
+    conversation: &str,
+    epoch: u64,
+    generation: i64,
+    said: (&str, &str),
+) -> bool {
     let mut all = turns();
     if !all.get(key).is_some_and(|t| is_turn_of(t, bot_id, conversation, epoch, generation)) {
         return false;
     }
-    all.remove(key).is_some_and(|t| t.reply.send(text.to_owned()).is_ok())
+    all.remove(key).is_some_and(|t| t.reply.send((said.0.to_owned(), said.1.to_owned())).is_ok())
 }
 
 /// Whether the room is waiting on this bot under `key` (checked before a reply is stored, so it is stored plain).
@@ -456,11 +466,12 @@ async fn run(hub: &Arc<Hub>, mut conv: Conversation) -> Result<()> {
 async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
     let lane = conv.lane.clone();
     let group_id = lane.chat.clone();
-    let mut last_reply: Option<(String, String, String)> = None;
+    // The newest reply, to alert about however this ends: a newer post that closed this conversation takes nothing back.
+    let mut last_reply: Option<(String, String, String, String)> = None;
     loop {
         // A newer message or Stop moved the lane's epoch (and closed this conversation).
         if !current(&hub.store, &lane, conv.epoch) {
-            return Ok(());
+            break;
         }
         if now_ms() - conv.last_at > IDLE_MS {
             end(hub, &conv.id, ConvState::Ended, EndedWhy::Idle)?;
@@ -513,7 +524,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         let member_id = if let Some(id) = conv.queue.current.clone() {
             // Written before the turn is sent: a restart from here on resumes this speaker without charging again.
             if !hub.store.save_queue(&conv.id, &conv.queue)? {
-                return Ok(());
+                break;
             }
             cut_off = true;
             id
@@ -584,7 +595,7 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                     end(hub, &conv.id, ConvState::Ended, EndedWhy::Spent)?;
                     break;
                 }
-                Charge::Closed => return Ok(()),
+                Charge::Closed => break,
             }
             id
         };
@@ -605,7 +616,11 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             cut_off_notice(hub, &lane, &conv.id, &member.name);
             None
         } else if let Some(guest) = guest_member(hub, &member.id) {
-            bot_turn(hub, conv, &group, &guest).await?.map(|text| GroupReply { text, files_only: false })
+            bot_turn(hub, conv, &group, &guest).await?.map(|(entry, text)| GroupReply {
+                text,
+                files_only: false,
+                entry,
+            })
         } else if member.is_native() {
             // C5: the host no longer runs a host-native bot. It passes, and the room is told why; the rest of the
             // turn goes on.
@@ -649,11 +664,14 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         conv.queue.turn_gen = None;
         conv.queue.woke = false;
         conv.queue.wait_until = None;
-        // Moved while the member worked: its reply is stored late and wakes nobody.
+        // Moved while the member worked: its reply is stored late and wakes nobody, but is still alerted.
         if !current(&hub.store, &lane, conv.epoch) {
-            return Ok(());
+            if let Some(GroupReply { text, entry, .. }) = said {
+                last_reply = Some((member.id.clone(), member.name.clone(), text, entry));
+            }
+            break;
         }
-        if let Some(GroupReply { text, files_only }) = said {
+        if let Some(GroupReply { text, files_only, entry }) = said {
             conv.queue.spoke += 1;
             // Agents the reply @-mentions are woken after everyone already queued.
             let latest = latest_message_seq(hub, &lane);
@@ -673,18 +691,18 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                 .map(|m| m.id.clone())
                 .collect();
             conv.queue.waiting.extend(woken);
-            last_reply = Some((member.id.clone(), member.name.clone(), text));
+            last_reply = Some((member.id.clone(), member.name.clone(), text, entry));
         }
         if !hub.store.save_queue(&conv.id, &conv.queue)? {
-            return Ok(());
+            break;
         }
         emit_conversation(hub, &conv.id);
         conv.last_at = now_ms();
     }
-    if let Some((from, name, text)) = last_reply
+    if let Some((from, name, text, entry)) = last_reply
         && let Some(group) = hub.store.bot(&group_id)?.map(|r| r.config)
     {
-        push::notify(hub, &group, Some(&from), &format!("{name} in {}", group.name), &text, AlertKind::Done);
+        room_alerts::replied(hub, &group, (&from, &name), &text, &entry, &conv.opened_by);
     }
     Ok(())
 }
@@ -750,7 +768,7 @@ async fn bot_turn(
     conv: &mut Conversation,
     group: &BotConfig,
     guest: &BotGuest,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, String)>> {
     let Some(key) = conv.queue.turn_key.clone() else {
         return Ok(None);
     };
@@ -803,8 +821,8 @@ async fn bot_turn(
         }
     }
     let (notice, text) = match tokio::time::timeout(wait, answer).await {
-        Ok(Ok(text)) if is_pass(&text) => (Some(("botPassed", "passed")), None),
-        Ok(Ok(text)) => (None, Some(text)),
+        Ok(Ok((_, text))) if is_pass(&text) => (Some(("botPassed", "passed")), None),
+        Ok(Ok(said)) => (None, Some(said)),
         // The room moved on (a newer message, Stop, the bot left): nothing to say about the bot.
         Ok(Err(_)) => (None, None),
         Err(_) => (Some(("botTimedOut", "didn't answer")), None),
@@ -1174,8 +1192,14 @@ pub(crate) fn member_prompt(
     };
     let about = group.description.trim();
     let room = if about.is_empty() { format!("\"{}\"", group.name) } else { format!("\"{}\" — {about}", group.name) };
-    let mut out =
-        vec![format!("You are {}, one participant in a group chat ({room}) with the user and {peer_names}.", me.name)];
+    // With people in the room every line says who wrote it (`room_labels`); with none the prompt is the owner's own.
+    let labels = Labels::of(hub, basis, stays);
+    let with = match &labels {
+        None => format!("the user and {peer_names}"),
+        Some(_) if peers.is_empty() => "the owner and the people they invited".to_owned(),
+        Some(_) => format!("the owner, the people they invited and {peer_names}"),
+    };
+    let mut out = vec![format!("You are {}, one participant in a group chat ({room}) with {with}.", me.name)];
     if !peers.is_empty() {
         out.push("Other participants in the room:".into());
         for p in &peers {
@@ -1190,6 +1214,9 @@ pub(crate) fn member_prompt(
          when you need them to act. If you have nothing new worth adding, reply exactly \"{PASS}\". Never \
          reveal private one-on-one context."
     ));
+    if labels.is_some() {
+        out.push(room_labels::NOTE.to_owned());
+    }
     out.push(String::new());
 
     let seen = hub.store.last_spoke(lane, &me.id);
@@ -1201,13 +1228,13 @@ pub(crate) fn member_prompt(
     if let Some(root) = lane.thread.as_deref().and_then(|r| hub.store.entry(r)) {
         header = format!("[Group chat: \"{}\", in a thread - with {peer_names}]", group.name);
         if seen == 0 && !readable(hub, basis, stays, vec![root.clone()]).is_empty() {
-            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old)));
+            lines.push(format!("(thread started on) {}", line(hub, group, &root, me, &too_old, labels.as_ref())));
         }
     }
     // Only what this turn may read: with people in the room, what every one of them can see; at owner level, nothing
     // written while any person was there (rule 3).
     for e in new_lines(hub, lane, me, basis, stays)? {
-        lines.push(line(hub, group, &e, me, &too_old));
+        lines.push(line(hub, group, &e, me, &too_old, labels.as_ref()));
     }
     out.push(header);
     // A secret handed to this agent here: its id and how to use it, never the value.
@@ -1236,8 +1263,16 @@ pub(crate) fn too_old_note() -> &'static str {
 }
 
 /// One entry as a member reads it. A file in a `too_old` folder is named without its path, and so is an agent's file that
-/// no run is given to read. The paths go after the [`LINE_CHARS`] cut.
-pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_old: &HashSet<PathBuf>) -> String {
+/// no run is given to read. The paths go after the [`LINE_CHARS`] cut. `labels` is set for a room with people: the line
+/// then starts with who wrote it, and its further lines are indented (`room_labels`).
+pub(crate) fn line(
+    hub: &Hub,
+    group: &BotConfig,
+    e: &Entry,
+    me: &BotConfig,
+    too_old: &HashSet<PathBuf>,
+    labels: Option<&Labels>,
+) -> String {
     let text = e.data["text"].as_str().unwrap_or_default();
     // An unsent message (its content is gone from the row) is told as such: a turn that has not read it yet never will.
     if e.data["status"] == "unsent" {
@@ -1246,7 +1281,10 @@ pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_
     if let Some(bot) = e.data["sender"]["botId"].as_str().filter(|_| e.kind == EntryKind::User.as_str()) {
         // A bot guest's ask is its own voice in the room, not the user's.
         let name = e.data["sender"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(bot);
-        return format!("{name} (bot guest): {text}");
+        return match labels {
+            None => format!("{name} (bot guest): {text}"),
+            Some(_) => room_labels::bot_guest(name, text),
+        };
     }
     if e.kind == EntryKind::User.as_str() {
         let root = crate::chat::uploads::root(group);
@@ -1263,15 +1301,22 @@ pub(crate) fn line(hub: &Hub, group: &BotConfig, e: &Entry, me: &BotConfig, too_
             })
             .collect();
         let files = if files.is_empty() { String::new() } else { crate::chat::uploads::prompt_suffix(&files) };
-        return format!("User: {text}{files}");
+        return match labels {
+            None => format!("User: {text}{files}"),
+            Some(l) => l.said(&hub.store, &e.data, &format!("{text}{files}")),
+        };
     }
     let author = e.data["author"].as_str().unwrap_or_default();
     let text = crate::agent::acp::truncate(text, LINE_CHARS);
     let files = sent_files(group, e, too_old);
-    if author == me.id {
-        format!("{} (you): {text}{files}", me.name)
+    let you = author == me.id;
+    let name = if you { me.name.clone() } else { hub.bot_name(author) };
+    if labels.is_some() {
+        room_labels::agent(&name, you, &format!("{text}{files}"))
+    } else if you {
+        format!("{name} (you): {text}{files}")
     } else {
-        format!("{}: {text}{files}", hub.bot_name(author))
+        format!("{name}: {text}{files}")
     }
 }
 
@@ -1346,7 +1391,14 @@ mod tests {
         let since = since_last_user_message(hub, &conv).unwrap();
         assert_eq!(since.first().map(|e| e.id.clone()), Some(user.id), "the guest's ask is not the user's message");
         assert_eq!(
-            line(hub, &hub.store.bot(&room.group).unwrap().unwrap().config, &ask, &bot("a", "Alice"), &HashSet::new()),
+            line(
+                hub,
+                &hub.store.bot(&room.group).unwrap().unwrap().config,
+                &ask,
+                &bot("a", "Alice"),
+                &HashSet::new(),
+                None
+            ),
             "Grok (bot guest): psst"
         );
         room.shutdown().await;
@@ -1531,6 +1583,7 @@ mod tests {
 
     use crate::api::devices::Caller;
     use crate::hub::BotStatus;
+    use crate::remote::push;
     use std::time::Duration;
 
     /// A host with kith agents `a` and `b` (a stand-in kernel, the scripted fixture agent) and a group of both.

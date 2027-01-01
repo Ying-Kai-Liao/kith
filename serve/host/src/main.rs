@@ -1470,7 +1470,8 @@ fn print_launch_prompt(a: LaunchPromptArgs) -> Result<()> {
         .filter(|f| !f.is_empty())
         .map_or_else(|| p.secrets.join("auth.json"), std::path::PathBuf::from);
     let auth = std::fs::read_to_string(auth_file).ok().and_then(|t| serde_json::from_str(&t).ok());
-    let who = prompt::Who::resolve(auth.as_ref(), a.person.as_deref());
+    let name = kith_kernel::paths::process_env(prompt::PERSON_NAME_ENV);
+    let who = prompt::Who::resolve(auth.as_ref(), a.person.as_deref(), name.as_deref());
     let registry = prompt::Registry::load(&p.state).map_err(|e| anyhow::anyhow!(e))?;
     let ctmp_note = if who.owner {
         String::new()

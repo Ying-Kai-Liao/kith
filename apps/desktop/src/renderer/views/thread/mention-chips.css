@@ -1,0 +1,17 @@
+/* The row in a group with people: a person in Inter, an agent in its own face, as in a message's head. */
+.mentions.peopled .mention {
+  max-width: 100%;
+}
+.mentions.peopled .mention-name {
+  font: 600 var(--text-caption) 'Inter', var(--font);
+  color: var(--text);
+  white-space: nowrap;
+}
+.mentions.peopled .mention.agent .mention-name {
+  font-family: var(--font-agent);
+  font-weight: 800;
+}
+.mention.highlight {
+  box-shadow: inset 0 0 0 1px var(--stroke-strong);
+  background: var(--hover);
+}

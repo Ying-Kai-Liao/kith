@@ -294,6 +294,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         | "myRooms"
         | "roomPhoto"
         | "leaveRoom"
+        | "muteRoom"
         | "addRoomAgent"
         | "removeRoomAgent"
         | "proposeRoomInvite"
@@ -426,7 +427,7 @@ pub fn shape(hub: &Hub, person: &str, method: &str, mut v: Value) -> Value {
             if let Some(list) = v.get_mut("entries").and_then(Value::as_array_mut) {
                 list.retain(|e| !secret_card(&e["data"]));
                 for e in list {
-                    hide_foreign_summary(person, e);
+                    hide_foreign_summary(&hub.store, person, e);
                     mark_can_answer(&hub.store, Some(person), e);
                 }
             }
@@ -440,9 +441,35 @@ pub fn shape(hub: &Hub, person: &str, method: &str, mut v: Value) -> Value {
             };
             v = json!({"info": info, "fetchedAt": v["fetchedAt"]});
         }
+        // Their own outside bots, as they are told of them.
+        "myBots" => {
+            for bot in v.get_mut("bots").and_then(Value::as_array_mut).into_iter().flatten() {
+                bot_owner_for_person(&hub.store, bot);
+            }
+        }
+        "setBotLimits" => {
+            if let Some(bot) = v.get_mut("bot") {
+                bot_owner_for_person(&hub.store, bot);
+            }
+        }
         _ => {}
     }
+    // One entry answered (`react`, `editHandoff`, a send) names people as one of the history does. Only that: its shape
+    // is the method's own.
+    if let Some(e) = v.get_mut("entry").filter(|e| e.is_object()) {
+        person_words(&hub.store, person, e);
+        mark_can_answer(&hub.store, Some(person), e);
+    }
     v
+}
+
+/// The `ownerPerson` and `ownerName` of an outside bot for someone who is not the computer's owner: the person's key
+/// and the name they have for everyone. Never dropped: an app reads a missing `ownerPerson` as "your bot".
+fn bot_owner_for_person(store: &Store, bot: &mut Value) {
+    if let Some(owner) = bot["ownerPerson"].as_str().map(str::to_owned) {
+        bot["ownerName"] = crate::cards::person_copy::name(store, &owner).into();
+        bot["ownerPerson"] = store.person_key(&[owner]).into();
+    }
 }
 
 /// Whether the thread summary of `audience` may be seen by `person` (None: the owner, who sees all). Group rooms and
@@ -451,9 +478,27 @@ pub fn may_see_summary(person: Option<&str>, audience: &str) -> bool {
     person.is_none_or(|p| audience == "shared" || audience.strip_prefix("person:") == Some(p))
 }
 
+/// The entry `e` (as JSON) as `viewer`, not the owner, is told of people: a card's words for its person, a bot's owner
+/// and a schedule's person by key (`cards::person_copy`).
+fn person_words(store: &Store, viewer: &str, e: &mut Value) {
+    if e["kind"] == "permission"
+        && let Some(id) = e["id"].as_str().map(str::to_owned)
+        && e["data"].is_object()
+    {
+        crate::cards::person_copy::shown(store, &id, viewer, &mut e["data"]);
+    }
+    // A room's lines are already a person's copy (`room_post::shown_entry`), keys and all.
+    let room = e["botId"].as_str().is_some_and(|chat| crate::chat::room_post::is_room(store, chat));
+    if !room && e["data"].is_object() {
+        crate::cards::person_copy::bot_lines(store, &mut e["data"]);
+        crate::cards::person_copy::schedule_card(store, &mut e["data"]);
+    }
+}
+
 /// Drops the thread summary from the row of entry `e` (an entry as JSON) unless `person` may see it; the audience
-/// itself is never sent to an invited person.
-pub(super) fn hide_foreign_summary(person: &str, e: &mut Value) {
+/// itself is never sent to an invited person. It names people as they read them too ([`person_words`]).
+pub(super) fn hide_foreign_summary(store: &Store, person: &str, e: &mut Value) {
+    person_words(store, person, e);
     // Who prompted an entry is the owner's to see (`prompter`): every entry an invitee is shown comes through here.
     crate::prompter::strip(e);
     // Work items are the owner's: which one an entry belongs to is not shown to an invitee.
@@ -605,8 +650,8 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
         && kind == "entry"
         && names_to_answer(store, me, &v["entry"])
     {
-        let mut v = shape_bot(v);
-        hide_foreign_summary(me, &mut v["entry"]);
+        let mut v = shape_bot(store, v);
+        hide_foreign_summary(store, me, &mut v["entry"]);
         return Some(v);
     }
     let bot = match kind.as_str() {
@@ -614,7 +659,10 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
         "botUpdated" => {
             return match who {
                 None => Some(v),
-                Some(me) => (v["bot"]["ownerPerson"].as_str() == Some(me)).then_some(v),
+                Some(me) => (v["bot"]["ownerPerson"].as_str() == Some(me)).then(|| {
+                    bot_owner_for_person(store, &mut v["bot"]);
+                    v
+                }),
             };
         }
         "bot" => v["bot"]["id"].as_str().map(str::to_owned),
@@ -652,9 +700,9 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
             if !agent.is_some_and(|a| access.granted(me, &a)) {
                 return None;
             }
-            let mut v = shape_bot(v);
+            let mut v = shape_bot(store, v);
             if kind == "entry" {
-                hide_foreign_summary(me, &mut v["entry"]);
+                hide_foreign_summary(store, me, &mut v["entry"]);
             }
             Some(v)
         }
@@ -663,9 +711,9 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
         (Some(me), Some(Some(p))) => {
             let guest = store.bot_guest_of_person(&p)?;
             (guest.owner_person.as_deref() == Some(me)).then_some(())?;
-            let mut v = shape_bot(v);
+            let mut v = shape_bot(store, v);
             if kind == "entry" {
-                hide_foreign_summary(me, &mut v["entry"]);
+                hide_foreign_summary(store, me, &mut v["entry"]);
             }
             Some(v)
         }
@@ -750,6 +798,7 @@ pub fn room_entry(store: &Store, bot_id: &str, e: &Value, waits_on: &str) -> Opt
         && shaped["sender"].is_object()
     {
         let stored = e["data"]["sender"]["name"].as_str().unwrap_or_default();
+        let stored = crate::chat::names::Stored::on(&e["data"], stored);
         shaped["sender"]["name"] =
             crate::chat::names::shown_name(store, &[person.to_owned()], stored, crate::chat::names::View::Room).into();
     }
@@ -765,7 +814,8 @@ pub fn room_entry(store: &Store, bot_id: &str, e: &Value, waits_on: &str) -> Opt
 
 /// Who a bot's turn waits on when it asks for a tool: its owner (the owner of the computer for their own bots).
 fn bot_waits_on(store: &Store, bot: &crate::store::BotGuest) -> String {
-    bot.owner_person.as_deref().and_then(|p| store.person(p)).map_or_else(|| "the owner".to_owned(), |p| p.name)
+    let owner = bot.owner_person.as_deref().filter(|p| store.person(p).is_some());
+    owner.map_or_else(|| "the owner".to_owned(), |p| crate::cards::person_copy::name(store, p))
 }
 
 /// A transcript entry as a bot guest sees it (docs/kith-bot-guests.md 5.8): the user's and the agent's words, an error
@@ -810,12 +860,19 @@ pub fn bot_entry(e: &Value, conversation: &str, waits_on: &str) -> Option<Value>
     Some(out)
 }
 
-/// A bot as an invitee sees it: the agent's folder on this computer is not theirs to see.
-pub fn shape_bot(mut v: Value) -> Value {
+/// A bot as an invitee sees it: the agent's folder on this computer is not theirs to see, and whose chat it is (and
+/// whose outside bot) is told by the person's key and account name, never an id or the owner's name for them.
+pub fn shape_bot(store: &Store, mut v: Value) -> Value {
     if let Some(b) = v["bot"].as_object_mut() {
         b.remove("cwd");
         b.remove("command");
         b.remove("folder");
+        if let Some(person) = b.get("person").and_then(Value::as_str).map(str::to_owned) {
+            b.insert("person".into(), store.person_key(&[person]).into());
+        }
+        if let Some(guest) = b.get_mut("botGuest") {
+            bot_owner_for_person(store, guest);
+        }
     }
     v
 }

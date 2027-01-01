@@ -5,6 +5,8 @@ import { useDark } from '../../lib/theme'
 import { Hairline } from '../../components/Controls'
 import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
+import { findLinks } from '../../../shared/links.ts'
+import { WebLink } from './Links'
 import './markdown.css'
 
 // The Mac's Markdown for messages: the blocks from `markdown-blocks.ts`, with inline styling like
@@ -27,30 +29,39 @@ export function inline(text: string, key = 'i'): ReactNode[] {
 }
 
 const pattern = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*\n]+)\*|(?<![\w])_([^_\n]+)_(?![\w])/
-function emphasis(text: string, key: string): ReactNode[] {
+// `bare` is off inside a link's own words: an address there must not become a link within a link.
+function emphasis(text: string, key: string, bare = true): ReactNode[] {
   const out: ReactNode[] = []
   let rest = text
   let n = 0
   while (rest) {
     const m = pattern.exec(rest)
+    const link = bare ? findLinks(rest)[0] : undefined
+    const k = `${key}${n++}`
+    // An address that starts before any mark is taken whole, so an underscore in it stays part of it.
+    if (link && (!m || link.start < m.index)) {
+      if (link.start > 0) out.push(rest.slice(0, link.start))
+      out.push(<WebLink key={k} href={link.href}>{link.text}</WebLink>)
+      rest = rest.slice(link.start + link.text.length)
+      continue
+    }
     if (!m) {
       out.push(rest)
       break
     }
     if (m.index > 0) out.push(rest.slice(0, m.index))
-    const k = `${key}${n++}`
     if (m[1] !== undefined) {
       const url = m[2]!
       // Only web and mail links are links; anything else (javascript:, file:, ...) stays plain text.
-      if (!/^(https?|mailto):/i.test(url)) out.push(<span key={k}>{emphasis(m[1], `${k}-`)}</span>)
+      if (!/^(https?|mailto):/i.test(url)) out.push(<span key={k}>{emphasis(m[1], `${k}-`, bare)}</span>)
       else out.push(
-        <a key={k} href={url} title={url} className="md-link" onClick={(e) => { e.preventDefault(); window.kith.app.openExternal(url) }}>
-          {emphasis(m[1], `${k}-`)}
-        </a>,
+        <WebLink key={k} href={url.replace(/^[a-z]+:/i, (s) => s.toLowerCase())} title={url}>
+          {emphasis(m[1], `${k}-`, false)}
+        </WebLink>,
       )
-    } else if (m[3] !== undefined || m[4] !== undefined) out.push(<strong key={k} className="md-strong">{emphasis(m[3] ?? m[4]!, `${k}-`)}</strong>)
-    else if (m[5] !== undefined) out.push(<s key={k}>{emphasis(m[5], `${k}-`)}</s>)
-    else out.push(<em key={k}>{emphasis(m[6] ?? m[7]!, `${k}-`)}</em>)
+    } else if (m[3] !== undefined || m[4] !== undefined) out.push(<strong key={k} className="md-strong">{emphasis(m[3] ?? m[4]!, `${k}-`, bare)}</strong>)
+    else if (m[5] !== undefined) out.push(<s key={k}>{emphasis(m[5], `${k}-`, bare)}</s>)
+    else out.push(<em key={k}>{emphasis(m[6] ?? m[7]!, `${k}-`, bare)}</em>)
     rest = rest.slice(m.index + m[0].length)
   }
   return out

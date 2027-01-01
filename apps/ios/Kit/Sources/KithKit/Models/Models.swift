@@ -74,6 +74,8 @@ public struct Bot: Codable, Identifiable, Hashable, Sendable {
     /// Every place it works in at once (its chat, threads, groups); nil from a host that runs one place at a time.
     public var workingLanes: [WorkingLane]? = nil
     public var unread: Int
+    /// A group only: the part of `unread` that people wrote. Nil from a host before it.
+    public var unreadPeople: Int? = nil
     public var lastMessage: String?
     /// The newest thread summary this viewer may see; the row shows it when `rowShowsSummary` is on. Nil from an older host.
     public var lastSummary: String?
@@ -634,6 +636,7 @@ extension Bot {
         workingThread = try c.decodeIfPresent(String.self, forKey: .workingThread)
         workingLanes = try c.decodeIfPresent([WorkingLane].self, forKey: .workingLanes)
         unread = try c.decodeIfPresent(Int.self, forKey: .unread) ?? 0
+        unreadPeople = try c.decodeIfPresent(Int.self, forKey: .unreadPeople)
         lastMessage = try c.decodeIfPresent(String.self, forKey: .lastMessage)
         lastSummary = try c.decodeIfPresent(String.self, forKey: .lastSummary)
         rowShowsSummary = try c.decodeIfPresent(Bool.self, forKey: .rowShowsSummary) ?? false

@@ -37,7 +37,7 @@ struct YouSharerPage: View {
 
     var body: some View {
         var page = InnerPage(owner, back: "You", thing: true) {
-            PersonFace(name: owner, id: owner, size: 64)
+            PersonFace(name: owner, id: "owner", size: 64)
         } context: {
             PageContextLine(thingLine)
         } content: {

@@ -11,7 +11,7 @@
 //! the run is tagged to them in the cost ledger, and it is checked against their budget and limit before it starts
 //! (`limits::member_may_spend`). The owner is not limited.
 
-use super::names::{self, View};
+use super::names::{self, Stored, View};
 use super::room_access;
 use super::room_people::{self, Seat};
 use crate::agent::backups::NoAccount;
@@ -194,7 +194,7 @@ async fn lines(hub: &Hub, agent: &str, reader: &Reader<'_>, entries: &[Entry]) -
                 let stored = e.data["sender"]["name"].as_str().unwrap_or_default();
                 // What a person in the room catches up on is text of the room's.
                 let view = if reader.seat.is_some() { View::Room } else { View::Owner };
-                names::shown_name(&hub.store, &[person.to_owned()], stored, view)
+                names::shown_name(&hub.store, &[person.to_owned()], Stored::on(&e.data, stored), view)
             } else {
                 owner.clone()
             };

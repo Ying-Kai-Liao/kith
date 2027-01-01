@@ -101,9 +101,12 @@ impl Hub {
         if !self.unsaved.locked().queue.is_empty() {
             return Err(PostRefused::NotWriting.into());
         }
+        // A post stores its author's name in the Room view (`room_post::send`), and the line says so.
+        let mut data = data.clone();
+        crate::chat::names::mark_room(&mut data);
         // The stay and the revoke are checked again in the store's own transaction with the append, so a revoke
         // recorded between the live check and here refuses the post too.
-        let Some(e) = self.store.insert_room_post(room, (&seat.under, &seat.ids, seat.joined), lane, data)? else {
+        let Some(e) = self.store.insert_room_post(room, (&seat.under, &seat.ids, seat.joined), lane, &data)? else {
             return Err(PostRefused::NotInRoom.into());
         };
         let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));

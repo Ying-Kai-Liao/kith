@@ -396,7 +396,8 @@ async fn an_invitee_sees_and_touches_only_their_own_chats() {
 
     let started = call(&r, &sam, "startChat", json!({"agent": "house"})).await.unwrap();
     let chat = started["bot"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(started["bot"]["person"], "sam");
+    // Told by their key, never their id.
+    assert_eq!(started["bot"]["person"], r.hub.store.person_key(&["sam".to_owned()]).as_str());
     assert!(started["bot"]["cwd"].is_null(), "the agent's folder on this computer isn't shown");
     let again = call(&r, &sam, "startChat", json!({"agent": "house"})).await.unwrap();
     assert_eq!(again["bot"]["id"], chat.as_str(), "one chat per agent");

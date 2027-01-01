@@ -115,6 +115,13 @@ public enum SharedStore {
             nonmutating set { defaults.set(newValue, forKey: key("nameAskSkipped")) }
         }
 
+        /// This person was told on this device that groups see their photo (`PhotoNotice`, or a name step that said
+        /// "name and photo" and was saved). Kept through sign-out, like `nameAskSkipped`.
+        public var photoTold: Bool {
+            get { defaults.bool(forKey: key("photoTold")) }
+            nonmutating set { defaults.set(newValue, forKey: key("photoTold")) }
+        }
+
         /// The most recently active computer; the Usage widget shows only this one.
         public var lastComputerId: ComputerID? {
             get { defaults.string(forKey: key("lastComputerId")) }

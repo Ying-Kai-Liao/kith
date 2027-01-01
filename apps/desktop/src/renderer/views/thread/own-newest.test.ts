@@ -26,6 +26,8 @@ test('no one else\'s line pulls a reader down', () => {
     ['an outside bot, to an invited person', MEMBER, { text: 'bot', sender: { botId: 'grok', name: 'Grok' } }],
     ['a schedule', OWNER, { text: 'run', prompter: { kind: 'schedule', name: 'nightly' } }],
     ['an agent\'s prompt', OWNER, { text: 'ask', prompter: { kind: 'agent', name: 'coder' } }],
+    ['someone joining, to an invited person', MEMBER, { notice: 'personJoined', person: { id: 'p_callum', name: 'Callum' } }, 'notice'],
+    ['someone leaving, to an invited person', MEMBER, { notice: 'personLeft', person: { id: 'p_callum', name: 'Callum' } }, 'notice'],
     ['an agent\'s reply', OWNER, { text: 'done', final: true, author: 'pacer' }, 'agent'],
   ]
   for (const [who, viewer, data, kind] of others) assert.equal(pulls([before, entry('b', 2, data, kind)], viewer), null, who)

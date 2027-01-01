@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PersonFace } from '../../components/kith/PersonFace'
 import { scanLine } from '@shared/people-share'
 import { calledName } from '@shared/person-name'
 import { Button, DropdownMenu } from '../../components/Controls'
@@ -138,7 +139,7 @@ function PasteLink({ model, onShare, onDone }: { model: AddPeopleModel; onShare?
     return (
       <VStack gap={10} align="center">
         <div className="people-card">
-          <span className="people-card-face"><SkyPatch id={phase.person.userId} size={44} /></span>
+          <span className="people-card-face"><PersonFace seed={phase.person.userId} name={name} size={44} /></span>
           <Text weight="semibold">{name}</Text>
         </div>
         <InkButton onClick={() => void model.confirm()}>{`Add ${calledName(name)}`}</InkButton>

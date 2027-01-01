@@ -62,11 +62,13 @@ public struct PageRow<Picture: View>: View {
     var struck = false
     /// What the subtitle does when no variant fits: `.hide` for descriptions (whole phrase or nothing), `.truncate` otherwise.
     var whenNothingFits: SubtitleFit = .truncate
+    /// The subtitle takes the lines it needs, for one that must not be cut at large text.
+    var wraps = false
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, warningColor: Color = Palette.warning, dimmed: Bool = false, dot: PageStatusDot? = nil, struck: Bool = false, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, warningColor: Color = Palette.warning, dimmed: Bool = false, dot: PageStatusDot? = nil, struck: Bool = false, whenNothingFits: SubtitleFit = .truncate, wraps: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.shorter = shorter
@@ -77,6 +79,7 @@ public struct PageRow<Picture: View>: View {
         self.dot = dot
         self.struck = struck
         self.whenNothingFits = whenNothingFits
+        self.wraps = wraps
         self.open = open
         self.picture = picture()
     }
@@ -109,6 +112,8 @@ public struct PageRow<Picture: View>: View {
                         Circle().fill(dot.color).frame(width: 8, height: 8).padding(.top, 2).accessibilityHidden(true)
                         SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, warningColor: warningColor, dimmed: dimmed)
                     }
+                } else if wraps {
+                    Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning, warningColor: warningColor, dimmed: dimmed)
                 }

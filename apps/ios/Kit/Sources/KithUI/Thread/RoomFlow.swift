@@ -159,8 +159,9 @@ enum RoomFlow {
     }
 
     /// Whether a message row shows its face and name: not when it follows one of the same person.
-    static func groupStart(_ entry: Entry, after previous: RoomRow?, invitee: Bool = false) -> Bool {
+    static func groupStart(_ entry: Entry, after previous: RoomRow?, invitee: Bool = false, people: Bool = false) -> Bool {
         guard case let .user(before)? = previous else { return true }
+        if ChatRuns.lapsed(author: ThreadFeed.authorKey(entry, invitee: invitee), previous: before.date, at: entry.date, people: people) { return true }
         return ThreadFeed.groupKey(before, invitee: invitee) != ThreadFeed.authorKey(entry, invitee: invitee)
     }
 }

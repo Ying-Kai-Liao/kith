@@ -1,8 +1,8 @@
 import KithKit
 import SwiftUI
 
-/// Another person's message in a group room (`them(...)` in the prototype): their face and name over a left-hand bubble,
-/// with what they attached under it.
+/// Another person's message in a group room: their face beside the first message of a run, the name and time on one
+/// line, a left-hand bubble, and what they attached under it (designer group-people).
 struct PersonMessageRow: View {
     let entry: Entry
     let person: PostingPerson
@@ -18,11 +18,30 @@ struct PersonMessageRow: View {
     var body: some View {
         let parts = ReplyQuote.split(entry.data.text ?? "")
         let hasText = !(entry.data.text ?? "").isEmpty
+        let face = model.face(person.id, name: person.name, in: entry.botId, sky: person.sky)
+        HStack(alignment: .top, spacing: 8) {
+            // Later messages of a run keep the face's column empty.
+            if groupStart {
+                PersonFaceButton(face: face, room: entry.botId, size: 36)
+            } else {
+                Color.clear.frame(width: 36, height: 0)
+            }
+            column(face: face, hasText: hasText, parts: parts)
+        }
+        .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 24)
+    }
+
+    private func column(face: RoomFace, hasText: Bool, parts: (quote: String?, body: String)) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart {
-                HStack(spacing: 8) {
-                    PersonFace(name: person.name, id: person.id, size: 24)
-                    Text(person.name).kithText(.agentName).foregroundStyle(Palette.ink).lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(person.name).font(KithFonts.inter(15, semibold: true, relativeTo: .subheadline))
+                        .foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(entry.date, style: .time)
+                        .font(KithFonts.inter(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
+                        .fixedSize()
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -41,7 +60,7 @@ struct PersonMessageRow: View {
                     items.append(MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true })
                 }
                 if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
-                return items
+                return MessageText.menu(parts.body, items)
             }
             .kithSheet(isPresented: $selecting) { SelectTextSheet(text: parts.body) }
             HeldSendLine(entry: entry, marked: true, alignment: .leading)
@@ -49,9 +68,6 @@ struct PersonMessageRow: View {
             FollowUpChips(entry: entry)
             if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
         }
-        .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, 40)
     }
 
     private func bubble(quote: String?, body: String) -> some View {
@@ -61,7 +77,7 @@ struct PersonMessageRow: View {
                 ReplyQuoteBlock(quote: quote, author: origin?.author, jump: jump)
             }
             if !body.isEmpty {
-                Text(body).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
+                MentionText(text: body, room: entry.botId).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

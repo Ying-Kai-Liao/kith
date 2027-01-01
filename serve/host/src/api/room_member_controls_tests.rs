@@ -145,7 +145,7 @@ async fn a_sent_room_message_is_unsent_for_everyone_within_ten_minutes_and_never
     // An agent that reads the room next is told no more than that something was unsent.
     let cfg = r.hub.store.bot(&room).unwrap().unwrap().config;
     let entry = r.hub.store.entry(&id).unwrap();
-    let line = crate::chat::group::line(&r.hub, &cfg, &entry, &cfg, &std::collections::HashSet::default());
+    let line = crate::chat::group::line(&r.hub, &cfg, &entry, &cfg, &std::collections::HashSet::default(), None);
     assert!(!line.contains("secret plan") && line.contains("unsent"), "{line}");
 
     // Past the window it is refused, and the message stays as it was.
@@ -292,6 +292,67 @@ async fn tom_joins(r: &Rig, room: &str) -> Caller {
     let phone = r.device("tom-phone", Some("tom"));
     call(r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "tom"})).await.unwrap();
     phone
+}
+
+/// The join and leave lines of `who`'s copy of the history, one page of at most `limit` before `before`.
+async fn moves(r: &Rig, who: &Caller, room: &str, before: i64, limit: i64) -> Vec<Value> {
+    let v = call(r, who, "history", json!({"botId": room, "beforeSeq": before, "limit": limit})).await.unwrap();
+    let lines = v["entries"].as_array().unwrap().iter();
+    lines.filter(|e| e["data"]["notice"].as_str().is_some_and(|n| n.starts_with("person"))).cloned().collect()
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_member_is_shown_who_joins_and_leaves_after_them_and_nothing_stored() {
+    let (r, room, sam, _stay) = rig().await;
+    let mut events = r.hub.events.subscribe();
+    let tom = tom_joins(&r, &room).await;
+    call(&r, &Caller::Local, "removeRoomPerson", json!({"room": room, "person": "tom"})).await.unwrap();
+    call(&r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "tom"})).await.unwrap();
+
+    let shown = moves(&r, &sam, &room, i64::MAX, 100).await;
+    let key = r.hub.store.person_key(&["tom".to_owned()]);
+    // Tom's account has no name, and "Tom" is what the owner typed. Sam's own join is not among them.
+    let said: Vec<&str> = shown.iter().map(|e| e["data"]["text"].as_str().unwrap()).collect();
+    assert_eq!(
+        said,
+        ["A guest joined · sees this room from now on", "A guest left", "A guest joined · sees this room from now on"]
+    );
+    for e in &shown {
+        let data = e["data"].as_object().unwrap();
+        let mut keys: Vec<&str> = data.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        // `thread: null` is what every entry a member is answered with carries (`roles::hide_foreign_summary`), as the
+        // contract fixtures record.
+        assert_eq!(keys, ["notice", "person", "text", "thread"], "{e}");
+        assert!(data["thread"].is_null(), "{e}");
+        assert_eq!(e["data"]["person"]["id"], key.as_str(), "their key, never their id");
+        assert!(!e.to_string().contains("tom") && !e.to_string().contains("Tom"), "{e}");
+    }
+    // A page at a time gives the same lines.
+    let last = moves(&r, &sam, &room, i64::MAX, 1).await;
+    assert_eq!(last, shown[2..]);
+    assert_eq!(moves(&r, &sam, &room, last[0]["seq"].as_i64().unwrap(), 2).await, shown[..2]);
+    // Live events agree with them.
+    let mut live = vec![];
+    while let Ok(v) = events.try_recv() {
+        if let Some(v) = crate::api::roles::event_for(&r.hub.store, Some("sam"), v)
+            && v["entry"]["data"]["notice"].as_str().is_some_and(|n| n.starts_with("person"))
+        {
+            live.push(v["entry"]["data"].clone());
+        }
+    }
+    // A live room line never passes `hide_foreign_summary`, so it has no such null.
+    let paged = shown.iter().map(|e| {
+        let mut data = e["data"].clone();
+        data.as_object_mut().unwrap().remove("thread");
+        data
+    });
+    assert_eq!(live, paged.collect::<Vec<_>>());
+    // Tom sees nothing from before his own latest join, and none of it counts as unread.
+    assert_eq!(moves(&r, &tom, &room, i64::MAX, 100).await, [] as [Value; 0]);
+    let rooms = call(&r, &sam, "myRooms", json!({})).await.unwrap();
+    assert_eq!(rooms["rooms"][0]["unread"], 0);
 }
 
 fn stamped(r: &Rig, room: &str, kind: EntryKind, data: &Value, from_gen: i64) -> String {

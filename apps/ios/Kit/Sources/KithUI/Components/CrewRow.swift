@@ -25,7 +25,9 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
         case team(CrewFace, personId: String)
         /// A room with several agents: two bots on the diagonal and one sky patch. Named in Inter, never Nunito.
         case group(CrewFace, CrewFace, personId: String)
-        /// A person you share with: their sky patch alone.
+        /// A group with other people in it: their faces first.
+        case people([GroupTile])
+        /// A person you share with: their face alone.
         case person(personId: String, name: String = "")
     }
 
@@ -38,9 +40,13 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
     public var trailing: String?
     /// One sentence; nil hides the line.
     public var status: String?
-    /// Questions waiting on you; 0 shows no badge.
+    /// The number on the row: people's new messages plus questions waiting on you; 0 shows no badge.
     public var count: Int
-    /// Unread messages and nothing waiting on you: a bold name and a small dot instead of a badge.
+    /// The part of `count` that is people's messages.
+    public var messages: Int
+    /// Notifications are off: a crossed bell, a grey number and no bold name.
+    public var muted: Bool
+    /// Unread from agents and no number: a bold name and a small dot instead of a badge.
     public var unread: Bool
     public var state: BotAvatarState
     /// A bot from outside's chat: "from Grok · Sam's Rex", under the name, so it never reads as your own chat.
@@ -52,7 +58,7 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
 
     public init(id: String, shape: Shape, name: String, withPerson: String? = nil, trailing: String? = nil,
                 status: String? = nil, count: Int = 0, unread: Bool = false, state: BotAvatarState = .idle, tag: String? = nil,
-                botProvider: String? = nil, dimmed: Bool = false) {
+                botProvider: String? = nil, dimmed: Bool = false, messages: Int = 0, muted: Bool = false) {
         self.id = id
         self.shape = shape
         self.name = name
@@ -65,6 +71,21 @@ public struct CrewRowModel: Identifiable, Equatable, Sendable {
         self.tag = tag
         self.botProvider = botProvider
         self.dimmed = dimmed
+        self.messages = messages
+        self.muted = muted
+    }
+
+    var showsDot: Bool { unread && count == 0 }
+    var boldName: Bool { !muted && (showsDot || messages > 0) }
+
+    var accessibilityText: String {
+        // `count` is people's messages plus questions; read as one number it would call a question a message.
+        let questions = count - messages
+        func said(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
+        let number: String? = count <= 0 ? nil : messages <= 0 ? "\(count) waiting"
+            : [said(messages, "new message"), questions > 0 ? "\(said(questions, "question")) waiting" : nil].compactMap { $0 }.joined(separator: ", ")
+        return [name, withPerson.map { "with \($0)" }, tag, trailing, status,
+                muted ? "notifications off" : nil, number, unread && messages == 0 ? "unread" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -74,7 +95,12 @@ public struct CrewRow: View {
 
     public init(_ model: CrewRowModel) { self.model = model }
 
-    private var isGroup: Bool { if case .group = model.shape { true } else { false } }
+    private var isGroup: Bool {
+        switch model.shape {
+        case .group, .people: true
+        default: false
+        }
+    }
 
     public var body: some View {
         HStack(spacing: 14) {
@@ -84,7 +110,7 @@ public struct CrewRow: View {
                     Text(model.name)
                         .kithText(isGroup ? .topBar : .agentName)
                         .foregroundStyle(Palette.ink)
-                        .fontWeight(showsDot ? .bold : nil)
+                        .fontWeight(model.boldName ? .bold : nil)
                         .lineLimit(1)
                     if let person = model.withPerson {
                         Text("with \(person)").kithText(.body).foregroundStyle(Palette.muted).lineLimit(1)
@@ -94,8 +120,11 @@ public struct CrewRow: View {
                     if let trailing = model.trailing {
                         Text(trailing).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1).fixedSize()
                     }
-                    if showsDot { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
-                    CountBadge(model.count)
+                    if model.muted {
+                        Image(systemName: "bell.slash").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.leading, 2)
+                    }
+                    if model.showsDot { Circle().fill(Palette.ink).frame(width: 8, height: 8) }
+                    CountBadge(model.count, muted: model.muted)
                 }
                 if let tag = model.tag { OriginTag(.bot, label: tag) }
                 if let status = model.status, !status.isEmpty {
@@ -109,15 +138,9 @@ public struct CrewRow: View {
         .opacity(model.dimmed ? 0.55 : 1)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityText))
+        .accessibilityLabel(Text(model.accessibilityText))
     }
 
-    private var showsDot: Bool { model.unread && model.count == 0 }
-
-    private var accessibilityText: String {
-        [model.name, model.withPerson.map { "with \($0)" }, model.tag, model.trailing, model.status,
-         model.count > 0 ? "\(model.count) waiting" : nil, model.unread ? "unread" : nil].compactMap { $0 }.joined(separator: ", ")
-    }
 }
 
 public enum PersonInitial {
@@ -156,13 +179,9 @@ struct CrewRowFace: View {
             }
             .frame(width: box, height: box)
         case .person(let person, let name):
-            // Initials on a neutral disc: never the sky of the profile button.
-            Text(PersonInitial.letter(name: name, id: person))
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.ink2)
-                .frame(width: box, height: box)
-                .background(Palette.panel, in: Circle())
-                .overlay(Circle().strokeBorder(Palette.line, lineWidth: 1))
+            PersonFace(name: name, id: person, size: box)
+        case .people(let tiles):
+            GroupPicture(tiles: tiles, size: box)
         case .group(let a, let b, let person):
             ZStack {
                 bot(a, size: 30).position(x: 15, y: 15)

@@ -48,7 +48,7 @@ pub(super) struct Joined {
     token: String,
 }
 
-async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
+pub(super) async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
     let made = call(r, owner, "createBotInvite", body).await.unwrap();
     let key = b64(&crypto::random::<32>());
     let invite = made["inviteId"].as_str().unwrap().to_owned();
@@ -84,7 +84,7 @@ async fn join(r: &Rig, owner: &Caller, body: Value) -> Joined {
     }
 }
 
-async fn prove(r: &Rig, j: &Joined) -> anyhow::Result<Value> {
+pub(super) async fn prove(r: &Rig, j: &Joined) -> anyhow::Result<Value> {
     call(r, &j.caller, "proveBotInvite", json!({"inviteId": j.invite, "token": j.token})).await
 }
 
@@ -575,7 +575,7 @@ async fn a_bot_guest_and_a_member_cannot_call_the_room_people_methods() {
         }
     }
     // A person's own room methods are not a bot guest's either.
-    for m in ["myRooms", "roomPhoto", "leaveRoom", "addRoomAgent", "removeRoomAgent", "proposeRoomInvite"] {
+    for m in ["myRooms", "roomPhoto", "leaveRoom", "muteRoom", "addRoomAgent", "removeRoomAgent", "proposeRoomInvite"] {
         let e = call(&r, &active.caller, m, json!({"room": "r"})).await.unwrap_err();
         assert!(e.is::<NotAllowed>() || e.is::<super::devices::Forbidden>(), "{m}: {e:#}");
         assert!(!roles::bot_may(m) && !roles::BOT_PENDING_METHODS.contains(&m), "{m} is a bot's");

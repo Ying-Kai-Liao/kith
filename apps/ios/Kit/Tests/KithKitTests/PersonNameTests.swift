@@ -41,12 +41,17 @@ import Testing
     let members = [HostContract.MyRoomMember(name: "Rowan", owner: true, you: false),
                    HostContract.MyRoomMember(name: "guest-1a2b3c", owner: false, you: false, key: "k3y"),
                    HostContract.MyRoomMember(name: "Ada", owner: false, you: true)]
-    #expect(MemberGroupLogic.subtitle(owner: "Rowan", agents: [], members: members) == "Rowan, A guest, you")
+    #expect(MemberGroupLogic.subtitle(owner: "Rowan", agents: [], members: members) == "Rowan, A guest")
 }
 
 @Test func theNameStepSaysWhoSeesTheName() {
-    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu") == "Rowan and the others in Spring menu see it next to your messages.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu", photos: true) == "Everyone in Spring menu sees your name and photo.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: "Spring menu", photos: false) == "Everyone in Spring menu sees your name.")
     #expect(NameStepWords.email(owner: "Rowan") == "Rowan also sees your email. Nobody else here does.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: nil, photos: true) == "Rowan sees your name.")
+    #expect(NameStepWords.subtitle(owner: "Rowan", room: nil, photos: false) == "Rowan sees your name.")
+    #expect(NameStepWords.subtitle(owner: nil, room: nil, photos: true) == "The people you chat with see your name.")
+    #expect(NameStepWords.subtitle(owner: nil, room: nil, photos: false) == "The people you chat with see your name.")
     #expect(NameStepWords.join(room: nil) == "Join")
 }
 

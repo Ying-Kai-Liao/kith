@@ -20,6 +20,7 @@ import { ComposerDrafts } from '@shared/composer-drafts'
 import { canLoadHistory } from '@shared/mirror-window'
 import type { HeldPhase } from '@shared/held-run'
 import { quickChatBot } from '@shared/quick-chat'
+import { dropPhotos } from './photo-disk'
 import { guestPrompts, macRole, visibleBots, type GrantedAgent, type GuestPrompt, type MacRole } from '@shared/mac-role'
 
 export type Connection =
@@ -44,6 +45,8 @@ export class BotMirror extends Observable {
   bots = new Map<string, Bot>()
   /** An invited person's group rooms (`myRooms`): each shown as a group in the roster, with the stay its posts must carry. Never persisted. */
   myRooms = new Map<string, MyRoom>()
+  /** The host has answered `myRooms` once: an empty map then means none, not unknown. */
+  myRoomsRead = false
   /** A room that went away under an open view: the view shows the one neutral closed state. */
   closedRooms = new Set<string>()
   closedRoomNames = new Map<string, string>()
@@ -85,6 +88,8 @@ export class BotMirror extends Observable {
   dropped = false
 
   onRosterChanged: (() => void) | null = null
+  /** Run when the host says to read again what has no entry of its own (people, their photos). */
+  readonly resyncListeners = new Set<() => void>()
   onComputerChanged: ((c: Computer) => void) | null = null
   /** Bots from outside: read them again on every (re)connect (`connect`) and when the host says one changed (`event`). */
   onBotGuests: ((why: 'connect' | 'event') => void) | null = null
@@ -329,6 +334,7 @@ export class BotMirror extends Observable {
     try {
       localStorage.removeItem(this.cacheKey)
     } catch {}
+    void dropPhotos((_, computer) => computer === this.computer.id)
     this.changed()
   }
 

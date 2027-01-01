@@ -1,23 +1,27 @@
 import KithKit
 import SwiftUI
 
-/// "Ben joined · sees from here" (the first join adds the rule line), "Ben left": quiet dividers in the time-separator style.
+/// "Ben joined · sees messages from here" (the first join adds the rule line), "Ben left": a quiet centred line with their face.
 struct PersonLine: View {
     let entry: Entry
     @Environment(BotStore.self) private var model
 
     var body: some View {
-        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId)),
-                                              known: model.knownPersonName)
+        // "Agents now answer only when @'d." is the owner's to hear: an invited person joined a group where it is so.
+        let first = model.myRooms[entry.botId] == nil && RoomPeopleLogic.isFirstJoin(entry, in: model.allEntries(entry.botId))
+        let lines = RoomPeopleLogic.joinLines(entry, firstJoin: first, known: model.knownPersonName)
+        let name = RoomPeopleLogic.noticeName(entry, known: model.knownPersonName)
+        let id = entry.data.person?.id ?? ""
         VStack(spacing: 4) {
-            HStack(spacing: 10) {
-                Rectangle().fill(Palette.border).frame(height: 1)
-                Text(lines[0]).font(.caption2).foregroundStyle(Palette.muted)
-                Rectangle().fill(Palette.border).frame(height: 1)
+            HStack(spacing: 7) {
+                PersonFaceButton(face: model.face(id, name: name, in: entry.botId, sky: entry.data.person?.sky), room: entry.botId, size: 20)
+                (Text(name).font(KithFonts.inter(13, semibold: true, relativeTo: .footnote)).foregroundStyle(Palette.ink)
+                    + Text(lines[0].dropFirst(name.count)).font(KithFonts.inter(13, relativeTo: .footnote)).foregroundStyle(Palette.muted))
             }
-            if lines.count > 1 { Text(lines[1]).font(.caption2).foregroundStyle(Palette.muted) }
+            if lines.count > 1 { Text(lines[1]).font(KithFonts.inter(13, relativeTo: .footnote)).foregroundStyle(Palette.muted) }
         }
-        .accessibilityElement(children: .combine)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 }
 

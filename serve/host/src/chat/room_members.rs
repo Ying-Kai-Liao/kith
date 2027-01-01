@@ -9,7 +9,7 @@
 //! `photo` is the hash of a face this computer holds and `roomPhoto` would give her: the owner's, or of someone with a
 //! live seat. Nothing is fetched here.
 
-use super::names::{self, View};
+use super::names::{self, Stored, View};
 use super::room_people::live_seat_held;
 use super::sky;
 use crate::hub::Hub;
@@ -46,7 +46,7 @@ pub async fn listed(hub: &Hub, room: &str, mine: &Held, owner: Option<&str>) -> 
             Some(hash) => live_seat_held(&hub.store, &ids.first, &ids, room).await.map(|_| hash),
             None => None,
         };
-        let name = names::shown_name(&hub.store, &ids.ids, "", View::Room);
+        let name = names::shown_name(&hub.store, &ids.ids, Stored::NONE, View::Room);
         people.push(Listed { name, you, key, photo, sky: sky::of(&hub.store, &ids.ids) });
     }
     people.sort_by_key(|p| p.name.to_lowercase());

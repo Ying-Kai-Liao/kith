@@ -43,7 +43,11 @@ impl Hub {
         v["fastModeSupport"] = "unsupported".into();
         v["fastModeIssue"] = Value::Null;
         v["workingThread"] = rt.lane.and_then(|l| l.thread).into();
-        v["unread"] = self.store.unread(&cfg.id, row.read_rev, ReadScope::All).into();
+        let (unread, people) = self.store.unread_counts(&cfg.id, row.read_rev, ReadScope::All);
+        v["unread"] = unread.into();
+        if cfg.is_group() {
+            v["unreadPeople"] = people.into();
+        }
         let preview = last.as_ref().map(|l| match &l.author {
             // A group names who spoke.
             Some(author) if cfg.is_group() => format!("{}: {}", self.bot_name(author), l.text),
@@ -82,7 +86,10 @@ impl Hub {
         match from {
             Sender::Bot { id, name } if named(name, id) => name.clone(),
             Sender::Bot { .. } => "Bot".into(),
-            Sender::Person { id, name } => names::shown_name(&self.store, std::slice::from_ref(id), name, View::Owner),
+            Sender::Person { id, name } => {
+                let stored = names::Stored::unmarked(name);
+                names::shown_name(&self.store, std::slice::from_ref(id), stored, View::Owner)
+            }
         }
     }
 

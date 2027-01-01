@@ -79,6 +79,7 @@ extension AccountStore {
         store.entries[id] = list.compactMap { $0 }
         store.historyComplete.insert(id)
         store.setComposerDraft("", for: id)
+        if DemoScreens.isGroupPeople { seedGroupPeopleMember(store, now: now) }
     }
 }
 

@@ -18,7 +18,7 @@
 //! under any of them. Two joins that read the ids on either side of a rename still write one stay (`RoomsRename.tla`).
 
 use super::group::membership_lock;
-use super::names::{self, View};
+use super::names::{self, Stored, View};
 use crate::hub::Hub;
 use crate::remote::core_revokes::{Held, held};
 use crate::store::{Stay, Store};
@@ -141,10 +141,12 @@ pub async fn room_member_may(store: &Store, person: &str, room: &str) -> bool {
 fn notice(store: &Store, held: &Held, joined: bool) -> Value {
     let person = held.first.as_str();
     // The room's line, so never the owner's own name for them; the owner's copy is named again on each read.
-    let name = names::shown_name(store, &held.ids, "", View::Room);
+    let name = names::shown_name(store, &held.ids, Stored::NONE, View::Room);
     let kind = if joined { "personJoined" } else { "personLeft" };
     let text = names::membership_line(joined, &name);
-    json!({"notice": kind, "person": {"id": person, "name": name}, "style": "info", "text": text})
+    let mut line = json!({"notice": kind, "person": {"id": person, "name": name}, "style": "info", "text": text});
+    names::mark_room(&mut line);
+    line
 }
 
 /// Whether `person` can be a room person at all: Kai is never one (the room's basis is its non-owner people), nor a

@@ -64,3 +64,13 @@ private let robin = #"{"person":"guest-1a2b3c","name":"Robin Park"}"#
         #expect(!brings(entry("user-n1", nonce: "n1"), store, had: ["old", "user-n1", "working"]))
     }
 }
+
+@MainActor @Test func thePhotoLineComingOrGoingMovesNobody() {
+    withStore(invitee: true) { store in
+        // The photo line trails too, as `ThreadView` builds it.
+        #expect(brings(entry("user-n1", nonce: "n1"), store, under: ["photo-notice"]))
+        #expect(!brings(entry("user-n1", nonce: "n1"), store, under: ["photo-notice"], had: ["old", "user-n1"]))
+        #expect(!brings(entry("user-n1", nonce: "n1"), store, had: ["old", "user-n1", "photo-notice"]))
+        #expect(!brings(entry(sender: robin), store, under: ["photo-notice"]))
+    }
+}

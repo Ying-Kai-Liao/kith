@@ -10,6 +10,7 @@ extension BotStore {
         setActive(false)
         retired = true
         fileDownloads.retire()
+        facePhotos?.close()
         for call in calls { call.end() }
         saveTask?.cancel()
         flushTask?.cancel()
@@ -81,6 +82,7 @@ extension BotStore {
 
     private func stopTransport() {
         upToDate = false
+        forgetLiveLists()
         streamTask?.cancel()
         streamTask = nil
         eventsTask?.cancel()
@@ -200,6 +202,7 @@ extension BotStore {
 
     private func stopEvents() {
         upToDate = false
+        forgetLiveLists()
         eventsTask?.cancel()
         eventsTask = nil
         setHostRoute(nil)

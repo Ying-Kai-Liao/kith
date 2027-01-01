@@ -46,7 +46,7 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
 }
 
 @Test func theHeaderListsTheOwnerHerAndTheAgents() {
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents) == "Kai, you, coder, video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: agents) == "Kai, coder, video")
 }
 
 @Test func theTopNoteSaysWhoseAgentsAreHere() {
@@ -170,7 +170,7 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
     #expect(MemberGroupLogic.note(for: pointer(agent: "video", seq: 3, state: "closed"), entries: [], agents: list, owner: "Kai")?.lead.hasPrefix("Video") == true)
     // An agent the room does not list keeps the host's own word.
     #expect(MemberGroupLogic.note(for: pointer(agent: "ghost", seq: 4), entries: [], agents: list, owner: "Kai")?.lead == "ghost asked Kai")
-    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: list) == "Kai, you, Coder, Video")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: list) == "Kai, Coder, Video")
     // The owner's side resolves the same way when the app knows the bot.
     #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "remy", seq: 5, waitingOn: "jasmine"), person: "Jasmine", agentName: "Remy")?.lead == "Remy asked Jasmine")
 }

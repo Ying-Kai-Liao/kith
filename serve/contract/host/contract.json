@@ -235,7 +235,7 @@
       "fields": { "chat": "string", "thread": "string?" }
     },
     "BotGuestRef": {
-      "doc": "The outside bot behind a bot guest's chat.",
+      "doc": "The outside bot behind a bot guest's chat. ownerPerson is absent or null for the computer owner's own bot. The computer's owner gets the person's id and the name the owner is shown for them; anyone else gets the person's key (RoomPersonName.key) and account name, else \"A guest\".",
       "fields": {
         "botId": "string",
         "name": "string",
@@ -245,7 +245,7 @@
       }
     },
     "Bot": {
-      "doc": "A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, \"unsupported\" and null so an older app hides its switch, and ignores a fastMode it is sent.",
+      "doc": "A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, \"unsupported\" and null so an older app hides its switch, and ignores a fastMode it is sent. person is whose chat it is: the id for the computer's owner, and for that person their key, never an id. unread counts what the owner has not read; unreadPeople, on a group only, is the part people wrote (absent on other rows and from a host before it).",
       "fields": {
         "id": "string",
         "kind": "BotKind",
@@ -295,13 +295,14 @@
         "fastModeSupport": "string",
         "fastModeIssue": "string?",
         "unread": "int",
+        "unreadPeople": "int?",
         "lastMessage": "string?",
         "lastSummary": "string?",
         "lastAt": "int",
         "botGuest": "BotGuestRef?",
         "welcome": "Welcome?"
       },
-      "mayOmit": ["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"]
+      "mayOmit": ["unreadPeople", "labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"]
     },
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
@@ -462,7 +463,7 @@
       "mayOmit": ["turnTimeoutS", "wakeProfile"]
     },
     "BotGuest": {
-      "doc": "A bot guest. personId and conversations are the computer owner's.",
+      "doc": "A bot guest. personId and conversations are the computer owner's. ownerPerson and ownerName are as in BotGuestRef.",
       "fields": {
         "botId": "string",
         "name": "string",
@@ -616,9 +617,9 @@
       "mayOmit": ["key", "photo", "sky"]
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many agent messages in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden.",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?", "photos": "bool?" },
-      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread", "photos"]
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). unread is how many messages by others (people and agents) in the main chat they are shown and have not marked read with markRead (absent from a host before it). photos is true only when the cloud this computer last pulled from knows profile photos, so an app may offer one. Left out otherwise: absent means not known (an older cloud or host, or no pull yet), not that photos are hidden. unreadPeople is the part of unread that people wrote, the owner included (absent from a host before it). muted says whether they muted this group for themselves: no push for its messages, answers and mentions included; unread still counts. Absent from a host that can't mute, so the app hides the switch.",
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?", "unread": "int?", "photos": "bool?", "unreadPeople": "int?", "muted": "bool?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome", "unread", "photos", "unreadPeople", "muted"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
@@ -1632,6 +1633,12 @@
       "who": ["member"],
       "params": { "room": "string" },
       "result": "RoomLeft"
+    },
+    "muteRoom": {
+      "doc": "Rooms with people: mutes (on) or unmutes a group room for the caller alone: no push for its messages; unread still counts. Member method because it changes only the caller's own alerts, never the room, another person or the owner (the owner mutes with the bot's notify). Needs only an open stay; leaving or being removed clears it.",
+      "who": ["member"],
+      "params": { "room": "string", "on": "bool" },
+      "result": "Empty"
     },
     "addRoomAgent": {
       "doc": "Member: adds an agent the owner gave them to a room they sit in (the owner's bot of that agent), in one step with the room's members. A repeat changes nothing. Refused for an agent not shared with them or a room they are not in. When they leave, the agents they added stay.",

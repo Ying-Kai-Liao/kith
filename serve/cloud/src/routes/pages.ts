@@ -321,7 +321,8 @@ export async function contactPage(c: Ctx, [code]: string[]): Promise<Response> {
 </main></body></html>`;
     return new Response(html, { status: 404, headers: { ...headers, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
   }
-  const name = owner.name?.trim() || "Someone";
+  // Never a word that reads as a stranger: an account without a name is still a Kith user with this code.
+  const name = owner.name?.trim() || "A Kith user";
   const initial = escapeHtml(Array.from(name)[0]!.toUpperCase());
   const hash = await hashOf(CONTACT_SCRIPT);
   const html = `${head}

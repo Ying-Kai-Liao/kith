@@ -148,6 +148,7 @@ extension AccountStore {
         if screen != "room-turns" { store.setComposerDraft("", for: id) }
         store.entries[id] = list.compactMap { $0 }
         store.historyComplete.insert(id)
+        if DemoScreens.isGroupPeople { seedGroupPeopleOwner(store, now: now) }
     }
 }
 

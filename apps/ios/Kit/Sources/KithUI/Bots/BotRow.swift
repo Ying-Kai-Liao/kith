@@ -85,7 +85,7 @@ public struct BotRow: View {
                 .foregroundStyle(Palette.danger)
                 .lineLimit(1)
         } else {
-            Text(roomPreview ?? MessagePreview.text(bot.rowLine ?? (bot.isGroup ? "\(bot.members.count) agents" : "\(model.backendName(bot.backend)) · \(bot.folderName)")))
+            Text(roomPreview ?? CrewRows.idleLine(bot, store: model))
                 .font(.subheadline)
                 .foregroundStyle(Palette.secondary)
                 .lineLimit(1)

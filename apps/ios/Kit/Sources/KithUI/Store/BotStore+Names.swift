@@ -8,8 +8,8 @@ extension BotStore {
 
     /// The owner's list of people, which every sender is looked up in first. A host from before invites has none.
     func readPeopleNames() async {
-        guard isOwner, let client, let list = try? await client.people() else { return }
-        roomPeopleList = list
+        guard isOwner, let client, let list = try? await client.listedPeople() else { return }
+        setPeople(list)
     }
 
     /// The open chat's lines again: a `resync` moves no rev, so the event stream brings none of them.

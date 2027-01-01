@@ -72,6 +72,9 @@ export class FakeHost {
     revokedAt: state === 'revoked' ? Date.now() - 3_600_000 : null, revokedWhy: null, personId: `bot-${i}`, conversations: [],
   }))
 
+  /** The group rooms muted with `muteRoom`. */
+  readonly muted = new Set<string>()
+
   /** Room conversations by `chat`+lane, as the host's `conversation` event has them. */
   private conversations = new Map<string, Record<string, unknown>>()
 
@@ -80,7 +83,7 @@ export class FakeHost {
     now = Date.now(),
   ) {
     for (const b of story.bots) {
-      this.bots.set(b.id, normalizeBot({ ...b, cwd: b.kind === 'group' ? '' : story.cwd, createdAt: now - 86_400_000, permission: b.permission ?? 'auto' }))
+      this.bots.set(b.id, normalizeBot({ ...b, ...(b.kind === 'group' ? { unreadPeople: 0 } : {}), cwd: b.kind === 'group' ? '' : story.cwd, createdAt: now - 86_400_000, permission: b.permission ?? 'auto' }))
     }
     for (const s of story.entries) this.add({ botId: s.botId, threadId: s.threadId ?? null, kind: s.kind, data: s.data }, s.id, now - s.at * 60_000, false)
     // `?secrets` puts an Access card and a Key card in the demo (screenshots of the key cards).
@@ -172,7 +175,7 @@ export class FakeHost {
   }
 
   private seedPeople(now: number) {
-    for (const b of [peopleScene.coder, peopleScene.studio]) this.bots.set(b.id, normalizeBot({ ...b, cwd: b.kind === 'group' ? '' : story.cwd, createdAt: now - 86_400_000, permission: 'auto' }))
+    for (const b of [peopleScene.coder, peopleScene.studio]) this.bots.set(b.id, normalizeBot({ ...b, ...(b.kind === 'group' ? { unreadPeople: 0 } : {}), cwd: b.kind === 'group' ? '' : story.cwd, createdAt: now - 86_400_000, permission: 'auto' }))
     this.people.push(...peopleScene.people, ...peopleScene.extraPeople)
     this.invites.push(...peopleScene.invites)
     const gens = new Map<string, number>()
@@ -293,7 +296,12 @@ export class FakeHost {
       const bot = this.bots.get(entry.botId)
       if (bot && !entry.threadId && isChat(entry)) {
         this.refreshPreview(bot)
+        // Another person's message counts; your own never does.
         if (entry.kind !== 'user') bot.unread++
+        else if (entry.data.sender?.person) {
+          bot.unread++
+          bot.unreadPeople = (bot.unreadPeople ?? 0) + 1
+        }
         this.emitBot(bot)
       }
     }
@@ -319,7 +327,9 @@ export class FakeHost {
     if (!last) return
     const text = last.data.text ?? ''
     b.lastAt = last.createdAt
-    b.lastMessage = last.kind === 'user' ? `You: ${text}` : b.kind === 'group' ? `${this.bots.get(last.data.author ?? '')?.name ?? 'A bot'}: ${text}` : text
+    const sender = last.data.sender
+    const from = sender ? (sender.name ?? 'A guest') : 'You'
+    b.lastMessage = last.kind === 'user' ? `${from}: ${text}` : b.kind === 'group' ? `${this.bots.get(last.data.author ?? '')?.name ?? 'A bot'}: ${text}` : text
   }
 
   // MARK: turns
@@ -450,10 +460,15 @@ export class FakeHost {
         const bot = this.bots.get(str('botId'))
         if (bot && bot.unread > 0) {
           bot.unread = 0
+          if (bot.unreadPeople != null) bot.unreadPeople = 0
           this.emitBot(bot)
         }
         return {}
       }
+      case 'muteRoom':
+        if (b.on === true) this.muted.add(str('room'))
+        else this.muted.delete(str('room'))
+        return {}
       case 'provideSecret':
         return this.provideSecret(str('entryId'), str('account'), (b.values ?? {}) as Record<string, unknown>)
       case 'listKeys':

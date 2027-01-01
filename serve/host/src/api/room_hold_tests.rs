@@ -103,7 +103,8 @@ async fn the_room_shows_who_it_waits_on_and_no_buttons() {
     let m = said(&r, &room, "@coder hi");
     room_hold::hold(&r.hub, &room, &coder, "sam", &[m], rgen).await;
     let v = dispatch(&r.hub, &r.device("sam-phone", Some("sam")), "history", json!({"botId": room.id})).await.unwrap();
-    let pointers: Vec<&Value> = v["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "notice").collect();
+    let pointers: Vec<&Value> =
+        v["entries"].as_array().unwrap().iter().filter(|e| e["data"]["notice"] == "roomCardWaiting").collect();
     assert_eq!(pointers.len(), 1, "visible while its card is pending");
     let data = &pointers[0]["data"];
     assert_eq!(data["waitingOn"], "owner");

@@ -102,7 +102,7 @@ public struct ShareCardView: View {
 
     private var receiverCard: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            PersonFace(name: ownerName, id: ownerName, size: 28)
+            PersonFace(name: ownerName, id: PersonSky.ownerSeed, size: 28)
             VStack(alignment: .leading, spacing: 10) {
                 Text("\(PersonName.sentence(ownerName)) shared \(names) with you").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)

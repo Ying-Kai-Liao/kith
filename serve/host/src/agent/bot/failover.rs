@@ -167,8 +167,10 @@ impl Actor {
                 .too_old
                 .into_iter()
                 .collect();
+        let labels = crate::chat::room_labels::Labels::of(&self.hub, basis, &stays);
         Some(self.quote(&lines, |e| {
-            acp::truncate(&crate::chat::group::line(&self.hub, &room, e, &self.cfg, &too_old), PREFACE_QUOTE)
+            let line = crate::chat::group::line(&self.hub, &room, e, &self.cfg, &too_old, labels.as_ref());
+            acp::truncate(&line, PREFACE_QUOTE)
         }))
     }
 

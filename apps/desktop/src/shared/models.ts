@@ -75,6 +75,8 @@ export interface Bot {
   /** Every place it works in at once (its chat, threads, groups); null from a host that runs one place at a time. */
   workingLanes?: WorkingLane[] | null
   unread: number
+  /** A group's unread messages from people; absent on other rows and from a host before it. */
+  unreadPeople?: number | null
   lastMessage?: string | null
   /** The newest thread summary the viewer may see (host `lastSummary`); the row shows it when `rowShowsSummary` is on. */
   lastSummary?: string | null
@@ -156,6 +158,8 @@ export function normalizeBot(raw: Partial<Bot> & { id: string }): Bot {
     workingThread: raw.workingThread ?? null,
     workingLanes: raw.workingLanes ?? null,
     unread: raw.unread ?? 0,
+    // Absent stays absent: it is how an older host is told apart.
+    ...(raw.unreadPeople != null ? { unreadPeople: raw.unreadPeople } : {}),
     lastMessage: raw.lastMessage ?? null,
     lastSummary: raw.lastSummary ?? null,
     rowShowsSummary: raw.rowShowsSummary ?? false,
@@ -342,7 +346,7 @@ export interface EntryData {
   /** permission: whether this account may answer it, from who the card names (sent per viewer; older hosts don't). */
   canAnswer?: boolean
   /** permission: the person whose run it is; notice (personJoined, personLeft): who joined or left. */
-  person?: string | { id?: string; name?: string }
+  person?: string | { id?: string; name?: string; sky?: number }
   personName?: string
   agent?: string
   /** permission, from a run `kith ask` started: "<agent>, asked by <caller agent>" (or "a terminal"). */
@@ -380,7 +384,7 @@ export interface EntryData {
   topic?: Topic
   author?: string
   /** user, in a bot-guest chat: the outside bot (and the person speaking for it) that wrote this message. */
-  sender?: { botId?: string; person?: string; name?: string; speaker?: string; provider?: string }
+  sender?: { botId?: string; person?: string; name?: string; speaker?: string; provider?: string; sky?: number }
   /** agent reply and a bot's post in a group: the room conversation it belongs to (absent from an older host). */
   conversation?: string
   /** A reply that came after its run was over; `lateWhy` says why (absent from an older host). */

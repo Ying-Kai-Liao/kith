@@ -28,6 +28,9 @@ struct KithApp: App {
                 .environment(app.accounts)
                 .environment(app.account)
                 .environment(\.agentShareSheet, AgentShareSheet { store, agent, name in AnyView(ShareAgentSheet(store: store, agent: agent, name: name)) })
+                .environment(\.profilePhotoChange, app.account.isSignedIn || DemoScreens.active ? ProfilePhotoChange(
+                    photo: { [account = app.account] in account.ownPhotoURL },
+                    picker: { [account = app.account] in AnyView(ProfileImagePicker().environment(account)) }) : nil)
                 .tint(Palette.accent)
                 .appTextSize()
                 .appAppearance()
@@ -368,11 +371,13 @@ private struct DebugHooks: ViewModifier {
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
-                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people":
+                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people",
+                     "room-people", "room-people-info", "room-people-reply", "room-people-notice", "room-people-notice-after",
+                     "room-people-at", "room-people-at-in", "room-people-links", "room-people-edges":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
-                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" {
+                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" || screen == "room-people-info" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
@@ -388,7 +393,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "invitee-invite", "invitee-wait", "invitee-used", "invitee-used-in", "invitee-used-other", "invitee-signin-error",
-                     "invitee-name", "invitee-name-filled", "invitee-name-skip":
+                     "invitee-name", "invitee-name-filled", "invitee-name-skip", "invitee-name-no-photos":
                     inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
@@ -423,15 +428,18 @@ private struct DebugHooks: ViewModifier {
                     // The live shot shows the provider's cards; the other keeps the on-device engine.
                     UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
                     youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial", "invitee-leave-toast", "you-scrolled", "you-computer", "you-switch", "you-switch-add", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions", "you-name", "you-noname", "you-name-edit", "you-name-failed", "invitee-you-noname": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-you"): youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
-                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked", "invitee-group-unsent",
+                     "invitee-group-people", "invitee-group-people-info", "invitee-group-people-info-muted", "invitee-group-people-card",
+                     "invitee-group-people-notice", "invitee-group-people-notice-after", "invitee-group-people-at",
+                     "invitee-group-people-links", "invitee-group-people-edges", "invitee-group-people-joins":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
-                    if screen == "invitee-group-add" || screen == "invitee-group-invite" {
+                    if screen == "invitee-group-add" || screen == "invitee-group-invite" || screen.hasPrefix("invitee-group-people-info") || screen == "invitee-group-people-card" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
@@ -750,6 +758,16 @@ final class AppStore {
         }
     }
 
+    /// A tapped banner about a person's message: the group, at that message. A group they are no longer in closes back
+    /// to the list.
+    func openMessage(_ ref: BotReference, entry: String?) {
+        guard let store = accounts.store(for: ref.computerId) else { return }
+        if let entry { store.jump(chat: ref.botId, entry: entry) }
+        openBot(ref)
+        guard !store.isOwner else { return }
+        store.openedFromNotice(ref.botId) { [weak accounts] in accounts?.closeChat(ref.botId, on: ref.computerId) }
+    }
+
     /// Sends what the share sheet queued (ShareExtension) into the chosen chats, then opens the last one. A share for
     /// a computer this account no longer has can't go anywhere and is dropped with the expired ones.
     func deliverShares() {
@@ -956,6 +974,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             UNNotificationCategory(identifier: "done", actions: [open], intentIdentifiers: []),
             UNNotificationCategory(identifier: "needsInput", actions: [review], intentIdentifiers: []),
             UNNotificationCategory(identifier: "failed", actions: [open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: MessagePush.category, actions: [open], intentIdentifiers: []),
         ])
         #if DEBUG
         PushRegistrar.shared.verifyDeliveryIfRequested()
@@ -974,27 +993,41 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                           withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
-        let info = response.notification.request.content.userInfo
-        let ctx = info["ctx"] as? String
-        let computerId = info["computerId"] as? String
-        let botId = info["botId"] as? String
-        let callsBack = CallSnooze.isCallBack(info)
+        let content = response.notification.request.content
+        let tap = PushTap(category: content.categoryIdentifier, info: content.userInfo)
+        let callsBack = CallSnooze.isCallBack(content.userInfo)
         // UIKit saves application state from this completion. The async delegate
         // bridge can complete off the main thread even after MainActor.run.
         Task { @MainActor in
             defer { completionHandler() }
-            guard let ctx, let computerId, let botId else { return }
+            guard let tap else { return }
             // Only open it in the account it was sent to, on a computer that account still has.
             let accounts = AppStore.shared.accounts
-            guard ctx == accounts.storage.id, accounts.store(for: computerId) != nil else { return }
-            let ref = BotReference(accountId: accounts.accountId, computerId: computerId, botId: botId)
-            if callsBack { AppStore.shared.callBack = ref } else { AppStore.shared.openBot(ref) }
+            guard tap.context == accounts.storage.id, accounts.store(for: tap.computerId) != nil else { return }
+            let ref = BotReference(accountId: accounts.accountId, computerId: tap.computerId, botId: tap.botId)
+            if callsBack { AppStore.shared.callBack = ref }
+            else if tap.isMessage { AppStore.shared.openMessage(ref, entry: tap.entryId) }
+            else { AppStore.shared.openBot(ref) }
         }
     }
 
+    /// Only a person's message shows while the app is open, and not over its own chat; the rest is already live on
+    /// screen. A second push for a message already shown stays quiet.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        // The chat already shows it live.
-        []
+        let content = notification.request.content
+        guard content.categoryIdentifier == MessagePush.category,
+              let ctx = content.userInfo["ctx"] as? String,
+              let computerId = content.userInfo["computerId"] as? String,
+              let botId = content.userInfo["botId"] as? String else { return [] }
+        if let entryId = content.userInfo["entryId"] as? String,
+           await center.deliveredNotifications().contains(where: {
+               $0.request.content.userInfo["entryId"] as? String == entryId && $0.request.content.userInfo["botId"] as? String == botId
+           }) { return [] }
+        return await MainActor.run {
+            let accounts = AppStore.shared.accounts
+            guard ctx == accounts.storage.id, let store = accounts.store(for: computerId), !store.isReading(botId) else { return [] }
+            return [.banner, .list, .sound]
+        }
     }
 }
 

@@ -43,7 +43,7 @@ public struct RoomInfoView: View {
             .task {
                 // Only the owner reads a room's people; refreshed when Room info opens and after every change.
                 guard model.isOwner, roomPeople == nil else { return }
-                let store = RoomPeopleStore(room: groupId, store: model)
+                let store = RoomPeopleStore.forEditor(room: groupId, store: model)
                 roomPeople = store
                 await store.load()
             }
@@ -116,7 +116,9 @@ public struct RoomInfoView: View {
     }
 
     @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
-        if agents.isEmpty {
+        if let group, let tiles = model.groupTiles(group) {
+            GroupPicture(tiles: tiles, size: 84)
+        } else if agents.isEmpty {
             // A room with nobody in it has no picture to compose: its initial on a panel.
             Text(String((group?.name ?? "R").prefix(1)).uppercased()).font(.title2.weight(.semibold)).foregroundStyle(Palette.secondary)
                 .frame(width: 64, height: 64).background(Palette.bubbleAgent, in: Circle())
@@ -126,9 +128,8 @@ public struct RoomInfoView: View {
     }
 
     private func countLine(agents: Int, bots: Int) -> String {
-        var parts = ["\(agents) \(agents == 1 ? "agent" : "agents")"]
-        if bots > 0 { parts.append("\(bots) \(bots == 1 ? "bot" : "bots")") }
-        return parts.joined(separator: " · ")
+        let people = model.groupFaces(groupId).count
+        return WhoIsIn.line(people: people > 0 ? people + 1 : 0, agents: agents, bots: bots)
     }
 
     @ViewBuilder private var actions: some View {
@@ -158,11 +159,12 @@ public struct RoomInfoView: View {
         }
     }
 
-    /// The room's own notify switch, the same setting an agent's Advanced switch writes. Owner only: a member's
-    /// room shows nothing here.
+    /// The room's own notify switch, the same setting an agent's Advanced switch writes. Owner only: a member has a
+    /// mute of their own (`MemberRoomInfoView`). With people in the room it covers their messages too.
     private func notifications(_ group: Bot) -> some View {
         PageGrid {
-            SettingToggleRow("Notifications", subtitle: "When an agent here answers or needs you", icon: "bell",
+            let messages = group.unreadPeople != nil && !model.groupFaces(groupId).isEmpty
+            SettingToggleRow("Notifications", subtitle: messages ? "New messages, answers and questions" : "When an agent here answers or needs you", icon: "bell",
                              isOn: Binding(get: { group.notify ?? true }, set: { model.setNotify(group, $0) }))
         }
     }
@@ -173,9 +175,7 @@ public struct RoomInfoView: View {
         } else {
             PageSection("People") {
                 PageGrid {
-                    PageRow(title: "You", subtitle: "Owner") {
-                        SkyPatch(id: "you", size: 46, isYou: true)
-                    }
+                    OwnerPageRow(room: groupId)
                 }
             }
         }

@@ -1,4 +1,5 @@
-// Dev-only: "What's your name?" (`/name.html`, `?s=later` for the skippable one, `?s=change` for the owner's Change name).
+// Dev-only: "What's your name?" (`/name.html`, `?s=later` for the skippable one, `?s=change` for the owner's Change name,
+// `?nophotos` where photos don't work yet).
 // Fakes only. Not part of the app build.
 import { createRoot } from 'react-dom/client'
 import '../styles/theme.css'
@@ -27,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
   <Sheet open onClose={() => {}} width={380} className={scene === 'change' ? 'settings-sheet' : 'name-sheet'}>
     {scene === 'change'
       ? <PersonSheetBody store={store} opened={ines} userId={null} onDone={() => {}} />
-      : <NameForm place={{ owner: 'Rowan', room: 'Spring menu' }} action={scene === 'later' ? 'Save' : 'Join Spring menu'} onSkip={scene === 'later' ? () => {} : undefined} />}
+      : <NameForm place={{ owner: 'Rowan', room: 'Spring menu', photos: !query.has('nophotos') }} action={scene === 'later' ? 'Save' : 'Join Spring menu'} onSkip={scene === 'later' ? () => {} : undefined} />}
   </Sheet>,
 )
 

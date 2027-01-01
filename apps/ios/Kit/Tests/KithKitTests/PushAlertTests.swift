@@ -12,3 +12,11 @@ import Testing
     let group = try JSONDecoder().decode(PushAlert.self, from: Data(#"{"title":"Bob in Team","body":"Done.","from":"b"}"#.utf8))
     #expect(group.from == "b")
 }
+
+@Test func aMessagePushHasNoSubtitleAndMayComeWithoutFaces() throws {
+    let alert = try JSONDecoder().decode(PushAlert.self, from: Data(#"{"title":"Ines Duarte in Spring menu","body":"Is Saturday still on?"}"#.utf8))
+    #expect(alert.subtitle == nil)
+    #expect(alert.faces == nil)
+    #expect(MessagePush.category == "message")
+    #expect(MessagePush.unreadable == "New message. Open Kith to read it.")
+}

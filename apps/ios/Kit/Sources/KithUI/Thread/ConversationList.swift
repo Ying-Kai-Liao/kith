@@ -7,14 +7,17 @@ struct ConversationRow {
     let id: String
     /// The reader's own message (`BotStore.isOwnMessage`): a new one brings the list back down to it.
     var isOwnMessage = false
-    /// A line that hangs under a message (working, catch up, a stop line): it never counts as the newest one.
+    /// A line that hangs under a message (working, catch up, a stop line, the photo line): it never counts as the newest one.
     var trails = false
+    /// The photo line: it comes and goes without animation.
+    var isAside = false
     let content: AnyView
 
-    init(_ id: String, isOwnMessage: Bool = false, trails: Bool = false, @ViewBuilder content: () -> some View) {
+    init(_ id: String, isOwnMessage: Bool = false, trails: Bool = false, isAside: Bool = false, @ViewBuilder content: () -> some View) {
         self.id = id
         self.isOwnMessage = isOwnMessage
         self.trails = trails
+        self.isAside = isAside
         self.content = AnyView(content())
     }
 
@@ -113,6 +116,7 @@ private struct ConversationCollection: UIViewRepresentable {
         /// What the list is telling `following` (it reaches the binding after the update).
         private var pending: Bool?
         private var lastId: String?
+        private var asides: Set<String> = []
         private var revealed: String?
         private var lastOffset: CGFloat = 0
         private var reduceMotion = false
@@ -201,6 +205,11 @@ private struct ConversationCollection: UIViewRepresentable {
             snapshot.reconfigureItems(ids.filter(kept.contains))
             let first = lastId == nil
             lastId = rows.last?.id
+            // Only an aside came or went: no motion for it.
+            let aside = Set(rows.filter(\.isAside).map(\.id))
+            let changed = asides.union(aside)
+            let quiet = old != ids && old.filter { !changed.contains($0) } == ids.filter { !changed.contains($0) }
+            asides = aside
             // Rows changed height in place (a fold): keep the reader's place, no animation.
             let resized = keptPlace != parent.keepPlace
             keptPlace = parent.keepPlace
@@ -209,6 +218,10 @@ private struct ConversationCollection: UIViewRepresentable {
                 applyResizing(snapshot)
             } else if old == ids || first || view.scrollingToEnd || jump || sent {
                 dataSource.apply(snapshot, animatingDifferences: false)
+            } else if quiet, view.following {
+                dataSource.apply(snapshot, animatingDifferences: false)
+                view.layoutIfNeeded()
+                view.pinToEnd()
             } else if view.following, !reduceMotion {
                 // New rows pop in as the list moves up to them, in one motion (Grok Bot's
                 // 0.24 s ease-out).

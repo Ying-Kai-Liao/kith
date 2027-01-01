@@ -81,6 +81,17 @@ public enum KithFonts {
         }
     }
 
+    /// Inter at a size of a design's own, for the few places off the type ramp.
+    public static func inter(_ size: CGFloat, semibold: Bool = false, relativeTo style: Font.TextStyle = .body) -> Font {
+        let name = semibold ? interSemiBold : interRegular
+        return isAvailable(name) ? .custom(name, size: size, relativeTo: style) : .system(size: size, weight: semibold ? .semibold : .regular)
+    }
+
+    /// The same, not scaled: a letter inside a face that keeps its size.
+    public static func inter(fixed size: CGFloat) -> Font {
+        isAvailable(interSemiBold) ? .custom(interSemiBold, fixedSize: size) : .system(size: size, weight: .semibold)
+    }
+
     static func isAvailable(_ postScriptName: String) -> Bool {
         UIFont(name: postScriptName, size: 12) != nil
     }

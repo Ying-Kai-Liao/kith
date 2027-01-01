@@ -28,6 +28,11 @@ public extension HostClient {
         return res.rooms
     }
 
+    /// The bytes of one face in a room: the person with `key`, or the owner without one. Refused for anyone not in the room.
+    func roomPhoto(room: String, key: String?) async throws -> HostContract.RoomPhoto {
+        try await call(.roomPhoto, HostContract.RoomPhotoParams(room: room, key: key))
+    }
+
     /// An invited person brings one of the agents they were given into a room they are in. A repeat changes nothing.
     func addRoomAgent(room: String, agent: String) async throws {
         let _: HostContract.RoomAgentChange = try await call(.addRoomAgent, HostContract.AddRoomAgentParams(room: room, agent: agent), timeout: 60)
@@ -52,6 +57,11 @@ public extension HostClient {
 
     func leaveRoom(_ room: String) async throws {
         let _: HostContract.RoomLeft = try await call(.leaveRoom, HostContract.LeaveRoomParams(room: room))
+    }
+
+    /// Turns this person's own notifications for a group off (`muted`) or on again.
+    func muteRoom(_ room: String, muted: Bool) async throws {
+        let _: Empty = try await call(.muteRoom, HostContract.MuteRoomParams(room: room, on: muted))
     }
 
     /// `createInvite` that also adds the person to these group rooms once they accept, and binds the invite to an email or phone.
