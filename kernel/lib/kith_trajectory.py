@@ -88,6 +88,29 @@ def no_store():
     return kith_hostlocal.NOT_MINE
 
 
+def store_unread():
+    """Why a host store that is there can't be read, to say to a person; None when it reads or there is none. host_open
+    answers None for both."""
+    import kith_hostlocal
+    if no_store():
+        return None
+    try:
+        path = host_db_path()
+        # Not Path.is_file(): on a refused path it raises on an older Python and says False on a newer one.
+        os.stat(path)
+        with open(path, 'rb'):
+            pass
+        db = sqlite3.connect('file:%s?mode=ro' % Path(path).resolve(), uri=True, timeout=5)
+        db.execute('SELECT 1 FROM sqlite_master LIMIT 1')
+    except (FileNotFoundError, NotADirectoryError, kith_hostlocal.NotMine):
+        return None
+    except PermissionError:
+        return 'not allowed here'
+    except (OSError, sqlite3.Error):
+        return 'it would not open'
+    return None
+
+
 def host_open(path=None):
     """The host store, read-only; None when there is none or it can't be read. Raises NotMine (host_db_path)."""
     path = path or host_db_path()

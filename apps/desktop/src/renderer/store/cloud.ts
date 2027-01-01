@@ -101,29 +101,29 @@ export class CloudModel extends Observable {
   /** Re-evaluated on every account or store change. */
   private tick() {
     const user = this.userId
-    if (!user) {
+    if (this.registeredFor !== user) {
+      this.registeredFor = user
+      // Another account (or none) starts clean: the earlier one's computers and who shares them are not its own.
       if (this.computers.length) {
         this.computers = []
         this.applyNames()
         this.changed()
       }
-      this.registeredFor = null
-      return
-    }
-    if (this.registeredFor !== user) {
-      this.registeredFor = user
       // Signed in: make this computer known to the account, then list its computers.
-      void (async () => {
-        try {
-          await call('registerDevice', [], { name: await deviceName(), platform: PLATFORM[window.kith.platform] }, true)
-        } catch (error) {
-          this.fail(error)
-        }
-        await this.refresh()
-      })()
+      if (user) void this.register(user)
     }
+    if (!user) return
     this.applyCloudDefault()
     this.autoClaim()
+  }
+
+  private async register(user: string) {
+    try {
+      await call('registerDevice', [], { name: await deviceName(), platform: PLATFORM[window.kith.platform] }, true)
+    } catch (error) {
+      if (this.userId === user) this.fail(error)
+    }
+    if (this.userId === user) await this.refresh()
   }
 
   /** The account's name for a computer, if it is on the account. */
@@ -137,14 +137,17 @@ export class CloudModel extends Observable {
   }
 
   async refresh() {
-    if (!this.userId) return
+    const user = this.userId
+    if (!user) return
     try {
       const res = await call('listComputers', [], undefined, true)
+      // The account was switched while this was asked: the list is the earlier one's.
+      if (this.userId !== user) return
       this.computers = res.computers
       this.applyNames()
       this.changed()
     } catch (error) {
-      this.fail(error)
+      if (this.userId === user) this.fail(error)
     }
   }
 

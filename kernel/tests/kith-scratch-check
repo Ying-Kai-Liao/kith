@@ -217,6 +217,29 @@ check "keep of an app thread: summary by thread id, engine by session" "is 'd[\"
 OUT=$("$KITH" scratch keep root-8 young-pal -H claude -m opus --session s-app-1 --json 2>/dev/null)
 check "keep of an app thread with no summary yet: the session and the host's engine are enough" "is 'd[\"agent\"], d[\"model\"], d[\"from_summary\"]' 'young-pal opus False'"
 
+# --- a store that is there but refused (a codex box) is said, never taken for one with nothing in it --------------------
+said() { grep -c 'store could not be read (not allowed here)' "$T/err"; }
+OUT=$("$KITH" scratch thread root-7 --json 2>"$T/err"); rc=$?
+check "a normal store: no notice, no store_not_read" "[ $rc = 0 ] && [ \"\$(said)\" = 0 ] && is '\"store_not_read\" in d' False"
+KITH_SERVE_DB=$T/nowhere/serve.db "$KITH" scratch thread nope >/dev/null 2>"$T/err"
+check "no store: no notice" "! grep -q 'could not be read' '$T/err'"
+if [ "$(id -u)" = 0 ]; then echo "skip: the unreadable store rows (root reads a 000 file)"; else
+for locked in file folder; do
+  mkdir -p "$T/locked-$locked" && cp "$KITH_SERVE_DB" "$T/locked-$locked/serve.db"
+  db=$T/locked-$locked/serve.db
+  if [ $locked = file ]; then chmod 000 "$db"; else chmod 000 "$db" "$T/locked-$locked"; fi
+  KITH_SERVE_DB=$db "$KITH" scratch thread root-7 >/dev/null 2>"$T/err"; rc=$?
+  check "a refused $locked: said once, and the unknown thread is still refused" "[ $rc = 1 ] && [ \"\$(said)\" = 1 ]"
+  if [ -n "${KITH_DIFFTEST_BIN:-}" ]; then
+    OUT=$(KITH_SERVE_DB=$db "$KITH" scratch thread t-codex --json 2>"$T/err"); rc=$?
+    check "a refused $locked: --json stays JSON and says the store was not read" "[ $rc = 0 ] && [ \"\$(said)\" = 1 ] && is 'd[\"store_not_read\"]' 'not allowed here'"
+    OUT=$(KITH_SERVE_DB=$db "$KITH" scratch keep t-codex "locked-$locked-pal" -e ultra --json 2>"$T/err"); rc=$?
+    check "a refused $locked: keep says why the level was not carried" "[ $rc = 0 ] && [ \"\$(said)\" = 1 ] && is '\"not allowed here\" in d[\"effort_not_carried\"], d[\"store_not_read\"]' 'True not allowed here'"
+  fi
+  chmod 700 "$T/locked-$locked"; chmod 600 "$db"
+done
+fi
+
 # --- a user's own agent called scratch is an ordinary agent --------------------------------------------------------------
 mkdir -p "$KITH_HOME/agents/scratch/role"
 printf -- '---\nname: scratch\ndescription: mine\n---\nMine.\n' > "$KITH_HOME/agents/scratch/role/agent.md"

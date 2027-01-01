@@ -91,12 +91,20 @@ export class RelayMacs extends Observable {
 
   async refresh() {
     if (!account.isSignedIn) return
+    const user = this.user
     const res = await window.kith.relay.computers()
+    // The account was switched while this was asked: the answer is the earlier one's.
+    if (this.user !== user) return
     if (res.ok) {
       this.computers = res.value
       this.error = null
       // Only whether a token is kept; the token itself stays in the main process.
-      for (const c of res.value) if (!this.tokens.has(c.computerId)) this.tokens.set(c.computerId, await window.kith.invites.has(this.keyOf(c.computerId)))
+      for (const c of res.value) {
+        if (this.tokens.has(c.computerId)) continue
+        const kept = await window.kith.invites.has(this.keyOf(c.computerId))
+        if (this.user !== user) return
+        this.tokens.set(c.computerId, kept)
+      }
     } else {
       this.error = res.error.message ?? "Can't reach the Kith cloud."
     }
@@ -180,6 +188,7 @@ export class RelayMacs extends Observable {
       this.store(id)?.restartStream()
       return this.changed()
     }
+    const user = this.user
     const mine = { cancelled: false }
     this.asking.set(id, mine)
     this.access.set(id, { kind: 'asking' })
@@ -188,10 +197,12 @@ export class RelayMacs extends Observable {
       const outcome = await askForAccess(window.kith.relay, c, {
         cancelled: () => mine.cancelled,
         onCode: (t) => {
+          if (this.user !== user) return
           this.access.set(id, { kind: 'code', code: t.code })
           this.changed()
         },
       })
+      if (this.user !== user) return
       if (outcome === 'approved') {
         this.access.delete(id)
         await this.refresh()
@@ -199,9 +210,11 @@ export class RelayMacs extends Observable {
       } else if (outcome === 'cancelled') this.access.delete(id)
       else this.access.set(id, { kind: 'failed', message: accessText(outcome) })
     } catch (e) {
+      if (this.user !== user) return
       this.access.set(id, { kind: 'failed', message: e instanceof Error ? e.message : "Couldn't ask the Mac for access." })
     } finally {
-      this.asking.delete(id)
+      // Another account's ask for the same Mac may be on its way by now.
+      if (this.asking.get(id) === mine) this.asking.delete(id)
       this.changed()
     }
   }

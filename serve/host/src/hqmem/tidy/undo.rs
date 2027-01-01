@@ -29,9 +29,9 @@ struct Restore {
     regains: bool,
 }
 
-/// Puts back the files a run wrote. Every file is checked first: one that changed after the run (the agent's turn, the
-/// user, a later run) or whose history is gone stops the whole undo: an error that names each such file with the reason.
-/// An error, because app builds take a success for an undone run.
+/// Puts back the files a run wrote. Every file is checked first: one that no longer reads as the run left it (the agent's
+/// turn, the user, a later run) or whose history is gone stops the whole undo: an error that names each such file with the
+/// reason. An error, because app builds take a success for an undone run.
 pub fn undo(conn: &Connection, layout: &Layout, agent: &str, id: i64) -> Result<Report> {
     // One undo at a time: a second one must not write over what was changed since the first finished.
     let lock = std::fs::File::create(layout.state.join("tidy-undo.lock")).context("open the undo lock")?;
@@ -108,8 +108,10 @@ fn check(
         let before = versions.get(oldest + 1).and_then(|v| v.content.clone());
         let now = read(&target.path);
         let back = now == before;
-        // Anything written over or between the run's own versions would be lost.
-        if !back && (newest != 0 || oldest - newest + 1 != ids.len()) {
+        // Anything written over or between the run's own versions would be lost. A file that reads as the run left it holds
+        // nothing newer, whatever was written and taken back since (a later run, undone).
+        let as_left = now == versions[newest].content;
+        if !back && (!as_left || oldest - newest + 1 != ids.len()) {
             let last = &versions[0];
             let who = match last.author {
                 files::Author::User => "you".to_owned(),

@@ -1425,6 +1425,28 @@ fn a_reader_on_codex_writes_only_its_own_folder_learned_and_its_projects() {
     assert!(b.read.iter().all(|r| !out.add_dirs.contains(r)));
 }
 
+/// The box refuses the host folders the launch's environment names, not only the default ones.
+#[test]
+fn a_boxed_run_refuses_the_serve_folders_and_database_the_environment_names() {
+    let mut t = Tree::new();
+    fs::create_dir_all(t.root.join("sandbox")).unwrap();
+    fs::create_dir_all(t.root.join("data")).unwrap();
+    let (sandbox, data) = (real(&t, "sandbox"), real(&t, "data"));
+    t.env = vec![
+        ("KITH_SERVE_HOME", sandbox.clone()),
+        ("KITH_SERVE_DIR", data.clone()),
+        ("KITH_SERVE_DB", format!("{data}/elsewhere.db")),
+    ];
+    let b = t.codex("kith/agents/echo", &[]).unwrap().codex_box.unwrap();
+    for p in [&sandbox, &data, &format!("{data}/elsewhere.db")] {
+        assert!(b.deny.contains(p), "{p} in {:?}", b.deny);
+    }
+    for p in [&sandbox, &data] {
+        let bots = format!("{p}/bots");
+        assert!(b.read.contains(&bots), "{bots} in {:?}", b.read);
+    }
+}
+
 #[test]
 fn a_codex_run_started_outside_its_own_folders_starts_in_its_home_never_a_writable_home() {
     let t = Tree::new();

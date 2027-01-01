@@ -125,12 +125,30 @@ function packageFiles(dir) {
 
 // ---- network helpers ---------------------------------------------------------------------------------------
 
-async function cached(url, key) {
+/** One request, and one more after each pause while the network, a rate limit (429) or the server (5xx) is what fails. */
+async function fetched(url, pauses) {
+  for (let tries = 0; ; tries++) {
+    let why
+    let passing = true
+    try {
+      const r = await fetch(url)
+      if (r.ok) return Buffer.from(await r.arrayBuffer())
+      if (r.status === 404) return null
+      why = `HTTP ${r.status}`
+      passing = r.status === 429 || r.status >= 500
+    } catch (e) {
+      why = e.cause?.message ? `${e.message} (${e.cause.message})` : e.message
+    }
+    if (!passing || tries >= pauses.length) throw new Error(`cannot fetch ${url}: ${why}`)
+    await new Promise((r) => setTimeout(r, pauses[tries]))
+  }
+}
+/** The file at `url`, or null when it says there is none (404). Any other failure throws: it says nothing about the file. */
+export async function cached(url, key, pauses = [1000, 3000, 9000]) {
   const f = join(CACHE, key)
   if (existsSync(f)) return readFileSync(f)
-  const r = await fetch(url)
-  if (!r.ok) return null
-  const buf = Buffer.from(await r.arrayBuffer())
+  const buf = await fetched(url, pauses)
+  if (!buf) return null
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, buf)
   return buf
