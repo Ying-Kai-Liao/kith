@@ -40,11 +40,13 @@ public enum PersonName {
         usable(looked, id: id) ?? usable(sent, id: id) ?? nobody
     }
 
-    /// The name an account has of its own, by the cloud's rule: first and last name, else the username. Nil: ask for one.
+    /// The name an account has of its own, by the cloud's rule (`cleanName`): first and last name, else the username, and
+    /// neither when it holds an "@" in any width, since an email address is never used as a name. Nil: ask for one.
     public static func account(first: String?, last: String?, username: String?) -> String? {
         let full = [first, last].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        if !full.isEmpty { return full.joined(separator: " ") }
-        return username.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        return [full.joined(separator: " "), username ?? ""]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty && $0.rangeOfCharacter(from: CharacterSet(charactersIn: "@\u{FE6B}\u{FF20}")) == nil }
     }
 
     /// One typed name as the account's two fields: split at the first space. A name with no space (a Chinese one, say)
