@@ -219,9 +219,10 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
             server_env.insert("KITH_PERSON".to_owned(), p.clone().into());
         }
         // An engine like Codex gives a server only what its entry lists: without the run's folders, the proxy of a run from
-        // another home would take itself for the account's and reach its host (`hostlocal::which`). What the run's environment
-        // holds, default folders a real launch fills in included; not what `settings` fills into its own copy.
-        if host_proxy(&spec) {
+        // another home would take itself for the account's and reach its host (`hostlocal::which`). An `attach` server connects to
+        // this home's per-profile browser the same way. What the run's environment holds, default folders a real launch fills
+        // in included; not what `settings` fills into its own copy.
+        if host_proxy(&spec) || truthy(get(&spec, "attach")) {
             for n in HOST_VARS {
                 if let Some(v) = given.get(n).filter(|v| !v.is_empty()) {
                     server_env.insert(n.to_owned(), v.clone().into());

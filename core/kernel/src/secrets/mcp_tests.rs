@@ -210,6 +210,63 @@ fn the_person_is_copied_into_the_server_s_env() {
 }
 
 #[test]
+fn an_attach_service_gets_the_run_s_folders_and_a_guest_s_run_starts_no_other_kind() {
+    let spec = |kind: &str, attach: Option<bool>| {
+        let mut s = json!({
+            "kind": "mcp",
+            "secrets": ["TOKEN"],
+            "connector": {"id": "svca", "kind": kind},
+            "mcp": {"command": "kith", "args": ["serve", "mcp", kind, "--connector", "svca"], "env": {"WHO": "agent-$KITH_AGENT"}}
+        });
+        if let Some(a) = attach {
+            s["attach"] = json!(a);
+        }
+        s
+    };
+    // sam (a guest) has a grant of their own profile; the run's folders are another home's
+    let run = |s: Value| {
+        let (h, mut env) = home("attach-vars");
+        let mut t = tables();
+        t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+        t["grants"]["echo@sam"] = json!({"svca": "p2"});
+        h.tables(&t);
+        h.service("svca", &s);
+        env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+        for name in crate::hostlocal::which::HOST_VARS {
+            env.remove(name);
+        }
+        env.insert("KITH_HOME".to_owned(), "/other".to_owned());
+        env.insert("KITH_SERVE_DIR".to_owned(), "/sandbox".to_owned());
+        env.insert("KITH_SERVE_PORT".to_owned(), String::new());
+        let mut c = h.ctx();
+        c.person = Some("sam".to_owned());
+        mcp_config(&c, &env, "echo", &Starter::Script)
+            .unwrap()
+            .config
+    };
+    // an attach server through the host's proxy gets the folders
+    assert_eq!(
+        run(spec("remote", Some(true)))["mcpServers"]["svca"]["env"],
+        json!({"WHO": "agent-echo", "KITH_PERSON": "sam", "KITH_SERVE_DIR": "/sandbox", "KITH_HOME": "/other", "HQ_HOME": "/other"})
+    );
+    // a plain proxy server does not
+    assert_eq!(
+        run(spec("remote", None))["mcpServers"]["svca"]["env"],
+        json!({"WHO": "agent-echo", "KITH_PERSON": "sam"})
+    );
+    // a guest's run starts no attach server that is not the host's proxy, even with the grant
+    assert_eq!(
+        run(json!({
+            "kind": "mcp",
+            "secrets": ["TOKEN"],
+            "attach": true,
+            "mcp": {"command": "node", "args": ["server.js"], "env": {"WHO": "agent-$KITH_AGENT"}}
+        })),
+        json!({"mcpServers": {}})
+    );
+}
+
+#[test]
 fn someone_else_s_profile_is_left_out_with_why() {
     let (h, mut env) = home("refused");
     let mut t = tables();
