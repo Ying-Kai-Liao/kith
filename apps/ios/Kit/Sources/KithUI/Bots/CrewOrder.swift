@@ -25,8 +25,8 @@ public struct CrewOrderItem: Equatable, Sendable {
     public var lastAt: Int64
     public var needsYou: Bool
     public var working: Bool
-    /// A person, not a room: no stored position, never pinned; sorts by recency among the rest and after every
-    /// room in Manual.
+    /// A person or a person's chat, not a room: no stored position. Sorts by recency among the rest and after every
+    /// room in Manual; a pinned one (only a chat can be) goes above the pinned rooms.
     public var isPerson: Bool
 
     public init(id: String, computer: Int = 0, pinned: Bool, position: Int, lastAt: Int64, needsYou: Bool = false, working: Bool = false,
@@ -43,11 +43,13 @@ public struct CrewOrderItem: Equatable, Sendable {
 }
 
 public enum CrewOrder {
-    /// Room ids in display order. Pinned rooms are always first, in the user's own order (position, then recent).
+    /// Row ids in display order. Pinned rows are always first: chats (by recency), then rooms in the user's own order
+    /// (position, then recent).
     /// Automatic puts the rest by need (needs you, working, recent) and uses the stored position only to break ties.
     public static func sorted(_ items: [CrewOrderItem], mode: CrewOrderMode) -> [String] {
         items.sorted { a, b in
             if a.pinned != b.pinned { return a.pinned }
+            if a.pinned && a.isPerson != b.isPerson { return a.isPerson }
             if a.pinned || mode == .manual { return manual(a, b) }
             let (ba, bb) = (bucket(a), bucket(b))
             if ba != bb { return ba < bb }
@@ -67,6 +69,14 @@ public enum CrewOrder {
         if a.position != b.position { return a.position < b.position }
         if a.lastAt != b.lastAt { return a.lastAt > b.lastAt }
         return a.id < b.id
+    }
+
+    /// An `onMove` over a list where not every row is a room, as indexes among the rooms alone; nil when a dragged
+    /// row isn't a room.
+    public static func roomMove(isRoom: [Bool], source: IndexSet, destination: Int) -> (source: IndexSet, destination: Int)? {
+        guard source.allSatisfy({ isRoom.indices.contains($0) && isRoom[$0] }) else { return nil }
+        let roomsBefore = { (index: Int) in isRoom.prefix(index).filter { $0 }.count }
+        return (IndexSet(source.map(roomsBefore)), roomsBefore(destination))
     }
 
     /// Whether dragging (and Move up / Move down) is offered for a room: always on pinned rooms, on every room in Manual.

@@ -139,12 +139,20 @@ public struct PersonChatRow: Identifiable, Equatable, Sendable {
     public var at: Int64
     public var unread: Int
     public var removed: Bool
-    /// The invited person's chat with the one who invited them is pinned.
+    /// This contact invited me. Offers Pin and Unpin and the People chip; whether the row is on top is
+    /// `InviteeCrew.isPinned`.
     public var pinned: Bool
     /// Any message in the thread, sent or received.
     public var hasMessages = false
     /// An ended contact nobody wrote to is nothing to show.
     public var worthARow: Bool { !removed || hasMessages }
+
+    /// The chat's own row in Crew, when no listed person claims the contact.
+    public var crewId: String { "chat/\(contactId)" }
+
+    public func orderItem(pinned: Bool) -> CrewOrderItem {
+        CrewOrderItem(id: crewId, pinned: pinned, position: 0, lastAt: at, isPerson: true)
+    }
 }
 
 extension PersonChatStore {
