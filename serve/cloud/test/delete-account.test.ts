@@ -85,7 +85,7 @@ async function gone(u: User & { host: TestHost }) {
 describe("deleting your account", () => {
   it("ends the login, the name, email and photo, and the access; asking again says deleted", async () => {
     const u = await owner();
-    await env.DB.prepare("INSERT INTO profile_photos(user_id, hash, type, bytes, updated_at) VALUES (?, 'h', 'image/png', x'00', 1)").bind(u.userId).run();
+    await env.DB.prepare("INSERT INTO profile_photos(user_id, hash, type, bytes, fetched_at) VALUES (?, 'h', 'image/png', x'00', 1)").bind(u.userId).run();
     const r = await del(u);
     expect(r).toEqual({ status: 200, body: { deleted: true, appleLeft: false } });
     await gone(u);

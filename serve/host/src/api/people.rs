@@ -638,6 +638,7 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 "contact": contact_of(hub, a),
                 // Set while an undo could not give back everything it should: what to do is in the text.
                 "undoNote": undo_notes.get(&a.id),
+                "chats": a.handles.keys().filter(|k| matches!(k.as_str(), "telegram" | "discord" | "slack")).collect::<Vec<_>>(),
             })
         })
         .collect();

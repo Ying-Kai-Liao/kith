@@ -1,0 +1,9 @@
+{
+  "type": "DeletePreview",
+  "body": {
+    "macs": ["Studio Mac"],
+    "sharers": [{ "userId": "user_rowan", "name": "Rowan Pike" }],
+    "people": [{ "userId": "user_ines", "name": "Ines Duarte" }, { "userId": "user_x", "name": null }],
+    "bots": ["Rex"]
+  }
+}

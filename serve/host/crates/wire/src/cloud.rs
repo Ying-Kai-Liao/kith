@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "cf6a459c8e468f4ac1dffb32537b57c24d8541807cf5773801ba0b61969da314";
+pub const CONTRACT_SHA256: &str = "524badb32085d858389ff9522ceb63a09eab3ee278649924455181af1f3cd06e";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -488,6 +488,25 @@ pub struct AccountDeleted {
     pub deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apple_left: Option<bool>,
+}
+
+/// Someone the delete question names. name is null when the cloud knows none.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePerson {
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What deleting the caller's account ends, for the question before it. macs are the names of the account's computers, sharers the people whose agents it was given, people and bots (by name) those who can reach its computers now: a paused person already can't. An app offers Delete account only once its cloud has answered this.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePreview {
+    pub macs: Vec<String>,
+    pub sharers: Vec<DeletePerson>,
+    pub people: Vec<DeletePerson>,
+    pub bots: Vec<String>,
 }
 
 /// Body of POST /v1/devices. boxKey (X25519, base64url) and boxSig (the device key's Ed25519 signature over 'kith/pc-box/v1' + userId + boxKey, base64url) are set once: they make the device a recipient of person chats. Absent from an app that predates them.
@@ -1275,6 +1294,7 @@ pub mod path {
     pub const OAUTH_KITH_CALLBACK: &str = "/v1/oauth/callback/kith";
     pub const OAUTH_KITH_DEV_CALLBACK: &str = "/v1/oauth/callback/kith-dev";
     pub const ME: &str = "/v1/me";
+    pub const DELETE_PREVIEW: &str = "/v1/me/delete";
     pub const DELETE_ME: &str = "/v1/me/delete";
     pub const REGISTER_DEVICE: &str = "/v1/devices";
     pub const PUT_PUSH_TICKET: &str = "/v1/devices/push-ticket";
@@ -1572,6 +1592,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Me" => serde_json::from_value::<Me>(value).map(drop),
         "DeleteAccount" => serde_json::from_value::<DeleteAccount>(value).map(drop),
         "AccountDeleted" => serde_json::from_value::<AccountDeleted>(value).map(drop),
+        "DeletePerson" => serde_json::from_value::<DeletePerson>(value).map(drop),
+        "DeletePreview" => serde_json::from_value::<DeletePreview>(value).map(drop),
         "RegisterDevice" => serde_json::from_value::<RegisterDevice>(value).map(drop),
         "RegisteredDevice" => serde_json::from_value::<RegisteredDevice>(value).map(drop),
         "DeviceRegistered" => serde_json::from_value::<DeviceRegistered>(value).map(drop),

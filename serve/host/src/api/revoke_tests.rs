@@ -133,6 +133,17 @@ async fn a_person_known_only_here_is_revoked_here_without_the_cloud() {
     assert!(r.allowed("tom", "house"));
 }
 
+/// Delete account says who keeps the owner's agents in a chat app; only this list can tell it.
+#[tokio::test]
+async fn the_people_list_names_the_chat_apps_a_person_linked() {
+    let r = Rig::new().await;
+    r.auth(&["person", "tom"]);
+    r.auth(&["member", "house", "tom"]);
+    r.auth(&["handle", "tom", "telegram", "42"]);
+    let listed = call(&r, "people", json!({})).await.unwrap();
+    assert_eq!(listed["people"][0]["chats"], json!(["telegram"]));
+}
+
 #[tokio::test]
 async fn the_owner_a_bot_and_a_stranger_cannot_be_revoked() {
     let r = Rig::new().await;

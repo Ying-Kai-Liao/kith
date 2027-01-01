@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "cf6a459c8e468f4ac1dffb32537b57c24d8541807cf5773801ba0b61969da314"
+    public static let sha256 = "524badb32085d858389ff9522ceb63a09eab3ee278649924455181af1f3cd06e"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -290,6 +290,32 @@ public struct AccountDeleted: Codable, Hashable, Sendable {
     public init(deleted: Bool, appleLeft: Bool? = nil) {
         self.deleted = deleted
         self.appleLeft = appleLeft
+    }
+}
+
+/// Someone the delete question names. name is null when the cloud knows none.
+public struct DeletePerson: Codable, Hashable, Sendable {
+    public var userId: String
+    public var name: String?
+
+    public init(userId: String, name: String? = nil) {
+        self.userId = userId
+        self.name = name
+    }
+}
+
+/// What deleting the caller's account ends, for the question before it. macs are the names of the account's computers, sharers the people whose agents it was given, people and bots (by name) those who can reach its computers now: a paused person already can't. An app offers Delete account only once its cloud has answered this.
+public struct DeletePreview: Codable, Hashable, Sendable {
+    public var macs: [String]
+    public var sharers: [DeletePerson]
+    public var people: [DeletePerson]
+    public var bots: [String]
+
+    public init(macs: [String], sharers: [DeletePerson], people: [DeletePerson], bots: [String]) {
+        self.macs = macs
+        self.sharers = sharers
+        self.people = people
+        self.bots = bots
     }
 }
 
@@ -1325,6 +1351,7 @@ public enum CloudPath {
     public static let oauthKithCallback = "v1/oauth/callback/kith"
     public static let oauthKithDevCallback = "v1/oauth/callback/kith-dev"
     public static let me = "v1/me"
+    public static let deletePreview = "v1/me/delete"
     public static let deleteMe = "v1/me/delete"
     public static let registerDevice = "v1/devices"
     public static let putPushTicket = "v1/devices/push-ticket"
@@ -1492,6 +1519,8 @@ extension CloudContract {
         case "Me": _ = try d.decode(Me.self, from: data)
         case "DeleteAccount": _ = try d.decode(DeleteAccount.self, from: data)
         case "AccountDeleted": _ = try d.decode(AccountDeleted.self, from: data)
+        case "DeletePerson": _ = try d.decode(DeletePerson.self, from: data)
+        case "DeletePreview": _ = try d.decode(DeletePreview.self, from: data)
         case "RegisterDevice": _ = try d.decode(RegisterDevice.self, from: data)
         case "RegisteredDevice": _ = try d.decode(RegisteredDevice.self, from: data)
         case "DeviceRegistered": _ = try d.decode(DeviceRegistered.self, from: data)

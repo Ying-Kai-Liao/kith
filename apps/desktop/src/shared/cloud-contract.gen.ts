@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'cf6a459c8e468f4ac1dffb32537b57c24d8541807cf5773801ba0b61969da314'
+export const CONTRACT_SHA256 = '524badb32085d858389ff9522ceb63a09eab3ee278649924455181af1f3cd06e'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -143,6 +143,20 @@ export interface DeleteAccount {
 export interface AccountDeleted {
   deleted: boolean
   appleLeft?: boolean | null
+}
+
+/** Someone the delete question names. name is null when the cloud knows none. */
+export interface DeletePerson {
+  userId: string
+  name?: string | null
+}
+
+/** What deleting the caller's account ends, for the question before it. macs are the names of the account's computers, sharers the people whose agents it was given, people and bots (by name) those who can reach its computers now: a paused person already can't. An app offers Delete account only once its cloud has answered this. */
+export interface DeletePreview {
+  macs: string[]
+  sharers: DeletePerson[]
+  people: DeletePerson[]
+  bots: string[]
 }
 
 /** Body of POST /v1/devices. boxKey (X25519, base64url) and boxSig (the device key's Ed25519 signature over 'kith/pc-box/v1' + userId + boxKey, base64url) are set once: they make the device a recipient of person chats. Absent from an app that predates them. */
@@ -689,6 +703,8 @@ export interface Types {
   Me: Me
   DeleteAccount: DeleteAccount
   AccountDeleted: AccountDeleted
+  DeletePerson: DeletePerson
+  DeletePreview: DeletePreview
   RegisterDevice: RegisterDevice
   RegisteredDevice: RegisteredDevice
   DeviceRegistered: DeviceRegistered
@@ -788,6 +804,7 @@ export const ROUTES = {
   oauthKithCallback: { method: 'GET', path: 'v1/oauth/callback/kith', pattern: /^\/v1\/oauth\/callback\/kith$/, kind: 'redirect' },
   oauthKithDevCallback: { method: 'GET', path: 'v1/oauth/callback/kith-dev', pattern: /^\/v1\/oauth\/callback\/kith-dev$/, kind: 'redirect' },
   me: { method: 'GET', path: 'v1/me', pattern: /^\/v1\/me$/, kind: 'json', response: 'Me' },
+  deletePreview: { method: 'GET', path: 'v1/me/delete', pattern: /^\/v1\/me\/delete$/, kind: 'json', response: 'DeletePreview' },
   deleteMe: { method: 'POST', path: 'v1/me/delete', pattern: /^\/v1\/me\/delete$/, kind: 'json', request: 'DeleteAccount', response: 'AccountDeleted' },
   registerDevice: { method: 'POST', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', request: 'RegisterDevice', response: 'DeviceRegistered' },
   putPushTicket: { method: 'PUT', path: 'v1/devices/push-ticket', pattern: /^\/v1\/devices\/push-ticket$/, kind: 'json', request: 'PushTicket', response: 'OkAnswer' },
@@ -871,6 +888,7 @@ export type RouteName = keyof typeof ROUTES
 export interface Responses {
   health: Health
   me: Me
+  deletePreview: DeletePreview
   deleteMe: AccountDeleted
   registerDevice: DeviceRegistered
   putPushTicket: OkAnswer
@@ -975,6 +993,7 @@ export const paths = {
   oauthKithCallback: () => `v1/oauth/callback/kith`,
   oauthKithDevCallback: () => `v1/oauth/callback/kith-dev`,
   me: () => `v1/me`,
+  deletePreview: () => `v1/me/delete`,
   deleteMe: () => `v1/me/delete`,
   registerDevice: () => `v1/devices`,
   putPushTicket: () => `v1/devices/push-ticket`,
@@ -1130,6 +1149,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Me: { fields: { userId: 'string', email: 'string?', createdAt: 'int' } },
     DeleteAccount: { fields: { userId: 'string', appleCode: 'string?' } },
     AccountDeleted: { fields: { deleted: 'bool', appleLeft: 'bool?' } },
+    DeletePerson: { fields: { userId: 'string', name: 'string?' } },
+    DeletePreview: { fields: { macs: '[string]', sharers: '[DeletePerson]', people: '[DeletePerson]', bots: '[string]' } },
     RegisterDevice: { fields: { name: 'string', platform: 'DevicePlatform', boxKey: 'string?', boxSig: 'string?' } },
     RegisteredDevice: { fields: { deviceId: 'string', deviceKey: 'string', name: 'string', platform: 'string', createdAt: 'int' } },
     DeviceRegistered: { fields: { device: 'RegisteredDevice' } },

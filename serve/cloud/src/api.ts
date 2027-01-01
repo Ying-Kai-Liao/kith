@@ -10,7 +10,7 @@ export * from "./routes/account";
 export * from "./routes/botguests";
 export * from "./routes/codes";
 export * from "./routes/contacts";
-export { deleteMe } from "./routes/delete-account";
+export { deleteMe, deletePreview } from "./routes/delete-account";
 export * from "./routes/host";
 export * from "./routes/invites";
 export * from "./routes/peers";

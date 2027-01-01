@@ -48,7 +48,8 @@ Deploys go through the `kith-dev` and `kith` environments (see Kith below). The 
 
 | Name | Kind | Purpose |
 |---|---|---|
-| `CLERK_SECRET_KEY` | secret | JWKS for session tokens |
+| `CLERK_SECRET_KEY` | secret | JWKS for session tokens; reading and deleting Clerk users |
+| `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_ID` | secrets, optional | ends Sign in with Apple when an account is deleted (`src/routes/apple.ts`): the key's team, id and `.p8` text, and the app's bundle ID. Unset: the account is still deleted and the app says how to remove Kith in the iPhone's Settings |
 | `CLERK_WEBHOOK_SECRET` | secret | Svix signature on `/v1/webhooks/clerk` (`user.deleted`, `user.updated` for banned or locked users) |
 | `KITH_IOS_INVITE_URL` | secret | TestFlight address that only live `/i/` invite pages show as "Get Kith" on iPhone and iPad. Set with `npx wrangler secret put KITH_IOS_INVITE_URL --env kith`. A secret, not a var, because vars are in this public repo |
 | `KITH_IOS_URL` | var, optional | public App Store page (`apps.apple.com`) for "Get Kith" on iPhone and iPad on `/download`, `/p/` and invite pages; an invite page uses `KITH_IOS_INVITE_URL` first while its invite is live |

@@ -7,9 +7,38 @@ import { clerkSessionActive, verifyClerk, webOrigins } from "../auth";
 import type { Responses } from "../contract.gen";
 import { deleteAccount } from "./account-end";
 import { appleRevoke, appleToken } from "./apple";
-import { ApiError, body, optStr, str, type Ctx } from "./common";
+import { ApiError, body, optStr, str, user, type Ctx } from "./common";
 
 type Deleted = Responses["deleteMe"];
+
+/** The names the question shows. An app shows Delete account once this answers, so a cloud that can't delete doesn't have it. */
+export async function deletePreview(c: Ctx): Promise<Responses["deletePreview"]> {
+  const { env } = c;
+  const who = await verifyClerk(c.req, env);
+  if (who?.azp && webOrigins(env).includes(who.azp)) throw new ApiError("forbidden", "Delete your account in the Kith app");
+  const { userId } = await user(c);
+  if (!env.CLERK_SECRET_KEY) throw new ApiError("notFound");
+  const all = <T>(sql: string) => env.DB.prepare(sql).bind(userId).all<T>();
+  type Person = { userId: string; name: string | null };
+  const [macs, sharers, people, bots] = await Promise.all([
+    all<{ name: string }>("SELECT name FROM computers WHERE owner_user_id = ? ORDER BY claimed_at"),
+    all<Person>(
+      `SELECT a.user_id AS userId, a.name FROM memberships m JOIN computers c ON c.id = m.computer_id
+       JOIN accounts a ON a.user_id = c.owner_user_id
+       WHERE m.user_id = ? AND m.revoked_at IS NULL GROUP BY a.user_id ORDER BY MIN(m.created_at)`,
+    ),
+    all<Person>(
+      `SELECT a.user_id AS userId, a.name FROM memberships m JOIN computers c ON c.id = m.computer_id
+       JOIN accounts a ON a.user_id = m.user_id
+       WHERE c.owner_user_id = ? AND m.revoked_at IS NULL GROUP BY a.user_id ORDER BY MIN(m.created_at)`,
+    ),
+    all<{ name: string }>(
+      `SELECT b.name FROM bot_devices b JOIN computers c ON c.id = b.computer_id
+       WHERE c.owner_user_id = ? AND b.revoked_at IS NULL ORDER BY b.created_at`,
+    ),
+  ]);
+  return { macs: macs.results.map((r) => r.name), sharers: sharers.results, people: people.results, bots: bots.results.map((r) => r.name) };
+}
 
 export async function deleteMe(c: Ctx): Promise<Deleted> {
   // Not `user()`: it refuses a deleted account, and asking again after a lost answer must read as deleted.

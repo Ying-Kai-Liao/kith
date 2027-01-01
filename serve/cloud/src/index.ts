@@ -115,6 +115,7 @@ const handlers: Handlers = {
   acceptInvite: api.acceptInvite,
   invitePreview: api.invitePreview,
   listContacts: api.listContacts,
+  deletePreview: api.deletePreview,
   deleteMe: api.deleteMe,
   getMyCode: api.getMyCode,
   resetMyCode: api.resetMyCode,
