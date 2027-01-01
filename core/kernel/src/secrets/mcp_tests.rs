@@ -270,7 +270,10 @@ fn an_attach_service_gets_the_run_s_folders_and_a_guest_s_run_starts_no_other_ki
         json!({"WHO": "agent-echo"})
     );
     // a guest's run starts no attach server that is not the host's proxy, even with the grant
-    assert_eq!(run(spec("local", "node", Some(true)), true), json!({"mcpServers": {}}));
+    assert_eq!(
+        run(spec("local", "node", Some(true)), true),
+        json!({"mcpServers": {}})
+    );
 }
 
 #[test]
