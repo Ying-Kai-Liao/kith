@@ -176,5 +176,5 @@ async fn an_upgrade_keeps_the_pinned_owner_as_the_maker_of_the_pauses_it_listed(
     // Seeded once: a later open must not put the row back.
     call(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
     drop(Store::open(&db).unwrap());
-    assert!(r.hub.store.pause_makers("user_sam").unwrap().is_empty());
+    assert_eq!(r.hub.store.pause_makers("user_sam").unwrap(), Vec::<String>::new());
 }
