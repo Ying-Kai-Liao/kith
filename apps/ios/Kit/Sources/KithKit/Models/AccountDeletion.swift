@@ -61,7 +61,7 @@ public struct DeleteQuestion: Equatable, Sendable {
         }
 
         var stays: [String] = []
-        if !macs.isEmpty { stays.append("Your agents, their chats and your files, on \(Self.macNames(macs)).") }
+        if !macs.isEmpty { stays.append("Your agents, their chats and your files, on \(Self.macNames(macs)).") } // pronoun-ok: agents' chats
         let inChats = linked.filter { !$0.chats.isEmpty }
         if !macs.isEmpty, !allChats {
             stays.append("Anyone who linked Telegram, Discord or Slack can still use your agents there.")
@@ -71,7 +71,7 @@ public struct DeleteQuestion: Equatable, Sendable {
                 .map(\.1)
             stays.append("\(Self.some(inChats.map(\.name), shown: 2)) can still use your agents in \(Self.and(apps)).")
         }
-        stays.append("Messages you sent, for the people who got them.")
+        stays.append("Messages you sent, for the people who got them.") // pronoun-ok: the messages
 
         self.goes = goes
         self.loses = loses
