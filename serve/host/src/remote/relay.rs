@@ -61,6 +61,8 @@ pub async fn run(hub: Arc<Hub>) {
             s.enabled = url.is_some();
             s.url.clone_from(&url);
             s.approval = cloud::approval(&hub.store);
+            // Known before the first pull, so an app doesn't try to join another account meanwhile.
+            s.last_owner = super::owner::last_owner(&hub.store);
             s.registered = false;
             s.connected = false;
             if url.is_none() {
