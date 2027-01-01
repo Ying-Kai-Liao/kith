@@ -3,8 +3,12 @@
 
 use super::verbs::{Verb, migrate, run_verb};
 use super::{Ctx, J, backups, logins, set_verbs};
+use std::fmt::Write as _;
 
 const USAGE: &str = include_str!("usage.txt");
+
+/// An account is deleted in the apps, where the person is signed in and sees what goes. The command line only says where.
+const DELETE_ACCOUNT: &str = "To delete your Kith account, open Kith on your iPhone: You, Delete account. On a Mac: Settings, Account.\n";
 
 /// With `--json`, a failure is one `{"ok": false, "error": ...}` object on stdout (`JSON_ERRORS`), the exit code the same.
 fn json_errors(as_json: bool, v: Result<Verb, Verb>) -> Verb {
@@ -31,6 +35,17 @@ pub fn run_account(ctx: &Ctx<'_>, mut args: Vec<String>, stdin: &dyn Fn() -> Str
         return Verb::out(USAGE.to_owned());
     }
     let verb = args.remove(0);
+    // Handled before anything is read or rewritten: it deletes and changes nothing.
+    if verb == "delete" {
+        let mut out = DELETE_ACCOUNT.to_owned();
+        if let Some(id) = args.first() {
+            let _ = writeln!(
+                out,
+                "To remove an extra Claude or Codex login instead: kith account remove {id}"
+            );
+        }
+        return Verb::out(out);
+    }
     let known = [
         "add",
         "login",
