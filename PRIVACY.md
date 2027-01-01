@@ -114,10 +114,10 @@ When you delete your account, the cloud (`serve/cloud/src/routes/delete-account.
 If you signed in with Apple, the app also asks Apple to end that link. When that doesn't work, it tells you how to
 remove Kith in your iPhone's Settings.
 
-**What stays:**
+**The account record (your user ID and dates) is kept.** What else stays:
 
-- **In the cloud:** the account record (your user ID and dates), and the records of your computers, devices,
-  memberships and contacts, marked as removed. They include the names of your computers and devices.
+- **In the cloud:** the records of your computers, devices, memberships and contacts, marked as removed. They include
+  the names of your computers and devices.
 - **On your own Mac:** your agents, their chats and your files.
 - **With other people:** messages you sent stay for the people who got them. People who linked Telegram, Discord or
   Slack to your agents can still use them there until you remove them on your Mac.
