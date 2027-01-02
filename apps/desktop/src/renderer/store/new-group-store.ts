@@ -60,8 +60,12 @@ export class NewGroupModel extends Observable {
     return this.run(() => {})
   }
 
-  /** Closing the card removes and cancels nothing: Edit group adds whoever isn't in. */
+  /**
+   * Closing the card removes and cancels nothing: Edit group adds whoever isn't in. Not while a run is on: it would take
+   * out who failed, and the first message would go without them.
+   */
   dismiss() {
+    if (this.busy) return
     this.people = this.people.filter((j) => j.failed === null)
     if (this.linkFailed !== null) this.link = null
     this.linkFailed = null

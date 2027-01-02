@@ -96,6 +96,38 @@ test('a failed give leaves that person out, says so, and holds the message; Try 
   assert.equal(notInCard(model.people, model.linkFailed), null)
 })
 
+test('closing the card while others are still being added does nothing: the message stays in the box', async () => {
+  const { NewGroupModel } = await import('./new-group-store.ts')
+  const { store, calls, drafts } = rig(new Set(['add ines']))
+  const model = new NewGroupModel(store, 'room-1')
+  const client = (store as unknown as { client: { addRoomPerson: (room: string, id: string) => Promise<void> } }).client
+  const add = client.addRoomPerson
+  client.addRoomPerson = async (room, id) => {
+    if (id === 'ben') model.dismiss()
+    await add(room, id)
+  }
+  await model.start(picks)
+  assert.equal(calls.some((c) => c.startsWith('send')), false)
+  assert.equal(drafts.get('room-1'), 'Hello')
+  assert.equal(model.people.find((j) => j.personId === 'ines')?.step, 'add', 'and Ines is still there to try again')
+  model.dismiss()
+  assert.deepEqual(model.people.map((j) => j.personId), ['ben'], 'once it is over, closing works')
+})
+
+test('someone given the agents who could not join is only added by Try again, not given them twice', async () => {
+  const { NewGroupModel } = await import('./new-group-store.ts')
+  const { notInCard } = await import('../../shared/new-group.ts')
+  const { store, calls, fail } = rig(new Set(['add ines']))
+  const model = new NewGroupModel(store, 'room-1')
+  await model.start(picks)
+  assert.deepEqual(calls, ['access ines {"house":"guest","finance":"guest"}', 'add room-1 ben'])
+  assert.deepEqual(notInCard(model.people, model.linkFailed)?.lines, ["Ines can use finance now, but couldn't join."])
+  fail.clear()
+  calls.length = 0
+  await model.retry()
+  assert.deepEqual(calls, ['add room-1 ines'])
+})
+
 test('a link that could not be made is tried again alone; closing the card drops it', async () => {
   const { NewGroupModel } = await import('./new-group-store.ts')
   const { store, calls, fail } = rig(new Set(['link']))

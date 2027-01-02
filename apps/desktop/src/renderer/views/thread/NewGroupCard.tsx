@@ -40,7 +40,7 @@ export function NewGroupCard({ group }: { group: Bot }) {
           ) : (
             <button className="room-action ink press" onClick={() => { window.kith.app.copy(waiting!.link); made.finishLink() }}>Copy link</button>
           )}
-          <IconButton title="Close" icon="xmark" onClick={() => (card ? made.dismiss() : made.finishLink())} />
+          <IconButton title="Close" icon="xmark" disabled={card !== null && made.busy} onClick={() => (card ? made.dismiss() : made.finishLink())} />
         </div>
       ) : null}
       <Sheet open={made.showingLink && made.invite !== null} onClose={() => made.closeLink()} width={380}>
