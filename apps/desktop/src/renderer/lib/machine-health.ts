@@ -7,6 +7,15 @@ export interface Problem {
   kind: 'held' | 'memory' | 'space'
   title: string
   detail: string
+  /** space only: the lowest free bytes on a Kith disk, the baseline a dismissal is measured against. */
+  freeBytes?: number
+}
+
+/** A problem the person dismissed on one computer, keyed by its stable id. freeBytes is the space left when dismissed (space only). */
+export interface Dismissal {
+  computer: string
+  kind: Problem['kind']
+  freeBytes?: number
 }
 
 const GB = 1e9
@@ -67,9 +76,33 @@ export function problems(name: string, h: HostHealth | null | undefined): Proble
   const disk = lowestFree(h)
   if (stateOf(h) === 'lowDisk' && disk) {
     const where = (disk.kith ?? []).includes('agents') ? 'where your agents keep their work' : 'where Kith runs'
-    out.push({ kind: 'space', title: `${name} is almost out of space`, detail: `${formatBytes(disk.freeBytes)} left on ${diskName(disk)}, ${where}.` })
+    out.push({ kind: 'space', title: `${name} is almost out of space`, detail: `${formatBytes(disk.freeBytes)} left on ${diskName(disk)}, ${where}.`, freeBytes: disk.freeBytes })
   }
   return out
+}
+
+/**
+ * The problems to show on a computer's roster card, given what the person dismissed there. A dismissed problem stays
+ * hidden until it is news again: it was seen to clear (the Mac answered and no longer has it), or, for low space, free
+ * space fell below half of what it was at dismissal. An offline Mac, a failed call or an unknown state clears nothing,
+ * so callers pass `h` only for a Mac that answered just now. Returns this computer's stale dismissals dropped; the same
+ * array when nothing changed, so the caller writes only then.
+ */
+export function shownProblems(computer: string, all: Problem[], dismissals: Dismissal[], h: HostHealth | null | undefined): { shown: Problem[]; dismissals: Dismissal[] } {
+  const mine = dismissals.filter((d) => d.computer === computer)
+  const answered = !!h && stateOf(h) !== 'unknown'
+  const stale = new Set<Dismissal>()
+  const shown = all.filter((p) => {
+    const d = mine.find((x) => x.kind === p.kind)
+    if (!d) return true
+    if (p.kind === 'space' && d.freeBytes !== undefined && p.freeBytes !== undefined && p.freeBytes < d.freeBytes / 2) {
+      stale.add(d)
+      return true
+    }
+    return false
+  })
+  if (answered) for (const d of mine) if (!all.some((p) => p.kind === d.kind)) stale.add(d)
+  return { shown, dismissals: stale.size ? dismissals.filter((d) => !stale.has(d)) : dismissals }
 }
 
 export const agentsLine = (h: HostHealth) =>

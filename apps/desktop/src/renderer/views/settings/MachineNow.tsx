@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, CardSection } from '../../components/Controls'
+import { Button, CardSection, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
-import { agentsLine, cpuOf, diskOf, kithDisks, memoryOf, percent, problems, rowStatus, stateOf, updatedAgo, type Problem } from '../../lib/machine-health'
+import { agentsLine, cpuOf, diskOf, kithDisks, memoryOf, percent, problems, rowStatus, shownProblems, stateOf, updatedAgo, type Problem } from '../../lib/machine-health'
+import { prefs, usePref } from '../../lib/prefs'
 import { ROW_POLL_MS, SHEET_POLL_MS, useMachineHealth } from '../../lib/use-machine-health'
 import type { BotStore } from '../../store/bot-store'
 import { relativeDay } from './parts'
@@ -16,16 +17,26 @@ export function MachineStatus({ store }: { store: BotStore }) {
   return <span className={status.warning ? 'machine-status warning' : 'machine-status'}> · {status.text}</span>
 }
 
-/** The roster's card for a Mac whose agents are held back or that is almost out of space: the higher problem, one action. */
+/** The roster's card for a Mac whose agents are held back or that is almost out of space: the higher problem not dismissed, one action. */
 export function MachineNotice({ store }: { store: BotStore }) {
-  const problem = problems(store.hostName, useMachineHealth(store, ROW_POLL_MS)?.health)[0]
+  const got = useMachineHealth(store, ROW_POLL_MS)
+  const [dismissals, setDismissals] = usePref(prefs.dismissedMachineProblems)
+  const id = store.computer.id
+  const { shown, dismissals: kept } = shownProblems(id, problems(store.hostName, got?.health), dismissals, store.connection.kind === 'online' ? got?.health : null)
+  useEffect(() => {
+    if (kept !== dismissals) prefs.dismissedMachineProblems.set(kept)
+  }, [kept, dismissals])
+  const problem = shown[0]
   if (!problem) return null
-  return <ProblemCard problem={problem} action={`Open ${store.hostName}`} />
+  const dismiss = () =>
+    setDismissals([...dismissals.filter((d) => !(d.computer === id && d.kind === problem.kind)), { computer: id, kind: problem.kind, freeBytes: problem.freeBytes }])
+  return <ProblemCard problem={problem} action={`Open ${store.hostName}`} onDismiss={dismiss} />
 }
 
-function ProblemCard({ problem, action }: { problem: Problem; action?: string }) {
+function ProblemCard({ problem, action, onDismiss }: { problem: Problem; action?: string; onDismiss?: () => void }) {
+  const className = ['settings-problem', action && 'stacked', onDismiss && 'dismissable'].filter(Boolean).join(' ')
   return (
-    <div className={action ? 'settings-problem stacked' : 'settings-problem'} role="group" aria-label={`${problem.title}. ${problem.detail}`}>
+    <div className={className} role="group" aria-label={`${problem.title}. ${problem.detail}`}>
       <Icon name="exclamationmark.triangle" size={20} color="var(--attention)" />
       <div className="settings-problem-text">
         <div className="settings-problem-title">{problem.title}</div>
@@ -36,6 +47,7 @@ function ProblemCard({ problem, action }: { problem: Problem; action?: string })
           <span className="settings-problem-action">{action}</span>
         </Button>
       ) : null}
+      {onDismiss ? <IconButton title="Dismiss" icon="xmark" size={28} className="settings-problem-dismiss" onClick={onDismiss} /> : null}
     </div>
   )
 }
