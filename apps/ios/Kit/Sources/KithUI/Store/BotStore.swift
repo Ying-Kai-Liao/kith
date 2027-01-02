@@ -173,6 +173,8 @@ public final class BotStore {
     public internal(set) var roomStays: [String: [RoomStay]] = [:]
     public internal(set) var roomPeopleEnabled: [String: Bool] = [:]
     public internal(set) var roomPeopleList: [HostPerson] = []
+    /// The groups made with people while the app is open, and what is left to do for each.
+    var newGroups: [String: NewGroupStore] = [:]
     /// The hash of the owner's own photo, from `people` (the owner's app only).
     var ownerPhoto: String?
     var ownerSky: Int?

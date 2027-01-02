@@ -247,7 +247,7 @@ public extension HostClient {
         return res.entries
     }
 
-    /// Creates a group chat (or returns the one these bots already share).
+    /// Creates a group chat (or returns the one these bots already share, when the draft has no `requestId`).
     func createGroup(_ draft: GroupDraft) async throws -> Bot {
         struct Res: Decodable { var bot: Bot }
         let res: Res = try await call("createBot", draft)

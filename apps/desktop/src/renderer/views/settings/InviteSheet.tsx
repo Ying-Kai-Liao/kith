@@ -148,7 +148,7 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
 }
 
 /** The link, Copy and a QR code. The link is a secret for one person: it stays on screen only. */
-export function InviteLinkCard({ invite, joins }: { invite: CreatedInvite; joins?: string | null }) {
+export function InviteLinkCard({ invite, joins, onCopied }: { invite: CreatedInvite; joins?: string | null; onCopied?: () => void }) {
   const [qr, setQr] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -161,7 +161,7 @@ export function InviteLinkCard({ invite, joins }: { invite: CreatedInvite; joins
       {qr ? <img src={qr} alt="Invite QR code" width={180} height={180} className="settings-invite-qr" /> : null}
       <HStack gap={8} className="settings-invite-link">
         <span className="settings-code selectable" aria-label="Invite link">{invite.link}</span>
-        <Button kind="secondary" onClick={() => { window.kith.app.copy(invite.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Button>
+        <Button kind="secondary" onClick={() => { window.kith.app.copy(invite.link); setCopied(true); onCopied?.() }}>{copied ? 'Copied' : 'Copy'}</Button>
       </HStack>
       <Text size="callout" tone="secondary" className="settings-centered">
         {inviteLife(invite.expiresAt, Date.now())} Send this link privately. They can sign in with Google, Apple or GitHub.

@@ -9,7 +9,7 @@ import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { parseLabels } from '@shared/room-labels'
 import { roomJoiningNote } from '@shared/place-folders'
-import { answerRule, inTheRoom, invitedRows } from '@shared/room-people'
+import { answerRule, cantUseLine, inTheRoom, invitedRows, missingFor } from '@shared/room-people'
 import { AddPersonSheet } from '../thread/AddPersonSheet'
 import { seenLine } from '../thread/RoomPeople'
 import { useRoomFacts } from '../thread/room-facts'
@@ -174,13 +174,16 @@ function PeopleSection({ group }: { group: Bot }) {
         <span className="member-name">You</span>
         <Text size="subheadline" tone="secondary">Owner</Text>
       </div>
-      {members.map((person) => (
-        <div key={person.personId} className="member-row">
-          {pic('person.crop.circle')}
-          <span className="member-name">{person.name}</span>
-          <Text size="subheadline" tone="secondary">{seenLine(person) ?? ''}</Text>
-        </div>
-      ))}
+      {members.map((person) => {
+        const missing = missingFor(person, f.agents)
+        return (
+          <div key={person.personId} className="member-row">
+            {pic('person.crop.circle')}
+            <span className="member-name">{person.name}</span>
+            <Text size="subheadline" tone="secondary">{missing.length ? cantUseLine(missing) : (seenLine(person) ?? '')}</Text>
+          </div>
+        )
+      })}
       {invited.map((row) => (
         <div key={row.invite.inviteId} className="member-row">
           {pic('person.crop.circle.badge.plus')}

@@ -44,6 +44,8 @@ export class FakeHost {
   ]
   /** The agents that have each connected app (by connector id). */
   private composioHolders = new Map<string, string[]>([['composio-gmail', ['pacer', 'scout']], ['composio-slack', ['scout']]])
+  /** The group each `requestId` of `createBot` made. */
+  private requests = new Map<string, string>()
   /** Stays in group rooms as `roomPeople` has them (the `?people` scene); null while the scene is off. */
   private stays: { room: string; person: string; joinedGen: number; leftGen: number | null }[] | null = null
   /** The grants ledger as `accessLedger` returns it (fake people, folders and sites). */
@@ -413,7 +415,7 @@ export class FakeHost {
       case 'hello':
         return {
           hostId: this.hostId, computerId: story.COMPUTER_ID, signKey: '', boxKey: '', cloud: null, name: story.HOST_NAME,
-          version: this.version, protocol: 1, minProtocol: 1, os: 'macos', device: 'MacBookPro', home: '/Users/demo', rev: this.rev, analytics: this.analytics,
+          version: this.version, protocol: 1, minProtocol: 1, os: 'macos', device: 'MacBookPro', home: '/Users/demo', rev: this.rev, analytics: this.analytics, newGroupPeople: this.stays !== null,
           urls: [], cli: { version: this.version, kernel: '/Users/demo/.kith/cli/current/share/kith/kernel', dev: false, min: '0.1.0', ok: true }, backends: [
             { id: 'claude', name: 'Claude Code', available: true, installed: true, signedIn: true, command: 'claude', installHint: '' },
             { id: 'codex', name: 'Codex', available: true, installed: true, signedIn: true, command: 'codex', installHint: '' },
@@ -589,7 +591,13 @@ export class FakeHost {
       }
       case 'exportHostBot':
         return { path: `/Users/demo/.kith/bots/${str('botId')}/kith-export` }
-      case 'createBot':
+      case 'createBot': {
+        const { requestId, ...draft } = b as unknown as GroupDraft
+        const before = requestId ? this.bots.get(this.requests.get(requestId) ?? '') : undefined
+        const bot = before ? this.botJSON(before) : this.saveBot(draft)
+        if (requestId) this.requests.set(requestId, String((bot as { id: string }).id))
+        return { bot }
+      }
       case 'updateBot':
         return { bot: this.saveBot(b as unknown as BotDraft | GroupDraft) }
       case 'reorderBots': {
@@ -710,8 +718,8 @@ export class FakeHost {
       case 'createInvite': {
         const agents = (b.agents ?? {}) as Record<string, string>
         const existing = this.people.find((p) => p.personId === b.personId)
-        const personId = existing ? String(existing.personId) : str('name').toLowerCase().replace(/\W+/g, '-')
-        if (!existing) this.people.push({ personId, name: str('name'), agents: {}, projects: [], joined: false, openInvites: 0, devices: [], autoBots: false, revoked: false })
+        const personId = existing ? String(existing.personId) : (str('name') || `guest ${this.people.length}`).toLowerCase().replace(/\W+/g, '-')
+        if (!existing) this.people.push({ personId, name: str('name') || 'A guest', agents: {}, projects: [], joined: false, openInvites: 0, devices: [], autoBots: false, revoked: false })
         // Like the host, the invite grants the membership when it is made.
         const holder = this.people.find((p) => p.personId === personId)
         if (holder) holder.agents = { ...(holder.agents as object), ...agents }

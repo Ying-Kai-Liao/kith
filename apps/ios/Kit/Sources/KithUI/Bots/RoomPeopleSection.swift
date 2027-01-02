@@ -19,6 +19,8 @@ struct RoomPeopleSection: View {
     let store: RoomPeopleStore
     let openAdd: (PersonPreset?) -> Void
     @State private var removing: HostPerson?
+    /// A person in the group who lacks some of its agents, whose row was tapped: Give or Remove.
+    @State private var choosing: HostPerson?
     @State private var cancelling: InvitedRow?
     @State private var showEarlier = false
 
@@ -43,9 +45,7 @@ struct RoomPeopleSection: View {
                     OwnerPageRow(room: group.id)
                     if enabled {
                         ForEach(members) { person in
-                            PageRow(title: person.name, subtitle: RoomFaces.invitedByYou, trailing: model.isOwner ? .pill("Remove") { removing = person } : .none) {
-                                PersonFaceButton(face: model.face(person.personId, name: person.name, in: group.id), room: group.id, size: 46)
-                            }
+                            memberRow(person, missing: RoomPeopleLogic.missing(person, agents: agents))
                         }
                         ForEach(invited) { item in
                             PageRow(title: item.name, subtitle: invitedLine(item), trailing: invitedAction(item)) {
@@ -78,6 +78,12 @@ struct RoomPeopleSection: View {
             let target = removing
             return [DialogAction("Remove", destructive: true) { if let target { Task { _ = await store.remove(target.personId) } } }]
         }
+        .kithDialog(choosing?.name ?? "", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                    message: choosing.map { RoomPeopleLogic.cantUseLine(RoomPeopleLogic.missing($0, agents: agents)) }) {
+            guard let target = choosing else { return [] }
+            return [DialogAction(RoomPeopleLogic.giveLabel(RoomPeopleLogic.missing(target, agents: agents))) { openAdd(PersonPreset(personId: target.personId, giveOnly: true)) },
+                    DialogAction("Remove", destructive: true) { removing = target }]
+        }
         .kithDialog(RoomPeopleLogic.cancelInviteTitle(cancelling?.name), isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
                     message: RoomPeopleLogic.cancelInviteMessage(cancelling?.name, group: group.name), cancel: "Keep") {
             let target = cancelling
@@ -85,11 +91,22 @@ struct RoomPeopleSection: View {
         }
     }
 
+    /// Someone in the group. Lacking some of its agents is said on the row, whose one button then gives them; a tap offers Remove too.
+    @ViewBuilder private func memberRow(_ person: HostPerson, missing: [RoomAgent]) -> some View {
+        let lacks = model.isOwner && !missing.isEmpty
+        PageRow(title: person.name, subtitle: lacks ? RoomPeopleLogic.cantUseLine(missing) : RoomFaces.invitedByYou,
+                trailing: !model.isOwner ? .none : lacks ? .pill(RoomPeopleLogic.giveLabel(missing)) { openAdd(PersonPreset(personId: person.personId, giveOnly: true)) }
+                    : .pill("Remove") { removing = person },
+                open: lacks ? { choosing = person } : nil) {
+            PersonFaceButton(face: model.face(person.personId, name: person.name, in: group.id), room: group.id, size: 46)
+        }
+    }
+
     private func needsAlert(_ r: NeedsKaiRow, people: [HostPerson]) -> some View {
         let person = people.first { $0.personId == r.personId }
-        let detail = r.kind == .revoked ? "\(r.name)'s access is revoked. No agent answers here until \(r.name) is removed or restored." : RoomPeopleLogic.lackLine(r.missing)
+        let detail = r.kind == .revoked ? "\(r.name)'s access is revoked. No agent answers here until \(r.name) is removed or restored." : "\(PersonName.sentence(r.name)) has none of the agents here."
         let action: PageAlert.Action = r.kind == .missing
-            ? .init("Give \(RoomPeopleLogic.joined(r.missing.map(\.name)))") { openAdd(PersonPreset(personId: r.personId, giveOnly: true)) }
+            ? .init(RoomPeopleLogic.giveLabel(r.missing)) { openAdd(PersonPreset(personId: r.personId, giveOnly: true)) }
             : .init("Remove") { removing = person }
         return PageAlert(title: "\(r.name) can't open \(group.name)", detail: detail, action: store.busy ? nil : action)
     }

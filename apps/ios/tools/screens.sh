@@ -273,6 +273,8 @@ modes=(
   "demo-room-project-confirm|-kithDemoScreens room-project-confirm"
   "demo-room-project-info|-kithDemoScreens room-project-info"
   "demo-group-editor-people|-kithDemoScreens room-editor-people"
+  "demo-group-new|-kithDemoScreens room-new"
+  "demo-group-new-picked|-kithDemoScreens room-new-picked"
   "demo-call|-kithDemoScreens call"
   "demo-incoming-call|-kithDemoScreens incoming-call"
   "demo-people-menu|-kithDemoScreens people-menu"

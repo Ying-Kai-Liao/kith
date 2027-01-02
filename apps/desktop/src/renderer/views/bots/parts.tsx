@@ -54,11 +54,16 @@ export function AutoTextArea({ value, onChange, placeholder, minRows, maxRows, c
 
 /** A picked bot (To: field, group editor); its x takes it back out. */
 export function BotChip({ bot, onRemove }: { bot: Bot; onRemove: () => void }) {
+  return <PickChip name={bot.name} icon={<BotAvatar bot={bot} size={20} animated={false} />} onRemove={onRemove} />
+}
+
+/** `BotChip` for anything picked: a person, or a new person's link. */
+export function PickChip({ name, icon, onRemove }: { name: string; icon: ReactNode; onRemove: () => void }) {
   return (
     <span className="bot-chip">
-      <BotAvatar bot={bot} size={20} animated={false} />
-      <Text size="body" tone="text" truncate className="bot-chip-name">{bot.name}</Text>
-      <button className="bot-chip-remove" aria-label={`Remove ${bot.name}`} title={`Remove ${bot.name}`} onClick={onRemove}>
+      {icon}
+      <Text size="body" tone="text" truncate className="bot-chip-name">{name}</Text>
+      <button className="bot-chip-remove" aria-label={`Remove ${name}`} title={`Remove ${name}`} onClick={onRemove}>
         <Icon name="xmark" size={10} weight="semibold" color="var(--secondary)" />
       </button>
     </span>

@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use super::access_core_tests::Core;
 use super::devices::Caller;
 use super::dispatch;
 use super::rig::Rig;
@@ -273,4 +274,107 @@ async fn an_invited_person_cannot_call_the_methods_not_even_for_themselves() {
     }
     assert!(dispatch(&r.hub, &phone, "roomPeople", json!({"room": room})).await.is_err());
     assert_eq!(r.hub.store.room_stays(&room), vec![]);
+}
+
+// MARK: a group made with people (`createBot` with a `requestId`)
+
+/// `createBot` of a group of the bots `members` (ids: `owner_bot` makes a new bot each time it is called).
+async fn create(r: &Rig, members: &[&str], name: &str, request: Option<&str>) -> anyhow::Result<Value> {
+    let mut b = json!({"kind": "group", "name": name, "members": members});
+    if let Some(request) = request {
+        b["requestId"] = request.into();
+    }
+    Ok(call(r, "createBot", b).await?["bot"].clone())
+}
+
+fn groups(r: &Rig) -> usize {
+    r.hub.store.bots().unwrap().iter().filter(|b| !b.deleted && b.config.is_group()).count()
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_group_made_with_a_request_id_is_new_and_the_same_id_answers_it_again() {
+    let r = Rig::new().await;
+    let house = r.owner_bot("house");
+    let house = house.as_str();
+    let old = create(&r, &[house], "Old", None).await.unwrap();
+    // The same agents, with an id: a group of its own, its name kept.
+    let new = create(&r, &[house], "Launch", Some("req-1")).await.unwrap();
+    assert_ne!(new["id"], old["id"], "never a group that was there before");
+    assert_eq!(new["name"], "Launch");
+    // The answer was lost and Create pressed again.
+    assert_eq!(create(&r, &[house], "Launch", Some("req-1")).await.unwrap()["id"], new["id"]);
+    assert_eq!(groups(&r), 2);
+    assert_ne!(create(&r, &[house], "Launch", Some("req-2")).await.unwrap()["id"], new["id"], "another id, another");
+    // Without an id the same agents still open a group they share.
+    let reopened = create(&r, &[house], "Typed", None).await.unwrap();
+    assert_ne!(reopened["name"], "Typed", "no new group: one with these agents is opened");
+    assert_eq!(groups(&r), 3);
+    // A deleted group is not made again by its old id, and is not answered as if it were there.
+    call(&r, "deleteBot", json!({"botId": new["id"]})).await.unwrap();
+    assert!(create(&r, &[house], "Launch", Some("req-1")).await.is_err());
+    assert_eq!(groups(&r), 2);
+    for bad in ["", "a b", &"x".repeat(65)] {
+        assert!(create(&r, &[house], "Launch", Some(bad)).await.is_err(), "{bad:?}");
+    }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_request_id_sent_many_times_at_once_makes_one_group() {
+    let r = Rig::new().await;
+    let house = r.owner_bot("house");
+    let cfg: crate::store::BotConfig =
+        serde_json::from_value(json!({"id": "", "kind": "group", "name": "Launch", "members": [house]})).unwrap();
+    let tries: Vec<_> = (0..8)
+        .map(|_| {
+            let (hub, cfg) = (r.hub.clone(), cfg.clone());
+            tokio::task::spawn_blocking(move || hub.create_requested_group(cfg, "req-1").unwrap()["id"].clone())
+        })
+        .collect();
+    let mut ids = Vec::new();
+    for t in tries {
+        ids.push(t.await.unwrap());
+    }
+    ids.dedup();
+    assert_eq!((ids.len(), groups(&r)), (1, 1));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn hello_offers_people_in_a_new_group_to_the_owner_while_the_setting_is_on() {
+    let r = Rig::new().await;
+    assert_eq!(call(&r, "hello", json!({})).await.unwrap()["newGroupPeople"], true);
+    r.hub.store.kv_set(FLAG, "off").unwrap();
+    assert_eq!(call(&r, "hello", json!({})).await.unwrap()["newGroupPeople"], false);
+}
+
+// MARK: who an agent answers while somebody in the group lacks it
+
+/// Whether `agent` starts a turn in `room` for `author` while sam is seated.
+async fn answers(r: &Rig, room: &str, author: &str, agent: &str) -> bool {
+    crate::agent::bot::live_check(&r.hub, "turn", &["sam".into()], author, agent, room).await.is_ok()
+}
+
+/// The apps say "can't use money" about sam and nothing above the owner's box: on the Kith core money still answers the owner,
+/// whoever is seated without it, and a paused person stops every agent.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_agent_somebody_in_the_group_lacks_still_answers_the_owner() {
+    let r = Rig::new().await;
+    flag_on(&r);
+    sam_with(&r, json!({"house": "member"})).await;
+    let room = room_of(&r, &["house", "money"]);
+    add(&r, &room, "sam").await.unwrap();
+    assert!(!answers(&r, &room, "owner", "money").await, "before the core: kith-auth's file knows no reader");
+
+    let _core = Core::start_stepped(&r);
+    assert!(answers(&r, &room, "owner", "money").await, "sam lacks money, and it answers the owner");
+    assert!(!answers(&r, &room, "sam", "money").await, "sam can't use it");
+    assert!(answers(&r, &room, "sam", "house").await);
+    call(&r, "setPersonAccess", json!({"personId": "sam", "agents": {}})).await.unwrap();
+    assert!(answers(&r, &room, "owner", "money").await, "sam has none of the agents");
+    assert!(!room_people::room_member_may(&r.hub.store, "sam", &room).await, "and can't open the group");
+    call(&r, "revokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert!(!answers(&r, &room, "owner", "house").await, "paused: no agent answers");
 }

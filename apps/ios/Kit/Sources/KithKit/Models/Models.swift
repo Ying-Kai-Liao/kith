@@ -419,9 +419,12 @@ public struct Hello: Codable, Sendable {
     public var grantedAgents: [GrantedAgent]?
     /// True when this computer forgets a member who left (`HostContract.Hello.memberLeave`); missing from an older host.
     public var memberLeave: Bool?
+    /// The owner's: true when `createBot` takes a request id and people can join groups, so people can be picked while a
+    /// group is made (`HostContract.Hello.newGroupPeople`); missing from an older host.
+    public var newGroupPeople: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case grantedAgents, memberLeave, hostId, name, version, os, device, home, backends, rev, screen, urls, computerId, signKey, boxKey, protocolLevel = "protocol", minProtocol, cloud
+        case grantedAgents, memberLeave, newGroupPeople, hostId, name, version, os, device, home, backends, rev, screen, urls, computerId, signKey, boxKey, protocolLevel = "protocol", minProtocol, cloud
     }
 
     public init(from decoder: Decoder) throws {
@@ -446,6 +449,7 @@ public struct Hello: Codable, Sendable {
         // Only a convenience for New chat: a list in a shape this version can't read is the same as none.
         grantedAgents = try? c.decodeIfPresent([GrantedAgent].self, forKey: .grantedAgents)
         memberLeave = try? c.decodeIfPresent(Bool.self, forKey: .memberLeave)
+        newGroupPeople = try? c.decodeIfPresent(Bool.self, forKey: .newGroupPeople)
     }
 }
 
@@ -494,8 +498,11 @@ public struct GroupDraft: Codable, Hashable, Sendable {
     /// Nil leaves a room's labels as they are; an empty list clears them.
     public var labels: [String]?
     public var pinned: Bool?
+    /// A new group only: always a new one, and the same id sent again answers the group it made (`GroupRequest`).
+    public var requestId: String?
 
-    public init(name: String, description: String = "", members: [String], labels: [String]? = nil) {
+    public init(name: String, description: String = "", members: [String], labels: [String]? = nil, requestId: String? = nil) {
+        self.requestId = requestId
         self.name = name
         self.description = description
         self.members = members

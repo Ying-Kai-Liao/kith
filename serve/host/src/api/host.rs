@@ -106,6 +106,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             hello["wakeRunner"] = true.into();
             // This host's pull forgets a member who left (`remote::left`): the app shows Leave only to a computer that does.
             hello["memberLeave"] = true.into();
+            // `createBot` takes a `requestId`, and people can join a group: an app offers people in a new group only then.
+            hello["newGroupPeople"] = crate::chat::room_people::enabled(&hub.store).into();
             hello
         }
         "refreshBackends" => {

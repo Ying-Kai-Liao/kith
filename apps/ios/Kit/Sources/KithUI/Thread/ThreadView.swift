@@ -59,8 +59,9 @@ public struct ThreadView: View {
         transcript
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 6) {
-                // Rooms with people: which agents won't answer, and why. Fix opens Room info (owner only).
+                // Rooms with people: that no agent answers, and why. Fix opens Room info (owner only).
                 if let bot, bot.isGroup { WontAnswerLine(group: bot) { roomInfo = true }.padding(.horizontal, 16) }
+                if let bot, let made = model.newGroups[bot.id] { NewGroupCard(group: bot, made: made).padding(.horizontal, 16) }
                 // A bot's tasks carry their own writer banner on the card, so the box stays (a send to a held task
                 // takes it over first, or waits for the terminal); elsewhere the banner sits over the box.
                 switch ThreadFeed.chatBottom(held: bot?.usesTasks == true && bot?.botGuest == nil ? nil : ThreadFeed.heldTask(in: model.chat(botId)),

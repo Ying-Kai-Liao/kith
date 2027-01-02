@@ -371,13 +371,13 @@ private struct DebugHooks: ViewModifier {
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-connector-oauth", "keys-keychain", "keys-onepassword", "keys-managers", "keys-claude", "keys-service", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite",
-                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people",
+                     "room-project", "room-project-none", "room-project-sheet", "room-project-confirm", "room-project-info", "room-editor-people", "room-new", "room-new-picked",
                      "room-people", "room-people-info", "room-people-reply", "room-people-notice", "room-people-notice-after",
                      "room-people-at", "room-people-at-in", "room-people-links", "room-people-edges":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
-                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" || screen == "room-people-info" {
+                    if screen == "room-add" || screen == "room-info" || screen == "room-project-info" || screen == "room-editor-people" || screen.hasPrefix("room-new") || screen == "room-people-info" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }

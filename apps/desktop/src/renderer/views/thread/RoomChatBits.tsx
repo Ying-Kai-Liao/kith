@@ -131,7 +131,7 @@ export function CardOrigin({ entry }: { entry: Entry }) {
   )
 }
 
-/** Above Kai's box: which agents won't answer in this room, and why (a state, not a question; Fix opens Room info). */
+/** Above Kai's box: no agent answers while somebody here is paused (a state, not a question; Fix opens Room info). */
 export function WontAnswerLine({ group, fix }: { group: Bot; fix: () => void }) {
   const f = useRoomFacts(group)
   if (!f.enabled || !f.wont) return null

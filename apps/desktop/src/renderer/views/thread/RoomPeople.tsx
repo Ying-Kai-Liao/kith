@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Bot } from '@shared/models'
-import { cancelInviteConfirm, joinNames, earlier, inTheRoom, invitedRows, lackLine, removeConfirm, type InvitedRow, type NeedsKaiRow } from '@shared/room-people'
+import { cancelInviteConfirm, cantUseLine, earlier, giveLabel, inTheRoom, invitedRows, joinNames, missingFor, removeConfirm, type InvitedRow, type NeedsKaiRow } from '@shared/room-people'
 import type { Person } from '@shared/people'
 import { Dialog } from '../../components/Overlay'
 import { Icon } from '../../components/Icon'
@@ -80,7 +80,7 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
           <Text size="subheadline" weight="semibold" tone="text">{sentenceName(calledName(r.name))} can't open {group.name}</Text>
         </HStack>
         <Text size="compactSecondary" tone="secondary">
-          {r.kind === 'revoked' ? `${sentenceName(calledName(r.name))}'s access is revoked. No agent answers here until ${calledName(r.name)} is removed or restored.` : lackLine(r.missing)}
+          {r.kind === 'revoked' ? `${sentenceName(calledName(r.name))}'s access is revoked. No agent answers here until ${calledName(r.name)} is removed or restored.` : `${sentenceName(calledName(r.name))} has none of the agents here.`}
         </Text>
         <div className="room-row-actions">
           {r.kind === 'missing' ? (
@@ -110,11 +110,15 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
       {head}
       {f.needs.map(needsRow)}
       {you}
-      {members.map((person) => (
-        <PersonRow key={person.personId} face={face(person.personId, person.name)} name={person.name} role={INVITED} title={seenLine(person) ?? undefined}>
-          {store.isOwner ? <button className="press bot-member-remove on-hover" disabled={busy} onClick={() => setRemoving(person)}>Remove</button> : null}
-        </PersonRow>
-      ))}
+      {members.map((person) => {
+        const missing = missingFor(person, f.agents)
+        return (
+          <PersonRow key={person.personId} face={face(person.personId, person.name)} name={person.name} role={missing.length ? cantUseLine(missing) : INVITED} title={seenLine(person) ?? undefined}>
+            {store.isOwner && missing.length ? <button className="room-action ink press" disabled={busy} onClick={() => openAdd({ personId: person.personId, giveOnly: true })}>{giveLabel(missing)}</button> : null}
+            {store.isOwner ? <button className="press bot-member-remove on-hover" disabled={busy} onClick={() => setRemoving(person)}>Remove</button> : null}
+          </PersonRow>
+        )
+      })}
       {invited.map((row) => (
         <PersonRow key={row.invite.inviteId} face={face(row.invite.personId, row.name)} name={row.name} role={invitedLine(row)}>
           {row.state === 'ranOut' ? (
