@@ -119,7 +119,7 @@ struct CardOrigin: View {
     }
 }
 
-/// Above the owner's box: which agents won't answer in this room, and why (a state, not a question).
+/// Above the owner's box: no agent answers while somebody in the room is revoked (a state, not a question).
 struct WontAnswerLine: View {
     let group: Bot
     let fix: () -> Void

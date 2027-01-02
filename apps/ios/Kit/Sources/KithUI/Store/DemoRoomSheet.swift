@@ -25,6 +25,8 @@ public struct DemoRoomSheet: View {
                 MemberInviteSheet(roomId: DemoScreens.inviteeGroupId)
             } else if screen == "room-add", let group = store.bots[DemoScreens.roomId] {
                 AddToRoomSheet(group: group, pick: "bg_grok")
+            } else if screen.hasPrefix("room-new"), let group = store.bots[DemoScreens.roomId] {
+                GroupEditorView(members: screen == "room-new-picked" ? Array(group.members.filter { store.bots[$0]?.botGuest == nil && store.bots[$0]?.hqAgent != nil }.prefix(1)) : [])
             } else if screen == "room-editor-people", let group = store.bots[DemoScreens.roomId] {
                 // The editor reads its group once, in init: wait for the room rather than open as "New group chat".
                 GroupEditorView(group: group)

@@ -34,24 +34,28 @@ private func entry(seq: Int64, kind: String, _ edit: (inout EntryData) -> Void =
     #expect(RoomPeopleLogic.pickerGroups(people: [person("p", "P", ["planner"], everyone: ["coder"])], stays: [], agents: agents).canJoin.count == 1)
 }
 
-@Test func needsKaiRowsAndTheWontAnswerLine() {
+@Test func onlySomebodyWithNoneOfTheAgentsOrRevokedCantOpenTheRoom() {
     let ann = person("ann", "Ann", ["planner"])
-    let ben = person("ben", "Ben", ["planner", "coder"])
-    let stays = [stay("ann", 3), stay("ben", 4), stay("old", 1, left: 2)]
-    let rows = RoomPeopleLogic.needsKai(stays: stays, people: [ann, ben, person("old", "Old", [])], agents: agents)
-    #expect(rows.map(\.personId) == ["ann"])
-    #expect(RoomPeopleLogic.wontAnswerLine(rows, agents: agents) == "coder won't answer here. Ann doesn't have coder.")
-    #expect(RoomPeopleLogic.inTheRoom(stays: stays, people: [ann, ben], agents: agents).map(\.personId) == ["ben"])
+    let mia = person("mia", "Mia", [])
+    let stays = [stay("ann", 3), stay("mia", 4), stay("old", 1, left: 2)]
+    let rows = RoomPeopleLogic.needsKai(stays: stays, people: [ann, mia, person("old", "Old", [])], agents: agents)
+    #expect(rows.map(\.personId) == ["mia"])
+    #expect(RoomPeopleLogic.inTheRoom(stays: stays, people: [ann, mia], agents: agents).map(\.personId) == ["ann"])
+    // An agent somebody lacks still answers the owner: no line.
+    #expect(RoomPeopleLogic.wontAnswerLine(rows) == nil)
 
-    let cy = person("cy", "Cy", [])
-    let two = RoomPeopleLogic.needsKai(stays: [stay("ann", 1), stay("cy", 1)], people: [ann, cy], agents: agents)
-    #expect(RoomPeopleLogic.wontAnswerLine(two, agents: agents) == "planner and coder won't answer here. Ann and Cy are missing access.")
-
-    var revoked = ben
+    var revoked = person("ben", "Ben", ["planner", "coder"])
     revoked.revoked = true
     let rev = RoomPeopleLogic.needsKai(stays: [stay("ben", 1)], people: [revoked], agents: agents)
-    #expect(RoomPeopleLogic.wontAnswerLine(rev, agents: agents) == "No agent answers here while Ben's access is revoked.")
-    #expect(RoomPeopleLogic.wontAnswerLine([], agents: agents) == nil)
+    #expect(RoomPeopleLogic.wontAnswerLine(rev) == "No agent answers here while Ben's access is revoked.")
+}
+
+@Test func lackingAnAgentReadsCantUseWithTheButtonThatGivesIt() {
+    #expect(RoomPeopleLogic.cantUseLine([coder]) == "Can't use coder")
+    #expect(RoomPeopleLogic.giveLabel([coder]) == "Give coder")
+    #expect(RoomPeopleLogic.cantUseLine(agents) == "Can't use planner and coder")
+    #expect(RoomPeopleLogic.giveLabel(agents) == "Give 2 agents")
+    #expect(RoomPeopleLogic.cantUseLine(agents + [RoomAgent(id: "x", name: "x")]) == "Can't use 3 of the agents here")
 }
 
 @Test func theHiddenMarkerShowsOnlyBelowThePersonsJoinLine() {

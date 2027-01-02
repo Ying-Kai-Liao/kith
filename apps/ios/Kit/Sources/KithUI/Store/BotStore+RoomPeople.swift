@@ -31,13 +31,13 @@ extension BotStore {
         setComposerDraft(text, for: botId)
     }
 
-    /// The room's agents and what the "won't answer here" line says, nil while nothing is wrong or the setting is off.
+    /// What the line above the owner's box says while no agent answers, nil while nothing is wrong or the setting is off.
     public func wontAnswerLine(in group: Bot) -> String? {
         // Off hides the line, unless someone still has an open stay.
         guard isOwner, roomPeopleEnabled[group.id] == true || (roomStays[group.id] ?? []).contains(where: { $0.leftGen == nil }) else { return nil }
         let parts = RoomPeopleLogic.parts(members: group.members, find: { bots[$0] }, outsideName: { _ in "Bot" })
         let rows = RoomPeopleLogic.needsKai(stays: roomStays[group.id] ?? [], people: roomPeopleList, agents: parts.agents)
-        return RoomPeopleLogic.wontAnswerLine(rows, agents: parts.agents)
+        return RoomPeopleLogic.wontAnswerLine(rows)
     }
 
     /// The name this app has for a person, nil when it has none, so the name on the line or card can still show.

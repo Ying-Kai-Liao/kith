@@ -129,9 +129,12 @@ public struct InviteLinkView: View {
     let name: String
     /// "Mia joins Studio when Mia accepts." when the invite adds the person to rooms.
     var joins: String?
+    /// Share or Copy was pressed.
+    var onUsed: () -> Void = {}
     @State private var copied = false
 
-    public init(invite: CreatedInvite, name: String, joins: String? = nil) {
+    public init(invite: CreatedInvite, name: String, joins: String? = nil, onUsed: @escaping () -> Void = {}) {
+        self.onUsed = onUsed
         self.invite = invite
         self.name = name
         self.joins = joins
@@ -161,10 +164,12 @@ public struct InviteLinkView: View {
                 Label("Share link", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary)
+            .simultaneousGesture(TapGesture().onEnded(onUsed))
             CardSection(footer: "Sign-in uses Google, Apple or GitHub.") {
                 Button {
                     UIPasteboard.general.string = invite.link
                     copied = true
+                    onUsed()
                 } label: {
                     Label(copied ? "Copied" : "Copy link", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(Palette.text)

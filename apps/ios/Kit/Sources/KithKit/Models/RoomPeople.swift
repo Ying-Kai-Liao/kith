@@ -108,21 +108,29 @@ public enum RoomPeopleLogic {
         }
     }
 
-    /// "Doesn't have coder any more", "coder or video", else "3 of the agents here".
-    public static func lackLine(_ missing: [RoomAgent]) -> String {
-        missing.count >= 3 ? "Doesn't have \(missing.count) of the agents here" : "Doesn't have \(missing.map(\.name).joined(separator: " or ")) any more"
+    /// Under someone in the group who lacks some of its agents: "Can't use finance".
+    public static func cantUseLine(_ missing: [RoomAgent]) -> String {
+        "Can't use \(missing.count >= 3 ? "\(missing.count) of the agents here" : joined(missing.map(\.name)))"
     }
 
-    /// Open stays that can't open the room right now: the decisions on top of the People list.
+    /// The button beside it: "Give finance", or "Give 3 agents".
+    public static func giveLabel(_ missing: [RoomAgent]) -> String {
+        "Give \(missing.count == 1 ? missing[0].name : "\(missing.count) agents")"
+    }
+
+    /// Open stays that can't open the room right now: the decisions on top of the People list. One agent of the room is
+    /// enough for the host (serve/host/src/chat/room_people.rs `seated`), so only a revoked person and one who has none
+    /// of them are here.
     public static func needsKai(stays: [RoomStay], people: [HostPerson], agents: [RoomAgent]) -> [NeedsKaiRow] {
         stays.compactMap { stay in
             guard stay.leftGen == nil, let person = people.first(where: { $0.personId == stay.person }) else { return nil }
             if person.revoked { return NeedsKaiRow(personId: person.personId, name: person.name, kind: .revoked, missing: []) }
             let lacking = missing(person, agents: agents)
-            return lacking.isEmpty ? nil : NeedsKaiRow(personId: person.personId, name: person.name, kind: .missing, missing: lacking)
+            return lacking.isEmpty || lacking.count < agents.count ? nil : NeedsKaiRow(personId: person.personId, name: person.name, kind: .missing, missing: lacking)
         }
     }
 
+    /// People with an open stay who can open the room; one may still lack some of its agents (`missing`).
     public static func inTheRoom(stays: [RoomStay], people: [HostPerson], agents: [RoomAgent]) -> [HostPerson] {
         let stuck = Set(needsKai(stays: stays, people: people, agents: agents).map(\.personId))
         return stays.compactMap { stay in
@@ -173,16 +181,12 @@ public enum RoomPeopleLogic {
         person.agents.merging(given) { _, new in new }
     }
 
-    /// "coder won't answer here. Ben doesn't have coder.": the line above Kai's box, nil when nothing is wrong.
-    public static func wontAnswerLine(_ rows: [NeedsKaiRow], agents: [RoomAgent]) -> String? {
-        guard !rows.isEmpty else { return nil }
-        let revoked = rows.filter { $0.kind == .revoked }
-        // A revoked person closes the room for every agent.
-        if !revoked.isEmpty { return "No agent answers here while \(joined(revoked.map(\.name)))'s access is revoked." }
-        let silent = agents.filter { agent in rows.contains { $0.missing.contains(agent) } }.map(\.name)
-        let names = rows.map(\.name)
-        let reason = silent.count == 1 && names.count == 1 ? "\(names[0]) doesn't have \(silent[0])." : "\(joined(names)) \(names.count == 1 ? "is" : "are") missing access."
-        return "\(joined(silent)) won't answer here. \(reason)"
+    /// The line above the owner's box, nil when nothing is wrong. Only a revoked person silences a room, for every agent.
+    /// Someone who lacks an agent does not: it still answers the owner, and they read the answer (the host's
+    /// `an_agent_somebody_in_the_group_lacks_still_answers_the_owner`).
+    public static func wontAnswerLine(_ rows: [NeedsKaiRow]) -> String? {
+        let revoked = rows.filter { $0.kind == .revoked }.map(\.name)
+        return revoked.isEmpty ? nil : "No agent answers here while \(joined(revoked))'s access is revoked."
     }
 
     /// The invite sheet's Rooms group: a room is on only while every agent it needs is switched on above.

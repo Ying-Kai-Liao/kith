@@ -674,6 +674,15 @@ extension RoomPeopleStore {
     }
 }
 
+extension PeopleStore {
+    /// The `room-new` and `room-new-picked` demos: six people, so the list folds; Ines lacks the first agent picked.
+    static func demoNewGroup() -> PeopleStore {
+        let names = [("ines", "Ines Duarte"), ("callum", "Callum Bright"), ("ada", "Ada Whitlock"), ("lee", "Lee Park"), ("jasmine", "Jasmine"), ("tom", "Tom Reyes")]
+        let host = DemoEditorPeopleHost(agents: [], seated: names.map { HostPerson(personId: $0.0, name: $0.1, agents: $0.0 == "callum" ? ["ada": .guest, "remy": .guest] : [:], joined: true) })
+        return PeopleStore(host: { host })
+    }
+}
+
 /// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.
 @MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64, cpu percent: Double = 92) -> HostContract.HostHealth {
     let cpu: HostContract.JSONValue = .object(["percent": .double(percent), "cores": .int(10), "load1": .double(percent > 50 ? 104 : 1.4)])

@@ -495,9 +495,9 @@ extension BotStore {
         }) { try await $0.deleteBot(bot.id) }
     }
 
-    /// Creates a group chat (or opens the one these bots already share) and selects it.
-    public func createGroup(name: String, description: String = "", members: [String], labels: [String] = []) async throws -> Bot {
-        let group = try await ready().createGroup(GroupDraft(name: name, description: description, members: members, labels: labels.isEmpty ? nil : labels))
+    /// Creates a group chat (or opens the one these bots already share, when there is no `requestId`) and selects it.
+    public func createGroup(name: String, description: String = "", members: [String], labels: [String] = [], requestId: String? = nil) async throws -> Bot {
+        let group = try await ready().createGroup(GroupDraft(name: name, description: description, members: members, labels: labels.isEmpty ? nil : labels, requestId: requestId))
         bots[group.id] = group
         selection = group.id
         return group
