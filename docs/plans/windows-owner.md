@@ -1,7 +1,12 @@
 <!-- Source: architect design 2026-11-24-windows-owner (base bc28df057), brought into the repo as the plan that tracks the Windows owner milestone. -->
 # Windows owner milestone: gap map and packages
 
-Status: **agreed** (2026-11-24, architect) for the gap map, invariants and package order. Workers may start the
+Status: **stopped** (Kai, 2026-11-30: "is window version fully catched up with mac version? if not, just give it up, and
+lets just keep mac version"). It was not caught up (W12-5, W12-6 and W12-7 were open), so the owner's Kith is Mac only.
+Nothing here is to be started. The Windows CI jobs went on 2026-12-07 (#1724) and the parked draft #1267 was closed
+unmerged. The rest of this file is the plan as it stood.
+
+Before the stop: **agreed** (2026-11-24, architect) for the gap map, invariants and package order. Workers may start the
 "start now" set (section 6). Some packages are marked **MODEL FIRST**, **REDESIGN** or **WAITS Pn-m**; none of
 those gets a worker until its condition is met (the same rule as retire-python rule 7).
 Asked by: flow manager windows-owner-plan, on Kai's word 2026-11-24: "I want windows to have the full functionality."

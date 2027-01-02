@@ -371,30 +371,35 @@ exactly once; no turn runs on a profile wider than the current grants.
 
 ## Planned
 
-**Bot guests**, what is left ([docs/kith-bot-guests.md](kith-bot-guests.md)): bots in rooms (Grok teams, section 7.9) and
-linking a Grok account to a person (7.10). The rest is built: invites, `kith join` and `kith ask` from the client-only
+**Bot guests**, what is left ([docs/kith-bot-guests.md](kith-bot-guests.md)): linking a Grok account to a person (7.10), and
+a bot in a room that has people in it (refused today, `room_agents` in `serve/host/src/chat/room_people.rs`). The rest is
+built: bots in the owner's rooms (`kith group add-bot`), invites, `kith join` and `kith ask` from the client-only
 Linux `kith` (`serve/host/crates/guest`, released as `kith-guest-linux-*`), the owner's approval, the host's bot
 principals and limits, origin-tagged threads, and the apps' bot rows and approval card.
 
 **People and channels**, what is left of the 2026-10-19 design (the rest is built, above; Slack waits for an app):
 
 - **An `admin` level** (everything but the owner's logins, folder isolation off). On hold until the owner asks.
-- **Sign-in links** (deferred 2026-10-19 until someone needs their own account; meanwhile people use the owner's accounts
-  shared with them, `kith auth share`) for a person's own accounts: an OAuth link sent in chat (Google first), with the token stored in
-  the Keychain as `google/<person>` and granted `agent@person`. Needs a Google Cloud OAuth client, and the host's channels have
-  no public URL: either the loopback redirect (the person pastes back the address their browser fails to open) or a
-  small relay. Undecided.
+- **Sign-in links**: built for one case, an invited person's own Google Drive, read-only, signed in through Composio
+  from the app ([plans/guest-own-connectors.md](plans/guest-own-connectors.md)). What is left (deferred 2026-10-19
+  until someone needs their own account; meanwhile people use the owner's accounts shared with them, `kith auth
+  share`) for a person's own accounts: an OAuth link sent in chat (Google first), with the token stored in the
+  Keychain as `google/<person>` and granted `agent@person`. Needs a Google Cloud OAuth client, and the host's channels
+  have no public URL: either the loopback redirect (the person pastes back the address their browser fails to open) or
+  a small relay. Undecided.
 - **Shared browser logins** (deferred 2026-10-19 until two runs need one profile at once; who may use a login is
   built: `kith auth share`): the owner's browser profiles hold the agents' accounts. A profile opens in one run at a
   time, so each run gets an APFS clone, thrown away after (a login refreshed during a run is lost). `chrome-agent`
   should become a browser profile (`browser/agent`, living in the Chrome app). It can't be merged into the
   jev-browser profile yet: yt-dlp couldn't decrypt 208 of that profile's 670 cookies, which are encrypted with a
-  different key. Structural too: propose first.
+  different key. Structural too: propose first. Since then a different shape has been started, one Chrome shared by several
+  runs: a draft, unfinished (#2436).
 
 **Environments.** Skills increasingly need installed software (image: uv, rembg models, mermaid-cli, Chrome,
-codex; video: Node kits; transcription: whisper models). Plan:
-- A plugin declares `requires`, each with a `check` and an `install` command.
-- `kith-pkg setup <agent>` installs what's missing into the agent's environment and does nothing if it's all there.
+codex; video: Node kits; transcription: whisper models). Built: an agent lists its programs under `requires:` in
+`capabilities.yaml`, each with an install command, and `kith-pkg deps <agent> --install` installs what this Mac lacks,
+globally. What is left:
+- An environment per agent for what it installs.
 - A version whose requirements fail their check doesn't run, like any other failed check.
 - Tools find their software through the environment (`KITH_ENV_DIR`, `PATH`), never global installs, so upgrading
   one agent's software can't break another.
@@ -413,6 +418,6 @@ this applies to kith runs only or to everything on the machine.
 - **Installable packages:** agents install, update and share separately now (repos). Still to come: plugin
   dependencies, and local customizations as an overlay so upstream updates still apply after you've edited one
   (today `kith update` only fast-forwards; diverged edits are merged by hand).
-- **Scheduler:** launchd running agents' jobs, with tools allowed per job.
+- **Scheduler:** built (`kith schedule`). Still to come: tools allowed per job (a job runs under its agent's own rules).
 - **At scale:** one router entry instead of a description per agent; learned skills promoted only after they're
   used.

@@ -304,6 +304,22 @@ pub fn host_log_tail(home: &Path) -> String {
     log_tail(&host_log(home))
 }
 
+/// The end of the core's own log (`core.log`) of the test host of `home`, for a failure message: whether its daemon was
+/// serving, and when. The core runs inside the host but writes this file itself, in the logs folder of its `KITH_STATE`
+/// (`state` when the test passed its own), so none of it is in the host's log. Its lines start with the Unix second.
+fn core_log_tail(home: &Path, state: Option<&str>) -> String {
+    let path = state.map_or_else(|| machine_state(home), std::path::PathBuf::from).join("logs/core.log");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let lines: Vec<&str> = text.lines().collect();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let tail = lines[lines.len().saturating_sub(40)..].join("\n");
+            format!("; the core's log ({}, read at unix={now}):\n{tail}", path.display())
+        }
+        Err(e) => format!("; the core's log ({}) can't be read: {e}", path.display()),
+    }
+}
+
 /// The end of the host's log, for a failure message.
 fn log_tail(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();

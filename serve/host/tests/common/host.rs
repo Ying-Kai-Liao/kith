@@ -80,6 +80,12 @@ impl Host {
         super::log_tail(&super::host_log(&self.home))
     }
 
+    /// The end of the core's own log, for a failure message.
+    pub fn core_log_tail(&self) -> String {
+        let state = self.env.iter().rev().find(|(k, _)| k == "KITH_STATE").map(|(_, v)| v.as_str());
+        super::core_log_tail(&self.home, state)
+    }
+
     /// What the host's threads are blocked in (Linux: each thread's name and kernel wait channel), for a failure
     /// message: a turn stuck on a blocking call shows a thread outside the runtime's futex waits. Empty elsewhere.
     pub fn threads(&self) -> String {
@@ -198,7 +204,12 @@ impl Host {
             if finals(&history) > before {
                 return;
             }
-            assert!(Instant::now() < deadline, "{bot} didn't answer {text:?}: {history}");
+            assert!(
+                Instant::now() < deadline,
+                "{bot} didn't answer {text:?}: {history}{}{}",
+                self.log_tail(),
+                self.core_log_tail()
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }

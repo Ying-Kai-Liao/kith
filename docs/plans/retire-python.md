@@ -1,7 +1,10 @@
 # Retiring the Python kernel
 
-Status: tracked series P0-P6, rewritten 2026-11-21. Phase 0 and Phase 1 run now; Phase 2 is not started (the architect is
-designing S4 first); Phases 3-6 wait. The first version of this plan (2026-11-17, R1-R10, #1025) is superseded: section 9
+Status: **paused** (Kai, 2026-11-30). Nothing here is to be started until he restarts it. Tracked series P0-P6, rewritten
+2026-11-21. Where it stopped: most of Phase 0 and about half of Phase 1 are done (ticked below). Of the items still
+unticked, P1-12 got as far as R4 (one-shots and terminal runs go through the program, #1227; the bash body is still there),
+P2-2's move of wakes into the core is merged but off (#1259, `RUNS_WAKE_TURNS` in `core/runtime/src/cutover/modules/wake.rs`),
+and P2-3's ask client is merged but off (`kernel/lib/core-switched.txt`). Phases 3-6 wait. The first version of this plan (2026-11-17, R1-R10, #1025) is superseded: section 9
 maps it to the new ids, and the finished work of R1-R5 is in the log at the end.
 
 Why now: Kai, 2026-11-21: "I already think we can retire python one now. just dont know whats the gap, since some of the
@@ -128,8 +131,8 @@ The order matters: the asker, the callee, the daemon tick, a terminal release an
 **the TLA+ model of S4 comes before anything is proposed** (L1367 lists the actors: host taker, tick drain, terminal
 release, waiter fire, card Stop). `dev.kith.sched` is today's wake-queue clock: its minute tick skips the jobs on a switched
 Mac but first runs `kith-ask --sweep` and `kith-wake drain` (`kernel/bin/kith-sched:650-655`), and `threads/run.rs:292-307`
-runs the same two after every terminal run. It cannot go before S4. Phase 2: **not started; architect S4 design + TLA+ model
-in progress.**
+runs the same two after every terminal run. It cannot go before S4. Phase 2: **paused with the series; P2-2 and P2-3 are
+partly merged and off (see Status at the top).**
 
 - [ ] **P2-1. S4 design and TLA+ model.** The host daemon drains the wake queue and fires waiters from core.db each tick; the host begins a wake turn by its id (as `detached/core_runs.rs` does); the terminal's release enqueues and the daemon delivers; one store, import/export, a cutover module `wake`. Model-check before proposal. REDESIGN, needs architect design first. L. Depends: none. Owner: architect (in progress). Status: design and model in progress.
 - [ ] **P2-2. Wake in the core (`kith-wake`, 762 lines).** Drain and waiter firing in the daemon (`core/runtime/src/wake/` has the queue, no `fn drain`); host `wake.rs:63-200` and `cards/resume.rs` (13 sites), `api/people.rs:860`, `bin/kith wake` call the core; retires `run.rs` `wake_owed` and the Python at `run.rs:303`. The host arm of the old R5 ports 3/4 was parked on this. REDESIGN, needs architect design first. L. Depends: P2-1. Owner: architect design pending. Status: not started.

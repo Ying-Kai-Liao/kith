@@ -25,6 +25,14 @@ import Testing
     #expect(PersonName.account(first: " ", last: nil, username: nil) == nil)
 }
 
+@Test func anAccountWhoseOnlyNameIsAnEmailAddressHasNone() {
+    #expect(PersonName.account(first: "ada@example.com", last: nil, username: nil) == nil)
+    #expect(PersonName.account(first: nil, last: nil, username: "ada@example.com") == nil)
+    #expect(PersonName.account(first: "ada\u{FF20}example.com", last: nil, username: nil) == nil)
+    // The username still names the account, as it does for the cloud.
+    #expect(PersonName.account(first: "ada@example.com", last: nil, username: "ada") == "ada")
+}
+
 @Test func aTypedNameSplitsAtTheFirstSpace() {
     #expect(PersonName.split("Ada de Whitlock") == ("Ada", "de Whitlock"))
     #expect(PersonName.split("林書瑜") == ("林書瑜", nil))
