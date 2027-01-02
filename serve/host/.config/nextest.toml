@@ -1,5 +1,6 @@
 # Used by CI (`cargo nextest run --profile ci`). Each test runs in its own process; the e2e tests spawn a real
-# kith-serve and python fixtures, so a hung one is killed after five minutes instead of at the job timeout.
+# kith-serve and python fixtures, so a hung one is killed after five minutes instead of at the job timeout (ten for
+# the slow property test below).
 #
 # Unit tests are not retried: a race that fails one run in N must turn the job red, not pass as FLAKY.
 # The e2e tests (tests/*.rs, and the stepped home e2e in the lib) wait on real processes and the runner's clock, so a
@@ -14,6 +15,11 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [[profile.ci.overrides]]
 filter = 'kind(test) | test(/^api::stepped_e2e_tests::/)'
 retries = 1
+
+# These property tests take two to five minutes on CI's runners when they pass, so five minutes cut off a green one.
+[[profile.ci.overrides]]
+filter = 'test(/^api::botguests_props::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 [profile.ci.junit]
 path = "junit.xml"
