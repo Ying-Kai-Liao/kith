@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { Appearance } from '@shared/appearance'
+import type { Dismissal } from './machine-health'
 import type { StarAsk } from './star-ask'
 
 /** A per-window preference in localStorage (kit's `@AppStorage`), observable by views. */
@@ -62,6 +63,8 @@ export const prefs = {
   detailsPanelWidth: pref('detailsPanelWidth', 310),
   repliesPanelWidth: pref('repliesPanelWidth', 420),
   hiddenComputers: pref('hiddenComputers', ''),
+  /** Problems the person dismissed on a computer's roster card; machine-health's shownProblems says when they are news again. */
+  dismissedMachineProblems: pref<Dismissal[]>('dismissedMachineProblems', []),
   computerOrder: pref<string[]>('computerOrder', []),
   /** How the Crew sorts: Settings > Crew (the sidebar follows it). */
   crewOrder: pref<'automatic' | 'manual'>('crewOrder', 'automatic'),
