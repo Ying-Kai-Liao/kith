@@ -1,30 +1,43 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
-import { Button, Hairline, IconButton } from '../../components/Controls'
+import { Button, ChoicePicker, Hairline, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SheetPage } from '../../components/Overlay'
 import { parseLabels } from '@shared/room-labels'
+import { getsSentence, groupRequest, lacksLine, outsideBotNote, peopleNote, pickablePeople, suggestedName, type GroupRequest } from '@shared/new-group'
+import type { Person, Role } from '@shared/people'
+import { missingFor, roomParts } from '@shared/room-people'
 import { engineLogo, type ModelPick } from '@shared/model-pick'
 import { quickEngine } from '@shared/quick-chat'
 import { HStack, Spacer } from '../../components/Stack'
 import { Text } from '../../components/Text'
+import { useModel } from '../../lib/observable'
+import { PersonFace } from '../../components/kith/PersonFace'
 import { useStore } from '../../store/context'
+import { startNewGroup } from '../../store/new-group-store'
+import { peopleFor } from '../../store/people-store'
+import { useRoomFaces } from '../../store/room-faces'
 import { errorText } from './drafts'
 import { hostModelSource } from './model-picker/host-source'
 import { ModelControl } from './model-picker/ModelControl'
 import { useRememberedPick } from './model-picker/use-model-lists'
 import { NewAgentSheet } from './NewAgentSheet'
-import { AutoTextArea, BotChip } from './parts'
+import { AutoTextArea, BotChip, PickChip } from './parts'
 import { StartingFolderChip, type StartingPick } from './PlaceFolderPicker'
 import './bots.css'
+
+/** The key of the new person's role among the picked people's: never a person id (those have no space). */
+const NEW_PERSON = 'new person'
+const ROLE_CHOICES: { id: Role; label: string }[] = [{ id: 'guest', label: 'Can ask' }, { id: 'member', label: 'Can work' }]
 
 /**
  * Desktop "new message" page (Grok Bot's compose): a To: field that searches your
  * bots or creates a new one, with ⌘1…⌘9 shortcuts, and the message box underneath.
  * Picked bots become chips in the To: field; one opens its chat, several start a
  * group chat with them (or open the one they already share). Whatever you typed is sent.
- * `group` is "New group chat": the same page, but it only gathers bots and needs two.
+ * `group` is "New group chat": the same page, but it only gathers agents and, on a computer that takes them here
+ * (`newGroupPeople`), people: it needs an agent and one more of either.
  * `quick` is "Quick chat": Kith's built-in scratch bot is already picked, and the engine, model and effort can be chosen for this chat.
  */
 export function NewChatView({ group, quick = false, onClose }: { group: boolean; quick?: boolean; onClose: () => void }) {
@@ -45,6 +58,20 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   const toField = useRef<HTMLInputElement>(null)
   const chips = useRef<HTMLDivElement>(null)
 
+  // People in the new group: who is picked, what each may do with the agents they get, and whether a new person gets a link.
+  const people = useModel(peopleFor(store))
+  const faces = useRoomFaces(store)
+  const offersPeople = group && store.isOwner && store.hello?.newGroupPeople === true && people.supported !== false
+  const [pickedIds, setPickedIds] = useState<string[]>([])
+  const [link, setLink] = useState(false)
+  const [roles, setRoles] = useState<Record<string, Role>>({})
+  const [name, setName] = useState('')
+  // The id of this Create, kept for the next try until the agents or the name change.
+  const request = useRef<GroupRequest | null>(null)
+  useEffect(() => {
+    if (offersPeople && store.connection.kind === 'online') void people.load()
+  }, [offersPeople, people, store.connection.kind])
+
   const [starting, setStarting] = useState(false)
   // Guest copies are read-only. Only offer writable recipients; a group can only be opened on its own, so groups go once someone's picked.
   const q = query.trim().toLowerCase()
@@ -52,8 +79,21 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   const groupPicked = picked.some(isGroup)
   const matches = groupPicked ? [] : store.roster.filter((b) => !recipients.includes(b.id) && !b.builtin && !b.botGuest && !(isGroup(b) && (group || recipients.length > 0)) && (!q || b.name.toLowerCase().includes(q)))
 
-  const toPrompt = group ? (recipients.length < 2 ? 'Add agents to the group' : 'Add another agent') : recipients.length ? 'Add another agent' : 'Search or make an agent'
-  const placeholder = group
+  const parts = roomParts(recipients, (id) => store.bots.get(id), () => 'Bot')
+  const outside = offersPeople ? parts.outside[0] : undefined
+  const pickedPeople = offersPeople && !outside ? pickedIds.map((id) => people.people.find((p) => p.personId === id && !p.revoked)).filter((p): p is Person => !!p) : []
+  const withLink = offersPeople && !outside && link
+  const withPeople = pickedPeople.length > 0 || withLink
+  const candidates = offersPeople && !outside ? pickablePeople(people.people).filter((p) => !pickedIds.includes(p.personId) && (!q || p.name.toLowerCase().includes(q))) : []
+  // An outside bot can't be in a group with people.
+  const blocked = (b: Bot) => withPeople && !b.hqAgent
+
+  const toPrompt = offersPeople ? (recipients.length || withPeople ? 'Add more' : 'Add people and agents') : group ? (recipients.length < 2 ? 'Add agents to the group' : 'Add another agent') : recipients.length ? 'Add another agent' : 'Search or make an agent'
+  const placeholder = offersPeople
+    ? picked.length === 0
+      ? withPeople ? 'Add an agent' : 'Add an agent, then a person or another agent'
+      : picked.length === 1 && !withPeople ? 'Add a person or another agent' : 'Message the group'
+    : group
     ? picked.length < 2
       ? picked.length === 1 ? 'Choose one more agent' : 'Choose at least two agents'
       : 'Message the group'
@@ -71,7 +111,7 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   useLayoutEffect(() => {
     const el = chips.current
     if (el) el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' })
-  }, [recipients])
+  }, [recipients, pickedIds, link])
 
   // One owner's quick chat and nobody else: the only place the engine can be picked.
   const picksModel = !group && picked.length === 1 && !!picked[0]!.builtin && store.isOwner
@@ -91,10 +131,22 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
 
   // Selecting a destination must never send a draft. An empty group chat can open immediately.
   const choose = (bot: Bot) => {
-    if (starting) return
+    if (starting || blocked(bot)) return
     if (isGroup(bot) && !draft.trim()) return open(bot.id)
     setRecipients((list) => [...list, bot.id])
     setQuery('')
+    toField.current?.focus()
+  }
+
+  const choosePerson = (person: Person) => {
+    if (starting) return
+    setPickedIds((list) => [...list, person.personId])
+    setQuery('')
+    toField.current?.focus()
+  }
+  const removePerson = (id: string) => setPickedIds((list) => list.filter((p) => p !== id))
+  const chooseLink = () => {
+    setLink(true)
     toField.current?.focus()
   }
 
@@ -104,17 +156,26 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   }
 
   // One bot: its chat. Several: their group chat.
-  const canStart = !starting && picked.length === recipients.length && picked.length >= (group ? 2 : 1)
+  const canStart = !starting && picked.length === recipients.length && picked.length >= (group && !withPeople ? 2 : 1)
   const start = () => {
     if (!canStart) return
-    if (recipients.length === 1) {
+    if (recipients.length === 1 && !withPeople) {
       if (!group) open(recipients[0]!, startFolder)
       return
     }
     setStarting(true)
+    const called = (offersPeople && name.trim()) || suggestedName(picked.map((b) => b.name))
+    // With people it is always a new group, and every try of this Create answers the same one.
+    request.current = withPeople ? groupRequest(request.current, recipients, called) : null
+    const picks = { people: pickedPeople, agents: parts.agents, roles, link: withLink ? (roles[NEW_PERSON] ?? 'guest') : null, message: draft.trim() }
     store
-      .createGroup(picked.map((b) => b.name).join(', '), '', recipients, parseLabels(labels))
-      .then((g) => open(g.id))
+      .createGroup(called, '', recipients, parseLabels(labels), request.current?.id)
+      .then((g) => {
+        if (!withPeople) return open(g.id)
+        startNewGroup(store, g.id, picks)
+        store.setSelection(g.id)
+        onClose()
+      })
       .catch((e: unknown) => {
         setStarting(false)
         store.setError(errorText(e))
@@ -135,16 +196,19 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   // Return in To: picks the top match, or with the field empty, starts the chat.
   const submitTo = () => {
     if (q) {
-      if (matches[0]) choose(matches[0])
+      if (candidates[0]) choosePerson(candidates[0])
+      else if (matches[0]) choose(matches[0])
       else create()
     } else {
       start()
     }
   }
 
-  // ⌘1 creates, ⌘2…⌘9 pick the matches; Escape closes.
-  const keys = useRef({ create, choose, matches, onClose, making, starting, groupPicked, picking })
-  keys.current = { create, choose, matches, onClose, making, starting, groupPicked, picking }
+  // ⌘1 creates, ⌘2…⌘9 pick from the list, top first; Escape closes.
+  const listed = [...candidates.map((p) => () => choosePerson(p)), ...matches.map((b) => () => choose(b))]
+  const shortcut = (i: number) => (i + 2 <= 9 ? i + 2 : null)
+  const keys = useRef({ create, listed, onClose, making, starting, groupPicked, picking })
+  keys.current = { create, listed, onClose, making, starting, groupPicked, picking }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The new-agent sheet, or the model popover, has the keys while it is open.
@@ -160,14 +224,23 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
       e.preventDefault()
       if (keys.current.groupPicked) return
       if (n === 1) keys.current.create()
-      else {
-        const bot = keys.current.matches[n - 2]
-        if (bot) keys.current.choose(bot)
-      }
+      else keys.current.listed[n - 2]?.()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  // A photo is read through a group they are in; anyone else has their drawn face.
+  const face = (p: Person, size: number) => {
+    const seat = store.roster.find((g) => isGroup(g) && faces.seated(g.id).includes(p.personId))
+    return <PersonFace seed={p.userId ?? p.key ?? p.personId} sky={p.sky} name={p.name} src={seat ? faces.photo(seat.id, faces.face(seat.id, p.personId)) : null} size={size} />
+  }
+  // Create gives exactly what these rows name.
+  const gets = [
+    ...pickedPeople.map((p) => ({ id: p.personId, name: p.name, missing: missingFor(p, parts.agents), icon: face(p, 22) })),
+    ...(withLink ? [{ id: NEW_PERSON, name: null, missing: parts.agents, icon: <span className="compose-gets-link"><Icon name="link" size={12} color="var(--secondary)" /></span> }] : []),
+  ].filter((g) => g.missing.length)
+  const note = peopleNote(pickedPeople, parts.agents, withLink)
 
   return (
     <SheetPage>
@@ -178,6 +251,10 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
             {picked.map((bot) => (
               <BotChip key={bot.id} bot={bot} onRemove={() => remove(bot.id)} />
             ))}
+            {pickedPeople.map((p) => (
+              <PickChip key={p.personId} name={p.name} icon={face(p, 20)} onRemove={() => removePerson(p.personId)} />
+            ))}
+            {withLink ? <PickChip name="New person" icon={<Icon name="link" size={13} color="var(--secondary)" />} onRemove={() => setLink(false)} /> : null}
             {!groupPicked ? <input
               ref={toField}
               value={query}
@@ -189,10 +266,12 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
                 if (e.key === 'Enter') {
                   e.preventDefault()
                   submitTo()
-                } else if (e.key === 'Backspace' && !query && recipients.length) {
+                } else if (e.key === 'Backspace' && !query && (recipients.length || withPeople)) {
                   // Backspace in an empty field takes the last chip back out.
                   e.preventDefault()
-                  remove(recipients[recipients.length - 1]!)
+                  if (withLink) setLink(false)
+                  else if (pickedPeople.length) removePerson(pickedPeople.at(-1)!.personId)
+                  else remove(recipients[recipients.length - 1]!)
                 }
               }}
             /> : null}
@@ -209,8 +288,19 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
           }>
             {query ? `New agent “${query}”` : 'New agent'}
           </PickRow>
+          {offersPeople && (outside || candidates.length > 0 || !q) ? <div className="compose-heading">People</div> : null}
+          {outside ? <Text as="div" size="footnote" tone="secondary" className="compose-blocked">{outsideBotNote(outside.name)}</Text> : null}
+          {candidates.map((p, i) => (
+            <PickRow key={p.personId} shortcut={shortcut(i)} onClick={() => choosePerson(p)} icon={face(p, 26)} note={lacksLine(missingFor(p, parts.agents))}>
+              {p.name}
+            </PickRow>
+          ))}
+          {offersPeople && !outside && !withLink && !q ? (
+            <PickRow shortcut={null} onClick={chooseLink} icon={<span className="compose-create-icon"><Icon name="link" size={13} color="var(--secondary)" /></span>}>Invite with a link</PickRow>
+          ) : null}
+          {offersPeople && matches.length > 0 ? <div className="compose-heading">Agents</div> : null}
           {matches.map((bot, i) => (
-            <PickRow key={bot.id} shortcut={i + 2 <= 9 ? i + 2 : null} onClick={() => choose(bot)} icon={isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} animated={false} /> : <BotAvatar bot={bot} size={26} animated={false} />}>
+            <PickRow key={bot.id} disabled={blocked(bot)} shortcut={shortcut(candidates.length + i)} onClick={() => choose(bot)} icon={isGroup(bot) ? <GroupAvatar members={store.members(bot)} size={26} animated={false} /> : <BotAvatar bot={bot} size={26} animated={false} />}>
               {bot.name}
             </PickRow>
           ))}
@@ -237,7 +327,28 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
             <StartingFolderChip key={picked[0]!.id} inherited={picked[0]!.folder} value={startFolder} onChange={setStartFolder} />
           </div>
         ) : null}
-        {group ? (
+        {gets.length || note ? (
+          <div className="compose-people">
+            {gets.length ? (
+              <div className="compose-gets">
+                {gets.map((g) => (
+                  <div key={g.id} className="compose-gets-row">
+                    {g.icon}
+                    <Text tone="text" truncate grow>{getsSentence(g.name, g.missing)}</Text>
+                    <ChoicePicker<Role> selection={roles[g.id] ?? 'guest'} options={ROLE_CHOICES} fill="var(--bubble-agent)" onChange={(r) => setRoles((all) => ({ ...all, [g.id]: r }))} />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {note ? <Text as="div" size="footnote" tone="secondary">{note}</Text> : null}
+          </div>
+        ) : null}
+        {offersPeople ? (
+          <div className="compose-fields">
+            <input className="field-box" value={name} placeholder="Name (optional)" aria-label="Name" onChange={(e) => setName(e.target.value)} />
+            <input className="field-box" value={labels} placeholder="Labels (optional)" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />
+          </div>
+        ) : group ? (
           <input className="field-box compose-labels" value={labels} placeholder="Labels (optional): launch, q4 plan" aria-label="Labels" onChange={(e) => setLabels(e.target.value)} />
         ) : null}
         <div className="compose-box">
@@ -265,11 +376,11 @@ export function NewChatView({ group, quick = false, onClose }: { group: boolean;
   )
 }
 
-function PickRow({ shortcut, onClick, icon, children }: { shortcut: number | null; onClick: () => void; icon: ReactNode; children: ReactNode }) {
+function PickRow({ shortcut, onClick, icon, note, disabled, children }: { shortcut: number | null; onClick: () => void; icon: ReactNode; /** Said after the name, quieter. */ note?: string | null; disabled?: boolean; children: ReactNode }) {
   return (
-    <button className="press pick-row hover fade-in" onClick={onClick}>
+    <button className="press pick-row hover fade-in" disabled={disabled} onClick={onClick}>
       {icon}
-      <Text tone="text" truncate grow>{children}</Text>
+      <Text tone="text" truncate grow>{children}{note ? <span className="pick-row-note">{note}</span> : null}</Text>
       {shortcut !== null ? (
         <HStack as="span" align="stretch" gap={3}>
           <span className="key-cap">⌘</span>

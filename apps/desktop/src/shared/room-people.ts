@@ -51,11 +51,12 @@ export const missingFor = (person: Person, agents: readonly RoomAgent[]): RoomAg
 const join = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
 export { join as joinNames }
 
-/** "coder", "coder or video", else "3 of the agents here" (the needs-you detail). */
-export function lackLine(missing: readonly RoomAgent[]): string {
-  if (missing.length >= 3) return `Doesn't have ${missing.length} of the agents here`
-  return `Doesn't have ${missing.map((a) => a.name).join(' or ')} any more`
-}
+/** Under someone in the group who lacks some of its agents: "Can't use finance". */
+export const cantUseLine = (missing: readonly RoomAgent[]): string =>
+  `Can't use ${missing.length >= 3 ? `${missing.length} of the agents here` : join(missing.map((a) => a.name))}`
+
+/** The button beside it: "Give finance", or "Give 3 agents". */
+export const giveLabel = (missing: readonly RoomAgent[]): string => `Give ${missing.length === 1 ? missing[0]!.name : `${missing.length} agents`}`
 
 export const openStay = (stays: readonly RoomPerson[], person: string): RoomPerson | undefined => stays.find((s) => s.person === person && (s.leftGen ?? null) === null)
 
@@ -66,7 +67,10 @@ export interface NeedsKaiRow {
   missing: RoomAgent[]
 }
 
-/** Open stays that can't open the room right now (a lost grant, or a revoked person): the decisions on top of the list. */
+/**
+ * Open stays that can't open the room right now: the decisions on top of the list. One agent of the room is enough for the
+ * host (serve/host/src/chat/room_people.rs `seated`), so only a revoked person and one who has none of them are here.
+ */
 export function needsKai(stays: readonly RoomPerson[], people: readonly Person[], agents: readonly RoomAgent[]): NeedsKaiRow[] {
   const rows: NeedsKaiRow[] = []
   for (const stay of stays) {
@@ -76,7 +80,7 @@ export function needsKai(stays: readonly RoomPerson[], people: readonly Person[]
     if (person.revoked) rows.push({ personId: person.personId, name: person.name, kind: 'revoked', missing: [] })
     else {
       const missing = missingFor(person, agents)
-      if (missing.length) rows.push({ personId: person.personId, name: person.name, kind: 'missing', missing })
+      if (missing.length && missing.length === agents.length) rows.push({ personId: person.personId, name: person.name, kind: 'missing', missing })
     }
   }
   return rows
@@ -86,7 +90,7 @@ export function needsKai(stays: readonly RoomPerson[], people: readonly Person[]
 export const answerRule = (stays: readonly RoomPerson[]): string =>
   stays.some((s) => (s.leftGen ?? null) === null) ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
 
-/** People with an open stay who can open the room (not in `needsKai`). */
+/** People with an open stay who can open the room (not in `needsKai`); one may still lack some of its agents (`missingFor`). */
 export function inTheRoom(stays: readonly RoomPerson[], people: readonly Person[], agents: readonly RoomAgent[]): Person[] {
   const stuck = new Set(needsKai(stays, people, agents).map((r) => r.personId))
   return stays.flatMap((s) => {
@@ -157,28 +161,20 @@ export function grantRoles(person: Person, given: Record<string, Role>): Record<
   return { ...person.agents, ...given }
 }
 
-/** What "won't answer here" says: the agents that stay silent and who is missing access (Kai's line above the box). */
+/** Kai's line above the box while no agent answers, and the agents it is about. */
 export interface WontAnswer {
   agents: RoomAgent[]
   people: string[]
-  revoked: boolean
   line: string
 }
 
+/**
+ * Only a revoked person silences a room, for every agent. Someone who lacks an agent does not: it still answers the owner,
+ * and they read the answer (the host's `an_agent_somebody_in_the_group_lacks_still_answers_the_owner`).
+ */
 export function wontAnswer(rows: readonly NeedsKaiRow[], agents: readonly RoomAgent[]): WontAnswer | null {
-  if (!rows.length) return null
-  const revokedRows = rows.filter((r) => r.kind === 'revoked')
-  const missingRows = rows.filter((r) => r.kind === 'missing')
-  // A revoked person closes the room for every agent, whatever else is missing.
-  if (revokedRows.length) {
-    const names = revokedRows.map((r) => r.name)
-    return { agents: [...agents], people: names, revoked: true, line: `No agent answers here while ${join(names)}'s access is revoked.` }
-  }
-  const silent = agents.filter((a) => missingRows.some((r) => r.missing.some((m) => m.id === a.id)))
-  const names = missingRows.map((r) => r.name)
-  const who = silent.map((a) => a.name)
-  const reason = who.length === 1 && names.length === 1 ? `${names[0]} doesn't have ${who[0]}.` : `${join(names)} ${names.length === 1 ? 'is' : 'are'} missing access.`
-  return { agents: silent, people: names, revoked: false, line: `${join(who)} won't answer here. ${reason}` }
+  const people = rows.filter((r) => r.kind === 'revoked').map((r) => r.name)
+  return people.length ? { agents: [...agents], people, line: `No agent answers here while ${join(people)}'s access is revoked.` } : null
 }
 
 /** Agent names the @ picker dims in a room, with the reason. */

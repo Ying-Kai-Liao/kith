@@ -90,6 +90,30 @@
   font-weight: 600;
   color: var(--text);
 }
+.new-group-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.new-group-card-text {
+  flex: 1;
+  min-width: 0;
+}
+.new-group-card .room-action {
+  flex: none;
+}
+.new-group-card-link {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bubble-agent);
+}
 .room-wont {
   display: flex;
   align-items: center;

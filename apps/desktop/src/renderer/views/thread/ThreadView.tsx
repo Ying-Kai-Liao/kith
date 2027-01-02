@@ -32,6 +32,7 @@ import { AddToRoomSheet } from './AddToRoomSheet'
 import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
 import { CatchUp } from './CatchUp'
+import { NewGroupCard } from './NewGroupCard'
 import { WontAnswerLine } from './RoomChatBits'
 import { PeopleGroupAvatar } from './people/PeopleGroupAvatar'
 import { PhotoNoticeLine, PhotoNoticePicker, usePhotoNotice, type PhotoNotice } from './people/PhotoNotice'
@@ -316,6 +317,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
             </div>
           ) : (
             <>
+            {bot && group && store.isOwner ? <NewGroupCard group={bot} /> : null}
             {bot && group && store.isOwner ? <WontAnswerLine group={bot} fix={fixRoom} /> : null}
             {memberRoom ? <AskedLine botId={botId} /> : null}
             {liveRun ? <LiveLine conversation={liveRun} botId={botId} lane={null} /> : <WorkingNow botId={botId} />}

@@ -550,6 +550,8 @@ export interface Hello {
   grantedAgents?: GrantedAgent[] | null
   /** True when this computer forgets a member who left: the Mac shows Leave only to one that says so. */
   memberLeave?: boolean | null
+  /** True when this computer takes people while a group is made (`createBot` with a `requestId`). Absent from an older host: the page offers agents only. */
+  newGroupPeople?: boolean | null
 }
 
 /** Events only the desktop app knows about; the host records everything else from API calls. */
@@ -714,4 +716,6 @@ export interface GroupDraft {
   members: string[]
   labels?: string[]
   pinned?: boolean
+  /** Create only: always a new group, and the same id answers the same group (`@shared/new-group` `groupRequest`). */
+  requestId?: string
 }

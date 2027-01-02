@@ -4,7 +4,7 @@ import type { PendingInvite, Person } from './people.ts'
 import { parseInvites } from './people.ts'
 import {
   closingRooms, earlier, followAgents, hiddenFromNames, hiddenMarkerText, inTheRoom, invitedRows, inviteJoinsLine, isFirstJoin,
-  joinLines, needsKai, pickerGroups, cancelInviteConfirm, removeConfirm, roomBlock, roomInviteStart, roomParts, waitingAgent, wontAnswer, askedLine, type RoomAgent,
+  joinLines, needsKai, pickerGroups, cancelInviteConfirm, removeConfirm, roomBlock, roomInviteStart, roomParts, waitingAgent, cantUseLine, giveLabel, wontAnswer, askedLine, type RoomAgent,
 } from './room-people.ts'
 
 const planner: RoomAgent = { id: 'planner', name: 'planner' }
@@ -34,21 +34,25 @@ test('everyone-agents count as held', () => {
   assert.equal(pickerGroups([p], [], agents).canJoin.length, 1)
 })
 
-test('needs-Kai rows: a lost grant, a revoked person, several lost', () => {
-  const stays = [{ person: 'ann', joinedGen: 3 }, { person: 'ben', joinedGen: 4 }, { person: 'old', joinedGen: 1, leftGen: 2 }]
-  const rows = needsKai(stays, [ann, ben, person('old', 'Old', [])], agents)
-  assert.deepEqual(rows.map((r) => [r.personId, r.kind]), [['ann', 'missing']])
-  const revoked = needsKai(stays, [ann, { ...ben, revoked: true }], agents)
-  assert.deepEqual(revoked.map((r) => r.kind), ['missing', 'revoked'])
-  assert.deepEqual(inTheRoom(stays, [ann, ben], agents).map((p) => p.personId), ['ben'])
+test('needs-Kai rows: a revoked person and one with none of the agents; lacking some still opens the room', () => {
+  const stays = [{ person: 'ann', joinedGen: 3 }, { person: 'mia', joinedGen: 4 }, { person: 'old', joinedGen: 1, leftGen: 2 }]
+  const rows = needsKai(stays, [ann, mia, person('old', 'Old', [])], agents)
+  assert.deepEqual(rows.map((r) => [r.personId, r.kind]), [['mia', 'missing']])
+  assert.deepEqual(inTheRoom(stays, [ann, mia], agents).map((p) => p.personId), ['ann'])
+  const revoked = needsKai(stays, [{ ...ann, revoked: true }, mia], agents)
+  assert.deepEqual(revoked.map((r) => r.kind), ['revoked', 'missing'])
 })
 
-test("the won't-answer line: one agent, two people, revoked", () => {
-  const one = wontAnswer(needsKai([{ person: 'ann', joinedGen: 1 }], [ann], agents), agents)!
-  assert.equal(one.line, "coder won't answer here. Ann doesn't have coder.")
-  const noPlanner = person('cy', 'Cy', [])
-  const two = wontAnswer(needsKai([{ person: 'ann', joinedGen: 1 }, { person: 'cy', joinedGen: 1 }], [ann, noPlanner], agents), agents)!
-  assert.equal(two.line, "planner and coder won't answer here. Ann and Cy are missing access.")
+test('lacking an agent reads "Can\'t use", with the button that gives it', () => {
+  assert.equal(cantUseLine([coder]), "Can't use coder")
+  assert.equal(giveLabel([coder]), 'Give coder')
+  assert.equal(cantUseLine(agents), "Can't use planner and coder")
+  assert.equal(giveLabel(agents), 'Give 2 agents')
+  assert.equal(cantUseLine([planner, coder, { id: 'x', name: 'x' }]), "Can't use 3 of the agents here")
+})
+
+test("the won't-answer line is for a revoked person only: an agent somebody lacks still answers", () => {
+  assert.equal(wontAnswer(needsKai([{ person: 'ann', joinedGen: 1 }, { person: 'mia', joinedGen: 1 }], [ann, mia], agents), agents), null)
   const rev = wontAnswer(needsKai([{ person: 'ben', joinedGen: 1 }], [{ ...ben, revoked: true }], agents), agents)!
   assert.equal(rev.line, "No agent answers here while Ben's access is revoked.")
   assert.equal(wontAnswer([], agents), null)
@@ -138,8 +142,8 @@ test('"Asked planner" until an agent reply lands', () => {
 
 test('the @ picker dims the agents that will not answer', async () => {
   const { dimmedAgents } = await import('./room-people.ts')
-  const w = wontAnswer(needsKai([{ person: 'ann', joinedGen: 1 }], [ann], agents), agents)
-  assert.deepEqual([...dimmedAgents(w)], ['coder'])
+  const w = wontAnswer(needsKai([{ person: 'ben', joinedGen: 1 }], [{ ...ben, revoked: true }], agents), agents)
+  assert.deepEqual([...dimmedAgents(w)], ['planner', 'coder'])
   assert.equal(dimmedAgents(null).size, 0)
 })
 

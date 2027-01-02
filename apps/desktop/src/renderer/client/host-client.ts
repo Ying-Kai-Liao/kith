@@ -633,8 +633,8 @@ export class HostClient {
     return parseInvites(await this.call('invites'))
   }
 
-  /** `who` is an existing person's id or a new person's name. */
-  async createInvite(who: { personId: string } | { name: string }, agents: Record<string, Role>, rooms: string[] = []): Promise<CreatedInvite> {
+  /** `who` is an existing person's id, a new person's name, or nothing for someone new the host names when they join. */
+  async createInvite(who: { personId: string } | { name: string } | Record<string, never>, agents: Record<string, Role>, rooms: string[] = []): Promise<CreatedInvite> {
     return parseCreatedInvite(await this.call('createInvite', { ...who, agents, ...(rooms.length ? { rooms } : {}) }, 60_000))
   }
 
