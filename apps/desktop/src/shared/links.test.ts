@@ -21,3 +21,14 @@ test('what opens is only ever http or https, and where it was typed', () => {
   assert.equal(findLinks('www.northgate.example')[0]!.href, 'https://www.northgate.example')
   assert.equal(findLinks('HTTP://a.example')[0]!.href, 'http://a.example')
 })
+
+test('a long message is read in step with its length', () => {
+  const address = 'https://northgate.example/a'
+  const text = address + ')'.repeat(16_384)
+  // Processor time, so a busy machine doesn't count. This takes a few milliseconds.
+  const before = process.cpuUsage()
+  const links = findLinks(text).map((l) => l.text)
+  const { user, system } = process.cpuUsage(before)
+  assert.deepEqual(links, [address])
+  assert.ok(user + system < 500_000, `${(user + system) / 1000} ms`)
+})

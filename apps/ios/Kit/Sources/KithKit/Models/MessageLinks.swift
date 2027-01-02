@@ -52,14 +52,25 @@ public enum MessageLinks {
 
     /// Sentence punctuation at the end stays outside, and so does a closing bracket the address didn't open.
     private static func trimmed(_ address: String) -> String {
+        // How many more of each bracket close than open in what is left: counted once, then kept while trimming.
+        var extra: [Character: Int] = [:]
+        for c in address {
+            switch c {
+            case ")", "]", "}": extra[c, default: 0] += 1
+            case "(": extra[")", default: 0] -= 1
+            case "[": extra["]", default: 0] -= 1
+            case "{": extra["}", default: 0] -= 1
+            default: break
+            }
+        }
         var out = Substring(address)
         while let last = out.last {
-            let open: Character? = last == ")" ? "(" : last == "]" ? "[" : last == "}" ? "{" : nil
-            if ".,;:!?'’".contains(last) || open.map({ o in out.filter { $0 == last }.count > out.filter { $0 == o }.count }) == true {
-                out.removeLast()
-            } else {
+            if let more = extra[last], more > 0 {
+                extra[last] = more - 1
+            } else if !".,;:!?'’".contains(last) {
                 break
             }
+            out.removeLast()
         }
         return String(out)
     }

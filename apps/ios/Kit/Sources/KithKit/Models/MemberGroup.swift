@@ -121,7 +121,7 @@ public enum MemberGroupLogic {
 
     /// The text as sent: it goes to the tagged agent unless it already @'s one of the room's agents.
     public static func tagged(_ text: String, tag: GroupAgent?, agents: [GroupAgent]) -> String {
-        guard let tag, !agents.contains(where: { MemberRoomLogic.mentions(text, agent: $0.name) }) else { return text }
+        guard let tag, !MentionList.wakes(text, agents: agents.map(\.name)) else { return text }
         return "@\(tag.name) \(text)"
     }
 
@@ -168,7 +168,7 @@ public enum MemberGroupLogic {
         default:
             let held = agent(named: name, in: agents).map { !$0.isMine } ?? true
             guard held, let mine = herMessage(before: pointer, in: entries) else { return false }
-            return MemberRoomLogic.mentions(mine.data.text ?? "", agent: name)
+            return MentionList.wakes(mine.data.text ?? "", agents: [name])
         }
     }
 

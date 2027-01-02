@@ -41,3 +41,14 @@ private let cases: [Case] = {
         #expect(!MessageLinks.allowed(URL(string: other)!, label: "words"), "\(other)")
     }
 }
+
+@Test func aLongMessageIsReadInStepWithItsLength() {
+    let address = "https://northgate.example/a"
+    let text = address + String(repeating: ")", count: 16_384)
+    // This thread's processor time: a CI simulator can stop the whole process for a minute.
+    let before = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let links = MessageLinks.find(text).map(\.text)
+    let ms = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before) / 1_000_000
+    #expect(links == [address])
+    #expect(ms < 1000, "\(ms) ms")
+}
