@@ -412,7 +412,7 @@ public struct GroupEditorView: View {
                     try await model.updateGroup(draft)
                 } else {
                     // Read before the wait: the group gets the people that were picked when Create was pressed.
-                    let (people, agents, link) = (chosen, newParts.agents, linkPicked)
+                    let (people, agents, roles, link) = (chosen, newParts.agents, roles, linkPicked)
                     if withPeople { request = .next(request, members: members, name: finalName) }
                     let group = try await model.createGroup(name: finalName, description: about, members: members, labels: RoomLabels.parse(labels), requestId: withPeople ? request?.id : nil)
                     if !people.isEmpty || link {
