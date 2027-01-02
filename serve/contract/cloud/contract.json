@@ -629,6 +629,10 @@
       "doc": "The privacy page at https://kithbot.app/privacy.",
       "method": "GET", "path": "privacy", "auth": "none", "kind": "page"
     },
+    "supportPage": {
+      "doc": "The support page at https://kithbot.app/support.",
+      "method": "GET", "path": "support", "auth": "none", "kind": "page"
+    },
     "securityPage": {
       "doc": "The security page at https://kithbot.app/security.",
       "method": "GET", "path": "security", "auth": "none", "kind": "page"

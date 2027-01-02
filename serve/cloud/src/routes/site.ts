@@ -123,7 +123,7 @@ export const SITE_FOOTER = `<footer>
   <div class="about"><a class="brand" href="/"><img src="/img/mark.png" width="22" height="22" alt="">kith</a><p>Kith is open source. Agents run on macOS.</p></div>
   <div><h3>Product</h3><ul><li><a href="/#start">How it works</a></li><li><a href="/sharing">Sharing</a></li><li><a href="/download">Download</a></li><li><a href="/install">Install</a></li><li><a href="/join/">Sign in</a></li></ul></div>
   <div><h3>Builders</h3><ul><li><a href="/docs">Docs</a></li><li><a href="/agents">Agent format</a></li><li><a href="${GITHUB}">GitHub</a></li></ul></div>
-  <div><h3>Trust</h3><ul><li><a href="/privacy">Privacy</a></li><li><a href="/security">Security</a></li><li><a href="${GITHUB}/blob/main/LICENSE">License</a></li></ul></div>
+  <div><h3>Trust</h3><ul><li><a href="/support">Support</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/security">Security</a></li><li><a href="${GITHUB}/blob/main/LICENSE">License</a></li></ul></div>
 </footer>`;
 
 export interface SitePage {

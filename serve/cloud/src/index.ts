@@ -149,6 +149,7 @@ const handlers: Handlers = {
   agentsPage: sitepages.agentsPage,
   sharingPage: sitepages.sharingPage,
   privacyPage: sitepages.privacyPage,
+  supportPage: sitepages.supportPage,
   securityPage: sitepages.securityPage,
 };
 

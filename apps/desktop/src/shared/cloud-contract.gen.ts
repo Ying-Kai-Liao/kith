@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b'
+export const CONTRACT_SHA256 = '476e34c5f404e4a20df814db41d95b5ef9460a075fa3096a2d79a6314c323066'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -848,6 +848,7 @@ export const ROUTES = {
   agentsPage: { method: 'GET', path: 'agents', pattern: /^\/agents$/, kind: 'page' },
   sharingPage: { method: 'GET', path: 'sharing', pattern: /^\/sharing$/, kind: 'page' },
   privacyPage: { method: 'GET', path: 'privacy', pattern: /^\/privacy$/, kind: 'page' },
+  supportPage: { method: 'GET', path: 'support', pattern: /^\/support$/, kind: 'page' },
   securityPage: { method: 'GET', path: 'security', pattern: /^\/security$/, kind: 'page' },
 } as const
 export type RouteName = keyof typeof ROUTES
@@ -1032,6 +1033,7 @@ export const paths = {
   agentsPage: () => `agents`,
   sharingPage: () => `sharing`,
   privacyPage: () => `privacy`,
+  supportPage: () => `support`,
   securityPage: () => `security`,
 }
 

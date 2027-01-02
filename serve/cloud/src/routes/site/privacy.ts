@@ -4,7 +4,6 @@
 import type { SitePage } from "../site";
 
 const DOC = "https://github.com/Ying-Kai-Liao/kith/blob/main/PRIVACY.md";
-const REPO = "https://github.com/Ying-Kai-Liao/kith";
 
 export const PAGE: SitePage = {
   path: "/privacy",
@@ -69,7 +68,9 @@ export const PAGE: SitePage = {
 <p>Audit entries and finished access requests are deleted after 30 days. Unaccepted bot invites are deleted 7 days after they expire.</p>
 <h3>What passes through</h3>
 <ul>
-  <li><strong>Your chats, encrypted end to end.</strong> The cloud can't read them and does not store them. When a device is offline, its encrypted messages wait for it for up to 24 hours.</li>
+  <li><strong>Chats with agents are encrypted end to end.</strong> The cloud cannot read them. When a device is offline, its encrypted messages wait for it for up to 24 hours.</li>
+  <li><strong>Chats with people</strong> are encrypted end to end. The cloud holds each encrypted message until all devices collect it or 30 days pass. It can see who exchanged messages, when and how large the messages were. Your Mac keeps a copy of the conversation.</li>
+  <li><strong>Removing a contact</strong> stops new messages and clears messages still waiting for delivery. Copies already delivered stay on those devices.</li>
   <li><strong>Webhooks</strong> you point at your agents wait in the cloud while your Mac is offline. They are <strong>not</strong> encrypted there. The body and the forwarded headers are kept for up to 72 hours, or until your Mac collects them.</li>
   <li><strong>Remote screen sessions</strong> connect through Cloudflare's TURN service.</li>
 </ul>
@@ -101,7 +102,7 @@ export const PAGE: SitePage = {
 <p><strong>The account record (your user ID and dates) is kept.</strong> Once the cloud runs the update that added this, deleting an account also deletes your name, email address and photo. If your account was deleted before that update, your name and email address may still be stored. To have anything that is left removed, open an issue or ask the person who runs your Kith.</p>
 
 <h2 id="questions">Questions</h2>
-<p>Open an issue on <a href="${REPO}/issues">GitHub</a>. For anything sensitive, use the private report described on the <a href="/security">security page</a>.</p>
+<p>Visit <a href="/support">Kith Support</a> for help. For anything sensitive, use the private report described on the <a href="/security">security page</a>.</p>
 <div class="note"><b>The full text.</b> <a href="${DOC}">PRIVACY.md</a> is the authoritative version. If this page and that file differ, the file is right.</div>
 `,
   next: [
