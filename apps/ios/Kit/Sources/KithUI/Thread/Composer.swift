@@ -97,7 +97,7 @@ struct Composer: View {
     /// @'s another. Her @ of an agent she wasn't given is allowed: the owner is asked once (the host holds it).
     private var memberAgents: [GroupAgent] { model.myRooms[botId] != nil && thread == nil ? model.groupAgents(botId) : [] }
     private var memberTag: GroupAgent? {
-        guard !memberAgents.isEmpty, !memberAgents.contains(where: { MemberRoomLogic.mentions(draft, agent: $0.name) }) else { return nil }
+        guard !memberAgents.isEmpty, !MentionList.wakes(draft, agents: memberAgents.map(\.name)) else { return nil }
         // A person picked from the list: the message is for them until their name is taken out again.
         if holdsPerson(draft) { return nil }
         // Replying to an agent's message tags that agent; a typed @ (above) still wins.

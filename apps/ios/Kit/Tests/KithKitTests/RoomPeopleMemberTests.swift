@@ -56,6 +56,7 @@ private func entry(seq: Int64, kind: String, text: String? = nil) -> Entry {
     #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "hi @planner check")], agents: ["planner", "coder"]) == "Asked planner")
     #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "@planner and @coder please")], agents: ["planner", "coder"]) == "Asked planner and coder")
     #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "hi @planner"), entry(seq: 2, kind: "agent")], agents: ["planner"]) == nil)
+    #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "請@planner看看")], agents: ["planner", "coder"]) == "Asked planner")
     #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "no mention")], agents: ["planner"]) == nil)
     #expect(MemberRoomLogic.askedLine(entries: [entry(seq: 1, kind: "user", text: "mail me@plannerx.com")], agents: ["planner"]) == nil)
 }

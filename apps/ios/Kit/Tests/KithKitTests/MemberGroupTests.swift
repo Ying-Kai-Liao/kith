@@ -126,6 +126,8 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
     #expect(MemberGroupLogic.tagged("cut it shorter", tag: tag, agents: agents) == "@video cut it shorter")
     #expect(MemberGroupLogic.tagged("@coder add the logo", tag: tag, agents: agents) == "@coder add the logo")
     #expect(MemberGroupLogic.tagged("hello", tag: nil, agents: agents) == "hello")
+    // Chinese runs straight on into an @; the host wakes coder for it, so video isn't asked too.
+    #expect(MemberGroupLogic.tagged("請@coder 加上標誌", tag: tag, agents: agents) == "請@coder 加上標誌")
     #expect(MemberGroupLogic.defaultTag(entries: [], agents: agents) == nil)
 }
 
