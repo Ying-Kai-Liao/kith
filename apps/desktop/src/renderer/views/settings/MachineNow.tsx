@@ -47,7 +47,7 @@ function ProblemCard({ problem, action, onDismiss }: { problem: Problem; action?
           <span className="settings-problem-action">{action}</span>
         </Button>
       ) : null}
-      {onDismiss ? <IconButton title="Dismiss" icon="xmark" size={24} className="settings-problem-dismiss" onClick={onDismiss} /> : null}
+      {onDismiss ? <IconButton title="Dismiss" icon="xmark" size={28} className="settings-problem-dismiss" onClick={onDismiss} /> : null}
     </div>
   )
 }
