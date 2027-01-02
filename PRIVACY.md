@@ -73,7 +73,8 @@ D1, Durable Objects) and signs you in with [Clerk](https://clerk.com), using Goo
   (`serve/cloud/migrations/0001_init.sql`).
 - **Your profile photo:** a small copy of the photo you set, or that came with the account you signed in with, with
   its location and other metadata removed. Only your own computer and the computers of people who invited you can
-  read it (`serve/cloud/src/photo.ts`, `serve/cloud/src/routes/host.ts`).
+  read it (`serve/cloud/src/photo.ts`, `serve/cloud/src/routes/host.ts`). Those computers show your name and profile
+  photo to everyone in the same group as you (`serve/host/src/chat/room_photo.rs`).
 - **Your computers and devices:** their public keys, names, platform and app version, whether they're online, and
   when they were last seen.
 - **Who can reach what:** access grants, invites and memberships. Your Mac sees the email addresses of the people
