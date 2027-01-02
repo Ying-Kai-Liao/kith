@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'fef829ef88267c795cba7220498ec72433486be7c6f541e5aaae49f3615a6ef0'
+export const CONTRACT_SHA256 = '136657478fa6b8dbe5ac10e4565c06eeab91a921b1b0cd535a8cd4222fec1b0f'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -230,7 +230,7 @@ export interface GrantedAgent {
   role: AgentRole
 }
 
-/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. */
+/** The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. newGroupPeople, the owner's, is true when createBot takes a requestId and people can join groups: only then does an app offer people while a group is made. */
 export interface Hello {
   hostId: string
   computerId: string
@@ -255,6 +255,7 @@ export interface Hello {
   nativeBots?: number | null
   wakeRunner?: boolean | null
   memberLeave?: boolean | null
+  newGroupPeople?: boolean | null
 }
 
 /** An agent's card as a member sees it: only what it says about itself. */
@@ -2988,7 +2989,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
-    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?', memberLeave: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner', 'memberLeave'] },
+    Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?', memberLeave: 'bool?', newGroupPeople: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner', 'memberLeave', 'newGroupPeople'] },
     KithCard: { fields: { name: 'string?', description: 'string?', avatar: 'json?' }, mayOmit: ['name', 'description', 'avatar'] },
     KithInfo: { fields: { info: 'KithCard?', fetchedAt: 'int', error: 'string?' }, mayOmit: ['error'] },
     WorkingLane: { fields: { chat: 'string', thread: 'string?' } },

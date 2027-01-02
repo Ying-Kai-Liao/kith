@@ -190,7 +190,7 @@
       "fields": { "agent": "string", "name": "string?", "role": "AgentRole" }
     },
     "Hello": {
-      "doc": "The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay.",
+      "doc": "The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. newGroupPeople, the owner's, is true when createBot takes a requestId and people can join groups: only then does an app offer people while a group is made.",
       "fields": {
         "hostId": "string",
         "computerId": "string",
@@ -214,9 +214,10 @@
         "cli": "json?",
         "nativeBots": "int?",
         "wakeRunner": "bool?",
-        "memberLeave": "bool?"
+        "memberLeave": "bool?",
+        "newGroupPeople": "bool?"
       },
-      "mayOmit": ["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner", "memberLeave"]
+      "mayOmit": ["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner", "memberLeave", "newGroupPeople"]
     },
 
     "KithCard": {

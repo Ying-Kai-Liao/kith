@@ -228,6 +228,7 @@
     "hello.minProtocol": "number",
     "hello.name": "string",
     "hello.nativeBots": "number",
+    "hello.newGroupPeople": "bool",
     "hello.os": "string",
     "hello.protocol": "number",
     "hello.rev": "number",

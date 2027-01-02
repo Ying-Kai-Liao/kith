@@ -75,29 +75,29 @@ impl Store {
     /// `team_goal_add` reads the lead under that lock too, so the two never interleave (S6). The callers' own checks give
     /// the wording; this one closes the window between their check and the write.
     pub fn save_bot(&self, cfg: &BotConfig) -> Result<i64> {
-        let c = self.db.locked();
-        if cfg.is_group() && stored_lead(&c, &cfg.id)? != cfg.lead {
-            let live: i64 = c.query_row(
-                "SELECT COUNT(*) FROM team_goals WHERE room = ?1 AND state IN ('open', 'stuck', 'paused')",
-                [&cfg.id],
-                |r| r.get(0),
-            )?;
-            anyhow::ensure!(live == 0, "this room has a goal in progress: stop it or finish it first");
+        save_row(&self.db.locked(), cfg)
+    }
+
+    /// Saves the new group `cfg` made for the app's request `request`, or answers the group that request already made
+    /// (also one deleted since): the check, the row and the request's record are one transaction, so a lost answer and a
+    /// second try, or two tries at once, leave one group.
+    pub fn save_requested_group(&self, cfg: &BotConfig, request: &str) -> Result<Option<String>> {
+        let mut c = self.db.locked();
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let key = request_key(request);
+        let made = tx.query_row("SELECT v FROM kv WHERE k = ?1", [&key], |r| r.get(0)).optional()?;
+        if made.is_some() {
+            return Ok(made);
         }
-        let rev = next_rev(&c)?;
-        c.execute(
-            "INSERT INTO bots(id, rev, config) VALUES(?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET rev = ?2, config = ?3 WHERE deleted = 0",
-            params![cfg.id, rev, serde_json::to_string(cfg)?],
-        )?;
-        if cfg.is_group() {
-            // An agent this member list no longer has holds no role of the room: gone in the same write (see `room_roles`).
-            c.execute(
-                "DELETE FROM room_roles WHERE room = ?1 AND holder NOT IN (SELECT value FROM json_each(?2))",
-                params![cfg.id, serde_json::to_string(&cfg.members)?],
-            )?;
-        }
-        Ok(rev)
+        save_row(&tx, cfg)?;
+        tx.execute("INSERT INTO kv(k, v) VALUES(?1, ?2)", params![key, cfg.id])?;
+        tx.commit()?;
+        Ok(None)
+    }
+
+    /// The group the app's request `request` made, if it made one.
+    pub fn requested_group(&self, request: &str) -> Option<String> {
+        self.kv_get(&request_key(request))
     }
 
     pub fn touch_bot(&self, id: &str) -> Result<i64> {
@@ -329,6 +329,36 @@ fn mark_seq(c: &rusqlite::Connection, places: &str, args: &[&dyn rusqlite::ToSql
         args,
     )?;
     Ok(())
+}
+
+fn request_key(request: &str) -> String {
+    format!("newgroup.{request}")
+}
+
+/// The write of [`Store::save_bot`], on a connection the caller holds.
+fn save_row(c: &rusqlite::Connection, cfg: &BotConfig) -> Result<i64> {
+    if cfg.is_group() && stored_lead(c, &cfg.id)? != cfg.lead {
+        let live: i64 = c.query_row(
+            "SELECT COUNT(*) FROM team_goals WHERE room = ?1 AND state IN ('open', 'stuck', 'paused')",
+            [&cfg.id],
+            |r| r.get(0),
+        )?;
+        anyhow::ensure!(live == 0, "this room has a goal in progress: stop it or finish it first");
+    }
+    let rev = next_rev(c)?;
+    c.execute(
+        "INSERT INTO bots(id, rev, config) VALUES(?1, ?2, ?3)
+         ON CONFLICT(id) DO UPDATE SET rev = ?2, config = ?3 WHERE deleted = 0",
+        params![cfg.id, rev, serde_json::to_string(cfg)?],
+    )?;
+    if cfg.is_group() {
+        // An agent this member list no longer has holds no role of the room: gone in the same write (see `room_roles`).
+        c.execute(
+            "DELETE FROM room_roles WHERE room = ?1 AND holder NOT IN (SELECT value FROM json_each(?2))",
+            params![cfg.id, serde_json::to_string(&cfg.members)?],
+        )?;
+    }
+    Ok(rev)
 }
 
 #[cfg(test)]

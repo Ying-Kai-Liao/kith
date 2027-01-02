@@ -192,9 +192,19 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             if b["skills"].is_null() && b["kind"] != "group" {
                 b["skills"] = json!(market::skills(&hub.store).into_iter().map(|s| s.id).collect::<Vec<_>>());
             }
+            // `requestId`: this Create always makes a new group, and sent again it answers the same one. Without it the same
+            // agents open the group they already share.
+            let request = match b.get("requestId").filter(|r| !r.is_null()) {
+                None => None,
+                Some(r) => Some(r.as_str().context("requestId is a string")?.to_owned()),
+            };
             let cfg: BotConfig = serde_json::from_value(b).context("invalid bot")?;
             let hub = hub.clone();
-            json!({"bot": tokio::task::spawn_blocking(move || hub.create_bot(cfg)).await??})
+            let made = tokio::task::spawn_blocking(move || match request {
+                Some(request) => hub.create_requested_group(cfg, &request),
+                None => hub.create_bot(cfg),
+            });
+            json!({"bot": made.await??})
         }
         // Looks for hq agents now; the answer says what changed (the roster events carry the bots).
         "syncHqBots" => {

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "fef829ef88267c795cba7220498ec72433486be7c6f541e5aaae49f3615a6ef0"
+    public static let sha256 = "136657478fa6b8dbe5ac10e4565c06eeab91a921b1b0cd535a8cd4222fec1b0f"
 }
 
 extension HostContract {
@@ -534,7 +534,7 @@ extension HostContract {
         }
     }
 
-    /// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay.
+    /// The connection handshake. A member gets the names and keys only, and the agents they hold; the fields marked owner's are the owner's alone and are typed with the owner's methods. memberLeave is true when this computer forgets a member who left (its pull applies the cloud's left list): an app shows Leave only to a computer that says so, as without it the lends of a member who left would stay. newGroupPeople, the owner's, is true when createBot takes a requestId and people can join groups: only then does an app offer people while a group is made.
     public struct Hello: Codable, Hashable, Sendable {
         public var hostId: String
         public var computerId: String
@@ -559,8 +559,9 @@ extension HostContract {
         public var nativeBots: Int64?
         public var wakeRunner: Bool?
         public var memberLeave: Bool?
+        public var newGroupPeople: Bool?
 
-        public init(hostId: String, computerId: String, signKey: String, boxKey: String, name: String, version: String, `protocol`: Int64, minProtocol: Int64, os: String, rev: Int64, store: StoreHealth, grantedAgents: [GrantedAgent]? = nil, cloud: String? = nil, device: Device? = nil, home: String? = nil, backends: JSONValue? = nil, screen: JSONValue? = nil, analytics: JSONValue? = nil, urls: JSONValue? = nil, cli: JSONValue? = nil, nativeBots: Int64? = nil, wakeRunner: Bool? = nil, memberLeave: Bool? = nil) {
+        public init(hostId: String, computerId: String, signKey: String, boxKey: String, name: String, version: String, `protocol`: Int64, minProtocol: Int64, os: String, rev: Int64, store: StoreHealth, grantedAgents: [GrantedAgent]? = nil, cloud: String? = nil, device: Device? = nil, home: String? = nil, backends: JSONValue? = nil, screen: JSONValue? = nil, analytics: JSONValue? = nil, urls: JSONValue? = nil, cli: JSONValue? = nil, nativeBots: Int64? = nil, wakeRunner: Bool? = nil, memberLeave: Bool? = nil, newGroupPeople: Bool? = nil) {
             self.hostId = hostId
             self.computerId = computerId
             self.signKey = signKey
@@ -584,6 +585,7 @@ extension HostContract {
             self.nativeBots = nativeBots
             self.wakeRunner = wakeRunner
             self.memberLeave = memberLeave
+            self.newGroupPeople = newGroupPeople
         }
     }
 

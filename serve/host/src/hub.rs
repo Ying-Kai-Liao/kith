@@ -287,17 +287,41 @@ impl Hub {
         if !cfg.is_group() && cfg.hq_agent.is_none() {
             bail!("an agent row needs a kith agent's name");
         }
-        self.insert_bot(cfg)
+        self.insert_bot(cfg, None)
+    }
+
+    /// A group made for the app's request `request` (an id the app makes at its first Create and sends on every try):
+    /// always a new group, never one with the same members that was there before, and the same request always answers the
+    /// group it made.
+    pub fn create_requested_group(self: &Arc<Self>, cfg: BotConfig, request: &str) -> Result<Value> {
+        if !cfg.is_group() {
+            bail!("only a group");
+        }
+        if request.is_empty() || request.len() > 64 || !request.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            bail!("requestId must be an id of at most 64 letters, digits and dashes");
+        }
+        if let Some(made) = self.store.requested_group(request) {
+            return self.requested_group_value(&made);
+        }
+        self.insert_bot(cfg, Some(request))
+    }
+
+    fn requested_group_value(&self, id: &str) -> Result<Value> {
+        let live = self.store.bot(id)?.is_some_and(|r| !r.deleted);
+        self.bot_value(id)
+            .filter(|_| live)
+            .ok_or_else(|| anyhow!("That group was made, and deleted since. Close this and start a new one."))
     }
 
     /// A host-native row as an old release left it, for the tests of what the host does with one (the only way to make
     /// one: `create_bot` refuses).
     #[cfg(test)]
     pub fn create_native_row(self: &Arc<Self>, cfg: BotConfig) -> Result<Value> {
-        self.insert_bot(cfg)
+        self.insert_bot(cfg, None)
     }
 
-    fn insert_bot(self: &Arc<Self>, mut cfg: BotConfig) -> Result<Value> {
+    fn insert_bot(self: &Arc<Self>, mut cfg: BotConfig, request: Option<&str>) -> Result<Value> {
         cfg.id = uuid::Uuid::new_v4().to_string();
         cfg.created_at = crate::store::now_ms();
         cfg.position = self.new_bot_position()?;
@@ -309,7 +333,9 @@ impl Hub {
         if cfg.is_group() {
             cfg.members = crate::chat::group::valid_members(&self.store, &cfg.id, &cfg.members)?;
             // The same bots again: open the group they already share (Grok Bot's rule).
-            if let Some(existing) = crate::chat::group::with_members(&self.store, &cfg.members)? {
+            if request.is_none()
+                && let Some(existing) = crate::chat::group::with_members(&self.store, &cfg.members)?
+            {
                 return Ok(self.bot_value(&existing).unwrap_or(Value::Null));
             }
         }
@@ -320,7 +346,13 @@ impl Hub {
         crate::agent::workspace::prepare(&mut cfg)?;
         {
             let _g = self.emit_lock.locked();
-            self.store.save_bot(&cfg)?;
+            if let Some(request) = request {
+                if let Some(made) = self.store.save_requested_group(&cfg, request)? {
+                    return self.requested_group_value(&made);
+                }
+            } else {
+                self.store.save_bot(&cfg)?;
+            }
         }
         if cfg.is_group() {
             crate::chat::group::members_changed(self, &cfg.id, &[], &cfg.members);
