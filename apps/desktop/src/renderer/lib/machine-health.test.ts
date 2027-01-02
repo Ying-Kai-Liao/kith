@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HostHealth } from '@shared/host-contract.gen'
-import { agentsLine, cpuOf, diskOf, formatBytes, memoryOf, problems, rowStatus, stateOf, updatedAgo } from './machine-health.ts'
+import { agentsLine, cpuOf, diskOf, formatBytes, memoryOf, problems, rowStatus, shownProblems, stateOf, updatedAgo, type Dismissal } from './machine-health.ts'
 
 const GB = 1e9
 const data = { mount: '/System/Volumes/Data', name: 'Data', totalBytes: 500 * GB, freeBytes: 42 * GB, kith: ['machine', 'agents'] }
@@ -71,4 +71,49 @@ test('detail lines', () => {
   assert.equal(diskOf(health(), { ...data, kith: ['machine'] }).line, '42 GB free of 500 GB · Kith runs here')
   assert.equal(updatedAgo(1000, 2000), 'Updated just now')
   assert.equal(updatedAgo(0, 12_000), 'Updated 12 s ago')
+})
+
+test('a dismissed problem stays hidden for its computer only', () => {
+  const held = health({ state: 'busy', holding: true, gate: { running: 4, waiting: 3, blocked: 'memory', maxRunning: 4 } })
+  const low = health({ state: 'lowDisk', disks: [{ ...data, freeBytes: 4 * GB }] })
+  const all = problems('Mini', { ...held, state: 'lowDisk', disks: [{ ...data, freeBytes: 4 * GB }] })
+  const dismissed: Dismissal[] = [{ computer: 'c1', kind: 'space', freeBytes: 4 * GB }]
+  assert.deepEqual(shownProblems('c1', all, dismissed, low).shown.map((p) => p.kind), ['memory'])
+  assert.deepEqual(shownProblems('c2', all, dismissed, low).shown.map((p) => p.kind), ['memory', 'space'])
+})
+
+test('a dismissed kind leaves the other kinds on the same computer showing', () => {
+  const both = health({ state: 'lowDisk', holding: true, gate: { running: 4, waiting: 1, blocked: 'memory', maxRunning: 4 }, disks: [{ ...data, freeBytes: 4 * GB }] })
+  const all = problems('Mini', both)
+  const { shown } = shownProblems('c1', all, [{ computer: 'c1', kind: 'memory' }], both)
+  assert.deepEqual(shown.map((p) => p.kind), ['space'])
+})
+
+test('low space comes back when free space falls below half of the dismissal', () => {
+  const at = (free: number) => health({ state: 'lowDisk', disks: [{ ...data, freeBytes: free * GB }] })
+  const dismissed: Dismissal[] = [{ computer: 'c1', kind: 'space', freeBytes: 4 * GB }]
+  const still = shownProblems('c1', problems('Mini', at(2.5)), dismissed, at(2.5))
+  assert.deepEqual(still.shown, [])
+  assert.equal(still.dismissals, dismissed)
+  const news = shownProblems('c1', problems('Mini', at(1.9)), dismissed, at(1.9))
+  assert.deepEqual(news.shown.map((p) => p.kind), ['space'])
+  assert.deepEqual(news.dismissals, [])
+})
+
+test('a problem seen to clear comes back when it returns', () => {
+  const dismissed: Dismissal[] = [{ computer: 'c1', kind: 'memory' }]
+  const clear = health({ state: 'ok' })
+  const cleared = shownProblems('c1', [], dismissed, clear)
+  assert.deepEqual(cleared.dismissals, [])
+  const held = health({ state: 'busy', holding: true, gate: { running: 4, waiting: 3, blocked: 'memory', maxRunning: 4 } })
+  assert.deepEqual(shownProblems('c1', problems('Mini', held), cleared.dismissals, held).shown.map((p) => p.kind), ['memory'])
+})
+
+test('offline, a failed call or an unknown state clears nothing', () => {
+  const dismissed: Dismissal[] = [{ computer: 'c1', kind: 'memory' }, { computer: 'c1', kind: 'space', freeBytes: 4 * GB }]
+  for (const h of [null, undefined, health({ state: null })]) {
+    const r = shownProblems('c1', [], dismissed, h)
+    assert.equal(r.dismissals, dismissed)
+    assert.deepEqual(r.shown, [])
+  }
 })

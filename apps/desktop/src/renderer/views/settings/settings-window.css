@@ -354,6 +354,16 @@
   font: 400 12px var(--font-ui);
   color: var(--kith-muted);
 }
+/* The dismiss x sits in the top right corner; the text keeps clear of it. */
+.settings-problem.dismissable {
+  position: relative;
+  padding-right: 40px;
+}
+.settings-problem-dismiss {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
 .settings-account-buttons {
   margin-top: -8px;
 }
