@@ -65,6 +65,8 @@ describe("GET /privacy", () => {
     expect(html).toContain("us.i.posthog.com");
     expect(html).toContain("~/.kith/serve-main/serve.db");
     expect(html).toContain("The database is not encrypted.");
+    expect(html).toContain("Your profile photo");
+    expect(html).toContain("until all devices collect it or 30 days pass");
     expect(html).toContain("for up to 24 hours");
     expect(html).toContain("for up to 72 hours");
     expect(html).toContain("deleted after 30 days");
@@ -72,6 +74,16 @@ describe("GET /privacy", () => {
     expect(html).toContain("Anthropic, through Claude Code.");
     // PRIVACY.md names no policy for the other engines, so the page names none either.
     expect(html).not.toMatch(/Codex|\bpi\b/);
+  });
+});
+
+describe("GET /support", () => {
+  it("offers public help and directs sensitive issues to private reporting", async () => {
+    const html = await page("/support", "Support · Kith");
+    expect(html).toContain(`${REPO}/issues/new`);
+    expect(html).toContain("Reports are public.");
+    expect(html).toContain('href="/security"');
+    expect(html).toContain('href="/privacy#delete"');
   });
 });
 
@@ -94,8 +106,9 @@ describe("GET /security", () => {
 
 describe("the trust pages link each other", () => {
   it("the footer of each names privacy and security", async () => {
-    for (const path of ["/sharing", "/privacy", "/security"]) {
+    for (const path of ["/sharing", "/privacy", "/security", "/support"]) {
       const html = await (await get(path)).text();
+      expect(html).toContain('<a href="/support">Support</a>');
       expect(html).toContain('<a href="/privacy">Privacy</a>');
       expect(html).toContain('<a href="/security">Security</a>');
     }

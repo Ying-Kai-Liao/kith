@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "23ff9d42a5f918249e0b0280c749a3bba65c59ffbf3deae6c6fdc3730414630b"
+    public static let sha256 = "476e34c5f404e4a20df814db41d95b5ef9460a075fa3096a2d79a6314c323066"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -1377,6 +1377,7 @@ public enum CloudPath {
     public static let agentsPage = "agents"
     public static let sharingPage = "sharing"
     public static let privacyPage = "privacy"
+    public static let supportPage = "support"
     public static let securityPage = "security"
 }
 
