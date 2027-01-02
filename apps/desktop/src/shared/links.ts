@@ -14,13 +14,20 @@ const ADDRESS = /(?:https?:\/\/|www\.)[^\s<>"`、。！？，：；（）【】�
 
 /** Sentence punctuation at the end stays outside, and so does a closing bracket the address didn't open. */
 function trimmed(address: string): string {
+  // How many more of each bracket close than open in what is left: counted once, then kept while trimming.
+  const extra: Record<string, number> = { ')': 0, ']': 0, '}': 0 }
+  for (const c of address) {
+    if (c in extra) extra[c]!++
+    else if (c === '(') extra[')']!--
+    else if (c === '[') extra[']']!--
+    else if (c === '{') extra['}']!--
+  }
   let end = address.length
-  const count = (c: string) => address.slice(0, end).split(c).length - 1
   while (end > 0) {
     const last = address[end - 1]!
-    const open = last === ')' ? '(' : last === ']' ? '[' : last === '}' ? '{' : null
-    if (".,;:!?'’".includes(last) || (open && count(last) > count(open))) end--
-    else break
+    if (extra[last]! > 0) extra[last]!--
+    else if (!".,;:!?'’".includes(last)) break
+    end--
   }
   return address.slice(0, end)
 }
