@@ -125,7 +125,8 @@ while IFS=$'\t' read -r v k p want; do
 done < <(shard_rows)
 echo "$(shard_rows | wc -l) rows in $(( $(date +%s) - start ))s"
 # The host's reconcile of a core-only revoke (Reconcile.tla, 132 states) and the owed cut of a renamed person's failed
-# revoke (ReconcileOwed.tla, 497 states): one config per row, all of them every run.
+# revoke (ReconcileOwed.tla, 497 states), and a pause across a change of owner (OwnerChange.tla): one config per row, all of
+# them every run.
 run_reconcile() {   # run_reconcile MODULE DIR CFG -> TLC's output on stdout
   local work; work=$(mktemp -d "${TMPDIR:-/tmp}/kith-verify-reconcile.XXXXXX")
   mkdir -p "$work/tmp"
@@ -133,8 +134,8 @@ run_reconcile() {   # run_reconcile MODULE DIR CFG -> TLC's output on stdout
       -metadir "$work/states" -config "$HERE/$2/$3.cfg" "$1.tla" 2>&1 ) || true
   rm -rf "$work"
 }
-for table in Reconcile:reconcile ReconcileOwed:reconcile-owed; do
-  (( SHARD == 1 )) || break   # the two small tables ride with shard 1
+for table in Reconcile:reconcile ReconcileOwed:reconcile-owed OwnerChange:owner-change; do
+  (( SHARD == 1 )) || break   # the small tables ride with shard 1
   module=${table%%:*} dir=${table#*:}
   printf '%-26s %-5s %-5s %s\n' "$(tr '[:lower:]-' '[:upper:] ' <<<"$dir")" WANT GOT STATES
   while IFS=$'\t' read -r cfg want _; do

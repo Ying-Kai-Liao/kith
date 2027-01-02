@@ -1,0 +1,7 @@
+# cfg (in owner-change/)	expected	why
+# A pause across a change of owner (OwnerChange.tla; remote/members.rs apply_revoked_with, store/pause_makers.rs). Whole-config rows.
+code	pass	a pull lifts a pause only when its trusted owner is the only account that made it: TypeOK, PauseHolds, HasMaker, UndoLifts
+today	fail	PauseHolds: the code before: the owner goes, the list is empty, and P is given back
+pinned-only	fail	PauseHolds: lifting whenever the cloud names the pinned owner: a second account is confirmed and its list lacks P
+any-maker	fail	PauseHolds: both accounts paused P, and the second one's undo lifts the first one's pause too
+split-rows	fail	HasMaker: an undo that takes the rows after its hold also takes the row of a late pull that paused P in between

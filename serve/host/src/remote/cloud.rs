@@ -596,6 +596,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         bin.as_deref(),
         state.revoked.as_deref(),
         state.contacts.as_deref(),
+        super::members::By { owner: state.owner.as_ref().map(|o| o.user_id.as_str()), held },
     )
     .await?;
     for person in changed.cut {
@@ -1513,6 +1514,30 @@ pub async fn get(hub: &Hub, path: &str) -> Result<Value> {
 /// Whether `e` is the cloud answering with `status`.
 pub fn refused_with(e: &anyhow::Error, status: u16) -> bool {
     cloud_status_of(e) == Some(status)
+}
+
+/// The account the cloud acts for when this computer asks it to change someone's access.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloudOwner {
+    Account(String),
+    /// No account owns this computer: the cloud refuses such a change, and there is no other computer to tell.
+    Nobody,
+    /// No pull has said yet.
+    Unknown,
+}
+
+/// Who the cloud last named as the owner, a change still waiting for its confirmation included; before the first pull, the
+/// pinned owner.
+pub fn cloud_owner(hub: &Hub) -> CloudOwner {
+    let status = hub.cloud.status();
+    let named = match status.owner_change {
+        Some(change) => change.owner.map(|o| o.user_id),
+        None => match status.owner.map(|o| o.user_id).or_else(|| super::owner::pinned_id(&hub.store)) {
+            None if super::owner::unpinned(&hub.store) => return CloudOwner::Unknown,
+            named => named,
+        },
+    };
+    named.map_or(CloudOwner::Nobody, CloudOwner::Account)
 }
 
 // MARK: loopback methods

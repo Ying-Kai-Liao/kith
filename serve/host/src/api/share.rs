@@ -358,6 +358,14 @@ async fn share_agent_inner(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if let Some(p) = &known
         && members::auth_person(&bin, p).await?.is_some_and(|a| a.revoked_at.is_some())
     {
+        // Another account that had this Mac paused them, or someone here did: the same undo lifts it.
+        let owner = match cloud::cloud_owner(hub) {
+            cloud::CloudOwner::Account(owner) => owner,
+            _ => String::new(),
+        };
+        if hub.store.pause_makers(user)?.iter().any(|maker| *maker != owner || maker.is_empty()) {
+            return Err(removed_by_owner(&name));
+        }
         // Revoked here, but the cloud lists no row of the owner's and the contact is live: this Mac lags (the person's
         // own end, or an undo it has not pulled). Not the owner's removal, so not that wording.
         return Err(user_error("Try again in a moment: this computer is catching up with the Kith cloud.".into()));
@@ -537,7 +545,8 @@ pub(crate) async fn reopen(hub: &Arc<Hub>, contact_id: &str, from_user: &str, ca
 
 /// The owner lifts their own revocation row on a contact (`unrevokePerson {userId}`), for an account that has no person
 /// on this Mac (a fresh start forgot them). Its own act: a share never lifts it silently. The cloud keeps the pair cut
-/// in the owner's direction until this.
+/// in the owner's direction until this. A person who is here after all, paused by another account that had this Mac, is
+/// given back too: the pull alone wouldn't.
 pub(super) async fn lift_row(hub: &Arc<Hub>, user: &str) -> Result<Value> {
     let Some(base_url) = cloud::url(&hub.store) else { bail!("The Kith cloud is off on this computer.") };
     let request = super::people::contact_request(hub, user, false, kith_wire::cloud::PersonRevokeMode::Pause);
@@ -545,6 +554,7 @@ pub(super) async fn lift_row(hub: &Arc<Hub>, user: &str) -> Result<Value> {
         .await
         .map_err(|e| anyhow!("The row wasn't lifted: the Kith cloud couldn't be reached ({e:#})"))?;
     cloud::pull(hub, &base_url).await.context("couldn't pull after lifting the row")?;
+    super::people::lift_other_pauses(hub, user).await?;
     Ok(json!({"revoked": false, "everywhere": true, "coreUpdated": true}))
 }
 

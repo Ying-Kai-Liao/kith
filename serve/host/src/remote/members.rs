@@ -395,25 +395,43 @@ pub async fn auth_person(bin: &Path, id: &str) -> Result<Option<AuthPerson>> {
 
 /// Applies the cloud's list of accounts this computer's owner revoked, on any of their Macs (R6): a person here whose
 /// Kith account is listed gets the revoked state in kith-auth, and one revoked here whose account is no longer listed
-/// gets it cleared (undone on another Mac). A person with no Kith account is this Mac's alone and is left as it is.
+/// gets it cleared (undone on another Mac), but only when `by.owner` is the one account whose pause of them stands here:
+/// another owner's list, or none, says nothing of a pause it didn't make (`store::pause_makers`). A person with no Kith
+/// account is this Mac's alone and is left as it is.
 /// Runs before the memberships, so a membership the revoke cut finds its person already revoked (and keeps their handle
 /// and bots for the undo). Returns the people newly revoked here, whose running turns the caller stops. None (a cloud
 /// that predates revoking) changes nothing. An error fails the pull: this host stays out of sync rather than serve on
 /// access it could not apply (I2). An undo clears a cut still owed of the person in the same locked section
 /// (`core_revokes::clear_owed`).
-pub async fn apply_revoked(hub: &Hub, bin: Option<&Path>, listed: Option<&[String]>) -> Result<Revoked> {
-    apply_revoked_with(hub, bin, listed, false).await
+pub async fn apply_revoked(hub: &Hub, bin: Option<&Path>, listed: Option<&[String]>, by: By<'_>) -> Result<Revoked> {
+    apply_revoked_with(hub, bin, listed, by, by.held).await
 }
 
-/// [`apply_revoked`]; with `narrow_only` it only revokes and never un-revokes, for a pull whose forget of an earlier
-/// start failed (nobody is given back while someone of the old start may still be here).
+/// Whose list a pull carries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct By<'a> {
+    /// The account the cloud names as this Mac's owner.
+    pub owner: Option<&'a str>,
+    /// That account isn't the pinned owner (`remote::owner`): its pauses apply, its undos wait for the confirmation.
+    pub held: bool,
+}
+
+/// [`apply_revoked`]; with `narrow_only` it only revokes and never un-revokes: while an owner change is held, and for a
+/// pull whose forget of an earlier start failed (nobody is given back while someone of the old start may still be here).
 async fn apply_revoked_with(
     hub: &Hub,
     bin: Option<&Path>,
     listed: Option<&[String]>,
+    by: By<'_>,
     narrow_only: bool,
 ) -> Result<Revoked> {
     let (Some(bin), Some(listed)) = (bin, listed) else { return Ok(Revoked::default()) };
+    // Before anyone is cut: a pause is never here without its maker.
+    if let Some(owner) = by.owner {
+        for account in listed {
+            hub.store.pause_made(account, owner).context("couldn't keep who paused a person")?;
+        }
+    }
     let mut out = Revoked::default();
     let applied: Result<()> = async {
         for p in auth_people(bin).await?.into_iter().filter(|p| !p.kith.is_empty() && !p.owner && p.bot_of.is_empty()) {
@@ -425,9 +443,22 @@ async fn apply_revoked_with(
             // Each person is logged on their own (a pull can change several): a core that missed the change is said here,
             // once per person, because kith-auth exits 0 for it.
             let said = {
-                let _w = crate::api::people::AUTH_WRITES.lock().await;
+                let w = crate::api::people::AUTH_WRITES.lock().await;
+                // The maker's row moves in the flip's own hold: an undo pressed here since the cloud was read has taken the
+                // row written above, and a pause without one is never lifted by a later pull.
+                match by.owner {
+                    Some(owner) if revoked => {
+                        hub.store.pause_made(&p.kith, owner).context("couldn't keep who paused a person")?;
+                    }
+                    _ if !revoked && !only_maker(&hub.store, &p.kith, by.owner)? => continue,
+                    _ => {}
+                }
                 let said = crate::api::authority::run_auth_noted(bin, &["person", &p.id, flag, "--local"]).await;
                 if said.is_ok() {
+                    // A miss never stops the give-back below: the next pull takes the row (`forget_undone`).
+                    if !revoked && let Err(e) = hub.store.pause_lifted(&w, &p.kith) {
+                        tracing::warn!(error = format!("{e:#}"), person = p.id, "couldn't forget who paused a person");
+                    }
                     // The set-aside or the give-back in the flip's own hold: a give-back landing after a re-revoke would
                     // hand a revoked person their devices back (architect's RevokePark model).
                     if revoked {
@@ -455,7 +486,30 @@ async fn apply_revoked_with(
         }
         return Err(e);
     }
+    if let (Some(owner), false) = (by.owner, narrow_only) {
+        forget_undone(hub, bin, owner, listed).await.context("couldn't forget who paused a person")?;
+    }
     Ok(out)
+}
+
+/// Takes `owner`'s rows of the accounts it doesn't list: someone another account also paused, or who isn't paused or
+/// isn't here. Read again under the lock: a pause pressed here since this pull read the cloud keeps its row.
+pub(crate) async fn forget_undone(hub: &Hub, bin: &Path, owner: &str, listed: &[String]) -> Result<()> {
+    if hub.store.pauses_undone(owner, listed)?.is_empty() {
+        return Ok(());
+    }
+    let w = crate::api::people::AUTH_WRITES.lock().await;
+    let people = auth_people(bin).await?;
+    for account in hub.store.pauses_undone(owner, listed)? {
+        let paused = people.iter().any(|p| p.kith == account && p.revoked_at.is_some());
+        hub.store.pause_undone(&w, &account, owner, paused)?;
+    }
+    Ok(())
+}
+
+/// Whether `owner`'s is the one pause of `account` that stands here, so its undo gives them back.
+fn only_maker(store: &Store, account: &str, owner: Option<&str>) -> Result<bool> {
+    Ok(owner.is_some_and(|o| !o.is_empty()) && store.pause_makers(account)?.iter().map(String::as_str).eq(owner))
 }
 
 /// The accounts to hold revoked: what the cloud lists as revoked, plus every account whose contact with the owner has
@@ -484,6 +538,7 @@ pub async fn apply_revoked_and_contacts(
     bin: Option<&Path>,
     listed: Option<&[String]>,
     contacts: Option<&[HostContact]>,
+    by: By<'_>,
 ) -> Result<Revoked> {
     if let Some(contacts) = contacts {
         hub.store.put_contacts(contacts).context("couldn't keep the cloud's contacts")?;
@@ -502,13 +557,13 @@ pub async fn apply_revoked_and_contacts(
     let effective = effective_revoked(listed, contacts);
     if let Err(e) = forgot {
         // The revokes still land (they only narrow); nobody is un-revoked, and the pull fails so this Mac stays out of sync.
-        let cut = apply_revoked_with(hub, bin, effective.as_deref(), true).await;
+        let cut = apply_revoked_with(hub, bin, effective.as_deref(), by, true).await;
         for person in cut.map(|c| c.cut).unwrap_or_default() {
             crate::api::people::cut_off_held(hub, &person).await;
         }
         return Err(e);
     }
-    let mut out = apply_revoked(hub, bin, effective.as_deref()).await?;
+    let mut out = apply_revoked(hub, bin, effective.as_deref(), by).await?;
     if contacts.is_some() {
         end_below_base(hub, bin, &mut out).await?;
     }

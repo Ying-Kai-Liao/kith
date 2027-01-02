@@ -14,6 +14,8 @@ use crate::remote::members::{self, Listed};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+const KAI: members::By<'static> = members::By { owner: Some("user_owner"), held: false };
+
 async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
     dispatch(&r.hub, &Caller::Local, method, b).await
 }
@@ -253,10 +255,10 @@ async fn the_clouds_undo_clears_an_owed_cut_too() {
     let (r, core) = switched_with_sam().await;
     core.ask("people.renamePerson", json!({"id": "sam", "to": "samuel"})).expect("rename");
     members::locked_run(&r.bin, &["handle", "samuel", "kith", "user_sam"]).await.unwrap();
-    let cut = members::apply_revoked(&r.hub, Some(&r.bin), Some(&["user_sam".to_owned()])).await.unwrap();
+    let cut = members::apply_revoked(&r.hub, Some(&r.bin), Some(&["user_sam".to_owned()]), KAI).await.unwrap();
     assert_eq!(cut.cut, ["samuel"], "the cloud's revoke applied");
     crate::remote::core_revokes::owe_cut(&r.hub, "sam");
-    let undone = members::apply_revoked(&r.hub, Some(&r.bin), Some(&[])).await.unwrap();
+    let undone = members::apply_revoked(&r.hub, Some(&r.bin), Some(&[]), KAI).await.unwrap();
     assert_eq!(undone.restored, ["samuel"]);
     assert!(owed(&r.hub).is_empty(), "the cloud's undo cleared the row kept under the old id");
 }
@@ -313,8 +315,8 @@ async fn an_owed_cut_older_than_an_undo_that_could_not_read_the_ids_is_dropped_n
 async fn the_clouds_revoke_and_undo_set_aside_and_give_back_in_the_flips_own_hold() {
     let (r, _core) = switched_with_sam().await;
     members::locked_run(&r.bin, &["handle", "sam", "kith", "user_sam"]).await.unwrap();
-    members::apply_revoked(&r.hub, Some(&r.bin), Some(&["user_sam".to_owned()])).await.unwrap();
+    members::apply_revoked(&r.hub, Some(&r.bin), Some(&["user_sam".to_owned()]), KAI).await.unwrap();
     assert!(set_aside(&r, "sam"), "set aside by the apply itself");
-    members::apply_revoked(&r.hub, Some(&r.bin), Some(&[])).await.unwrap();
+    members::apply_revoked(&r.hub, Some(&r.bin), Some(&[]), KAI).await.unwrap();
     assert!(!set_aside(&r, "sam"), "given back by the apply itself, with no help from the caller");
 }
