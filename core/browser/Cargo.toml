@@ -1,0 +1,21 @@
+[package]
+name = "kith-browser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Serves one Chrome on its private debugging pipe to several CDP clients, each with its own tabs"
+license = "Apache-2.0"
+publish = false
+# An out-of-tree member of the host workspace (shares its Cargo.lock and target/), like core/holder.
+workspace = "../../serve/host"
+
+# Links neither kith-core nor kith-kernel: who may attach is decided by whoever hands this crate a connection.
+[lib]
+name = "kith_browser"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+# raw_value: results and most parameters pass through unparsed, so a deep DOM tree or a large screenshot costs no
+# rebuild and cannot hit the parser's depth limit.
+serde_json = { version = "1.0.151", features = ["raw_value"] }
