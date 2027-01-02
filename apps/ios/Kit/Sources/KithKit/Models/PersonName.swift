@@ -48,10 +48,10 @@ public enum PersonName {
     }
 
     /// One typed name as the account's two fields: split at the first space. A name with no space (a Chinese one, say)
-    /// goes whole into the first name.
-    public static func split(_ name: String) -> (first: String, last: String?) {
+    /// goes whole into the first name, with an empty last name: Clerk's library leaves a nil one out of what it sends.
+    public static func split(_ name: String) -> (first: String, last: String) {
         let parts = name.split(maxSplits: 1, whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return (parts.first ?? "", parts.count > 1 ? parts[1] : nil)
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
     }
 }
 

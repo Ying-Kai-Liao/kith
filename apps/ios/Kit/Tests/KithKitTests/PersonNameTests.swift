@@ -27,7 +27,8 @@ import Testing
 
 @Test func aTypedNameSplitsAtTheFirstSpace() {
     #expect(PersonName.split("Ada de Whitlock") == ("Ada", "de Whitlock"))
-    #expect(PersonName.split("林書瑜") == ("林書瑜", nil))
+    // An empty last name, not none: none is left out of what is sent, so the old one would stay.
+    #expect(PersonName.split("林書瑜") == ("林書瑜", ""))
 }
 
 @Test func theOwnersListNeverShowsAGeneratedId() throws {
